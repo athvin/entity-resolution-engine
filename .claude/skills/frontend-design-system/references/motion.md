@@ -68,6 +68,9 @@ It also rules out three things that look like polish and are not:
 `useObservedChange(value)` counts the changes to `value` seen while the page was
 visible, from this component's mount. It is `0` on the first render and after a
 remount, and a change that lands in a hidden tab is absorbed without counting.
+`undefined` means "not known yet", so a query's data arriving is not a change:
+observe `query.data?.state` from the first render, and use `null` when "none" is
+itself a value to watch (the dashboard's "no job in flight").
 Use the count as the moving element's `key`, and add the class only when it is
 non-zero, so the first render carries none:
 
@@ -83,6 +86,32 @@ reduced-motion clamp applies as it does to any `animate-*` class. Pass an
 `useMotionAllowed()` is for the motion that clamp cannot reach: a Web Animations
 call, a `motion/react` animation, a `document.startViewTransition` started by
 hand. It is false under reduced motion, in a hidden tab, and on the server.
+
+### The worked example: the run rail
+
+`src/components/runs/pipeline-rail.tsx` is the rule applied to a surface
+that changes on its own: a run's task ledger, polled while the job can move.
+
+- **Each station observes its own state** (`useObservedChange(task.state)`)
+  and plays `mark-in` on the glyph inside a mark whose box never changes.
+- **The connector after a station** fills (`rail-fill`, across; `rail-fill-y`,
+  down) when that station is seen to finish.
+- **The one-line summary** moves with `rise-in` and keeps its height by
+  truncating.
+- **A failure does not move.** It is said with weight, a heavy mark, a label
+  and the reason.
+- **Opening a run mid-way shows the rail at rest.** The finish card plays only
+  for a reader who saw the run finish (`data-watched`), observed as
+  `state === "succeeded"`. Because `undefined` while loading is "not known
+  yet", opening a finished run is not seeing it finish.
+
+To see it move in the mock tier, start a run in a **watch org**
+(`watchOrg(project)` in `tests/functional/helpers.ts`). There the mock
+advances a job one task per poll of its ledger (`WATCH_ORGS` in
+`tests/mock-erserver/server.mjs`); everywhere else a submitted job stays
+queued, which other journeys rely on. `tests/functional/run-rail.spec.ts` is
+the journey: watched, revisited, under reduced motion, and a reader parked at
+the page's foot.
 
 ### Page transitions
 

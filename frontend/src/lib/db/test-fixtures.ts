@@ -101,6 +101,12 @@ export const TRIAGE_ORGS = [
   "keys-dev",
   "keys-ios",
   "keys-android",
+  // A run started here ADVANCES, one task per poll of its ledger, so the run
+  // rail has a real progression to follow (#1345). Starting one takes the
+  // org's writer slot, so each device project gets its own.
+  "watch-dev",
+  "watch-ios",
+  "watch-android",
 ] as const;
 
 export async function installTestFixtures(db: Db): Promise<void> {

@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect, useRef } from "react";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { arrowFetch, bffFetch } from "@/lib/api/client";
@@ -101,16 +102,12 @@ export interface JobRow {
   state: string;
   error_class: string | null;
   attempt: number;
-  /**
-   * Optional because **er-server does not send it**. Per-stage progress has no
-   * producer at all: the `run` ledger is one row per run with start/end, and
-   * the stage-level tracking this was shaped for went with the Python tree. The
-   * field was declared required here and fabricated by the Playwright mock, so
-   * `job.progress.stages` threw `undefined is not an object` on the run detail
-   * page, the runs list and the dashboard's active-job line against every real
-   * backend — while all three were green in the mock tier.
-   */
-  progress?: { stages?: { stage: string }[] };
+  // No `progress`, deliberately. er-server never sent one: per-step progress is
+  // the task ledger (`useJobTasks`). The field was declared here, fabricated
+  // by the Playwright mock, and threw `undefined is not an object` on the run
+  // page, the runs list and the dashboard against every real backend while all
+  // three were green in the mock tier. Its last readers moved to the ledger
+  // (#1345), so it is gone: a new reader is now a compile error.
 }
 
 const ACTIVE_JOB_STATES = new Set(["queued", "dispatching", "running", "retrying", "canceling"]);
@@ -253,17 +250,6 @@ export interface TaskRow {
   finished_at: string | null;
 }
 
-/** The states a task can still leave on its own, so the list keeps polling. */
-const ACTIVE_TASK_STATES = new Set([
-  "none",
-  "scheduled",
-  "queued",
-  "running",
-  "up_for_retry",
-  "restarting",
-  "canceling",
-]);
-
 /**
  * `jobActive` gates the polling, and it has to come from the JOB rather than
  * from the tasks themselves.
@@ -276,18 +262,27 @@ const ACTIVE_TASK_STATES = new Set([
  * run. That showed up as unrelated specs timing out under the extra load.
  */
 export function useJobTasks(org: string, ds: string, jobId: string, jobActive: boolean) {
-  return useQuery({
+  const query = useQuery({
     queryKey: queryKeys.jobTasks(org, ds, jobId),
     queryFn: () =>
       bffFetch<{ tasks: TaskRow[] }>(`/api/orgs/${org}/datasets/${ds}/jobs/${jobId}/tasks`).then(
         (r) => r.tasks,
       ),
-    refetchInterval: (query) =>
-      jobActive &&
-      (query.state.data ?? []).some((t) => t.live !== false && ACTIVE_TASK_STATES.has(t.state))
-        ? 3_000
-        : false,
+    // Poll for as long as the JOB can move, empty ledger included. This used to
+    // stop when no task was active, and a queued job has no tasks at all (the
+    // server writes the ledger when it plans the job at dispatch), so a page
+    // opened on a queued job never saw its steps appear once it started.
+    refetchInterval: jobActive ? 3_000 : false,
   });
+  // One last read when the job stops: the poll that saw it running may have
+  // caught its final task one state short of where it ended.
+  const { refetch } = query;
+  const wasActive = useRef(jobActive);
+  useEffect(() => {
+    if (wasActive.current && !jobActive) void refetch();
+    wasActive.current = jobActive;
+  }, [jobActive, refetch]);
+  return query;
 }
 
 /**

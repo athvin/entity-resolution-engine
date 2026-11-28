@@ -121,7 +121,9 @@ test("the wizard activates a new source and its file clusters", async ({ page, i
 
   // The import job's page now offers the results CTA; follow it to the groups.
   await page.reload();
-  await expect(page.getByTestId("job-success")).toContainText("see how your data clusters");
+  // The card states the run's outcome now (#1345), not "see how your data
+  // clusters"; against the real backend the run row carries auto_merged_pairs.
+  await expect(page.getByTestId("job-success")).toContainText("Run complete");
   await snap(page, "real-wizard-run-succeeded");
   await page.getByTestId("job-success-cta").click();
   await expect(page.getByTestId("duplicates-page")).toBeVisible();

@@ -6,7 +6,6 @@ import { AlertTriangle, CheckCircle2, Circle, Inbox } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Working } from "@/components/ui/working";
 import { BffRequestError } from "@/lib/api/client";
 import {
   useDataQuality,
@@ -18,7 +17,10 @@ import {
   type RunRow,
 } from "@/lib/query/hooks";
 import { useSubmitJob } from "@/lib/query/steward";
+import { JobRail } from "@/components/runs/pipeline-rail";
 import { useDatasetSlug } from "@/lib/use-dataset-slug";
+import { useObservedChange } from "@/lib/use-motion";
+import { cn } from "@/lib/utils";
 
 const ACTIVE_STATES = new Set(["queued", "dispatching", "running", "retrying", "canceling"]);
 
@@ -265,6 +267,12 @@ export function DashboardContent({ org }: { org: string }) {
   const jobs = useJobs(org, ds);
   const dq = useDataQuality(org, ds);
   const reviewCount = metrics.data?.open_reviews;
+  // Which job is in flight: `undefined` until the jobs have loaded, `null` for
+  // none. So a job seen to START moves the strip in, and a dashboard opened
+  // with one already running shows it at rest.
+  const activeJobSeen = useObservedChange(
+    jobs.data ? (jobs.data.find((job) => ACTIVE_STATES.has(job.state))?.id ?? null) : undefined,
+  );
 
   if (metrics.error instanceof BffRequestError && metrics.error.error.code === "lake_unavailable") {
     return (
@@ -317,25 +325,22 @@ export function DashboardContent({ org }: { org: string }) {
       {metrics.data?.records === 0 && <OnboardingChecklist org={org} jobs={jobs.data ?? []} />}
 
       {activeJob && (
-        // The strip appears because a job started — a state change the user
-        // may not have initiated from this tab — so it arrives rather than
-        // blinking into place.
+        // The strip arrives only when a job is seen to start while the
+        // dashboard is open, a state change the reader may not have made from
+        // this tab. A dashboard opened with a job already running shows it at
+        // rest (motion.md, "Seen while watching"), which also keeps it out of
+        // the axe sweep's way: it used to rise in whenever the jobs query
+        // landed, which could be the moment the sweep sampled.
         //
-        // It moves without fading. This strip mounts *late*, when the jobs
-        // query resolves, which can be the exact moment the axe sweep samples
-        // the dashboard; a fade would catch its `text-muted-foreground` state
-        // label mid-opacity and fail `color-contrast`. That is not a
-        // hypothetical — it is how this line got written.
-        <Card className="animate-rise-in" data-testid="active-job-strip">
+        // It moves without fading: it carries muted text (Trap 3).
+        <Card
+          key={activeJob.id}
+          className={cn(activeJobSeen > 0 && "animate-rise-in")}
+          data-testid="active-job-strip"
+        >
           <CardContent className="flex items-center gap-3 p-4 text-sm">
-            <Working className="text-foreground" />
             <span className="font-medium">{activeJob.kind}</span>
-            <span className="text-muted-foreground">
-              {activeJob.state}
-              {activeJob.progress?.stages?.length
-                ? ` — ${activeJob.progress.stages[activeJob.progress.stages.length - 1]?.stage ?? ""}`
-                : ""}
-            </span>
+            <JobRail org={org} ds={ds} job={activeJob} />
           </CardContent>
         </Card>
       )}

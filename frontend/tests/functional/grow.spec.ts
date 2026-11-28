@@ -350,8 +350,10 @@ test.describe("new-source wizard", () => {
     await page.waitForURL(/\/runs\//);
     await expect(page.getByTestId("job-detail")).toContainText("run_all_incremental");
 
-    // The mock's jobs succeed instantly, so the results CTA is already up.
-    await expect(page.getByTestId("job-success")).toContainText("see how your data clusters");
+    // The mock's jobs succeed instantly, so the results CTA is already up. It
+    // used to read "Run complete — see how your data clusters"; it now states
+    // the run's outcome where the run row is known (#1345).
+    await expect(page.getByTestId("job-success")).toContainText("Run complete");
     await page.getByTestId("job-success-cta").click();
     await expect(page.getByTestId("duplicates-page")).toBeVisible();
   });

@@ -152,6 +152,30 @@ const MOCK_STAGES = {
   apply_approved: ["stage_approved"],
 };
 
+/**
+ * The orgs whose submitted jobs RUN (#1345).
+ *
+ * Everywhere else a submitted job stays queued, which several journeys rely on:
+ * an in-flight job is what disables Run-now. In these orgs a submitted job
+ * advances one task per GET of its ledger, so the run page's rail has a real
+ * progression to follow, in order, with no clock. It stops at `succeeded`,
+ * and a terminal job's ledger is no longer polled, so nothing spins forever.
+ */
+const WATCH_ORGS = new Set(["watch-dev", "watch-ios", "watch-android"]);
+
+/**
+ * Where a failed fixture job failed, when its error says so. Without an entry a
+ * failed job fails at its last body task, the one before the teardown.
+ */
+const FAILED_AT = { "01jm000000000000000000000b": "assemble" };
+
+/** The compiled graph's teardown task, which runs even after the body fails
+ * (`dags/tasks.rs`, `Finish`: a failed run's `runs` row must still close). */
+const TEARDOWN_TASK = "finish";
+
+/** The finished run every watch org starts with (the finished-run baseline). */
+const WATCH_DONE_JOB = "01jmwatchd0ne0000000000001";
+
 /** The tasks that run in the dispatcher rather than a pod (§3.6). */
 const MOCK_CONTROL_TASKS = new Set([
   "register_model",
@@ -171,20 +195,36 @@ const MOCK_CONTROL_TASKS = new Set([
  * A succeeded job has every task succeeded; a failed one fails at its last
  * stage with the job's own error class; a running one is mid-way.
  */
-function mockTasks(job, clearedFrom) {
+function mockTasks(job, clearedFrom, advancing) {
   const stages = MOCK_STAGES[job.kind];
   if (!stages) return [];
+  // A queued job has no ledger yet: the server writes every task row in one
+  // transaction when the job is planned at dispatch (`taskpg::plan`), so until
+  // then there is nothing to read. This mock used to return a two-thirds-done
+  // ledger for a job that had not started.
+  if (job.state === "queued") return [];
   const cleared = clearedFrom?.[job.id];
   const clearedAt = cleared ? stages.indexOf(cleared) : -1;
-  // Where the run has got to. A cleared job is back at the cleared task.
+  // Where the run has got to. A cleared job is back at the cleared task; a
+  // watch-org job is wherever its polls have moved it.
+  const failedAt =
+    FAILED_AT[job.id] !== undefined
+      ? stages.indexOf(FAILED_AT[job.id])
+      : stages.at(-1) === TEARDOWN_TASK
+        ? stages.length - 2
+        : stages.length - 1;
   const frontier =
     clearedAt >= 0
       ? clearedAt
       : job.state === "succeeded"
         ? stages.length
-        : job.state === "failed" || job.state === "canceled"
-          ? stages.length - 1
-          : Math.min(2, stages.length - 1);
+        : job.state === "failed"
+          ? failedAt
+          : job.state === "canceled"
+            ? stages.length - 1
+            : typeof advancing?.[job.id] === "number"
+              ? advancing[job.id]
+              : Math.min(2, stages.length - 1);
   return stages.map((task, i) => {
     const settled = i < frontier;
     const isFrontier = i === frontier;
@@ -195,6 +235,11 @@ function mockTasks(job, clearedFrom) {
       else if (job.state === "canceled") taskState = "canceled";
       else if (job.state === "succeeded") taskState = "succeeded";
       else taskState = "running";
+    } else if (job.state === "failed" && clearedAt < 0) {
+      // Past the failure, as the readiness evaluator propagates it
+      // (`er-dag/src/readiness.rs`): the body's later tasks never run, and
+      // the teardown runs anyway.
+      taskState = task === TEARDOWN_TASK ? "succeeded" : "upstream_failed";
     }
     return {
       id: `${job.id}-${task}`,
@@ -207,10 +252,12 @@ function mockTasks(job, clearedFrom) {
       error_class: taskState === "failed" ? (job.error_class ?? "internal") : null,
       error_detail: taskState === "failed" ? (job.error_detail ?? null) : null,
       resource_class: MOCK_CONTROL_TASKS.has(task) ? null : "M",
-      launches: taskState === "none" ? 0 : 1,
+      // An upstream-failed task never launched, so it has no stamps either.
+      launches: taskState === "none" || taskState === "upstream_failed" ? 0 : 1,
       max_tries: 2,
-      started_at: taskState === "none" ? null : "2026-01-01T00:00:00Z",
-      finished_at: settled ? "2026-01-01T00:00:05Z" : null,
+      started_at:
+        taskState === "none" || taskState === "upstream_failed" ? null : "2026-01-01T00:00:00Z",
+      finished_at: settled || taskState === "succeeded" ? "2026-01-01T00:00:05Z" : null,
     };
   });
 }
@@ -320,6 +367,10 @@ export function initialState() {
     /// the cleared suffix pending again rather than silently re-reporting the
     /// old states.
     clearedFrom: {},
+    // Watch-org jobs (WATCH_ORGS): job id -> the index of the task it is on,
+    // -1 while queued. Kept off the job row, which may carry only the fields
+    // the `job` entity declares (tests/unit/mock-fabrication.test.ts).
+    advancing: {},
     // Per-org dataset rows; `datasetsFor` seeds each org's on first read.
     // Only `datasets-dev` declares its own, because it is the one org with
     // more than the convergence sweep's single `default`.
@@ -1141,6 +1192,11 @@ export function initialState() {
     // Starting a run takes the org's one writer slot; sharing an org with the
     // Runs page's Run-now test would disable whichever button ran second.
     "palette-dev",
+    // The run rail's orgs (#1345): a job started in one advances one task per
+    // poll of its ledger (`WATCH_ORGS`), one org per device project.
+    "watch-dev",
+    "watch-ios",
+    "watch-android",
   ]) {
     state.orgs[org] = {
       id: `uuid-${org}`,
@@ -1198,6 +1254,28 @@ export function initialState() {
     }));
     state.receipts[org] = [];
     state.insights[org] = state.insights["acme-dev"].map((s) => ({ ...s }));
+    // Each watch org holds one finished run at a fixed id: the run page at
+    // rest after a success, which is what the finished-run baseline shows. A
+    // finished job is not in flight, so Run-now stays live for the rail's own
+    // journey.
+    if (WATCH_ORGS.has(org)) {
+      state.jobs[org] = [
+        {
+          id: WATCH_DONE_JOB,
+          org_id: org,
+          kind: "run_all_full",
+          params: {},
+          state: "succeeded",
+          priority: 0,
+          idempotency_key: "manual-watch-done",
+          run_id: WATCH_DONE_JOB,
+          attempt: 1,
+          max_attempts: 3,
+          error_class: null,
+          error_detail: null,
+        },
+      ];
+    }
     state.schedules[org] = [];
     // The webhook page's own orgs start seeded, so the list and the log have
     // something to render before the spec creates anything; every other org
@@ -2601,6 +2679,8 @@ const server = http.createServer((req, res) => {
         error_detail: null,
       };
       (state.jobs[match[1]] ??= []).unshift(job);
+      // In a watch org the job runs, one task per ledger poll (WATCH_ORGS).
+      if (WATCH_ORGS.has(match[1]) && kind !== "train") state.advancing[job.id] = -1;
       return send(res, 202, job);
     }
     if (
@@ -2639,7 +2719,18 @@ const server = http.createServer((req, res) => {
     ) {
       const job = (state.jobs[match[1]] ?? []).find((row) => row.id === match[2]);
       if (!job) return send(res, 404, { detail: "not found" });
-      return send(res, 200, { tasks: mockTasks(job, state.clearedFrom) });
+      // A watch-org job moves one task per poll: planned (running at its first
+      // task) on the first read, done after the last. The job row moves with
+      // it, so the job and its ledger never disagree.
+      const stages = MOCK_STAGES[job.kind] ?? [];
+      const at = state.advancing[job.id];
+      if (typeof at === "number" && (job.state === "queued" || job.state === "running")) {
+        state.advancing[job.id] = Math.min(at + 1, stages.length);
+        job.state = state.advancing[job.id] >= stages.length ? "succeeded" : "running";
+        job.run_id = job.id;
+        job.attempt = 1;
+      }
+      return send(res, 200, { tasks: mockTasks(job, state.clearedFrom, state.advancing) });
     }
     if (
       (match =

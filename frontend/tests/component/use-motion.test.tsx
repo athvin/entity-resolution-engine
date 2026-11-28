@@ -87,6 +87,16 @@ describe("useObservedChange", () => {
     expect(result.current).toBe(1);
   });
 
+  it("treats data arriving as the first value, not as a change", () => {
+    const { result, rerender } = renderHook(({ current }) => useObservedChange(current), {
+      initialProps: { current: undefined as string | undefined },
+    });
+    rerender({ current: "running" });
+    expect(result.current).toBe(0);
+    rerender({ current: "succeeded" });
+    expect(result.current).toBe(1);
+  });
+
   it("uses the equality it is given, so a refetched object with the same content is no change", () => {
     const sameRow = (a: { state: string }, b: { state: string }) => a.state === b.state;
     const { result, rerender } = renderHook(({ current }) => useObservedChange(current, sameRow), {
