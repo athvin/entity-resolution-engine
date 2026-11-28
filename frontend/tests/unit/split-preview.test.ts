@@ -1,11 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import {
-  arrivals,
-  departures,
-  representative,
-  splitPreview,
-} from "@/lib/domain/split-preview";
+import { arrivals, departures, representative, splitPreview } from "@/lib/domain/split-preview";
 import { describeEntityEvent, formatKeys } from "@/lib/domain/entity-events";
 
 const MEMBERS = ["webforms:W-1", "crm:C-1", "billing:B-1"];

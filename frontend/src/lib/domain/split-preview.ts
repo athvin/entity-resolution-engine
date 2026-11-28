@@ -12,7 +12,10 @@
  */
 
 /** The member the server will keep as the anchor for the never rules. */
-export function representative(keys: readonly string[], marked: ReadonlySet<string>): string | null {
+export function representative(
+  keys: readonly string[],
+  marked: ReadonlySet<string>,
+): string | null {
   return [...keys].filter((key) => !marked.has(key)).sort()[0] ?? null;
 }
 
