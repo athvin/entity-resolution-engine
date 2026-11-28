@@ -6,10 +6,9 @@
    pages blending. The snapshots are images, not text, so no muted copy is ever
    taken through partial opacity in the DOM. */
 
-/* Clicks during the cut reach the live page instead of the overlay. */
-::view-transition {
-  pointer-events: none;
-}
+/* `::view-transition { pointer-events: none }` and the reduced-motion clamp
+   for every `::view-transition-*` pseudo-element live in globals.css, because
+   app routes never load this file and need both. */
 
 ::view-transition-old(.marketing-cut) {
   animation: marketing-cut-out var(--duration-fast) ease-in both;
@@ -89,17 +88,5 @@
 @keyframes page-morph-in {
   from {
     opacity: 0;
-  }
-}
-
-/* The global reduced-motion clamp matches `*`, which does not reach these
-   pseudo-elements on the document root, so they are zeroed here. */
-@media (prefers-reduced-motion: reduce) {
-  ::view-transition-group(*),
-  ::view-transition-image-pair(*),
-  ::view-transition-old(*),
-  ::view-transition-new(*) {
-    animation-duration: 0s !important;
-    animation-delay: 0s !important;
   }
 }

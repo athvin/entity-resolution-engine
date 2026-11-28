@@ -322,3 +322,30 @@
     }
   }
 }
+
+/* --------------------------------------------------------------------------
+ * View transitions, on every route.
+ *
+ * React 19.3's <ViewTransition> draws a transition as pseudo-elements on the
+ * document root (`::view-transition-*`). The reduced-motion clamp in the base
+ * layer matches `*`, `*::before` and `*::after`, none of which reach them, so
+ * they are zeroed here. These rules used to live in the marketing site's
+ * cut.css, which only marketing routes load: an app route that started a
+ * transition would have played it in full for a reader who asked for less
+ * motion. Unlayered, as they were there; the `!important` wins either way.
+ * ------------------------------------------------------------------------ */
+
+/* Clicks during a transition reach the live page instead of the overlay. */
+::view-transition {
+  pointer-events: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  ::view-transition-group(*),
+  ::view-transition-image-pair(*),
+  ::view-transition-old(*),
+  ::view-transition-new(*) {
+    animation-duration: 0s !important;
+    animation-delay: 0s !important;
+  }
+}
