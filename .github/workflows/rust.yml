@@ -108,11 +108,14 @@ env:
   # the `.us.` endpoint answers `NoSuchBucket`. Measured both ways.
   #
   # Bucket + lifecycle are infra/terraform/envs/core/r2.tf.
+  # Neither a Dependabot PR nor a FORK PR can read Actions secrets (#632), so
+  # both take this path; a fork's build is slower but green, not a red gate
+  # with a confusing credential error.
   # Dependabot PRs cannot read Actions secrets. Use GitHub's branch-scoped
   # cache for them, while human PRs and main keep the measured R2 path. An
   # empty bucket disables sccache's S3 backend (config.rs ignores empty vars).
-  SCCACHE_GHA_ENABLED: ${{ github.event_name == 'pull_request' && github.event.pull_request.user.login == 'dependabot[bot]' && 'on' || 'off' }}
-  SCCACHE_BUCKET: ${{ (github.event_name != 'pull_request' || github.event.pull_request.user.login != 'dependabot[bot]') && 'er-ci-sccache' || '' }}
+  SCCACHE_GHA_ENABLED: ${{ github.event_name == 'pull_request' && (github.event.pull_request.user.login == 'dependabot[bot]' || github.event.pull_request.head.repo.fork) && 'on' || 'off' }}
+  SCCACHE_BUCKET: ${{ (github.event_name != 'pull_request' || (github.event.pull_request.user.login != 'dependabot[bot]' && !github.event.pull_request.head.repo.fork)) && 'er-ci-sccache' || '' }}
   SCCACHE_ENDPOINT: https://9eefbe6bc92d11b2bb4e962494765a4c.r2.cloudflarestorage.com
   SCCACHE_REGION: auto
   #
@@ -564,8 +567,8 @@ jobs:
     env:
       RUSTC_WRAPPER: sccache
       # sccache's S3 backend takes the standard AWS credential variables.
-      AWS_ACCESS_KEY_ID: ${{ (github.event_name != 'pull_request' || github.event.pull_request.user.login != 'dependabot[bot]') && (secrets.R2_WRITE_ACCESS_KEY_ID || secrets.R2_READ_ACCESS_KEY_ID) || '' }}
-      AWS_SECRET_ACCESS_KEY: ${{ (github.event_name != 'pull_request' || github.event.pull_request.user.login != 'dependabot[bot]') && (secrets.R2_WRITE_SECRET_ACCESS_KEY || secrets.R2_READ_SECRET_ACCESS_KEY) || '' }}
+      AWS_ACCESS_KEY_ID: ${{ (github.event_name != 'pull_request' || (github.event.pull_request.user.login != 'dependabot[bot]' && !github.event.pull_request.head.repo.fork)) && (secrets.R2_WRITE_ACCESS_KEY_ID || secrets.R2_READ_ACCESS_KEY_ID) || '' }}
+      AWS_SECRET_ACCESS_KEY: ${{ (github.event_name != 'pull_request' || (github.event.pull_request.user.login != 'dependabot[bot]' && !github.event.pull_request.head.repo.fork)) && (secrets.R2_WRITE_SECRET_ACCESS_KEY || secrets.R2_READ_SECRET_ACCESS_KEY) || '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Install stable toolchain
@@ -653,8 +656,8 @@ jobs:
     env:
       RUSTC_WRAPPER: sccache
       # sccache's S3 backend takes the standard AWS credential variables.
-      AWS_ACCESS_KEY_ID: ${{ (github.event_name != 'pull_request' || github.event.pull_request.user.login != 'dependabot[bot]') && (secrets.R2_WRITE_ACCESS_KEY_ID || secrets.R2_READ_ACCESS_KEY_ID) || '' }}
-      AWS_SECRET_ACCESS_KEY: ${{ (github.event_name != 'pull_request' || github.event.pull_request.user.login != 'dependabot[bot]') && (secrets.R2_WRITE_SECRET_ACCESS_KEY || secrets.R2_READ_SECRET_ACCESS_KEY) || '' }}
+      AWS_ACCESS_KEY_ID: ${{ (github.event_name != 'pull_request' || (github.event.pull_request.user.login != 'dependabot[bot]' && !github.event.pull_request.head.repo.fork)) && (secrets.R2_WRITE_ACCESS_KEY_ID || secrets.R2_READ_ACCESS_KEY_ID) || '' }}
+      AWS_SECRET_ACCESS_KEY: ${{ (github.event_name != 'pull_request' || (github.event.pull_request.user.login != 'dependabot[bot]' && !github.event.pull_request.head.repo.fork)) && (secrets.R2_WRITE_SECRET_ACCESS_KEY || secrets.R2_READ_SECRET_ACCESS_KEY) || '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Install stable toolchain
@@ -753,8 +756,8 @@ jobs:
     env:
       RUSTC_WRAPPER: sccache
       # sccache's S3 backend takes the standard AWS credential variables.
-      AWS_ACCESS_KEY_ID: ${{ (github.event_name != 'pull_request' || github.event.pull_request.user.login != 'dependabot[bot]') && (secrets.R2_WRITE_ACCESS_KEY_ID || secrets.R2_READ_ACCESS_KEY_ID) || '' }}
-      AWS_SECRET_ACCESS_KEY: ${{ (github.event_name != 'pull_request' || github.event.pull_request.user.login != 'dependabot[bot]') && (secrets.R2_WRITE_SECRET_ACCESS_KEY || secrets.R2_READ_SECRET_ACCESS_KEY) || '' }}
+      AWS_ACCESS_KEY_ID: ${{ (github.event_name != 'pull_request' || (github.event.pull_request.user.login != 'dependabot[bot]' && !github.event.pull_request.head.repo.fork)) && (secrets.R2_WRITE_ACCESS_KEY_ID || secrets.R2_READ_ACCESS_KEY_ID) || '' }}
+      AWS_SECRET_ACCESS_KEY: ${{ (github.event_name != 'pull_request' || (github.event.pull_request.user.login != 'dependabot[bot]' && !github.event.pull_request.head.repo.fork)) && (secrets.R2_WRITE_SECRET_ACCESS_KEY || secrets.R2_READ_SECRET_ACCESS_KEY) || '' }}
       # The debug-info settings that used to live here are now
       # `[profile.dev.package."*"]` / `[profile.test]` in `rust/Cargo.toml`, with
       # the measurement. They were job env on this job alone, so `lint`,
@@ -933,8 +936,8 @@ jobs:
     env:
       RUSTC_WRAPPER: sccache
       # sccache's S3 backend takes the standard AWS credential variables.
-      AWS_ACCESS_KEY_ID: ${{ (github.event_name != 'pull_request' || github.event.pull_request.user.login != 'dependabot[bot]') && (secrets.R2_WRITE_ACCESS_KEY_ID || secrets.R2_READ_ACCESS_KEY_ID) || '' }}
-      AWS_SECRET_ACCESS_KEY: ${{ (github.event_name != 'pull_request' || github.event.pull_request.user.login != 'dependabot[bot]') && (secrets.R2_WRITE_SECRET_ACCESS_KEY || secrets.R2_READ_SECRET_ACCESS_KEY) || '' }}
+      AWS_ACCESS_KEY_ID: ${{ (github.event_name != 'pull_request' || (github.event.pull_request.user.login != 'dependabot[bot]' && !github.event.pull_request.head.repo.fork)) && (secrets.R2_WRITE_ACCESS_KEY_ID || secrets.R2_READ_ACCESS_KEY_ID) || '' }}
+      AWS_SECRET_ACCESS_KEY: ${{ (github.event_name != 'pull_request' || (github.event.pull_request.user.login != 'dependabot[bot]' && !github.event.pull_request.head.repo.fork)) && (secrets.R2_WRITE_SECRET_ACCESS_KEY || secrets.R2_READ_SECRET_ACCESS_KEY) || '' }}
       # A RUNTIME gate: each lake test early-returns without this (er-cli
       # tests/lake_e2e.rs). A shard that lost this env would go green in
       # seconds — if a shard finishes suspiciously fast, check here first.
@@ -1076,8 +1079,8 @@ jobs:
     env:
       RUSTC_WRAPPER: sccache
       # sccache's S3 backend takes the standard AWS credential variables.
-      AWS_ACCESS_KEY_ID: ${{ (github.event_name != 'pull_request' || github.event.pull_request.user.login != 'dependabot[bot]') && (secrets.R2_WRITE_ACCESS_KEY_ID || secrets.R2_READ_ACCESS_KEY_ID) || '' }}
-      AWS_SECRET_ACCESS_KEY: ${{ (github.event_name != 'pull_request' || github.event.pull_request.user.login != 'dependabot[bot]') && (secrets.R2_WRITE_SECRET_ACCESS_KEY || secrets.R2_READ_SECRET_ACCESS_KEY) || '' }}
+      AWS_ACCESS_KEY_ID: ${{ (github.event_name != 'pull_request' || (github.event.pull_request.user.login != 'dependabot[bot]' && !github.event.pull_request.head.repo.fork)) && (secrets.R2_WRITE_ACCESS_KEY_ID || secrets.R2_READ_ACCESS_KEY_ID) || '' }}
+      AWS_SECRET_ACCESS_KEY: ${{ (github.event_name != 'pull_request' || (github.event.pull_request.user.login != 'dependabot[bot]' && !github.event.pull_request.head.repo.fork)) && (secrets.R2_WRITE_SECRET_ACCESS_KEY || secrets.R2_READ_SECRET_ACCESS_KEY) || '' }}
       DEDUPE_E2E_DUCKLAKE: "1"
       # No DEDUPE_E2E_EXTENSIONS here any more: the extensions step rides the
       # `test` tier's rest leg now, with the env scoped to that one step.
@@ -1213,8 +1216,8 @@ jobs:
     env:
       RUSTC_WRAPPER: sccache
       # sccache's S3 backend takes the standard AWS credential variables.
-      AWS_ACCESS_KEY_ID: ${{ (github.event_name != 'pull_request' || github.event.pull_request.user.login != 'dependabot[bot]') && (secrets.R2_WRITE_ACCESS_KEY_ID || secrets.R2_READ_ACCESS_KEY_ID) || '' }}
-      AWS_SECRET_ACCESS_KEY: ${{ (github.event_name != 'pull_request' || github.event.pull_request.user.login != 'dependabot[bot]') && (secrets.R2_WRITE_SECRET_ACCESS_KEY || secrets.R2_READ_SECRET_ACCESS_KEY) || '' }}
+      AWS_ACCESS_KEY_ID: ${{ (github.event_name != 'pull_request' || (github.event.pull_request.user.login != 'dependabot[bot]' && !github.event.pull_request.head.repo.fork)) && (secrets.R2_WRITE_ACCESS_KEY_ID || secrets.R2_READ_ACCESS_KEY_ID) || '' }}
+      AWS_SECRET_ACCESS_KEY: ${{ (github.event_name != 'pull_request' || (github.event.pull_request.user.login != 'dependabot[bot]' && !github.event.pull_request.head.repo.fork)) && (secrets.R2_WRITE_SECRET_ACCESS_KEY || secrets.R2_READ_SECRET_ACCESS_KEY) || '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Install stable toolchain
@@ -1264,8 +1267,8 @@ jobs:
     env:
       RUSTC_WRAPPER: sccache
       # sccache's S3 backend takes the standard AWS credential variables.
-      AWS_ACCESS_KEY_ID: ${{ (github.event_name != 'pull_request' || github.event.pull_request.user.login != 'dependabot[bot]') && (secrets.R2_WRITE_ACCESS_KEY_ID || secrets.R2_READ_ACCESS_KEY_ID) || '' }}
-      AWS_SECRET_ACCESS_KEY: ${{ (github.event_name != 'pull_request' || github.event.pull_request.user.login != 'dependabot[bot]') && (secrets.R2_WRITE_SECRET_ACCESS_KEY || secrets.R2_READ_SECRET_ACCESS_KEY) || '' }}
+      AWS_ACCESS_KEY_ID: ${{ (github.event_name != 'pull_request' || (github.event.pull_request.user.login != 'dependabot[bot]' && !github.event.pull_request.head.repo.fork)) && (secrets.R2_WRITE_ACCESS_KEY_ID || secrets.R2_READ_ACCESS_KEY_ID) || '' }}
+      AWS_SECRET_ACCESS_KEY: ${{ (github.event_name != 'pull_request' || (github.event.pull_request.user.login != 'dependabot[bot]' && !github.event.pull_request.head.repo.fork)) && (secrets.R2_WRITE_SECRET_ACCESS_KEY || secrets.R2_READ_SECRET_ACCESS_KEY) || '' }}
       DEDUPE_SCALE_TESTS: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
