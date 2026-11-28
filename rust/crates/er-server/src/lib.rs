@@ -8533,12 +8533,17 @@ fn resolve_blocking(
         std::fs::read_to_string(config_path).map_err(|e| format!("read config: {e}"))?;
     let config = er_config::load_config_str(&config_text)
         .map_err(|e| format!("config: {}", errfmt::chain(&e)))?;
-    let lexicon = s("ER_LEXICON_PATH")
-        .map(load_lexicon_file)
-        .unwrap_or_default();
-    let ignore_words = s("ER_IGNORE_WORDS_PATH")
-        .map(load_lexicon_file)
-        .unwrap_or_default();
+    // The same reader the run's work order uses (#856), so the probe and the
+    // run standardize against byte-identical dictionaries.
+    let dictionary = |key: &str, ignore_words: bool| {
+        s(key)
+            .map(|p| er_cli::read_dictionary_file(std::path::Path::new(p), ignore_words))
+            .transpose()
+            .map(Option::unwrap_or_default)
+            .map_err(|e| format!("{e:#}"))
+    };
+    let lexicon = dictionary("ER_LEXICON_PATH", false)?;
+    let ignore_words = dictionary("ER_IGNORE_WORDS_PATH", true)?;
     let session = crate::schema::open_lake_env(env)?;
     let model = er_cli::MatchModel {
         settings_json: &settings_json,
@@ -8559,22 +8564,6 @@ fn resolve_blocking(
         limit,
     )
     .map_err(|e| format!("{e:#}"))
-}
-
-/// Read a nickname lexicon CSV the way the dispatcher does. Resolve needs the
-/// same lexicon the corpus was standardized with, or the probe record's name
-/// variants would not line up with the corpus it is scored against.
-fn load_lexicon_file(path: &str) -> Vec<(String, String)> {
-    std::fs::read_to_string(path)
-        .unwrap_or_default()
-        .lines()
-        .skip(1)
-        .filter(|l| !l.is_empty())
-        .filter_map(|l| {
-            l.split_once(',')
-                .map(|(a, b)| (a.to_string(), b.to_string()))
-        })
-        .collect()
 }
 
 /// The query parameters of `blocking_estimate`.

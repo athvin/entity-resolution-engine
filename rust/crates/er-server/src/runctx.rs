@@ -117,21 +117,13 @@ fn env_str<'a>(env: &'a Value, key: &str) -> Option<&'a str> {
     env.get(key).and_then(Value::as_str)
 }
 
-/// Load a lexicon file into `(term, canonical)` pairs, tolerating absence —
-/// the same shape the dispatcher's loader has always had.
-fn load_lexicon(path: &str) -> Vec<(String, String)> {
-    let Ok(text) = std::fs::read_to_string(path) else {
-        return Vec::new();
-    };
-    text.lines()
-        .filter_map(|line| {
-            let mut parts = line.splitn(2, ',');
-            let term = parts.next()?.trim();
-            let canonical = parts.next()?.trim();
-            (!term.is_empty() && !canonical.is_empty())
-                .then(|| (term.to_string(), canonical.to_string()))
-        })
-        .collect()
+/// Load a lexicon or ignore-words file through the one shared reader
+/// (`er_cli::read_dictionary_file`, #856): header skipped, fields trimmed and
+/// canonicalized, rows sorted and de-duplicated, absence an empty dictionary.
+/// A malformed file refuses the run rather than seeding a partial dictionary.
+fn load_dictionary(path: &str, ignore_words: bool) -> Result<Vec<(String, String)>, ResolveError> {
+    er_cli::read_dictionary_file(std::path::Path::new(path), ignore_words)
+        .map_err(|e| ResolveError::Refused(format!("{e:#}")))
 }
 
 /// The MATCH labels a training pass learns from, as the control plane filtered
@@ -189,10 +181,12 @@ impl RunContext {
             env_str(req.lake_env, "ER_TF_PATH").ok_or(ResolveError::MissingEnv("ER_TF_PATH"))?,
         );
         let lexicon = env_str(req.lake_env, "ER_LEXICON_PATH")
-            .map(load_lexicon)
+            .map(|p| load_dictionary(p, false))
+            .transpose()?
             .unwrap_or_default();
         let ignore_words = env_str(req.lake_env, "ER_IGNORE_WORDS_PATH")
-            .map(load_lexicon)
+            .map(|p| load_dictionary(p, true))
+            .transpose()?
             .unwrap_or_default();
 
         let (settings_json, model_version, tf_snapshot_id) =
