@@ -94,6 +94,36 @@ class RequiredGate(unittest.TestCase):
         self.assertNotEqual(self.gate('success', ''), 0)
 
 
+class InfraPlanGate(unittest.TestCase):
+    """#676: a failed `detect infra changes` must turn `terraform plan` red."""
+
+    def gate(self, legs):
+        return subprocess.run(['bash', str(HERE / 'gate-all-legs.sh')],
+                              env={**os.environ, 'GATE_LEGS': legs},
+                              capture_output=True).returncode
+
+    def job(self):
+        text = (ROOT / '.github/workflows/infra.yml').read_text()
+        start = text.index('\n  plan-gate:\n')
+        end = text.index('\n  comment:\n', start)
+        return text[start:end]
+
+    def test_the_gate_runs_on_a_failed_classification(self):
+        job = self.job()
+        self.assertIn("needs.detect.result != 'success'", job)
+        self.assertIn('detect=${{ needs.detect.result }}', job)
+
+    def test_a_failed_detect_is_never_green(self):
+        for detect in ['failure', 'cancelled', '']:
+            self.assertNotEqual(self.gate(f'detect={detect}\nplan=skipped'), 0, detect)
+
+    def test_a_fork_pr_still_passes(self):
+        # A fork PR: detect succeeds, plan skips itself (no id-token).
+        self.assertEqual(self.gate('detect=success\nplan=skipped'), 0)
+        self.assertEqual(self.gate('detect=success\nplan=success'), 0)
+        self.assertNotEqual(self.gate('detect=success\nplan=failure'), 0)
+
+
 class GreenBase(unittest.TestCase):
     def test_nonancestor_failed_current_and_wrong_event_rejected(self):
         baseline = module('successful-base')

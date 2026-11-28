@@ -407,10 +407,18 @@ jobs:
   # So the required context is this single non-matrix job instead. It reports
   # `skipped` when the tier is skipped, which branch protection accepts, and
   # fails when any leg failed.
+  #
+  # IT ALSO RUNS WHEN `detect` DID NOT SUCCEED (#676). A failed `detect` leaves
+  # `outputs.infra` empty, so every job gated on it — `validate`, `helpers`,
+  # `plan` and, before this, this gate — reports `skipped`, and branch
+  # protection reads three skipped required contexts as satisfied: a PR that
+  # planned and validated nothing, shown green. So the gate runs on a failed
+  # classification too, and `detect` is one of its legs, which turns this
+  # required context red.
   plan-gate:
     name: terraform plan
     needs: [detect, plan]
-    if: ${{ !cancelled() && needs.detect.outputs.infra == 'true' }}
+    if: ${{ !cancelled() && (needs.detect.result != 'success' || needs.detect.outputs.infra == 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -426,7 +434,10 @@ jobs:
           # role at all (the `plan` job skips itself for exactly that reason).
           # Treating it as a failure would make every fork PR unmergeable, which
           # is the bug this job was added to fix, pointed the other way.
+          #
+          # `detect` is a leg so a failed classification fails the gate (#676).
           GATE_LEGS: |
+            detect=${{ needs.detect.result }}
             plan=${{ needs.plan.result }}
         run: bash scripts/ci/gate-all-legs.sh
 
