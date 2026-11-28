@@ -4989,7 +4989,7 @@ export interface components {
             dataset_id?: string | null;
             /** @description er-errors' seven classes plus the executor's four. */
             error_class?: string | null;
-            /** @description Chain-flattened text (errfmt::chain), truncated to 2000 chars. */
+            /** @description Why this try failed, as the API reports it: the chain-flattened error (errfmt::chain), truncated to 2000 chars. Read it from GET …/jobs/{job_id}/tasks; raw pod logs are not served (they can carry record values). */
             error_detail?: string | null;
             /** @description Class of the OOMKilled predecessor try, so a mixed-class run is legible. */
             escalated_from?: string | null;

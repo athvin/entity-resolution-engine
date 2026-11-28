@@ -560,6 +560,39 @@ async fn the_task_ledger_statements_hold_their_contracts() {
     assert_eq!(archived.state, "failed");
     assert!(archived.live.is_none());
     assert_eq!(archived.archived_reason.as_deref(), Some("retry"));
+
+    // #545: a failed stage's reason reaches the customer through the tasks
+    // route — the API's answer to "why did my run fail", in place of logs.
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("GET")
+                .uri(format!(
+                    "/v1/orgs/acme/datasets/default/jobs/{}/tasks",
+                    job.id
+                ))
+                .header("authorization", "Bearer op-secret")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let listed = body_json(resp).await;
+    let failed = listed["tasks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["id"] == ingest1.as_str())
+        .unwrap_or_else(|| panic!("the failed try is listed: {listed}"));
+    assert_eq!(failed["state"], "failed", "{failed}");
+    assert_eq!(failed["error_class"], "transient_io", "{failed}");
+    assert_eq!(
+        failed["error_detail"], "open lake: connection reset",
+        "{failed}"
+    );
+    assert_eq!(failed["exit_code"], 1, "{failed}");
     let resp = app
         .clone()
         .oneshot(

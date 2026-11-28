@@ -20594,7 +20594,7 @@
               "string",
               "null"
             ],
-            "description": "Chain-flattened text (errfmt::chain), truncated to 2000 chars."
+            "description": "Why this try failed, as the API reports it: the chain-flattened error (errfmt::chain), truncated to 2000 chars. Read it from GET …/jobs/{job_id}/tasks; raw pod logs are not served (they can carry record values)."
           },
           "escalated_from": {
             "type": [
