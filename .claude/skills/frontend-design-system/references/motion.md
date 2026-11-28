@@ -3,6 +3,7 @@
 ## Contents
 
 - The gate: should this animate at all
+- Seen while watching: the rule for state-change motion
 - Trap 1: `prefers-reduced-motion` does not reach `motion/react`
 - Trap 2: Playwright's `animations: "disabled"` does not either
 - Trap 3: fading muted text fails the axe gate
@@ -30,6 +31,79 @@ lines of code sometimes, and that is a success rather than a dodge.
 **A keyboard-initiated action is a disqualifier, not a judgement call.** The
 command palette is the spine of this app; it must feel instant.
 
+## Seen while watching: the rule for state-change motion
+
+The gate decides how much motion a moment may have. This rule decides **when**
+it may play, and it holds for every surface that shows server state:
+
+> **The first render of every surface is a still picture of its current
+> state. Motion plays only when a value changes while the user is watching,
+> because a later read or poll shows it. Nothing moves when data first
+> arrives, and nothing moves at click time for a lake change.**
+
+Two reasons, either of which would be enough:
+
+- **Honesty.** A lake mutation is a job (§4 of the design doc). Motion tied to
+  the click would show an entity merged or split before the lake says so; motion
+  tied to a later read can only show what the server has already reported. A
+  steward's unmerge therefore removes nothing when pressed: the rows wait,
+  labelled with the job that will split them, and leave when a read shows they
+  have.
+- **Stable gates.** A screenshot baseline and the axe sweep only ever load a
+  page and look at it. If a freshly loaded page never animates, neither can
+  sample a frame mid-motion: Trap 2 and Trap 3 below cannot fire there.
+
+It also rules out three things that look like polish and are not:
+
+- **Count-ups.** A figure that runs from 0 to 812 shows 811 values that never
+  existed. A figure that changed shows its old value and then its new one.
+- **Progress filled in between polls**, and time estimates. Both draw a state
+  the server never reported.
+- **An entrance when data first arrives**, on any surface built from now on.
+  (Some older surfaces still have one, the dashboard tiles' fade among them; each
+  is reviewed when its surface is next changed, rather than all at once.)
+
+### In code: `src/lib/use-motion.ts`
+
+`useObservedChange(value)` counts the changes to `value` seen while the page was
+visible, from this component's mount. It is `0` on the first render and after a
+remount, and a change that lands in a hidden tab is absorbed without counting.
+Use the count as the moving element's `key`, and add the class only when it is
+non-zero, so the first render carries none:
+
+```tsx
+const seen = useObservedChange(task.state);
+<span key={seen} className={seen > 0 ? "animate-mark-in" : undefined} />
+```
+
+The new key remounts the element, which restarts its CSS animation, and the CSS
+reduced-motion clamp applies as it does to any `animate-*` class. Pass an
+`equals` for anything structural, or every refetched object counts as a change.
+
+`useMotionAllowed()` is for the motion that clamp cannot reach: a Web Animations
+call, a `motion/react` animation, a `document.startViewTransition` started by
+hand. It is false under reduced motion, in a hidden tab, and on the server.
+
+### Page transitions
+
+Every Next navigation is a React transition, so a `<ViewTransition>` with any
+default class animates **every** navigation into or out of it, ⌘K included.
+In the app, one therefore always carries `default="none"`, and animates only
+for a `transitionTypes` tag that the specific link sets. The reduced-motion
+clamp for the `::view-transition-*` pseudo-elements, which the base-layer clamp
+cannot reach, and `::view-transition { pointer-events: none }` live in
+`globals.css`, so they hold on app routes as well as marketing ones.
+
+### The guard
+
+`tests/functional/motion-guard.spec.ts` presses the inbox's j, k, m, n and x and
+drives ⌘K to a page, and fails if any animation starts or any view transition
+begins. Its instruments (`tests/functional/motion.ts`, shared with the marketing
+scene specs) prove themselves first in the same file: a detector that notices
+nothing reads exactly like a clean pass. One blind spot, by construction: a
+`motion/react` animation on inline styles creates no animation object, which is
+one more reason that tool stays with gestures.
+
 ## Trap 1: `prefers-reduced-motion` does not reach `motion/react`
 
 `globals.css` has a `@layer base` block that clamps `animation-duration`,
@@ -39,8 +113,10 @@ transitions, and it covers them globally, so a CSS-driven animation respects the
 preference with no work.
 
 `motion/react` animates **inline styles through requestAnimationFrame**. The CSS
-clamp does not apply to it, and there is no `useReducedMotion()` guard anywhere
-in the tree today. So any new `motion` animation must carry its own guard:
+clamp does not apply to it, and the only guard in the tree is the one
+`review/swipe-card.tsx` carries for its own commit. So any new `motion`
+animation must carry its own guard (or use `useMotionAllowed()` from
+`src/lib/use-motion.ts`, which also stops it in a hidden tab):
 
 ```tsx
 const reduced = useReducedMotion();

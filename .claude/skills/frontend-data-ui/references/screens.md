@@ -65,8 +65,11 @@ false the moment a screen renders different markup below `lg`.
 - `/[org]/[ds]/labeling`
 - `/[org]/[ds]/profile`
 - `/[org]/[ds]/records`
+- `/[org]/[ds]/records/01jm0e000000`
 - `/[org]/[ds]/reviews`
 - `/[org]/[ds]/runs`
+- `/[org]/[ds]/runs/01jm000000000000000000000b`
+- `/[org]/[ds]/runs/01jm000000000000000000000c`
 - `/[org]/[ds]/runs/schedules`
 - `/[org]/[ds]/settings/config`
 - `/[org]/[ds]/settings/models`

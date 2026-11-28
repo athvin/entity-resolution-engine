@@ -213,6 +213,16 @@ const SCREENS: {
       await expect(page.getByTestId("records-list")).toBeVisible();
     },
   },
+  // The page the unmerge and merge receipts animate on (#1343): swept before
+  // anything moves there, so a later failure points at the motion and not at
+  // markup that was never checked.
+  {
+    name: "entity-detail",
+    path: `/${ORG}/${DS}/records/01jm0e000000`,
+    ready: async (page) => {
+      await expect(page.getByTestId("entity-timeline")).toContainText("member added");
+    },
+  },
   {
     name: "reviews",
     path: `/${ORG}/${DS}/reviews`,
@@ -264,6 +274,23 @@ const SCREENS: {
     path: `/${ORG}/${DS}/runs`,
     ready: async (page) => {
       await expect(page.getByTestId("runs-table")).toBeVisible();
+    },
+  },
+  // Run detail in both of its working states, for the same reason as entity
+  // detail: the pipeline rail (#1345) moves here.
+  {
+    name: "run-detail-running",
+    path: `/${ORG}/${DS}/runs/01jm000000000000000000000c`,
+    ready: async (page) => {
+      await expect(page.getByTestId("job-detail")).toBeVisible();
+      await expect(page.getByTestId("job-tasks")).toBeVisible();
+    },
+  },
+  {
+    name: "run-detail-failed",
+    path: `/${ORG}/${DS}/runs/01jm000000000000000000000b`,
+    ready: async (page) => {
+      await expect(page.getByTestId("job-error")).toContainText("transient_io");
     },
   },
   {
