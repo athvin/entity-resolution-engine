@@ -1,0 +1,10 @@
+vendor_id,name,url,tel,addr1,town,region,postcode,modified,persona_id
+v1,NORTHWIND TRADERS,northwindtraders.com,+12065550110,400 Pike Street,Seattle,WA,98101,2026-02-01,N1
+v4,Fabrikam Inc,fabrikram.com,+13125550140,20 Wacker Drive,Chicago,IL,60606,2026-02-04,N4
+v6,Adatum Corp,adatum.com,+14155550900,100 Market Street Ste 300,San Francisco,CA,94105,2026-02-06,N6
+v7,Lucerne Publishing Co,lucernepublishing.com,+14155550900,100 Market Street Ste 300,San Francisco,CA,94105,2026-02-07,N7
+v9,Pinnacle Group,pinnacleroofing.net,+13035550190,300 Colfax Ave,Denver,CO,80202,2026-02-09,N9
+v10,Coho Winery,example.com,+17075550250,60 Vineyard Rd,Napa,CA,94558,2026-02-10,N15
+v12,Prose Ware,prosewareinc.com,,12 Tryon Street,Charlotte,NC,28202,2026-02-12,N12
+v14,Margies Travel,margiestravel.com,+13055550240,40 Ocean Drive,Miami,FL,33139,2026-02-14,N14
+v16,Trey Research,treyresearch.net,+16195550260,2 Torrey Pines Rd,La Jolla,CA,92037,2026-02-16,N16

@@ -173,21 +173,38 @@ model. `compile` hands every config the same constant: `compile_with` never
 consults `config.entity_type`, and the production entry point passes
 `CompileOptions::default()`.
 
-The committed **account** model measures far less full-agreement evidence over
-its four comparisons, so an account config is compiled substantially louder
-than its own reference model — in the direction this section calls the
-expensive mistake. `er-compile/tests/score_scale_calibration.rs` holds the two
-measurements and the reason it is deliberately a measurement rather than a fix:
-the person number earned its value from two independent legs, and only the
-Bayes-factor leg can be run for accounts today, because the committed account
-corpus has no declared truth or trap set to grid-search against. Read that file
-before quoting a number.
+**Accounts have their own scale (#663): 44 bits**, applied by
+`CompileOptions::from_config` when an `entity_type: account` config declares
+none (`ACCOUNT_DEFAULT_FULL_AGREEMENT_BITS`). Two account corpora with declared
+truth bound it. `acct_10` resolves exactly only from 44 bits up: below that, the
+Initech d/b/a pair on a transposed domain is missed. `acct_16` keeps a
+shared-switchboard pair of distinct companies apart only up to 48 bits. The
+person scale, 60, over-merges accounts on both corpora. The account reference
+model's own Bayes-factor sum (21.8) is a lower bound, not the answer: at about
+22 bits true duplicates are missed.
 
-So: on a person config, treat 60 as a calibrated constant, and if a change
-appears to need a different scale the real question is which comparison's
-weight is wrong. On an account config, the scale itself is the open question,
-and `compile` now reads `thresholds.full_agreement_bits` so a corpus with truth
-can be pointed at.
+The scale is only half of it. **The recommended account config carries a
+near-match level on `domain_norm` and `auto_merge: 0.99`**, and the 44 assumes
+both:
+
+```yaml
+entity_type: account
+thresholds: { auto_merge: 0.99, review_low: 0.60 }
+comparisons:
+  company_name_norm: { levels: [exact, jaro_winkler:0.92, null] }
+  domain_norm:       { levels: [exact, jaro_winkler:0.90, null] }
+  phone_e164:        { levels: [exact, null] }
+  addr_postal:       { levels: [exact, null] }
+```
+
+Without the domain level, a true duplicate on a transposed domain and a false
+pair on a shared switchboard carry byte-identical evidence, and no scale or
+threshold separates them. `fixtures/static/acct_10/config_domain_jw.yaml` is
+the worked config, and `er-cli/tests/acct_e2e.rs` gates both corpora. The
+window is narrow (44–48), so a tenant with its own measurement (`er train`)
+should declare `thresholds.full_agreement_bits`. Term-frequency adjustment on
+`phone_e164`, the other candidate discriminator for a shared switchboard, is
+not yet evaluated (#1360).
 
 **The knob only exists on the compile path.** `full_agreement_bits` scales
 parameters as a model is compiled, so it does nothing to a model that was

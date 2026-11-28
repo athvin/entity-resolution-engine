@@ -282,7 +282,22 @@ impl Resolved {
 /// Resolve `acct_10` with `cfg` compiled at `bits` (and optionally an overridden
 /// `auto_merge`).
 fn resolve_acct_10(tag: &str, bits: f64, cfg: &str, auto_merge: Option<f64>) -> Resolved {
-    let tmp = std::env::temp_dir().join(format!("er_cli_acctscale_{tag}_{}", std::process::id()));
+    resolve_scenario("acct_10", tag, bits, cfg, auto_merge)
+}
+
+/// Resolve any three-source account scenario (`crm`, `vendors`, `billing`
+/// under `<scenario>/base/`) with `cfg` compiled at `bits`.
+fn resolve_scenario(
+    scenario: &str,
+    tag: &str,
+    bits: f64,
+    cfg: &str,
+    auto_merge: Option<f64>,
+) -> Resolved {
+    let tmp = std::env::temp_dir().join(format!(
+        "er_cli_acctscale_{scenario}_{tag}_{}",
+        std::process::id()
+    ));
     let _ = std::fs::remove_dir_all(&tmp);
     std::fs::create_dir_all(tmp.join("data")).unwrap();
     let catalog = tmp.join("catalog.ducklake").to_string_lossy().into_owned();
@@ -301,7 +316,7 @@ fn resolve_acct_10(tag: &str, bits: f64, cfg: &str, auto_merge: Option<f64>) -> 
         .map(|s| {
             (
                 (*s).to_string(),
-                std::fs::read_to_string(repo_fixture(&format!("acct_10/base/{s}.csv"))).unwrap(),
+                std::fs::read_to_string(repo_fixture(&format!("{scenario}/base/{s}.csv"))).unwrap(),
             )
         })
         .collect();
@@ -462,7 +477,12 @@ fn the_account_corpus_resolves_exactly_at_a_measured_scale_and_threshold() {
     }
     let truth = truth_partition("acct_10");
 
-    let fitted = resolve_acct_10("fitted", 44.0, JW_CFG, Some(0.99));
+    let fitted = resolve_acct_10(
+        "fitted",
+        er_compile::ACCOUNT_DEFAULT_FULL_AGREEMENT_BITS,
+        JW_CFG,
+        Some(0.99),
+    );
     assert_eq!(
         fitted.clusters, truth,
         "44 bits + a domain near-match level + auto_merge 0.99 must resolve acct_10 exactly"
@@ -651,5 +671,84 @@ fn ignore_words_dictionary_decides_an_account_pair() {
         clusters_without.len(),
         2,
         "dictionary absent: the sole compared field disagrees and the pair stays split"
+    );
+}
+
+/// The second account corpus (#663): `acct_16`, 27 records resolving to 16
+/// accounts with its own ten traps. It bounds the account scale from above,
+/// where `acct_10` bounds it from below.
+const JW16_CFG: &str = "acct_16/config_domain_jw.yaml";
+/// Adatum and Lucerne Publishing: two companies, two records each, sharing a
+/// switchboard number and a suite.
+const ADATUM: [&str; 2] = ["crm:c6", "vendors:v6"];
+const LUCERNE: [&str; 2] = ["crm:c7", "vendors:v7"];
+
+/// At the account default, with the recommended account config (a near-match
+/// level on `domain_norm`, `auto_merge: 0.99`), `acct_16` resolves to its
+/// truth except for the one pair designed to be marginal — Proseware Inc vs
+/// Prose Ware, on different domains with one phone missing, which stays apart
+/// at every scale (a reviewer's call, not an auto-merge). And the shared
+/// switchboard does not fuse.
+#[test]
+fn the_second_account_corpus_resolves_at_the_account_default() {
+    if !enabled() {
+        eprintln!("skipping Account scale (set DEDUPE_E2E_DUCKLAKE=1 to run)");
+        return;
+    }
+    let truth = truth_partition("acct_16");
+    assert_eq!(
+        truth.len(),
+        16,
+        "acct_16 declares 16 accounts over 27 records"
+    );
+    let gray: BTreeSet<String> = ["crm:c12", "vendors:v12"]
+        .iter()
+        .map(|s| (*s).to_string())
+        .collect();
+    let mut expected: BTreeSet<BTreeSet<String>> =
+        truth.iter().filter(|c| **c != gray).cloned().collect();
+    expected.insert(BTreeSet::from(["crm:c12".to_string()]));
+    expected.insert(BTreeSet::from(["vendors:v12".to_string()]));
+
+    let got = resolve_scenario(
+        "acct_16",
+        "default",
+        er_compile::ACCOUNT_DEFAULT_FULL_AGREEMENT_BITS,
+        JW16_CFG,
+        Some(0.99),
+    );
+    assert_eq!(got.clusters, expected, "acct_16 at the account default");
+}
+
+/// The window's upper bound: past it, `acct_16`'s shared switchboard fuses two
+/// distinct companies even with the near-match level and a 0.99 threshold. So
+/// the account default cannot simply be raised to buy recall.
+#[test]
+fn the_account_scale_is_bounded_above_by_the_shared_switchboard() {
+    if !enabled() {
+        eprintln!("skipping Account scale (set DEDUPE_E2E_DUCKLAKE=1 to run)");
+        return;
+    }
+    let fused: BTreeSet<String> = ADATUM
+        .iter()
+        .chain(LUCERNE.iter())
+        .map(|s| (*s).to_string())
+        .collect();
+    let loud = resolve_scenario("acct_16", "loud", 52.0, JW16_CFG, Some(0.99));
+    assert!(
+        loud.clusters.contains(&fused),
+        "at 52 bits the switchboard pair fuses: {:?}",
+        loud.clusters
+    );
+    let at_default = resolve_scenario(
+        "acct_16",
+        "bound",
+        er_compile::ACCOUNT_DEFAULT_FULL_AGREEMENT_BITS,
+        JW16_CFG,
+        Some(0.99),
+    );
+    assert!(
+        !at_default.clusters.contains(&fused),
+        "the default stays below the bound"
     );
 }

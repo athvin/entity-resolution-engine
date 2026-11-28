@@ -1,0 +1,14 @@
+crm_id,company,website,phone,street,city,state,zip,last_modified,persona_id
+c1,Northwind Traders Inc,https://www.northwindtraders.com,(206) 555-0110,400 Pike St,Seattle,WA,98101,2026-01-01,N1
+c2,Contoso Ltd,https://contoso.com,(425) 555-0120,1 Microsoft Way,Redmond,WA,98052,2026-01-02,N2
+c3,Contoso Pharmaceuticals,https://contosopharma.com,(425) 555-0127,1 Microsoft Way,Redmond,WA,98052,2026-01-03,N3
+c4,Fabrikam,https://fabrikam.com,(312) 555-0140,20 Wacker Dr,Chicago,IL,60606,2026-01-04,N4
+c5,Tailspin Toys,https://tailspintoys.com,(503) 555-0150,77 Burnside Ave,Portland,OR,97209,2026-01-05,N5
+c6,Adatum Corporation,https://adatum.com,(415) 555-0900,100 Market St Suite 300,San Francisco,CA,94105,2026-01-06,N6
+c7,Lucerne Publishing,https://lucernepublishing.com,(415) 555-0900,100 Market St Suite 300,San Francisco,CA,94105,2026-01-07,N7
+c8,Pinnacle Group,https://pinnaclegroup.com,(512) 555-0180,9 Congress Ave,Austin,TX,78701,2026-01-08,N8
+c10,Blue Yonder Airlines,https://example.com,(617) 555-0200,5 Logan Way,Boston,MA,02128,2026-01-10,N10
+c11,Litware,https://litware.com,(919) 555-0210,8 Research Dr,Durham,NC,27709,2026-01-11,N11
+c12,Proseware Inc,https://proseware.com,(704) 555-0220,12 Tryon St,Charlotte,NC,28202,2026-01-12,N12
+c13,Woodgrove Bank,https://woodgrovebank.com,(212) 555-0230,1 Wall St,New York,NY,10005,2026-01-13,N13
+c14,Margie's Travel,https://margiestravel.com,(305) 555-0240,40 Ocean Dr,Miami,FL,33139,2026-01-14,N14

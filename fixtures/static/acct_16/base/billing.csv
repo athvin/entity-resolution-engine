@@ -1,0 +1,6 @@
+billing_id,account_name,web,telephone,address_line1,city,state_code,postal,updated_at,persona_id
+b1,"Northwind Traders, Incorporated",www.northwindtraders.com,206.555.0110,400 Pike St.,Seattle,WA,98101,2026-03-01,N1
+b2,Contoso Limited,www.contoso.com,425.555.0120,1 Microsoft Way,Redmond,WA,98052,2026-03-02,N2
+b5,Wingtip Group,www.tailspintoys.com,503.555.0150,77 Burnside Ave.,Portland,OR,97209,2026-03-05,N5
+b11,Litware Inc,www.litware.com,,8 Research Dr.,Durham,NC,27709,2026-03-11,N11
+b13,WGB Financial,www.woodgrovebank.com,212.555.0230,1 Wall St.,New York,NY,10005,2026-03-13,N13
