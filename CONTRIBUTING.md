@@ -112,3 +112,14 @@ make clean
 This removes the Cargo build cache (`rust/target`). Raw logs, exports,
 generated corpora and temporary scripts stay out of Git; keep durable
 measurements and methodology in the performance guide.
+
+## Pull requests from forks
+
+Outside contributions are welcome. A maintainer approves each fork pull
+request's workflows before they run (the repository's fork-PR policy is
+`all_external_contributors`). A fork PR receives no repository secrets, so its
+Rust build compiles without the shared R2 compile cache, using GitHub's
+branch-scoped cache instead: slower, but it reaches the same green gate.
+Infrastructure plans skip on a fork, because they need cloud credentials a
+fork is never issued.
+
