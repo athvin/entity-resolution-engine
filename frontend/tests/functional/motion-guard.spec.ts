@@ -1,0 +1,112 @@
+import { expect, test, type Page } from "@playwright/test";
+
+import { DS, framesSettled, login, ORG, triageOrg, USERS } from "./helpers";
+import {
+  animationsSettled,
+  countViewTransitions,
+  recordAnimations,
+  seenAnimations,
+  viewTransitions,
+} from "./motion";
+
+/**
+ * The keyboard paths start no motion (#1344).
+ *
+ * motion.md's frequency gate makes this a rule, not a taste: a keyboard
+ * shortcut is pressed hundreds of times a day, and "a keyboard-initiated
+ * action is a disqualifier". The inbox's j/k/m/n/x and the ⌘K palette are the
+ * two such surfaces. Every later child of #1343 adds motion somewhere near
+ * them: a band scale beside the verdict buttons, receipts that follow a job,
+ * and a view-transition morph into the run page. This spec is what keeps any of
+ * that from leaking onto a key press.
+ *
+ * Desktop only, because that is where the keys are; phones triage by swipe,
+ * which is a gesture and is allowed to move.
+ */
+
+/**
+ * The house's loading indicators: a skeleton's sheen, the `Working` dots and a
+ * spinner. They say "waiting for data" rather than animating a change, and a
+ * key press can legitimately reveal one: j onto a pair whose records are not
+ * loaded yet shows the field grid's skeleton for as long as the fetch takes.
+ * So they are not charged to the key. Anything else is, `pulse` included,
+ * which is off the house scale.
+ */
+const LOADING_INDICATORS = new Set(["sheen", "working", "spin"]);
+
+/** The animations an action started, less the loading indicators it revealed. */
+async function motionStarted(page: Page): Promise<string[]> {
+  return (await seenAnimations(page)).filter((name) => !LOADING_INDICATORS.has(name));
+}
+
+/** The active review's keys, which is what each verdict or cursor key changes. */
+const activeReview = (page: Page) =>
+  page.getByTestId("review-list").locator("[aria-current=true]").textContent();
+
+test.describe("keyboard paths start no motion", () => {
+  test.skip(({ isMobile }) => isMobile, "the keyboard paths are the desktop surface");
+
+  // A detector breaks by noticing nothing, which reads exactly like a clean
+  // pass. So the instruments are proved here, on this browser, before the two
+  // tests below are allowed to mean anything.
+  test("the instruments notice an animation and a view transition", async ({ page }) => {
+    await countViewTransitions(page);
+    await login(page, USERS.steward);
+    await page.goto(`/${ORG}/${DS}/dashboard`);
+    await expect(page.getByTestId("dashboard")).toBeVisible();
+    await animationsSettled(page);
+    await recordAnimations(page);
+    await page.evaluate(() => {
+      const probe = document.createElement("div");
+      probe.className = "animate-rise-in";
+      probe.textContent = "probe";
+      document.body.append(probe);
+    });
+    await expect.poll(() => seenAnimations(page)).toContain("rise-in");
+    await page.evaluate(() => document.startViewTransition(() => undefined).finished);
+    expect(await viewTransitions(page)).toBe(1);
+  });
+
+  test("the inbox's j, k, m, n and x move nothing", async ({ page }, testInfo) => {
+    await countViewTransitions(page);
+    await login(page, USERS.steward);
+    // The project's own writable queue: m, n and x resolve for real.
+    await page.goto(`/${triageOrg(testInfo.project.name)}/${DS}/reviews`);
+    await expect(page.getByTestId("decision-panel")).toBeVisible();
+    await animationsSettled(page);
+    await recordAnimations(page);
+    for (const key of ["j", "k", "m", "n", "x"]) {
+      const before = await activeReview(page);
+      await page.keyboard.press(key);
+      // Every one of these keys moves the cursor: j and k by a row, and a
+      // verdict by resolving the active review out of the list.
+      await expect.poll(() => activeReview(page)).not.toBe(before);
+      await framesSettled(page);
+    }
+    expect(await motionStarted(page)).toEqual([]);
+    expect(await viewTransitions(page)).toBe(0);
+  });
+
+  test("⌘K opens, filters and navigates with nothing moving", async ({ page }) => {
+    await countViewTransitions(page);
+    await login(page, USERS.steward);
+    await page.goto(`/${ORG}/${DS}/dashboard`);
+    await expect(page.getByTestId("dashboard")).toBeVisible();
+    await animationsSettled(page);
+    await recordAnimations(page);
+    await page.keyboard.press("ControlOrMeta+k");
+    const input = page.getByPlaceholder("Search records, pages, commands…");
+    await expect(input).toBeVisible();
+    // "insights" names one page and no command, so Enter has one place to go.
+    await input.pressSequentially("insights");
+    await framesSettled(page);
+    // The palette opening and filtering: nothing moved.
+    expect(await motionStarted(page)).toEqual([]);
+    await page.keyboard.press("Enter");
+    await expect(page).toHaveURL(new RegExp(`/${ORG}/${DS}/insights$`));
+    // The navigation itself: no transition. (What the destination page does
+    // once it has loaded its own data is that page's business, and the
+    // seen-while-watching rule's, not this spec's.)
+    expect(await viewTransitions(page)).toBe(0);
+  });
+});

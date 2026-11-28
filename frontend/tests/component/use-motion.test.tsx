@@ -89,10 +89,9 @@ describe("useObservedChange", () => {
 
   it("uses the equality it is given, so a refetched object with the same content is no change", () => {
     const sameRow = (a: { state: string }, b: { state: string }) => a.state === b.state;
-    const { result, rerender } = renderHook(
-      ({ current }) => useObservedChange(current, sameRow),
-      { initialProps: { current: { state: "running" } } },
-    );
+    const { result, rerender } = renderHook(({ current }) => useObservedChange(current, sameRow), {
+      initialProps: { current: { state: "running" } },
+    });
     rerender({ current: { state: "running" } });
     expect(result.current).toBe(0);
     rerender({ current: { state: "failed" } });
