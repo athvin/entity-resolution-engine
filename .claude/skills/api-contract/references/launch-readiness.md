@@ -37,8 +37,9 @@ The derivation over-approximates: a helper's every status counts.
 ## Supported boundaries
 
 - **Entity types:** `person` and `account`, fixed per dataset, through the
-  canonical attributes the docs page lists. Arbitrary schemas are not supported
-  (#547 owns generalisation).
+  canonical attributes the docs page lists. Arbitrary schemas and a third entity
+  model are **not** planned until a customer needs one (#547's decision); what
+  each stage supports per type is the matrix below.
 - **Size:** 10,000 records per JSON push; one file import up to the deployment's
   import cap (256 MiB default); larger files through uploads — 64 MiB parts,
   10,000 parts, 24 h session.
@@ -56,5 +57,40 @@ Still open, each owned by its ticket:
 - [ ] alarms reach a human (confirmed SNS subscriber) — #1056
 - [ ] production mail through SES — #943, then the login probe #938
 - [ ] WAF body-inspecting groups in BLOCK — #951
-- [ ] dispatcher resources verified under load — #820
-- [ ] public-repo disclosure review — #632
+- [x] dispatcher resources verified under load — #820 (#1353: 8.5 MiB peak working set; a mid-ingest restart recovered in 4 s)
+- [x] public-repo disclosure review — #632 (#1359: accepted as published; fork PRs build without secrets)
+
+## Person × account support (#547)
+
+Audited 2026-11-28 by reading every stage's branch on `entity_type` and the
+tests that cover it. **Red cells are tickets**, and a cell turns green only
+when its ticket lands with an account test. Account data lives in the `acct_*`
+standardized and golden relations; membership, scores, entities and events are
+shared.
+
+| Stage | Person | Account | Owner |
+|---|---|---|---|
+| config validate / publish | ✓ | ✓ — type fixed at dataset create (#1266) | — |
+| ingest | ✓ | ✓ | — |
+| standardize | ✓ | ✓ | — |
+| match, full | ✓ | ✓ — own scale, 44 bits (#663) | — |
+| match, incremental | ✓ | untested | #1372 |
+| reconcile / clustering | ✓ | ✓ | — |
+| golden / survivorship | ✓ | ✓ except overrides | #1370 |
+| correction pass | ✓ | untested; inherits the override gap | #1370, #1372 |
+| resolve (`POST …/resolve`) | ✓ HTTP-tested | ✓ (#529) | — |
+| golden-records list / detail, duplicates | ✓ | ✓ library-tested; HTTP untested | #1372 |
+| records, review merge-group | ✓ | ✗ 503 | #1366 |
+| metrics, data-quality | ✓ | ✗ 503, person completeness columns | #1367 |
+| match-preview, blocking-estimate | ✓ | ✗ person corpus only | #1368 |
+| merge-preview | ✓ | ✓ | — |
+| entity links, entity events | ✓ | ✓ (shared tables) | — |
+| exports (job) | ✓ | ✗ type read from an env key nothing sets | #1371 |
+| profile (job) | ✓ | ✗ same cause; CLI arm untested | #1371, #1372 |
+| train | ✓ | ✗ silently no-ops | #1369 |
+| `er doctor` | ✓ | ✓ (#664) | — |
+
+The pattern every fix follows already exists: choose the relation from
+`config.entity_type` (or `dataset.entity_type` on a read), as standardize,
+resolve and `connected_records` do. A hardcoded `int_std_records` or
+`golden_records` with no account arm is the bug shape to grep for.
