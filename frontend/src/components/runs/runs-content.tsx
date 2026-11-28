@@ -3,20 +3,14 @@
 import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Loader2, Play } from "lucide-react";
+import { Play } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
-import {
-  effectiveRole,
-  useJobs,
-  useRuns,
-  useSession,
-  type JobRow,
-  type RunRow,
-} from "@/lib/query/hooks";
+import { effectiveRole, useJobs, useRuns, useSession, type RunRow } from "@/lib/query/hooks";
 import { useSubmitJob } from "@/lib/query/steward";
+import { JobRail } from "./pipeline-rail";
 import { RunCost } from "./run-cost";
 import { useConfigSegments } from "@/lib/query/blocking";
 import { RUN_KINDS } from "@/lib/domain/run-kinds";
@@ -38,7 +32,6 @@ export function StateChip({ state }: { state: string }) {
         state === "canceled" && "bg-muted text-muted-foreground",
       )}
     >
-      {ACTIVE.has(state) && <Loader2 className="size-3 animate-spin" />}
       {state}
     </span>
   );
@@ -48,11 +41,6 @@ function duration(run: RunRow): string {
   if (typeof run.started_at !== "string" || typeof run.ended_at !== "string") return "—";
   const seconds = Math.round((Date.parse(run.ended_at) - Date.parse(run.started_at)) / 1000);
   return Number.isFinite(seconds) && seconds >= 0 ? `${String(seconds)}s` : "—";
-}
-
-function lastStage(job: JobRow): string {
-  const stages = job.progress?.stages;
-  return stages?.length ? (stages[stages.length - 1]?.stage ?? "") : "";
 }
 
 /** Runs & jobs monitor (design §5.4), read-only in M2 plus cancel/resume on detail. */
@@ -195,11 +183,10 @@ export function RunsContent({ org }: { org: string }) {
         <Link href={`/${org}/${ds}/runs/${activeJob.id}`} data-testid="active-job-link">
           <Card className="border-primary/40">
             <CardContent className="flex flex-wrap items-center gap-3 p-4 text-sm">
-              <Loader2 className="size-4 animate-spin" />
               <span className="font-medium">{activeJob.kind}</span>
               <StateChip state={activeJob.state} />
-              <span className="text-muted-foreground">{lastStage(activeJob)}</span>
-              <span className="text-muted-foreground ml-auto text-xs">watch →</span>
+              <JobRail org={org} ds={ds} job={activeJob} />
+              <span className="text-muted-foreground text-xs">watch →</span>
             </CardContent>
           </Card>
         </Link>

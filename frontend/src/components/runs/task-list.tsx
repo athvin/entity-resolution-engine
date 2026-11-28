@@ -42,6 +42,7 @@ export function TaskList({
   jobId,
   canRetry,
   jobActive,
+  jobState,
 }: {
   org: string;
   ds: string;
@@ -50,6 +51,9 @@ export function TaskList({
   canRetry: boolean;
   /** Whether the JOB can still move — what gates the polling, see the hook. */
   jobActive: boolean;
+  /** The job's state, for the one thing an empty ledger cannot say on its own:
+   * whether the job simply has not been planned yet. Absent reads as finished. */
+  jobState?: string;
 }) {
   const tasks = useJobTasks(org, ds, jobId, jobActive);
   const clear = useClearTask(org, ds, jobId);
@@ -84,8 +88,11 @@ export function TaskList({
       <CardContent className="p-4 pt-2 lg:p-6 lg:pt-2">
         {live.length === 0 ? (
           <p className="text-muted-foreground text-sm">
-            This job has no task ledger — it ran before the ledger existed, or its kind has no
-            compiled graph.
+            {jobState === "queued" || jobState === "dispatching"
+              ? // The server writes the ledger when it plans the job at
+                // dispatch; until then an empty one is the truth, not a gap.
+                "Queued. Its tasks appear when it starts."
+              : "This job has no task ledger — it ran before the ledger existed, or its kind has no compiled graph."}
           </p>
         ) : (
           <ol className="flex flex-col gap-2" data-testid="task-rows">

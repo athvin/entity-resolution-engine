@@ -173,6 +173,14 @@
   }
 }
 
+/* `bar-grow` turned on its side, for a line that runs down rather than
+ * across: the run rail's connector in its narrow layout (runs/pipeline-rail). */
+@keyframes bar-grow-y {
+  from {
+    transform: scaleY(0);
+  }
+}
+
 @keyframes mark-in {
   from {
     opacity: 0;
@@ -231,6 +239,10 @@
   --animate-scale-in: scale-in var(--duration-base) var(--motion-ease-emphasized) both;
   --animate-lift-in: lift-in var(--duration-slow) var(--motion-ease-emphasized) both;
   --animate-bar-grow: bar-grow var(--duration-deliberate) var(--motion-ease-emphasized) both;
+  /* A connector filling as the step before it finishes: a state change the
+   * reader registers rather than reads, so `slow`, not `deliberate`. */
+  --animate-rail-fill: bar-grow var(--duration-slow) var(--motion-ease-emphasized) both;
+  --animate-rail-fill-y: bar-grow-y var(--duration-slow) var(--motion-ease-emphasized) both;
   --animate-mark-in: mark-in var(--duration-slow) var(--motion-ease-emphasized) both;
   --animate-working: working 1.1s ease-in-out infinite;
 

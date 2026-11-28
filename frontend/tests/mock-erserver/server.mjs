@@ -152,6 +152,17 @@ const MOCK_STAGES = {
   apply_approved: ["stage_approved"],
 };
 
+/**
+ * The orgs whose submitted jobs RUN (#1345).
+ *
+ * Everywhere else a submitted job stays queued, which several journeys rely on:
+ * an in-flight job is what disables Run-now. In these orgs a submitted job
+ * advances one task per GET of its ledger, so the run page's rail has a real
+ * progression to follow, in order, with no clock. It stops at `succeeded`,
+ * and a terminal job's ledger is no longer polled, so nothing spins forever.
+ */
+const WATCH_ORGS = new Set(["watch-dev", "watch-ios", "watch-android"]);
+
 /** The tasks that run in the dispatcher rather than a pod (§3.6). */
 const MOCK_CONTROL_TASKS = new Set([
   "register_model",
@@ -171,12 +182,18 @@ const MOCK_CONTROL_TASKS = new Set([
  * A succeeded job has every task succeeded; a failed one fails at its last
  * stage with the job's own error class; a running one is mid-way.
  */
-function mockTasks(job, clearedFrom) {
+function mockTasks(job, clearedFrom, advancing) {
   const stages = MOCK_STAGES[job.kind];
   if (!stages) return [];
+  // A queued job has no ledger yet: the server writes every task row in one
+  // transaction when the job is planned at dispatch (`taskpg::plan`), so until
+  // then there is nothing to read. This mock used to return a two-thirds-done
+  // ledger for a job that had not started.
+  if (job.state === "queued") return [];
   const cleared = clearedFrom?.[job.id];
   const clearedAt = cleared ? stages.indexOf(cleared) : -1;
-  // Where the run has got to. A cleared job is back at the cleared task.
+  // Where the run has got to. A cleared job is back at the cleared task; a
+  // watch-org job is wherever its polls have moved it.
   const frontier =
     clearedAt >= 0
       ? clearedAt
@@ -184,7 +201,9 @@ function mockTasks(job, clearedFrom) {
         ? stages.length
         : job.state === "failed" || job.state === "canceled"
           ? stages.length - 1
-          : Math.min(2, stages.length - 1);
+          : typeof advancing?.[job.id] === "number"
+            ? advancing[job.id]
+            : Math.min(2, stages.length - 1);
   return stages.map((task, i) => {
     const settled = i < frontier;
     const isFrontier = i === frontier;
@@ -320,6 +339,10 @@ export function initialState() {
     /// the cleared suffix pending again rather than silently re-reporting the
     /// old states.
     clearedFrom: {},
+    // Watch-org jobs (WATCH_ORGS): job id -> the index of the task it is on,
+    // -1 while queued. Kept off the job row, which may carry only the fields
+    // the `job` entity declares (tests/unit/mock-fabrication.test.ts).
+    advancing: {},
     // Per-org dataset rows; `datasetsFor` seeds each org's on first read.
     // Only `datasets-dev` declares its own, because it is the one org with
     // more than the convergence sweep's single `default`.
@@ -1141,6 +1164,11 @@ export function initialState() {
     // Starting a run takes the org's one writer slot; sharing an org with the
     // Runs page's Run-now test would disable whichever button ran second.
     "palette-dev",
+    // The run rail's orgs (#1345): a job started in one advances one task per
+    // poll of its ledger (`WATCH_ORGS`), one org per device project.
+    "watch-dev",
+    "watch-ios",
+    "watch-android",
   ]) {
     state.orgs[org] = {
       id: `uuid-${org}`,
@@ -2601,6 +2629,8 @@ const server = http.createServer((req, res) => {
         error_detail: null,
       };
       (state.jobs[match[1]] ??= []).unshift(job);
+      // In a watch org the job runs, one task per ledger poll (WATCH_ORGS).
+      if (WATCH_ORGS.has(match[1]) && kind !== "train") state.advancing[job.id] = -1;
       return send(res, 202, job);
     }
     if (
@@ -2639,7 +2669,18 @@ const server = http.createServer((req, res) => {
     ) {
       const job = (state.jobs[match[1]] ?? []).find((row) => row.id === match[2]);
       if (!job) return send(res, 404, { detail: "not found" });
-      return send(res, 200, { tasks: mockTasks(job, state.clearedFrom) });
+      // A watch-org job moves one task per poll: planned (running at its first
+      // task) on the first read, done after the last. The job row moves with
+      // it, so the job and its ledger never disagree.
+      const stages = MOCK_STAGES[job.kind] ?? [];
+      const at = state.advancing[job.id];
+      if (typeof at === "number" && (job.state === "queued" || job.state === "running")) {
+        state.advancing[job.id] = Math.min(at + 1, stages.length);
+        job.state = state.advancing[job.id] >= stages.length ? "succeeded" : "running";
+        job.run_id = job.id;
+        job.attempt = 1;
+      }
+      return send(res, 200, { tasks: mockTasks(job, state.clearedFrom, state.advancing) });
     }
     if (
       (match =

@@ -84,6 +84,11 @@ export function useMotionAllowed(): boolean {
  * absorbed without counting: the reader was not watching, so when they come
  * back the new state is simply there.
  *
+ * `undefined` means "not known yet", which is what a query's data is before it
+ * lands, so the first defined value is still the first value: data arriving is
+ * not a change. A consumer can therefore observe `query.data?.state` from the
+ * first render without the load itself reading as the run moving.
+ *
  * Use the count as the `key` of the element that moves, and add the animation
  * class only when it is non-zero. A new key remounts the element, which
  * restarts its CSS animation; zero means no class, so the first render carries
@@ -108,7 +113,8 @@ export function useObservedChange<T>(
     // React's pattern for adjusting state to a changed input during render:
     // the update is applied before anything commits, so no frame ever shows
     // the stale count.
-    const next = { value, seen: visible ? observed.seen + 1 : observed.seen };
+    const counts = visible && observed.value !== undefined;
+    const next = { value, seen: counts ? observed.seen + 1 : observed.seen };
     setObserved(next);
     return next.seen;
   }
