@@ -3792,19 +3792,35 @@ const DOCTOR_RELATIONS: [&str; 12] = [
     "ingest_batches",
 ];
 
+/// The relations `doctor` probes for this entity type (#664). An account
+/// tenant never writes the person standardized and golden relations; it writes
+/// their `acct_` counterparts, so probing the person names reported three false
+/// absences and `ok: false` on a healthy account lake. The entity-agnostic
+/// relations are shared by both.
+fn doctor_relations(entity_type: er_config::EntityType) -> [&'static str; 12] {
+    DOCTOR_RELATIONS.map(|name| match (entity_type, name) {
+        (er_config::EntityType::Account, "int_std_records") => "acct_int_std_records",
+        (er_config::EntityType::Account, "golden_records") => "acct_golden_records",
+        (er_config::EntityType::Account, "golden_lineage") => "acct_golden_lineage",
+        _ => name,
+    })
+}
+
 /// A read-only health report over the lake + config (`er doctor`): the config
 /// fingerprint + versions, each lake relation's presence and row count, and the
 /// latest run's status. `ok` is true once the core resolved relations
-/// (`int_std_records`, `entity_membership`, `golden_records`) are all present —
+/// (`int_std_records`, `entity_membership`, `golden_records`, or their `acct_`
+/// counterparts on an account config) are all present —
 /// i.e. the pipeline has produced output — so a fresh, unpopulated lake reports
 /// `ok: false` with every relation absent rather than erroring.
 ///
 /// # Errors
 /// Propagates a non-missing-table lake query error (a genuinely broken lake).
 pub fn doctor(session: &Session, config: &Config) -> Result<serde_json::Value> {
-    let mut relations = Vec::with_capacity(DOCTOR_RELATIONS.len());
+    let probed = doctor_relations(config.entity_type);
+    let mut relations = Vec::with_capacity(probed.len());
     let mut present: std::collections::BTreeMap<&str, bool> = std::collections::BTreeMap::new();
-    for name in DOCTOR_RELATIONS {
+    for name in probed {
         let count = session.relation_row_count(name)?;
         present.insert(name, count.is_some());
         relations.push(serde_json::json!({
@@ -3813,7 +3829,8 @@ pub fn doctor(session: &Session, config: &Config) -> Result<serde_json::Value> {
             "rows": count.unwrap_or(0),
         }));
     }
-    let ok = ["int_std_records", "entity_membership", "golden_records"]
+    let [_, std_records, _, membership, _, _, golden, ..] = probed;
+    let ok = [std_records, membership, golden]
         .iter()
         .all(|n| present.get(n).copied().unwrap_or(false));
 
