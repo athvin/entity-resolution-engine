@@ -59,7 +59,7 @@ export interface TaskInstance {
   termination_reason: string | null;
   /** er-errors' seven classes plus the executor's four. */
   error_class: string | null;
-  /** Chain-flattened text (errfmt::chain), truncated to 2000 chars. */
+  /** Why this try failed, as the API reports it: the chain-flattened error (errfmt::chain), truncated to 2000 chars. Read it from GET …/jobs/{job_id}/tasks; raw pod logs are not served (they can carry record values). */
   error_detail: string | null;
   /** The dispatcher process epoch (UUIDv7 minted at start) that claimed the launch; adoption rewrites it. */
   owner_epoch: string | null;

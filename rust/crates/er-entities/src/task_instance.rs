@@ -62,7 +62,7 @@ pub struct TaskInstance {
     pub termination_reason: Option<String>,
     /// er-errors' seven classes plus the executor's four.
     pub error_class: Option<String>,
-    /// Chain-flattened text (errfmt::chain), truncated to 2000 chars.
+    /// Why this try failed, as the API reports it: the chain-flattened error (errfmt::chain), truncated to 2000 chars. Read it from GET …/jobs/{job_id}/tasks; raw pod logs are not served (they can carry record values).
     pub error_detail: Option<String>,
     /// The dispatcher process epoch (UUIDv7 minted at start) that claimed the launch; adoption rewrites it.
     pub owner_epoch: Option<String>,
@@ -162,7 +162,7 @@ pub struct TaskInstanceWire {
     pub termination_reason: Option<String>,
     /// er-errors' seven classes plus the executor's four.
     pub error_class: Option<String>,
-    /// Chain-flattened text (errfmt::chain), truncated to 2000 chars.
+    /// Why this try failed, as the API reports it: the chain-flattened error (errfmt::chain), truncated to 2000 chars. Read it from GET …/jobs/{job_id}/tasks; raw pod logs are not served (they can carry record values).
     pub error_detail: Option<String>,
     /// The dispatcher process epoch (UUIDv7 minted at start) that claimed the launch; adoption rewrites it.
     pub owner_epoch: Option<String>,
