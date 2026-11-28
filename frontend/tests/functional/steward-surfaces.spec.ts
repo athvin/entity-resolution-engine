@@ -1,14 +1,7 @@
 import { expect, test } from "@playwright/test";
 
-import { DS, login, ORG, ORG_MUTABLE, USERS } from "./helpers";
-
-// Which multi-member acme entity each project unmerges — one per project so
-// parallel runs never race on the same entity (every third index is multi).
-const UNMERGE_ENTITY: Record<string, string> = {
-  "desktop-chromium": "01jm0e000003",
-  "mobile-safari": "01jm0e000006",
-  "mobile-chrome": "01jm0e000009",
-};
+import { DS, login, ORG, ORG_MUTABLE, USERS, watchOrg } from "./helpers";
+import { recordAnimations, seenAnimations } from "./motion";
 
 test.describe("sources & imports", () => {
   test("lists configured sources from the active config", async ({ page }) => {
@@ -179,24 +172,68 @@ test.describe("schedules", () => {
 });
 
 test.describe("unmerge", () => {
-  test("a steward splits a record out of a merged entity", async ({ page }, testInfo) => {
-    const entityId = UNMERGE_ENTITY[testInfo.project.name];
-    if (!entityId) throw new Error(`no unmerge fixture for ${testInfo.project.name}`);
+  // In the project's watch org (#1346), where the split's apply job runs,
+  // one task per poll of its ledger, and the split lands when it does, as on
+  // the server. It used to run in acme-dev, where the mock removed the member
+  // the moment Unmerge was pressed, which is the opposite of what happens.
+  test("a steward splits a record out, and the split lands with its apply job", async ({
+    page,
+  }, testInfo) => {
+    test.setTimeout(90_000);
+    const org = watchOrg(testInfo.project.name);
     await login(page, USERS.steward);
-    await page.goto(`/${ORG}/${DS}/records/${entityId}`);
+    await page.goto(`/${org}/${DS}/records/01jm0e000000`);
     await expect(page.getByTestId("entity-view")).toContainText("2 source records");
 
-    const webformsMember = page.locator("[data-testid^=mark-webforms]");
-    await webformsMember.check();
-    await page.getByTestId("unmerge-button").click();
-    await expect(page.getByTestId("unmerge-status")).toContainText(
-      "unmerge applied — 1 never-rule",
+    await page.locator("[data-testid^=mark-webforms]").check();
+    // Before anything is sent: what will happen, said once.
+    await expect(page.getByTestId("split-preview")).toContainText(
+      "1 record will leave this entity",
     );
-    // The invalidated refetch shows the member gone (the mock applies instantly;
-    // the real engine shows it after the reconcile the message references).
-    await expect(page.getByTestId("entity-members")).not.toContainText("webforms", {
-      timeout: 10_000,
+    await page.getByTestId("unmerge-button").click();
+
+    // Pressing removes nothing: the split is a lake change, and waits for its job.
+    await expect(page.getByTestId("unmerge-receipt-text")).toContainText(
+      "1 never-match rule written",
+    );
+    await expect(page.locator("[data-testid^=split-requested-webforms]")).toBeVisible();
+    await recordAnimations(page);
+    await expect(page.getByTestId("entity-members").locator("tbody")).toContainText("webforms");
+
+    // The job runs; when it lands, the next read has the record gone, and both
+    // the receipt and the history say so.
+    await expect(page.getByTestId("unmerge-receipt-text")).toContainText("left this entity", {
+      timeout: 60_000,
     });
+    // The table, not the card: the receipt under it names the record that left.
+    await expect(page.getByTestId("entity-members").locator("tbody")).not.toContainText("webforms");
+    await expect(page.getByTestId("event-member_removed")).toContainText(
+      "left when the records were re-clustered",
+    );
+    // The row folded away as the read showed it gone, and the history line rose in.
+    const seen = await seenAnimations(page);
+    expect(seen).toContain("row-leave");
+    expect(seen).toContain("rise-in");
+    // That exit moves the row and never fades it, so the muted text in a leaving
+    // row keeps its contrast at every frame (motion.md, Trap 3). Read from the
+    // shipped stylesheet, not assumed.
+    const exitFades = await page.evaluate(() => {
+      for (const sheet of Array.from(document.styleSheets)) {
+        let rules: CSSRuleList;
+        try {
+          rules = sheet.cssRules;
+        } catch {
+          continue;
+        }
+        for (const rule of Array.from(rules)) {
+          if (rule instanceof CSSKeyframesRule && rule.name === "row-leave") {
+            return rule.cssText.includes("opacity");
+          }
+        }
+      }
+      return null;
+    });
+    expect(exitFades).toBe(false);
   });
 
   test("viewers see no unmerge controls", async ({ page }) => {

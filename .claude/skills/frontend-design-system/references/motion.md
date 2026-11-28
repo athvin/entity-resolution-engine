@@ -83,6 +83,16 @@ The new key remounts the element, which restarts its CSS animation, and the CSS
 reduced-motion clamp applies as it does to any `animate-*` class. Pass an
 `equals` for anything structural, or every refetched object counts as a change.
 
+Two more hooks follow the same rules, `undefined` included, for lists:
+
+- **`useLeaving(rows, keyOf)`** is the removal queue an exit needs. A row a
+  fresh read no longer holds stays in its old place, marked `leaving`, long
+  enough for `animate-row-leave`, then goes. That keyframe folds the row with
+  a transform and never touches opacity, so muted text in it keeps its
+  contrast at every frame.
+- **`useArrivals(keys)`** marks the keys that arrived while watched, for an
+  entrance class.
+
 `useMotionAllowed()` is for the motion that clamp cannot reach: a Web Animations
 call, a `motion/react` animation, a `document.startViewTransition` started by
 hand. It is false under reduced motion, in a hidden tab, and on the server.
@@ -112,6 +122,23 @@ advances a job one task per poll of its ledger (`WATCH_ORGS` in
 queued, which other journeys rely on. `tests/functional/run-rail.spec.ts` is
 the journey: watched, revisited, under reduced motion, and a reader parked at
 the page's foot.
+
+### The receipt: a lake change, followed to where it lands
+
+An unmerge (`records/unmerge-receipt.tsx`) is the pattern for any steward
+action that is really a job.
+
+- **Pressing removes nothing.** The ticked rows say "split requested", and the
+  line under the list (the same line that previewed what the press would do,
+  kept below the list so ticking never moves a row) follows the
+  `apply_corrections` job on the compact rail.
+- **When the job is seen to finish, the entity is read again.** The receipt
+  reports what that read shows (`departures`), not what was planned, because
+  re-clustering decides where records go. The departed rows fold away and the
+  history's new line rises in.
+- **A merge does the same with `arrivals`** (#1347).
+- **To test it,** unmerge in a watch org: the mock's split waits for its
+  apply job, as on the server. Elsewhere it lands at once.
 
 ### Page transitions
 

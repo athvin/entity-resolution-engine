@@ -126,11 +126,13 @@
   --stagger-step: 55ms;
 
   /* Entrances decelerate hard — the element is already on its way in by the
-   * time you notice it. There is no matching exit curve because nothing here
-   * animates on the way out: an exit has to outlive its own state entry,
-   * which means either a removal queue or `motion/react` and its
-   * reduced-motion guard. Add one with the first thing that needs it. */
+   * time you notice it. */
   --motion-ease-emphasized: cubic-bezier(0.2, 0, 0, 1);
+  /* Exits accelerate away: slow to start, so the eye registers what is going,
+   * then gone. An exit has to outlive its own state entry, so it needs a
+   * removal queue (`useLeaving` in src/lib/use-motion.ts); the first thing
+   * that leaves is an unmerged member's row (#1346). */
+  --motion-ease-exit: cubic-bezier(0.3, 0, 0.8, 0.15);
 }
 
 /* Only `transform` and `opacity` are animated: both are compositor-friendly,
@@ -170,6 +172,15 @@
 @keyframes bar-grow {
   from {
     transform: scaleX(0);
+  }
+}
+
+/* A row folding away as it leaves a list: transform only, so muted text in
+ * it never passes through partial opacity (Trap 3), and the axe contrast
+ * check reads it at full contrast mid-exit. Paired with `origin-top`. */
+@keyframes row-leave {
+  to {
+    transform: scaleY(0);
   }
 }
 
@@ -233,6 +244,7 @@
 
 @theme inline {
   --ease-emphasized: var(--motion-ease-emphasized);
+  --ease-exit: var(--motion-ease-exit);
 
   --animate-fade-in: fade-in var(--duration-base) var(--motion-ease-emphasized) both;
   --animate-rise-in: rise-in var(--duration-base) var(--motion-ease-emphasized) both;
@@ -243,6 +255,7 @@
    * reader registers rather than reads, so `slow`, not `deliberate`. */
   --animate-rail-fill: bar-grow var(--duration-slow) var(--motion-ease-emphasized) both;
   --animate-rail-fill-y: bar-grow-y var(--duration-slow) var(--motion-ease-emphasized) both;
+  --animate-row-leave: row-leave var(--duration-base) var(--motion-ease-exit) both;
   --animate-mark-in: mark-in var(--duration-slow) var(--motion-ease-emphasized) both;
   --animate-working: working 1.1s ease-in-out infinite;
 

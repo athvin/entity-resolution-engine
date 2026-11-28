@@ -94,7 +94,7 @@ test.describe("golden records", () => {
     await expect(page.getByTestId("lineage-email")).toContainText("from crm:C-5000");
     await expect(page.getByTestId("lineage-email")).toContainText("source_priority");
     await expect(page.getByTestId("entity-members")).toContainText("webforms");
-    await expect(page.getByTestId("entity-timeline")).toContainText("member added");
+    await expect(page.getByTestId("entity-timeline")).toContainText("joined");
   });
 
   test("an unknown entity is a designed state, not an error page", async ({ page }) => {
@@ -109,9 +109,22 @@ test.describe("golden records", () => {
     await expect(page).toHaveScreenshot("records.png");
   });
 
+  // The members card with one record ticked (#1346): the preview line says
+  // what Unmerge would do before anything is sent. Ticking sends nothing, so
+  // the shared read-only entity is safe to use, and the state is at rest.
+  test("a split previewed, visual baseline @visual", async ({ page }) => {
+    await login(page, USERS.steward);
+    await page.goto(`/${ORG}/${DS}/records/${MULTI_MEMBER_ENTITY}`);
+    await page.locator("[data-testid^=mark-webforms]").check();
+    await expect(page.getByTestId("split-preview")).toContainText(
+      "1 record will leave this entity",
+    );
+    await expect(page.getByTestId("entity-members")).toHaveScreenshot("entity-split-preview.png");
+  });
+
   test("entity detail visual baseline @visual", async ({ page }) => {
     await page.goto(`/${ORG}/${DS}/records/${MULTI_MEMBER_ENTITY}`);
-    await expect(page.getByTestId("entity-timeline")).toContainText("member added");
+    await expect(page.getByTestId("entity-timeline")).toContainText("joined");
     await expect(page).toHaveScreenshot("entity-detail.png", { fullPage: true });
   });
 });
