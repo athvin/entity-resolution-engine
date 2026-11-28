@@ -137,10 +137,11 @@ fn the_account_model_measures_far_less_than_the_compiler_assumes() {
 }
 
 #[test]
-fn the_compiled_scale_does_not_vary_with_entity_type() {
-    // The same config compiled as a person and as an account. Nothing else
-    // changes, so an identical total proves the scale is entity-blind — which is
-    // the mechanism behind the gap the test above measures.
+fn the_compiled_scale_follows_entity_type() {
+    // The same config compiled as a person and as an account. Until #663 the
+    // two came out identical — the scale was entity-blind, the mechanism behind
+    // the gap the test above measures. Now an account config that declares no
+    // scale compiles at the account default.
     assert_eq!(
         TEST_YAML.matches("\nentity_type:").count(),
         0,
@@ -149,30 +150,28 @@ fn the_compiled_scale_does_not_vary_with_entity_type() {
     let as_person = compiled_bits(TEST_YAML);
     let as_account = compiled_bits(&format!("entity_type: account\n{TEST_YAML}"));
 
-    assert!(
-        (as_person - as_account).abs() < f64::EPSILON,
-        "the compiled scale must be shown to ignore entity_type for the gap to be real: \
-         person {as_person:.6} vs account {as_account:.6}"
-    );
-    // And it is the constant itself, not some derived fraction of it: the
+    // A compiled model's full agreement IS the scale it was compiled at: the
     // strongest level of each equally-weighted field earns the field's whole
     // share, so the shares sum back to the constant.
-    let assumed = CompileOptions::default().full_agreement_bits;
+    let person_default = CompileOptions::default().full_agreement_bits;
     assert!(
-        (as_person - assumed).abs() < 1e-6,
-        "a compiled model's full agreement IS `full_agreement_bits`: {as_person:.6} vs \
-         {assumed:.1}"
+        (as_person - person_default).abs() < 1e-6,
+        "a person config compiles at the person default: {as_person:.6} vs {person_default:.1}"
+    );
+    assert!(
+        (as_account - er_compile::ACCOUNT_DEFAULT_FULL_AGREEMENT_BITS).abs() < 1e-6,
+        "an account config compiles at the account default: {as_account:.6} vs {:.1}",
+        er_compile::ACCOUNT_DEFAULT_FULL_AGREEMENT_BITS
     );
 }
 
 #[test]
-fn a_real_account_config_compiles_and_inherits_the_person_scale() {
-    // The compile tests had NO account coverage at all. That matters twice: the
-    // account path could break without anyone noticing, and the gap this file
-    // records — the account reference model measuring a third of the assumed
-    // scale — deserves to be demonstrated against a genuine account config
-    // rather than a person config with `entity_type` flipped, which is all
-    // `the_compiled_scale_does_not_vary_with_entity_type` can show.
+fn a_real_account_config_compiles_at_the_account_scale() {
+    // A genuine account config, not a person config with `entity_type` flipped.
+    // Until #663 it inherited the person scale (60) — 2.7x what the account
+    // reference model measures — and two account corpora with declared truth
+    // showed that over-merging distinct companies. It now compiles at the
+    // account default, which those corpora bound.
     let config = load_config_str(ACCOUNT_YAML).expect("the account fixture parses");
     assert_eq!(
         config.entity_type,
@@ -181,25 +180,27 @@ fn a_real_account_config_compiles_and_inherits_the_person_scale() {
     );
 
     let bits = compiled_bits(ACCOUNT_YAML);
-    let assumed = CompileOptions::default().full_agreement_bits;
     assert!(
-        (bits - assumed).abs() < 1e-6,
-        "a real account config compiles to the person-calibrated scale: {bits:.6} vs \
-         {assumed:.1}"
+        (bits - er_compile::ACCOUNT_DEFAULT_FULL_AGREEMENT_BITS).abs() < 1e-6,
+        "a real account config compiles to the account scale: {bits:.6} vs {:.1}",
+        er_compile::ACCOUNT_DEFAULT_FULL_AGREEMENT_BITS
+    );
+    assert!(
+        bits < CompileOptions::default().full_agreement_bits,
+        "and quieter than the person scale it used to inherit"
     );
 
-    // Which is 2.7x the account reference model's own measurement. Spelled out
-    // here, on the account path, because this is the number a decision would
-    // turn on.
+    // Still louder than the reference model's own measurement (21.8): the
+    // corpora show that at ~22 bits true duplicates are missed (acct_10 at 21.8
+    // resolves 13 clusters of 10). The reference model's figure is a lower
+    // bound, not the answer — recorded so the gap stays visible.
     let measured = committed_model("acct_model_v1.json")
         .full_agreement_bits()
         .total_bits;
-    let ratio = bits / measured;
     assert!(
-        ratio > 2.0,
-        "the compiled account scale should still be far above what the account model \
-         measures: compiled {bits:.1}, measured {measured:.3}, ratio {ratio:.2}. If this \
-         fails the gap has closed — re-read the module comment before loosening it."
+        bits > measured,
+        "the account default sits above what acct_model_v1 measures: compiled {bits:.1}, \
+         measured {measured:.3}"
     );
 }
 

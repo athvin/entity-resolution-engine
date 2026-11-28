@@ -173,6 +173,18 @@ const HIERARCHY_MAX_DEPTH: u32 = 10;
 
 const DEFAULT_FULL_AGREEMENT_BITS: f64 = 60.0;
 
+/// The account scale (#663), used when an `entity_type: account` config
+/// declares none. Two account corpora with declared truth bound it: `acct_10`
+/// resolves exactly only from 44 bits up (below, the Initech d/b/a pair on a
+/// transposed domain is missed), and `acct_16` keeps the shared-switchboard
+/// pair apart only up to 48 (above, two distinct companies fuse) — both with a
+/// near-match level on `domain_norm` and `auto_merge: 0.99`, which the
+/// recommended account config carries. 60, the person scale, over-merges
+/// accounts on both corpora. The window is narrow and two corpora are thin
+/// evidence, so a tenant with its own measurement (`er train`) should declare
+/// `thresholds.full_agreement_bits`.
+pub const ACCOUNT_DEFAULT_FULL_AGREEMENT_BITS: f64 = 44.0;
+
 /// What disagreement costs, as a fraction of what agreement earns.
 ///
 /// Well below 1.0, because a mismatched field is weaker evidence against a pair
@@ -230,11 +242,17 @@ impl CompileOptions {
     #[must_use]
     pub fn from_config(config: &Config) -> Self {
         let defaults = Self::default();
+        // Accounts and persons are scored on different scales (#663): the
+        // person default over-merges accounts.
+        let default_bits = match config.entity_type {
+            er_config::EntityType::Account => ACCOUNT_DEFAULT_FULL_AGREEMENT_BITS,
+            er_config::EntityType::Person => defaults.full_agreement_bits,
+        };
         CompileOptions {
             full_agreement_bits: config
                 .thresholds
                 .full_agreement_bits
-                .unwrap_or(defaults.full_agreement_bits),
+                .unwrap_or(default_bits),
             disagreement_ratio: config
                 .thresholds
                 .disagreement_ratio
@@ -1242,11 +1260,11 @@ pub fn compile_with(config: &Config, options: &CompileOptions) -> Result<Compile
         ));
     }
 
-    // The scale, stated rather than left implicit. `full_agreement_bits` is one
-    // global number and nothing here varies it — not even by `entity_type`,
-    // though the two committed reference models disagree sharply about what it
-    // should be: the person model measures 59.9 bits and the account model 21.8,
-    // against an assumption of 60 for both (`tests/score_scale_calibration.rs`).
+    // The scale, stated rather than left implicit. It defaults by `entity_type`
+    // (#663): 60 for persons, calibrated on the person reference model, and 44
+    // for accounts, bounded by two account corpora with declared truth — the
+    // account reference model's own 21.8 is a lower bound that misses true
+    // duplicates (`tests/score_scale_calibration.rs`, `er-cli/tests/acct_e2e.rs`).
     //
     // The compiler cannot tell which is right for a given corpus, because only a
     // trained model can. So it records the assumption it made, and `er train`
@@ -1259,6 +1277,11 @@ pub fn compile_with(config: &Config, options: &CompileOptions) -> Result<Compile
         || config.thresholds.disagreement_ratio.is_some()
     {
         "declared by this config"
+    } else if config.entity_type == er_config::EntityType::Account {
+        "the account default, bounded by two account corpora with declared truth (acct_10, \
+         acct_16) and assuming a near-match level on domain_norm and auto_merge 0.99 — not a \
+         measurement of your data; `er train` reports the bits your own corpus supports, and \
+         `thresholds.full_agreement_bits` is where to set them"
     } else {
         "a global default calibrated on the person reference model, not a measurement of your \
          data — `er train` reports the bits your own corpus supports, and \
