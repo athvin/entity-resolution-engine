@@ -228,6 +228,33 @@ fn acct_run_all_clusters_accounts_and_assembles_golden() {
         before_lineage
     );
 
+    // #664: `doctor` over this healthy account lake reports ok and names the
+    // account relations, not three false person absences.
+    let report = er_cli::doctor(&session, &config).unwrap();
+    assert_eq!(report["ok"], true, "a healthy account lake is ok: {report}");
+    let relations = report["relations"].as_array().unwrap();
+    for name in [
+        "acct_int_std_records",
+        "acct_golden_records",
+        "acct_golden_lineage",
+    ] {
+        let rel = relations
+            .iter()
+            .find(|r| r["name"] == name)
+            .unwrap_or_else(|| panic!("doctor lists {name}: {report}"));
+        assert_eq!(rel["present"], true, "{name} present: {report}");
+        assert!(
+            rel["rows"].as_u64().unwrap() > 0,
+            "{name} has rows: {report}"
+        );
+    }
+    for name in ["int_std_records", "golden_records", "golden_lineage"] {
+        assert!(
+            relations.iter().all(|r| r["name"] != name),
+            "an account lake is not probed for the person relation {name}: {report}"
+        );
+    }
+
     let _ = std::fs::remove_dir_all(&tmp);
 }
 
