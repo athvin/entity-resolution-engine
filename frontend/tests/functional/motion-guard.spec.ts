@@ -90,8 +90,13 @@ test.describe("keyboard paths start no motion", () => {
   test("⌘K opens, filters and navigates with nothing moving", async ({ page }) => {
     await countViewTransitions(page);
     await login(page, USERS.steward);
-    await page.goto(`/${ORG}/${DS}/dashboard`);
-    await expect(page.getByTestId("dashboard")).toBeVisible();
+    // From the records list, which has no entrance of its own: the dashboard's
+    // active-job strip rises in whenever its query lands, and a strip landing
+    // inside the window would be charged to ⌘K. The idle network is what says
+    // every query on the page has landed.
+    await page.goto(`/${ORG}/${DS}/records`);
+    await expect(page.getByTestId("records-list")).toBeVisible();
+    await page.waitForLoadState("networkidle");
     await animationsSettled(page);
     await recordAnimations(page);
     await page.keyboard.press("ControlOrMeta+k");
