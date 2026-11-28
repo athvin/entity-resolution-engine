@@ -1,3 +1,14 @@
+# DELIBERATELY MINIMAL (#671). This config declares ONE comparison
+# (`company_name`) and ONE blocking rule (`domain_exact`), while the account
+# model the pipeline scores with — fixtures/static/acct_model_v1.json — has
+# four comparisons (company_name_norm, domain_norm, phone_e164, addr_postal)
+# and three blocking rules. Tests that run the account pipeline hand it that
+# model directly, so this file's comparison list is not what scores. Do not
+# use it as the basis of a compile-path measurement (`er_compile::compile`
+# would build a one-comparison model from it) or as the example of an account
+# config's shape: fixtures/static/acct_10/config.yaml is the config coherent
+# with acct_model_v1.
+
 tenant: test
 entity_type: account
 
