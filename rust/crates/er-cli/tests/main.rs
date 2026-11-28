@@ -12,6 +12,7 @@
 
 mod acct_e2e;
 mod cli_e2e;
+mod dictionary_csv;
 mod lake_e2e;
 mod lake_schema_reconcile;
 mod s3_lake;

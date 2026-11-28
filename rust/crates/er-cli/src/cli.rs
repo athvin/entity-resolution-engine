@@ -3,7 +3,6 @@
 //! `er` contract (ingest / standardize / match / reconcile / golden / run-all);
 //! each opens the lake and calls the parity-gated stage functions in `er_cli`.
 
-use std::collections::BTreeSet;
 use std::path::PathBuf;
 
 use anyhow::{Context, Result};
@@ -215,49 +214,7 @@ fn load_ignore_words(path: &PathBuf) -> Result<Vec<(String, String)>> {
 fn load_dictionary_rows(path: &PathBuf, ignore_words: bool) -> Result<Vec<(String, String)>> {
     let text =
         std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
-    for (line, raw) in text.lines().enumerate().skip(1) {
-        anyhow::ensure!(
-            !raw.trim().is_empty(),
-            "{} row {}: blank dictionary row",
-            path.display(),
-            line + 1
-        );
-    }
-    let mut reader = csv::ReaderBuilder::new()
-        .has_headers(true)
-        .from_reader(text.as_bytes());
-    let mut rows = BTreeSet::new();
-    for (index, record) in reader.records().enumerate() {
-        let row = index + 2;
-        let record = record.with_context(|| format!("{} row {row}", path.display()))?;
-        anyhow::ensure!(
-            record.len() == 2,
-            "{} row {row}: expected exactly two fields",
-            path.display()
-        );
-        let (a, b) = (&record[0], &record[1]);
-        anyhow::ensure!(
-            [a, b]
-                .iter()
-                .all(|value| !value.contains(',') && !value.chars().any(char::is_control)),
-            "{} row {row}: dictionary fields must not contain commas or control characters",
-            path.display()
-        );
-        let pair = if ignore_words {
-            anyhow::ensure!(
-                a.split_whitespace().count() == 1,
-                "{} row {row}: ignore word must be a single token",
-                path.display()
-            );
-            er_std::ignore_words::canonical_row(a, b)
-                .map_err(|error| anyhow::anyhow!("{} row {row}: {error}", path.display()))?
-        } else {
-            er_std::lexicon::canonical_pair(a, b)
-                .map_err(|error| anyhow::anyhow!("{} row {row}: {error}", path.display()))?
-        };
-        rows.insert(pair);
-    }
-    Ok(rows.into_iter().collect())
+    crate::parse_dictionary_csv(&text, ignore_words, &path.display().to_string())
 }
 
 pub fn run() -> Result<()> {

@@ -18,6 +18,8 @@
 /// shipping three copies of statically-linked DuckDB — see `rust/Dockerfile`
 /// and the multicall dispatch in `er-server`'s `main`.
 pub mod cli;
+mod dictionary;
+pub use dictionary::{parse_dictionary_csv, read_dictionary_file};
 pub mod golden_task;
 pub mod profile;
 pub mod related;
