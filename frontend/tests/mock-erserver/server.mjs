@@ -163,6 +163,19 @@ const MOCK_STAGES = {
  */
 const WATCH_ORGS = new Set(["watch-dev", "watch-ios", "watch-android"]);
 
+/**
+ * Where a failed fixture job failed, when its error says so. Without an entry a
+ * failed job fails at its last body task, the one before the teardown.
+ */
+const FAILED_AT = { "01jm000000000000000000000b": "assemble" };
+
+/** The compiled graph's teardown task, which runs even after the body fails
+ * (`dags/tasks.rs`, `Finish`: a failed run's `runs` row must still close). */
+const TEARDOWN_TASK = "finish";
+
+/** The finished run every watch org starts with (the finished-run baseline). */
+const WATCH_DONE_JOB = "01jmwatchd0ne0000000000001";
+
 /** The tasks that run in the dispatcher rather than a pod (§3.6). */
 const MOCK_CONTROL_TASKS = new Set([
   "register_model",
@@ -194,16 +207,24 @@ function mockTasks(job, clearedFrom, advancing) {
   const clearedAt = cleared ? stages.indexOf(cleared) : -1;
   // Where the run has got to. A cleared job is back at the cleared task; a
   // watch-org job is wherever its polls have moved it.
+  const failedAt =
+    FAILED_AT[job.id] !== undefined
+      ? stages.indexOf(FAILED_AT[job.id])
+      : stages.at(-1) === TEARDOWN_TASK
+        ? stages.length - 2
+        : stages.length - 1;
   const frontier =
     clearedAt >= 0
       ? clearedAt
       : job.state === "succeeded"
         ? stages.length
-        : job.state === "failed" || job.state === "canceled"
-          ? stages.length - 1
-          : typeof advancing?.[job.id] === "number"
-            ? advancing[job.id]
-            : Math.min(2, stages.length - 1);
+        : job.state === "failed"
+          ? failedAt
+          : job.state === "canceled"
+            ? stages.length - 1
+            : typeof advancing?.[job.id] === "number"
+              ? advancing[job.id]
+              : Math.min(2, stages.length - 1);
   return stages.map((task, i) => {
     const settled = i < frontier;
     const isFrontier = i === frontier;
@@ -214,6 +235,11 @@ function mockTasks(job, clearedFrom, advancing) {
       else if (job.state === "canceled") taskState = "canceled";
       else if (job.state === "succeeded") taskState = "succeeded";
       else taskState = "running";
+    } else if (job.state === "failed" && clearedAt < 0) {
+      // Past the failure, as the readiness evaluator propagates it
+      // (`er-dag/src/readiness.rs`): the body's later tasks never run, and
+      // the teardown runs anyway.
+      taskState = task === TEARDOWN_TASK ? "succeeded" : "upstream_failed";
     }
     return {
       id: `${job.id}-${task}`,
@@ -226,10 +252,12 @@ function mockTasks(job, clearedFrom, advancing) {
       error_class: taskState === "failed" ? (job.error_class ?? "internal") : null,
       error_detail: taskState === "failed" ? (job.error_detail ?? null) : null,
       resource_class: MOCK_CONTROL_TASKS.has(task) ? null : "M",
-      launches: taskState === "none" ? 0 : 1,
+      // An upstream-failed task never launched, so it has no stamps either.
+      launches: taskState === "none" || taskState === "upstream_failed" ? 0 : 1,
       max_tries: 2,
-      started_at: taskState === "none" ? null : "2026-01-01T00:00:00Z",
-      finished_at: settled ? "2026-01-01T00:00:05Z" : null,
+      started_at:
+        taskState === "none" || taskState === "upstream_failed" ? null : "2026-01-01T00:00:00Z",
+      finished_at: settled || taskState === "succeeded" ? "2026-01-01T00:00:05Z" : null,
     };
   });
 }
@@ -1226,6 +1254,28 @@ export function initialState() {
     }));
     state.receipts[org] = [];
     state.insights[org] = state.insights["acme-dev"].map((s) => ({ ...s }));
+    // Each watch org holds one finished run at a fixed id: the run page at
+    // rest after a success, which is what the finished-run baseline shows. A
+    // finished job is not in flight, so Run-now stays live for the rail's own
+    // journey.
+    if (WATCH_ORGS.has(org)) {
+      state.jobs[org] = [
+        {
+          id: WATCH_DONE_JOB,
+          org_id: org,
+          kind: "run_all_full",
+          params: {},
+          state: "succeeded",
+          priority: 0,
+          idempotency_key: "manual-watch-done",
+          run_id: WATCH_DONE_JOB,
+          attempt: 1,
+          max_attempts: 3,
+          error_class: null,
+          error_detail: null,
+        },
+      ];
+    }
     state.schedules[org] = [];
     // The webhook page's own orgs start seeded, so the list and the log have
     // something to render before the spec creates anything; every other org

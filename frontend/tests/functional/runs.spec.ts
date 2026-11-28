@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 
-import { DS, login, ORG, ORG_MUTABLE, USERS } from "./helpers";
+import { DS, login, ORG, ORG_MUTABLE, USERS, WATCH_DONE_JOB, watchOrg } from "./helpers";
 
 const RUNNING_JOB = "01jm000000000000000000000c";
 const FAILED_JOB = "01jm000000000000000000000b";
@@ -27,13 +27,14 @@ test.describe("runs monitor", () => {
     await expect(page.getByTestId("job-error")).toContainText("Attempt 3 of 3");
     await expect(page.getByTestId("job-resume")).toBeVisible();
     await page.goto(`/${ORG}/${DS}/runs/${RUNNING_JOB}`);
-    // This asserted the stage name "match" and could only ever pass against
-    // the mock: `progress` has no producer in er-server, so the real response
-    // omits it entirely and the card shows its waiting state. The mock used to
-    // fabricate the field, which is also what hid the crash — three call sites
-    // read `job.progress.stages` unguarded, so this page, the runs list and
-    // the dashboard's active-job line all threw against a real backend.
-    await expect(page.getByTestId("job-stages")).toContainText("Waiting for the first stage");
+    // The steps come from the task ledger (#1345). This card used to read
+    // `job.progress`, which er-server never produces, so against a real
+    // backend it said "Waiting for the first stage heartbeat…" for the life of
+    // every run; this assertion pinned that. The mock's running fixture is two
+    // tasks in, and the rail says so.
+    await expect(page.getByTestId("rail-summary")).toHaveText(
+      "2 of 7 steps done. Standardize: running.",
+    );
     await expect(page.getByTestId("job-cancel")).toBeVisible();
   });
 
@@ -87,6 +88,26 @@ test.describe("runs monitor", () => {
     await page.goto(`/${ORG_MUTABLE}/${DS}/runs/${MUTABLE_FAILED}`);
     await page.getByTestId("job-resume").click();
     await expect(page.getByTestId("job-detail").getByText("queued").first()).toBeVisible();
+  });
+
+  // The run page at rest in its two settled states (#1345). Neither moves on
+  // load (motion.md, "Seen while watching"), so neither can be caught mid-way.
+  test("finished run detail visual baseline @visual", async ({ page }, testInfo) => {
+    await login(page, USERS.steward);
+    await page.goto(`/${watchOrg(testInfo.project.name)}/${DS}/runs/${WATCH_DONE_JOB}`);
+    await expect(page.getByTestId("rail-summary")).toHaveText("All 7 steps done.");
+    await expect(page.getByTestId("job-success")).toBeVisible();
+    await expect(page).toHaveScreenshot("run-detail-finished.png", { fullPage: true });
+  });
+
+  test("failed run detail visual baseline @visual", async ({ page }) => {
+    await login(page, USERS.viewer);
+    await page.goto(`/${ORG}/${DS}/runs/${FAILED_JOB}`);
+    await expect(page.getByTestId("rail-summary")).toHaveText(
+      "Stopped at assemble. Failed: transient io.",
+    );
+    await expect(page.getByTestId("job-error")).toBeVisible();
+    await expect(page).toHaveScreenshot("run-detail-failed.png", { fullPage: true });
   });
 
   test("runs page visual baseline @visual", async ({ page }) => {

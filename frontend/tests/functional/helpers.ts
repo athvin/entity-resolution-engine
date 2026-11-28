@@ -44,6 +44,22 @@ export function wizardOrg(projectName: string): string {
   return org;
 }
 
+/** The run rail's org per project (#1345): a run started there advances one
+ * task per poll of its ledger, and starting one takes the org's writer slot. */
+export function watchOrg(projectName: string): string {
+  const byProject: Record<string, string> = {
+    "desktop-chromium": "watch-dev",
+    "mobile-safari": "watch-ios",
+    "mobile-chrome": "watch-android",
+  };
+  const org = byProject[projectName];
+  if (!org) throw new Error(`no watch org for project ${projectName}`);
+  return org;
+}
+
+/** The finished run each watch org starts with, at a fixed id. */
+export const WATCH_DONE_JOB = "01jmwatchd0ne0000000000001";
+
 /** The registry's own org per project: activating a version ARCHIVES the one it
  * replaces, so a project that activates would otherwise flip the state another
  * project is asserting about — all three projects share one mock server. */
