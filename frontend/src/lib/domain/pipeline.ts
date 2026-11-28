@@ -87,7 +87,13 @@ export function stations(tasks: readonly TaskRow[]): Station[] {
       if (look === "failed" && task.error_class) {
         status = `${status}: ${task.error_class.replaceAll("_", " ")}`;
       }
-      return { id: task.task_id, label: stationLabel(task.task_id), state: task.state, look, status };
+      return {
+        id: task.task_id,
+        label: stationLabel(task.task_id),
+        state: task.state,
+        look,
+        status,
+      };
     });
 }
 
@@ -106,9 +112,12 @@ export function railSummary(list: readonly Station[], jobState: string): string 
   const done = list.filter((station) => station.look === "done").length;
   const failed = list.find((station) => station.look === "failed");
   if (failed) return `Stopped at ${failed.label.toLowerCase()}. ${failed.status}.`;
-  if (jobState === "canceled") return `Canceled after ${String(done)} of ${String(list.length)} steps.`;
+  if (jobState === "canceled")
+    return `Canceled after ${String(done)} of ${String(list.length)} steps.`;
   if (done === list.length) return `All ${String(list.length)} steps done.`;
   const current = list.find((station) => station.look === "running");
   const position = `${String(done)} of ${String(list.length)} steps done`;
-  return current ? `${position}. ${current.label}: ${current.status.toLowerCase()}.` : `${position}.`;
+  return current
+    ? `${position}. ${current.label}: ${current.status.toLowerCase()}.`
+    : `${position}.`;
 }
