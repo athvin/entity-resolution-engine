@@ -1,7 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 
 import { writeProblems, type WriteRecord } from "../support/contract-shape";
-import { MOCK_WRITE_LOG } from "../support/mock-write-log";
 
 /**
  * The contract gate on the mock's write responses (#1354): every response the
@@ -14,7 +13,9 @@ import { MOCK_WRITE_LOG } from "../support/mock-write-log";
  * own mock's writes.
  */
 export default function globalTeardown(): void {
-  if (!existsSync(MOCK_WRITE_LOG)) {
+  // Set by playwright.config.ts, which computes it (in this same process).
+  const MOCK_WRITE_LOG = process.env.MOCK_WRITE_LOG ?? "";
+  if (!MOCK_WRITE_LOG || !existsSync(MOCK_WRITE_LOG)) {
     // Locally, a mock adopted from an earlier start (`reuseExistingServer`)
     // was not started with the log, so there is nothing of this run's to check.
     console.warn(
