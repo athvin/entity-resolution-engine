@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { SUPPORT_CONTACT_PATH } from "@/lib/site/contacts";
 import { bffFetch, BffRequestError } from "@/lib/api/client";
 
 /**
@@ -97,6 +98,11 @@ export default function RequestResetPage() {
               </p>
             </form>
           )}
+          <p className="text-muted-foreground mt-4 text-center text-sm">
+            <Link href={SUPPORT_CONTACT_PATH} className="underline underline-offset-4">
+              Contact support
+            </Link>
+          </p>
         </CardContent>
       </Card>
     </main>

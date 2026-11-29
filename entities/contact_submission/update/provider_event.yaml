@@ -1,0 +1,10 @@
+kind: statement
+operation: update
+mode: partial
+description: "Apply an SES event to the fenced attempt. A delivery can resolve an uncertain send."
+params:
+  - { name: id, type: varchar }
+  - { name: attempt, type: bigint }
+  - { name: state, type: varchar }
+  - { name: failure, type: varchar }
+returns: entity

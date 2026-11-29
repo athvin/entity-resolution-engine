@@ -191,6 +191,22 @@ CREATE INDEX IF NOT EXISTS config_versions_history_changed_at ON public.config_v
 CREATE OR REPLACE TRIGGER er_history_config_versions
   AFTER INSERT OR UPDATE OR DELETE ON public.config_versions
   FOR EACH ROW EXECUTE FUNCTION public.er_history('config_versions_history');"#,
+    r#"CREATE TABLE IF NOT EXISTS public.contact_submissions (
+  id text NOT NULL,
+  topic text NOT NULL CHECK (topic IN ('general', 'support')),
+  name text NOT NULL,
+  reply_email text NOT NULL,
+  message text NOT NULL,
+  state text NOT NULL DEFAULT 'pending' CHECK (state IN ('pending', 'sending', 'submitted', 'delivered', 'failed', 'uncertain', 'resolved')),
+  attempt bigint NOT NULL DEFAULT 0,
+  retry_count bigint NOT NULL DEFAULT 0,
+  due_at timestamptz,
+  failure text,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (id)
+);
+CREATE INDEX IF NOT EXISTS contact_submissions_due ON public.contact_submissions (state, due_at);"#,
     r#"CREATE TABLE IF NOT EXISTS public.ddl_log (
   id bigserial NOT NULL,
   created_at timestamptz NOT NULL DEFAULT now(),

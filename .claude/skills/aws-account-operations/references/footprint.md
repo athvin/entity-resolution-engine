@@ -36,8 +36,8 @@ the profile to use.
 **A resource type absent from the list is genuinely absent**, and that is often
 the useful fact — which is why the absences are a *generated* set difference
 below rather than a sentence. The standing consequences of that list: TLS
-termination and DNS are Cloudflare's, there is no edge cache, and there is no
-queue service because the job queue is Postgres `SKIP LOCKED`.
+termination and DNS are Cloudflare's, and the edge has no cache. Pipeline job
+claims live in Postgres. SQS carries SES delivery events for the contact form.
 
 **Read an absence off the generated list, never off prose.** This file used to
 carry a hand-written "there is no … Athena, Glue … SNS …" one screen above the

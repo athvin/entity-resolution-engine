@@ -97,7 +97,7 @@ export const PRICING_CONFIG = {
 
   /** Calls to action. Placeholders: replace before launch. */
   TRIAL_URL: "/app",
-  SALES_URL: "mailto:sales@dupezero.com",
+  SALES_URL: "/contact",
   TRIAL_DAYS: 14,
 
   /** Footnote figures. */

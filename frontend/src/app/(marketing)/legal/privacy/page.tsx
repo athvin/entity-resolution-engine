@@ -1,4 +1,4 @@
-import Link from "next/link";
+import { INFO_EMAIL } from "@/lib/site/contacts";
 
 import {
   Bullets,
@@ -28,7 +28,7 @@ export default function PrivacyPage() {
   return (
     <Page testId="page-legal-privacy" crumb={{ path: "/legal/privacy", label: "Privacy policy" }}>
       <PageIntro
-        eyebrow="Legal · Last updated 20 November 2026"
+        eyebrow="Legal · Last updated 28 November 2026"
         title="Privacy policy"
         lead="This policy explains what information DupeZero collects, why we collect it, who helps us process it, and what you can ask us to do with it."
       />
@@ -49,7 +49,7 @@ export default function PrivacyPage() {
             "Your password, stored only as a one-way hash that cannot be turned back into the password.",
             "A record of actions taken in your organisation, such as sign-ins, reviews and rule changes, kept in an audit log your organisation's admins can see.",
             "The customer records, field mappings, rules and review decisions your organisation creates.",
-            "Messages you send us. The contact form opens your own email app, so we receive only what you choose to send.",
+            "Messages you send us, including the name, reply address, topic, and text you provide through the contact form.",
           ]}
         />
       </Section>
@@ -79,6 +79,7 @@ export default function PrivacyPage() {
       <Section id="processors" title="Who processes it for us">
         <Bullets
           items={[
+            "Google Workspace hosts the inboxes where we receive and reply to inquiries.",
             "Amazon Web Services hosts DupeZero, stores its data and backups, and sends its email.",
             "Anthropic provides the AI model behind DupeZero's optional AI features. It receives data only if your organisation turns AI on, and your organisation can use its own Anthropic key.",
           ]}
@@ -88,7 +89,8 @@ export default function PrivacyPage() {
       <Section id="retention" title="How long we keep it">
         <p className="page-section-intro">
           Account information and your organisation's records are kept while your organisation uses
-          DupeZero. Audit log entries are kept for at least 400 days. To have information removed,
+          DupeZero. Audit log entries are kept for at least 400 days. The application deletes its
+          queued copy of an inquiry 30 days after delivery or recovery. To have information removed,
           write to us and we will confirm what will be removed and when.
         </p>
       </Section>
@@ -103,10 +105,10 @@ export default function PrivacyPage() {
 
       <Section id="contact" title="Contact">
         <p className="page-section-intro">
-          Questions about this policy go through our{" "}
-          <Link href="/contact" className="story-text-link">
-            contact page
-          </Link>
+          For questions about this policy, email{" "}
+          <a href={`mailto:${INFO_EMAIL}`} className="story-text-link">
+            {INFO_EMAIL}
+          </a>
           . If we change this policy, we will update the date at the top of this page.
         </p>
       </Section>

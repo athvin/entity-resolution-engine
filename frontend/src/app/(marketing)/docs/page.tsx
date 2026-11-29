@@ -1,3 +1,4 @@
+import Link from "next/link";
 import type { Metadata } from "next";
 
 import { Breadcrumbs, LastUpdated, PAGE_UPDATED, SHARE_IMAGE } from "@/components/marketing/seo";
@@ -7,6 +8,8 @@ import { DeveloperReference } from "@/components/marketing/docs/developer-refere
 import "@/components/marketing/docs/docs.css";
 import { MarketingCut } from "@/components/marketing/cut";
 import { SceneBeats, ScrollScene } from "@/components/marketing/scene/scroll-scene";
+
+import { SUPPORT_CONTACT_PATH } from "@/lib/site/contacts";
 
 export const dynamic = "force-static";
 export const metadata: Metadata = {
@@ -125,7 +128,8 @@ function DocsPageContent() {
             Obtain your deployment’s API origin and an organization-scoped key from your
             administrator. Public production API onboarding and a complete OpenAPI operation
             contract are not yet established by this repository. The examples use environment
-            variables for your own configured deployment.
+            variables for your own configured deployment. For integration help,{" "}
+            <Link href={SUPPORT_CONTACT_PATH}>contact support</Link>.
           </p>
           <CodeExample label="Client environment">{`# Use the API origin supplied for your deployment, without a trailing slash.
 export ER_API_ORIGIN='https://your-api.example.com'

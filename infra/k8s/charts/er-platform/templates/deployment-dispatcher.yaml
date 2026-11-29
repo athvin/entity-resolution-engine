@@ -65,6 +65,7 @@ spec:
             runAsGroup: 1001
           env:
             {{- include "er-platform.erserverEnv" . | nindent 12 }}
+            {{- include "er-platform.mailEnv" (dict "email" .Values.erserver.email "api" false) | nindent 12 }}
             {{- with .Values.dispatcher.pollSeconds }}
             - name: ERSERVER_POLL_SECONDS
               value: {{ . | quote }}

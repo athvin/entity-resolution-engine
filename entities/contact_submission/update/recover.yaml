@@ -1,0 +1,8 @@
+kind: statement
+operation: update
+mode: partial
+description: "Allow an operator to requeue or resolve a failed or uncertain submission."
+params:
+  - { name: id, type: varchar }
+  - { name: state, type: varchar }
+returns: entity

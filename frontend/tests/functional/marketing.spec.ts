@@ -52,6 +52,31 @@ test.describe("marketing", () => {
     await expect(page.getByTestId("marketing-cta-demo")).toHaveAttribute("href", "/contact");
   });
 
+  test("signed-out visitors can contact support and get a receipt", async ({ page }) => {
+    const availability = await page.request.get("/api/contact");
+    expect(availability.status()).toBe(200);
+    await page.route("**/api/contact", async (route) => {
+      if (route.request().method() === "GET") {
+        await route.fulfill({ json: { enabled: true } });
+        return;
+      }
+      const body = route.request().postDataJSON() as { id: string; topic: string };
+      expect(body.topic).toBe("support");
+      await route.fulfill({ status: 202, json: { receipt: body.id } });
+    });
+    await page.goto("/login");
+    await page.getByRole("link", { name: "Contact support" }).click();
+    await expect(
+      page.getByRole("link", { name: "support@dupezero.com", exact: true }),
+    ).toBeVisible();
+    await expect(page.getByRole("combobox", { name: "Topic" })).toHaveValue("support");
+    await page.getByRole("textbox", { name: "Name", exact: true }).fill("Sam");
+    await page.getByRole("textbox", { name: "Work email" }).fill("sam@example.com");
+    await page.getByRole("textbox", { name: "Message" }).fill("I need help with the API.");
+    await page.getByRole("button", { name: "Send message" }).click();
+    await expect(page.getByTestId("contact-status")).toContainText("We received your message.");
+  });
+
   test("below 640px Login moves into the menu", async ({ page }) => {
     await page.setViewportSize({ width: 320, height: 568 });
     await page.goto("/");

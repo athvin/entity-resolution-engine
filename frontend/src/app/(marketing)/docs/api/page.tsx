@@ -7,6 +7,8 @@ import { CodeExample } from "@/components/marketing/docs/code-example";
 import "@/components/marketing/docs/docs.css";
 import { MarketingCut } from "@/components/marketing/cut";
 
+import { SUPPORT_CONTACT_PATH } from "@/lib/site/contacts";
+
 export const dynamic = "force-static";
 export const metadata: Metadata = {
   title: "API reference",
@@ -72,7 +74,8 @@ function ApiReferencePageContent() {
             <Link href="/api/openapi" prefetch={false}>
               /api/openapi
             </Link>
-            , ready for a client generator.
+            , ready for a client generator. For integration help,{" "}
+            <Link href={SUPPORT_CONTACT_PATH}>contact support</Link>.
           </p>
           <h2>Connect in three steps.</h2>
           <ol>

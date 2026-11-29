@@ -32,6 +32,8 @@
 
 pub mod api_check;
 pub mod config_check;
+/// Durable delivery for messages received through the website.
+pub mod contact;
 pub mod cost_aws;
 pub mod cost_roll;
 pub mod cron;
@@ -129,6 +131,7 @@ pub struct AppState {
     /// `POST /v1/email` then answers 503, exactly as an environment with no mail
     /// backend does.
     mail: Arc<mail::Mailer>,
+    contact_queue_url: Option<String>,
     /// The `POST /v1/orgs/{org}/datasets/{ds}/imports` body cap, enforced both as the route's
     /// body limit and while the part streams. Defaults to
     /// [`DEFAULT_MAX_IMPORT_BYTES`]; configurable so an operator can tighten it
@@ -167,6 +170,7 @@ impl AppState {
             store: Arc::new(Mutex::new(JobStore::default())),
             dsn: None,
             mail: Arc::new(mail::Mailer::off()),
+            contact_queue_url: None,
             max_import_bytes: DEFAULT_MAX_IMPORT_BYTES,
             sf_redirect_uris: Vec::new(),
             provision: None,
@@ -186,6 +190,7 @@ impl AppState {
             store: Arc::new(Mutex::new(JobStore::default())),
             dsn: Some(dsn),
             mail: Arc::new(mail::Mailer::off()),
+            contact_queue_url: None,
             max_import_bytes: DEFAULT_MAX_IMPORT_BYTES,
             sf_redirect_uris: Vec::new(),
             provision: None,
@@ -1432,13 +1437,12 @@ async fn send_email(
             Json(json!({ "detail": e.to_string() })),
         )
             .into_response(),
-        Err(e @ mail::MailError::Transport { .. }) => {
+        Err(mail::MailError::Transport { .. }) => {
             // The recipient is deliberately absent from the log line: this runs
             // for password resets, so the address is the one thing worth not
             // writing down on every transport hiccup.
             tracing::error!(
                 er.template = %body.template,
-                error = %errfmt::chain(&e),
                 "the email transport failed"
             );
             (
@@ -16797,6 +16801,14 @@ fn build_routes(state: AppState) -> Router {
         .route("/readyz", get(readyz))
         .route("/v1/orgs", get(list_orgs).post(create_org))
         .route("/v1/email", post(send_email))
+        .route(
+            "/v1/contact-submissions",
+            post(contact::accept).layer(axum::extract::DefaultBodyLimit::max(16_384)),
+        )
+        .route(
+            "/v1/contact-submissions/{receipt}",
+            get(contact::inspect).post(contact::recover),
+        )
         .route("/v1/jobs", get(jobs_global))
         .route("/v1/audit", get(audit_global))
         .route("/v1/orgs/{org}", get(get_org))
@@ -17357,6 +17369,9 @@ pub async fn state_from_env() -> AppState {
     // channel stays fallback-token-only.
     let mut state = state.with_sa_verifier(satoken::Verifier::in_cluster());
     state.duckfleet_reads = duckfleet_reads::Config::from_lookup(|name| std::env::var(name).ok());
+    state.contact_queue_url = std::env::var("ER_CONTACT_EVENT_QUEUE_URL")
+        .ok()
+        .filter(|url| !url.trim().is_empty());
     // Async because a SES backend resolves credentials at construction; `off`
     // and `log` do not await anything.
     state
