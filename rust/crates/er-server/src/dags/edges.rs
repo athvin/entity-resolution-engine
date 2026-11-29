@@ -12,11 +12,12 @@ impl LakeEdge for Landed {
     const RELATIONS: &'static [&'static str] = &["raw_records", "ingest_batches"];
 }
 
-/// What `standardize` rebuilds.
+/// What `standardize` rebuilds: the person or the account standardized corpus,
+/// whichever entity type the lake holds (one lake holds one type, #1371).
 pub struct Standardized;
 impl LakeEdge for Standardized {
     const STABLE_NAME: &'static str = "standardized";
-    const RELATIONS: &'static [&'static str] = &["int_std_records"];
+    const RELATIONS: &'static [&'static str] = &["int_std_records", "acct_int_std_records"];
 }
 
 /// What `match` scores.
@@ -33,11 +34,17 @@ impl LakeEdge for Resolved {
     const RELATIONS: &'static [&'static str] = &["entities", "entity_membership", "entity_events"];
 }
 
-/// Golden-record generation has committed before descriptive assembly runs.
+/// Golden-record generation has committed before descriptive assembly runs:
+/// the person or the account mart, as the lake's entity type has it (#1371).
 pub struct Golden;
 impl LakeEdge for Golden {
     const STABLE_NAME: &'static str = "golden";
-    const RELATIONS: &'static [&'static str] = &["golden_records", "golden_lineage"];
+    const RELATIONS: &'static [&'static str] = &[
+        "golden_records",
+        "golden_lineage",
+        "acct_golden_records",
+        "acct_golden_lineage",
+    ];
 }
 
 /// What `assemble` (reviews + metrics + quality) produces.

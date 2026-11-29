@@ -1061,9 +1061,21 @@ pub async fn lake_env_for_job(
     dataset_id: Option<&str>,
 ) -> Result<Option<(serde_json::Value, Option<String>)>, PgError> {
     match dataset_id {
-        Some(id) => Ok(get_dataset_by_id(client, id)
-            .await?
-            .map(|ds| (ds.env, ds.drop_root))),
+        // The dataset ROW's entity type rides in the env as ER_ENTITY_TYPE
+        // (#1371). The export and profile tasks read it from there, and nothing
+        // else ever wrote it, so an account dataset exported the person golden
+        // schema and profiled the person relations. The row is authoritative: it
+        // is fixed at creation, and publish refuses a config that disagrees.
+        Some(id) => Ok(get_dataset_by_id(client, id).await?.map(|ds| {
+            let mut env = ds.env;
+            if let Some(map) = env.as_object_mut() {
+                map.insert(
+                    "ER_ENTITY_TYPE".to_string(),
+                    serde_json::Value::String(ds.entity_type.clone()),
+                );
+            }
+            (env, ds.drop_root)
+        })),
         None => Ok(Some((org.env.clone(), org.drop_root.clone()))),
     }
 }
