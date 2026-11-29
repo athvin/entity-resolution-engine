@@ -8665,6 +8665,16 @@ async fn match_preview(
     }
 }
 
+/// The largest serialized `record` a resolve accepts (#1365). One record is a
+/// few hundred bytes; 32 KiB is two orders of magnitude of headroom for wide
+/// sources, and small enough that a resolve can never be used as a bulk
+/// upload — the import path is for that.
+pub const RESOLVE_MAX_RECORD_BYTES: usize = 32 * 1024;
+/// The resolve route's body limit: the record plus its envelope (`source`,
+/// `limit`), with room for JSON escaping. Anything larger is refused by the
+/// extractor with 413 before the handler runs.
+pub const RESOLVE_MAX_BODY_BYTES: usize = 2 * RESOLVE_MAX_RECORD_BYTES;
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ResolveIn {
@@ -8712,6 +8722,10 @@ struct ResolveIn {
 /// During a run, resolve reads the last committed lake snapshot, never a
 /// half-written one; `snapshot` names it, so a caller can tell whether a newer
 /// run has landed since.
+///
+/// One record per call: `413` for a `record` over 32 KiB serialized, or a body
+/// over 64 KiB. Resolve calls do not count toward the record allowance — they
+/// write nothing (#1365).
 async fn resolve_record(
     principal: Principal,
     State(state): State<AppState>,
@@ -8725,6 +8739,15 @@ async fn resolve_record(
         return detail_err(
             StatusCode::UNPROCESSABLE_ENTITY,
             "record must be a JSON object of the source's columns",
+        );
+    }
+    let record_bytes = body.record.to_string().len();
+    if record_bytes > RESOLVE_MAX_RECORD_BYTES {
+        return detail_err(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            format!(
+                "record is {record_bytes} bytes; resolve accepts one record of at most {RESOLVE_MAX_RECORD_BYTES} — send batches through …/imports"
+            ),
         );
     }
     let Some(dsn) = &state.dsn else {
@@ -17193,7 +17216,11 @@ fn build_routes(state: AppState) -> Router {
             "/v1/orgs/{org}/datasets/{ds}/blocking-estimate",
             get(blocking_estimate),
         )
-        .route("/v1/orgs/{org}/datasets/{ds}/resolve", post(resolve_record))
+        .route(
+            "/v1/orgs/{org}/datasets/{ds}/resolve",
+            post(resolve_record)
+                .layer(axum::extract::DefaultBodyLimit::max(RESOLVE_MAX_BODY_BYTES)),
+        )
         .route(
             "/v1/orgs/{org}/datasets/{ds}/records/ingest",
             post(push_records),
@@ -18076,6 +18103,47 @@ mod response_shape_tests {
         job.error_class = Some("config".into());
         job.started_at = Some(job.created_at);
         job
+    }
+
+    /// #1365: resolve takes one record. A record over the limit is a 413 from
+    /// the handler (before any lake or Postgres work), and a body over the
+    /// route limit is a 413 from the extractor.
+    #[tokio::test]
+    async fn resolve_refuses_an_oversized_record_and_body() {
+        use tower::ServiceExt as _;
+        let call = |body: String| async move {
+            super::app(AppState::new("op-secret".to_string()))
+                .oneshot(
+                    axum::http::Request::builder()
+                        .method("POST")
+                        .uri("/v1/orgs/acme/datasets/default/resolve")
+                        .header("authorization", "Bearer op-secret")
+                        .header("content-type", "application/json")
+                        .body(axum::body::Body::from(body))
+                        .unwrap(),
+                )
+                .await
+                .unwrap()
+                .status()
+        };
+        let record =
+            |n: usize| json!({"source": "crm", "record": {"note": "x".repeat(n)}}).to_string();
+        assert_eq!(
+            call(record(super::RESOLVE_MAX_RECORD_BYTES + 1)).await,
+            axum::http::StatusCode::PAYLOAD_TOO_LARGE,
+            "an oversized record"
+        );
+        assert_eq!(
+            call(record(super::RESOLVE_MAX_BODY_BYTES + 1)).await,
+            axum::http::StatusCode::PAYLOAD_TOO_LARGE,
+            "an oversized body"
+        );
+        // Under the limit it reaches the next check: no Postgres here, so 501.
+        assert_eq!(
+            call(record(100)).await,
+            axum::http::StatusCode::NOT_IMPLEMENTED,
+            "a normal record passes the size checks"
+        );
     }
 
     #[test]
