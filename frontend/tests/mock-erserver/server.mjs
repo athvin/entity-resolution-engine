@@ -164,6 +164,69 @@ const MOCK_STAGES = {
 const WATCH_ORGS = new Set(["watch-dev", "watch-ios", "watch-android"]);
 
 /**
+ * The first-results orgs (#1350). Each is a fresh tenant whose deliveries are in
+ * and whose model is trained, so its dashboard is the onboarding checklist with
+ * "Run full resolution" armed. A full run started there advances as a watch
+ * org's does (it joins `WATCH_ORGS`), and when it succeeds the tenant has its
+ * first results: the metrics, one succeeded run, and close calls to review.
+ *
+ * One per device project AND per retry: a first run happens once, so a retry
+ * of a journey that got as far as running it needs a tenant that has not.
+ */
+const FIRST_RUN_ORGS = ["dev", "ios", "android"].flatMap((device) =>
+  [0, 1, 2].map((retry) => `first-${device}-${String(retry)}`),
+);
+for (const org of FIRST_RUN_ORGS) WATCH_ORGS.add(org);
+
+/** What a first-run org's first full run produces. The figures agree: 470
+ * records in 210 groups fold 260 away, and 1,200 in leaves 940 out. */
+const FIRST_RESULTS = {
+  records: 1200,
+  entities: 940,
+  duplicate_groups: 210,
+  records_in_duplicate_groups: 470,
+  open_reviews: 18,
+};
+
+/** The run ledger row a first full run leaves behind. */
+function firstRun(id) {
+  return {
+    id,
+    mode: "full",
+    status: "succeeded",
+    started_at: "2026-11-28T10:00:00Z",
+    ended_at: "2026-11-28T10:03:12Z",
+    model_version: "mv-2026-11-28",
+    rebuild_reason: "initial",
+    auto_merged_pairs: 190,
+  };
+}
+
+/** A first-run org's fixture job id: the org's letters, padded to 26. */
+function firstJobId(org, tag) {
+  return `01jmfirst${org.replace(/[^a-z0-9]/g, "")}${tag}`.padEnd(26, "0").slice(0, 26);
+}
+
+/** A fixture job row in a first-results org. */
+function firstJob(org, tag, kind, jobState, extra = {}) {
+  return {
+    id: firstJobId(org, tag),
+    org_id: org,
+    kind,
+    params: {},
+    state: jobState,
+    priority: 0,
+    idempotency_key: null,
+    run_id: null,
+    attempt: 1,
+    max_attempts: 3,
+    error_class: null,
+    error_detail: null,
+    ...extra,
+  };
+}
+
+/**
  * Where a failed fixture job failed, when its error says so. Without an entry a
  * failed job fails at its last body task, the one before the teardown.
  */
@@ -1294,6 +1357,10 @@ export function initialState() {
     "watch-dev",
     "watch-ios",
     "watch-android",
+    // The first results (#1350): fresh tenants whose first run is still to
+    // come, and one whose first run already landed. Re-seeded below.
+    ...FIRST_RUN_ORGS,
+    "firstdone-dev",
   ]) {
     state.orgs[org] = {
       id: `uuid-${org}`,
@@ -1526,6 +1593,39 @@ export function initialState() {
       error_class: "precondition",
       error_detail: "no model_registry row has status='active'",
     },
+  ];
+
+  // The first results (#1350). A first-run org is fresh, delivered and trained:
+  // its checklist offers the first full run. `firstdone-dev` is the same tenant
+  // after that run, which is what someone arriving later sees.
+  const delivered = (org) =>
+    firstJob(org, "d", "run_all_incremental", "failed", {
+      error_class: "precondition",
+      error_detail: "no model_registry row has status='active'",
+    });
+  for (const org of FIRST_RUN_ORGS) {
+    state.metrics[org] = {
+      records: 0,
+      entities: 0,
+      duplicate_groups: 0,
+      records_in_duplicate_groups: 0,
+      open_reviews: 0,
+      snapshot: 1,
+    };
+    state.reviews[org] = [];
+    state.golden[org] = [];
+    state.runs[org] = [];
+    state.jobs[org] = [firstJob(org, "t", "train", "succeeded"), delivered(org)];
+  }
+  state.metrics["firstdone-dev"] = { ...FIRST_RESULTS, snapshot: 2 };
+  state.reviews["firstdone-dev"] = [];
+  state.runs["firstdone-dev"] = [firstRun(firstJobId("firstdone-dev", "r"))];
+  state.jobs["firstdone-dev"] = [
+    firstJob("firstdone-dev", "r", "run_all_full", "succeeded", {
+      run_id: firstJobId("firstdone-dev", "r"),
+    }),
+    firstJob("firstdone-dev", "t", "train", "succeeded"),
+    delivered("firstdone-dev"),
   ];
 
   // The version ledger starts with each org's active config as published v1.
@@ -2800,6 +2900,14 @@ const server = http.createServer((req, res) => {
           const org = match[1];
           state.pendingApplies[job.id] = () => {
             state.stagedCount[org] = 0;
+          };
+        }
+        // A first-run org's first full run lands its first results (#1350).
+        if (kind === "run_all_full" && FIRST_RUN_ORGS.includes(match[1])) {
+          const org = match[1];
+          state.pendingApplies[job.id] = (id) => {
+            state.metrics[org] = { ...FIRST_RESULTS, snapshot: 2 };
+            state.runs[org] = [firstRun(id)];
           };
         }
       }

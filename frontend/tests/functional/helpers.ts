@@ -46,6 +46,22 @@ export function wizardOrg(projectName: string): string {
 
 /** The run rail's org per project (#1345): a run started there advances one
  * task per poll of its ledger, and starting one takes the org's writer slot. */
+/**
+ * A fresh tenant whose first full run is still to come (#1350): its dashboard
+ * is the onboarding checklist with the run armed. One per device project and
+ * per retry, because a first run happens once.
+ */
+export function firstRunOrg(projectName: string, retry: number): string {
+  const byProject: Record<string, string> = {
+    "desktop-chromium": "dev",
+    "mobile-safari": "ios",
+    "mobile-chrome": "android",
+  };
+  const device = byProject[projectName];
+  if (!device) throw new Error(`no first-run org for project ${projectName}`);
+  return `first-${device}-${String(Math.min(retry, 2))}`;
+}
+
 export function watchOrg(projectName: string): string {
   const byProject: Record<string, string> = {
     "desktop-chromium": "watch-dev",

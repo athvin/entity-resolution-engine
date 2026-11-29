@@ -1,6 +1,8 @@
 "use client";
 
+import { useEffect } from "react";
 import Link from "next/link";
+import { useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, CheckCircle2, Circle, Inbox } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -18,11 +20,21 @@ import {
 } from "@/lib/query/hooks";
 import { useSubmitJob } from "@/lib/query/steward";
 import { JobRail } from "@/components/runs/pipeline-rail";
+import { FirstResultsCard } from "@/components/dashboard/first-results";
+import { isFirstResults } from "@/lib/domain/first-results";
+import { queryKeys } from "@/lib/query/keys";
 import { useDatasetSlug } from "@/lib/use-dataset-slug";
 import { useObservedChange } from "@/lib/use-motion";
 import { cn } from "@/lib/utils";
 
 const ACTIVE_STATES = new Set(["queued", "dispatching", "running", "retrying", "canceling"]);
+/** The jobs whose success moves what the dashboard counts. */
+const RESOLVING_KINDS = new Set([
+  "run_all_full",
+  "run_all_incremental",
+  "correct",
+  "apply_corrections",
+]);
 
 /** The fresh-tenant path (design §5.5's precondition, made a checklist instead
  * of a surprise): deliver files → train → resolve. Renders only while the
@@ -33,6 +45,7 @@ function OnboardingChecklist({ org, jobs }: { org: string; jobs: JobRow[] }) {
   const delivered = jobs.some((job) => job.kind === "run_all_incremental");
   const trained = jobs.some((job) => job.kind === "train" && job.state === "succeeded");
   const preconditionFailures = jobs.filter((job) => job.error_class === "precondition").length;
+  const resolving = jobs.some((job) => job.kind === "run_all_full" && ACTIVE_STATES.has(job.state));
 
   const steps = [
     {
@@ -78,13 +91,13 @@ function OnboardingChecklist({ org, jobs }: { org: string; jobs: JobRow[] }) {
           <Button
             size="sm"
             variant="outline"
-            disabled={!trained || submit.isPending}
+            disabled={!trained || resolving || submit.isPending}
             data-testid="onboarding-run"
             onClick={() => {
               submit.mutate({ kind: "run_all_full" });
             }}
           >
-            Run full resolution
+            {resolving ? "Resolving…" : "Run full resolution"}
           </Button>
         </span>
       ),
@@ -273,6 +286,31 @@ export function DashboardContent({ org }: { org: string }) {
   const activeJobSeen = useObservedChange(
     jobs.data ? (jobs.data.find((job) => ACTIVE_STATES.has(job.state))?.id ?? null) : undefined,
   );
+  // The newest resolving job to have succeeded. Seen to change while the
+  // dashboard is open, it means the lake just moved, so what it moved is read
+  // now rather than on the next 30 s poll: a first run used to leave the
+  // checklist offering "Run full resolution" for half a minute after it had
+  // run (#1350).
+  const resolvedSeen = useObservedChange(
+    jobs.data
+      ? (jobs.data.find((job) => RESOLVING_KINDS.has(job.kind) && job.state === "succeeded")?.id ??
+          null)
+      : undefined,
+  );
+  const queryClient = useQueryClient();
+  useEffect(() => {
+    if (resolvedSeen === 0) return;
+    void queryClient.invalidateQueries({ queryKey: queryKeys.metrics(org, ds) });
+    void queryClient.invalidateQueries({ queryKey: queryKeys.runs(org, ds) });
+    void queryClient.invalidateQueries({ queryKey: ["data-quality", org] });
+  }, [resolvedSeen, queryClient, org, ds]);
+  // The checklist's last state: the first results. Watched arriving, its bars
+  // grow; arrived at later, it is still (motion.md, "Seen while watching").
+  const firstResults =
+    metrics.data && runs.data
+      ? isFirstResults(metrics.data.records, runs.data, resolvedSeen > 0)
+      : undefined;
+  const firstResultsSeen = useObservedChange(firstResults);
 
   if (metrics.error instanceof BffRequestError && metrics.error.error.code === "lake_unavailable") {
     return (
@@ -320,9 +358,15 @@ export function DashboardContent({ org }: { org: string }) {
         <Tile label="Open reviews" value={reviewCount} testId="tile-open-reviews" />
       </div>
 
-      {(metrics.data?.records ?? 0) > 0 && <DataQualitySection dq={dq.data} />}
+      {/* Where the checklist was, so the results take its place rather than
+          arriving somewhere else on the page. */}
+      {firstResults && metrics.data ? (
+        <FirstResultsCard org={org} ds={ds} metrics={metrics.data} watched={firstResultsSeen > 0} />
+      ) : (
+        metrics.data?.records === 0 && <OnboardingChecklist org={org} jobs={jobs.data ?? []} />
+      )}
 
-      {metrics.data?.records === 0 && <OnboardingChecklist org={org} jobs={jobs.data ?? []} />}
+      {(metrics.data?.records ?? 0) > 0 && <DataQualitySection dq={dq.data} />}
 
       {activeJob && (
         // The strip arrives only when a job is seen to start while the

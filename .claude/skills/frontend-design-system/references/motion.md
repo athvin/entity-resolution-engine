@@ -177,6 +177,28 @@ animates (`config/threshold-editor.tsx`). The consequence is shown instead:
 The same numbers are restated in the publish confirmation, taken at the moment
 of publishing, because after that the published thresholds are the draft.
 
+### The first results
+
+This is the app's one flourish (`dashboard/first-results.tsx`), because it
+happens once per dataset.
+
+- **The card.** When the first full run is seen to succeed, the onboarding
+  checklist gives way to a results card, in the checklist's place:
+  - records in, duplicate groups, records folded, golden records out and close
+    calls waiting;
+  - one decorative bar per figure, which grow from the axis one after another.
+- **What does not move.** The figures are at full value from the first frame.
+  Arriving after the run finished shows the same card, still
+  (`data-watched="false"`).
+- **What comes first is a fix.** A resolving job seen to succeed makes the
+  dashboard read its metrics, runs and data quality at once, instead of on the
+  30 s poll that used to leave "Run full resolution" offered after the run had
+  finished.
+- **No gap between the two.** The ledger can land after the metrics. A run just
+  seen to succeed therefore counts as the first while the ledger catches up
+  (`isFirstResults`), so the checklist and the card never leave a gap between
+  them.
+
 ### Dialogs
 
 `components/ui/dialog.tsx` lifts in and drops out: `lift-in` and `fade-in`

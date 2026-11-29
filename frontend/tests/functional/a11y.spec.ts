@@ -207,6 +207,15 @@ const SCREENS: {
     },
   },
   {
+    // The dashboard of a tenant whose first run just landed (#1350): the
+    // first-results card, its figures and its decorative bars.
+    name: "dashboard, first results",
+    path: `/firstdone-dev/${DS}/dashboard`,
+    ready: async (page) => {
+      await expect(page.getByTestId("first-results-golden")).toContainText("940");
+    },
+  },
+  {
     name: "records",
     path: `/${ORG}/${DS}/records`,
     ready: async (page) => {
