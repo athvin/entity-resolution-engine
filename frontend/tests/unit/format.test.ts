@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { attributeLabel } from "@/lib/domain/attributes";
+import { survivorshipPhrase } from "@/lib/domain/config";
 import { relativeTime, shortId } from "@/lib/format";
 
 const NOW = new Date("2026-11-29T12:00:00Z");
@@ -14,8 +15,8 @@ describe("relativeTime", () => {
     ["2026-11-29T09:10:00Z", "2 hours ago"],
     ["2026-11-28T12:00:00Z", "yesterday"],
     ["2026-11-26T12:00:00Z", "3 days ago"],
-    ["2026-11-22T12:00:00Z", "22 Nov"],
-    ["2026-09-23T06:03:00Z", "23 Sep"],
+    ["2026-11-22T12:00:00Z", "22 Nov 2026"],
+    ["2026-09-23T06:03:00Z", "23 Sep 2026"],
     ["2025-12-31T23:00:00Z", "31 Dec 2025"],
   ])("%s reads %s", (iso, expected) => {
     expect(relativeTime(iso, NOW)).toBe(expected);
@@ -62,5 +63,17 @@ describe("attributeLabel", () => {
   it("returns a key with nothing readable in it as it is", () => {
     expect(attributeLabel("___")).toBe("___");
     expect(attributeLabel("")).toBe("");
+  });
+});
+
+describe("survivorshipPhrase", () => {
+  it("says why a value won in plain words", () => {
+    expect(survivorshipPhrase("source_priority")).toBe("the source you trust most");
+    expect(survivorshipPhrase("most_complete")).toBe("the most complete value");
+    expect(survivorshipPhrase("recency")).toBe(survivorshipPhrase("most_recent"));
+  });
+
+  it("answers null for a rule it does not know, never a guess", () => {
+    expect(survivorshipPhrase("a_rule_from_next_year")).toBeNull();
   });
 });

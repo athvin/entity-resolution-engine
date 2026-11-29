@@ -43,8 +43,12 @@ function plural(n: number, unit: string): string {
  * - under an hour: "4 minutes ago"
  * - under a day: "3 hours ago"
  * - under a week: "yesterday", "3 days ago"
- * - older: a UTC calendar date, "23 Sep", with the year once it differs from
- *   `now`'s
+ * - older: a UTC calendar date with its year, "23 Sep 2026"
+ *
+ * The year is always there on a calendar date. Dropping it for "this year"
+ * reads a little lighter, and makes the same record render differently on the
+ * first of January: every visual baseline holding a date would go stale
+ * overnight, for a change nobody made.
  *
  * A time in the future (clock skew between the lake and the browser is the
  * real case) reads "just now", never "in 3 minutes": the app shows things that
@@ -65,10 +69,7 @@ export function relativeTime(iso: string | null | undefined, now: Date): string 
   if (days === 1) return "yesterday";
   if (days < 7) return plural(days, "day");
   const date = new Date(then);
-  const day = `${String(date.getUTCDate())} ${MONTHS[date.getUTCMonth()] ?? ""}`;
-  return date.getUTCFullYear() === now.getUTCFullYear()
-    ? day
-    : `${day} ${String(date.getUTCFullYear())}`;
+  return `${String(date.getUTCDate())} ${MONTHS[date.getUTCMonth()] ?? ""} ${String(date.getUTCFullYear())}`;
 }
 
 /**

@@ -4,8 +4,9 @@ import { Check, GitMerge, SkipForward, X } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { useActiveThresholds } from "@/lib/query/config";
-import type { Resolution, ReviewRow } from "@/lib/query/reviews";
+import { displayName } from "@/lib/domain/attributes";
+import { useActiveThresholds, useOrgEntityType } from "@/lib/query/config";
+import { useRecordPair, type Resolution, type ReviewRow } from "@/lib/query/reviews";
 import { useDatasetSlug } from "@/lib/use-dataset-slug";
 import { BandScale } from "./band-scale";
 import { FieldCompareGrid } from "./field-compare-grid";
@@ -60,9 +61,29 @@ export function DecisionPanel({
 }: DecisionPanelProps) {
   const ds = useDatasetSlug();
   const thresholds = useActiveThresholds(org, ds);
+  // Who the two records are, before which rows they are. This is the read the
+  // compare grid below already makes (one cache entry, prefetched for the
+  // cursor's neighbours), so the names cost no request of their own. They are
+  // plain text that is either there or not: no skeleton and no entrance, since
+  // this panel changes on every j and k.
+  const entityType = useOrgEntityType(org, ds);
+  const pair = useRecordPair(org, ds, review.rec_a_key, review.rec_b_key);
+  const nameOf = (key: string | null): string => {
+    const record = pair.data?.items.find((item) => item.record_key === key);
+    return record ? displayName(record.attributes, entityType) : "";
+  };
+  const nameA = nameOf(review.rec_a_key);
+  const nameB = nameOf(review.rec_b_key);
   return (
     <Card className="flex h-full flex-col" data-testid="decision-panel">
       <CardHeader className="p-4 pb-2 lg:p-6 lg:pb-2">
+        {(nameA !== "" || nameB !== "") && (
+          <p className="text-lg font-medium tracking-tight" data-testid="pair-names">
+            {nameA || "Unnamed record"}
+            <span className="text-muted-foreground font-normal"> and </span>
+            {nameB || "Unnamed record"}
+          </p>
+        )}
         <CardTitle className="flex flex-wrap items-baseline gap-x-3 gap-y-1 text-base">
           <span className="font-mono text-sm">{review.rec_a_key ?? "?"}</span>
           <span className="text-muted-foreground text-xs">vs</span>
