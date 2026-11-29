@@ -425,11 +425,7 @@ pub struct Dictionaries<'a> {
 /// and the account corpus is its own relation (#529, #1368).
 #[must_use]
 pub fn std_corpus(config: &Config) -> &'static str {
-    if config.entity_type.is_person() {
-        "int_std_records"
-    } else {
-        "acct_int_std_records"
-    }
+    std_relation(config.entity_type)
 }
 
 pub fn resolve_record(
