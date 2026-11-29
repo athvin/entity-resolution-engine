@@ -519,6 +519,32 @@ async fn the_task_ledger_statements_hold_their_contracts() {
     .await
     .unwrap();
 
+    // #561: the disruption and capacity-wait requeues bind. Both declared
+    // `wait_secs` bigint into `make_interval(secs => …)`, where Postgres infers
+    // float8, so every call failed at parameter serialization and a spot
+    // reclaimed try stayed `running` forever. A stale id proves the bind
+    // without disturbing this row: zero rows, never an error.
+    let requeued = er_entities::task_instance::update::requeue_launch(
+        &client,
+        30,
+        Some("DisruptionTarget"),
+        "no-such-try",
+        "er-t-no-such-job-l1",
+    )
+    .await
+    .expect("requeue_launch binds its wait as an interval");
+    assert_eq!(requeued.len(), 0);
+    let waited = er_entities::task_instance::update::capacity_wait(
+        &client,
+        30,
+        Some("Unschedulable"),
+        "no-such-try",
+        "er-t-no-such-job-l1",
+    )
+    .await
+    .expect("capacity_wait binds its wait as an interval");
+    assert_eq!(waited.len(), 0);
+
     // A stale archive (wrong launch identity) is a no-op, never an error.
     let stale = taskpg::fail_or_retry_task(
         &mut client,

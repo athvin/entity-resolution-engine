@@ -2355,7 +2355,7 @@ RETURNING
     ) -> ::std::result::Result<Vec<super::TaskInstance>, ::tokio_postgres::Error> {
         const SQL: &str = "UPDATE public.task_instances
 SET state = 'scheduled', launches = launches - 1, k8s_job_name = NULL, pod_name = NULL, pod_uid = NULL,
-    not_before = now() + make_interval(secs => $1), termination_reason = $2,
+    not_before = now() + make_interval(secs => $1::bigint), termination_reason = $2,
     updated_at = now()
 WHERE id = $3 AND live IS TRUE AND state = 'queued' AND k8s_job_name = $4
   AND launches > 0
@@ -3745,7 +3745,7 @@ RETURNING
     ) -> ::std::result::Result<Vec<super::TaskInstance>, ::tokio_postgres::Error> {
         const SQL: &str = "UPDATE public.task_instances
 SET state = 'scheduled', k8s_job_name = NULL, pod_name = NULL, pod_uid = NULL, node_name = NULL,
-    not_before = now() + make_interval(secs => $1), termination_reason = $2,
+    not_before = now() + make_interval(secs => $1::bigint), termination_reason = $2,
     updated_at = now()
 WHERE id = $3 AND live IS TRUE AND state IN ('queued', 'running')
   AND k8s_job_name = $4 AND launches < max_launches
