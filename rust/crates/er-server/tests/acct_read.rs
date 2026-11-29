@@ -235,5 +235,37 @@ fn account_golden_read_serves_acct_projection() {
         "the person read still has no corpus on an account lake"
     );
 
+    // #1367: the dashboard counters and the data-quality score answer on an
+    // account dataset, over the account relations and the account columns.
+    let metrics = read::metrics(&session, snapshot, true).unwrap();
+    assert_eq!(metrics.records, 7, "seven account records: {metrics:?}");
+    assert_eq!(metrics.entities, 4, "four account entities: {metrics:?}");
+    let dq = read::data_quality(&session, snapshot, 36_500, true).unwrap();
+    let attrs: Vec<&str> = dq
+        .completeness
+        .by_attribute
+        .keys()
+        .map(String::as_str)
+        .collect();
+    assert_eq!(
+        attrs,
+        [
+            "addr_city",
+            "addr_postal",
+            "addr_region",
+            "addr_street",
+            "company_name",
+            "domain",
+            "phone_e164"
+        ],
+        "completeness is over the account golden columns"
+    );
+    assert!(dq.completeness.by_attribute["company_name"] > 0.0, "{dq:?}");
+    assert!((0.0..=1.0).contains(&dq.dq_score), "{dq:?}");
+    assert!(
+        read::metrics(&session, snapshot, false).is_err(),
+        "the person counters still have no corpus on an account lake"
+    );
+
     let _ = std::fs::remove_dir_all(&tmp);
 }
