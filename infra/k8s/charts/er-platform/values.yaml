@@ -174,7 +174,7 @@ dispatcher:
   # What is left to drain is one pass of Postgres writes plus, at worst, one
   # SES send and a webhook drain — seconds, not a pipeline. 60s is margin over
   # that, not a pipeline ceiling, and it stays well under the CI deploy's
-  # `helm upgrade --wait --timeout 10m` that `Recreate` makes it block.
+  # `helm upgrade --wait` that `Recreate` makes it block.
   #
   # MEASURED (#820, er-dev `ci`, 2026-11-28): `kubectl rollout restart` of this
   # Deployment while a `run_all_full`'s `ingest` pod was running (14:46:08
