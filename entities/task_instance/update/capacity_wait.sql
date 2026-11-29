@@ -1,6 +1,6 @@
 UPDATE public.task_instances
 SET state = 'scheduled', launches = launches - 1, k8s_job_name = NULL, pod_name = NULL, pod_uid = NULL,
-    not_before = now() + make_interval(secs => $wait_secs), termination_reason = $termination_reason,
+    not_before = now() + make_interval(secs => $wait_secs::bigint), termination_reason = $termination_reason,
     updated_at = now()
 WHERE id = $task_instance_id AND live IS TRUE AND state = 'queued' AND k8s_job_name = $k8s_job_name
   AND launches > 0
