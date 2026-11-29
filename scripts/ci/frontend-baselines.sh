@@ -42,6 +42,12 @@ done
   UPDATE_BASELINES=1 pnpm test:e2e "${specs[@]}" --update-snapshots=all --grep @visual
 )
 
+# The job runs in the Playwright container as a user that does not own the
+# checkout, and checkout's own safe.directory entry lives under a temporary
+# HOME that is gone by this step. Without this the first git command dies with
+# "detected dubious ownership" (run 46311044468, after all 99 tests had passed).
+git config --global --add safe.directory "$PWD"
+
 git add -- ':(glob)frontend/tests/**/*-snapshots/*.png'
 if git diff --cached --quiet; then
   echo "No baseline changed on \`$branch\`; nothing was pushed." >> "$GITHUB_STEP_SUMMARY"
