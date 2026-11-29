@@ -26,7 +26,6 @@ import {
   effectiveRole,
   useEntityDetail,
   useSession,
-  type EntityEvent,
   type GoldenRecord,
   type LineageRow,
 } from "@/lib/query/hooks";
@@ -39,17 +38,17 @@ import {
   useUnverifyRecords,
   useVerifyRecords,
 } from "@/lib/query/reviews";
+import { describeEntityEvent } from "@/lib/domain/entity-events";
+import { splitPreview } from "@/lib/domain/split-preview";
+import { useArrivals, useLeaving } from "@/lib/use-motion";
+import { cn } from "@/lib/utils";
+import { UnmergeReceipt, type UnmergeRequest } from "./unmerge-receipt";
 import { FieldHistory } from "./field-history";
 import { EnrichPanel } from "./enrich-panel";
 import { MergeRecordsDialog } from "./merge-records-dialog";
 import { useDatasetSlug } from "@/lib/use-dataset-slug";
 
 const ROLE_RANK = { viewer: 0, steward: 1, admin: 2 } as const;
-
-function describeEvent(event: EntityEvent): string {
-  const type = event.event_type.replaceAll("_", " ");
-  return `${type} — run ${event.run_id}`;
-}
 
 /**
  * Entity detail (design §5.2): the golden record, its members side by side,
@@ -95,13 +94,31 @@ export function EntityView({ org, entityId }: { org: string; entityId: string })
   const [adopting, setAdopting] = useState<string | null>(null);
   const [adoptFailure, setAdoptFailure] = useState<string | null>(null);
   const [mergeMessage, setMergeMessage] = useState<string | null>(null);
+  // The last unmerge, as the server answered it: the receipt under the members
+  // list follows its apply job, and then reports what the next read shows.
+  const [unmergeRequest, setUnmergeRequest] = useState<UnmergeRequest | null>(null);
+  // Members that leave, and history that arrives, while the page is watched
+  // (motion.md, "Seen while watching"). Called before the early returns, with
+  // `undefined` while loading, so the data landing is not itself a change.
+  const { rows: memberRows, settle: memberLeft } = useLeaving(
+    query.data?.members,
+    (member) => member.record_key,
+  );
+  const arrivedEvents = useArrivals(query.data?.events.map((event) => event.id));
   const role = effectiveRole(session.data, org);
   const isSteward = role !== null && ROLE_RANK[role] >= ROLE_RANK.steward;
 
   if (query.error instanceof BffRequestError && query.error.status === 404) {
     return (
       <div className="mx-auto max-w-4xl py-16 text-center">
-        <p className="font-medium">No entity {entityId} in this workspace.</p>
+        <p className="font-medium">
+          {unmergeRequest
+            ? // The split landed and re-clustering retired this id: the larger
+              // fragment kept a different one. Said, rather than reported as
+              // an entity that never existed.
+              `${entityId} was retired when the split landed. Its records now belong to other entities.`
+            : `No entity ${entityId} in this workspace.`}
+        </p>
         <Link href={`/${org}/${ds}/records`} className="text-sm underline">
           Back to records
         </Link>
@@ -381,14 +398,19 @@ export function EntityView({ org, entityId }: { org: string; entityId: string })
                 data-testid="unmerge-button"
                 onClick={() => {
                   setUnmergeMessage(null);
-                  unmerge.mutate([...marked], {
+                  const records = [...marked];
+                  unmerge.mutate(records, {
                     onSuccess: (result) => {
                       setMarked(new Set());
-                      setUnmergeMessage(
-                        result.status === "applied"
-                          ? `unmerge applied — ${String(result.pairs)} never-rule${result.pairs === 1 ? "" : "s"} written; the split lands with the reconcile job`
-                          : "unmerge staged — it applies when the current run finishes",
-                      );
+                      // Nothing is removed here: the split is a lake change and
+                      // lands with its apply job. The receipt follows it.
+                      setUnmergeRequest({
+                        status: result.status,
+                        pairs: result.pairs,
+                        applyJob: result.apply_job ?? null,
+                        records,
+                        before: members.map((member) => member.record_key),
+                      });
                     },
                     onError: (error) => {
                       setUnmergeMessage(
@@ -584,12 +606,32 @@ export function EntityView({ org, entityId }: { org: string; entityId: string })
               </tr>
             </thead>
             <tbody>
-              {members.map((member) => (
-                <tr key={member.record_key} className="border-b last:border-0">
+              {memberRows.map(({ row: member, leaving }) => (
+                <tr
+                  key={member.record_key}
+                  // A member a fresh read no longer holds folds away rather than
+                  // vanishing, so the eye sees which row went (useLeaving).
+                  className={cn(
+                    "border-b last:border-0",
+                    leaving && "animate-row-leave origin-top",
+                  )}
+                  aria-hidden={leaving || undefined}
+                  // The row goes when its exit has played, not on a timer a
+                  // slow frame could beat.
+                  onAnimationEnd={
+                    leaving
+                      ? () => {
+                          memberLeft(member.record_key);
+                        }
+                      : undefined
+                  }
+                  data-testid={leaving ? `leaving-${member.record_key}` : undefined}
+                >
                   {isSteward && members.length > 1 && (
                     <td className="py-2 pr-2">
                       <input
                         type="checkbox"
+                        disabled={leaving}
                         checked={marked.has(member.record_key)}
                         aria-label={`Split out ${member.record_key}`}
                         data-testid={`mark-${member.record_key}`}
@@ -601,7 +643,8 @@ export function EntityView({ org, entityId }: { org: string; entityId: string })
                             return next;
                           });
                         }}
-                        className="size-4"
+                        // No user-agent accent: the app is grayscale (frontend-design-system).
+                        className="accent-foreground size-4"
                       />
                     </td>
                   )}
@@ -629,6 +672,16 @@ export function EntityView({ org, entityId }: { org: string; entityId: string })
                           verified
                         </span>
                       )}
+                      {!leaving && unmergeRequest?.records.includes(member.record_key) && (
+                        // Still a member: the split lands with its apply job,
+                        // and the receipt below follows that job.
+                        <span
+                          className="text-muted-foreground font-sans text-xs"
+                          data-testid={`split-requested-${member.record_key}`}
+                        >
+                          split requested
+                        </span>
+                      )}
                     </span>
                   </td>
                   <td className="text-muted-foreground py-2 pr-4 text-xs">
@@ -641,6 +694,44 @@ export function EntityView({ org, entityId }: { org: string; entityId: string })
               ))}
             </tbody>
           </table>
+          {isSteward && members.length > 1 ? (
+            // Below the list, so a line appearing never moves a row under the
+            // cursor while records are being ticked. Its height is held, so the
+            // card does not jump either. What the ticked records will do,
+            // until Unmerge is pressed; then what is happening, and what did.
+            <div className="mt-3 min-h-10" data-testid="members-footer">
+              {marked.size > 0 ? (
+                <p className="text-muted-foreground text-sm" data-testid="split-preview">
+                  {splitPreview(
+                    members.map((member) => member.record_key),
+                    marked,
+                  )}
+                </p>
+              ) : (
+                unmergeRequest && (
+                  <UnmergeReceipt
+                    org={org}
+                    ds={ds}
+                    entityId={entityId}
+                    request={unmergeRequest}
+                    members={members.map((member) => member.record_key)}
+                  />
+                )
+              )}
+            </div>
+          ) : (
+            unmergeRequest && (
+              <div className="mt-3">
+                <UnmergeReceipt
+                  org={org}
+                  ds={ds}
+                  entityId={entityId}
+                  request={unmergeRequest}
+                  members={members.map((member) => member.record_key)}
+                />
+              </div>
+            )
+          )}
         </CardContent>
       </Card>
 
@@ -656,11 +747,21 @@ export function EntityView({ org, entityId }: { org: string; entityId: string })
           ) : (
             <ol className="relative flex flex-col gap-3 border-l pl-4">
               {events.map((event) => (
-                <li key={event.id} className="text-sm wrap-anywhere">
+                <li
+                  key={event.id}
+                  // An event that lands while the page is watched (a split this
+                  // steward asked for, say) rises in; the history it joins
+                  // does not move.
+                  className={cn(
+                    "text-sm wrap-anywhere",
+                    arrivedEvents.has(event.id) && "animate-rise-in",
+                  )}
+                  data-testid={`event-${event.event_type}`}
+                >
                   <span className="bg-border absolute -left-[3px] mt-1.5 size-1.5 rounded-full" />
-                  <span className="font-medium">{describeEvent(event)}</span>
+                  <span className="font-medium">{describeEntityEvent(event)}</span>
                   <span className="text-muted-foreground block text-xs sm:ml-2 sm:inline">
-                    {event.occurred_at}
+                    {event.occurred_at} · run {event.run_id}
                   </span>
                 </li>
               ))}

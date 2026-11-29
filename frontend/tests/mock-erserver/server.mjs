@@ -173,6 +173,22 @@ const FAILED_AT = { "01jm000000000000000000000b": "assemble" };
  * (`dags/tasks.rs`, `Finish`: a failed run's `runs` row must still close). */
 const TEARDOWN_TASK = "finish";
 
+/**
+ * Apply an unmerge as the next reconcile would: the split-off keys leave the
+ * entity, and the entity's history gains the reconciler's own event for it.
+ */
+function applySplit(key, records, runId) {
+  const extracted = (state.unmerged[key] ??= new Set());
+  for (const record of records) extracted.add(record);
+  (state.entityEvents[key] ??= []).push({
+    id: `01jmsplit${runId.slice(-8)}${String(state.entityEvents[key].length)}`,
+    run_id: runId,
+    event_type: "member_removed",
+    details: { member_keys: [...records].sort(), cause: "recluster" },
+    occurred_at: "2026-11-28T12:00:00Z",
+  });
+}
+
 /** The finished run every watch org starts with (the finished-run baseline). */
 const WATCH_DONE_JOB = "01jmwatchd0ne0000000000001";
 
@@ -371,6 +387,12 @@ export function initialState() {
     // -1 while queued. Kept off the job row, which may carry only the fields
     // the `job` entity declares (tests/unit/mock-fabrication.test.ts).
     advancing: {},
+    // Unmerges, keyed `org/entity` (an entity id repeats across fixture orgs):
+    // the record keys split off, the splits still waiting on their apply job,
+    // and the history events the applied ones wrote.
+    unmerged: {},
+    pendingSplits: {},
+    entityEvents: {},
     // Per-org dataset rows; `datasetsFor` seeds each org's on first read.
     // Only `datasets-dev` declares its own, because it is the one org with
     // more than the convergence sweep's single `default`.
@@ -1254,6 +1276,12 @@ export function initialState() {
     }));
     state.receipts[org] = [];
     state.insights[org] = state.insights["acme-dev"].map((s) => ({ ...s }));
+    // Nine entities in a watch org, not three: every third one has two
+    // records, and a journey that splits one mutates it for good, so a retried
+    // attempt takes the next (0, 3, 6).
+    if (WATCH_ORGS.has(org)) {
+      state.golden[org] = Array.from({ length: 9 }, (_, index) => goldenRecord(index));
+    }
     // Each watch org holds one finished run at a fixed id: the run page at
     // rest after a success, which is what the finished-run baseline shows. A
     // finished job is not in flight, so Run-now stays live for the rail's own
@@ -1588,16 +1616,23 @@ function entityDetail(org, entityId) {
             seq: 2,
             run_id: "01jm0000000000000000000002",
             event_type: "member_added",
-            details: { record_key: members[1].record_key },
+            // The reconciler's shape (`er-reconcile/src/reconcile.rs`): every
+            // membership event carries the keys it moved as `member_keys`.
+            details: { member_keys: [members[1].record_key] },
             occurred_at: "2026-09-24T06:01:00Z",
           },
         ]
       : []),
   ];
   // An unmerged member disappears from the entity (after lineage/events were
-  // built from the full list, so index math above never sees a hole).
-  const extracted = state.unmerged?.[entityId];
+  // built from the full list, so index math above never sees a hole), and the
+  // split's own history event follows the built ones.
+  const key = `${org}/${entityId}`;
+  const extracted = state.unmerged[key];
   if (extracted) members = members.filter((member) => !extracted.has(member.record_key));
+  for (const event of state.entityEvents[key] ?? []) {
+    events.push({ ...event, seq: events.length + 1 });
+  }
   return { golden, members, lineage, events };
 }
 
@@ -2729,6 +2764,12 @@ const server = http.createServer((req, res) => {
         job.state = state.advancing[job.id] >= stages.length ? "succeeded" : "running";
         job.run_id = job.id;
         job.attempt = 1;
+        // An unmerge's apply job: the split lands when the job does.
+        const split = state.pendingSplits[job.id];
+        if (job.state === "succeeded" && split) {
+          applySplit(split.key, split.records, job.id);
+          delete state.pendingSplits[job.id];
+        }
       }
       return send(res, 200, { tasks: mockTasks(job, state.clearedFrom, state.advancing) });
     }
@@ -4556,17 +4597,41 @@ const server = http.createServer((req, res) => {
       if (remaining < 1) {
         return send(res, 422, { detail: "leave at least one record behind" });
       }
-      // The extracted members disappear from the entity immediately in the mock.
-      const extracted = new Set(records);
-      state.unmerged ??= {};
-      state.unmerged[match[2]] = extracted;
+      // The server's `UnmergeApplied`: one never-rule per record split off (each
+      // against the one member it keeps), the staged actions, and the
+      // `apply_corrections` job that will reconcile them. The job is a real row
+      // here. In a watch org it runs, one task per ledger poll, and the split
+      // lands when it succeeds, as it does on the server. Elsewhere nothing
+      // runs, so the split is applied at once and the job is born succeeded.
+      const org = match[1];
+      const key = `${org}/${match[2]}`;
+      const jobId = `01jmapply${String(Object.values(state.jobs).flat().length).padStart(4, "0")}`;
+      const watched = WATCH_ORGS.has(org);
+      (state.jobs[org] ??= []).unshift({
+        id: jobId,
+        org_id: org,
+        kind: "apply_corrections",
+        params: { skip_ingest: true },
+        state: watched ? "queued" : "succeeded",
+        priority: 0,
+        idempotency_key: null,
+        run_id: watched ? null : jobId,
+        attempt: watched ? 0 : 1,
+        max_attempts: 3,
+        error_class: null,
+        error_detail: null,
+      });
+      if (watched) {
+        state.advancing[jobId] = -1;
+        state.pendingSplits[jobId] = { key, records };
+      } else {
+        applySplit(key, records, jobId);
+      }
       return send(res, 200, {
         status: "applied",
-        results: [],
-        failed: 0,
-        entity_id: match[2],
-        pairs: records.length * remaining,
-        apply_job: "01jmunmergeapply00000000j1",
+        pairs: records.length,
+        action_ids: records.map((_, index) => `${jobId}-action-${String(index)}`),
+        apply_job: jobId,
       });
     }
 

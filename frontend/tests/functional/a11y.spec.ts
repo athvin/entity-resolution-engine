@@ -220,7 +220,7 @@ const SCREENS: {
     name: "entity-detail",
     path: `/${ORG}/${DS}/records/01jm0e000000`,
     ready: async (page) => {
-      await expect(page.getByTestId("entity-timeline")).toContainText("member added");
+      await expect(page.getByTestId("entity-timeline")).toContainText("joined");
     },
   },
   {

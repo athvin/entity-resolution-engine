@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 
 /**
  * The app's rule for state-change motion, in code.
@@ -119,4 +119,107 @@ export function useObservedChange<T>(
     return next.seen;
   }
   return observed.seen;
+}
+
+/**
+ * The longest a departing row is kept if its exit never reports ending: it was
+ * never painted, say, in a tab that lost focus mid-exit. Normally the row goes
+ * when its own `animationend` fires (`settle`), which is what keeps a slow
+ * frame from removing a row before its exit has even started. Generous on
+ * purpose: CI's Linux WebKit was measured holding the frame for ~940ms between
+ * the exit class landing and the animation starting.
+ */
+export const LEAVE_MS = 2000;
+
+/**
+ * A list whose departed rows leave before they disappear: the removal queue
+ * an exit needs, because an exit has to outlive the state that held its row.
+ *
+ * `rows` holds the current rows, plus each row that the previous list held and
+ * this one does not, back in its old place and marked `leaving`. The caller
+ * gives a leaving row its exit class (`animate-row-leave`) and calls `settle`
+ * with its key from `onAnimationEnd`; after `ms` a row goes regardless.
+ *
+ * The same rule as {@link useObservedChange} decides what counts:
+ * - `undefined` is "not loaded yet", so the first list is where it starts,
+ *   not a change;
+ * - a departure is kept for its exit only while the page is visible and the
+ *   reader has not asked for less motion; otherwise the row is simply gone.
+ *
+ * Pass `rows` with a stable identity while it is unchanged, as a query's data
+ * has.
+ */
+export function useLeaving<T>(
+  rows: readonly T[] | undefined,
+  keyOf: (row: T) => string,
+  ms: number = LEAVE_MS,
+): { rows: { row: T; leaving: boolean }[]; settle: (key: string) => void } {
+  const allowed = useMotionAllowed();
+  const [previous, setPrevious] = useState(rows);
+  const [leaving, setLeaving] = useState<{ key: string; row: T; index: number }[]>([]);
+  let queue = leaving;
+  if (previous !== rows && rows !== undefined) {
+    const now = new Set(rows.map(keyOf));
+    const gone =
+      allowed && previous !== undefined
+        ? previous
+            .map((row, index) => ({ key: keyOf(row), row, index }))
+            .filter((entry) => !now.has(entry.key))
+        : [];
+    // A row that came back is no longer leaving.
+    queue = [...leaving.filter((entry) => !now.has(entry.key)), ...gone];
+    setPrevious(rows);
+    setLeaving(queue);
+  }
+  useEffect(() => {
+    if (leaving.length === 0) return;
+    const timer = setTimeout(() => {
+      setLeaving([]);
+    }, ms);
+    return () => {
+      clearTimeout(timer);
+    };
+  }, [leaving, ms]);
+  const settle = useCallback((key: string) => {
+    setLeaving((current) => current.filter((entry) => entry.key !== key));
+  }, []);
+  const merged: { row: T; leaving: boolean }[] = (rows ?? []).map((row) => ({
+    row,
+    leaving: false,
+  }));
+  for (const entry of [...queue].sort((a, b) => a.index - b.index)) {
+    merged.splice(Math.min(entry.index, merged.length), 0, { row: entry.row, leaving: true });
+  }
+  return { rows: merged, settle };
+}
+
+/**
+ * The keys that arrived while the page was being watched. `undefined` is "not
+ * loaded yet", so the first list is where it starts: nothing has arrived on
+ * the first render, after a remount, or when the data lands. A key that lands
+ * in a hidden tab is absorbed. A caller gives an arrived row its entrance
+ * class; the row mounts with it, so the entrance plays once.
+ */
+export function useArrivals(keys: readonly string[] | undefined): ReadonlySet<string> {
+  const visible = usePageVisible();
+  const [state, setState] = useState<{ known: Set<string> | null; arrived: Set<string> }>(() => ({
+    known: keys === undefined ? null : new Set(keys),
+    arrived: new Set<string>(),
+  }));
+  if (keys === undefined) return state.arrived;
+  if (state.known === null) {
+    setState({ known: new Set(keys), arrived: state.arrived });
+    return state.arrived;
+  }
+  const known = state.known;
+  const fresh = keys.filter((key) => !known.has(key));
+  if (fresh.length > 0) {
+    const next = {
+      known: new Set([...known, ...fresh]),
+      arrived: visible ? new Set([...state.arrived, ...fresh]) : state.arrived,
+    };
+    setState(next);
+    return next.arrived;
+  }
+  return state.arrived;
 }

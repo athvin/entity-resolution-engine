@@ -1,7 +1,14 @@
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { useMotionAllowed, useObservedChange, usePageVisible } from "@/lib/use-motion";
+import {
+  LEAVE_MS,
+  useArrivals,
+  useLeaving,
+  useMotionAllowed,
+  useObservedChange,
+  usePageVisible,
+} from "@/lib/use-motion";
 
 // jsdom has no `matchMedia`, and its `visibilityState` is fixed, so both are
 // driven by hand: the hooks read them through `useSyncExternalStore`, and each
@@ -128,5 +135,101 @@ describe("useMotionAllowed", () => {
     expect(result.current).toBe(true);
     setVisibility("hidden");
     expect(result.current).toBe(false);
+  });
+});
+
+describe("useLeaving", () => {
+  const keyOf = (row: string) => row;
+  const leave = (initial: string[]) =>
+    renderHook(({ rows }) => useLeaving(rows, keyOf).rows, { initialProps: { rows: initial } });
+
+  it("keeps a departed row in its old place for its exit, then drops it", () => {
+    vi.useFakeTimers();
+    try {
+      const { result, rerender } = leave(["a", "b", "c"]);
+      expect(result.current.every((entry) => !entry.leaving)).toBe(true);
+      rerender({ rows: ["a", "c"] });
+      expect(result.current).toEqual([
+        { row: "a", leaving: false },
+        { row: "b", leaving: true },
+        { row: "c", leaving: false },
+      ]);
+      act(() => {
+        vi.advanceTimersByTime(LEAVE_MS);
+      });
+      expect(result.current).toEqual([
+        { row: "a", leaving: false },
+        { row: "c", leaving: false },
+      ]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("treats the data landing as where it starts, not as departures", () => {
+    const { result, rerender } = renderHook(({ rows }) => useLeaving(rows, keyOf).rows, {
+      initialProps: { rows: undefined as string[] | undefined },
+    });
+    expect(result.current).toEqual([]);
+    rerender({ rows: ["a", "b"] });
+    expect(result.current.every((entry) => !entry.leaving)).toBe(true);
+  });
+
+  it("lets a row go as soon as its exit reports ending", () => {
+    const { result, rerender } = renderHook(({ rows }) => useLeaving(rows, keyOf), {
+      initialProps: { rows: ["a", "b"] },
+    });
+    rerender({ rows: ["a"] });
+    expect(result.current.rows).toEqual([
+      { row: "a", leaving: false },
+      { row: "b", leaving: true },
+    ]);
+    act(() => {
+      result.current.settle("b");
+    });
+    expect(result.current.rows).toEqual([{ row: "a", leaving: false }]);
+  });
+
+  it("drops a departure at once under reduced motion, or in a hidden tab", () => {
+    setReduced(true);
+    const reducedRun = leave(["a", "b"]);
+    reducedRun.rerender({ rows: ["a"] });
+    expect(reducedRun.result.current).toEqual([{ row: "a", leaving: false }]);
+    setReduced(false);
+    setVisibility("hidden");
+    const hiddenRun = leave(["a", "b"]);
+    hiddenRun.rerender({ rows: ["a"] });
+    expect(hiddenRun.result.current).toEqual([{ row: "a", leaving: false }]);
+  });
+});
+
+describe("useArrivals", () => {
+  const arrive = (initial: string[]) =>
+    renderHook(({ keys }) => useArrivals(keys), { initialProps: { keys: initial } });
+
+  it("marks only keys that arrive while watching, never the first ones", () => {
+    const { result, rerender } = arrive(["e1", "e2"]);
+    expect([...result.current]).toEqual([]);
+    rerender({ keys: ["e1", "e2", "e3"] });
+    expect([...result.current]).toEqual(["e3"]);
+  });
+
+  it("treats the data landing as where it starts, not as arrivals", () => {
+    const { result, rerender } = renderHook(({ keys }) => useArrivals(keys), {
+      initialProps: { keys: undefined as string[] | undefined },
+    });
+    rerender({ keys: ["e1", "e2"] });
+    expect([...result.current]).toEqual([]);
+    rerender({ keys: ["e1", "e2", "e3"] });
+    expect([...result.current]).toEqual(["e3"]);
+  });
+
+  it("absorbs an arrival in a hidden tab", () => {
+    const { result, rerender } = arrive(["e1"]);
+    setVisibility("hidden");
+    rerender({ keys: ["e1", "e2"] });
+    setVisibility("visible");
+    rerender({ keys: ["e1", "e2"] });
+    expect([...result.current]).toEqual([]);
   });
 });
