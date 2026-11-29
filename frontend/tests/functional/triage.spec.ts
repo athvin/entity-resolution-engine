@@ -1,6 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 
 import { DS, login, triageOrg, USERS } from "./helpers";
+import { recordAnimations, seenAnimations } from "./motion";
 
 /** The M3 acceptance gate: a 20-item triage entirely by keyboard on desktop
  * and entirely by swipe on the mobile projects — each project against its own
@@ -124,6 +125,7 @@ test.describe("steward triage", () => {
     const confirm = dialog.getByRole("button", { name: "Match all" });
     await expect(confirm).toBeDisabled();
     await dialog.getByRole("textbox").fill("130");
+    await recordAnimations(page);
     const [response] = await Promise.all([
       page.waitForResponse((r) => r.url().includes("/reviews/bulk-resolve")),
       confirm.click(),
@@ -131,6 +133,8 @@ test.describe("steward triage", () => {
     const body = (await response.json()) as { failed: number };
     expect(body.failed).toBe(0);
     await expect(page.getByTestId("inbox-empty")).toBeVisible({ timeout: 10_000 });
+    // Emptied while the steward watched: the one moment the inbox marks (#1348).
+    expect(await seenAnimations(page)).toContain("mark-in");
   });
 
   test("bulk resolve lands as one batch with one reconcile job", async ({

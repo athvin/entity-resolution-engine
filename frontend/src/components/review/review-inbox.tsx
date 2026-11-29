@@ -34,6 +34,12 @@ import { MergeGroupDialog } from "./merge-group-dialog";
 import { RecommendationBadge } from "./recommendation-badge";
 import { SwipeCard } from "./swipe-card";
 import { useDatasetSlug } from "@/lib/use-dataset-slug";
+import { useQueryClient } from "@tanstack/react-query";
+import { JobFollow } from "@/components/records/job-receipt";
+import { useJob } from "@/lib/query/hooks";
+import { queryKeys } from "@/lib/query/keys";
+import { useSubmitJob } from "@/lib/query/steward";
+import { useObservedChange, usePageVisible } from "@/lib/use-motion";
 
 /**
  * A steward's verdict, as a declared telemetry action.
@@ -85,37 +91,160 @@ const BANDS: { key: string; label: string; min: number | null; max: number | nul
 
 const REASONS = ["gray_band", "never_unsatisfiable", "coherence"] as const;
 
-function StagedBanner({ org }: { org: string }) {
+/**
+ * The staged steward queue, said truthfully (#1348).
+ *
+ * A review decision is a STAGED action: `resolve_review` records it and
+ * returns. Only an `apply_corrections` job turns staged decisions into rules,
+ * and only an `apply_now` write starts one. So a steward who works a queue by
+ * keyboard leaves every verdict waiting until something else applies them.
+ * This banner said "they apply when the current run finishes", which no run
+ * does. It now says what is waiting and why, and offers the one action that
+ * applies them. When the count is seen to reach zero, it says how many were
+ * applied, once.
+ */
+function StagedBanner({ org, isSteward }: { org: string; isSteward: boolean }) {
   const ds = useDatasetSlug();
   const staged = useStagedCount(org, ds);
-  if (!staged.data) return null;
+  const submit = useSubmitJob(org, ds);
+  const [applyJob, setApplyJob] = useState<string | null>(null);
+  const [failure, setFailure] = useState<string | null>(null);
+
+  // The count seen reaching zero while watched: how many were applied.
+  const count = staged.data;
+  const visible = usePageVisible();
+  const [previous, setPrevious] = useState(count);
+  const [appliedCount, setAppliedCount] = useState<number | null>(null);
+  if (count !== previous) {
+    if (count === 0 && previous !== undefined && previous > 0 && visible) {
+      setAppliedCount(previous);
+      setApplyJob(null);
+    } else if (count !== undefined && count > 0) {
+      setAppliedCount(null);
+    }
+    setPrevious(count);
+  }
+
+  if (count === undefined) return null;
+  if (count === 0) {
+    if (appliedCount === null) return null;
+    return (
+      <p className="animate-rise-in text-sm" role="status" data-testid="staged-applied">
+        {appliedCount} queued decision{appliedCount === 1 ? "" : "s"} applied.
+      </p>
+    );
+  }
+  const applying = applyJob !== null;
   return (
     <Card className="border-foreground/40" data-testid="staged-banner">
-      <CardContent className="flex items-center gap-2 p-3 text-sm">
-        <Layers className="text-foreground size-4" />
-        {staged.data} decision{staged.data === 1 ? "" : "s"} queued — they apply when the current
-        run finishes.
+      <CardContent className="flex flex-col gap-2 p-3 text-sm">
+        <span className="flex flex-wrap items-center gap-2">
+          <Layers className="text-foreground size-4" />
+          <span>
+            {count} decision{count === 1 ? "" : "s"} waiting to be applied.{" "}
+            <span className="text-muted-foreground">
+              Decisions apply when an apply job runs. A merge, unmerge or bulk decision starts one
+              {isSteward ? ", or apply them now" : ""}.
+            </span>
+          </span>
+          <span className="flex-1" />
+          {isSteward && !applying && (
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={submit.isPending}
+              data-testid="staged-apply"
+              onClick={() => {
+                setFailure(null);
+                submit.mutate(
+                  { kind: "apply_corrections", params: { skip_ingest: true } },
+                  {
+                    onSuccess: (created) => {
+                      setApplyJob(created.id);
+                    },
+                    onError: (error) => {
+                      setFailure(
+                        error instanceof BffRequestError ? error.message : "could not apply them",
+                      );
+                    },
+                  },
+                );
+              }}
+            >
+              Apply them now
+            </Button>
+          )}
+        </span>
+        {applyJob !== null && (
+          <ApplyProgress
+            org={org}
+            ds={ds}
+            jobId={applyJob}
+            onStopped={(state) => {
+              setApplyJob(null);
+              setFailure(`The apply job ${state}. The decisions are still waiting.`);
+            }}
+          />
+        )}
+        {failure && (
+          <span className="text-muted-foreground text-xs" role="alert">
+            {failure}
+          </span>
+        )}
       </CardContent>
     </Card>
   );
 }
 
-function LastResult({ status }: { status: "applied" | "staged" | null }) {
-  if (!status) return null;
+/**
+ * The apply job a steward started from the banner, on its compact rail. When it
+ * succeeds, the staged count and the queue are read again rather than on the
+ * next 15 s poll, so what it drained is reported as it happens.
+ */
+function ApplyProgress({
+  org,
+  ds,
+  jobId,
+  onStopped,
+}: {
+  org: string;
+  ds: string;
+  jobId: string;
+  onStopped: (state: string) => void;
+}) {
+  const job = useJob(org, ds, jobId);
+  const state = job.data?.state;
+  const queryClient = useQueryClient();
+  useEffect(() => {
+    if (state === "succeeded") {
+      void queryClient.invalidateQueries({ queryKey: [...queryKeys.org(org), "staged"] });
+      void queryClient.invalidateQueries({ queryKey: [...queryKeys.org(org), "review-inbox"] });
+    } else if (state === "failed" || state === "canceled") {
+      onStopped(state);
+    }
+  }, [state, queryClient, org, onStopped]);
+  return <JobFollow org={org} ds={ds} job={job.data} />;
+}
+
+/**
+ * What the last verdict became. A single decision is staged and waits for the
+ * next apply job; a bulk decision is handed to an apply job of its own.
+ */
+function LastResult({ result }: { result: { applyJob: string | null } | null }) {
+  if (!result) return null;
   return (
     <span
-      className={cn(
-        "rounded-full px-2 py-0.5 text-xs font-medium",
-        status === "applied" ? "bg-primary/10 text-primary" : "bg-muted text-muted-foreground",
-      )}
+      className="bg-muted text-muted-foreground rounded-full px-2 py-0.5 text-xs font-medium"
       data-testid="last-resolution-chip"
       title={
-        status === "applied"
-          ? "written to the lake — reflects after the next reconcile"
-          : "queued behind the current run"
+        result.applyJob
+          ? "Staged and handed to an apply job, which turns them into rules."
+          : "Saved as a staged decision. An apply job turns it into a rule."
       }
     >
-      {status === "applied" ? "applied — reflects after next reconcile" : "staged — queued"}
+      {result.applyJob
+        ? "staged: its apply job is running"
+        : "staged: waits for the next apply job"}
     </span>
   );
 }
@@ -143,12 +272,15 @@ export function ReviewInbox({ org, isSteward }: { org: string; isSteward: boolea
   const bulk = useBulkResolve(org, ds);
   const [cursor, setCursor] = useState(0);
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
-  const [lastStatus, setLastStatus] = useState<"applied" | "staged" | null>(null);
+  const [lastResult, setLastResult] = useState<{ applyJob: string | null } | null>(null);
   const [selectingAll, setSelectingAll] = useState<number | null>(null);
   const [selectionNote, setSelectionNote] = useState<string | null>(null);
   const [pendingBulk, setPendingBulk] = useState<Resolution | null>(null);
 
   const rows = useMemo(() => (inbox.data?.pages ?? []).flatMap((page) => page.items), [inbox.data]);
+  // The queue seen emptying while the steward works it: the one moment on this
+  // screen that earns a mark. A queue that loads empty is shown at rest.
+  const emptiedSeen = useObservedChange(inbox.data ? rows.length === 0 : undefined);
   const active: ReviewRow | undefined = rows[Math.min(cursor, Math.max(rows.length - 1, 0))];
 
   // V6: one lookup for every loaded row, not one per row. `useMemo` on the ids
@@ -245,8 +377,8 @@ export function ReviewInbox({ org, isSteward }: { org: string; isSteward: boolea
       resolve.mutate(
         { reviewId: active.id, resolution },
         {
-          onSuccess: (result) => {
-            setLastStatus(result.status);
+          onSuccess: () => {
+            setLastResult({ applyJob: null });
           },
         },
       );
@@ -310,7 +442,7 @@ export function ReviewInbox({ org, isSteward }: { org: string; isSteward: boolea
       { items: [...selected].map((review_id) => ({ review_id, resolution })) },
       {
         onSuccess: (result) => {
-          setLastStatus(result.status);
+          setLastResult({ applyJob: result.apply_job ?? null });
           setSelected(new Set());
           setSelectionNote(null);
         },
@@ -335,13 +467,19 @@ export function ReviewInbox({ org, isSteward }: { org: string; isSteward: boolea
   if (rows.length === 0) {
     return (
       <div className="flex flex-col gap-4">
-        <StagedBanner org={org} />
+        <StagedBanner org={org} isSteward={isSteward} />
         <Card>
           <CardContent
             className="text-muted-foreground flex flex-col items-center gap-3 p-12 text-center text-sm"
             data-testid="inbox-empty"
           >
-            <Inbox className="size-8" />
+            <span
+              key={emptiedSeen}
+              className={cn("flex", emptiedSeen > 0 && "animate-mark-in")}
+              data-testid="inbox-zero-mark"
+            >
+              <Inbox className="size-8" />
+            </span>
             <p className="text-foreground font-medium">Inbox zero.</p>
             <p>
               {reason
@@ -453,7 +591,7 @@ export function ReviewInbox({ org, isSteward }: { org: string; isSteward: boolea
             </option>
           ))}
         </select>
-        <LastResult status={lastStatus} />
+        <LastResult result={lastResult} />
         <UnscoredHidden hidden={unscoredHidden} active={bandActive} />
         <span className="flex-1" />
         {isSteward && selected.size > 0 && (
@@ -587,14 +725,14 @@ export function ReviewInbox({ org, isSteward }: { org: string; isSteward: boolea
             // The bundle carries the review's own match resolution, so the
             // inbox treats this like a verdict: the staged chip moves and the
             // cursor settles on the next item.
-            setLastStatus("staged");
+            setLastResult({ applyJob: null });
             setMergeOpen(false);
             setCursor((position) => Math.max(0, Math.min(position, rows.length - 2)));
           }}
         />
       )}
 
-      <StagedBanner org={org} />
+      <StagedBanner org={org} isSteward={isSteward} />
 
       {/* Desktop: queue list + decision panel. */}
       <div className="hidden min-h-0 flex-1 gap-4 lg:grid lg:grid-cols-[minmax(20rem,2fr)_3fr]">

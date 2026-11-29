@@ -3,7 +3,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { bffFetch } from "@/lib/api/client";
-import { parseConfig } from "@/lib/domain/config";
+import { parseConfig, type Thresholds } from "@/lib/domain/config";
 import { queryKeys } from "./keys";
 
 export interface ConfigVersionRow {
@@ -48,6 +48,22 @@ export function useActiveConfig(org: string, ds: string) {
     queryKey: [...configKey(org, ds), "active"],
     queryFn: () => bffFetch<ConfigVersionDetail>(`/api/orgs/${org}/datasets/${ds}/config`),
   });
+}
+
+/**
+ * The dataset's published thresholds, from its active config: `null` while it
+ * loads, or when the config does not parse or declares none. The review
+ * screen's band scale reads these, so the numbers it shows are the ones the
+ * engine is actually using.
+ */
+export function useActiveThresholds(org: string, ds: string): Thresholds | null {
+  const { data } = useActiveConfig(org, ds);
+  if (!data?.yaml) return null;
+  try {
+    return parseConfig(data.yaml).thresholds;
+  } catch {
+    return null;
+  }
 }
 
 /**

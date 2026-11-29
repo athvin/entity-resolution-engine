@@ -94,7 +94,7 @@ test.describe("review merge dialog", () => {
     // shared mock accumulates across this spec's merges.
     await expect(dialog).not.toBeVisible();
     await expect(page.getByTestId("decision-panel")).toBeVisible();
-    await expect(page.getByTestId("staged-banner")).toContainText("decisions queued");
+    await expect(page.getByTestId("staged-banner")).toContainText("waiting to be applied");
   });
 
   test("master reassignment moves the column and re-keys the bundle", async ({ page }) => {

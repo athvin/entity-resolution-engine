@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
 
-import { DS, login, ORG, USERS } from "./helpers";
+import { DS, login, ORG, USERS, watchOrg } from "./helpers";
+import { recordAnimations, seenAnimations } from "./motion";
 
 // acme-dev review fixtures are render-only: resolving them would shift the
 // dashboard's "14 reviews waiting" and the visual baselines under parallel
@@ -15,7 +16,11 @@ test.describe("review inbox — rendering", () => {
     page,
     isMobile,
   }) => {
-    await expect(page.getByTestId("staged-banner")).toContainText("3 decisions queued");
+    // What a staged decision really waits for (#1348): an apply job, which
+    // nothing starts on its own. The banner used to promise "the current run".
+    await expect(page.getByTestId("staged-banner")).toContainText(
+      "3 decisions waiting to be applied.",
+    );
     if (isMobile) {
       await expect(page.getByTestId("swipe-card")).toBeVisible();
       await expect(page.getByTestId("swipe-card")).toContainText("crm:C-1000");
@@ -28,6 +33,20 @@ test.describe("review inbox — rendering", () => {
     await expect(chart).toContainText("email: agree — supports the match (+4.1)");
     await expect(chart).toContainText("birth date: disagree — argues against (-2.3)");
     await expect(chart).toContainText("total match weight");
+  });
+
+  // The band scale (#1348): the pair placed between the dataset's own two
+  // thresholds (acme-dev: 0.60 and 0.95), and why it is here, in its numbers.
+  test("places the pair between the dataset's thresholds, and says why it is asking", async ({
+    page,
+  }) => {
+    // The desktop panel stays in the DOM on a phone, hidden; the swipe card
+    // carries the scale there. Whichever is showing is the one checked.
+    const sentence = page.getByTestId("band-sentence").filter({ visible: true }).first();
+    await expect(sentence).toContainText(
+      "62%: just above your review threshold of 60%; close enough to ask you rather than leave it apart.",
+    );
+    await expect(page.getByTestId("band-marker").filter({ visible: true }).first()).toBeVisible();
   });
 
   test("explains why each pair is here and filters by reason", async ({ page, isMobile }) => {
@@ -119,5 +138,43 @@ test.describe("review inbox — rendering", () => {
     await expect(page.getByTestId("staged-banner")).toBeVisible();
     await expect(page.getByTestId("waterfall-chart").first()).toContainText("total match weight");
     await expect(page).toHaveScreenshot("reviews.png", { fullPage: true });
+  });
+});
+
+// The staged queue, applied (#1348). A decision is a staged action that only
+// an apply job turns into a rule, and nothing starts one on its own, so the
+// banner offers to. In the project's watch org, where that job runs.
+test.describe("the staged queue", () => {
+  test.skip(({ isMobile }) => isMobile, "the inbox keys are the desktop path");
+
+  test("decisions wait until applied, and the banner says when they have been", async ({
+    page,
+  }, testInfo) => {
+    test.setTimeout(90_000);
+    const org = watchOrg(testInfo.project.name);
+    await login(page, USERS.steward);
+    await page.goto(`/${org}/${DS}/reviews`);
+    await expect(page.getByTestId("decision-panel")).toBeVisible();
+
+    const banner = page.getByTestId("staged-banner");
+    const before = Number(
+      ((await banner.count()) > 0 ? await banner.textContent() : "0")?.match(/\d+/)?.[0] ?? 0,
+    );
+    await page.keyboard.press("m");
+    await expect(page.getByTestId("last-resolution-chip")).toHaveText(
+      "staged: waits for the next apply job",
+    );
+    await page.keyboard.press("n");
+    await expect(banner).toContainText(`${String(before + 2)} decisions waiting to be applied.`);
+
+    await recordAnimations(page);
+    await page.getByTestId("staged-apply").click();
+    // The job that applies them, on its compact rail, then what it applied.
+    await expect(page.getByTestId("staged-applied")).toHaveText(
+      `${String(before + 2)} queued decisions applied.`,
+      { timeout: 60_000 },
+    );
+    await expect(banner).toHaveCount(0);
+    expect(await seenAnimations(page)).toContain("rise-in");
   });
 });

@@ -149,6 +149,21 @@ action that is really a job.
 - **To test it,** unmerge in a watch org: the mock's split waits for its
   apply job, as on the server. Elsewhere it lands at once.
 
+### The review inbox
+
+The steward's keyboard loop (j/k/m/n/x) never animates: the guard holds it.
+So everything here is either still or seen while watching.
+
+- **Still:** the band scale under each pair (`review/band-scale.tsx`): the
+  dataset's two thresholds, the pair's marker and the sentence. It changes
+  on every j and k, so it may not move.
+- **The staged queue:** a review decision is a staged action that only an
+  `apply_corrections` job applies, and nothing starts one on its own. The
+  banner offers "Apply them now", follows that job on the compact rail, and
+  says "N queued decisions applied" when the count is seen reaching zero.
+- **Inbox zero:** the empty state's mark plays only when the queue is seen
+  emptying; a queue that loads empty is at rest.
+
 ### Dialogs
 
 `components/ui/dialog.tsx` lifts in and drops out: `lift-in` and `fade-in`
