@@ -2,6 +2,7 @@
 
 import { useMemo } from "react";
 
+import { BAND_LABEL, BANDS, bandCounts, bandDelta } from "@/lib/domain/bands";
 import type { Thresholds } from "@/lib/domain/config";
 import { cn } from "@/lib/utils";
 
@@ -10,28 +11,45 @@ const BUCKETS = 25; // 0.50 … 1.00 in 0.02 steps
 interface ThresholdEditorProps {
   probabilities: number[];
   value: Thresholds;
+  /**
+   * The thresholds in force: the active config's. Drawn dashed under the
+   * draft's lines, and the base every band's count is compared with. `null`
+   * when the active config publishes none.
+   */
+  published: Thresholds | null;
   onChange: (next: Thresholds) => void;
   disabled: boolean;
   /**
    * Whether `probabilities` is still being fetched.
    *
    * Without it an empty array is indistinguishable from "no pairs have been
-   * scored", and the estimate below states that as a fact: "≈0 of the 0
-   * recently scored pairs fall in this review band" — a confident answer given
-   * before the question could be answered. Same bug as the version-history
-   * card one panel down, and the same fix.
+   * scored", and the counts below would state that as a fact: "0 pairs" in
+   * every band, a confident answer given before the question could be
+   * answered. Same bug as the version-history card one panel down, and the
+   * same fix.
    */
   pending?: boolean;
 }
 
 /**
- * The two thresholds over a histogram of recently scored pairs (design §5.6):
- * the gray band between them is shaded — that band IS the review queue.
- * Hand-rolled SVG: deterministic pixels, no canvas.
+ * The two thresholds over a histogram of recently scored pairs (design §5.6).
+ * The gray band between them is shaded: that band IS the review queue.
+ *
+ * What a change costs is said while it is being made (design §5.6: "≈340 more
+ * pairs would enter review"). The published thresholds stay on the chart as
+ * dashed lines, and each band counts its pairs against them. Everything
+ * follows the thumb with no motion: the counts are a few hundred comparisons
+ * per render, and a slider whose consequences lag behind it is the opposite
+ * of direct manipulation (motion.md, "Deliberately not animated").
+ *
+ * Hand-rolled SVG: deterministic pixels, no canvas. It stretches to the card's
+ * width (`preserveAspectRatio="none"`), so its strokes do not scale with it
+ * and its axis labels are HTML.
  */
 export function ThresholdEditor({
   probabilities,
   value,
+  published,
   onChange,
   disabled,
   pending = false,
@@ -46,68 +64,105 @@ export function ThresholdEditor({
     return counts;
   }, [probabilities]);
   const max = Math.max(...buckets, 1);
-  const inBand = probabilities.filter((p) => p >= value.review_low && p < value.auto_merge).length;
+  const counts = bandCounts(probabilities, value);
+  const baseline = published ? bandCounts(probabilities, published) : null;
 
   const x = (p: number) => ((p - 0.5) / 0.5) * 100;
 
   return (
     <div className="flex flex-col gap-3" data-testid="threshold-editor">
-      <svg viewBox="0 0 100 32" className="h-28 w-full" role="img" aria-label="Score histogram">
-        {/* gray band shading between review_low and auto_merge */}
-        <rect
-          x={x(Math.max(value.review_low, 0.5))}
-          y={0}
-          width={Math.max(x(value.auto_merge) - x(Math.max(value.review_low, 0.5)), 0)}
-          height={28}
-          className="fill-foreground/10"
-          data-testid="gray-band"
-        />
-        {buckets.map((count, index) => {
-          const p = 0.5 + (index / BUCKETS) * 0.5;
-          const height = (count / max) * 26;
-          const above = p >= value.auto_merge;
-          const inGray = p >= value.review_low && p < value.auto_merge;
-          return (
-            <rect
-              key={index}
-              x={(index / BUCKETS) * 100 + 0.4}
-              y={28 - height}
-              width={100 / BUCKETS - 0.8}
-              height={height}
-              className={cn(
-                // Three zones, three lightness steps: below / gray band /
-                // auto-merge. Hue was carrying no information the ordering
-                // does not already carry.
-                "fill-muted-foreground/40",
-                above && "fill-foreground/80",
-                inGray && "fill-foreground/45",
-              )}
-            />
-          );
-        })}
-        <line
-          x1={x(value.review_low)}
-          x2={x(value.review_low)}
-          y1={0}
-          y2={28}
-          className="stroke-foreground/55"
-          strokeWidth={0.6}
-        />
-        <line
-          x1={x(value.auto_merge)}
-          x2={x(value.auto_merge)}
-          y1={0}
-          y2={28}
-          className="stroke-foreground"
-          strokeWidth={0.6}
-        />
-        <text x={1} y={31.5} className="fill-muted-foreground text-[2.4px]">
-          0.50
-        </text>
-        <text x={94} y={31.5} className="fill-muted-foreground text-[2.4px]">
-          1.00
-        </text>
-      </svg>
+      <div className="flex flex-col gap-1">
+        <svg
+          viewBox="0 0 100 28"
+          preserveAspectRatio="none"
+          className="h-24 w-full"
+          role="img"
+          aria-label="Score histogram"
+        >
+          {/* gray band shading between review_low and auto_merge */}
+          <rect
+            x={x(Math.max(value.review_low, 0.5))}
+            y={0}
+            width={Math.max(x(value.auto_merge) - x(Math.max(value.review_low, 0.5)), 0)}
+            height={28}
+            className="fill-foreground/10"
+            data-testid="gray-band"
+          />
+          {buckets.map((count, index) => {
+            const p = 0.5 + (index / BUCKETS) * 0.5;
+            const height = (count / max) * 26;
+            const above = p >= value.auto_merge;
+            const inGray = p >= value.review_low && p < value.auto_merge;
+            return (
+              <rect
+                key={index}
+                x={(index / BUCKETS) * 100 + 0.4}
+                y={28 - height}
+                width={100 / BUCKETS - 0.8}
+                height={height}
+                className={cn(
+                  // Three zones, three lightness steps: below / gray band /
+                  // auto-merge. Hue was carrying no information the ordering
+                  // does not already carry.
+                  "fill-muted-foreground/40",
+                  above && "fill-foreground/80",
+                  inGray && "fill-foreground/45",
+                )}
+              />
+            );
+          })}
+          {published && (
+            // Where a moved threshold is published now, dashed, so the gap
+            // between it and the draft's solid line is the change being made.
+            // Drawn only once a threshold has moved: under an untouched line
+            // the dashes would show through and make it look broken.
+            <g data-testid="published-thresholds">
+              {(["review_low", "auto_merge"] as const)
+                .filter((key) => published[key] !== value[key])
+                .map((key) => (
+                  <line
+                    key={key}
+                    x1={x(published[key])}
+                    x2={x(published[key])}
+                    y1={0}
+                    y2={28}
+                    className="stroke-foreground/50"
+                    strokeWidth={1}
+                    strokeDasharray="3 3"
+                    vectorEffect="non-scaling-stroke"
+                    data-testid={`published-${key}`}
+                  />
+                ))}
+            </g>
+          )}
+          <line
+            x1={x(value.review_low)}
+            x2={x(value.review_low)}
+            y1={0}
+            y2={28}
+            className="stroke-foreground/55"
+            strokeWidth={1.5}
+            vectorEffect="non-scaling-stroke"
+          />
+          <line
+            x1={x(value.auto_merge)}
+            x2={x(value.auto_merge)}
+            y1={0}
+            y2={28}
+            className="stroke-foreground"
+            strokeWidth={1.5}
+            vectorEffect="non-scaling-stroke"
+          />
+        </svg>
+        <div
+          className="text-muted-foreground flex justify-between font-mono text-[11px]"
+          aria-hidden="true"
+        >
+          <span>0.50</span>
+          <span>0.75</span>
+          <span>1.00</span>
+        </div>
+      </div>
 
       <div className="grid gap-4 sm:grid-cols-2">
         <label className="flex flex-col gap-1 text-sm">
@@ -115,7 +170,7 @@ export function ThresholdEditor({
             <span>
               Review from <span className="font-mono">{value.review_low.toFixed(2)}</span>
             </span>
-            <span className="text-muted-foreground text-xs">below: left unlinked</span>
+            <span className="text-muted-foreground text-xs">below: stays apart</span>
           </span>
           <input
             type="range"
@@ -136,7 +191,7 @@ export function ThresholdEditor({
             <span>
               Auto-merge at <span className="font-mono">{value.auto_merge.toFixed(2)}</span>
             </span>
-            <span className="text-muted-foreground text-xs">above: merged silently</span>
+            <span className="text-muted-foreground text-xs">above: joins without asking</span>
           </span>
           <input
             type="range"
@@ -153,6 +208,27 @@ export function ThresholdEditor({
           />
         </label>
       </div>
+
+      {/* Each band's pairs under the draft, against the published thresholds.
+          The delta line keeps two lines' height on a phone, where "≈12 fewer
+          than published" wraps, so a count changing never moves the card. */}
+      <dl className="grid grid-cols-3 gap-3 border-t pt-3" data-testid="band-counts">
+        {BANDS.map((band) => (
+          <div
+            key={band}
+            className="flex min-w-0 flex-col gap-0.5"
+            data-testid={`band-count-${band}`}
+          >
+            <dt className="text-muted-foreground text-[11px]">{BAND_LABEL[band]}</dt>
+            <dd className="text-sm font-medium tabular-nums">
+              {pending ? "—" : `${String(counts[band])} pair${counts[band] === 1 ? "" : "s"}`}
+            </dd>
+            <dd className="text-muted-foreground min-h-8 text-xs sm:min-h-4">
+              {pending || baseline === null ? "" : bandDelta(counts[band], baseline[band])}
+            </dd>
+          </div>
+        ))}
+      </dl>
       <p className="text-muted-foreground text-xs" data-testid="band-estimate">
         {pending
           ? // Deliberately does NOT contain "recently scored pairs": the visual
@@ -160,7 +236,9 @@ export function ThresholdEditor({
             // turns an existing wait into a real readiness check for this panel
             // instead of one that matches both states.
             "Estimating from recent scores…"
-          : `≈${String(inBand)} of the ${String(probabilities.length)} recently scored pairs fall in this review band.`}
+          : probabilities.length === 0
+            ? "No recently scored pairs yet — the counts fill in after the first run."
+            : `Counted from the ${String(probabilities.length)} recently scored pairs.${published ? " A moved threshold leaves a dashed line where it is published." : ""}`}
       </p>
     </div>
   );

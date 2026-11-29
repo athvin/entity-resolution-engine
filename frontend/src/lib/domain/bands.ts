@@ -22,6 +22,9 @@ export const BAND_LABEL: Record<Band, string> = {
   join: "joins",
 };
 
+/** The bands in scale order, left to right. */
+export const BANDS: readonly Band[] = ["apart", "decide", "join"];
+
 /** Which band a raw match probability falls in. */
 export function bandOf(probability: number, thresholds: Thresholds): Band {
   if (probability >= thresholds.auto_merge) return "join";
@@ -74,4 +77,64 @@ export function scalePosition(probability: number, floor: number): number {
 /** The scale's left end: a round tenth below the review threshold, at most 0.5. */
 export function scaleFloor(thresholds: Thresholds): number {
   return Math.min(0.5, Math.floor((thresholds.review_low - 0.1) * 10) / 10);
+}
+
+/** How many of a sample's pairs fall in each band. */
+export type BandCounts = Record<Band, number>;
+
+/** Count a sample of match probabilities band by band, under `thresholds`. */
+export function bandCounts(probabilities: readonly number[], thresholds: Thresholds): BandCounts {
+  const counts: BandCounts = { apart: 0, decide: 0, join: 0 };
+  for (const probability of probabilities) counts[bandOf(probability, thresholds)] += 1;
+  return counts;
+}
+
+/**
+ * One band's count under the draft thresholds against the published ones, in
+ * the studio's words (design §5.6: "≈340 more pairs would enter review"). The
+ * `≈` is honest: the counts come from a sample of recently scored pairs, and the
+ * next run scores its own.
+ */
+export function bandDelta(draft: number, published: number): string {
+  const delta = draft - published;
+  if (delta === 0) return "as published";
+  return `≈${String(Math.abs(delta))} ${delta > 0 ? "more" : "fewer"} than published`;
+}
+
+/** What the pairs in each band do, for the publish confirmation: [one, many]. */
+const BAND_OUTCOME: Record<Band, readonly [string, string]> = {
+  apart: ["stays apart", "stay apart"],
+  decide: ["comes to review", "come to review"],
+  join: ["joins without asking", "join without asking"],
+};
+
+/**
+ * The thresholds a publish changed, restated for its confirmation: "Review from
+ * 0.60, unchanged; auto-merge at 0.95 → 0.97." Two decimals, the sliders' own
+ * unit.
+ */
+export function thresholdChange(before: Thresholds, after: Thresholds): string {
+  const part = (name: string, from: number, to: number) =>
+    from === to
+      ? `${name} ${to.toFixed(2)}, unchanged`
+      : `${name} ${from.toFixed(2)} → ${to.toFixed(2)}`;
+  return `${part("Review from", before.review_low, after.review_low)}; ${part("auto-merge at", before.auto_merge, after.auto_merge)}.`;
+}
+
+/**
+ * The same change in pairs, from the sample: "Of the 43 recently scored pairs,
+ * ≈12 more come to review and ≈12 fewer join without asking." `null` for an
+ * empty sample, which has nothing to say.
+ */
+export function bandShift(sample: number, draft: BandCounts, published: BandCounts): string | null {
+  if (sample === 0) return null;
+  const parts = BANDS.filter((band) => draft[band] !== published[band]).map((band) => {
+    const delta = draft[band] - published[band];
+    const [one, many] = BAND_OUTCOME[band];
+    return `≈${String(Math.abs(delta))} ${delta > 0 ? "more" : "fewer"} ${Math.abs(delta) === 1 ? one : many}`;
+  });
+  const of = `${String(sample)} recently scored pair${sample === 1 ? "" : "s"}`;
+  const last = parts.pop();
+  if (last === undefined) return `None of the ${of} changes band.`;
+  return `Of the ${of}, ${parts.length > 0 ? `${parts.join(", ")} and ${last}` : last}.`;
 }
