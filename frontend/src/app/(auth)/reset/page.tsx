@@ -6,6 +6,7 @@ import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { AuthFrame } from "@/components/shell/auth-frame";
 import { Label } from "@/components/ui/label";
 import { bffFetch, BffRequestError } from "@/lib/api/client";
 
@@ -43,7 +44,7 @@ export default function RequestResetPage() {
   }
 
   return (
-    <main className="bg-muted/40 flex min-h-dvh items-center justify-center p-4">
+    <AuthFrame>
       <Card className="w-full max-w-sm" data-testid="reset-request-card">
         <CardHeader className="space-y-2 text-center">
           <CardTitle className="text-2xl">Reset your password</CardTitle>
@@ -99,6 +100,6 @@ export default function RequestResetPage() {
           )}
         </CardContent>
       </Card>
-    </main>
+    </AuthFrame>
   );
 }

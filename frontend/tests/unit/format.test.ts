@@ -1,0 +1,66 @@
+import { describe, expect, it } from "vitest";
+
+import { attributeLabel } from "@/lib/domain/attributes";
+import { relativeTime, shortId } from "@/lib/format";
+
+const NOW = new Date("2026-11-29T12:00:00Z");
+
+describe("relativeTime", () => {
+  it.each([
+    ["2026-11-29T11:59:30Z", "just now"],
+    ["2026-11-29T11:59:00Z", "1 minute ago"],
+    ["2026-11-29T11:56:00Z", "4 minutes ago"],
+    ["2026-11-29T11:00:00Z", "1 hour ago"],
+    ["2026-11-29T09:10:00Z", "2 hours ago"],
+    ["2026-11-28T12:00:00Z", "yesterday"],
+    ["2026-11-26T12:00:00Z", "3 days ago"],
+    ["2026-11-22T12:00:00Z", "22 Nov"],
+    ["2026-09-23T06:03:00Z", "23 Sep"],
+    ["2025-12-31T23:00:00Z", "31 Dec 2025"],
+  ])("%s reads %s", (iso, expected) => {
+    expect(relativeTime(iso, NOW)).toBe(expected);
+  });
+
+  it("reads a future time as just now, never as a prediction", () => {
+    expect(relativeTime("2026-11-29T12:03:00Z", NOW)).toBe("just now");
+  });
+
+  it("answers an em dash for anything that is not a timestamp", () => {
+    expect(relativeTime(null, NOW)).toBe("—");
+    expect(relativeTime(undefined, NOW)).toBe("—");
+    expect(relativeTime("not a date", NOW)).toBe("—");
+  });
+});
+
+describe("shortId", () => {
+  it("keeps the tail, where two ULIDs from one afternoon differ", () => {
+    expect(shortId("01jm0000000000000000000001")).toBe("00000001");
+    expect(shortId("01jm0000000000000000000001")).not.toBe(shortId("01jm0000000000000000000002"));
+  });
+
+  it("returns a short id whole", () => {
+    expect(shortId("C-5000")).toBe("C-5000");
+  });
+
+  it("takes a length", () => {
+    expect(shortId("abcdefghij", 4)).toBe("ghij");
+  });
+});
+
+describe("attributeLabel", () => {
+  it("uses the descriptor's label for a known key", () => {
+    expect(attributeLabel("phone_e164")).toBe("Phone");
+    expect(attributeLabel("addr_number")).toBe("Street no.");
+    expect(attributeLabel("company_name")).toBe("Company");
+  });
+
+  it("makes an unknown key readable without inventing a meaning", () => {
+    expect(attributeLabel("loyalty_tier")).toBe("Loyalty tier");
+    expect(attributeLabel("__x__")).toBe("X");
+  });
+
+  it("returns a key with nothing readable in it as it is", () => {
+    expect(attributeLabel("___")).toBe("___");
+    expect(attributeLabel("")).toBe("");
+  });
+});

@@ -6,6 +6,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
+import { PageHeader } from "@/components/ui/page-header";
 import type { ReceiptRow } from "@/components/sources/sources-content";
 import { bffFetch } from "@/lib/api/client";
 import { effectiveRole, useJob, useSession } from "@/lib/query/hooks";
@@ -163,12 +164,10 @@ export function ProfileContent({ org }: { org: string }) {
 
   return (
     <div className="flex flex-col gap-4 p-4 lg:gap-6 lg:p-6" data-testid="profile-content">
-      <header className="flex flex-col gap-1">
-        <h1 className="text-xl font-semibold lg:text-2xl">Profile</h1>
-        <p className="text-muted-foreground text-sm">
-          What is actually in this data — and what it will cost to match.
-        </p>
-      </header>
+      <PageHeader
+        title="Profile"
+        description="What the data itself looks like, column by column."
+      />
 
       <div className="flex flex-wrap items-center gap-2" role="tablist" aria-label="Corpus stage">
         {SUBJECTS.map((item) => (

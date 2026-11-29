@@ -13,6 +13,10 @@
 #           frontend/tests/functional (e.g. "dashboard.spec.ts runs.spec.ts").
 #           Empty regenerates every @visual test. Treated as data: each name is
 #           matched against a strict pattern before it reaches a command line.
+#   STARTS_CI  "true" when the checkout used the CI-trigger token. Anything
+#           else means the push was made with the workflow's own token, which
+#           starts no workflow; the summary then says the commit needs a
+#           following push before the pull request's checks report.
 set -euo pipefail
 
 branch="${BRANCH:?BRANCH is required}"
@@ -38,6 +42,12 @@ done
   UPDATE_BASELINES=1 pnpm test:e2e "${specs[@]}" --update-snapshots=all --grep @visual
 )
 
+# The job runs in the Playwright container as a user that does not own the
+# checkout, and checkout's own safe.directory entry lives under a temporary
+# HOME that is gone by this step. Without this the first git command dies with
+# "detected dubious ownership" (run 46311044468, after all 99 tests had passed).
+git config --global --add safe.directory "$PWD"
+
 git add -- ':(glob)frontend/tests/**/*-snapshots/*.png'
 if git diff --cached --quiet; then
   echo "No baseline changed on \`$branch\`; nothing was pushed." >> "$GITHUB_STEP_SUMMARY"
@@ -56,3 +66,12 @@ git -c user.name="github-actions[bot]" \
   -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
   commit -m "test(frontend): regenerate visual baselines in the pinned Playwright image"
 git push origin "HEAD:refs/heads/$branch"
+
+if [ "${STARTS_CI:-false}" != true ]; then
+  {
+    echo
+    echo "**This push started no CI.** The repository has no \`GH_AW_CI_TRIGGER_TOKEN\`"
+    echo "secret, so the commit was pushed with the workflow's own token. The pull"
+    echo "request's required checks report on the next push to \`$branch\`."
+  } >> "$GITHUB_STEP_SUMMARY"
+fi

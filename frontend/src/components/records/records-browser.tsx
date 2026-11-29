@@ -8,6 +8,7 @@ import { RefreshCw, Search } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
+import { PageHeader } from "@/components/ui/page-header";
 import { effectiveRole, useGoldenRecords, useSession, type GoldenRecord } from "@/lib/query/hooks";
 import { useOrgEntityType } from "@/lib/query/config";
 import { displayName, type EntityType } from "@/lib/domain/attributes";
@@ -132,23 +133,26 @@ export function RecordsBrowser({ org }: { org: string }) {
       className="mx-auto flex h-full w-full max-w-6xl min-w-0 flex-col gap-4"
       data-testid="records-browser"
     >
-      <div className="flex items-center justify-between gap-3">
-        <h1 className="text-xl font-semibold lg:text-2xl">Records</h1>
-        {snapshot !== undefined && (
-          <span className="text-muted-foreground flex items-center gap-2 text-xs">
-            <span data-testid="snapshot-indicator">data as of snapshot {snapshot}</span>
-            <Button
-              variant="ghost"
-              size="icon"
-              className="size-7"
-              aria-label="Refresh"
-              onClick={() => void query.refetch()}
-            >
-              <RefreshCw className="size-3.5" />
-            </Button>
-          </span>
-        )}
-      </div>
+      <PageHeader
+        title="Records"
+        description="One trusted record per customer, with every value traced to its source."
+        actions={
+          snapshot !== undefined && (
+            <span className="text-muted-foreground flex items-center gap-2 text-xs">
+              <span data-testid="snapshot-indicator">data as of snapshot {snapshot}</span>
+              <Button
+                variant="ghost"
+                size="icon"
+                className="size-7"
+                aria-label="Refresh"
+                onClick={() => void query.refetch()}
+              >
+                <RefreshCw className="size-3.5" />
+              </Button>
+            </span>
+          )
+        }
+      />
 
       <div className="relative">
         <Search className="text-muted-foreground absolute top-1/2 left-3 size-4 -translate-y-1/2" />

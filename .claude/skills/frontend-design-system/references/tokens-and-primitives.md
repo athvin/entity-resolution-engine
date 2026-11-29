@@ -50,8 +50,8 @@ utility cannot be used in a class name.
 | `--card-foreground` | `oklch(0.145 0 0)` | `oklch(0.985 0 0)` | `*-card-foreground` |
 | `--popover` | `oklch(1 0 0)` | `oklch(0.205 0 0)` | `*-popover` |
 | `--popover-foreground` | `oklch(0.145 0 0)` | `oklch(0.985 0 0)` | `*-popover-foreground` |
-| `--primary` | `oklch(0.205 0 0)` | `oklch(0.922 0 0)` | `*-primary` |
-| `--primary-foreground` | `oklch(0.985 0 0)` | `oklch(0.205 0 0)` | `*-primary-foreground` |
+| `--primary` | `oklch(0.514 0.215 264.3)` | `oklch(0.514 0.215 264.3)` | `*-primary` |
+| `--primary-foreground` | `oklch(0.985 0 0)` | `oklch(0.985 0 0)` | `*-primary-foreground` |
 | `--secondary` | `oklch(0.97 0 0)` | `oklch(0.269 0 0)` | `*-secondary` |
 | `--secondary-foreground` | `oklch(0.205 0 0)` | `oklch(0.985 0 0)` | `*-secondary-foreground` |
 | `--muted` | `oklch(0.97 0 0)` | `oklch(0.269 0 0)` | `*-muted` |
@@ -62,7 +62,7 @@ utility cannot be used in a class name.
 | `--destructive-foreground` | `oklch(0.985 0 0)` | `oklch(0.985 0 0)` | `*-destructive-foreground` |
 | `--border` | `oklch(0.922 0 0)` | `oklch(1 0 0 / 10%)` | `*-border` |
 | `--input` | `oklch(0.922 0 0)` | `oklch(1 0 0 / 15%)` | `*-input` |
-| `--ring` | `oklch(0.708 0 0)` | `oklch(0.556 0 0)` | `*-ring` |
+| `--ring` | `oklch(0.581 0.229 263.9)` | `oklch(0.581 0.229 263.9)` | `*-ring` |
 | `--brand` | `oklch(0.581 0.229 263.9)` | `oklch(0.581 0.229 263.9)` | `*-brand` |
 | `--brand-ink` | `oklch(0.514 0.215 264.3)` | `oklch(0.764 0.12 266.3)` | `*-brand-ink` |
 | `--brand-subtle` | `oklch(0.946 0.025 268.8)` | `oklch(0.255 0.059 267)` | `*-brand-subtle` |
@@ -113,7 +113,9 @@ is the one that matters:
 - `dropdown-menu`
 - `input`
 - `label`
+- `page-header`
 - `skeleton`
+- `status-chip`
 - `toaster`
 - `working`
 

@@ -17,8 +17,22 @@ import {
 
 /** The tenant IA (design doc §3.1). `milestone` marks screens that ship later —
  * they render visibly-pending rather than as dead links. */
+/** The four jobs the app is used for, in the order a new customer meets them
+ * once data is in: resolve it, look after where it comes from, tune the
+ * matching, then use the result. The rail groups by these; the palette and the
+ * phone's "More" menu read the same order. */
+export const NAV_GROUPS = [
+  { id: "resolve", label: "Resolve" },
+  { id: "data", label: "Data" },
+  { id: "tune", label: "Tune" },
+  { id: "use", label: "Use" },
+] as const;
+
+export type NavGroupId = (typeof NAV_GROUPS)[number]["id"];
+
 export interface NavItem {
   id: string;
+  group: NavGroupId;
   label: string;
   icon: LucideIcon;
   path: (org: string, ds: string) => string;
@@ -29,6 +43,7 @@ export interface NavItem {
 export const NAV_ITEMS: NavItem[] = [
   {
     id: "dashboard",
+    group: "resolve",
     label: "Dashboard",
     icon: LayoutDashboard,
     path: (org, ds) => `/${org}/${ds}/dashboard`,
@@ -36,6 +51,7 @@ export const NAV_ITEMS: NavItem[] = [
   },
   {
     id: "records",
+    group: "resolve",
     label: "Records",
     icon: Users,
     path: (org, ds) => `/${org}/${ds}/records`,
@@ -43,6 +59,7 @@ export const NAV_ITEMS: NavItem[] = [
   },
   {
     id: "duplicates",
+    group: "resolve",
     label: "Duplicates",
     icon: Copy,
     path: (org, ds) => `/${org}/${ds}/duplicates`,
@@ -50,20 +67,15 @@ export const NAV_ITEMS: NavItem[] = [
   },
   {
     id: "reviews",
+    group: "resolve",
     label: "Reviews",
     icon: Inbox,
     path: (org, ds) => `/${org}/${ds}/reviews`,
     enabled: true,
   },
   {
-    id: "writeback",
-    label: "Writeback",
-    icon: GitMerge,
-    path: (org, ds) => `/${org}/${ds}/writeback`,
-    enabled: true,
-  },
-  {
     id: "sources",
+    group: "data",
     label: "Sources",
     icon: Database,
     path: (org, ds) => `/${org}/${ds}/sources`,
@@ -71,13 +83,35 @@ export const NAV_ITEMS: NavItem[] = [
   },
   {
     id: "runs",
+    group: "data",
     label: "Runs",
     icon: Play,
     path: (org, ds) => `/${org}/${ds}/runs`,
     enabled: true,
   },
   {
+    id: "writeback",
+    group: "data",
+    label: "Writeback",
+    icon: GitMerge,
+    path: (org, ds) => `/${org}/${ds}/writeback`,
+    enabled: true,
+  },
+  {
+    // In Data but not under Sources: Profile is what the data itself looks
+    // like across the whole corpus. Filed under a single source it would be
+    // invisible for the standardised and golden corpora, which have no source
+    // to sit under.
+    id: "profile",
+    group: "data",
+    label: "Profile",
+    icon: Microscope,
+    path: (org, ds) => `/${org}/${ds}/profile`,
+    enabled: true,
+  },
+  {
     id: "labeling",
+    group: "tune",
     label: "Labelling",
     icon: GraduationCap,
     path: (org, ds) => `/${org}/${ds}/labeling`,
@@ -85,25 +119,23 @@ export const NAV_ITEMS: NavItem[] = [
   },
   {
     id: "insights",
+    group: "tune",
     label: "Insights",
     icon: LineChart,
     path: (org, ds) => `/${org}/${ds}/insights`,
     enabled: true,
   },
   {
-    // Beside Insights rather than under Sources: Insights is how the resolution
-    // has been trending, Profile is what the data itself looks like, and both
-    // are questions about the corpus as a whole. Filed under a single source it
-    // would be invisible for the standardised and golden corpora, which have no
-    // source to sit under.
-    id: "profile",
-    label: "Profile",
-    icon: Microscope,
-    path: (org, ds) => `/${org}/${ds}/profile`,
+    id: "settings",
+    group: "tune",
+    label: "Settings",
+    icon: Settings,
+    path: (org, ds) => `/${org}/${ds}/settings`,
     enabled: true,
   },
   {
     id: "campaigns",
+    group: "use",
     label: "Campaigns",
     icon: Megaphone,
     path: (org, ds) => `/${org}/${ds}/campaigns`,
@@ -111,16 +143,10 @@ export const NAV_ITEMS: NavItem[] = [
   },
   {
     id: "assistant",
+    group: "use",
     label: "Assistant",
     icon: Sparkles,
     path: (org, ds) => `/${org}/${ds}/assistant`,
-    enabled: true,
-  },
-  {
-    id: "settings",
-    label: "Settings",
-    icon: Settings,
-    path: (org, ds) => `/${org}/${ds}/settings`,
     enabled: true,
   },
 ];

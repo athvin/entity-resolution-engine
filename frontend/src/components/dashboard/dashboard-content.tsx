@@ -8,6 +8,7 @@ import { AlertTriangle, CheckCircle2, Circle, Inbox } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
+import { PageHeader } from "@/components/ui/page-header";
 import { BffRequestError } from "@/lib/api/client";
 import {
   useDataQuality,
@@ -334,14 +335,17 @@ export function DashboardContent({ org }: { org: string }) {
       className="mx-auto flex w-full max-w-6xl min-w-0 flex-col gap-4 lg:gap-6"
       data-testid="dashboard"
     >
-      <div className="flex items-baseline justify-between">
-        <h1 className="text-xl font-semibold lg:text-2xl">Dashboard</h1>
-        {metrics.data?.snapshot !== undefined && (
-          <span className="text-muted-foreground text-xs" data-testid="snapshot-indicator">
-            snapshot {metrics.data.snapshot}
-          </span>
-        )}
-      </div>
+      <PageHeader
+        title="Dashboard"
+        description="What your data looks like after the last update, and what needs you."
+        actions={
+          metrics.data?.snapshot !== undefined && (
+            <span className="text-muted-foreground text-xs" data-testid="snapshot-indicator">
+              snapshot {metrics.data.snapshot}
+            </span>
+          )
+        }
+      />
 
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-5 lg:gap-4">
         <Tile label="Records" value={metrics.data?.records} testId="tile-records" />
