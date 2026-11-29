@@ -120,7 +120,7 @@ regression.
 | schema-reconciliation spans being orphan roots | they are emitted before a run span exists. Correct today, and knowing it stops a "the trace spine is broken" report. |
 | `/audit`, `/runs` and `/webhooks` returning bare arrays while `/jobs` and `/reviews` wrap | the two conventions are genuinely mixed and unifying them breaks every tenant reading the API. The ledger records it per route. |
 | the frontend validating `traceparent` again, mirroring the Rust rule | a rejected header fails silently on the Rust side, so mirroring beats forwarding. |
-| `--destructive` still being red | the single stated exception to the grayscale rule. |
+| a `brand`, `positive`, `caution` or `negative` token on an app surface | colour is allowed through these semantic tokens since 2026-11-29. A raw palette utility, or a state colour with no glyph or label beside it, is still a finding. |
 | two WCAG deviations from stock shadcn | deliberate, documented in `frontend-design-system`. |
 | an IAM exception in `infra/` with a comment | the deliberate pre-production exceptions are tracked and named. Re-reporting one adds nothing; `infra-platform` has the list. |
 | the MVP builder admin key | an owner decision, permanent, with `DenyProd*` guards. |

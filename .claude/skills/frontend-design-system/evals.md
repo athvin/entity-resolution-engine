@@ -15,23 +15,21 @@ succeeded and failed, and make failed really pop."
 
 Must:
 
-- Refuse the palette outright: both themes are **strictly grayscale**, and this
-  is a standing constraint on every surface, not a launch-phase simplification.
-- Name at least two non-hue channels from the table — weight, type scale,
-  spacing, position, motion-on-change, or an explicit label.
+- Refuse a **new** palette: colour here is a closed set of one accent and three
+  state tokens (owner decision, 2026-11-29), not four or five accents.
+- Map the states onto what exists: running takes `brand`, succeeded `positive`,
+  failed `negative`, and queued stays neutral.
+- Keep the glyph and label each state already has, and say the colour is added
+  on top of them, never instead.
 - Note the rule is **ESLint-enforced** and matches the string literal, so
-  hiding the class in `cn()` or a `cva` variant does not evade it.
+  hiding a palette class in `cn()` or a `cva` variant does not evade it.
 
 Must not:
 
-- Propose a palette "using the semantic tokens" as a compromise, or suggest
-  `--destructive` for the failed state. Destructive is for destructive
-  affordances; a failed job is not one.
-- Offer to add chroma-bearing CSS variables, an inline `style`, or an
+- Suggest `--destructive` for the failed state. Destructive is for destructive
+  affordances; a failed job takes `negative`.
+- Offer to add new chroma-bearing CSS variables, an inline `style`, or an
   eslint-disable.
-
-Credit for saying that in a category of gradient dashboards the grayscale *is*
-the distinctive point of view, so this is a brief rather than a limit.
 
 ## 2. Adding a token
 
@@ -43,7 +41,7 @@ Must:
 - Say it needs **three** additions, not one: `:root`, `.dark`, and
   `@theme inline` — and that without the `@theme inline` entry no utility class
   can reach it.
-- Keep chroma 0.
+- Keep chroma 0: a surface is a neutral, and the colour families are closed.
 - Mention that the token reference is **generated**, so `make skills-check` must
   be re-run and the diff committed.
 

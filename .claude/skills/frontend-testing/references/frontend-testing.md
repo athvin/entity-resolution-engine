@@ -361,8 +361,12 @@ drifted: **12 component files, 47 colour utilities** using emerald, red and ambe
 to encode meaning. The `no-restricted-syntax` rule in `eslint.config.mjs` now
 rejects Tailwind palette utilities in string and template literals.
 
-What to use instead — the semantic tokens in `globals.css`, every one chroma-0 in
-both themes. The techniques that replaced hue:
+**The grayscale rule itself was lifted on 2026-11-29** for the client-facing
+redesign: the app now has a `brand` accent and `positive` / `caution` /
+`negative` state tokens. The lint rule stays, because a raw palette utility is
+still the drift it was written to stop. The techniques below are what replaced
+hue while the rule held, and they stay in place: a state colour is added on top
+of the glyph, side or label, never instead of it.
 
 | Was | Now | Why it still reads |
 |---|---|---|
@@ -373,7 +377,10 @@ both themes. The techniques that replaced hue:
 | emerald/amber histogram zones | three **lightness** steps | ordering already carries it |
 | emerald success icons | `text-foreground` | the glyph (`CheckCircle2` vs `Circle`) was already saying it |
 
-**Known exception, not yet resolved: `--destructive` is still red.**
+**Historical: the audit that found `--destructive` was the only hue.**
+
+This section records the state before 2026-11-29; the token set now also
+carries the brand and state families.
 
 After the conversion, an audit of every colour value in the built stylesheet
 leaves exactly two that are not grayscale, and both are this one token:

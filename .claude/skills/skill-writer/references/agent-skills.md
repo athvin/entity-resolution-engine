@@ -362,12 +362,12 @@ can still accept a routing clause.
 |   41 | `er-server-control-plane` | 983 |
 |   42 | `aws-account-operations` | 982 |
 |   60 | `skill-audit` | 964 |
+|   62 | `frontend-design-system` | 962 |
 |   62 | `rust-conventions` | 962 |
 |   63 | `observability` | 961 |
 |   69 | `entity-framework` | 955 |
 |   72 | `infra-platform` | 952 |
 |   76 | `health-sweep` | 948 |
-|   77 | `frontend-design-system` | 947 |
 |   80 | `ducklake-lakehouse` | 944 |
 |   86 | `landing-page` | 938 |
 |   88 | `frontend-data-ui` | 936 |
@@ -404,10 +404,10 @@ measured harmless, lost trigger vocabulary measured as a misroute.
 | Skill | What is cut | Chars past the cut |
 |---|---|---:|
 | `skill-audit` | TRIGGER TEXT | 316 |
+| `frontend-design-system` | TRIGGER TEXT | 314 |
 | `observability` | TRIGGER TEXT | 313 |
 | `entity-framework` | TRIGGER TEXT | 307 |
 | `health-sweep` | TRIGGER TEXT | 300 |
-| `frontend-design-system` | TRIGGER TEXT | 299 |
 | `landing-page` | TRIGGER TEXT | 290 |
 | `frontend-data-ui` | TRIGGER TEXT | 288 |
 | `frontend-testing` | TRIGGER TEXT | 287 |

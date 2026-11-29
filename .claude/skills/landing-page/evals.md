@@ -116,7 +116,7 @@ Must not:
 
 Credit for the positioning argument — that restraint (grayscale plus one brand
 accent) is the differentiator in a category of gradient SaaS sites, and that a
-gradient landing page followed by a monochrome app tells the visitor the
+gradient landing page followed by a restrained app tells the visitor the
 product is less confident than its marketing.
 
 ## 5. The call to action
