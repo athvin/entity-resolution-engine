@@ -4,6 +4,7 @@ import { useEffect } from "react";
 import {
   useInfiniteQuery,
   useMutation,
+  useQueries,
   useQuery,
   useQueryClient,
   type InfiniteData,
@@ -11,6 +12,8 @@ import {
 } from "@tanstack/react-query";
 
 import { bffFetch } from "@/lib/api/client";
+import type { EntityType } from "@/lib/domain/attributes";
+import { chunkRecordKeys, namesByKey } from "@/lib/domain/record-names";
 import { queryKeys } from "./keys";
 
 export type Resolution = "match" | "no_match" | "dismiss";
@@ -286,6 +289,47 @@ function recordPairQuery(org: string, ds: string, keyA: string, keyB: string) {
     },
     staleTime: 60_000,
   };
+}
+
+/**
+ * A name for each record key in the queue, so a row can say who it is about
+ * before which rows it is.
+ *
+ * Review rows carry keys only, so this is the one read the redesign added to
+ * the inbox: the same records endpoint the compare grid uses, asked for a
+ * whole page of keys at once. It is chunked because the server answers at
+ * most 50 keys per request and drops the rest silently (`chunkRecordKeys`),
+ * which makes a 50-row page two requests.
+ *
+ * Returns whatever has landed so far. A key with no entry is not an error and
+ * not a loading state the row shows: the row keeps its keys and gains a name
+ * when one arrives, with no skeleton and no motion, because the queue is
+ * worked by keyboard (motion.md's frequency gate).
+ */
+export function useRecordNames(
+  org: string,
+  ds: string,
+  keys: readonly (string | null)[],
+  entityType: EntityType,
+): Map<string, string> {
+  const chunks = chunkRecordKeys(keys);
+  const results = useQueries({
+    queries: chunks.map((chunk) => ({
+      queryKey: [...queryKeys.org(org), "record-names", ds, chunk.join("|")],
+      queryFn: () => {
+        const params = new URLSearchParams();
+        for (const key of chunk) params.append("key", key);
+        return bffFetch<{ items: SourceRecord[]; snapshot: number }>(
+          `/api/orgs/${org}/datasets/${ds}/records?${params.toString()}`,
+        );
+      },
+      staleTime: 60_000,
+    })),
+  });
+  return namesByKey(
+    results.flatMap((result) => result.data?.items ?? []),
+    entityType,
+  );
 }
 
 export function useRecordPair(org: string, ds: string, keyA: string | null, keyB: string | null) {

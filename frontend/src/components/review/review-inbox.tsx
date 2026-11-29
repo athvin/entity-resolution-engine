@@ -17,7 +17,10 @@ import {
   type Resolution,
   type ReviewRow,
   usePrefetchRecordPairs,
+  useRecordNames,
 } from "@/lib/query/reviews";
+import { pairTitle } from "@/lib/domain/record-names";
+import { useOrgEntityType } from "@/lib/query/config";
 import { BffRequestError } from "@/lib/api/client";
 import type { UiAction } from "@/lib/telemetry/actions";
 import { type InteractionSource, recordAction } from "@/lib/telemetry/interaction";
@@ -279,6 +282,13 @@ export function ReviewInbox({ org, isSteward }: { org: string; isSteward: boolea
   const [pendingBulk, setPendingBulk] = useState<Resolution | null>(null);
 
   const rows = useMemo(() => (inbox.data?.pages ?? []).flatMap((page) => page.items), [inbox.data]);
+  const entityType = useOrgEntityType(org, ds);
+  const names = useRecordNames(
+    org,
+    ds,
+    rows.flatMap((row) => [row.rec_a_key, row.rec_b_key]),
+    entityType,
+  );
   // The queue seen emptying while the steward works it: the one moment on this
   // screen that earns a mark. A queue that loads empty is shown at rest.
   const emptiedSeen = useObservedChange(inbox.data ? rows.length === 0 : undefined);
@@ -768,7 +778,12 @@ export function ReviewInbox({ org, isSteward }: { org: string; isSteward: boolea
                 />
               )}
               <div className="min-w-0 flex-1">
-                <div className="truncate font-mono text-xs">
+                {/* The line is always there, empty until a name lands, so a
+                    row never changes height under a steward's cursor. */}
+                <div className="h-5 truncate text-sm font-medium" data-testid="review-row-names">
+                  {pairTitle(names.get(row.rec_a_key ?? ""), names.get(row.rec_b_key ?? ""))}
+                </div>
+                <div className="text-muted-foreground truncate font-mono text-xs">
                   {row.rec_a_key} · {row.rec_b_key}
                 </div>
                 <div className="text-muted-foreground text-xs">
