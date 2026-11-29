@@ -128,7 +128,7 @@ job instead — `terraform plan` is the worked example.
 | `charts` | helm charts (lint + render + selectors) | 10 | `needs.detect.outputs.charts == 'true'` |
 | `validate` | fmt + validate (credential-free) | 10 | `needs.detect.outputs.infra == 'true'` |
 | `plan` | plan (${{ matrix.key }}) | 20 | `needs.detect.outputs.infra == 'true' && (github.event_name == 'push' \|\| github.event.pul …` |
-| `plan-gate` | terraform plan | 5 | `${{ !cancelled() && needs.detect.outputs.infra == 'true' }}` |
+| `plan-gate` | terraform plan | 5 | `${{ !cancelled() && (needs.detect.result != 'success' \|\| needs.detect.outputs.infra == ' …` |
 | `comment` | plan comment | 10 | `${{ !cancelled() && github.event_name == 'pull_request' && needs.detect.outputs.infra == ' …` |
 | `apply` | apply (${{ matrix.key }}) | 60 | `github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.detect.outputs.inf …` |
 
