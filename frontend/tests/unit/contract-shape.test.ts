@@ -83,4 +83,19 @@ describe("writeProblems", () => {
       }),
     ).toEqual(["POST /v1/orgs/acme-dev/nonsense/here → 200: the contract has no such path"]);
   });
+
+  it("reads an allOf as one object: each part's fields are declared for the whole", () => {
+    // ModelCompiled is a ModelSummary plus `notes`. Checked part by part, each
+    // part would call the other's fields invented.
+    const problems = writeProblems({
+      method: "POST",
+      path: "/v1/orgs/acme-dev/datasets/default/models/compile",
+      status: 201,
+      body: { notes: [], invented: true },
+    });
+    expect(problems.some((problem) => problem.includes("$.notes"))).toBe(false);
+    expect(problems.some((problem) => problem.includes("$.invented: not in the contract"))).toBe(
+      true,
+    );
+  });
 });

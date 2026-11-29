@@ -2411,7 +2411,8 @@ const server = http.createServer((req, res) => {
         });
       }
       row.state = match[3] === "suspend" ? "suspended" : "active";
-      return send(res, 200, row);
+      // The server answers the name and the new state, not the row (#1354).
+      return send(res, 200, { name: row.name, state: row.state });
     }
     if ((match = /^\/v1\/orgs\/([^/]+)$/.exec(path)) && req.method === "GET") {
       const org = state.orgs[match[1]];
@@ -2588,6 +2589,7 @@ const server = http.createServer((req, res) => {
       const row = {
         id: existing?.id ?? `01jmlabel${String(rows.length + 1).padStart(17, "0")}`,
         org_id: `uuid-${org}`,
+        dataset_id: `uuid-${org}-default`,
         rec_a_key: a,
         rec_b_key: b,
         verdict: body.verdict,
@@ -3041,7 +3043,8 @@ const server = http.createServer((req, res) => {
         return send(res, 409, { detail: "job is not cancelable" });
       }
       job.state = "canceled";
-      return send(res, 200, { id: job.id, state: "canceled" });
+      // The server answers the whole job row (`Job`), not a fragment (#1354).
+      return send(res, 200, { ...jobTimestamps(), ...job });
     }
     if (
       (match = /^\/v1\/orgs\/([^/]+)\/datasets\/(?:[^/]+)\/jobs\/([^/:]+):resume$/.exec(path)) &&
@@ -3053,7 +3056,8 @@ const server = http.createServer((req, res) => {
       }
       job.state = "queued";
       job.error_class = null;
-      return send(res, 200, { id: job.id, state: "queued" });
+      // `ResumeAccepted`: the job's id under `job_id`, and its state (#1354).
+      return send(res, 200, { job_id: job.id, state: "queued" });
     }
     if (
       (match = /^\/v1\/orgs\/([^/]+)\/datasets\/(?:[^/]+)\/lead-conversions$/.exec(path)) &&
@@ -4205,7 +4209,14 @@ const server = http.createServer((req, res) => {
       }
       target.state = "active";
       target.activated_at = "2026-09-26T13:00:00Z";
-      return send(res, 200, target);
+      // The server answers the activated version's name, version, state and
+      // hash, not the registry row (#1354).
+      return send(res, 200, {
+        name: target.name,
+        version: target.version,
+        state: target.state,
+        model_hash: target.model_hash,
+      });
     }
 
     // ── entity links (E11b) ────────────────────────────────────────────────
@@ -4395,7 +4406,8 @@ const server = http.createServer((req, res) => {
         last_enqueued_at: null,
       };
       (state.schedules[match[1]] ??= []).push(schedule);
-      return send(res, 201, schedule);
+      // `ScheduleCreated` is the id, the kind and the cron, not the row (#1354).
+      return send(res, 201, { id: schedule.id, kind: schedule.kind, cron: schedule.cron });
     }
     if (
       (match = /^\/v1\/orgs\/([^/]+)\/datasets\/(?:[^/]+)\/schedules\/([^/]+)$/.exec(path)) &&

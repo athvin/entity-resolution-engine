@@ -94,6 +94,22 @@ function resolveRef(ref: string): Schema {
   return target;
 }
 
+/** The parts of an `allOf`, as one schema: their properties and requirements together. */
+function mergeAllOf(parts: Schema[]): Schema {
+  const merged: Schema = { properties: {}, required: [] };
+  for (const raw of parts) {
+    const part = raw.$ref ? resolveRef(raw.$ref) : raw;
+    const flat = part.allOf ? mergeAllOf(part.allOf) : part;
+    if (flat.type !== undefined) merged.type = flat.type;
+    Object.assign(merged.properties ?? {}, flat.properties ?? {});
+    merged.required = [...(merged.required ?? []), ...(flat.required ?? [])];
+    if (flat.additionalProperties !== undefined) {
+      merged.additionalProperties = flat.additionalProperties;
+    }
+  }
+  return merged;
+}
+
 function jsonType(value: unknown): string {
   if (value === null) return "null";
   if (Array.isArray(value)) return "array";
@@ -104,7 +120,10 @@ function jsonType(value: unknown): string {
 /** Every way `value` differs from `schema`, each with the path to where. Empty when it fits. */
 export function shapeProblems(value: unknown, schema: Schema, at = "$"): string[] {
   if (schema.$ref) return shapeProblems(value, resolveRef(schema.$ref), at);
-  if (schema.allOf) return schema.allOf.flatMap((part) => shapeProblems(value, part, at));
+  // An `allOf` is one object made of its parts, so a field one part declares
+  // is declared for all of them: merged first, then checked once. Checked
+  // part by part, each part would report the other's fields as invented.
+  if (schema.allOf) return shapeProblems(value, mergeAllOf(schema.allOf), at);
   const choices = schema.anyOf ?? schema.oneOf;
   if (choices) {
     const tried = choices.map((choice) => shapeProblems(value, choice, at));
