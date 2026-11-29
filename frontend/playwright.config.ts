@@ -1,6 +1,29 @@
+import { createHash } from "node:crypto";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
 import { defineConfig, devices } from "@playwright/test";
 
-import { MOCK_WRITE_LOG } from "./tests/support/mock-write-log";
+/**
+ * Where the mock erserver logs the responses it sends to writes, for the
+ * contract gate in `globalTeardown` to check (#1354).
+ *
+ * - **In the OS temp directory, not `test-results/`.** Playwright empties that
+ *   after the mock has started, and the mock's next write would find no
+ *   directory to append to.
+ * - **Named after this checkout,** so two worktrees on one machine cannot read
+ *   each other's writes.
+ * - **Computed here, not imported from `tests/`.** The web image's build
+ *   context leaves `tests/` out, while `next build` type-checks this file, so
+ *   an import from there broke every image build (#1422).
+ * - **Handed to the teardown through the environment.** The teardown runs in
+ *   this process.
+ */
+const MOCK_WRITE_LOG = join(
+  tmpdir(),
+  `er-mock-writes-${createHash("sha1").update(process.cwd()).digest("hex").slice(0, 12)}.jsonl`,
+);
+process.env.MOCK_WRITE_LOG = MOCK_WRITE_LOG;
 
 /**
  * The fast tier: Playwright against the mock erserver (tests/mock-erserver).
