@@ -2,14 +2,16 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { ArrowLeft, Loader2 } from "lucide-react";
+import { ArrowLeft } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Card, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { BffRequestError } from "@/lib/api/client";
+import { ProvisionMark, useProvisionWatched } from "@/components/shell/provision-mark";
 import { useCreateDataset, useDataset, type EntityType } from "@/lib/query/datasets";
+import { cn } from "@/lib/utils";
 
 const ENTITY_TYPES: { value: EntityType; label: string; blurb: string }[] = [
   {
@@ -34,6 +36,10 @@ const ENTITY_TYPES: { value: EntityType; label: string; blurb: string }[] = [
 function Provisioning({ org, name }: { org: string; name: string }) {
   const dataset = useDataset(org, name);
   const state = dataset.data?.state ?? "provisioning";
+  // The flip to active, seen while watching: the receipt plays (#1352). It
+  // starts from the create call's answer, provisioning: the first read can
+  // already be active, and that is still the flip the wizard showed.
+  const watched = useProvisionWatched(state);
 
   return (
     <div
@@ -44,9 +50,10 @@ function Provisioning({ org, name }: { org: string; name: string }) {
         <CardHeader>
           <CardTitle className="flex items-center gap-3 text-lg">
             {name}
-            {state === "provisioning" && <Loader2 className="size-4 animate-spin" />}
+            <ProvisionMark state={state} watched={watched} />
           </CardTitle>
-          <CardDescription>
+          {/* Muted text moves rather than fades (Trap 3). */}
+          <CardDescription key={state} className={cn(watched && "motion-safe:animate-rise-in")}>
             {state === "provisioning"
               ? "Creating the dataset’s own lake and starter configuration…"
               : state === "active"
@@ -56,7 +63,7 @@ function Provisioning({ org, name }: { org: string; name: string }) {
         </CardHeader>
       </Card>
       {state === "active" && (
-        <div className="flex flex-wrap gap-2">
+        <div className={cn("flex flex-wrap gap-2", watched && "motion-safe:animate-rise-in")}>
           <Button asChild data-testid="add-first-source">
             <Link href={`/${org}/${name}/sources/new`}>Add a source</Link>
           </Button>

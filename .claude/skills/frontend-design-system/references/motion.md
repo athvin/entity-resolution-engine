@@ -199,6 +199,25 @@ happens once per dataset.
   (`isFirstResults`), so the checklist and the card never leave a gap between
   them.
 
+### Two rare receipts and one reveal (#1352)
+
+- **Provisioning finished.** The admin's new-tenant card and the new-dataset
+  wizard (`shell/provision-mark.tsx`) show the house dots while provisioning,
+  then a check.
+  - When the flip to active is watched, the check marks in, and the sentence
+    and the next steps rise in.
+  - The flip counts from the create call's own answer, `provisioning`,
+    because the first read can already be active.
+- **No more `animate-pulse`.** The dataset guard and the dataset list's state
+  cell use `Working`. A pulse fades the very word it is meant to show.
+- **Evidence that opens on a click.** In the score-band browser and the match
+  preview, `WaterfallChart reveal` grows each bar from the axis, each in its own
+  direction, 60 ms apart.
+  - The bars carry no text, so a scaling bar distorts nothing.
+  - The triage loop's charts never reveal: a pair there changes on every key.
+- **Reduced motion.** All of these are `motion-safe:`, so a reader who asked
+  for less motion gets none, not a 0.01 ms one.
+
 ### Dialogs
 
 `components/ui/dialog.tsx` lifts in and drops out: `lift-in` and `fade-in`

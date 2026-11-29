@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
 
 import { login, ORG, USERS } from "./helpers";
+import { recordAnimations, seenAnimations } from "./motion";
 
 test.describe("operator console", () => {
   test("only super admins can see it", async ({ page }) => {
@@ -29,6 +30,7 @@ test.describe("operator console", () => {
     await login(page, USERS.superAdmin);
     await page.goto("/admin/tenants/new");
     await page.getByTestId("tenant-name").fill(name);
+    await recordAnimations(page);
     await page.getByTestId("provision-submit").click();
 
     // The one-time admin key is displayed exactly once, for handoff.
@@ -37,6 +39,9 @@ test.describe("operator console", () => {
     await expect(page.getByTestId("provision-progress")).toContainText("active", {
       timeout: 15_000,
     });
+    // Watched finishing, so its receipt plays: the check marks in (#1352).
+    await expect(page.getByTestId("provision-finished")).toHaveAttribute("data-watched", "true");
+    await expect.poll(() => seenAnimations(page)).toContain("mark-in");
 
     await page.getByTestId("open-new-tenant").click();
     await expect(page.getByTestId("tenant-detail")).toContainText(

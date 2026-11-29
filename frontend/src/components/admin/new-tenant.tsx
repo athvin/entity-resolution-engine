@@ -2,19 +2,24 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { ArrowLeft, Check, Copy, Loader2 } from "lucide-react";
+import { ArrowLeft, Check, Copy } from "lucide-react";
 
 import { StateChip } from "@/components/runs/runs-content";
+import { ProvisionMark, useProvisionWatched } from "@/components/shell/provision-mark";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { BffRequestError } from "@/lib/api/client";
 import { useAdminOrg, useProvisionOrg, type ProvisionResult } from "@/lib/query/admin";
+import { cn } from "@/lib/utils";
 
 function ProvisionProgress({ result }: { result: ProvisionResult }) {
   const detail = useAdminOrg(result.name, { poll: true });
   const state = detail.data?.state ?? result.state;
+  // The flip to active, seen while watching: the receipt plays (#1352). The
+  // provision call's own answer is where it starts.
+  const watched = useProvisionWatched(state);
   const [copied, setCopied] = useState(false);
 
   return (
@@ -24,9 +29,10 @@ function ProvisionProgress({ result }: { result: ProvisionResult }) {
           <CardTitle className="flex items-center gap-3 text-lg">
             {result.name}
             <StateChip state={state} />
-            {state === "provisioning" && <Loader2 className="size-4 animate-spin" />}
+            <ProvisionMark state={state} watched={watched} />
           </CardTitle>
-          <CardDescription>
+          {/* Muted text moves rather than fades (Trap 3). */}
+          <CardDescription key={state} className={cn(watched && "motion-safe:animate-rise-in")}>
             {state === "provisioning"
               ? "Creating the dedicated database and initializing the lake namespace…"
               : state === "active"
@@ -64,7 +70,7 @@ function ProvisionProgress({ result }: { result: ProvisionResult }) {
         )}
       </Card>
       {state === "active" && (
-        <div className="flex gap-2">
+        <div className={cn("flex gap-2", watched && "motion-safe:animate-rise-in")}>
           <Button asChild data-testid="open-new-tenant">
             <Link href={`/admin/tenants/${result.name}`}>Open tenant</Link>
           </Button>

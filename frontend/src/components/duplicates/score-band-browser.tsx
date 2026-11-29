@@ -136,7 +136,7 @@ export function ScoreBandBrowser({ org, isSteward }: { org: string; isSteward: b
                 </div>
                 {open && (
                   <div className="bg-accent/20 flex flex-col gap-3 px-4 pt-1 pb-4">
-                    <WaterfallChart blob={row.evidence} />
+                    <WaterfallChart blob={row.evidence} reveal />
                     <div>
                       <Button
                         size="sm"
