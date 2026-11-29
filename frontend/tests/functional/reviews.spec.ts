@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 
-import { DS, login, ORG, USERS, watchOrg } from "./helpers";
+import { DS, framesSettled, login, ORG, trackRecordPairReads, USERS, watchOrg } from "./helpers";
 import { recordAnimations, seenAnimations } from "./motion";
 
 // acme-dev review fixtures are render-only: resolving them would shift the
@@ -176,5 +176,27 @@ test.describe("the staged queue", () => {
     );
     await expect(banner).toHaveCount(0);
     await expect.poll(() => seenAnimations(page)).toContain("rise-in");
+  });
+});
+
+// #1357: the cursor's neighbours are fetched before a key lands on them.
+test.describe("the next pair is already there", () => {
+  test.skip(({ isMobile }) => isMobile, "the inbox keys are the desktop path");
+
+  test("j lands on the next review's records with no skeleton", async ({ page }) => {
+    const pairs = trackRecordPairReads(page);
+    await login(page, USERS.viewer);
+    await page.goto(`/${ORG}/${DS}/reviews`);
+    const panel = page.getByTestId("decision-panel");
+    await expect(panel.getByTestId("field-compare-grid")).toBeVisible();
+    // The first pair, and its neighbours' prefetch, have landed.
+    await pairs.settled();
+    await recordAnimations(page);
+    await page.keyboard.press("j");
+    await expect(panel).toContainText("crm:C-1001");
+    await expect(panel.getByTestId("field-compare-grid")).toBeVisible();
+    await framesSettled(page);
+    // No skeleton was ever shown for it: its sheen would have started.
+    expect(await seenAnimations(page)).not.toContain("sheen");
   });
 });
