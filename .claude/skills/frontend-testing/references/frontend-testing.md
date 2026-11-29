@@ -596,6 +596,13 @@ same image the CI `e2e` job uses, so the comparison environment matches. On othe
 platforms snapshot comparison is skipped (`ignoreSnapshots`), so local runs never
 fight font rendering.
 
+Without a Docker daemon (a cloud agent session has the client and no daemon),
+dispatch the `frontend baselines` workflow on the pull request's branch instead.
+It runs the same regeneration in the same image, commits the changed PNGs to
+that branch and pushes with the CI-trigger token, so the required checks run on
+the baseline commit. Its optional `specs` input limits the rewrite to the named
+spec files, which keeps unrelated sub-tolerance churn out of the diff.
+
 **One baseline churns on every run, and it is not your change.**
 `reviews.spec.ts-snapshots/reviews-mobile-chrome-linux.png` is rewritten by
 `make frontend-baselines` even against an unmodified tree — measured 2026-10-23

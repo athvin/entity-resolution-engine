@@ -90,6 +90,12 @@ job instead — `terraform plan` is the worked example.
 | `refresh` | drift (${{ matrix.key }}) | 20 | `always` |
 | `alert-path` | alert path (a confirmed subscriber) | 10 | `always` |
 
+### `frontend-baselines.yml`
+
+| Job | Status-check context | Timeout | Condition |
+|---|---|---|---|
+| `regenerate` | regenerate visual baselines | 45 | `always` |
+
 ### `frontend-experiments.yml`
 
 | Job | Status-check context | Timeout | Condition |
