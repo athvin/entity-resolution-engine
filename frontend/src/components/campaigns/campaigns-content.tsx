@@ -9,6 +9,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
+import { PageHeader } from "@/components/ui/page-header";
 import { bffFetch, BffRequestError } from "@/lib/api/client";
 import { displayName } from "@/lib/domain/attributes";
 import { useOrgEntityType } from "@/lib/query/config";
@@ -115,16 +116,15 @@ export function CampaignsContent({ org }: { org: string }) {
       className="mx-auto flex w-full max-w-4xl min-w-0 flex-col gap-4 lg:gap-6"
       data-testid="campaigns-page"
     >
-      <div>
-        <h1 className="flex items-center gap-2 text-xl font-semibold lg:text-2xl">
-          <Megaphone className="size-5" />
-          Campaigns
-        </h1>
-        <p className="text-muted-foreground mt-1 text-sm">
-          A campaign is a saved segment of your golden records plus what you do with it. Exports are
-          snapshot-consistent — a run committing mid-download cannot shear the file.
-        </p>
-      </div>
+      <PageHeader
+        title={
+          <span className="flex items-center gap-2">
+            <Megaphone className="size-5" />
+            Campaigns
+          </span>
+        }
+        description="Saved segments of your golden records, ready to export."
+      />
 
       {isSteward && (
         <Card data-testid="segment-builder">

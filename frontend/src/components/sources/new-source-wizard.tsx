@@ -17,6 +17,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { PageHeader } from "@/components/ui/page-header";
 import { BffRequestError } from "@/lib/api/client";
 import { addSourceBlock } from "@/lib/domain/config";
 import {
@@ -509,7 +510,7 @@ export function NewSourceWizard({ org }: { org: string }) {
         >
           <ArrowLeft className="size-3.5" /> Sources
         </Link>
-        <h1 className="text-xl font-semibold lg:text-2xl">New source</h1>
+        <PageHeader title="New source" />
       </div>
 
       <ol className="flex flex-wrap gap-2 text-xs" aria-label="Wizard steps">

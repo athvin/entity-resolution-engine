@@ -15,28 +15,16 @@ import { JobRail } from "./pipeline-rail";
 import { RunCost } from "./run-cost";
 import { useConfigSegments } from "@/lib/query/blocking";
 import { RUN_KINDS } from "@/lib/domain/run-kinds";
-import { cn } from "@/lib/utils";
+import { JobStateChip } from "@/components/ui/status-chip";
+import { PageHeader } from "@/components/ui/page-header";
 import { useDatasetSlug } from "@/lib/use-dataset-slug";
 
 const ROLE_RANK = { viewer: 0, steward: 1, admin: 2 } as const;
 
 const ACTIVE = new Set(["queued", "dispatching", "running", "retrying", "canceling"]);
 
-export function StateChip({ state }: { state: string }) {
-  return (
-    <span
-      className={cn(
-        "inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium",
-        state === "succeeded" && "bg-secondary text-secondary-foreground",
-        state === "failed" && "bg-destructive/10 text-destructive",
-        ACTIVE.has(state) && "bg-brand-subtle text-brand-ink",
-        state === "canceled" && "bg-muted text-muted-foreground",
-      )}
-    >
-      {state}
-    </span>
-  );
-}
+/** Kept under its old name for the screens that import it from here. */
+export const StateChip = JobStateChip;
 
 function duration(run: RunRow): string {
   if (typeof run.started_at !== "string" || typeof run.ended_at !== "string") return "—";
@@ -88,91 +76,95 @@ export function RunsContent({ org }: { org: string }) {
       className="mx-auto flex w-full max-w-6xl min-w-0 flex-col gap-4 lg:gap-6"
       data-testid="runs-page"
     >
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h1 className="text-xl font-semibold lg:text-2xl">Runs</h1>
-        <span className="flex-1" />
-        {isSteward && (segments.data?.length ?? 0) > 0 && (
-          <label className="flex items-center gap-1.5 text-sm">
-            <span className="text-muted-foreground">Scope</span>
-            <select
-              className="border-input bg-background focus-visible:ring-ring h-8 rounded-md border px-2 text-sm focus-visible:ring-2 focus-visible:outline-none"
-              value={segment}
-              data-testid="run-segment"
-              onChange={(e) => {
-                setSegment(e.target.value);
-              }}
-            >
-              <option value="">Whole corpus</option>
-              {(segments.data ?? []).map((choice) => (
-                <option key={choice.name} value={choice.name} title={choice.predicate}>
-                  {choice.name}
-                </option>
-              ))}
-            </select>
-          </label>
-        )}
-        {isSteward && (
-          <span className="relative inline-flex">
-            {/* Split button: the common kind on the left, the rest behind the caret. */}
-            <Button
-              size="sm"
-              disabled={submit.isPending || activeJob !== undefined}
-              title={
-                activeJob ? "a job is already in flight for this workspace" : "start a run now"
-              }
-              onClick={() => {
-                startRun("run_all_incremental", {});
-              }}
-              className="rounded-r-none"
-              data-er-action="run.start"
-              data-testid="run-now"
-            >
-              <Play /> {submit.isPending ? "Starting…" : "Run now"}
-            </Button>
-            <Button
-              size="sm"
-              variant="default"
-              aria-label="Choose what to run"
-              aria-expanded={kindOpen}
-              disabled={submit.isPending || activeJob !== undefined}
-              onClick={() => {
-                setKindOpen((open) => !open);
-              }}
-              className="border-primary-foreground/20 rounded-l-none border-l px-2"
-              data-testid="run-now-more"
-            >
-              ▾
-            </Button>
-            {kindOpen && (
-              <div
-                className="bg-background absolute top-full right-0 z-20 mt-1 w-52 overflow-hidden rounded-md border shadow-lg"
-                data-testid="run-now-menu"
-              >
-                {RUN_KINDS.map((entry) => (
-                  <button
-                    key={entry.kind}
-                    type="button"
-                    className="hover:bg-accent block w-full px-3 py-2 text-left text-sm"
-                    onClick={() => {
-                      startRun(entry.kind, entry.params);
-                    }}
-                    data-testid={`run-kind-${entry.kind}`}
-                  >
-                    {entry.label}
-                  </button>
-                ))}
-              </div>
+      <PageHeader
+        title="Runs"
+        description="Each update, step by step, from reading your sources to rebuilding the golden records."
+        actions={
+          <>
+            {isSteward && (segments.data?.length ?? 0) > 0 && (
+              <label className="flex items-center gap-1.5 text-sm">
+                <span className="text-muted-foreground">Scope</span>
+                <select
+                  className="border-input bg-background focus-visible:ring-ring h-8 rounded-md border px-2 text-sm focus-visible:ring-2 focus-visible:outline-none"
+                  value={segment}
+                  data-testid="run-segment"
+                  onChange={(e) => {
+                    setSegment(e.target.value);
+                  }}
+                >
+                  <option value="">Whole corpus</option>
+                  {(segments.data ?? []).map((choice) => (
+                    <option key={choice.name} value={choice.name} title={choice.predicate}>
+                      {choice.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
             )}
-          </span>
-        )}
-        <Link
-          href={`/${org}/${ds}/runs/schedules`}
-          className="text-muted-foreground text-sm underline-offset-2 hover:underline"
-          data-testid="schedules-link"
-        >
-          Schedules
-        </Link>
-      </div>
+            {isSteward && (
+              <span className="relative inline-flex">
+                {/* Split button: the common kind on the left, the rest behind the caret. */}
+                <Button
+                  size="sm"
+                  disabled={submit.isPending || activeJob !== undefined}
+                  title={
+                    activeJob ? "a job is already in flight for this workspace" : "start a run now"
+                  }
+                  onClick={() => {
+                    startRun("run_all_incremental", {});
+                  }}
+                  className="rounded-r-none"
+                  data-er-action="run.start"
+                  data-testid="run-now"
+                >
+                  <Play /> {submit.isPending ? "Starting…" : "Run now"}
+                </Button>
+                <Button
+                  size="sm"
+                  variant="default"
+                  aria-label="Choose what to run"
+                  aria-expanded={kindOpen}
+                  disabled={submit.isPending || activeJob !== undefined}
+                  onClick={() => {
+                    setKindOpen((open) => !open);
+                  }}
+                  className="border-primary-foreground/20 rounded-l-none border-l px-2"
+                  data-testid="run-now-more"
+                >
+                  ▾
+                </Button>
+                {kindOpen && (
+                  <div
+                    className="bg-background absolute top-full right-0 z-20 mt-1 w-52 overflow-hidden rounded-md border shadow-lg"
+                    data-testid="run-now-menu"
+                  >
+                    {RUN_KINDS.map((entry) => (
+                      <button
+                        key={entry.kind}
+                        type="button"
+                        className="hover:bg-accent block w-full px-3 py-2 text-left text-sm"
+                        onClick={() => {
+                          startRun(entry.kind, entry.params);
+                        }}
+                        data-testid={`run-kind-${entry.kind}`}
+                      >
+                        {entry.label}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </span>
+            )}
+            <Link
+              href={`/${org}/${ds}/runs/schedules`}
+              className="text-muted-foreground text-sm underline-offset-2 hover:underline"
+              data-testid="schedules-link"
+            >
+              Schedules
+            </Link>
+          </>
+        }
+      />
 
       {submitError && (
         <p className="text-destructive text-sm" role="alert" data-testid="run-now-error">

@@ -7,6 +7,7 @@ import { GitMerge } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
+import { PageHeader } from "@/components/ui/page-header";
 import { displayName } from "@/lib/domain/attributes";
 import { confidenceLabel } from "@/components/review/decision-panel";
 import { useOrgEntityType } from "@/lib/query/config";
@@ -434,30 +435,33 @@ export function DuplicatesContent({ org }: { org: string }) {
       className="mx-auto flex w-full max-w-5xl min-w-0 flex-col gap-4 lg:gap-6"
       data-testid="duplicates-page"
     >
-      <div className="flex items-center gap-4">
-        <h1 className="text-xl font-semibold lg:text-2xl">Duplicates</h1>
-        <div className="flex gap-1" role="tablist" aria-label="Duplicates tabs">
-          {TABS.map((entry) => (
-            <button
-              key={entry.id}
-              role="tab"
-              aria-selected={tab === entry.id}
-              onClick={() => {
-                setTab(entry.id);
-              }}
-              className={cn(
-                "rounded-md px-3 py-1.5 text-sm font-medium",
-                tab === entry.id
-                  ? "bg-accent text-accent-foreground"
-                  : "text-muted-foreground hover:bg-accent/50",
-              )}
-              data-testid={`tab-${entry.id}`}
-            >
-              {entry.label}
-            </button>
-          ))}
-        </div>
-      </div>
+      <PageHeader
+        title="Duplicates"
+        description="Records that were folded into one, and the evidence for each."
+        tabs={
+          <div className="flex gap-1" role="tablist" aria-label="Duplicates tabs">
+            {TABS.map((entry) => (
+              <button
+                key={entry.id}
+                role="tab"
+                aria-selected={tab === entry.id}
+                onClick={() => {
+                  setTab(entry.id);
+                }}
+                className={cn(
+                  "rounded-md px-3 py-1.5 text-sm font-medium",
+                  tab === entry.id
+                    ? "bg-accent text-accent-foreground"
+                    : "text-muted-foreground hover:bg-accent/50",
+                )}
+                data-testid={`tab-${entry.id}`}
+              >
+                {entry.label}
+              </button>
+            ))}
+          </div>
+        }
+      />
       <p className="text-muted-foreground -mt-2 text-sm">
         {tab === "groups"
           ? "Groups the engine merged on its own. Open one to see why — and undo it if it's wrong."

@@ -6,6 +6,7 @@ import { ChevronDown, Send, Sparkles, Wrench } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { PageHeader } from "@/components/ui/page-header";
 import { ActionCard, type ActionState } from "@/components/assistant/action-card";
 import type { ProposedAction } from "@/lib/agent-actions/propose";
 import { BffRequestError } from "@/lib/api/client";
@@ -145,16 +146,15 @@ export function AssistantChat({ org }: { org: string }) {
       className="mx-auto flex h-full w-full max-w-3xl min-w-0 flex-col gap-4"
       data-testid="assistant-page"
     >
-      <div>
-        <h1 className="flex items-center gap-2 text-xl font-semibold lg:text-2xl">
-          <Sparkles className="size-5" />
-          Assistant
-        </h1>
-        <p className="text-muted-foreground mt-1 text-sm">
-          Understands what has run and your golden records — nothing else. Read-only, and every
-          answer shows the lookups behind it.
-        </p>
-      </div>
+      <PageHeader
+        title={
+          <span className="flex items-center gap-2">
+            <Sparkles className="size-5" />
+            Assistant
+          </span>
+        }
+        description="Ask questions about your data in plain language."
+      />
 
       <div ref={scrollRef} className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto pb-2">
         {turns.length === 0 && (

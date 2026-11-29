@@ -13,26 +13,37 @@ import { cn } from "@/lib/utils";
  * of the title, and is left out when there is no such fact.
  *
  * `actions` wraps under the text on a narrow screen instead of squeezing it.
- * `children` is for what belongs to the header but is not an action, such as
- * a tab strip.
+ * `tabs` is for a tab strip or filter row that switches what the screen
+ * shows: it sits under the title, on the title's side, where the eye already
+ * is, and not pushed across the page with the buttons.
+ *
+ * The header sets no outer margin. Every screen is a flex column with its own
+ * gap, and a margin here would add to that gap instead of replacing it.
+ *
+ * `actions` and `tabs` take a conditional (`cond && <x />`) as written at the
+ * call site: `false` and `null` render nothing, not an empty container.
  */
+function present(node: ReactNode): boolean {
+  return node !== undefined && node !== null && node !== false;
+}
+
 export function PageHeader({
   eyebrow,
   title,
   description,
   actions,
-  children,
+  tabs,
   className,
 }: {
   eyebrow?: ReactNode;
   title: ReactNode;
   description?: ReactNode;
   actions?: ReactNode;
-  children?: ReactNode;
+  tabs?: ReactNode;
   className?: string;
 }) {
   return (
-    <header className={cn("mb-6 flex flex-col gap-4", className)} data-testid="page-header">
+    <header className={cn("flex flex-col gap-4", className)} data-testid="page-header">
       <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-3">
         <div className="flex min-w-0 flex-col gap-1.5">
           {eyebrow !== undefined && (
@@ -45,11 +56,9 @@ export function PageHeader({
             <p className="text-muted-foreground max-w-prose text-sm lg:text-base">{description}</p>
           )}
         </div>
-        {actions !== undefined && (
-          <div className="flex flex-wrap items-center gap-2">{actions}</div>
-        )}
+        {present(actions) && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
       </div>
-      {children}
+      {present(tabs) && tabs}
     </header>
   );
 }

@@ -9,6 +9,7 @@ import { AutoIngestPanel } from "@/components/sources/auto-ingest-panel";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
+import { PageHeader } from "@/components/ui/page-header";
 import { bffFetch, BffRequestError } from "@/lib/api/client";
 import { effectiveRole, useSession } from "@/lib/query/hooks";
 import { queryKeys } from "@/lib/query/keys";
@@ -227,21 +228,24 @@ export function SourcesContent({ org }: { org: string }) {
       className="mx-auto flex w-full max-w-4xl min-w-0 flex-col gap-4 lg:gap-6"
       data-testid="sources-page"
     >
-      <div className="flex items-center justify-between gap-3">
-        <h1 className="text-xl font-semibold lg:text-2xl">Sources</h1>
-        <span className="flex items-center gap-3">
-          {sources.data && (
-            <span className="text-muted-foreground text-xs">
-              config v{sources.data.config_version}
-            </span>
-          )}
-          {role === "admin" && (
-            <Button size="sm" variant="outline" asChild data-testid="new-source">
-              <Link href={`/${org}/${ds}/sources/new`}>New source</Link>
-            </Button>
-          )}
-        </span>
-      </div>
+      <PageHeader
+        title="Sources"
+        description="Where your records come from. Each source keeps its own copy."
+        actions={
+          <span className="flex items-center gap-3">
+            {sources.data && (
+              <span className="text-muted-foreground text-xs">
+                config v{sources.data.config_version}
+              </span>
+            )}
+            {role === "admin" && (
+              <Button size="sm" variant="outline" asChild data-testid="new-source">
+                <Link href={`/${org}/${ds}/sources/new`}>New source</Link>
+              </Button>
+            )}
+          </span>
+        }
+      />
 
       {sources.isPending ? (
         <Skeleton className="h-48 w-full" />

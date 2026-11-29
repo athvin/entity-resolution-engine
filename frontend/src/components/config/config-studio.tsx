@@ -7,6 +7,7 @@ import { History, LayoutTemplate, Rocket } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
+import { PageHeader } from "@/components/ui/page-header";
 import { BffRequestError } from "@/lib/api/client";
 import {
   applyEdits,
@@ -334,27 +335,31 @@ function ConfigStudioForDataset({ org }: { org: string }) {
       className="mx-auto flex w-full max-w-4xl min-w-0 flex-col gap-4 lg:gap-6"
       data-testid="config-studio"
     >
-      <div className="flex flex-wrap items-center gap-3">
-        <h1 className="text-xl font-semibold lg:text-2xl">Config studio</h1>
-        <span className="text-muted-foreground text-xs">
-          active v{active.data.version} · tenant {view.tenant}
-        </span>
-        <span className="flex-1" />
-        {isAdmin && (
-          <Button
-            disabled={!dirty || createDraft.isPending || publish.isPending}
-            onClick={() => void publishEdits()}
-            className="h-auto min-h-11 w-full whitespace-normal sm:w-auto lg:min-h-9"
-            data-er-action="config.publish"
-            data-testid="publish-button"
-          >
-            <Rocket />
-            {createDraft.isPending || publish.isPending
-              ? "Publishing…"
-              : `Publish changes · ${TIER_COST_COPY[tier ?? "A"]}`}
-          </Button>
-        )}
-      </div>
+      <PageHeader
+        title="Config studio"
+        description="How records are compared, and which value wins when they disagree."
+        actions={
+          <>
+            <span className="text-muted-foreground text-xs">
+              active v{active.data.version} · tenant {view.tenant}
+            </span>
+            {isAdmin && (
+              <Button
+                disabled={!dirty || createDraft.isPending || publish.isPending}
+                onClick={() => void publishEdits()}
+                className="h-auto min-h-11 w-full whitespace-normal sm:w-auto lg:min-h-9"
+                data-er-action="config.publish"
+                data-testid="publish-button"
+              >
+                <Rocket />
+                {createDraft.isPending || publish.isPending
+                  ? "Publishing…"
+                  : `Publish changes · ${TIER_COST_COPY[tier ?? "A"]}`}
+              </Button>
+            )}
+          </>
+        }
+      />
 
       {publishError && (
         <p className="text-destructive text-sm" role="alert" data-testid="publish-error">

@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
+import { PageHeader } from "@/components/ui/page-header";
 import { BffRequestError } from "@/lib/api/client";
 import { effectiveRole, useSession } from "@/lib/query/hooks";
 import {
@@ -43,7 +44,7 @@ export function SchedulesContent({ org }: { org: string }) {
       className="mx-auto flex w-full max-w-4xl min-w-0 flex-col gap-4 lg:gap-6"
       data-testid="schedules-page"
     >
-      <h1 className="text-xl font-semibold lg:text-2xl">Schedules</h1>
+      <PageHeader title="Schedules" description="When updates run on their own." />
 
       {schedules.isPending ? (
         <Skeleton className="h-40 w-full" />

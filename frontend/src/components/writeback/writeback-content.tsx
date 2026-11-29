@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { PageHeader } from "@/components/ui/page-header";
 import { effectiveRole, useSession } from "@/lib/query/hooks";
 import {
   useApplyApproved,
@@ -104,66 +105,71 @@ export function WritebackContent({ org }: { org: string }) {
       className="mx-auto flex h-full w-full max-w-6xl min-w-0 flex-col gap-4"
       data-testid="writeback-page"
     >
-      <div className="flex flex-wrap items-center gap-3">
-        <h1 className="text-xl font-semibold lg:text-2xl">Writeback</h1>
-        <div className="flex flex-wrap gap-1" role="tablist" aria-label="Preview status">
-          {STATUSES.map((entry) => (
-            <button
-              key={entry.id || "all"}
-              role="tab"
-              aria-selected={status === entry.id}
-              onClick={() => {
-                setStatus(entry.id);
-                setChecked(new Set());
-              }}
-              className={cn(
-                "min-h-11 rounded-md px-3 py-1.5 text-sm font-medium",
-                status === entry.id
-                  ? "bg-accent text-accent-foreground"
-                  : "text-muted-foreground hover:bg-accent/50",
-              )}
-              data-testid={`writeback-tab-${entry.id || "all"}`}
-            >
-              {entry.label}
-            </button>
-          ))}
-        </div>
-        <div className="ml-auto flex gap-2">
-          {isSteward ? (
-            <Button
-              variant="outline"
-              disabled={generate.isPending}
-              onClick={() => {
-                generate.mutate(undefined, {
-                  onSuccess: () => {
-                    setNotice("Generating previews from the latest results.");
-                  },
-                });
-              }}
-            >
-              Generate previews
-            </Button>
-          ) : null}
-          {isAdmin ? (
-            <Button
-              disabled={apply.isPending}
-              onClick={() => {
-                apply.mutate(undefined, {
-                  onSuccess: () => {
-                    setNotice("Applying approved previews to Salesforce.");
-                  },
-                  onError: (error) => {
-                    setNotice(error.message);
-                  },
-                });
-              }}
-              data-testid="writeback-apply"
-            >
-              Apply approved
-            </Button>
-          ) : null}
-        </div>
-      </div>
+      <PageHeader
+        title="Writeback"
+        description="Changes waiting to go back to your source systems, and what was already sent."
+        tabs={
+          <div className="flex flex-wrap gap-1" role="tablist" aria-label="Preview status">
+            {STATUSES.map((entry) => (
+              <button
+                key={entry.id || "all"}
+                role="tab"
+                aria-selected={status === entry.id}
+                onClick={() => {
+                  setStatus(entry.id);
+                  setChecked(new Set());
+                }}
+                className={cn(
+                  "min-h-11 rounded-md px-3 py-1.5 text-sm font-medium",
+                  status === entry.id
+                    ? "bg-accent text-accent-foreground"
+                    : "text-muted-foreground hover:bg-accent/50",
+                )}
+                data-testid={`writeback-tab-${entry.id || "all"}`}
+              >
+                {entry.label}
+              </button>
+            ))}
+          </div>
+        }
+        actions={
+          <>
+            {isSteward ? (
+              <Button
+                variant="outline"
+                disabled={generate.isPending}
+                onClick={() => {
+                  generate.mutate(undefined, {
+                    onSuccess: () => {
+                      setNotice("Generating previews from the latest results.");
+                    },
+                  });
+                }}
+              >
+                Generate previews
+              </Button>
+            ) : null}
+            {isAdmin ? (
+              <Button
+                disabled={apply.isPending}
+                onClick={() => {
+                  apply.mutate(undefined, {
+                    onSuccess: () => {
+                      setNotice("Applying approved previews to Salesforce.");
+                    },
+                    onError: (error) => {
+                      setNotice(error.message);
+                    },
+                  });
+                }}
+                data-testid="writeback-apply"
+              >
+                Apply approved
+              </Button>
+            ) : null}
+          </>
+        }
+      />
       <p className="text-muted-foreground text-sm">
         A preview is a proposed Salesforce merge: one master, its victims, and the master fields the
         golden record would change. Nothing is written until a preview is approved and applied.
