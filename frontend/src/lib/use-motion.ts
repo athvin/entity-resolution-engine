@@ -125,9 +125,11 @@ export function useObservedChange<T>(
  * The longest a departing row is kept if its exit never reports ending: it was
  * never painted, say, in a tab that lost focus mid-exit. Normally the row goes
  * when its own `animationend` fires (`settle`), which is what keeps a slow
- * frame from removing a row before its exit has even started.
+ * frame from removing a row before its exit has even started. Generous on
+ * purpose: CI's Linux WebKit was measured holding the frame for ~940ms between
+ * the exit class landing and the animation starting.
  */
-export const LEAVE_MS = 1000;
+export const LEAVE_MS = 2000;
 
 /**
  * A list whose departed rows leave before they disappear: the removal queue

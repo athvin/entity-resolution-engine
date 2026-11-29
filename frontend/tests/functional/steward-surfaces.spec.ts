@@ -200,6 +200,19 @@ test.describe("unmerge", () => {
     );
     await expect(page.locator("[data-testid^=split-requested-webforms]")).toBeVisible();
     await recordAnimations(page);
+    // Whether the departing row was kept in place with its exit class: our
+    // code's half of the exit. Whether the browser then paints a frame in
+    // time is the environment's (CI's Linux WebKit was measured stalling
+    // ~940ms there), so this watches the DOM rather than the animation clock.
+    await page.evaluate(() => {
+      const watch = window as unknown as { __leavingSeen?: boolean };
+      watch.__leavingSeen = false;
+      new MutationObserver(() => {
+        if (document.querySelector('tr[data-testid^="leaving-"].animate-row-leave')) {
+          watch.__leavingSeen = true;
+        }
+      }).observe(document.body, { subtree: true, childList: true, attributes: true });
+    });
     await expect(page.getByTestId("entity-members").locator("tbody")).toContainText("webforms");
 
     // The job runs; when it lands, the next read has the record gone, and both
@@ -212,10 +225,12 @@ test.describe("unmerge", () => {
     await expect(page.getByTestId("event-member_removed")).toContainText(
       "left when the records were re-clustered",
     );
-    // The row folded away as the read showed it gone, and the history line rose in.
-    const seen = await seenAnimations(page);
-    expect(seen).toContain("row-leave");
-    expect(seen).toContain("rise-in");
+    // The row was kept to fold away as the read showed it gone, and the
+    // history line rose in.
+    expect(
+      await page.evaluate(() => (window as unknown as { __leavingSeen?: boolean }).__leavingSeen),
+    ).toBe(true);
+    expect(await seenAnimations(page)).toContain("rise-in");
     // That exit moves the row and never fades it, so the muted text in a leaving
     // row keeps its contrast at every frame (motion.md, Trap 3). Read from the
     // shipped stylesheet, not assumed.
