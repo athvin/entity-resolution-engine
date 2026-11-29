@@ -20,7 +20,7 @@ function DialogOverlay({
       className={cn(
         // The house dialog motion, shared with the hand-rolled dialogs'
         // entrance: the scrim fades in, and out again on close.
-        "bg-foreground/50 data-[state=closed]:animate-fade-out data-[state=open]:animate-fade-in fixed inset-0 z-50",
+        "bg-foreground/50 motion-safe:data-[state=closed]:animate-fade-out motion-safe:data-[state=open]:animate-scrim-in fixed inset-0 z-50",
         className,
       )}
       {...props}
@@ -42,7 +42,11 @@ function DialogContent({
           // composes with the `translate` Tailwind centres it with, so the
           // dialog animates about its centre. Radix holds a closing dialog
           // until the exit ends, and Escape mid-entrance simply reverses it.
-          "bg-background data-[state=closed]:animate-lift-out data-[state=open]:animate-lift-in fixed top-1/2 left-1/2 z-50 flex max-h-[85dvh] w-full max-w-4xl -translate-x-1/2 -translate-y-1/2 flex-col gap-4 overflow-y-auto rounded-xl border p-6 shadow-lg",
+          // `motion-safe:`, so a reader who asked for less motion gets no
+          // animation at all rather than the global clamp's 0.01ms one: even
+          // that put the dialog on a composited layer long enough to move its
+          // text a pixel in a reduced-motion screenshot.
+          "bg-background motion-safe:data-[state=closed]:animate-lift-out motion-safe:data-[state=open]:animate-dialog-in fixed top-1/2 left-1/2 z-50 flex max-h-[85dvh] w-full max-w-4xl -translate-x-1/2 -translate-y-1/2 flex-col gap-4 overflow-y-auto rounded-xl border p-6 shadow-lg",
           className,
         )}
         {...props}
