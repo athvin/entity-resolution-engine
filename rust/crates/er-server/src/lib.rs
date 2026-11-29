@@ -8949,8 +8949,15 @@ fn blocking_estimate_blocking(
         return Err("the active model declares no blocking rules".to_string());
     }
 
+    // The config chooses the corpus: an account dataset's is its own relation
+    // (#1368).
+    let config_path = s("ER_CONFIG_PATH").ok_or("org env missing ER_CONFIG_PATH")?;
+    let config_text =
+        std::fs::read_to_string(config_path).map_err(|e| format!("read config: {e}"))?;
+    let config = er_config::load_config_str(&config_text)
+        .map_err(|e| format!("config: {}", errfmt::chain(&e)))?;
     let session = crate::schema::open_lake_env(env)?;
-    er_cli::estimate_blocking(&session, &settings_json, &rules, largest)
+    er_cli::estimate_blocking(&session, &config, &settings_json, &rules, largest)
         .map_err(|e| format!("{e:#}"))
 }
 
@@ -8981,6 +8988,7 @@ fn match_preview_blocking(env: &Value, limit: usize) -> Result<MatchPreviewView,
     };
     let preview = er_cli::preview_match(
         &session,
+        &config,
         &model,
         config.thresholds.review_low,
         config.thresholds.auto_merge,
