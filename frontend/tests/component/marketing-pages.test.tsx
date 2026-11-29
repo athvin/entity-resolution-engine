@@ -360,9 +360,10 @@ describe("the contact form", () => {
       .fn<typeof fetch>()
       .mockResolvedValueOnce(Response.json({ enabled: true }))
       .mockResolvedValueOnce(new Response(null, { status: 503 }))
-      .mockImplementationOnce(async (_url, init) => {
-        const payload = JSON.parse(String(init?.body)) as { id: string };
-        return Response.json({ receipt: payload.id }, { status: 202 });
+      .mockImplementationOnce((_url, init) => {
+        if (typeof init?.body !== "string") throw new Error("Expected a JSON submission");
+        const payload = JSON.parse(init.body) as { id: string };
+        return Promise.resolve(Response.json({ receipt: payload.id }, { status: 202 }));
       });
     vi.stubGlobal("fetch", request);
     render(<ContactPage />);
@@ -378,12 +379,11 @@ describe("the contact form", () => {
     expect(screen.getByTestId("contact-message")).toHaveValue("An API question");
     fireEvent.click(send);
     await screen.findByText(/We received your message/);
-    const first = JSON.parse(String(request.mock.calls[1]?.[1]?.body)) as {
-      id: string;
-      topic: string;
-    };
+    const firstBody = request.mock.calls[1]?.[1]?.body;
+    if (typeof firstBody !== "string") throw new Error("Expected a JSON submission");
+    const first = JSON.parse(firstBody) as { id: string; topic: string };
     expect(first.topic).toBe("support");
-    expect(request.mock.calls[2]?.[1]?.body).toBe(request.mock.calls[1]?.[1]?.body);
+    expect(request.mock.calls[2]?.[1]?.body).toBe(firstBody);
     expect(screen.getByTestId("contact-status")).toHaveTextContent(first.id);
     expect(screen.getByTestId("contact-message")).toHaveValue("");
   });

@@ -375,7 +375,8 @@ async fn run(dsn: &str, mailer: std::sync::Arc<Mailer>, queue: &str) {
             let count = match read::needs_attention(client).await {
                 Ok(rows) if events_available && deliveries_available => rows
                     .first()
-                    .and_then(|row| u64::try_from(row.total).ok())
+                    .and_then(|row| row.total)
+                    .and_then(|count| u64::try_from(count).ok())
                     .unwrap_or(1),
                 _ => 1,
             };

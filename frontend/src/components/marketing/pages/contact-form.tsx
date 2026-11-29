@@ -147,7 +147,9 @@ export function ContactForm() {
             id={`${id}-topic`}
             value={topic}
             disabled={pending}
-            onChange={(event) => setTopic(event.target.value === "support" ? "support" : "general")}
+            onChange={(event) => {
+              setTopic(event.target.value === "support" ? "support" : "general");
+            }}
             className="border-input bg-background focus-visible:ring-ring min-h-11 rounded-md border px-3 text-sm focus-visible:ring-2 focus-visible:outline-none"
           >
             <option value="general">General and sales</option>

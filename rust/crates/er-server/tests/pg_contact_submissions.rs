@@ -45,7 +45,10 @@ async fn receipt_is_unique_and_late_delivery_cannot_settle_a_newer_attempt() {
         .await
         .unwrap();
     assert_eq!(rows[0].state, "failed");
-    assert_eq!(read::needs_attention(&first).await.unwrap()[0].total, 1);
+    assert_eq!(
+        read::needs_attention(&first).await.unwrap()[0].total,
+        Some(1)
+    );
     let rows = update::recover(&first, id, "pending").await.unwrap();
     assert_eq!(rows[0].state, "pending");
     let rows = update::claim(&second).await.unwrap();
@@ -69,5 +72,8 @@ async fn receipt_is_unique_and_late_delivery_cannot_settle_a_newer_attempt() {
             .unwrap()
             .is_empty()
     );
-    assert_eq!(read::needs_attention(&first).await.unwrap()[0].total, 0);
+    assert_eq!(
+        read::needs_attention(&first).await.unwrap()[0].total,
+        Some(0)
+    );
 }
