@@ -113,7 +113,9 @@ is the one that matters:
 - `dropdown-menu`
 - `input`
 - `label`
+- `page-header`
 - `skeleton`
+- `status-chip`
 - `toaster`
 - `working`
 
