@@ -198,7 +198,8 @@ export interface paths {
         get: operations["get_orgs_by_org"];
         put?: never;
         post?: never;
-        delete?: never;
+        /** purge an org */
+        delete: operations["delete_orgs_by_org"];
         options?: never;
         head?: never;
         patch?: never;
@@ -373,7 +374,8 @@ export interface paths {
         get: operations["get_orgs_by_org_datasets_by_ds"];
         put?: never;
         post?: never;
-        delete?: never;
+        /** delete a dataset */
+        delete: operations["delete_orgs_by_org_datasets_by_ds"];
         options?: never;
         head?: never;
         /** update a dataset's display fields */
@@ -6198,6 +6200,50 @@ export interface operations {
             };
         };
     };
+    delete_orgs_by_org: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            401: components["responses"]["Error401"];
+            403: components["responses"]["Error403"];
+            404: components["responses"]["Error404"];
+            409: components["responses"]["Error409"];
+            500: components["responses"]["Error500"];
+            501: components["responses"]["Error501"];
+            /** @description Successful response. Payload types are described only at envelope granularity. */
+            "2XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        job_id?: unknown;
+                        name?: unknown;
+                        purge_after?: unknown;
+                        state?: unknown;
+                    };
+                };
+            };
+            /** @description Application error. Request-extractor or infrastructure rejections may use a different body. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        detail: string;
+                    };
+                };
+            };
+        };
+    };
     patch_orgs_by_org_allowance: {
         parameters: {
             query?: never;
@@ -6847,6 +6893,51 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DatasetView"];
+                };
+            };
+            /** @description Application error. Request-extractor or infrastructure rejections may use a different body. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        detail: string;
+                    };
+                };
+            };
+        };
+    };
+    delete_orgs_by_org_datasets_by_ds: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                ds: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            401: components["responses"]["Error401"];
+            403: components["responses"]["Error403"];
+            404: components["responses"]["Error404"];
+            409: components["responses"]["Error409"];
+            500: components["responses"]["Error500"];
+            501: components["responses"]["Error501"];
+            /** @description Successful response. Payload types are described only at envelope granularity. */
+            "2XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        job_id?: unknown;
+                        name?: unknown;
+                        purge_after?: unknown;
+                        state?: unknown;
+                    };
                 };
             };
             /** @description Application error. Request-extractor or infrastructure rejections may use a different body. */

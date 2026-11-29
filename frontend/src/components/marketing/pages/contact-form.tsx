@@ -49,13 +49,20 @@ export function ContactForm() {
     void fetch("/api/contact", { signal: request.signal, cache: "no-store" })
       .then(async (response) => {
         if (!response.ok) return;
-        const config: { enabled?: boolean } = await response.json();
-        setEnabled(config.enabled === true);
+        const config: unknown = await response.json();
+        setEnabled(
+          typeof config === "object" &&
+            config !== null &&
+            "enabled" in config &&
+            config.enabled === true,
+        );
       })
       .catch(() => {
         // Both inboxes remain available directly if intake is unavailable.
       });
-    return () => request.abort();
+    return () => {
+      request.abort();
+    };
   }, []);
 
   async function onSubmit(event: React.SyntheticEvent<HTMLFormElement>) {
@@ -85,9 +92,16 @@ export function ContactForm() {
         signal: AbortSignal.timeout(15_000),
       });
       if (response.status === 202) {
-        const result: { receipt?: string } = await response.json();
-        if (result.receipt !== attempt.current.key) throw new Error("Missing contact receipt");
-        setOutcome({ receipt: result.receipt });
+        const result: unknown = await response.json();
+        if (
+          typeof result !== "object" ||
+          result === null ||
+          !("receipt" in result) ||
+          result.receipt !== attempt.current.key
+        ) {
+          throw new Error("Missing contact receipt");
+        }
+        setOutcome({ receipt: attempt.current.key });
         attempt.current = null;
         setName("");
         setEmail("");
@@ -121,7 +135,9 @@ export function ContactForm() {
       <h2 id={`${id}-title`}>Send a message</h2>
       <form
         noValidate
-        onSubmit={(event) => void onSubmit(event)}
+        onSubmit={(event) => {
+          void onSubmit(event);
+        }}
         className="grid max-w-xl gap-5"
         data-testid="contact-form"
       >

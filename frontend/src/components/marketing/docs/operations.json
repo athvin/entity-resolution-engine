@@ -1,5 +1,16 @@
 [
   {
+    "id": "delete_orgs_by_org",
+    "method": "DELETE",
+    "path": "/v1/orgs/{org}",
+    "role": "operator",
+    "params": ["org"],
+    "body": null,
+    "needs_body": false,
+    "summary": "purge an org",
+    "response": null
+  },
+  {
     "id": "delete_orgs_by_org_api_keys_by_key_id",
     "method": "DELETE",
     "path": "/v1/orgs/{org}/api-keys/{key_id}",
@@ -30,6 +41,17 @@
     "body": null,
     "needs_body": false,
     "summary": "revoke a connection's delegated writeback authorization",
+    "response": null
+  },
+  {
+    "id": "delete_orgs_by_org_datasets_by_ds",
+    "method": "DELETE",
+    "path": "/v1/orgs/{org}/datasets/{ds}",
+    "role": "admin",
+    "params": ["org", "ds"],
+    "body": null,
+    "needs_body": false,
+    "summary": "delete a dataset",
     "response": null
   },
   {

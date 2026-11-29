@@ -824,6 +824,43 @@ pub(crate) async fn create_tenant_database(maint_dsn: &str, database: &str) -> R
     Ok(())
 }
 
+/// `DROP DATABASE <db> WITH (FORCE)` on the maintenance connection, if
+/// present — the org purge's last step (#544). Quoted for the reason
+/// [`create_tenant_database`] gives.
+pub(crate) async fn drop_tenant_database(maint_dsn: &str, database: &str) -> Result<(), String> {
+    let client = pg::connect(maint_dsn).await.map_err(|e| {
+        format!(
+            "connect to the provisioning maintenance DSN: {}",
+            crate::errfmt::chain(&e)
+        )
+    })?;
+    let quoted = database.replace('"', "\"\"");
+    client
+        .batch_execute(&format!(
+            "DROP DATABASE IF EXISTS \"{quoted}\" WITH (FORCE)"
+        ))
+        .await
+        .map_err(|e| format!("drop database {database}: {e}"))
+}
+
+/// `DROP SCHEMA <schema> CASCADE` in a tenant's catalog database: one
+/// dataset's DuckLake metadata (#544). The schema name is built by
+/// [`crate::provision::dataset_schema`], folded to `[a-z0-9_]`, and quoted
+/// anyway.
+pub(crate) async fn drop_catalog_schema(catalog_dsn: &str, schema: &str) -> Result<(), String> {
+    let client = pg::connect(catalog_dsn).await.map_err(|e| {
+        format!(
+            "connect to the tenant catalog: {}",
+            crate::errfmt::chain(&e)
+        )
+    })?;
+    let quoted = schema.replace('"', "\"\"");
+    client
+        .batch_execute(&format!("DROP SCHEMA IF EXISTS \"{quoted}\" CASCADE"))
+        .await
+        .map_err(|e| format!("drop schema {schema}: {e}"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::fmt_epoch;

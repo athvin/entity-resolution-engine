@@ -62,6 +62,7 @@ pub mod pg;
 pub mod preview_job;
 pub mod profile_params;
 pub mod provision;
+pub mod purge;
 pub mod read;
 pub mod remote_attempts;
 pub mod runctx;
@@ -141,6 +142,9 @@ pub struct AppState {
     /// (#994), from `ER_SF_OAUTH_REDIRECT_URIS` (comma-separated). Empty means
     /// delegated authorization is not configured: starting one is a 503.
     sf_redirect_uris: Vec<String>,
+    /// How long a purge waits before dropping data (#544):
+    /// `ER_PURGE_GRACE_HOURS`, default seven days.
+    purge_grace_seconds: i64,
     /// The tenant auto-provisioning target (D8), or `None` when provisioning is
     /// off — in which case `POST /v1/orgs` without a `config_path` keeps
     /// answering 503, exactly as it did before provisioning existed.
@@ -173,6 +177,7 @@ impl AppState {
             contact_queue_url: None,
             max_import_bytes: DEFAULT_MAX_IMPORT_BYTES,
             sf_redirect_uris: Vec::new(),
+            purge_grace_seconds: crate::purge::grace_seconds(),
             provision: None,
             provision_error: None,
             sa_verifier: None,
@@ -193,6 +198,7 @@ impl AppState {
             contact_queue_url: None,
             max_import_bytes: DEFAULT_MAX_IMPORT_BYTES,
             sf_redirect_uris: Vec::new(),
+            purge_grace_seconds: crate::purge::grace_seconds(),
             provision: None,
             provision_error: None,
             sa_verifier: None,
@@ -244,6 +250,13 @@ impl AppState {
         self.sf_redirect_uris = uris;
         self
     }
+
+    /// The purge grace period in seconds (#544); tests set zero.
+    #[must_use]
+    pub fn with_purge_grace_seconds(mut self, seconds: i64) -> Self {
+        self.purge_grace_seconds = seconds.max(0);
+        self
+    }
 }
 
 /// Connect to the control DB for one request, mapping a failure to a 500. The
@@ -269,8 +282,9 @@ async fn org_or_404(
     org: &str,
 ) -> Result<pg::OrgDetail, Box<axum::response::Response>> {
     match pg::get_org(client, org).await {
-        Ok(Some(row)) => Ok(row),
-        Ok(None) => Err(Box::new(
+        // An org being purged (#544) is gone to every route that resolves it.
+        Ok(Some(row)) if row.state != "purging" => Ok(row),
+        Ok(_) => Err(Box::new(
             (
                 StatusCode::NOT_FOUND,
                 Json(json!({ "detail": format!("no org '{org}'") })),
@@ -1647,8 +1661,9 @@ async fn dataset_or_404(
     ds: &str,
 ) -> Result<pg::DatasetDetail, Box<axum::response::Response>> {
     match pg::get_dataset(client, &org_row.id, ds).await {
-        Ok(Some(row)) => Ok(row),
-        Ok(None) => Err(Box::new(
+        // A dataset being purged (#544) is gone to every tenant route.
+        Ok(Some(row)) if row.state != "purging" => Ok(row),
+        Ok(_) => Err(Box::new(
             (
                 StatusCode::NOT_FOUND,
                 Json(json!({ "detail": format!("no dataset '{ds}' in org '{}'", org_row.name) })),
@@ -1714,9 +1729,13 @@ async fn list_datasets_route(
         Err(r) => return *r,
     };
     match pg::list_datasets(&client, &org_row.id).await {
-        Ok(rows) => {
-            Json::<Vec<DatasetView>>(rows.iter().map(DatasetView::from).collect()).into_response()
-        }
+        Ok(rows) => Json::<Vec<DatasetView>>(
+            rows.iter()
+                .filter(|d| d.state != "purging")
+                .map(DatasetView::from)
+                .collect(),
+        )
+        .into_response(),
         Err(e) => pg_err(e),
     }
 }
@@ -2149,6 +2168,203 @@ async fn transition_dataset(
             .into_response(),
         Err(e) => pg_err(e),
     }
+}
+
+/// `DELETE` on a dataset or an org: the purge that was queued.
+#[derive(Serialize, utoipa::ToSchema)]
+struct PurgeQueued {
+    /// The dataset or org name.
+    name: String,
+    /// Always `purging`: every route 404s it from now on.
+    state: &'static str,
+    /// The purge job. It may not run before `purge_after`.
+    job_id: String,
+    /// When the data is dropped, at the earliest — the end of the grace
+    /// period. Until then an operator can withdraw the request.
+    purge_after: String,
+}
+
+fn purge_after(seconds: i64) -> String {
+    (chrono::Utc::now() + chrono::Duration::seconds(seconds))
+        .to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
+}
+
+/// Admin: delete a dataset (`DELETE /v1/orgs/{org}/datasets/{ds}`, #544).
+///
+/// The dataset 404s immediately and its lake, data and files are dropped
+/// after the grace period (`ER_PURGE_GRACE_HOURS`, default seven days), by a
+/// `dataset_purge` job. The default dataset is refused: it is removed with its
+/// org. Within the grace period an operator can withdraw the request by
+/// cancelling the queued job; the job refuses to purge a dataset that is no
+/// longer `purging`.
+async fn delete_dataset(
+    principal: Principal,
+    State(state): State<AppState>,
+    Path((org, ds)): Path<(String, String)>,
+) -> impl IntoResponse {
+    if let Err(e) = guard(&principal, &org, Role::Admin) {
+        return e.into_response();
+    }
+    let Some(dsn) = &state.dsn else {
+        return detail_err(StatusCode::NOT_IMPLEMENTED, "purge requires Postgres");
+    };
+    let client = match connect_pg(dsn).await {
+        Ok(c) => c,
+        Err(r) => return *r,
+    };
+    let org_row = match org_or_404(&client, &org).await {
+        Ok(r) => r,
+        Err(r) => return *r,
+    };
+    let d = match dataset_or_404(&client, &org_row, &ds).await {
+        Ok(row) => row,
+        Err(r) => return *r,
+    };
+    if ds == "default" {
+        return detail_err(
+            StatusCode::CONFLICT,
+            "the default dataset is removed with its org, not on its own",
+        );
+    }
+    let _ = pg::set_actor(&client, &principal.actor).await;
+    let flipped = match pg::set_dataset_state(&client, &org_row.id, &ds, "purging", "active").await
+    {
+        Ok(true) => true,
+        Ok(false) => {
+            match pg::set_dataset_state(&client, &org_row.id, &ds, "purging", "suspended").await {
+                Ok(f) => f,
+                Err(e) => return pg_err(e),
+            }
+        }
+        Err(e) => return pg_err(e),
+    };
+    if !flipped {
+        return detail_err(
+            StatusCode::CONFLICT,
+            format!(
+                "dataset '{ds}' is {}; only an active or suspended dataset is deleted",
+                d.state
+            ),
+        );
+    }
+    let job = match pg::enqueue_deferred(
+        &client,
+        &org_row.id,
+        Some(d.id.as_str()),
+        "dataset_purge",
+        Some(&format!("purge:dataset:{}", d.id)),
+        None,
+        state.purge_grace_seconds,
+        principal.provenance(),
+    )
+    .await
+    {
+        Ok(j) => j,
+        Err(e) => return pg_err(e),
+    };
+    let after = purge_after(state.purge_grace_seconds);
+    let _ = pg::audit(
+        &client,
+        &principal.actor,
+        Some(&org),
+        Some(&ds),
+        "dataset.delete",
+        &json!({ "dataset": ds, "job_id": job.id, "purge_after": after }),
+    )
+    .await;
+    (
+        StatusCode::ACCEPTED,
+        Json(PurgeQueued {
+            name: ds,
+            state: "purging",
+            job_id: job.id,
+            purge_after: after,
+        }),
+    )
+        .into_response()
+}
+
+/// Operator: purge an org (`DELETE /v1/orgs/{org}`, #544).
+///
+/// Every API key the org holds is revoked now; the org and all its datasets
+/// 404 now; their lakes, data, workspace and catalog database are dropped
+/// after the grace period by an `org_purge` job.
+async fn delete_org(
+    principal: Principal,
+    State(state): State<AppState>,
+    Path(org): Path<String>,
+) -> impl IntoResponse {
+    if let Err(e) = guard(&principal, &org, Role::Operator) {
+        return e.into_response();
+    }
+    let Some(dsn) = &state.dsn else {
+        return detail_err(StatusCode::NOT_IMPLEMENTED, "purge requires Postgres");
+    };
+    let client = match connect_pg(dsn).await {
+        Ok(c) => c,
+        Err(r) => return *r,
+    };
+    let org_row = match org_or_404(&client, &org).await {
+        Ok(r) => r,
+        Err(r) => return *r,
+    };
+    let _ = pg::set_actor(&client, &principal.actor).await;
+    let flipped = match pg::set_org_state(&client, &org, "purging", "active").await {
+        Ok(true) => true,
+        Ok(false) => match pg::set_org_state(&client, &org, "purging", "suspended").await {
+            Ok(f) => f,
+            Err(e) => return pg_err(e),
+        },
+        Err(e) => return pg_err(e),
+    };
+    if !flipped {
+        return detail_err(
+            StatusCode::CONFLICT,
+            format!(
+                "org '{org}' is {}; only an active or suspended org is purged",
+                org_row.state
+            ),
+        );
+    }
+    let revoked = match pg::revoke_all_keys(&client, &org_row.id).await {
+        Ok(n) => n,
+        Err(e) => return pg_err(e),
+    };
+    let job = match pg::enqueue_deferred(
+        &client,
+        &org_row.id,
+        None,
+        "org_purge",
+        Some(&format!("purge:org:{}", org_row.id)),
+        None,
+        state.purge_grace_seconds,
+        principal.provenance(),
+    )
+    .await
+    {
+        Ok(j) => j,
+        Err(e) => return pg_err(e),
+    };
+    let after = purge_after(state.purge_grace_seconds);
+    let _ = pg::audit(
+        &client,
+        &principal.actor,
+        Some(&org),
+        None,
+        "org.purge",
+        &json!({ "org": org, "job_id": job.id, "keys_revoked": revoked, "purge_after": after }),
+    )
+    .await;
+    (
+        StatusCode::ACCEPTED,
+        Json(PurgeQueued {
+            name: org,
+            state: "purging",
+            job_id: job.id,
+            purge_after: after,
+        }),
+    )
+        .into_response()
 }
 
 /// Admin: suspend an active dataset (`POST /v1/orgs/{org}/datasets/{ds}/suspend`).
@@ -16811,7 +17027,7 @@ fn build_routes(state: AppState) -> Router {
         )
         .route("/v1/jobs", get(jobs_global))
         .route("/v1/audit", get(audit_global))
-        .route("/v1/orgs/{org}", get(get_org))
+        .route("/v1/orgs/{org}", get(get_org).delete(delete_org))
         .route("/v1/orgs/{org}/audit", get(audit_index))
         .route(
             "/v1/orgs/{org}/resources",
@@ -16832,7 +17048,9 @@ fn build_routes(state: AppState) -> Router {
         )
         .route(
             "/v1/orgs/{org}/datasets/{ds}",
-            get(get_dataset_route).patch(update_dataset),
+            get(get_dataset_route)
+                .patch(update_dataset)
+                .delete(delete_dataset),
         )
         .route(
             "/v1/orgs/{org}/datasets/{ds}/suspend",
