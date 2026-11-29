@@ -85,7 +85,7 @@ export function MatchPreviewCard({ org }: { org: string }) {
                       </button>
                       {open === key && (
                         <div className="pt-2">
-                          <WaterfallChart blob={pair.evidence} />
+                          <WaterfallChart blob={pair.evidence} reveal />
                         </div>
                       )}
                     </div>

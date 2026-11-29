@@ -3,6 +3,7 @@
 import { useEffect } from "react";
 
 import { rememberDataset } from "@/lib/last-dataset";
+import { Working } from "@/components/ui/working";
 import { useDataset } from "@/lib/query/datasets";
 
 /**
@@ -61,7 +62,12 @@ export function DatasetGuard({
         className="mx-auto flex min-h-48 max-w-md flex-col items-center justify-center gap-2 text-center"
         data-testid="dataset-provisioning"
       >
-        <p className="animate-pulse text-lg font-semibold">Setting up “{ds}”…</p>
+        {/* The house dots, not a pulse (#1352): a pulse fades the very
+            heading it is meant to be showing. */}
+        <p className="flex items-center gap-2 text-lg font-semibold">
+          Setting up “{ds}”
+          <Working className="text-muted-foreground" />
+        </p>
         <p className="text-muted-foreground text-sm">
           The dataset’s lake and starter configuration are being created. This page will continue on
           its own once it is ready.

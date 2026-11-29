@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 
-import { DS, login, ORG, USERS, watchOrg } from "./helpers";
+import { DS, framesSettled, login, ORG, USERS, watchOrg } from "./helpers";
 import { recordAnimations, seenAnimations } from "./motion";
 
 /** The duplicates uplift (design §5.3): groups with sort/filter, and the
@@ -140,10 +140,28 @@ test.describe("duplicates", () => {
     await page.getByTestId("band-high").fill("0.96");
     await expect(page.getByTestId("score-rows").locator("> div")).toHaveCount(6);
 
+    // The evidence opens on a click, and its bars grow from the axis then,
+    // never before (#1352).
+    await recordAnimations(page);
+    expect(await seenAnimations(page)).not.toContain("bar-grow");
     await page.getByTestId("score-row-crm:C-5000").click();
     await expect(page.getByTestId("waterfall-chart")).toBeVisible();
+    await expect.poll(() => seenAnimations(page)).toContain("bar-grow");
     // Viewers see the flag action disabled, never hidden.
     await expect(page.getByTestId("flag-not-a-match")).toBeDisabled();
+  });
+
+  test("the evidence opens with nothing moving under reduced motion", async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await login(page, USERS.viewer);
+    await page.goto(`/${ORG}/${DS}/duplicates`);
+    await page.getByTestId("tab-scores").click();
+    await expect(page.getByTestId("score-rows").locator("> div")).toHaveCount(30);
+    await recordAnimations(page);
+    await page.getByTestId("score-row-crm:C-5000").click();
+    await expect(page.getByTestId("waterfall-chart")).toBeVisible();
+    await framesSettled(page);
+    expect(await seenAnimations(page)).not.toContain("bar-grow");
   });
 
   // In the project's watch org (#1347), where the merge's apply job runs, one
