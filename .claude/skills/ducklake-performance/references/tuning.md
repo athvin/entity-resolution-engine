@@ -55,6 +55,58 @@ error, because advice written for one is often wrong for another.
 - Catalog optimization needs **catalog-side evidence**. Native DuckDB profile
   timings, where available, do not measure the catalog's query plans.
 
+## Paging active match scores at ten million edges
+
+On DuckDB 2.0.1 and a local DuckLake, sorting by entity kept a 50-entity page
+under 8 ms across the measured sizes. Sorting by record keys kept an unfiltered
+50-edge page under 23 ms. A probability-sorted copy still read five million
+candidates to return 50 uncertain edges when half of the scores tied at the
+decision threshold. These layouts alone do not bound all three reads by page
+size. The production queries continue to read the pinned score and membership
+snapshots.
+
+Median milliseconds from eight unprofiled, alternating control/candidate
+pairs after warming each query. Each pair returned identical ordered rows.
+The group page returned 500 edges. Filtered key pages can return fewer than 50.
+
+| Read and candidate layout | 2M baseline → candidate | 8M | 10M |
+|---|---:|---:|---:|
+| Within groups, within-entity edges ordered by entity and both keys | 50.5 → 5.9 | 173.5 → 6.2 | 230.4 → 7.3 |
+| Active page, ordered by both record keys | 82.7 → 20.0 | 250.4 → 21.9 | 297.9 → 22.4 |
+| Uncertain page, nearest 50 on either side of threshold in probability order | 75.5 → 41.2 | 284.8 → 126.4 | 278.4 → 127.3 |
+| Active page, key order with minimum probability 0.99999 | 38.7 → 24.2 | 184.2 → 79.5 | 138.6 → 68.4 |
+
+**Dataset and query shape.** Each synthetic group had five members and all ten
+distinct edges. Modular permutations scattered group members across the record
+key space and edges across input order. Uniform scores used a deterministic
+hash on a one-million-point grid. Both sides used one immutable dataset,
+two threads and a 2 GiB engine limit. Controls used the checked-in
+`entities/match_score/read/{within_groups,active_page,uncertain_page}.sql`
+with a 50-row limit for edge pages, a group page at 40% of the group range and
+a keyset at its midpoint. The uncertainty threshold was 0.50 and the permitted
+band was [0.20, 0.80]. Setup, validation and JSON profiling ran outside timing.
+
+**Tied scores.** Starting with a ±0.000005 probability window and doubling it
+until 50 rows qualified produced the same ordered uncertainty page in 38.2,
+14.2 and 14.2 ms on the uniform data. On a second dataset half the edges had
+probability exactly 0.50. Even the smallest window then admitted essentially
+the entire tied set. Separate DuckLake scan profiles reported 999,741 and
+5,001,078 rows scanned at 2M and 10M, with 50 output rows each. Median latency
+grew from 34.6 to 120.7 ms. An equality seek with a record-key cursor inside
+each tied probability would be a distinct design to measure.
+
+**Write and retention costs.** At 10M, active Parquet data occupied 218.1 MB.
+The entity, key and probability copies added 144.3, 131.7 and 147.8 MB
+respectively. Their initial local builds took 6.3, 2.4 and 2.5 seconds.
+Incremental write costs and remote object-store timings remain unmeasured.
+A maintained entity projection would have to update both sides of a reassignment,
+expire inactive edges and remain consistent with historical membership snapshots.
+A selective probability filter on key-ordered pages still crossed many unrelated
+keys. Deployment needs measurements for those writes and a query plan for tied
+scores and selective filters before claiming a page-size read bound.
+
+[Score page investigation and acceptance criteria](https://github.com/athvin/entity-resolution-engine/issues/1440)
+
 ## Sorted insertion
 
 Placing similar values in the same row group narrows min/max ranges, which
