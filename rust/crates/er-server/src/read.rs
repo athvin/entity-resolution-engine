@@ -485,7 +485,12 @@ pub struct UncertainPair {
     pub rec_b_key: String,
     pub match_probability: f64,
     pub model_version: String,
-    /// The comparison evidence blob (`gamma_*`, `mw_*`, `match_weight`).
+    /// Per-comparison evidence behind the score, keyed by each comparison's
+    /// output column `<c>`: `gamma_<c>` is the comparison level the pair
+    /// reached, `mw_<c>` that level's match weight (log2 Bayes factor),
+    /// `mw_tf_adj_<c>` the term-frequency adjustment (only on comparisons with
+    /// term frequencies), and `match_weight` the pair's total. The prefixes are
+    /// a fixed contract: a model declaring others is refused at upload.
     pub evidence: Value,
     pub run_id: String,
     /// Naive lake text (`YYYY-MM-DD HH:MM:SS[.ffffff]`), not RFC 3339.
@@ -528,7 +533,12 @@ pub struct ScoredPair {
     pub rec_b_key: String,
     pub match_probability: f64,
     pub model_version: String,
-    /// The comparison evidence blob (`gamma_*`, `mw_*`, `match_weight`).
+    /// Per-comparison evidence behind the score, keyed by each comparison's
+    /// output column `<c>`: `gamma_<c>` is the comparison level the pair
+    /// reached, `mw_<c>` that level's match weight (log2 Bayes factor),
+    /// `mw_tf_adj_<c>` the term-frequency adjustment (only on comparisons with
+    /// term frequencies), and `match_weight` the pair's total. The prefixes are
+    /// a fixed contract: a model declaring others is refused at upload.
     pub evidence: Value,
     pub run_id: String,
     /// Naive lake text (`YYYY-MM-DD HH:MM:SS[.ffffff]`), not RFC 3339.

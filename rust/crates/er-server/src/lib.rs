@@ -2770,6 +2770,40 @@ struct ModelVersionIn {
     provenance: Option<Value>,
 }
 
+/// The evidence key prefixes every reader and `/resolve` depend on (#871).
+/// `matched_fields`, the `matched_on` filter and the documented `evidence`
+/// keys are derived by stripping exactly these, so a model that names its
+/// columns otherwise would silently lose its explanations. The defaults are
+/// the contract, so an upload that declares others is refused.
+fn evidence_prefixes_are_the_contract(s: &dedupe_core::Settings) -> Result<(), String> {
+    let wanted = [
+        (
+            "comparison_vector_value_column_prefix",
+            &s.gamma_prefix,
+            "gamma_",
+        ),
+        ("match_weight_column_prefix", &s.mw_prefix, "mw_"),
+        (
+            "term_frequency_adjustment_column_prefix",
+            &s.tf_prefix,
+            "tf_",
+        ),
+    ];
+    let wrong: Vec<String> = wanted
+        .iter()
+        .filter(|(_, got, want)| got.as_str() != *want)
+        .map(|(key, got, want)| format!("{key} is {got:?}, must be {want:?}"))
+        .collect();
+    if wrong.is_empty() {
+        Ok(())
+    } else {
+        Err(format!(
+            "model_json uses non-default evidence prefixes, which the results contract does not support: {}",
+            wrong.join("; ")
+        ))
+    }
+}
+
 /// Admin+: mint a new model version (`POST /v1/orgs/{org}/datasets/{ds}/models/versions`).
 ///
 /// Versions are immutable — this is the only way a model changes, and it always
@@ -2788,11 +2822,17 @@ async fn create_model_version(
     // parsed here would fail inside a dispatcher job later, where the only
     // symptom is a failed run.
     // `Settings::from_json_str` is exactly what the engine calls at run time.
-    if let Err(e) = dedupe_core::Settings::from_json_str(&body.model_json) {
-        return detail_err(
-            StatusCode::UNPROCESSABLE_ENTITY,
-            format!("model_json is not a loadable model: {}", errfmt::chain(&e)),
-        );
+    let settings = match dedupe_core::Settings::from_json_str(&body.model_json) {
+        Ok(s) => s,
+        Err(e) => {
+            return detail_err(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                format!("model_json is not a loadable model: {}", errfmt::chain(&e)),
+            );
+        }
+    };
+    if let Err(detail) = evidence_prefixes_are_the_contract(&settings) {
+        return detail_err(StatusCode::UNPROCESSABLE_ENTITY, detail);
     }
     let Some(dsn) = &state.dsn else {
         return model_registry_unavailable();
@@ -18190,6 +18230,57 @@ mod response_shape_tests {
             call(record(100)).await,
             axum::http::StatusCode::NOT_IMPLEMENTED,
             "a normal record passes the size checks"
+        );
+    }
+
+    /// #871: a model whose evidence prefixes differ from the defaults is
+    /// refused with a 422 before any Postgres work; the stock model passes.
+    #[tokio::test]
+    async fn a_model_with_custom_evidence_prefixes_is_refused() {
+        use tower::ServiceExt as _;
+        let stock = std::fs::read_to_string(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../fixtures/static/model_test_v1.json"
+        ))
+        .unwrap();
+        let call = |model_json: String| async move {
+            let resp = super::app(AppState::new("op-secret".to_string()))
+                .oneshot(
+                    axum::http::Request::builder()
+                        .method("POST")
+                        .uri("/v1/orgs/acme/datasets/default/models/versions")
+                        .header("authorization", "Bearer op-secret")
+                        .header("content-type", "application/json")
+                        .body(axum::body::Body::from(
+                            json!({"model_json": model_json, "model_version_label": "v9"})
+                                .to_string(),
+                        ))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            let status = resp.status();
+            let body = axum::body::to_bytes(resp.into_body(), 1 << 20)
+                .await
+                .unwrap();
+            (status, String::from_utf8_lossy(&body).into_owned())
+        };
+        let mut custom: serde_json::Value = serde_json::from_str(&stock).unwrap();
+        custom["match_weight_column_prefix"] = json!("weight_");
+        let (status, body) = call(custom.to_string()).await;
+        assert_eq!(
+            status,
+            axum::http::StatusCode::UNPROCESSABLE_ENTITY,
+            "{body}"
+        );
+        assert!(body.contains("match_weight_column_prefix"), "{body}");
+        // The stock model passes the prefix check and reaches the next one:
+        // no Postgres here, so the registry is unavailable.
+        let (status, body) = call(stock).await;
+        assert_ne!(
+            status,
+            axum::http::StatusCode::UNPROCESSABLE_ENTITY,
+            "{body}"
         );
     }
 

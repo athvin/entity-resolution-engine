@@ -45,6 +45,8 @@ before any TF value is in play.
 | `__dedupe__match_weight_parts` | per-comparison `mw_<name>` columns, plus `mw_tf_adj_<name>` where TF adjustment applies |
 | `__dedupe__predict` | the summed match weight and the match probability |
 
+The `gamma_` / `mw_` / `tf_` prefixes are a **fixed contract**, not a model option (#871). The readers derive `matched_fields` and the `matched_on` filter by stripping exactly these, and the public `evidence` schema documents them. So `POST …/models/versions` refuses a model declaring other `*_column_prefix` values with a 422.
+
 Everything upstream of `__dedupe__predict` is deterministic given the model,
 the TF tables and the inputs. That is what makes a golden fixture per stage a
 usable contract.

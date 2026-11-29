@@ -367,8 +367,12 @@ pub struct ResolveCandidate {
     /// Which band the score falls in under the org's thresholds:
     /// `auto_merge` / `review` / `reject`.
     pub band: String,
-    /// The per-comparison evidence behind the score — the same waterfall the
-    /// review queue shows, so a caller can explain the decision it just made.
+    /// Per-comparison evidence behind the score (the waterfall the review queue shows), keyed by each comparison's
+    /// output column `<c>`: `gamma_<c>` is the comparison level the pair
+    /// reached, `mw_<c>` that level's match weight (log2 Bayes factor),
+    /// `mw_tf_adj_<c>` the term-frequency adjustment (only on comparisons with
+    /// term frequencies), and `match_weight` the pair's total. The prefixes are
+    /// a fixed contract: a model declaring others is refused at upload.
     pub evidence: serde_json::Value,
 }
 

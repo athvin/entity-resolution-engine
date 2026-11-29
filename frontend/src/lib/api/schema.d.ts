@@ -4508,8 +4508,12 @@ export interface components {
              */
             entity_id?: string | null;
             /**
-             * @description The per-comparison evidence behind the score — the same waterfall the
-             *     review queue shows, so a caller can explain the decision it just made.
+             * @description Per-comparison evidence behind the score (the waterfall the review queue shows), keyed by each comparison's
+             *     output column `<c>`: `gamma_<c>` is the comparison level the pair
+             *     reached, `mw_<c>` that level's match weight (log2 Bayes factor),
+             *     `mw_tf_adj_<c>` the term-frequency adjustment (only on comparisons with
+             *     term frequencies), and `match_weight` the pair's total. The prefixes are
+             *     a fixed contract: a model declaring others is refused at upload.
              */
             evidence: unknown;
             /** Format: double */
@@ -4756,7 +4760,14 @@ export interface components {
         ScoredPair: {
             /** Format: int64 */
             confidence: number;
-            /** @description The comparison evidence blob (`gamma_*`, `mw_*`, `match_weight`). */
+            /**
+             * @description Per-comparison evidence behind the score, keyed by each comparison's
+             *     output column `<c>`: `gamma_<c>` is the comparison level the pair
+             *     reached, `mw_<c>` that level's match weight (log2 Bayes factor),
+             *     `mw_tf_adj_<c>` the term-frequency adjustment (only on comparisons with
+             *     term frequencies), and `match_weight` the pair's total. The prefixes are
+             *     a fixed contract: a model declaring others is refused at upload.
+             */
             evidence: unknown;
             /** Format: double */
             match_probability: number;
@@ -5133,7 +5144,14 @@ export interface components {
         UncertainPair: {
             /** Format: int64 */
             confidence: number;
-            /** @description The comparison evidence blob (`gamma_*`, `mw_*`, `match_weight`). */
+            /**
+             * @description Per-comparison evidence behind the score, keyed by each comparison's
+             *     output column `<c>`: `gamma_<c>` is the comparison level the pair
+             *     reached, `mw_<c>` that level's match weight (log2 Bayes factor),
+             *     `mw_tf_adj_<c>` the term-frequency adjustment (only on comparisons with
+             *     term frequencies), and `match_weight` the pair's total. The prefixes are
+             *     a fixed contract: a model declaring others is refused at upload.
+             */
             evidence: unknown;
             /** Format: double */
             match_probability: number;
