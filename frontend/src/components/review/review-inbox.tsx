@@ -16,6 +16,7 @@ import {
   useStagedCount,
   type Resolution,
   type ReviewRow,
+  usePrefetchRecordPairs,
 } from "@/lib/query/reviews";
 import { BffRequestError } from "@/lib/api/client";
 import type { UiAction } from "@/lib/telemetry/actions";
@@ -282,6 +283,8 @@ export function ReviewInbox({ org, isSteward }: { org: string; isSteward: boolea
   // screen that earns a mark. A queue that loads empty is shown at rest.
   const emptiedSeen = useObservedChange(inbox.data ? rows.length === 0 : undefined);
   const active: ReviewRow | undefined = rows[Math.min(cursor, Math.max(rows.length - 1, 0))];
+  // The neighbours' records, fetched before a key lands on them (#1357).
+  usePrefetchRecordPairs(org, ds, rows, Math.min(cursor, Math.max(rows.length - 1, 0)));
 
   // V6: one lookup for every loaded row, not one per row. `useMemo` on the ids
   // rather than passing `rows` straight through, so paging in more rows is what

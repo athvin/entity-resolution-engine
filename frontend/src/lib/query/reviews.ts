@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect } from "react";
 import {
   useInfiniteQuery,
   useMutation,
@@ -263,20 +264,59 @@ export interface SourceRecord {
  * needs this lookup. Keyed by the pair so switching rows in the inbox reuses a
  * cached page instead of refetching what the steward just saw.
  */
-export function useRecordPair(org: string, ds: string, keyA: string | null, keyB: string | null) {
-  return useQuery({
-    queryKey: [...queryKeys.org(org), "record-pair", keyA ?? "", keyB ?? ""],
+/** The two source records a review compares: one read, shared by the grid and the prefetch. */
+function recordPairQuery(org: string, ds: string, keyA: string, keyB: string) {
+  return {
+    queryKey: [...queryKeys.org(org), "record-pair", keyA, keyB],
     queryFn: () => {
       const params = new URLSearchParams();
-      if (keyA) params.append("key", keyA);
-      if (keyB) params.append("key", keyB);
+      params.append("key", keyA);
+      params.append("key", keyB);
       return bffFetch<{ items: SourceRecord[]; snapshot: number }>(
         `/api/orgs/${org}/datasets/${ds}/records?${params.toString()}`,
       );
     },
-    enabled: keyA !== null && keyB !== null,
     staleTime: 60_000,
+  };
+}
+
+export function useRecordPair(org: string, ds: string, keyA: string | null, keyB: string | null) {
+  return useQuery({
+    ...recordPairQuery(org, ds, keyA ?? "", keyB ?? ""),
+    enabled: keyA !== null && keyB !== null,
   });
+}
+
+/**
+ * Fetch the record pairs around the inbox's cursor before they are needed
+ * (#1357), so j, k and a verdict land on loaded records rather than the
+ * field grid's skeleton. "Fast above all" is the design doc's first line on
+ * this screen, and a steward working a queue by keyboard presses a key every
+ * second or so.
+ *
+ * One behind (k) and two ahead (j). Two because a verdict resolves the active
+ * review out of the list, so the next one slides under the cursor, and the one
+ * after it is what the next verdict lands on. The cache dedupes, so a pair is
+ * fetched once however often the cursor passes it.
+ */
+export function usePrefetchRecordPairs(
+  org: string,
+  ds: string,
+  reviews: readonly Pick<ReviewRow, "rec_a_key" | "rec_b_key">[],
+  cursor: number,
+) {
+  const queryClient = useQueryClient();
+  useEffect(() => {
+    for (const offset of [1, -1, 2]) {
+      const review = reviews[cursor + offset];
+      if (!review?.rec_a_key || !review.rec_b_key) continue;
+      // `query` reads the cache first and fetches only a stale pair. A failed
+      // prefetch is not an error: the grid fetches again when it is shown.
+      void queryClient
+        .query(recordPairQuery(org, ds, review.rec_a_key, review.rec_b_key))
+        .catch(() => undefined);
+    }
+  }, [queryClient, org, ds, reviews, cursor]);
 }
 
 export function useStagedCount(org: string, ds: string) {
