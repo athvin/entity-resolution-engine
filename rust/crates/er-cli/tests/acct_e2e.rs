@@ -930,3 +930,138 @@ fn acct_match_preview_and_blocking_estimate_read_the_account_corpus() {
     );
     let _ = std::fs::remove_dir_all(&tmp);
 }
+
+/// #1370: steward golden overrides apply on an ACCOUNT lake. The account golden
+/// path returned early into `golden_task::run_account`, which never read
+/// `golden_overrides` or `golden_record_overrides`, so a mass update or a merge
+/// dialog choice on an account dataset was silently dropped. Both kinds are
+/// applied by the correction pass and survive a later full run.
+#[test]
+fn acct_golden_overrides_survive_correction_and_a_full_run() {
+    if !enabled() {
+        eprintln!("skipping Account DuckLake e2e (set DEDUPE_E2E_DUCKLAKE=1 to run)");
+        return;
+    }
+    let tmp = std::env::temp_dir().join(format!("er_cli_acct_override_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    std::fs::create_dir_all(tmp.join("data")).unwrap();
+    let session = er_cli::open_lake(
+        &tmp.join("catalog.ducklake").to_string_lossy(),
+        &tmp.join("data").to_string_lossy(),
+    )
+    .unwrap();
+    let config =
+        load_config_str(&std::fs::read_to_string(repo_fixture("acct_base/config.yaml")).unwrap())
+            .unwrap();
+    let deliveries: Vec<(String, String)> = ["crm", "vendors"]
+        .iter()
+        .map(|s| {
+            (
+                (*s).to_string(),
+                std::fs::read_to_string(repo_fixture(&format!("acct_base/{s}.csv"))).unwrap(),
+            )
+        })
+        .collect();
+    let model_json = std::fs::read_to_string(repo_fixture("acct_model_v1.json")).unwrap();
+    let tf_csv = repo_fixture("acct_model_v1.tf.csv");
+    let model = er_cli::MatchModel {
+        settings_json: &model_json,
+        tf_csv_path: Path::new(&tf_csv),
+        model_version: "acct_v1",
+        tf_snapshot_id: "ACCTTFSNAP0000000000000001",
+    };
+    let full_run = |run_id: &str, at: &str| {
+        er_cli::run_all(
+            &session,
+            &config,
+            &er_cli::PipelineInputs {
+                mode: "full",
+                rebuild_reason: None,
+                segment: None,
+                lexicon: &[],
+                ignore_words: &[],
+                deliveries: &deliveries,
+                model: &model,
+                run_id,
+                ingested_at: at,
+                scored_at: at,
+                run_at: at,
+            },
+        )
+        .unwrap();
+    };
+    full_run("01ACCTOVERRIDE00000000000001", "2026-03-01 00:00:00");
+
+    // Two entities: one to mass-update, one to pin through a member record.
+    let rows = session
+        .query_strings(
+            "select g.id, min(m.record_key) from lake.main.acct_golden_records g \
+             join lake.main.entity_membership m on m.entity_id = g.id \
+             group by g.id order by g.id",
+        )
+        .unwrap();
+    assert!(rows.len() >= 2, "{rows:?}");
+    let (mass_entity, pinned_entity, pinned_record) =
+        (rows[0][0].clone(), rows[1][0].clone(), rows[1][1].clone());
+    let golden = |id: &str| {
+        session
+            .query_strings(&format!(
+                "select coalesce(company_name, '<null>'), coalesce(domain, '<null>') \
+                 from lake.main.acct_golden_records where id = '{id}'"
+            ))
+            .unwrap()
+            .into_iter()
+            .next()
+            .unwrap()
+    };
+
+    er_cli::apply_staged_action(
+        &session,
+        "act-acct-mass",
+        &serde_json::json!({
+            "type": "override_field", "entity_id": mass_entity,
+            "attribute": "company_name", "value": "Steward Chosen Co",
+            "created_by": "steward",
+        }),
+        "2026-03-02 00:00:00",
+    )
+    .unwrap();
+    er_cli::apply_staged_action(
+        &session,
+        "act-acct-clear",
+        &serde_json::json!({
+            "type": "clear_field", "entity_id": mass_entity,
+            "attribute": "domain", "created_by": "steward",
+        }),
+        "2026-03-02 00:00:01",
+    )
+    .unwrap();
+    er_cli::apply_staged_action(
+        &session,
+        "act-acct-record",
+        &serde_json::json!({
+            "type": "override_field_by_record", "record_key": pinned_record,
+            "attribute": "domain", "value": "dialog-choice.example",
+            "created_by": "steward",
+        }),
+        "2026-03-02 00:00:02",
+    )
+    .unwrap();
+
+    // The correction pass re-assembles golden over the staged overrides.
+    er_cli::run_correct(
+        &session,
+        &config,
+        "01ACCTOVERRIDECORRECT0000001",
+        "2026-03-03 00:00:00",
+    )
+    .unwrap();
+    assert_eq!(golden(&mass_entity), ["Steward Chosen Co", "<null>"]);
+    assert_eq!(golden(&pinned_entity)[1], "dialog-choice.example");
+
+    // And they survive a full rebuild.
+    full_run("01ACCTOVERRIDE00000000000002", "2026-03-04 00:00:00");
+    assert_eq!(golden(&mass_entity), ["Steward Chosen Co", "<null>"]);
+    assert_eq!(golden(&pinned_entity)[1], "dialog-choice.example");
+    let _ = std::fs::remove_dir_all(&tmp);
+}
