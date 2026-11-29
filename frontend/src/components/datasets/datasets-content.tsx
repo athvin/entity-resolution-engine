@@ -6,6 +6,7 @@ import { Layers, Pause, Play, Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Working } from "@/components/ui/working";
 import { useToast } from "@/components/ui/toaster";
 import { effectiveRole, useSession } from "@/lib/query/hooks";
 import { useDatasetLifecycle, useDatasets, type DatasetSummary } from "@/lib/query/datasets";
@@ -25,12 +26,15 @@ function StateCell({ state }: { state: DatasetSummary["state"] }) {
     <span
       className={cn(
         "text-xs font-medium",
-        state === "provisioning" && "animate-pulse",
+        // In flight, said with the house dots rather than a pulse (#1352): a
+        // pulse fades the word it is meant to be showing.
+        state === "provisioning" && "inline-flex items-center gap-1.5",
         state === "suspended" && "text-muted-foreground line-through decoration-1",
         state === "purging" && "text-muted-foreground",
       )}
     >
       {state}
+      {state === "provisioning" && <Working />}
     </span>
   );
 }

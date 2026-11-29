@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
 
 import { datasetsOrg, DS, login, ORG, USERS } from "./helpers";
+import { recordAnimations, seenAnimations } from "./motion";
 
 /**
  * Managing datasets (PR7): the manage table, the create wizard, the org-home
@@ -116,6 +117,7 @@ test.describe("creating a dataset", () => {
 
     await page.getByTestId("dataset-name").fill("suppliers");
     await page.getByTestId("entity-type-account").check();
+    await recordAnimations(page);
     await page.getByTestId("create-dataset").click();
 
     // Born provisioning — the wizard watches rather than pretending it is up.
@@ -123,6 +125,9 @@ test.describe("creating a dataset", () => {
     await expect(progress).toContainText("suppliers");
     // …and the poll carries it to ready without anyone reloading.
     await expect(page.getByTestId("add-first-source")).toBeVisible();
+    // Watched finishing, so its receipt plays: the check marks in (#1352).
+    await expect(page.getByTestId("provision-finished")).toHaveAttribute("data-watched", "true");
+    await expect.poll(() => seenAnimations(page)).toContain("mark-in");
     await page.getByTestId("add-first-source").click();
     await expect(page).toHaveURL(new RegExp(`/${MULTI}/suppliers/sources/new$`));
   });

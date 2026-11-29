@@ -20,6 +20,7 @@ import {
 } from "@/lib/query/hooks";
 import { useSubmitJob } from "@/lib/query/steward";
 import { JobRail } from "@/components/runs/pipeline-rail";
+import { RUN_OPEN_TYPES, RunMorph } from "@/components/runs/run-morph";
 import { FirstResultsCard } from "@/components/dashboard/first-results";
 import { isFirstResults } from "@/lib/domain/first-results";
 import { queryKeys } from "@/lib/query/keys";
@@ -377,16 +378,27 @@ export function DashboardContent({ org }: { org: string }) {
         // landed, which could be the moment the sweep sampled.
         //
         // It moves without fading: it carries muted text (Trap 3).
-        <Card
+        //
+        // A typed link into the run's page, whose header it opens into (#1351).
+        <Link
           key={activeJob.id}
-          className={cn(activeJobSeen > 0 && "animate-rise-in")}
-          data-testid="active-job-strip"
+          href={`/${org}/${ds}/runs/${activeJob.id}`}
+          transitionTypes={RUN_OPEN_TYPES}
+          data-testid="active-job-strip-link"
         >
-          <CardContent className="flex items-center gap-3 p-4 text-sm">
-            <span className="font-medium">{activeJob.kind}</span>
-            <JobRail org={org} ds={ds} job={activeJob} />
-          </CardContent>
-        </Card>
+          <RunMorph jobId={activeJob.id}>
+            <Card
+              className={cn(activeJobSeen > 0 && "animate-rise-in")}
+              data-testid="active-job-strip"
+            >
+              <CardContent className="flex items-center gap-3 p-4 text-sm">
+                <span className="font-medium">{activeJob.kind}</span>
+                <JobRail org={org} ds={ds} job={activeJob} />
+                <span className="text-muted-foreground ml-auto shrink-0 text-xs">watch →</span>
+              </CardContent>
+            </Card>
+          </RunMorph>
+        </Link>
       )}
 
       <Card data-testid="last-run-strip">

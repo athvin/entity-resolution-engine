@@ -199,6 +199,25 @@ happens once per dataset.
   (`isFirstResults`), so the checklist and the card never leave a gap between
   them.
 
+### Two rare receipts and one reveal (#1352)
+
+- **Provisioning finished.** The admin's new-tenant card and the new-dataset
+  wizard (`shell/provision-mark.tsx`) show the house dots while provisioning,
+  then a check.
+  - When the flip to active is watched, the check marks in, and the sentence
+    and the next steps rise in.
+  - The flip counts from the create call's own answer, `provisioning`,
+    because the first read can already be active.
+- **No more `animate-pulse`.** The dataset guard and the dataset list's state
+  cell use `Working`. A pulse fades the very word it is meant to show.
+- **Evidence that opens on a click.** In the score-band browser and the match
+  preview, `WaterfallChart reveal` grows each bar from the axis, each in its own
+  direction, 60 ms apart.
+  - The bars carry no text, so a scaling bar distorts nothing.
+  - The triage loop's charts never reveal: a pair there changes on every key.
+- **Reduced motion.** All of these are `motion-safe:`, so a reader who asked
+  for less motion gets none, not a 0.01 ms one.
+
 ### Dialogs
 
 `components/ui/dialog.tsx` lifts in and drops out: `lift-in` and `fade-in`
@@ -224,6 +243,24 @@ for a `transitionTypes` tag that the specific link sets. The reduced-motion
 clamp for the `::view-transition-*` pseudo-elements, which the base-layer clamp
 cannot reach, and `::view-transition { pointer-events: none }` live in
 `globals.css`, so they hold on app routes as well as marketing ones.
+
+**The worked example: the run morph** (`runs/run-morph.tsx`, #1351).
+
+- **What morphs.** An active run's dashboard strip, its runs-page card and a
+  receipt's rail each open into the run page's header. Only their "watch"
+  links carry `transitionTypes={RUN_OPEN_TYPES}`.
+- **Both ends.** Both ends sit in `RunMorph`, which has one name per run,
+  `share={{ "run-open": "run-morph", default: "none" }}` and `default="none"`.
+- **What does not.** The back button, the sidebar, a jobs-table row and ⌘K
+  carry no type. Even with the same name on both pages, the pair resolves to
+  `none`, and React then starts no transition at all; the guard counts zero.
+  That was the plan's open question, settled on Chromium and WebKit.
+- **What makes it pair.** The destination must render its end in the
+  navigation's first commit, or there is nothing to pair with. `useJob` is
+  seeded from the jobs list the link sat on, so the header is there at once
+  instead of a skeleton.
+- **One name per page.** A duplicate aborts the whole transition, which is why
+  the runs table's rows are never wrapped.
 
 ### The guard
 

@@ -212,5 +212,28 @@ fn account_golden_read_serves_acct_projection() {
         "account duplicate groups carry no person given_name preview"
     );
 
+    // #1366: `GET …/records?key=` on an account dataset reads the account
+    // corpus. Before, it read only int_std_records and 503'd.
+    let keys = vec!["crm:c1".to_string(), "vendors:v1".to_string()];
+    let records = read::records_by_key(&session, snapshot, &keys, true).unwrap();
+    assert_eq!(records.len(), 2, "{records:?}");
+    assert!(
+        records
+            .iter()
+            .all(|r| r["attributes"]["company_name"].as_str().is_some()),
+        "account records carry company_name: {records:?}"
+    );
+    assert!(
+        records
+            .iter()
+            .all(|r| r["attributes"].get("given_name").is_none()),
+        "and no person columns: {records:?}"
+    );
+    let person = read::records_by_key(&session, snapshot, &keys, false);
+    assert!(
+        person.is_err(),
+        "the person read still has no corpus on an account lake"
+    );
+
     let _ = std::fs::remove_dir_all(&tmp);
 }

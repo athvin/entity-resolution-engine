@@ -63,6 +63,16 @@ function DialogContent({
   );
 }
 
+/**
+ * A bottom sheet below `lg` and a centred modal from `lg` up, for a dialog a
+ * phone reaches with its thumb (#1378). The content centres itself, so the
+ * sheet is restated here: pinned 1rem off the bottom, as wide as the screen
+ * less the same margin, lifting in from below on both breakpoints (the
+ * entrance moves `transform`, which composes with these `translate`s).
+ */
+const DIALOG_SHEET =
+  "top-auto bottom-4 w-[calc(100%-2rem)] translate-y-0 lg:top-1/2 lg:bottom-auto lg:w-full lg:-translate-y-1/2";
+
 function DialogHeader({ className, ...props }: React.ComponentProps<"div">) {
   return <div className={cn("flex flex-col gap-1.5 text-left", className)} {...props} />;
 }
@@ -98,6 +108,7 @@ function DialogDescription({
 }
 
 export {
+  DIALOG_SHEET,
   Dialog,
   DialogClose,
   DialogContent,

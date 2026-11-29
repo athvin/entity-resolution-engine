@@ -400,3 +400,57 @@
     animation-delay: 0s !important;
   }
 }
+
+/* The run morph (#1351, components/runs/run-morph.tsx): an active run's card,
+   strip or receipt opens into its page's header, on a typed "watch" link only.
+   A container transform, as the marketing site's page morph is: the box
+   travels and resizes on an opaque surface that starts as the card's and
+   settles into the page's, each picture pinned to the box's top-left and
+   clipped by it so text is never magnified, the card's leaving fast and the
+   header's arriving as the box opens. `--duration-slow`: it carries the eye
+   from a list to a page, and lingering would hold up the page it opens. */
+::view-transition-group(.run-morph) {
+  animation-duration: var(--duration-slow);
+  animation-timing-function: var(--motion-ease-emphasized);
+}
+::view-transition-image-pair(.run-morph) {
+  overflow: clip;
+  animation: run-morph-surface var(--duration-slow) var(--motion-ease-emphasized) both;
+}
+::view-transition-old(.run-morph),
+::view-transition-new(.run-morph) {
+  height: 100%;
+  object-fit: none;
+  object-position: left top;
+}
+::view-transition-old(.run-morph) {
+  animation: run-morph-out var(--duration-fast) ease-in both;
+}
+::view-transition-new(.run-morph) {
+  animation: run-morph-in var(--duration-base) var(--motion-ease-emphasized) var(--duration-fast)
+    both;
+}
+
+@keyframes run-morph-surface {
+  from,
+  40% {
+    border-radius: 12px;
+    background: var(--card);
+  }
+  to {
+    border-radius: 0;
+    background: var(--background);
+  }
+}
+
+@keyframes run-morph-out {
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes run-morph-in {
+  from {
+    opacity: 0;
+  }
+}

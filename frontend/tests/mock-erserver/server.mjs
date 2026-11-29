@@ -1361,6 +1361,12 @@ export function initialState() {
     // come, and one whose first run already landed. Re-seeded below.
     ...FIRST_RUN_ORGS,
     "firstdone-dev",
+    // The run morph (#1351): a run started here stays queued, so it is still
+    // active when the journey opens it, and no other spec's run is the one
+    // the runs page or the dashboard shows. One per device project.
+    "morph-dev",
+    "morph-ios",
+    "morph-android",
   ]) {
     state.orgs[org] = {
       id: `uuid-${org}`,

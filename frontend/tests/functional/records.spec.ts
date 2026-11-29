@@ -1,6 +1,7 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 
 import { DS, login, ORG, USERS } from "./helpers";
+import { animationsSettled, recordAnimations, seenAnimations } from "./motion";
 import AxeBuilder from "@axe-core/playwright";
 
 // Every third mock entity has two members; index 0 is multi-member and its
@@ -237,5 +238,58 @@ test.describe("manual merge of arbitrary records", () => {
     expect(
       results.violations.filter((v) => v.impact === "serious" || v.impact === "critical"),
     ).toEqual([]);
+  });
+});
+
+// #1378: both merge dialogs on the dialog primitive. Opening and closing one
+// writes nothing, so these run on acme-dev.
+test.describe("the merge dialogs keep the reader in them", () => {
+  /** Focus stays in it, Escape closes it from anywhere, and it leaves rather than vanishing. */
+  async function holdsAndLeaves(page: Page, testId: string, isMobile: boolean) {
+    const dialog = page.getByTestId(testId);
+    await expect(dialog).toBeVisible();
+    await animationsSettled(page);
+    // A phone gets a bottom sheet, 1rem off the foot of the screen.
+    if (isMobile) {
+      const box = await dialog.boundingBox();
+      const height = page.viewportSize()?.height ?? 0;
+      expect(height - ((box?.y ?? 0) + (box?.height ?? 0))).toBeCloseTo(16, 0);
+    }
+    // Tab off its last control wraps to its first, and Shift+Tab off its first
+    // wraps to its last: the edges are where the hand-rolled dialogs leaked
+    // into the page behind. (Between the edges, the browser's own Tab order
+    // applies; Safari's skips buttons by default, which no trap overrides.)
+    const inside = () => dialog.evaluate((node) => node.contains(document.activeElement));
+    await dialog.getByRole("button", { name: "Close" }).focus();
+    await page.keyboard.press("Tab");
+    expect(await inside()).toBe(true);
+    await page.keyboard.press("Shift+Tab");
+    expect(await inside()).toBe(true);
+    // Escape closes it with focus anywhere, even on nothing at all...
+    await recordAnimations(page);
+    await page.evaluate(() => {
+      (document.activeElement as HTMLElement | null)?.blur();
+    });
+    await page.keyboard.press("Escape");
+    // ...and it drops out rather than vanishing.
+    await expect(dialog).toHaveCount(0);
+    await expect.poll(() => seenAnimations(page)).toContain("lift-out");
+  }
+
+  test("Merge with…", async ({ page, isMobile }) => {
+    await login(page, USERS.steward);
+    await page.goto(`/${ORG}/${DS}/records/${MULTI_MEMBER_ENTITY}`);
+    await page.getByTestId("merge-with-button").click();
+    await holdsAndLeaves(page, "merge-dialog", isMobile);
+  });
+
+  test("the records list's manual merge", async ({ page, isMobile }) => {
+    await login(page, USERS.steward);
+    await page.goto(`/${ORG}/${DS}/records`);
+    await page.getByTestId("merge-select-01jm0e000000").check();
+    await page.getByTestId("merge-select-01jm0e000001").check();
+    await page.getByTestId("merge-selected").click();
+    await expect(page.getByTestId("manual-merge-sides")).toBeVisible();
+    await holdsAndLeaves(page, "manual-merge-dialog", isMobile);
   });
 });

@@ -9,7 +9,20 @@ import { cn } from "@/lib/utils";
  * against. Deliberately hand-rolled DOM/CSS (no canvas): pixel-deterministic
  * for visual baselines and legible to assistive tech.
  */
-export function WaterfallChart({ blob }: { blob: Record<string, unknown> | null | undefined }) {
+export function WaterfallChart({
+  blob,
+  reveal = false,
+}: {
+  blob: Record<string, unknown> | null | undefined;
+  /**
+   * Grow the bars from the axis as the chart opens (#1352), staggered, each
+   * away from the centre in its own direction. Only where evidence opens on a
+   * click: the score-band browser and the match preview. Never in the triage
+   * loop, where a pair changes on every key (motion.md's frequency gate).
+   * The bars carry no text, so a bar scaling distorts nothing.
+   */
+  reveal?: boolean;
+}) {
   const evidence = parseEvidence(blob);
   if (evidence.rows.length === 0) {
     return <p className="text-muted-foreground text-sm">No evidence recorded for this pair.</p>;
@@ -18,7 +31,7 @@ export function WaterfallChart({ blob }: { blob: Record<string, unknown> | null 
 
   return (
     <div className="flex flex-col gap-1.5" data-testid="waterfall-chart">
-      {evidence.rows.map((row) => {
+      {evidence.rows.map((row, index) => {
         const share = Math.abs(row.weight) / maxMagnitude;
         return (
           <div
@@ -36,10 +49,16 @@ export function WaterfallChart({ blob }: { blob: Record<string, unknown> | null 
                 <span
                   className={cn(
                     "absolute inset-y-1 w-(--bar-w) rounded-sm",
-                    row.supports ? "bg-foreground/70 left-1/2" : "bg-foreground/70 right-1/2",
+                    row.supports
+                      ? "bg-foreground/70 left-1/2 origin-left"
+                      : "bg-foreground/70 right-1/2 origin-right",
+                    reveal && "motion-safe:animate-bar-grow",
                   )}
                   style={
-                    { "--bar-w": `${String(Math.max(share * 50, 1.5))}%` } as React.CSSProperties
+                    {
+                      "--bar-w": `${String(Math.max(share * 50, 1.5))}%`,
+                      animationDelay: reveal ? `${String(index * 60)}ms` : undefined,
+                    } as React.CSSProperties
                   }
                   data-testid={`waterfall-bar-${row.column}`}
                 />

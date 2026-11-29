@@ -120,6 +120,11 @@ export const TRIAGE_ORGS = [
   "first-android-1",
   "first-android-2",
   "firstdone-dev",
+  // The run morph (#1351): a run started here stays active while the journey
+  // opens it, one org per device project.
+  "morph-dev",
+  "morph-ios",
+  "morph-android",
 ] as const;
 
 export async function installTestFixtures(db: Db): Promise<void> {

@@ -148,3 +148,28 @@ describe("WaterfallChart", () => {
     ]);
   });
 });
+
+// #1352: the reveal, only where evidence opens on a click.
+describe("WaterfallChart reveal", () => {
+  const evidence = blob({ gamma_email: 3, mw_email: 4, mw_birth_date: -2, match_weight: 2 });
+
+  it("is still by default: the triage loop never reveals", () => {
+    const { container } = render(<WaterfallChart blob={evidence} />);
+    expect(container.innerHTML).not.toMatch(/animate-/);
+  });
+
+  it("grows each bar from the axis, in its own direction, one after another", () => {
+    render(<WaterfallChart blob={evidence} reveal />);
+    const supports = screen.getByTestId("waterfall-bar-email");
+    const against = screen.getByTestId("waterfall-bar-birth_date");
+    for (const bar of [supports, against]) {
+      expect(bar.className).toContain("motion-safe:animate-bar-grow");
+      // The bars carry no text, so scaling one distorts nothing.
+      expect(bar).toHaveTextContent("");
+    }
+    expect(supports.className).toContain("origin-left");
+    expect(against.className).toContain("origin-right");
+    const delays = [supports, against].map((bar) => bar.style.animationDelay);
+    expect(new Set(delays).size).toBe(2);
+  });
+});
