@@ -426,6 +426,14 @@ html:has(.marketing-story) {
   text-decoration: underline;
   text-underline-offset: 5px;
 }
+/* The record dialog portals to <body>, outside `.marketing-site`, so until the
+   app gained its own `--brand-ink` this link resolved no brand colour there
+   and drew in the inherited text colour. That is the look its baseline holds;
+   keep it until the marketing brand tokens are folded into the shared ones
+   and the baseline is regenerated on purpose (#1455). */
+.story-record-dialog .story-text-link {
+  color: inherit;
+}
 .story-audit {
   min-height: calc(100svh - 80px);
 }
