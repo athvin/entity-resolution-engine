@@ -129,6 +129,18 @@ const FIXUPS: &[(&str, Phase, Kind)] = &[
         // second dataset failed with a unique violation (#1010).
         Kind::Safe,
     ),
+    (
+        "0007_per_dataset_model_keys",
+        Phase::AfterReconcile,
+        // Drops `matching_models_org_name_version` and
+        // `matching_models_one_active_per_name`. The per-dataset uniques
+        // replace them (#1444). Safe for the same reason as 0006: it only
+        // loosens. Every model statement already allocates, activates and
+        // reads by dataset, so no release relied on org-wide uniqueness. While
+        // the org-scoped keys stood, a second dataset's first model under the
+        // default name failed with a unique violation.
+        Kind::Safe,
+    ),
 ];
 
 /// May a contract fixup run, given the catalog versions this store has recorded?
@@ -231,6 +243,14 @@ async fn run_fixup(tx: &tokio_postgres::Transaction<'_>, name: &str) -> Result<(
         "0006_per_dataset_correction_schedule" => {
             tx.batch_execute("DROP INDEX IF EXISTS public.schedules_one_correction_per_org")
                 .await?;
+            Ok(())
+        }
+        "0007_per_dataset_model_keys" => {
+            tx.batch_execute(
+                "DROP INDEX IF EXISTS public.matching_models_org_name_version;\n\
+                 DROP INDEX IF EXISTS public.matching_models_one_active_per_name;",
+            )
+            .await?;
             Ok(())
         }
         // Reaching this is a FIXUPS entry without a body — a bug in this
@@ -738,6 +758,8 @@ mod tests {
         // older releases never read it, and its DDL fills the default for
         // their INSERTs. 0006 drops an org-wide unique the per-dataset one
         // replaces — Safe because it only loosens, and no release relied on it.
+        // 0007 does the same for matching_models' two org-scoped uniques
+        // (#1444): every model statement was already dataset-scoped.
         let kinds: Vec<&str> = super::FIXUPS
             .iter()
             .map(|(_, _, k)| match k {
@@ -746,7 +768,10 @@ mod tests {
                 Kind::ContractUngated { .. } => "ungated",
             })
             .collect();
-        assert_eq!(kinds, vec!["safe", "ungated", "contract", "safe", "safe"]);
+        assert_eq!(
+            kinds,
+            vec!["safe", "ungated", "contract", "safe", "safe", "safe"]
+        );
     }
 
     #[test]

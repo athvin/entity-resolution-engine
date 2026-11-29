@@ -780,7 +780,7 @@ async fn the_model_registry_seeds_versions_and_activates_exactly_one() {
     );
 
     // The invariant is structural, not just a property of the statement:
-    // `matching_models_one_active_per_name` is a partial unique index, so a
+    // `matching_models_one_active_per_dataset_name` is a partial unique index, so a
     // second active row for one name is rejected by Postgres even if some
     // future writer forgets the archive half. Attempted directly in SQL,
     // because the API path (one atomic UPDATE) cannot produce it.
@@ -806,7 +806,7 @@ async fn the_model_registry_seeds_versions_and_activates_exactly_one() {
         .expect("a database error, not a transport one");
     assert_eq!(
         db.constraint(),
-        Some("matching_models_one_active_per_name"),
+        Some("matching_models_one_active_per_dataset_name"),
         "the partial unique index must be what refuses it, got {:?} / {}",
         db.constraint(),
         db.message()

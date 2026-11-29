@@ -18,9 +18,9 @@ CREATE TABLE IF NOT EXISTS public.matching_models (
   PRIMARY KEY (id),
   UNIQUE (dataset_id, name, version)
 );
-CREATE UNIQUE INDEX IF NOT EXISTS matching_models_org_name_version ON public.matching_models (org_id, name, version);
+CREATE UNIQUE INDEX IF NOT EXISTS matching_models_dataset_name_version ON public.matching_models (dataset_id, name, version);
 CREATE INDEX IF NOT EXISTS matching_models_org_state ON public.matching_models (org_id, state);
-CREATE UNIQUE INDEX IF NOT EXISTS matching_models_one_active_per_name ON public.matching_models (org_id, name) WHERE state = 'active';
+CREATE UNIQUE INDEX IF NOT EXISTS matching_models_one_active_per_dataset_name ON public.matching_models (dataset_id, name) WHERE state = 'active';
 CREATE INDEX IF NOT EXISTS matching_models_dataset ON public.matching_models (dataset_id, state);
 DO $er$
 DECLARE added name;
