@@ -1432,6 +1432,9 @@ async fn send_email(
     if let Err(e) = operator_only(&principal) {
         return e.into_response();
     }
+    if body.template == "website_contact" {
+        return contact::queue_website_contact(&state, body.params).await;
+    }
     if body.to.trim().is_empty() {
         return (
             StatusCode::UNPROCESSABLE_ENTITY,
@@ -17017,14 +17020,6 @@ fn build_routes(state: AppState) -> Router {
         .route("/readyz", get(readyz))
         .route("/v1/orgs", get(list_orgs).post(create_org))
         .route("/v1/email", post(send_email))
-        .route(
-            "/v1/contact-submissions",
-            post(contact::accept).layer(axum::extract::DefaultBodyLimit::max(16_384)),
-        )
-        .route(
-            "/v1/contact-submissions/{receipt}",
-            get(contact::inspect).post(contact::recover),
-        )
         .route("/v1/jobs", get(jobs_global))
         .route("/v1/audit", get(audit_global))
         .route("/v1/orgs/{org}", get(get_org).delete(delete_org))

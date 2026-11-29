@@ -2,6 +2,7 @@ import { z } from "zod";
 
 import { upstreamFetch } from "@/lib/bff/upstream";
 import { env, publicBaseUrl } from "@/lib/env";
+import { INFO_EMAIL, SUPPORT_EMAIL } from "@/lib/site/contacts";
 
 const MAX_BYTES = 16_384;
 const submission = z.strictObject({
@@ -53,10 +54,14 @@ export async function POST(request: Request) {
 
   try {
     const response = await upstreamFetch({
-      path: "/v1/contact-submissions",
+      path: "/v1/email",
       method: "POST",
       authorization: `Bearer ${env().ERSERVER_OPERATOR_TOKEN}`,
-      json: candidate.data,
+      json: {
+        to: candidate.data.topic === "support" ? SUPPORT_EMAIL : INFO_EMAIL,
+        template: "website_contact",
+        params: candidate.data,
+      },
     });
     if (response.status === 202) {
       return Response.json({ receipt: candidate.data.id }, { status: 202 });

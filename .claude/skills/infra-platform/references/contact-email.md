@@ -34,15 +34,13 @@ backup coverage when a second owner is available.
 ## Recover a submission
 
 Use the receipt ID from the visitor or the production message
-`contact submission needs operator follow-up`. With operator credentials,
-`GET /v1/contact-submissions/{receipt}` shows the state and original message.
-Keep the reply address and message out of incident tickets and command
-transcripts.
+`contact submission needs operator follow-up`. From the operator environment
+configured with the production control-plane DSN, run
+`er-server contact inspect <receipt>` to see the state and original message.
+Keep the reply address and message out of incident tickets and command transcripts.
 
-Check the destination mailbox and SES events for that attempt. If the message
-is confirmed undelivered, send the JSON string
-`"retry_after_verifying_undelivered"` to
-`POST /v1/contact-submissions/{receipt}`. If delivery was completed manually,
-send `"resolve_after_manual_delivery"` to the same endpoint. Duplicate browser
-submissions reuse their receipt. An unconfirmed SES attempt stays recoverable
-without sending a second copy automatically.
+Check the destination mailbox and SES events for that attempt. Use
+`er-server contact retry-undelivered <receipt>` after confirming that the
+message did not arrive. After delivering a message manually,
+`er-server contact resolve-delivered <receipt>` closes the recovery record.
+An uncertain SES attempt stays recoverable without sending a second copy automatically.

@@ -42,10 +42,10 @@ describe("website contact intake", () => {
     expect(response.status).toBe(202);
     expect(await response.json()).toEqual({ receipt: submission.id });
     expect(upstreamFetch).toHaveBeenCalledWith({
-      path: "/v1/contact-submissions",
+      path: "/v1/email",
       method: "POST",
       authorization: "Bearer fixture-operator",
-      json: submission,
+      json: { to: "support@dupezero.com", template: "website_contact", params: submission },
     });
   });
 

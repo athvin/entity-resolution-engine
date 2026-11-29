@@ -1,22 +1,21 @@
 //! Website contact intake and durable delivery to the two monitored inboxes.
 
+use std::collections::BTreeMap;
 use std::time::Duration;
 
-use axum::Json;
-use axum::extract::{Path, State};
-use axum::http::{StatusCode, header};
+use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use er_entities::contact_submission::{ContactSubmission, create, delete, read, update};
 use serde::Deserialize;
-use serde_json::json;
+use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::mail::{self, ContactSendOutcome, Mailer, Rendered};
-use crate::{AppState, Principal, operator_only, pg};
+use crate::{AppState, pg};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct Submission {
+struct Submission {
     id: String,
     topic: Topic,
     name: String,
@@ -81,19 +80,20 @@ fn db_problem() -> StatusCode {
     StatusCode::SERVICE_UNAVAILABLE
 }
 
-pub(crate) async fn accept(
-    principal: Principal,
-    State(state): State<AppState>,
-    Json(data): Json<Submission>,
+pub(crate) async fn queue_website_contact(
+    state: &AppState,
+    params: BTreeMap<String, Value>,
 ) -> Response {
-    if let Err(error) = operator_only(&principal) {
-        return error.into_response();
-    }
     if state.contact_queue_url.is_none() || !state.mail.supports_contact() {
         return StatusCode::SERVICE_UNAVAILABLE.into_response();
     }
-    match store(&state, &data).await {
-        Ok(()) => (StatusCode::ACCEPTED, Json(json!({ "receipt": data.id }))).into_response(),
+    let Ok(data) =
+        serde_json::from_value(params.into_iter().collect::<serde_json::Map<_, _>>().into())
+    else {
+        return StatusCode::UNPROCESSABLE_ENTITY.into_response();
+    };
+    match store(state, &data).await {
+        Ok(()) => (StatusCode::ACCEPTED, axum::Json(json!({}))).into_response(),
         Err(code) => code.into_response(),
     }
 }
@@ -130,69 +130,49 @@ async fn store(state: &AppState, data: &Submission) -> Result<(), StatusCode> {
     }
 }
 
-pub(crate) async fn inspect(
-    principal: Principal,
-    State(state): State<AppState>,
-    Path(receipt): Path<String>,
-) -> Response {
-    if let Err(error) = operator_only(&principal) {
-        return error.into_response();
-    }
-    let Ok(client) = db_client(&state).await else {
-        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+/// Inspect or recover an inquiry from the operator execution environment.
+///
+/// # Errors
+/// Reports invalid arguments, missing receipts, or an unavailable control database.
+pub async fn operator_command(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
+    let [action, receipt] = args else {
+        return Err(
+            "usage: er-server contact <inspect|retry-undelivered|resolve-delivered> <receipt>"
+                .into(),
+        );
     };
-    match read::by_id(&client, &receipt).await {
-        Ok(rows) => rows.first().map_or_else(
-            || StatusCode::NOT_FOUND.into_response(),
-            |row| {
-                (
-                    [(header::CACHE_CONTROL, "no-store")],
-                    Json(json!({
-                        "receipt": row.id,
-                        "topic": row.topic,
-                        "state": row.state,
-                        "attempt": row.attempt,
-                        "failure": row.failure,
-                        "name": row.name,
-                        "email": row.reply_email,
-                        "message": row.message
-                    })),
-                )
-                    .into_response()
-            },
-        ),
-        Err(_) => db_problem().into_response(),
+    if Uuid::parse_str(receipt).is_err() {
+        return Err("invalid contact receipt".into());
     }
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum Recovery {
-    RetryAfterVerifyingUndelivered,
-    ResolveAfterManualDelivery,
-}
-
-pub(crate) async fn recover(
-    principal: Principal,
-    State(state): State<AppState>,
-    Path(receipt): Path<String>,
-    Json(recovery): Json<Recovery>,
-) -> Response {
-    if let Err(error) = operator_only(&principal) {
-        return error.into_response();
+    let dsn = std::env::var("ER_PG_DSN")?;
+    let client = pg::connect(&dsn)
+        .await
+        .map_err(|_| "contact submission database unavailable")?;
+    match action.as_str() {
+        "inspect" => {
+            let rows = read::by_id(&client, receipt)
+                .await
+                .map_err(|_| "contact submission lookup failed")?;
+            let row = rows.first().ok_or("contact receipt not found")?;
+            println!("{}", serde_json::to_string_pretty(row)?);
+        }
+        "retry-undelivered" | "resolve-delivered" => {
+            let state = if action == "retry-undelivered" {
+                "pending"
+            } else {
+                "resolved"
+            };
+            let rows = update::recover(&client, receipt, state)
+                .await
+                .map_err(|_| "contact submission recovery failed")?;
+            if rows.is_empty() {
+                return Err("no failed or uncertain submission matches that receipt".into());
+            }
+            println!("{receipt} {state}");
+        }
+        _ => return Err("unknown contact action".into()),
     }
-    let Ok(client) = db_client(&state).await else {
-        return StatusCode::SERVICE_UNAVAILABLE.into_response();
-    };
-    let target = match recovery {
-        Recovery::RetryAfterVerifyingUndelivered => "pending",
-        Recovery::ResolveAfterManualDelivery => "resolved",
-    };
-    match update::recover(&client, &receipt, target).await {
-        Ok(rows) if rows.is_empty() => StatusCode::CONFLICT.into_response(),
-        Ok(_) => StatusCode::NO_CONTENT.into_response(),
-        Err(_) => db_problem().into_response(),
-    }
+    Ok(())
 }
 
 async fn db_client(state: &AppState) -> Result<tokio_postgres::Client, StatusCode> {
