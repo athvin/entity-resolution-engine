@@ -149,8 +149,9 @@ current — a stale baseline keeps asserting the design it was captured from.
 ## Primitives are added through the CLI, never hand-rolled
 
 `src/components/ui/` holds a deliberately thin set — far fewer than stock
-shadcn, because only what is used is installed. Two of the files there are
-bespoke to this repo rather than shadcn primitives.
+shadcn, because only what is used is installed. Some of the files there are
+bespoke to this repo rather than shadcn primitives; the generated list in the
+reference shows which are installed.
 
 When a needed primitive is missing, the answer is `pnpm dlx shadcn@latest add
 <name>`, which reads `frontend/components.json` (new-york, zinc base, lucide
@@ -173,6 +174,25 @@ because mobile is a first-class target, not a fallback. `size="sm"` drops below
 
 The installed primitive list:
 [references/tokens-and-primitives.md](references/tokens-and-primitives.md).
+
+## The house primitives every screen is built on
+
+Reach for these before writing the markup again. Each exists because the same
+thing was being written slightly differently on every screen.
+
+| Need | Use | The rule it carries |
+|---|---|---|
+| the top of a screen | `PageHeader` (`ui/page-header.tsx`) | title, a one-line purpose, `tabs` under the title, `actions` on the right. The eyebrow is for a fact about the screen right now, never a restatement of the title. It sets no outer margin |
+| a state | `StatusChip` (`ui/status-chip.tsx`) | glyph, word and colour together. The label is required and each tone has its own glyph, so the colour is the redundant channel |
+| a job's state | `JobStateChip` (same file) | keeps the server's own word; failed takes `negative`, never `destructive` |
+| when something happened | `relativeTime(iso, now)` (`lib/format.ts`) | "4 minutes ago", "yesterday", "23 Sep". `now` is passed in, so it is pure. Keep the exact value in a `title` or `<time dateTime>` |
+| an identifier in a row | `shortId(id)` (`lib/format.ts`) | the tail of a ULID, where two from one afternoon differ. The full id stays one step away |
+| an attribute's name | `attributeLabel(key)` (`lib/domain/attributes.ts`) | `phone_e164` reads "Phone". An unknown key is made readable, never given an invented meaning |
+| sign in, invite, reset | `AuthFrame` (`shell/auth-frame.tsx`) | the form beside the marketing site's words and its golden record from `lg`; the form alone below it |
+
+A name, a relative time and a plain label come before an identifier, a
+timestamp and a column name. The raw value is never removed, only moved one
+step away.
 
 ## Motion explains a state change, or it does not ship
 
