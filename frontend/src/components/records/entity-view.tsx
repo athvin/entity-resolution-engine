@@ -100,7 +100,10 @@ export function EntityView({ org, entityId }: { org: string; entityId: string })
   // Members that leave, and history that arrives, while the page is watched
   // (motion.md, "Seen while watching"). Called before the early returns, with
   // `undefined` while loading, so the data landing is not itself a change.
-  const memberRows = useLeaving(query.data?.members, (member) => member.record_key);
+  const { rows: memberRows, settle: memberLeft } = useLeaving(
+    query.data?.members,
+    (member) => member.record_key,
+  );
   const arrivedEvents = useArrivals(query.data?.events.map((event) => event.id));
   const role = effectiveRole(session.data, org);
   const isSteward = role !== null && ROLE_RANK[role] >= ROLE_RANK.steward;
@@ -613,6 +616,15 @@ export function EntityView({ org, entityId }: { org: string; entityId: string })
                     leaving && "animate-row-leave origin-top",
                   )}
                   aria-hidden={leaving || undefined}
+                  // The row goes when its exit has played, not on a timer a
+                  // slow frame could beat.
+                  onAnimationEnd={
+                    leaving
+                      ? () => {
+                          memberLeft(member.record_key);
+                        }
+                      : undefined
+                  }
                   data-testid={leaving ? `leaving-${member.record_key}` : undefined}
                 >
                   {isSteward && members.length > 1 && (

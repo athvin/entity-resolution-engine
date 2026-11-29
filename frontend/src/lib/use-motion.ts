@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 
 /**
  * The app's rule for state-change motion, in code.
@@ -121,16 +121,22 @@ export function useObservedChange<T>(
   return observed.seen;
 }
 
-/** How long a departing row is kept for its exit: `--duration-base` and a frame. */
-export const LEAVE_MS = 260;
+/**
+ * The longest a departing row is kept if its exit never reports ending: it was
+ * never painted, say, in a tab that lost focus mid-exit. Normally the row goes
+ * when its own `animationend` fires (`settle`), which is what keeps a slow
+ * frame from removing a row before its exit has even started.
+ */
+export const LEAVE_MS = 1000;
 
 /**
  * A list whose departed rows leave before they disappear: the removal queue
  * an exit needs, because an exit has to outlive the state that held its row.
  *
- * Returns the current rows, plus each row that the previous list held and
- * this one does not, back in its old place and marked `leaving`, for `ms`.
- * The caller gives a leaving row its exit class (`animate-row-leave`).
+ * `rows` holds the current rows, plus each row that the previous list held and
+ * this one does not, back in its old place and marked `leaving`. The caller
+ * gives a leaving row its exit class (`animate-row-leave`) and calls `settle`
+ * with its key from `onAnimationEnd`; after `ms` a row goes regardless.
  *
  * The same rule as {@link useObservedChange} decides what counts:
  * - `undefined` is "not loaded yet", so the first list is where it starts,
@@ -138,13 +144,14 @@ export const LEAVE_MS = 260;
  * - a departure is kept for its exit only while the page is visible and the
  *   reader has not asked for less motion; otherwise the row is simply gone.
  *
- * `rows` should keep its identity while unchanged, as a query's data does.
+ * Pass `rows` with a stable identity while it is unchanged, as a query's data
+ * has.
  */
 export function useLeaving<T>(
   rows: readonly T[] | undefined,
   keyOf: (row: T) => string,
   ms: number = LEAVE_MS,
-): { row: T; leaving: boolean }[] {
+): { rows: { row: T; leaving: boolean }[]; settle: (key: string) => void } {
   const allowed = useMotionAllowed();
   const [previous, setPrevious] = useState(rows);
   const [leaving, setLeaving] = useState<{ key: string; row: T; index: number }[]>([]);
@@ -171,6 +178,9 @@ export function useLeaving<T>(
       clearTimeout(timer);
     };
   }, [leaving, ms]);
+  const settle = useCallback((key: string) => {
+    setLeaving((current) => current.filter((entry) => entry.key !== key));
+  }, []);
   const merged: { row: T; leaving: boolean }[] = (rows ?? []).map((row) => ({
     row,
     leaving: false,
@@ -178,7 +188,7 @@ export function useLeaving<T>(
   for (const entry of [...queue].sort((a, b) => a.index - b.index)) {
     merged.splice(Math.min(entry.index, merged.length), 0, { row: entry.row, leaving: true });
   }
-  return merged;
+  return { rows: merged, settle };
 }
 
 /**

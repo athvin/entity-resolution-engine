@@ -181,8 +181,10 @@ test.describe("unmerge", () => {
   }, testInfo) => {
     test.setTimeout(90_000);
     const org = watchOrg(testInfo.project.name);
+    // A split is for good, so each attempt takes a two-record entity of its own.
+    const entityId = ["01jm0e000000", "01jm0e000003", "01jm0e000006"][testInfo.retry] ?? "";
     await login(page, USERS.steward);
-    await page.goto(`/${org}/${DS}/records/01jm0e000000`);
+    await page.goto(`/${org}/${DS}/records/${entityId}`);
     await expect(page.getByTestId("entity-view")).toContainText("2 source records");
 
     await page.locator("[data-testid^=mark-webforms]").check();

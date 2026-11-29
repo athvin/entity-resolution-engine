@@ -141,7 +141,7 @@ describe("useMotionAllowed", () => {
 describe("useLeaving", () => {
   const keyOf = (row: string) => row;
   const leave = (initial: string[]) =>
-    renderHook(({ rows }) => useLeaving(rows, keyOf), { initialProps: { rows: initial } });
+    renderHook(({ rows }) => useLeaving(rows, keyOf).rows, { initialProps: { rows: initial } });
 
   it("keeps a departed row in its old place for its exit, then drops it", () => {
     vi.useFakeTimers();
@@ -167,12 +167,27 @@ describe("useLeaving", () => {
   });
 
   it("treats the data landing as where it starts, not as departures", () => {
-    const { result, rerender } = renderHook(({ rows }) => useLeaving(rows, keyOf), {
+    const { result, rerender } = renderHook(({ rows }) => useLeaving(rows, keyOf).rows, {
       initialProps: { rows: undefined as string[] | undefined },
     });
     expect(result.current).toEqual([]);
     rerender({ rows: ["a", "b"] });
     expect(result.current.every((entry) => !entry.leaving)).toBe(true);
+  });
+
+  it("lets a row go as soon as its exit reports ending", () => {
+    const { result, rerender } = renderHook(({ rows }) => useLeaving(rows, keyOf), {
+      initialProps: { rows: ["a", "b"] },
+    });
+    rerender({ rows: ["a"] });
+    expect(result.current.rows).toEqual([
+      { row: "a", leaving: false },
+      { row: "b", leaving: true },
+    ]);
+    act(() => {
+      result.current.settle("b");
+    });
+    expect(result.current.rows).toEqual([{ row: "a", leaving: false }]);
   });
 
   it("drops a departure at once under reduced motion, or in a hidden tab", () => {

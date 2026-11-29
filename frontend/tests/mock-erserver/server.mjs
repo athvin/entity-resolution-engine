@@ -1276,6 +1276,12 @@ export function initialState() {
     }));
     state.receipts[org] = [];
     state.insights[org] = state.insights["acme-dev"].map((s) => ({ ...s }));
+    // Nine entities in a watch org, not three: every third one has two
+    // records, and a journey that splits one mutates it for good, so a retried
+    // attempt takes the next (0, 3, 6).
+    if (WATCH_ORGS.has(org)) {
+      state.golden[org] = Array.from({ length: 9 }, (_, index) => goldenRecord(index));
+    }
     // Each watch org holds one finished run at a fixed id: the run page at
     // rest after a success, which is what the finished-run baseline shows. A
     // finished job is not in flight, so Run-now stays live for the rail's own
