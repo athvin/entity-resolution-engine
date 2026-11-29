@@ -3676,23 +3676,41 @@ pub fn run_reconcile(session: &Session, config: &Config, run_id: &str, run_at: &
     // a run whose departures all sat after its merges would describe the same
     // facts in an order no other run uses.
     sort_planned_events(&mut events);
-    for (i, e) in events.iter().enumerate() {
-        let details = serde_json::to_string(&e.details).unwrap_or_else(|_| "{}".to_string());
-        // Content-derived and rerun-stable: the retired per-run counter stream
-        // minted DUPLICATE event ids across runs (it restarted at 0).
-        let event_id = er_ids::natural_id("entity_events", &[run_id, &i.to_string()]);
-        er_entities::entity_event::create::append(
-            session.connection(),
-            &event_id,
-            i64::try_from(i).unwrap_or(i64::MAX),
-            run_id,
-            &e.entity_id,
-            &e.event_type,
-            &details,
-            &e.details_hash,
-            run_at,
-        )?;
+    // Staged through the session's own catalog and written in ONE statement
+    // (#1409): one INSERT per event was one DuckLake transaction per event —
+    // parse, plan, commit, fsync — and at 260k records that was the whole of a
+    // reconcile running past half an hour while match took seconds.
+    session.execute_batch(
+        "drop table if exists __event_src; \
+         create temp table __event_src (id varchar, seq bigint, run_id varchar, \
+         entity_id varchar, event_type varchar, details varchar, details_hash varchar)",
+    )?;
+    {
+        let mut appender =
+            session
+                .connection()
+                .appender_to_catalog_and_db("__event_src", "temp", "main")?;
+        for (i, e) in events.iter().enumerate() {
+            let details = serde_json::to_string(&e.details).unwrap_or_else(|_| "{}".to_string());
+            // Content-derived and rerun-stable: the retired per-run counter
+            // stream minted DUPLICATE event ids across runs (it restarted at 0).
+            let event_id = er_ids::natural_id("entity_events", &[run_id, &i.to_string()]);
+            appender.append_row(duckdb::params![
+                event_id,
+                i64::try_from(i).unwrap_or(i64::MAX),
+                run_id,
+                e.entity_id,
+                e.event_type,
+                details,
+                e.details_hash,
+            ])?;
+        }
+        appender.flush()?;
     }
+    if !events.is_empty() {
+        er_entities::entity_event::create::append_from_src(session.connection(), run_at)?;
+    }
+    session.execute_batch("drop table __event_src")?;
     Ok(())
 }
 

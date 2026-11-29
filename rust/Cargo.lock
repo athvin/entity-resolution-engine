@@ -2223,6 +2223,7 @@ dependencies = [
  "clap",
  "csv",
  "dedupe-core",
+ "duckdb",
  "er-compile",
  "er-config",
  "er-entities",
