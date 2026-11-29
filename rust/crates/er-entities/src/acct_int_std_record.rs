@@ -157,6 +157,173 @@ ORDER BY record_key
         AllKeysLiveRow::from_batches(&batches)
     }
 
+    /// One row of `by_keys`: Standardized account records by record key at a pinned snapshot — the account counterpart of int_std_record's by_keys, serving the records and review merge-group reads on an account dataset (#1366). Keys cross as one chr(31)-delimited varchar, the lake IN-list idiom.
+    #[derive(Debug, Clone, PartialEq, ::serde::Serialize, ::utoipa::ToSchema)]
+    pub struct ByKeysRow {
+        pub record_key: String,
+        pub source_system: String,
+        pub source_record_id: String,
+        pub company_name: Option<String>,
+        pub company_name_norm: Option<String>,
+        pub company_variants: Vec<String>,
+        pub domain: Option<String>,
+        pub domain_norm: Option<String>,
+        pub phone_e164: Option<String>,
+        pub phone_valid: Option<bool>,
+        pub addr_street: Option<String>,
+        pub addr_city: Option<String>,
+        pub addr_region: Option<String>,
+        pub addr_postal: Option<String>,
+        pub metadata: Option<::serde_json::Value>,
+        #[serde(serialize_with = "crate::batch::ser_duckdb_timestamp_opt")]
+        pub updated_at_source: Option<::chrono::DateTime<::chrono::Utc>>,
+    }
+
+    impl ByKeysRow {
+        /// The declared result schema, the compiled-in expected shape.
+        #[must_use]
+        pub fn expected_fields() -> Vec<(&'static str, ::arrow::datatypes::DataType)> {
+            vec![
+                ("record_key", ::arrow::datatypes::DataType::Utf8),
+                ("source_system", ::arrow::datatypes::DataType::Utf8),
+                ("source_record_id", ::arrow::datatypes::DataType::Utf8),
+                ("company_name", ::arrow::datatypes::DataType::Utf8),
+                ("company_name_norm", ::arrow::datatypes::DataType::Utf8),
+                (
+                    "company_variants",
+                    ::arrow::datatypes::DataType::List(::std::sync::Arc::new(
+                        ::arrow::datatypes::Field::new(
+                            "item",
+                            ::arrow::datatypes::DataType::Utf8,
+                            true,
+                        ),
+                    )),
+                ),
+                ("domain", ::arrow::datatypes::DataType::Utf8),
+                ("domain_norm", ::arrow::datatypes::DataType::Utf8),
+                ("phone_e164", ::arrow::datatypes::DataType::Utf8),
+                ("phone_valid", ::arrow::datatypes::DataType::Boolean),
+                ("addr_street", ::arrow::datatypes::DataType::Utf8),
+                ("addr_city", ::arrow::datatypes::DataType::Utf8),
+                ("addr_region", ::arrow::datatypes::DataType::Utf8),
+                ("addr_postal", ::arrow::datatypes::DataType::Utf8),
+                ("metadata", ::arrow::datatypes::DataType::Utf8),
+                (
+                    "updated_at_source",
+                    ::arrow::datatypes::DataType::Timestamp(
+                        ::arrow::datatypes::TimeUnit::Microsecond,
+                        None,
+                    ),
+                ),
+            ]
+        }
+
+        /// Convert Arrow batches to typed rows; any shape, type or null
+        /// violation is an `Err`, never a panic.
+        pub fn from_batches(
+            batches: &[::arrow::record_batch::RecordBatch],
+        ) -> ::duckdb::Result<Vec<Self>> {
+            let expected = Self::expected_fields();
+            let mut out = Vec::new();
+            for batch in batches {
+                crate::batch::check_columns(batch, &expected)?;
+                let c0: &::arrow::array::StringArray = crate::batch::col(batch, 0, "record_key")?;
+                let c1: &::arrow::array::StringArray =
+                    crate::batch::col(batch, 1, "source_system")?;
+                let c2: &::arrow::array::StringArray =
+                    crate::batch::col(batch, 2, "source_record_id")?;
+                let c3: &::arrow::array::StringArray = crate::batch::col(batch, 3, "company_name")?;
+                let c4: &::arrow::array::StringArray =
+                    crate::batch::col(batch, 4, "company_name_norm")?;
+                let c5: &::arrow::array::ListArray =
+                    crate::batch::col(batch, 5, "company_variants")?;
+                let c6: &::arrow::array::StringArray = crate::batch::col(batch, 6, "domain")?;
+                let c7: &::arrow::array::StringArray = crate::batch::col(batch, 7, "domain_norm")?;
+                let c8: &::arrow::array::StringArray = crate::batch::col(batch, 8, "phone_e164")?;
+                let c9: &::arrow::array::BooleanArray = crate::batch::col(batch, 9, "phone_valid")?;
+                let c10: &::arrow::array::StringArray =
+                    crate::batch::col(batch, 10, "addr_street")?;
+                let c11: &::arrow::array::StringArray = crate::batch::col(batch, 11, "addr_city")?;
+                let c12: &::arrow::array::StringArray =
+                    crate::batch::col(batch, 12, "addr_region")?;
+                let c13: &::arrow::array::StringArray =
+                    crate::batch::col(batch, 13, "addr_postal")?;
+                let c14: &::arrow::array::StringArray = crate::batch::col(batch, 14, "metadata")?;
+                let c15: &::arrow::array::TimestampMicrosecondArray =
+                    crate::batch::col(batch, 15, "updated_at_source")?;
+                for i in 0..batch.num_rows() {
+                    out.push(Self {
+                        record_key: crate::batch::req(
+                            crate::batch::opt_str(c0, i),
+                            "record_key",
+                            i,
+                        )?,
+                        source_system: crate::batch::req(
+                            crate::batch::opt_str(c1, i),
+                            "source_system",
+                            i,
+                        )?,
+                        source_record_id: crate::batch::req(
+                            crate::batch::opt_str(c2, i),
+                            "source_record_id",
+                            i,
+                        )?,
+                        company_name: crate::batch::opt_str(c3, i),
+                        company_name_norm: crate::batch::opt_str(c4, i),
+                        company_variants: crate::batch::req(
+                            crate::batch::opt_list_str(c5, i, "company_variants")?,
+                            "company_variants",
+                            i,
+                        )?,
+                        domain: crate::batch::opt_str(c6, i),
+                        domain_norm: crate::batch::opt_str(c7, i),
+                        phone_e164: crate::batch::opt_str(c8, i),
+                        phone_valid: crate::batch::opt_bool(c9, i),
+                        addr_street: crate::batch::opt_str(c10, i),
+                        addr_city: crate::batch::opt_str(c11, i),
+                        addr_region: crate::batch::opt_str(c12, i),
+                        addr_postal: crate::batch::opt_str(c13, i),
+                        metadata: crate::batch::opt_json(c14, i, "metadata")?,
+                        updated_at_source: crate::batch::opt_ts(c15, i),
+                    });
+                }
+            }
+            Ok(out)
+        }
+    }
+
+    /// Standardized account records by record key at a pinned snapshot — the account counterpart of int_std_record's by_keys, serving the records and review merge-group reads on an account dataset (#1366). Keys cross as one chr(31)-delimited varchar, the lake IN-list idiom.
+    pub fn by_keys(
+        conn: &::duckdb::Connection,
+        snapshot: i64,
+        keys: &str,
+    ) -> ::duckdb::Result<Vec<ByKeysRow>> {
+        const SQL: &str = "SELECT record_key, source_system, source_record_id,
+       company_name, company_name_norm, company_variants, domain, domain_norm,
+       phone_e164, phone_valid, addr_street, addr_city, addr_region, addr_postal,
+       metadata, updated_at_source
+FROM lake.main.acct_int_std_records AT (VERSION => {snapshot})
+WHERE record_key IN (SELECT unnest(string_split($1, chr(31))))
+ORDER BY record_key
+";
+        let __span = ::er_span::sql_span(
+            ::er_span::Store::Lake,
+            "acct_int_std_record",
+            "read",
+            "by_keys",
+            "acct_int_std_records",
+            SQL,
+        );
+        let __entered = __span.enter();
+        let sql = SQL.replace("{snapshot}", &snapshot.to_string());
+        let mut stmt = ::er_span::check(&__span, conn.prepare(&sql))?;
+        let batches = ::er_span::check(&__span, stmt.query_arrow(::duckdb::params![keys]))?
+            .collect::<Vec<_>>();
+        ::er_span::rows(&__span, batches.iter().map(|b| b.num_rows() as u64).sum());
+        drop(__entered);
+        ByKeysRow::from_batches(&batches)
+    }
+
     /// One row of `count`: The standardized Account-record count at a pinned snapshot: an account dataset's connected records, the usage unit (#518).
     #[derive(Debug, Clone, PartialEq, ::serde::Serialize, ::utoipa::ToSchema)]
     pub struct CountRow {
