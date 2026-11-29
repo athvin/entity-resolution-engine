@@ -260,11 +260,21 @@ possible contrast with Cloudingo's most-cited complaint ("a lot going on", deep 
 - **Beautiful and calm.** A real design system (dark/light), generous whitespace, motion used
   to explain state changes (a merged pair visually collapsing into one entity) rather than to
   decorate.
-- **Black and white, period.** The main app and theme use no color — both the dark and light
-  themes are strictly grayscale. No brand accent, no colored chips or badges, no palette.
-  Color is decoration, and decoration is the opposite of what this product sells: hierarchy
-  comes from type scale, weight, spacing and motion. Clean-cut beats pretty. (This is a
-  standing constraint on every surface and component, not a launch-phase simplification.)
+- **One accent, three states, nothing else.** (Owner decision, 2026-11-29, replacing
+  "Black and white, period." now that the app goes in front of clients.) The app carries the
+  logo's blue as its single accent, for action, focus, selection and links, and three state
+  colours: positive (joined, succeeded, supports the match), caution (needs a person, a
+  warning) and negative (failed, argues against). The neutrals stay chroma-0. There is no
+  categorical palette, no tinted cards, no gradients and no second accent; hierarchy still
+  comes from type scale, weight, spacing and motion.
+  - **A state colour never carries meaning alone.** It rides on the glyph, side of an axis,
+    sign or label that already says it, so the interface reads the same without hue.
+  - **Colour arrives only through the semantic tokens** in `globals.css`. A raw palette
+    utility is rejected by ESLint.
+  - **The app speaks the marketing site's language**: the golden-record card, source record
+    cards, evidence bars, mono eyebrow labels and the "from Salesforce, the source you trust
+    most" provenance sentence are shared objects, and a person's name, a relative time and a
+    plain field label come before an identifier.
 - **Explain, don't gate.** Where Cloudingo has no embedded help, every score, tier label, and
   state chip in our UI is hoverable/expandable to a plain-language explanation ("0.93 — just
   below your auto-merge threshold of 0.95; that's why it's asking you").

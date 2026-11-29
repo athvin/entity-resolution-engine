@@ -1327,10 +1327,11 @@ gen_design_tokens() {
 	done < <(awk '/^:root/ { r = 1; next } /^}/ { r = 0 } r && /^[[:space:]]*--/ { sub(/^[[:space:]]*--/, ""); sub(/:.*$/, ""); print }' "$css")
 	echo
 	echo "Any row whose Light or Dark value has a non-zero middle number carries"
-	echo "chroma. \`--destructive\` is the single deliberate exception; a second one"
-	echo "means the grayscale rule has been broken at the token level, where the"
-	echo "ESLint rule cannot see it. A **missing** Dark value or an unreachable"
-	echo "utility is likewise a defect rather than a choice."
+	echo "chroma. The closed set is \`--destructive\` and the \`--brand\`,"
+	echo "\`--positive\`, \`--caution\` and \`--negative\` families; any other row"
+	echo "with chroma is a palette added at the token level, where the ESLint rule"
+	echo "cannot see it. A **missing** Dark value or an unreachable utility is"
+	echo "likewise a defect rather than a choice."
 	echo
 	echo "Non-colour tokens are deliberately not tabulated above. The radius scale"
 	echo "is the one that matters:"

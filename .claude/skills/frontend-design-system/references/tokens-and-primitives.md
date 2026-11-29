@@ -30,10 +30,10 @@ Each row is one semantic token. The **light** and **dark** columns are the raw
 Tailwind exposes because of the `@theme inline` block — a token with no utility
 cannot be used in a class name, which is a bug rather than a design choice.
 
-Every value should be chroma-0 (the middle number `0`). `--destructive` is the
-single deliberate exception in both themes; a second chroma-bearing row
-appearing here means the grayscale rule has been broken at the token level,
-where the ESLint rule cannot see it.
+The neutrals are chroma-0 (the middle number `0`). The chroma-bearing rows
+are a closed set: `--destructive`, and the `--brand`, `--positive`, `--caution`
+and `--negative` families. Any other row with chroma is a palette added at the
+token level, where the ESLint rule cannot see it.
 
 <!-- BEGIN GENERATED: design-tokens -->
 ### Semantic tokens
@@ -63,13 +63,23 @@ utility cannot be used in a class name.
 | `--border` | `oklch(0.922 0 0)` | `oklch(1 0 0 / 10%)` | `*-border` |
 | `--input` | `oklch(0.922 0 0)` | `oklch(1 0 0 / 15%)` | `*-input` |
 | `--ring` | `oklch(0.708 0 0)` | `oklch(0.556 0 0)` | `*-ring` |
+| `--brand` | `oklch(0.581 0.229 263.9)` | `oklch(0.581 0.229 263.9)` | `*-brand` |
+| `--brand-ink` | `oklch(0.514 0.215 264.3)` | `oklch(0.764 0.12 266.3)` | `*-brand-ink` |
+| `--brand-subtle` | `oklch(0.946 0.025 268.8)` | `oklch(0.255 0.059 267)` | `*-brand-subtle` |
+| `--positive` | `oklch(0.492 0.118 155.6)` | `oklch(0.828 0.121 160.4)` | `*-positive` |
+| `--positive-subtle` | `oklch(0.954 0.022 164.5)` | `oklch(0.258 0.036 164.7)` | `*-positive-subtle` |
+| `--caution` | `oklch(0.508 0.108 73.3)` | `oklch(0.843 0.118 81.9)` | `*-caution` |
+| `--caution-subtle` | `oklch(0.958 0.032 85.5)` | `oklch(0.267 0.036 83.4)` | `*-caution-subtle` |
+| `--negative` | `oklch(0.5 0.182 29.5)` | `oklch(0.805 0.111 26.5)` | `*-negative` |
+| `--negative-subtle` | `oklch(0.947 0.023 24.1)` | `oklch(0.239 0.05 32.6)` | `*-negative-subtle` |
 | `--skeleton-sheen` | `oklch(0.145 0 0 / 7%)` | `oklch(0.985 0 0 / 10%)` | **none — unreachable from a class name** |
 
 Any row whose Light or Dark value has a non-zero middle number carries
-chroma. `--destructive` is the single deliberate exception; a second one
-means the grayscale rule has been broken at the token level, where the
-ESLint rule cannot see it. A **missing** Dark value or an unreachable
-utility is likewise a defect rather than a choice.
+chroma. The closed set is `--destructive` and the `--brand`,
+`--positive`, `--caution` and `--negative` families; any other row
+with chroma is a palette added at the token level, where the ESLint rule
+cannot see it. A **missing** Dark value or an unreachable utility is
+likewise a defect rather than a choice.
 
 Non-colour tokens are deliberately not tabulated above. The radius scale
 is the one that matters:
