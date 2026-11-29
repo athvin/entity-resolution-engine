@@ -33,3 +33,47 @@ CREATE UNIQUE INDEX IF NOT EXISTS jobs_one_active_per_dataset ON public.jobs (da
 CREATE UNIQUE INDEX IF NOT EXISTS jobs_one_active_org_level ON public.jobs (org_id) WHERE state IN ('dispatching','running','canceling') AND dataset_id IS NULL;
 CREATE INDEX IF NOT EXISTS jobs_claimable ON public.jobs (state, not_before, priority, id);
 CREATE INDEX IF NOT EXISTS jobs_dataset ON public.jobs (dataset_id, state);
+DO $er$
+DECLARE added name;
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint c
+    JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1]
+    WHERE c.conrelid = 'public.jobs'::regclass AND c.contype = 'f'
+      AND cardinality(c.conkey) = 1 AND a.attname = 'org_id'
+  ) THEN
+    ALTER TABLE public.jobs ADD FOREIGN KEY (org_id) REFERENCES orgs(id) NOT VALID;
+    SELECT c.conname INTO added FROM pg_constraint c
+    JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1]
+    WHERE c.conrelid = 'public.jobs'::regclass AND c.contype = 'f'
+      AND cardinality(c.conkey) = 1 AND a.attname = 'org_id';
+    BEGIN
+      EXECUTE format('ALTER TABLE public.%I VALIDATE CONSTRAINT %I', 'jobs', added);
+    EXCEPTION WHEN check_violation OR foreign_key_violation THEN
+      RAISE WARNING 'constraint % on public.jobs enforces new writes only: existing rows violate it', added;
+    END;
+  END IF;
+END
+$er$;
+DO $er$
+DECLARE added name;
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint c
+    JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1]
+    WHERE c.conrelid = 'public.jobs'::regclass AND c.contype = 'f'
+      AND cardinality(c.conkey) = 1 AND a.attname = 'dataset_id'
+  ) THEN
+    ALTER TABLE public.jobs ADD FOREIGN KEY (dataset_id) REFERENCES datasets(id) NOT VALID;
+    SELECT c.conname INTO added FROM pg_constraint c
+    JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1]
+    WHERE c.conrelid = 'public.jobs'::regclass AND c.contype = 'f'
+      AND cardinality(c.conkey) = 1 AND a.attname = 'dataset_id';
+    BEGIN
+      EXECUTE format('ALTER TABLE public.%I VALIDATE CONSTRAINT %I', 'jobs', added);
+    EXCEPTION WHEN check_violation OR foreign_key_violation THEN
+      RAISE WARNING 'constraint % on public.jobs enforces new writes only: existing rows violate it', added;
+    END;
+  END IF;
+END
+$er$;

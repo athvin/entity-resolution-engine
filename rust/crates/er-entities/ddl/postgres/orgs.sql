@@ -15,6 +15,28 @@ CREATE TABLE IF NOT EXISTS public.orgs (
   PRIMARY KEY (id),
   UNIQUE (name)
 );
+DO $er$
+DECLARE added name;
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint c
+    JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1]
+    WHERE c.conrelid = 'public.orgs'::regclass AND c.contype = 'c'
+      AND cardinality(c.conkey) = 1 AND a.attname = 'state'
+  ) THEN
+    ALTER TABLE public.orgs ADD CHECK (state IN ('provisioning', 'active', 'suspended', 'purging')) NOT VALID;
+    SELECT c.conname INTO added FROM pg_constraint c
+    JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1]
+    WHERE c.conrelid = 'public.orgs'::regclass AND c.contype = 'c'
+      AND cardinality(c.conkey) = 1 AND a.attname = 'state';
+    BEGIN
+      EXECUTE format('ALTER TABLE public.%I VALIDATE CONSTRAINT %I', 'orgs', added);
+    EXCEPTION WHEN check_violation OR foreign_key_violation THEN
+      RAISE WARNING 'constraint % on public.orgs enforces new writes only: existing rows violate it', added;
+    END;
+  END IF;
+END
+$er$;
 CREATE TABLE IF NOT EXISTS public.orgs_history (
   history_id bigserial NOT NULL,
   row_id text NOT NULL,
