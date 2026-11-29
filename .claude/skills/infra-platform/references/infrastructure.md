@@ -735,7 +735,14 @@ Suspend is the cost control (§5.2) and `dev-down` is the purge path [backend-de
 
 Lower environments take real records with no scrub step. The constraint is that a **full-fidelity lake clone is not supported by the engine today**: `er init` records `DATA_PATH` in the catalog and refuses to open one whose env disagrees (the check was `src/er/lake/init.py:180`'s `PreconditionFailure` in the Python implementation, deleted with it; the constraint it enforced stands — restoring a prod catalog into a dev namespace yields a catalog still pointing at `s3://er-prod-lake/...`, and no supported operation re-homes it).
 
-**Path A — export and re-ingest.** What this design builds.
+**Decision (#561, 2026-11-29): not built.** Copying production customer records
+into developer namespaces puts real personal data where the controls are
+weakest, for a convenience no customer workflow needs. Developers test against
+the synthetic and fixture corpora instead (`fixtures/static/`, and the
+generators the scale proofs use). Path A below is kept as the design
+reasoning, not as planned work; `make refresh-dev` does not exist and will not.
+
+**Path A — export and re-ingest.** What this design would have built.
 
 ```
 make refresh-dev DEV=alice ORG=acme
@@ -966,7 +973,7 @@ kubectl -n alice exec deploy/er-api -- df -h /app/.tmp   # NVMe, not the root fi
 - **The edge is actually internal.** From a network without Tailscale, `alice.dev.<domain>` must not connect; over the tailnet it must. And `kubectl get ingress -A` must list `er-web` only — er-api on an Ingress means the §4.1 boundary is fiction.
 - **IMDS is unreachable from pods.** `kubectl exec` into an app pod and curl `169.254.169.254` with a one-second timeout — it must time out. hostNetwork system pods still reach it; that split is the design (§5.6).
 
-**Phase 3 — refresh and spot resilience.** Run `make refresh-dev` and diff golden-record counts against prod. Then terminate a runner node mid-job and confirm the job requeues with `--resume` and completes — this validates the assumption §16 prices spot against. Separately, confirm a spill-heavy run is *not* evicted (§5.3).
+**Phase 3 — spot resilience.** Terminate or drain a runner node mid-job and confirm the job recovers and completes. This validates the assumption §16 prices spot against. Measured on er-dev (#561): a drained `ingest` pod was requeued without spending a try and the job succeeded (batch-orchestration-design §11). Refresh-dev was decided against; see §13. Separately, confirm a spill-heavy run is *not* evicted (§5.3).
 
 **The existing test tiers remain the gate.** `make check` (fmt + clippy + entities-check + test) must pass unchanged, plus `make check-e2e` for the DuckLake + Postgres tiers and `make frontend` for the BFF. The Python-era contract tests named here previously (`test_dockerfile_contract.py`, `test_dbt_profiles.py`) went with the Python tree; the image contract is now asserted by the Dockerfiles' own build-time checks and by `make dev-up` rolling the built tag. The e2e tiers, not the fast one, are what catch cross-module regressions — run them before merging Dockerfile changes.
 
