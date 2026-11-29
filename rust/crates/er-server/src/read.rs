@@ -2006,7 +2006,9 @@ pub fn keys_from_query(raw: Option<&str>) -> Vec<String> {
 
 /// Standardized source records by `record_key` (`readapi.records_by_key`),
 /// snapshot-pinned. Each item is `{record_key, source_system, source_record_id,
-/// attributes:{…}}`. Empty `keys` yields no items.
+/// attributes:{…}}`. Empty `keys` yields no items. An account dataset reads
+/// its own standardized relation, so `attributes` carries the account
+/// columns (#1366).
 ///
 /// # Errors
 /// Propagates the lake query error.
@@ -2014,15 +2016,39 @@ pub fn records_by_key(
     session: &Session,
     snapshot: i64,
     keys: &[String],
+    account: bool,
 ) -> Result<Vec<Value>, String> {
     if keys.is_empty() {
         return Ok(Vec::new());
     }
     // The lake IN-list idiom: the keys cross as one chr(31)-delimited varchar
-    // and split in SQL (duckdb-rs has no LIST binding).
+    // and split in SQL (duckdb-rs has no LIST binding). Each typed row is
+    // serialized first, which keeps the DuckDB-compatible timestamp rendering
+    // and lets one shaping pass serve both entity types.
     let joined = keys.join("\u{1f}");
-    let rows = er_entities::int_std_record::read::by_keys(session.connection(), snapshot, &joined)
-        .map_err(|e| e.to_string())?;
+    let rows: Vec<(String, Value)> = if account {
+        er_entities::acct_int_std_record::read::by_keys(session.connection(), snapshot, &joined)
+            .map_err(|e| e.to_string())?
+            .iter()
+            .map(|r| {
+                (
+                    r.record_key.clone(),
+                    serde_json::to_value(r).unwrap_or(Value::Null),
+                )
+            })
+            .collect()
+    } else {
+        er_entities::int_std_record::read::by_keys(session.connection(), snapshot, &joined)
+            .map_err(|e| e.to_string())?
+            .iter()
+            .map(|r| {
+                (
+                    r.record_key.clone(),
+                    serde_json::to_value(r).unwrap_or(Value::Null),
+                )
+            })
+            .collect()
+    };
     // A deleted record's cell data is no longer served (spec 2.9): delete is
     // stronger than suppress, which keeps the record readable. Protect wins
     // here exactly as in the reconcile corpus: a protected record is never
@@ -2052,10 +2078,10 @@ pub fn records_by_key(
     // top, every other column under `attributes`. Serializing the typed row
     // first keeps the DuckDB-compatible timestamp rendering.
     Ok(rows
-        .iter()
-        .filter(|r| !deleted.contains(&r.record_key))
-        .map(|r| {
-            let Ok(Value::Object(mut all)) = serde_json::to_value(r) else {
+        .into_iter()
+        .filter(|(key, _)| !deleted.contains(key))
+        .map(|(record_key, row)| {
+            let Value::Object(mut all) = row else {
                 return Value::Null;
             };
             let mut top = serde_json::Map::new();
@@ -2066,13 +2092,13 @@ pub fn records_by_key(
             }
             top.insert(
                 "verified".to_string(),
-                Value::from(row_verified.contains(&r.record_key)),
+                Value::from(row_verified.contains(&record_key)),
             );
             top.insert(
                 "verified_attributes".to_string(),
                 Value::Array(
                     cell_verified
-                        .get(&r.record_key)
+                        .get(&record_key)
                         .cloned()
                         .unwrap_or_default()
                         .into_iter()
@@ -2727,6 +2753,7 @@ pub fn merge_group(
     session: &Session,
     snapshot: i64,
     review_id: &str,
+    account: bool,
 ) -> Result<Option<MergeGroup>, String> {
     let rows = match er_entities::review::read::by_id(session.connection(), snapshot, review_id) {
         Ok(rows) => rows,
@@ -2766,7 +2793,7 @@ pub fn merge_group(
     }
     let total = order.len();
     order.truncate(MAX_KEYS);
-    let mut items = records_by_key(session, snapshot, &order)?;
+    let mut items = records_by_key(session, snapshot, &order, account)?;
     for item in &mut items {
         if let Value::Object(map) = item {
             let entity = map

@@ -1,0 +1,24 @@
+kind: statement
+operation: read
+description: "Standardized account records by record key at a pinned snapshot — the account counterpart of int_std_record's by_keys, serving the records and review merge-group reads on an account dataset (#1366). Keys cross as one chr(31)-delimited varchar, the lake IN-list idiom."
+mode: partial
+params:
+  - { name: snapshot, type: bigint }
+  - { name: keys, type: varchar }
+returns:
+  - { name: record_key, type: varchar, nullable: false }
+  - { name: source_system, type: varchar, nullable: false }
+  - { name: source_record_id, type: varchar, nullable: false }
+  - { name: company_name, type: varchar }
+  - { name: company_name_norm, type: varchar }
+  - { name: company_variants, type: list<varchar>, nullable: false }
+  - { name: domain, type: varchar }
+  - { name: domain_norm, type: varchar }
+  - { name: phone_e164, type: varchar }
+  - { name: phone_valid, type: boolean }
+  - { name: addr_street, type: varchar }
+  - { name: addr_city, type: varchar }
+  - { name: addr_region, type: varchar }
+  - { name: addr_postal, type: varchar }
+  - { name: metadata, type: json }
+  - { name: updated_at_source, type: timestamp }

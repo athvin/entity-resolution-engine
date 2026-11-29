@@ -9053,13 +9053,14 @@ async fn records_by_key(
         Ok(dataset) => dataset,
         Err(response) => return *response,
     };
-    with_dataset_lake(dataset, move |session, _dataset| {
+    with_dataset_lake(dataset, move |session, dataset| {
         let snapshot = match read::latest_snapshot(session) {
             Ok(s) => s,
             Err(e) => return detail_err(StatusCode::SERVICE_UNAVAILABLE, format!("lake: {e}")),
         };
         let keys = read::keys_from_query(query.as_deref());
-        match read::records_by_key(session, snapshot, &keys) {
+        let account = dataset.entity_type == "account";
+        match read::records_by_key(session, snapshot, &keys, account) {
             Ok(items) => Json(RecordsByKey { items, snapshot }).into_response(),
             Err(e) => detail_err(StatusCode::SERVICE_UNAVAILABLE, format!("lake read: {e}")),
         }
@@ -9251,12 +9252,13 @@ async fn review_merge_group(
         Ok(dataset) => dataset,
         Err(response) => return *response,
     };
-    with_dataset_lake(dataset, move |session, _dataset| {
+    with_dataset_lake(dataset, move |session, dataset| {
         let snapshot = match read::latest_snapshot(session) {
             Ok(s) => s,
             Err(e) => return detail_err(StatusCode::SERVICE_UNAVAILABLE, format!("lake: {e}")),
         };
-        match read::merge_group(session, snapshot, &review_id) {
+        let account = dataset.entity_type == "account";
+        match read::merge_group(session, snapshot, &review_id, account) {
             Ok(Some(read::MergeGroup::Group { items, total })) => Json(ReviewMergeGroup {
                 items,
                 total,
