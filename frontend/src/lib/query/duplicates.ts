@@ -119,9 +119,19 @@ export function useMatchPreview(org: string, ds: string, enabled: boolean) {
   });
 }
 
+/**
+ * er-server's answer to a written rule (`add_assertion`). The rule is always a
+ * STAGED action: with `apply_now` it is handed to an `apply_corrections` job,
+ * named here, which applies it; without, it waits for the next run. This type
+ * used to say `applied | staged` with an `assertion_id`, which is what the
+ * mock answered and the server never has, so a branch on `applied` was dead
+ * in production and its copy ("queued behind the current run") was what every
+ * real steward saw.
+ */
 export interface AssertionWrite {
-  status: "applied" | "staged";
-  assertion_id?: string;
+  status: "staged";
+  action_id: string;
+  apply_job?: string;
 }
 
 /** Write one durable always/never assertion for an ad-hoc pair. */

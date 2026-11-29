@@ -175,6 +175,23 @@
   }
 }
 
+/* The dialog exits, for the primitive in components/ui/dialog.tsx: Radix
+ * keeps a closing dialog mounted until its exit animation ends, so these are
+ * real exits rather than a removal queue. The reverse of `fade-in` and
+ * `lift-in`, faster than either: an exit gets out of the way. */
+@keyframes fade-out {
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes lift-out {
+  to {
+    opacity: 0;
+    transform: translateY(10px) scale(0.98);
+  }
+}
+
 /* A row folding away as it leaves a list: transform only, so muted text in
  * it never passes through partial opacity (Trap 3), and the axe contrast
  * check reads it at full contrast mid-exit. Paired with `origin-top`. */
@@ -256,6 +273,15 @@
   --animate-rail-fill: bar-grow var(--duration-slow) var(--motion-ease-emphasized) both;
   --animate-rail-fill-y: bar-grow-y var(--duration-slow) var(--motion-ease-emphasized) both;
   --animate-row-leave: row-leave var(--duration-base) var(--motion-ease-exit) both;
+  --animate-fade-out: fade-out var(--duration-fast) var(--motion-ease-exit) both;
+  --animate-lift-out: lift-out var(--duration-fast) var(--motion-ease-exit) both;
+  /* The dialog primitive's entrance: `lift-in` and `fade-in` with `backwards`
+   * fill, not `both`. A finished `both` animation stays attached to the
+   * element, which moved the marketing record dialog's text by a pixel against
+   * its baseline. An entrance should leave nothing behind once it has played.
+   * (The exits keep `both`: they must hold their end until Radix unmounts.) */
+  --animate-dialog-in: lift-in var(--duration-slow) var(--motion-ease-emphasized) backwards;
+  --animate-scrim-in: fade-in var(--duration-base) var(--motion-ease-emphasized) backwards;
   --animate-mark-in: mark-in var(--duration-slow) var(--motion-ease-emphasized) both;
   --animate-working: working 1.1s ease-in-out infinite;
 

@@ -125,6 +125,11 @@ export function ReviewInbox({ org, isSteward }: { org: string; isSteward: boolea
   const ds = useDatasetSlug();
   const [reason, setReason] = useState<string | null>(null);
   const [mergeReview, setMergeReview] = useState<ReviewRow | null>(null);
+  // Open is separate from which review: a closing dialog stays mounted, so the
+  // primitive can play its exit (#1347). Each opening gets a fresh mount, which
+  // is what a fresh draft has always meant here.
+  const [mergeOpen, setMergeOpen] = useState(false);
+  const [mergeOpenings, setMergeOpenings] = useState(0);
   const [bandKey, setBandKey] = useState<string>("all");
   const band = BANDS.find((b) => b.key === bandKey);
   const bandActive = bandKey !== "all";
@@ -571,18 +576,19 @@ export function ReviewInbox({ org, isSteward }: { org: string; isSteward: boolea
 
       {mergeReview !== null && (
         <MergeGroupDialog
+          key={mergeOpenings}
           org={org}
           review={mergeReview}
-          open
+          open={mergeOpen}
           onClose={() => {
-            setMergeReview(null);
+            setMergeOpen(false);
           }}
           onMerged={() => {
             // The bundle carries the review's own match resolution, so the
             // inbox treats this like a verdict: the staged chip moves and the
             // cursor settles on the next item.
             setLastStatus("staged");
-            setMergeReview(null);
+            setMergeOpen(false);
             setCursor((position) => Math.max(0, Math.min(position, rows.length - 2)));
           }}
         />
@@ -647,6 +653,8 @@ export function ReviewInbox({ org, isSteward }: { org: string; isSteward: boolea
               isSteward && active.rec_a_key !== null && active.rec_b_key !== null
                 ? () => {
                     setMergeReview(active);
+                    setMergeOpenings((count) => count + 1);
+                    setMergeOpen(true);
                   }
                 : undefined
             }

@@ -40,8 +40,9 @@ import {
 } from "@/lib/query/reviews";
 import { describeEntityEvent } from "@/lib/domain/entity-events";
 import { splitPreview } from "@/lib/domain/split-preview";
-import { useArrivals, useLeaving } from "@/lib/use-motion";
+import { useArrivals, useLeaving, useObservedChange } from "@/lib/use-motion";
 import { cn } from "@/lib/utils";
+import { MergeReceipt, type MergeRequest } from "./merge-receipt";
 import { UnmergeReceipt, type UnmergeRequest } from "./unmerge-receipt";
 import { FieldHistory } from "./field-history";
 import { EnrichPanel } from "./enrich-panel";
@@ -93,10 +94,13 @@ export function EntityView({ org, entityId }: { org: string; entityId: string })
   const [differencesOnly, setDifferencesOnly] = useState(true);
   const [adopting, setAdopting] = useState<string | null>(null);
   const [adoptFailure, setAdoptFailure] = useState<string | null>(null);
-  const [mergeMessage, setMergeMessage] = useState<string | null>(null);
-  // The last unmerge, as the server answered it: the receipt under the members
-  // list follows its apply job, and then reports what the next read shows.
-  const [unmergeRequest, setUnmergeRequest] = useState<UnmergeRequest | null>(null);
+  // The last unmerge or merge, as the server answered it: the receipt under the
+  // members list follows its apply job, and then reports what the next read
+  // shows. One at a time; the latest request is the one being followed.
+  const [receipt, setReceipt] = useState<
+    { kind: "unmerge"; request: UnmergeRequest } | { kind: "merge"; request: MergeRequest } | null
+  >(null);
+  const unmergeRequest = receipt?.kind === "unmerge" ? receipt.request : null;
   // Members that leave, and history that arrives, while the page is watched
   // (motion.md, "Seen while watching"). Called before the early returns, with
   // `undefined` while loading, so the data landing is not itself a change.
@@ -105,6 +109,9 @@ export function EntityView({ org, entityId }: { org: string; entityId: string })
     (member) => member.record_key,
   );
   const arrivedEvents = useArrivals(query.data?.events.map((event) => event.id));
+  const arrivedMembers = useArrivals(query.data?.members.map((member) => member.record_key));
+  // The source-record count, which a merge or a split changes when it lands.
+  const countSeen = useObservedChange(query.data?.members.length);
   const role = effectiveRole(session.data, org);
   const isSteward = role !== null && ROLE_RANK[role] >= ROLE_RANK.steward;
 
@@ -160,7 +167,16 @@ export function EntityView({ org, entityId }: { org: string; entityId: string })
           </h1>
           <span className="text-muted-foreground font-mono text-xs">{golden.id}</span>
           {members.length > 1 && (
-            <span className="bg-secondary text-secondary-foreground inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs">
+            // Its old value, then its new one, when a merge or split lands:
+            // both real, no count in between.
+            <span
+              key={countSeen}
+              className={cn(
+                "bg-secondary text-secondary-foreground inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs",
+                countSeen > 0 && "animate-rise-in",
+              )}
+              data-testid="source-record-count"
+            >
               <GitMerge className="size-3" />
               {members.length} source records
             </span>
@@ -185,11 +201,6 @@ export function EntityView({ org, entityId }: { org: string; entityId: string })
         <div className="mt-2">
           <TagChips org={org} subjectType="entity" subjectId={golden.id} />
         </div>
-        {mergeMessage && (
-          <p className="text-muted-foreground mt-1 text-xs" data-testid="merge-note">
-            {mergeMessage}
-          </p>
-        )}
       </div>
 
       <MergeRecordsDialog
@@ -199,7 +210,9 @@ export function EntityView({ org, entityId }: { org: string; entityId: string })
         onClose={() => {
           setMergeOpen(false);
         }}
-        onDone={setMergeMessage}
+        onDone={(request) => {
+          setReceipt({ kind: "merge", request });
+        }}
       />
 
       <Card data-testid="entity-golden">
@@ -404,12 +417,15 @@ export function EntityView({ org, entityId }: { org: string; entityId: string })
                       setMarked(new Set());
                       // Nothing is removed here: the split is a lake change and
                       // lands with its apply job. The receipt follows it.
-                      setUnmergeRequest({
-                        status: result.status,
-                        pairs: result.pairs,
-                        applyJob: result.apply_job ?? null,
-                        records,
-                        before: members.map((member) => member.record_key),
+                      setReceipt({
+                        kind: "unmerge",
+                        request: {
+                          status: result.status,
+                          pairs: result.pairs,
+                          applyJob: result.apply_job ?? null,
+                          records,
+                          before: members.map((member) => member.record_key),
+                        },
                       });
                     },
                     onError: (error) => {
@@ -614,6 +630,7 @@ export function EntityView({ org, entityId }: { org: string; entityId: string })
                   className={cn(
                     "border-b last:border-0",
                     leaving && "animate-row-leave origin-top",
+                    !leaving && arrivedMembers.has(member.record_key) && "animate-rise-in",
                   )}
                   aria-hidden={leaving || undefined}
                   // The row goes when its exit has played, not on a timer a
@@ -694,44 +711,43 @@ export function EntityView({ org, entityId }: { org: string; entityId: string })
               ))}
             </tbody>
           </table>
-          {isSteward && members.length > 1 ? (
+          {(isSteward && members.length > 1) || receipt ? (
             // Below the list, so a line appearing never moves a row under the
-            // cursor while records are being ticked. Its height is held, so the
-            // card does not jump either. What the ticked records will do,
-            // until Unmerge is pressed; then what is happening, and what did.
-            <div className="mt-3 min-h-10" data-testid="members-footer">
-              {marked.size > 0 ? (
+            // cursor while records are being ticked. Its height is held while
+            // records can be ticked, so the card does not jump either. What
+            // the ticked records will do, until Unmerge is pressed; then what
+            // is happening, and what did. One position for every state, so a
+            // receipt is never remounted as the member count changes.
+            <div
+              className={cn("mt-3", isSteward && members.length > 1 && "min-h-10")}
+              data-testid="members-footer"
+            >
+              {isSteward && marked.size > 0 ? (
                 <p className="text-muted-foreground text-sm" data-testid="split-preview">
                   {splitPreview(
                     members.map((member) => member.record_key),
                     marked,
                   )}
                 </p>
-              ) : (
-                unmergeRequest && (
-                  <UnmergeReceipt
-                    org={org}
-                    ds={ds}
-                    entityId={entityId}
-                    request={unmergeRequest}
-                    members={members.map((member) => member.record_key)}
-                  />
-                )
-              )}
-            </div>
-          ) : (
-            unmergeRequest && (
-              <div className="mt-3">
+              ) : receipt?.kind === "unmerge" ? (
                 <UnmergeReceipt
                   org={org}
                   ds={ds}
                   entityId={entityId}
-                  request={unmergeRequest}
+                  request={receipt.request}
                   members={members.map((member) => member.record_key)}
                 />
-              </div>
-            )
-          )}
+              ) : receipt?.kind === "merge" ? (
+                <MergeReceipt
+                  org={org}
+                  ds={ds}
+                  entityId={entityId}
+                  request={receipt.request}
+                  members={members.map((member) => member.record_key)}
+                />
+              ) : null}
+            </div>
+          ) : null}
         </CardContent>
       </Card>
 

@@ -18,6 +18,7 @@ import {
 } from "@/lib/query/hooks";
 import { cn } from "@/lib/utils";
 import { useDatasetSlug } from "@/lib/use-dataset-slug";
+import type { MergeRequest } from "./merge-receipt";
 
 /**
  * Ad-hoc "merge these two entities" (design §5.3): search a target, compare
@@ -37,7 +38,8 @@ export function MergeRecordsDialog({
   source: EntityDetail;
   open: boolean;
   onClose: () => void;
-  onDone: (message: string) => void;
+  /** The merge as the server took it: the entity page's receipt follows it. */
+  onDone: (request: MergeRequest) => void;
 }) {
   const ds = useDatasetSlug();
   const [q, setQ] = useState("");
@@ -90,11 +92,16 @@ export function MergeRecordsDialog({
       { kind: "always", a, b, note: "ad-hoc merge from records" },
       {
         onSuccess: (result) => {
-          onDone(
-            result.status === "applied"
-              ? "always-rule written — the merge lands with the reconcile job"
-              : "always-rule staged — queued behind the current run",
-          );
+          onDone({
+            applyJob: result.apply_job ?? null,
+            target: {
+              id: target.data?.golden.id ?? "",
+              name:
+                (target.data && displayName(target.data.golden, entityType)) ||
+                (target.data?.golden.id ?? ""),
+            },
+            before: source.members.map((member) => member.record_key),
+          });
           onClose();
         },
       },

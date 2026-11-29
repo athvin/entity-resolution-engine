@@ -13,6 +13,7 @@ import { useOrgEntityType } from "@/lib/query/config";
 import { displayName, type EntityType } from "@/lib/domain/attributes";
 import { MassEditPanel } from "./mass-edit-panel";
 import { ManualMergeDialog } from "./manual-merge-dialog";
+import { ManualMergeReceipt, type ManualMergeRequest } from "./manual-merge-receipt";
 import { useDatasetSlug } from "@/lib/use-dataset-slug";
 
 function useDebounced(value: string, ms: number): string {
@@ -89,7 +90,7 @@ export function RecordsBrowser({ org }: { org: string }) {
   const canMerge = role === "steward" || role === "admin";
   const [selectedIds, setSelectedIds] = useState<ReadonlySet<string>>(new Set());
   const [mergeOpen, setMergeOpen] = useState(false);
-  const [mergedMessage, setMergedMessage] = useState<string | null>(null);
+  const [mergeRequest, setMergeRequest] = useState<ManualMergeRequest | null>(null);
 
   function toggleSelected(id: string) {
     setSelectedIds((current) => {
@@ -196,11 +197,7 @@ export function RecordsBrowser({ org }: { org: string }) {
           </Button>
         </div>
       )}
-      {mergedMessage !== null && (
-        <p className="text-sm" role="status" data-testid="manual-merge-done">
-          {mergedMessage}
-        </p>
-      )}
+      {mergeRequest !== null && <ManualMergeReceipt org={org} ds={ds} request={mergeRequest} />}
 
       {/* Header row, desktop only — the virtual rows below mirror these columns. */}
       <div className="text-muted-foreground hidden gap-3 border-b px-3 pb-2 text-xs font-medium tracking-wide uppercase lg:flex lg:items-center">
@@ -285,8 +282,8 @@ export function RecordsBrowser({ org }: { org: string }) {
         onClose={() => {
           setMergeOpen(false);
         }}
-        onDone={(message) => {
-          setMergedMessage(message);
+        onDone={(request) => {
+          setMergeRequest(request);
           setSelectedIds(new Set());
         }}
       />

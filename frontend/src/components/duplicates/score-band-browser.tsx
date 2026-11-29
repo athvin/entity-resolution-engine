@@ -38,9 +38,9 @@ export function ScoreBandBrowser({ org, isSteward }: { org: string; isSteward: b
       {
         onSuccess: (result) => {
           setLastWrite(
-            result.status === "applied"
-              ? `never-rule written for ${row.rec_a_key} · ${row.rec_b_key} — the split lands with the reconcile job`
-              : `never-rule staged for ${row.rec_a_key} · ${row.rec_b_key} — queued behind the current run`,
+            result.apply_job
+              ? `never-rule written for ${row.rec_a_key} · ${row.rec_b_key} — the split lands when its apply job finishes`
+              : `never-rule staged for ${row.rec_a_key} · ${row.rec_b_key} — it applies with the next run`,
           );
         },
       },

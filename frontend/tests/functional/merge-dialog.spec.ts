@@ -2,6 +2,7 @@ import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
 
 import { DS, login, USERS } from "./helpers";
+import { animationsSettled, recordAnimations, seenAnimations } from "./motion";
 
 /**
  * The editable review merge (spec unit 2.8), end to end through the BFF
@@ -123,9 +124,28 @@ test.describe("review merge dialog", () => {
     expect(posted.overrides).toEqual([{ attribute: "given_name", value: "Bob" }]);
   });
 
+  // The dialog motion contract (#1347): the primitive lifts in and drops out,
+  // Radix holds a closing dialog until its exit ends, and Escape part-way
+  // through the entrance still closes it.
+  test("Escape during the entrance closes it, and it leaves rather than vanishing", async ({
+    page,
+  }) => {
+    await recordAnimations(page);
+    await page.getByTestId("open-merge-dialog").click();
+    await expect(page.getByTestId("merge-group-dialog")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("merge-group-dialog")).toHaveCount(0);
+    const seen = await seenAnimations(page);
+    expect(seen).toContain("lift-in");
+    expect(seen).toContain("lift-out");
+  });
+
   test("the open dialog passes the axe bar the reviews screen is held to", async ({ page }) => {
     await page.getByTestId("open-merge-dialog").click();
     await expect(page.getByTestId("merge-group-table")).toBeVisible();
+    // The dialog lifts in (#1347): audit what a person reads once it has
+    // arrived, not a frame of muted text part-way through its fade.
+    await animationsSettled(page);
     const results = await new AxeBuilder({ page })
       .withTags(["wcag2a", "wcag2aa"])
       .include('[data-testid="merge-group-dialog"]')

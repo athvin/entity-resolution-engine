@@ -1,16 +1,8 @@
 "use client";
 
-import { useEffect } from "react";
-import Link from "next/link";
-import { useQueryClient } from "@tanstack/react-query";
-
-import { JobRail } from "@/components/runs/pipeline-rail";
 import { formatKeys } from "@/lib/domain/entity-events";
-import { departures } from "@/lib/domain/split-preview";
-import { useJob } from "@/lib/query/hooks";
-import { queryKeys } from "@/lib/query/keys";
-import { useObservedChange } from "@/lib/use-motion";
-import { cn } from "@/lib/utils";
+import { arrivals, departures } from "@/lib/domain/split-preview";
+import { ACTIVE_JOB, JobFollow, ReceiptLine, useApplyJob } from "./job-receipt";
 
 /** What the steward asked for, as the server answered it. */
 export interface UnmergeRequest {
@@ -24,18 +16,15 @@ export interface UnmergeRequest {
   before: string[];
 }
 
-const ACTIVE = new Set(["queued", "dispatching", "running", "retrying", "canceling"]);
-
 /**
  * The line under the members list after an unmerge: what was asked for, the
  * job that will do it, and then what actually happened.
  *
- * Nothing is removed when Unmerge is pressed. The split is a lake change, so
- * it lands when its `apply_corrections` job reconciles (design §4), and the
- * page says so, following the job on its compact rail. When the job is seen to
- * finish, the entity is read again, and the receipt reports what that read
- * shows rather than what was planned: re-clustering decides where the records
- * go, and the larger fragment keeps the entity's id.
+ * Nothing is removed when Unmerge is pressed. The split lands when its
+ * `apply_corrections` job reconciles, and the receipt follows that job. When
+ * it finishes, the entity is read again, and the receipt reports what that
+ * read shows rather than what was planned: re-clustering decides where the
+ * records go, and the larger fragment keeps the entity's id.
  */
 export function UnmergeReceipt({
   org,
@@ -55,12 +44,13 @@ export function UnmergeReceipt({
   if (request.status === "staged" || request.applyJob === null) {
     return (
       <ReceiptLine
+        testId="unmerge-receipt-text"
         text={`Unmerge staged: ${rules} wait${request.pairs === 1 ? "s" : ""} for the current run, and the split lands when it finishes.`}
       />
     );
   }
   return (
-    <AppliedReceipt
+    <AppliedUnmerge
       org={org}
       ds={ds}
       entityId={entityId}
@@ -72,7 +62,7 @@ export function UnmergeReceipt({
   );
 }
 
-function AppliedReceipt({
+function AppliedUnmerge({
   org,
   ds,
   entityId,
@@ -89,64 +79,30 @@ function AppliedReceipt({
   rules: string;
   members: readonly string[];
 }) {
-  const job = useJob(org, ds, applyJob);
-  const state = job.data?.state;
-  const queryClient = useQueryClient();
-  // The job finishing is when the entity changes, so read it again then. The
-  // read, not the plan, decides what the receipt says next.
-  useEffect(() => {
-    if (state === "succeeded") {
-      void queryClient.invalidateQueries({ queryKey: queryKeys.entity(org, ds, entityId) });
-    }
-  }, [state, queryClient, org, ds, entityId]);
-
+  const { job, reread } = useApplyJob(org, ds, entityId, applyJob);
+  const state = job?.state;
   const left = departures(request.before, members);
   const split = formatKeys(request.records);
   const leaves = request.records.length === 1 ? "splits" : "split";
   let text: string;
-  if (state === undefined || ACTIVE.has(state)) {
+  if (state === undefined || ACTIVE_JOB.has(state)) {
     text = `Unmerge requested: ${rules} written. ${split} ${leaves} off when the apply job finishes.`;
   } else if (state === "succeeded") {
-    text =
-      left.length > 0
+    text = !reread
+      ? "The apply job finished. Reading the entity again…"
+      : left.length > 0
         ? `Split: ${formatKeys(left)} left this entity.`
-        : "The apply job finished. Reading the entity again…";
+        : arrivals(request.before, members).length > 0
+          ? "The apply job finished, and this entity changed in another way: see its members."
+          : "The apply job finished, and this entity's members did not change.";
   } else {
     const one = request.pairs === 1;
     text = `The apply job ${state}. The never-match rule${one ? " is" : "s are"} recorded, so the next run applies ${one ? "it" : "them"}.`;
   }
-
   return (
     <div className="flex flex-col gap-2" data-testid="unmerge-receipt">
-      <ReceiptLine text={text} />
-      {job.data && ACTIVE.has(job.data.state) && (
-        <span className="flex items-center gap-3">
-          <JobRail org={org} ds={ds} job={job.data} />
-          <Link
-            href={`/${org}/${ds}/runs/${applyJob}`}
-            className="text-muted-foreground shrink-0 text-xs hover:underline"
-            data-testid="unmerge-receipt-job"
-          >
-            watch →
-          </Link>
-        </span>
-      )}
+      <ReceiptLine testId="unmerge-receipt-text" text={text} />
+      <JobFollow org={org} ds={ds} job={job} />
     </div>
-  );
-}
-
-/** One sentence that rises in each time it changes while watched (muted text moves; it never fades). */
-function ReceiptLine({ text }: { text: string }) {
-  const seen = useObservedChange(text);
-  return (
-    <p className="text-muted-foreground text-sm" role="status">
-      <span
-        key={seen}
-        className={cn("inline-block", seen > 0 && "animate-rise-in")}
-        data-testid="unmerge-receipt-text"
-      >
-        {text}
-      </span>
-    </p>
   );
 }

@@ -136,9 +136,34 @@ action that is really a job.
   reports what that read shows (`departures`), not what was planned, because
   re-clustering decides where records go. The departed rows fold away and the
   history's new line rises in.
-- **A merge does the same with `arrivals`** (#1347).
+- **A merge does the same with `arrivals`.** "Merge with…" and the manual
+  merge follow their apply jobs (`records/merge-receipt.tsx`,
+  `manual-merge-receipt.tsx`). The records that arrive rise into the list,
+  and the source-record count changes from its old value to its new one.
+  The shared parts (follow the job, re-read the entity, the rising sentence)
+  are in `records/job-receipt.tsx`.
+- **The departing row's own `animationend` removes it**, with a 2s fallback.
+  A timer alone lost the exit on CI's Linux WebKit, which held the frame for
+  ~940ms after the exit class landed. Test the class being applied (a
+  MutationObserver), not the animation clock.
 - **To test it,** unmerge in a watch org: the mock's split waits for its
   apply job, as on the server. Elsewhere it lands at once.
+
+### Dialogs
+
+`components/ui/dialog.tsx` lifts in and drops out: `lift-in` and `fade-in`
+on open, then `lift-out` and `fade-out` on close, which are faster and use
+the exit easing. Radix holds a closing dialog until its exit ends.
+
+- **Keep a closing dialog mounted.** Close it with `open={false}`; do not
+  unmount it on close (`{x && <Dialog …>}`), or the exit never plays. Key it
+  per opening if each opening needs fresh state; the review inbox's merge
+  dialog does both.
+- **An axe check on an open dialog waits for `animationsSettled`,** so it
+  reads the dialog a person reads.
+
+The hand-rolled dialogs share the entrance but have no exit. Moving them
+onto the primitive is #1378.
 
 ### Page transitions
 
