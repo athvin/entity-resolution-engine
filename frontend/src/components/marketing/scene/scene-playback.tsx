@@ -59,11 +59,17 @@ export function ScenePlayback({ target, label }: { target: string; label: string
       aria-label={label}
       data-testid={`${target}-replay`}
       onClick={() => {
+        // Rewind rather than cancel (#1281). cancel() drops the effect at once,
+        // so the element shows its resting (final) style, while the restarted
+        // animation stays pending until the next frame. On a busy page WebKit
+        // can go seconds without one, and Replay showed the finished picture
+        // the whole time. Rewinding keeps the effect: `both` fill holds the first
+        // keyframe immediately, frame or not.
         document
           .getElementById(target)
           ?.getAnimations({ subtree: true })
           .forEach((animation) => {
-            animation.cancel();
+            animation.currentTime = 0;
             animation.play();
           });
       }}
