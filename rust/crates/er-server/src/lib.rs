@@ -4149,6 +4149,24 @@ async fn publish_config_version(
     }
     let config_path = d.config_path.clone();
 
+    // The publish EVENT, for the rebuild's idempotency key (#530): this version,
+    // the version it replaces, and when that one was published. Keyed on the
+    // version alone, republishing an earlier version — the documented rollback —
+    // matched its first publish's key, got that long-finished job back, and ran
+    // no rebuild, so the bad version's results stayed. The replaced version's
+    // own publish time makes each publish distinct (a v1 → v2 → v1 → v2 cycle
+    // included), while a retried request still sees the same prior and dedupes.
+    let publish_event = match d.active_config_version {
+        Some(prior) => {
+            let stamp = match pg::get_config_version(&client, &d.id, prior).await {
+                Ok(row) => row.and_then(|r| r.published_at).unwrap_or_default(),
+                Err(e) => return pg_err(e),
+            };
+            format!("{version}:from:{prior}@{stamp}")
+        }
+        None => format!("{version}:from:none"),
+    };
+
     // Refuse publishing to a suspended/provisioning org or dataset atomically.
     if org_row.state != "active" {
         return (
@@ -4199,11 +4217,11 @@ async fn publish_config_version(
     }
 
     let mut jobs_enqueued = Vec::new();
-    let rebuild_key = format!("publish:{version}:rebuild");
+    let rebuild_key = format!("publish:{publish_event}:rebuild");
     let rebuild_params = json!({ "skip_ingest": true });
     match tier {
         Some("C") => {
-            let train_key = format!("publish:{version}:train");
+            let train_key = format!("publish:{publish_event}:train");
             match pg::enqueue(
                 &client,
                 &org_row.id,
