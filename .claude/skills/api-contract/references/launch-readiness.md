@@ -48,6 +48,12 @@ The derivation over-approximates: a helper's every status counts.
   canonical attributes the docs page lists. Arbitrary schemas and a third entity
   model are **not** planned until a customer needs one (#547's decision); what
   each stage supports per type is the matrix below.
+- **Online resolve** (`POST …/resolve`): one record per call, 413 above 32 KiB
+  serialized (64 KiB body). Resolve calls do **not** count toward the record
+  allowance, because they write nothing; if request metering arrives, resolve is a
+  per-call candidate. Measured on er-dev at about 520k standardized records:
+  p50 2.09 s, p95 2.20 s (#1365). That is per-request corpus setup, owned by
+  #1429.
 - **Size:** 10,000 records per JSON push; one file import up to the deployment's
   import cap (256 MiB default); larger files through uploads — 64 MiB parts,
   10,000 parts, 24 h session.

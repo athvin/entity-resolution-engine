@@ -10153,6 +10153,9 @@
           "409": {
             "$ref": "#/components/responses/Error409"
           },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
           "422": {
             "$ref": "#/components/responses/Error422"
           },
