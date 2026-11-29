@@ -102,8 +102,7 @@ async fn store(state: &AppState, data: &Submission) -> Result<(), StatusCode> {
     if !validated(data) {
         return Err(StatusCode::UNPROCESSABLE_ENTITY);
     }
-    let dsn = state.dsn.as_deref().ok_or_else(db_problem)?;
-    let client = pg::connect(dsn).await.map_err(|_| db_problem())?;
+    let client = db_client(state).await?;
     let id = &data.id;
     let topic = data.topic.as_str();
     let name = data.name.trim();
@@ -301,6 +300,12 @@ async fn apply_events(
                 report_unresolved(
                     &update::provider_event(client, id, attempt, state, reason).await?,
                 );
+            } else if event.kind == "DeliveryDelay"
+                && let Some(id) = event.mail.tags.contact_submission.first()
+                && Uuid::parse_str(id).is_ok()
+            {
+                // Keep the original deadline so a prolonged delay still pages.
+                tracing::warn!(receipt = %id, "SES deferred delivery of a contact submission");
             }
         } else {
             tracing::error!(
