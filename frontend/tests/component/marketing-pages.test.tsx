@@ -93,7 +93,7 @@ describe("the content pages", () => {
     ] as const) {
       const { unmount } = render(<Page />);
       expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
-      expect(document.body).toHaveTextContent("Last updated 20 November 2026");
+      expect(document.body).toHaveTextContent("Last updated 28 November 2026");
       expect(document.body).not.toHaveTextContent("TODO");
       expect(meta.robots).toEqual({ index: false, follow: true });
       expect(MARKETING_UNLISTED_PATHS).toContain(path);

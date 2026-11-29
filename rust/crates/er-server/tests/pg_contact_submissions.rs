@@ -53,11 +53,11 @@ async fn receipt_is_unique_and_late_delivery_cannot_settle_a_newer_attempt() {
     assert_eq!(rows[0].state, "pending");
     let rows = update::claim(&second).await.unwrap();
     assert_eq!(rows[0].attempt, 2);
-    assert!(
+    assert_eq!(
         update::provider_event(&first, id, 1, "delivered", "")
             .await
-            .unwrap()
-            .is_empty()
+            .unwrap(),
+        Vec::new(),
     );
     assert_eq!(
         update::provider_event(&first, id, 2, "delivered", "")
@@ -66,11 +66,11 @@ async fn receipt_is_unique_and_late_delivery_cannot_settle_a_newer_attempt() {
             .state,
         "delivered"
     );
-    assert!(
+    assert_eq!(
         update::settle(&first, id, 2, "submitted", "")
             .await
-            .unwrap()
-            .is_empty()
+            .unwrap(),
+        Vec::new(),
     );
     assert_eq!(
         read::needs_attention(&first).await.unwrap()[0].total,

@@ -38,6 +38,7 @@ import { PRICING_CONFIG } from "@/lib/pricing/config";
 import { CANONICAL_ORIGIN, MARKETING_PATHS, MARKETING_UNLISTED_PATHS } from "@/lib/site/routes";
 
 vi.mock("next/navigation", () => ({
+  useSearchParams: () => new URLSearchParams(),
   usePathname: () => "/product",
   notFound: () => {
     throw new Error("notFound");

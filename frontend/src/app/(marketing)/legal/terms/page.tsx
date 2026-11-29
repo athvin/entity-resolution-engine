@@ -29,7 +29,7 @@ export default function TermsPage() {
   return (
     <Page testId="page-legal-terms" crumb={{ path: "/legal/terms", label: "Terms of service" }}>
       <PageIntro
-        eyebrow="Legal · Last updated 20 November 2026"
+        eyebrow="Legal · Last updated 28 November 2026"
         title="Terms of service"
         lead="These terms apply when you or your organisation use DupeZero. If your organisation has signed a separate agreement with us, that agreement applies where it differs from these terms."
       />

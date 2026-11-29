@@ -325,6 +325,10 @@ Treat both as scheduled debt. The policy rationale and the retirement checklist:
 
 ## Common workflows
 
+**Enable website and account email.** Use the
+[contact email procedure](references/contact-email.md) for Workspace inboxes,
+SES activation, verified delivery, and recovery.
+
 **A workload needs to read a bucket or a secret.** A role trusting
 `pods.eks.amazonaws.com`, an `aws_eks_pod_identity_association` for its
 namespace and ServiceAccount, and a least-privilege policy. Not IRSA, not the
