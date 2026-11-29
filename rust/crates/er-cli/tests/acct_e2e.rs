@@ -1065,3 +1065,152 @@ fn acct_golden_overrides_survive_correction_and_a_full_run() {
     assert_eq!(golden(&pinned_entity)[1], "dialog-choice.example");
     let _ = std::fs::remove_dir_all(&tmp);
 }
+
+/// #1372: the account arms of incremental match, the correction pass and `er
+/// profile` (`account: true`), none of which a test exercised. A full run lands
+/// the crm delivery; vendors then arrives as a new batch, which
+/// `run_match_incremental` scores as the delta against the account corpus.
+#[test]
+fn acct_incremental_match_correction_and_profile_run_on_the_account_lake() {
+    if !enabled() {
+        eprintln!("skipping Account DuckLake e2e (set DEDUPE_E2E_DUCKLAKE=1 to run)");
+        return;
+    }
+    let tmp = std::env::temp_dir().join(format!("er_cli_acct_incr_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    std::fs::create_dir_all(tmp.join("data")).unwrap();
+    let session = er_cli::open_lake(
+        &tmp.join("catalog.ducklake").to_string_lossy(),
+        &tmp.join("data").to_string_lossy(),
+    )
+    .unwrap();
+    let config =
+        load_config_str(&std::fs::read_to_string(repo_fixture("acct_base/config.yaml")).unwrap())
+            .unwrap();
+    let read =
+        |s: &str| std::fs::read_to_string(repo_fixture(&format!("acct_base/{s}.csv"))).unwrap();
+    let model_json = std::fs::read_to_string(repo_fixture("acct_model_v1.json")).unwrap();
+    let tf_csv = repo_fixture("acct_model_v1.tf.csv");
+    let model = er_cli::MatchModel {
+        settings_json: &model_json,
+        tf_csv_path: Path::new(&tf_csv),
+        model_version: "acct_v1",
+        tf_snapshot_id: "ACCTTFSNAP0000000000000001",
+    };
+    er_cli::run_all(
+        &session,
+        &config,
+        &er_cli::PipelineInputs {
+            mode: "full",
+            rebuild_reason: None,
+            segment: None,
+            lexicon: &[],
+            ignore_words: &[],
+            deliveries: &[("crm".to_string(), read("crm"))],
+            model: &model,
+            run_id: "01ACCTINCRBASE00000000000000",
+            ingested_at: "2026-03-01 00:00:00",
+            scored_at: "2026-03-01 00:00:00",
+            run_at: "2026-03-01 00:00:00",
+        },
+    )
+    .unwrap();
+    let count = |sql: &str| -> usize { session.query_strings(sql).unwrap()[0][0].parse().unwrap() };
+    let crm_records = count("select count(*) from lake.main.acct_int_std_records");
+    assert!(crm_records > 0);
+
+    // Incremental match: the vendors batch is the delta, scored against the
+    // account corpus (run_match_partial's account arm).
+    let vendors = read("vendors");
+    let vendor_rows = vendors.lines().skip(1).filter(|l| !l.is_empty()).count();
+    er_cli::run_ingest(
+        &session,
+        &config,
+        "vendors",
+        &vendors,
+        "01ACCTINCRBATCH0000000000000",
+        "2026-03-02 00:00:00",
+        false,
+    )
+    .unwrap();
+    er_cli::run_standardize(&session, &config, "2026-03-02 00:00:00").unwrap();
+    let delta = er_cli::run_match_incremental(
+        &session,
+        &config,
+        &model,
+        config.thresholds.review_low,
+        "01ACCTINCRBATCH0000000000000",
+        "2026-03-02 00:00:00",
+    )
+    .unwrap();
+    assert_eq!(delta.mode, "incremental", "{:?}", delta.full_reason);
+    assert_eq!(
+        delta.delta_records, vendor_rows,
+        "exactly the vendors batch is scored"
+    );
+    assert_eq!(delta.corpus_records, crm_records + vendor_rows);
+    assert!(
+        count(
+            "select count(*) from lake.main.match_scores s \
+             join lake.main.acct_int_std_records a on a.record_key = s.rec_a_key"
+        ) > 0,
+        "the scores pair account records"
+    );
+
+    // The correction pass on the account lake re-resolves and re-assembles.
+    er_cli::run_correct(
+        &session,
+        &config,
+        "01ACCTINCRCORRECT00000000000",
+        "2026-03-03 00:00:00",
+    )
+    .unwrap();
+    let entities = count("select count(distinct entity_id) from lake.main.entity_membership");
+    let goldens = count("select count(*) from lake.main.acct_golden_records");
+    assert_eq!(
+        goldens, entities,
+        "one account golden row per entity after correction"
+    );
+    assert_eq!(
+        count("select count(*) from lake.main.entity_membership"),
+        crm_records + vendor_rows,
+        "every account record is a member"
+    );
+
+    // `er profile` with `account: true`: the account standardized and golden
+    // relations, never the person ones.
+    for (subject, column) in [
+        (er_cli::profile::Subject::Standardized, "domain_norm"),
+        (er_cli::profile::Subject::Golden, "company_name"),
+    ] {
+        let report = er_cli::profile::run_profile(
+            &session,
+            &er_cli::profile::ProfileInputs {
+                subject,
+                source: None,
+                tier: 1,
+                options: &dedupe_core::profile::ProfileOptions {
+                    exact_distinct: true,
+                    sample: None,
+                },
+                account: true,
+                captured_at: "2026-03-04 00:00:00",
+                ingest_batch_id: None,
+            },
+        )
+        .unwrap();
+        assert!(report.row_count > 0, "{}", report.subject);
+        let columns: Vec<&str> = report
+            .columns
+            .iter()
+            .map(|c| c.column_name.as_str())
+            .collect();
+        assert!(columns.contains(&column), "{}: {columns:?}", report.subject);
+        assert!(
+            !columns.contains(&"given_name"),
+            "{}: {columns:?}",
+            report.subject
+        );
+    }
+    let _ = std::fs::remove_dir_all(&tmp);
+}

@@ -73,6 +73,7 @@ mod pg_env_filter;
 mod pg_export_profile_acct_dag;
 mod pg_exports;
 mod pg_golden_read;
+mod pg_golden_routes_acct;
 mod pg_history;
 mod pg_http;
 mod pg_ignore_words;
