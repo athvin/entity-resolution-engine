@@ -14,6 +14,7 @@ import type { EntityDetail, GoldenRecord } from "@/lib/query/hooks";
 import { queryKeys } from "@/lib/query/keys";
 import { useMergeGroupSubmit } from "@/lib/query/merge-group";
 import { useDatasetSlug } from "@/lib/use-dataset-slug";
+import type { ManualMergeRequest } from "./manual-merge-receipt";
 
 /**
  * Manual group merge (spec 2.10): entities the steward selected in the records
@@ -35,7 +36,8 @@ export function ManualMergeDialog({
   selected: GoldenRecord[];
   open: boolean;
   onClose: () => void;
-  onDone: (message: string) => void;
+  /** The merge as the server took it: the records page's receipt follows it. */
+  onDone: (request: ManualMergeRequest) => void;
 }) {
   const ds = useDatasetSlug();
   const entityType = useOrgEntityType(org, ds);
@@ -75,9 +77,18 @@ export function ManualMergeDialog({
 
   function confirm() {
     if (payload === null || "error" in payload) return;
+    const survivor = sides.find((side) => side.record.id === survivorId);
     submit.mutate(payload, {
-      onSuccess: () => {
-        onDone("merge staged — the reconcile job applies it");
+      onSuccess: (result) => {
+        // The records page's receipt follows the job the merge was handed to.
+        onDone({
+          applyJob: result.apply_job ?? null,
+          survivor: {
+            id: survivorId ?? "",
+            name:
+              (survivor && displayName(survivor.detail.golden, entityType)) || (survivorId ?? ""),
+          },
+        });
         onClose();
       },
     });

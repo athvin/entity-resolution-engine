@@ -174,6 +174,76 @@ const FAILED_AT = { "01jm000000000000000000000b": "assemble" };
 const TEARDOWN_TASK = "finish";
 
 /**
+ * Register the `apply_corrections` job a steward write hands its staged actions
+ * to (`apply_now`), as er-server does, and say what lands when it succeeds.
+ *
+ * In a watch org the job runs, one task per ledger poll, and `apply` runs when
+ * it succeeds. Elsewhere nothing runs: the job is born succeeded and nothing
+ * changes, because the mock does not model a reconcile outside the watch orgs.
+ * Those orgs are shared by journeys running in parallel on all three device
+ * projects, and one that changed membership would race the others. Born
+ * succeeded rather than queued, so it never holds the org's writer slot that
+ * Run-now waits on.
+ */
+function registerApplyJob(org, apply) {
+  const id = `01jmapply${String(Object.values(state.jobs).flat().length).padStart(4, "0")}`;
+  const watched = WATCH_ORGS.has(org);
+  (state.jobs[org] ??= []).unshift({
+    id,
+    org_id: org,
+    kind: "apply_corrections",
+    params: { skip_ingest: true },
+    state: watched ? "queued" : "succeeded",
+    priority: 0,
+    idempotency_key: null,
+    run_id: watched ? null : id,
+    attempt: watched ? 0 : 1,
+    max_attempts: 3,
+    error_class: null,
+    error_detail: null,
+  });
+  if (watched) {
+    state.advancing[id] = -1;
+    state.pendingApplies[id] = apply;
+  }
+  return id;
+}
+
+/** The entity in `org` that holds `recordKey` right now, if any. */
+function entityHolding(org, recordKey) {
+  for (const row of state.golden[org] ?? []) {
+    const detail = entityDetail(org, row.id);
+    if (detail?.members.some((member) => member.record_key === recordKey)) return row.id;
+  }
+  return null;
+}
+
+/**
+ * Merge the entities holding `keys` into the one holding `survivorKey`, as the
+ * next reconcile would: the survivor absorbs their members and records a
+ * `member_added` event for them; each absorbed entity is retired into it.
+ */
+function applyMerge(org, survivorKey, keys, runId) {
+  const survivor = entityHolding(org, survivorKey);
+  if (!survivor) return;
+  const target = `${org}/${survivor}`;
+  for (const key of keys) {
+    const other = entityHolding(org, key);
+    if (!other || other === survivor) continue;
+    const moving = entityDetail(org, other)?.members ?? [];
+    (state.absorbed[target] ??= []).push(...moving);
+    state.mergedInto[`${org}/${other}`] = survivor;
+    (state.entityEvents[target] ??= []).push({
+      id: `01jmmerge${runId.slice(-8)}${String(state.entityEvents[target].length)}`,
+      run_id: runId,
+      event_type: "member_added",
+      details: { member_keys: moving.map((member) => member.record_key).sort() },
+      occurred_at: "2026-11-28T12:00:00Z",
+    });
+  }
+}
+
+/**
  * Apply an unmerge as the next reconcile would: the split-off keys leave the
  * entity, and the entity's history gains the reconciler's own event for it.
  */
@@ -391,8 +461,13 @@ export function initialState() {
     // the record keys split off, the splits still waiting on their apply job,
     // and the history events the applied ones wrote.
     unmerged: {},
-    pendingSplits: {},
     entityEvents: {},
+    // `org/entity` -> member rows absorbed from entities merged into it, and
+    // `org/entity` -> the entity it was merged into (it is retired: a 404).
+    absorbed: {},
+    mergedInto: {},
+    // Apply job id -> what lands when it succeeds (registerApplyJob).
+    pendingApplies: {},
     // Per-org dataset rows; `datasetsFor` seeds each org's on first read.
     // Only `datasets-dev` declares its own, because it is the one org with
     // more than the convergence sweep's single `default`.
@@ -1562,6 +1637,8 @@ function entityDetail(org, entityId) {
   const rows = state.golden[org] ?? [];
   const golden = rows.find((row) => row.id === entityId);
   if (!golden) return null;
+  // Merged into another entity: retired, as the reconciler leaves it.
+  if (state.mergedInto[`${org}/${entityId}`]) return null;
   const index = rows.indexOf(golden);
   const multi = index % 3 === 0; // every third entity has two source records
   let members = [
@@ -1628,6 +1705,7 @@ function entityDetail(org, entityId) {
   // built from the full list, so index math above never sees a hole), and the
   // split's own history event follows the built ones.
   const key = `${org}/${entityId}`;
+  members = [...members, ...(state.absorbed[key] ?? [])];
   const extracted = state.unmerged[key];
   if (extracted) members = members.filter((member) => !extracted.has(member.record_key));
   for (const event of state.entityEvents[key] ?? []) {
@@ -2764,11 +2842,11 @@ const server = http.createServer((req, res) => {
         job.state = state.advancing[job.id] >= stages.length ? "succeeded" : "running";
         job.run_id = job.id;
         job.attempt = 1;
-        // An unmerge's apply job: the split lands when the job does.
-        const split = state.pendingSplits[job.id];
-        if (job.state === "succeeded" && split) {
-          applySplit(split.key, split.records, job.id);
-          delete state.pendingSplits[job.id];
+        // A steward write's apply job: its change lands when the job does.
+        const apply = state.pendingApplies[job.id];
+        if (job.state === "succeeded" && apply) {
+          apply(job.id);
+          delete state.pendingApplies[job.id];
         }
       }
       return send(res, 200, { tasks: mockTasks(job, state.clearedFrom, state.advancing) });
@@ -3187,6 +3265,20 @@ const server = http.createServer((req, res) => {
         }
         action_ids.push("mock-resolve");
       }
+      // `apply_now` hands the batch to an apply job (`StagedBatchApplied`); a
+      // review's merge stages deliberately and waits for the next run
+      // (`StagedBatch`). This mock used to answer the second shape for both.
+      if (body.apply_now === true) {
+        const apply_job = registerApplyJob(org, (runId) => {
+          applyMerge(
+            org,
+            body.master,
+            records.filter((key) => key !== body.master),
+            runId,
+          );
+        });
+        return send(res, 200, { status: "staged", action_ids, apply_job });
+      }
       state.stagedCount[org] = (state.stagedCount[org] ?? 0) + action_ids.length;
       return send(res, 200, { status: "staged", action_ids });
     }
@@ -3254,12 +3346,25 @@ const server = http.createServer((req, res) => {
         note: typeof body.note === "string" ? body.note : null,
       };
       (state.assertions[match[1]] ??= []).unshift(assertion);
+      // The server's answer (`add_assertion`): the rule is a STAGED action,
+      // with the `apply_corrections` job it was handed to when `apply_now`
+      // (`StagedApplied`), and none when not (`staged_response`). This mock
+      // used to answer `applied` with no job, so the merge dialog's copy only
+      // ever exercised a branch production never reaches.
+      const action_id = `${assertion.assertion_id}-action`;
+      if (body.apply_now !== true) {
+        return send(res, 201, { status: "staged", action_id, pending_until_next_reconcile: false });
+      }
+      const apply_job = registerApplyJob(match[1], (runId) => {
+        if (assertion.kind === "always") {
+          applyMerge(match[1], assertion.rec_a_key, [assertion.rec_b_key], runId);
+        }
+      });
       return send(res, 201, {
-        status: "applied",
-        applied: "add_assertion",
-        assertion_id: assertion.assertion_id,
-        kind: assertion.kind,
-        pending_until_next_reconcile: true,
+        status: "staged",
+        action_id,
+        pending_until_next_reconcile: false,
+        apply_job,
       });
     }
     if (
@@ -4599,34 +4704,13 @@ const server = http.createServer((req, res) => {
       }
       // The server's `UnmergeApplied`: one never-rule per record split off (each
       // against the one member it keeps), the staged actions, and the
-      // `apply_corrections` job that will reconcile them. The job is a real row
-      // here. In a watch org it runs, one task per ledger poll, and the split
-      // lands when it succeeds, as it does on the server. Elsewhere nothing
-      // runs, so the split is applied at once and the job is born succeeded.
+      // `apply_corrections` job that will reconcile them (registerApplyJob:
+      // in a watch org the split lands when that job succeeds).
       const org = match[1];
       const key = `${org}/${match[2]}`;
-      const jobId = `01jmapply${String(Object.values(state.jobs).flat().length).padStart(4, "0")}`;
-      const watched = WATCH_ORGS.has(org);
-      (state.jobs[org] ??= []).unshift({
-        id: jobId,
-        org_id: org,
-        kind: "apply_corrections",
-        params: { skip_ingest: true },
-        state: watched ? "queued" : "succeeded",
-        priority: 0,
-        idempotency_key: null,
-        run_id: watched ? null : jobId,
-        attempt: watched ? 0 : 1,
-        max_attempts: 3,
-        error_class: null,
-        error_detail: null,
+      const jobId = registerApplyJob(org, (runId) => {
+        applySplit(key, records, runId);
       });
-      if (watched) {
-        state.advancing[jobId] = -1;
-        state.pendingSplits[jobId] = { key, records };
-      } else {
-        applySplit(key, records, jobId);
-      }
       return send(res, 200, {
         status: "applied",
         pairs: records.length,
