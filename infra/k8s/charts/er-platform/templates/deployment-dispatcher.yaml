@@ -50,7 +50,7 @@ spec:
       #
       # The ceiling is still bounded by the DEPLOY: `Recreate` means the new
       # pod waits for this one to go, and the CI deploy runs
-      # `helm upgrade --wait --timeout 10m`. 60s is nowhere near that now, but
+      # `helm upgrade --wait`. 60s is nowhere near that now, but
       # the two numbers still have to move together if this is ever raised.
       terminationGracePeriodSeconds: {{ .Values.dispatcher.terminationGracePeriodSeconds }}
       securityContext:

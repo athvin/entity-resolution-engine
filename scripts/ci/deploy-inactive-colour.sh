@@ -20,7 +20,7 @@
 # deploy-provision-namespace.sh; empty renders no TargetGroupBinding.
 #
 # Inputs (env): CI_NAMESPACE, LIVE, TARGET, FIRST, LIVE_API, LIVE_WEB,
-# NEW_API, NEW_WEB, FS, AP; optional PLATFORM_VALUES, TARGET_GROUP_ARN.
+# NEW_API, NEW_WEB, FS, AP, MIGRATION_HELM_TIMEOUT_MINUTES; optional PLATFORM_VALUES, TARGET_GROUP_ARN.
 set -euo pipefail
 
 # §3.5's refusal, at the boundary where it cannot be bypassed: a deploy passes
@@ -71,5 +71,5 @@ if [ "$FIRST" != "true" ]; then
 	)
 fi
 helm upgrade --install er-platform infra/k8s/charts/er-platform \
-	"${args[@]}" --atomic --wait --timeout 10m
+	"${args[@]}" --atomic --wait --timeout "${MIGRATION_HELM_TIMEOUT_MINUTES:?set the migration Helm timeout}m"
 kubectl -n "$CI_NAMESPACE" rollout status "deploy/web-api-$TARGET" --timeout=5m

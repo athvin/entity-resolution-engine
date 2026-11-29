@@ -42,6 +42,7 @@ from __future__ import annotations
 
 import subprocess
 import sys
+from pathlib import Path
 
 try:
     import yaml
@@ -137,6 +138,19 @@ def main() -> int:
             "webIngressFromVpc.enabled=true",
         ]
     )
+
+    # A healthy migration took 13 minutes on er-dev. If Helm or Actions
+    # expires first, it rolls back before observing the Job's real result.
+    deploy = yaml.safe_load(Path(".github/workflows/deploy.yml").read_text())
+    helm_minutes = int(deploy["env"]["MIGRATION_HELM_TIMEOUT_MINUTES"])
+    for job in platform:
+        if job["kind"] == "Job" and "helm.sh/hook" in job["metadata"].get("annotations", {}):
+            deadline = job["spec"].get("activeDeadlineSeconds")
+            if deadline is not None and deadline >= helm_minutes * 60:
+                raise ValueError(f"{job['metadata']['name']} can outlive the {helm_minutes}m Helm wait")
+    for name in ("deploy-dev", "deploy-prod"):
+        if deploy["jobs"][name]["timeout-minutes"] <= 2 * helm_minutes:
+            raise ValueError(f"{name} needs time for the Helm wait and atomic rollback")
 
     pods = pod_templates(platform)
     services = [d for d in platform if d.get("kind") == "Service"]
