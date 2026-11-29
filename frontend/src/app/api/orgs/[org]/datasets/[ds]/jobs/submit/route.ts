@@ -4,7 +4,11 @@ import { z } from "zod";
 import { BffFailure, forward, requireDatasetAccess, respond } from "@/lib/bff/proxy";
 
 const submitSchema = z.object({
-  kind: z.enum(["run_all_full", "run_all_incremental", "correct", "train"]),
+  // `apply_corrections` applies the staged steward decisions (#1348). A
+  // steward already starts one with every `apply_now` write, so this adds no
+  // privilege; it is what lets the review inbox apply a queue of keyboard
+  // verdicts, which nothing else drains (`resolve_review` only stages).
+  kind: z.enum(["run_all_full", "run_all_incremental", "correct", "train", "apply_corrections"]),
   params: z.record(z.string(), z.unknown()).optional(),
   /** Client-generated intent id; makes double-taps and mobile retries safe. */
   intent: z.string().min(8).max(64),

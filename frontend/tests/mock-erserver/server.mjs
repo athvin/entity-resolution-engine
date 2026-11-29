@@ -2793,7 +2793,16 @@ const server = http.createServer((req, res) => {
       };
       (state.jobs[match[1]] ??= []).unshift(job);
       // In a watch org the job runs, one task per ledger poll (WATCH_ORGS).
-      if (WATCH_ORGS.has(match[1]) && kind !== "train") state.advancing[job.id] = -1;
+      if (WATCH_ORGS.has(match[1]) && kind !== "train") {
+        state.advancing[job.id] = -1;
+        // An apply job drains the staged steward queue when it succeeds.
+        if (kind === "apply_corrections") {
+          const org = match[1];
+          state.pendingApplies[job.id] = () => {
+            state.stagedCount[org] = 0;
+          };
+        }
+      }
       return send(res, 202, job);
     }
     if (
@@ -3194,17 +3203,15 @@ const server = http.createServer((req, res) => {
             ? "resolved_no_match"
             : "dismissed";
       state.metrics[org].open_reviews = Math.max(0, state.metrics[org].open_reviews - 1);
-      // Every third resolution reports "staged" so the honest chips get exercised.
-      const resolvedCount = (state.reviews[org] ?? []).filter((r) => r.status !== "open").length;
-      const staged = resolvedCount % 3 === 0;
-      if (staged) state.stagedCount[org] = (state.stagedCount[org] ?? 0) + 1;
+      // The server's answer (`resolve_review` -> `staged_response`): every
+      // decision is a staged action, waiting for an apply job to drain it.
+      // This mock used to answer `applied` two times in three, so the inbox's
+      // chips mostly showed a state no real decision ever reaches.
+      state.stagedCount[org] = (state.stagedCount[org] ?? 0) + 1;
       return send(res, 200, {
-        status: staged ? "staged" : "applied",
-        applied: "resolve_review",
-        review_id: row.id,
-        resolution: body.resolution,
-        assertion_id: body.resolution === "dismiss" ? null : `01jmassertnew${row.id.slice(-4)}`,
-        pending_until_next_reconcile: !staged,
+        status: "staged",
+        action_id: `${row.id}-resolve`,
+        pending_until_next_reconcile: false,
       });
     }
     // The merge dialog's group read (spec 2.8): the union of BOTH sides'

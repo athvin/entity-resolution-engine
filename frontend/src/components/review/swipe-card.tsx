@@ -3,7 +3,10 @@
 import { useAnimate, useReducedMotion } from "motion/react";
 import { motion, useMotionValue, useTransform } from "motion/react";
 
+import { useActiveThresholds } from "@/lib/query/config";
 import type { Resolution, ReviewRow } from "@/lib/query/reviews";
+import { useDatasetSlug } from "@/lib/use-dataset-slug";
+import { BandScale } from "./band-scale";
 import { FieldCompareGrid } from "./field-compare-grid";
 import { WaterfallChart } from "./waterfall-chart";
 import { confidenceLabel, REASON_COPY } from "./decision-panel";
@@ -37,6 +40,8 @@ export function SwipeCard({ org, review, onResolve }: SwipeCardProps) {
   // rather than calm it; the card flying off on its own is the autonomous
   // movement the preference is actually about.
   const reduced = useReducedMotion();
+  const ds = useDatasetSlug();
+  const thresholds = useActiveThresholds(org, ds);
 
   function commit(resolution: Resolution, toX: number) {
     if (reduced) {
@@ -91,6 +96,17 @@ export function SwipeCard({ org, review, onResolve }: SwipeCardProps) {
           {REASON_COPY[review.reason] ?? review.reason}
         </span>
       </div>
+      {review.match_probability !== null && (
+        <div className="min-h-[4.5rem]">
+          {thresholds && (
+            <BandScale
+              probability={review.match_probability}
+              shown={confidenceLabel(review.confidence)}
+              thresholds={thresholds}
+            />
+          )}
+        </div>
+      )}
       <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto">
         {/* Stacked, not the desktop table: three columns do not fit a thumb. */}
         <FieldCompareGrid

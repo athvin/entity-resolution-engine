@@ -48,10 +48,17 @@ export interface ReviewPage {
   unscored_hidden?: number;
 }
 
+/**
+ * er-server's answer to a single review decision (`resolve_review`): always a
+ * STAGED steward action, never applied by this request, and with no job. It
+ * waits in the staged queue until an `apply_corrections` job drains it, and
+ * only an `apply_now` write (or the inbox's "Apply them now") starts one. The
+ * type used to say `applied | staged`, copied from a mock that answered
+ * `applied` two times in three.
+ */
 export interface ResolveResult {
-  status: "applied" | "staged";
-  assertion_id?: string | null;
-  apply_job?: string;
+  status: "staged";
+  action_id: string;
 }
 
 /** A confidence band on the inbox: `null` on either side means unbounded. */

@@ -168,7 +168,7 @@ test.describe("mass update (steward)", () => {
 test.describe("manual merge of arbitrary records", () => {
   // The merge POST bumps the org's stagedCount, so the journey runs on
   // merge-dev — the same reason merge-dialog.spec.ts does — because acme-dev's
-  // "3 decisions queued" banner is asserted verbatim by reviews.spec.ts. The
+  // "3 decisions waiting to be applied" banner is asserted verbatim by reviews.spec.ts. The
   // viewer test mutates nothing and stays: viewer membership exists only on
   // acme-dev.
   const MERGE_ORG = "merge-dev";

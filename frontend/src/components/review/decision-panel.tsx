@@ -4,7 +4,10 @@ import { Check, GitMerge, SkipForward, X } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { useActiveThresholds } from "@/lib/query/config";
 import type { Resolution, ReviewRow } from "@/lib/query/reviews";
+import { useDatasetSlug } from "@/lib/use-dataset-slug";
+import { BandScale } from "./band-scale";
 import { FieldCompareGrid } from "./field-compare-grid";
 import { WaterfallChart } from "./waterfall-chart";
 
@@ -55,6 +58,8 @@ export function DecisionPanel({
   onOpenMerge,
   recommendation,
 }: DecisionPanelProps) {
+  const ds = useDatasetSlug();
+  const thresholds = useActiveThresholds(org, ds);
   return (
     <Card className="flex h-full flex-col" data-testid="decision-panel">
       <CardHeader className="p-4 pb-2 lg:p-6 lg:pb-2">
@@ -72,6 +77,19 @@ export function DecisionPanel({
         <p className="text-muted-foreground text-xs">
           {REASON_COPY[review.reason] ?? review.reason}
         </p>
+        {review.match_probability !== null && (
+          // Its height is held while the thresholds load, so the evidence
+          // below does not jump when the scale arrives.
+          <div className="min-h-[4.5rem] pt-2">
+            {thresholds && (
+              <BandScale
+                probability={review.match_probability}
+                shown={confidenceLabel(review.confidence)}
+                thresholds={thresholds}
+              />
+            )}
+          </div>
+        )}
       </CardHeader>
       <CardContent className="flex min-h-0 flex-1 flex-col gap-4 p-4 pt-2 lg:p-6 lg:pt-2">
         <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto">
