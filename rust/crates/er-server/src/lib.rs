@@ -16497,7 +16497,7 @@ async fn merge_group(
         .map(|o| o.attribute.as_str())
         .collect();
     if override_attrs.len() != body.overrides.len()
-        || !override_attrs.iter().all(|a| OVERRIDABLE_ATTRS.contains(a))
+        || !override_attrs.iter().all(|a| any_overridable(a))
     {
         return detail_err(
             StatusCode::UNPROCESSABLE_ENTITY,
@@ -16532,6 +16532,18 @@ async fn merge_group(
         Ok(row) => row,
         Err(r) => return *r,
     };
+    if let Some(a) = override_attrs
+        .iter()
+        .find(|a| !dataset_overridable(&d.entity_type).contains(a))
+    {
+        return detail_err(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            format!(
+                "'{a}' is not an overridable golden field of a {} dataset",
+                d.entity_type
+            ),
+        );
+    }
     let manual = body.review_id.is_none();
     let note = if manual {
         "manual merge (no detected group)"
@@ -16664,21 +16676,43 @@ async fn merge_group(
     }
 }
 
-/// The 11 overridable golden columns (er-golden SCALAR + ADDRESS); the mass-update
-/// API only accepts these.
-const OVERRIDABLE_ATTRS: [&str; 11] = [
-    "given_name",
-    "family_name",
-    "email",
-    "phone_e164",
-    "birth_date",
-    "addr_number",
-    "addr_street",
-    "addr_unit",
-    "addr_city",
-    "addr_region",
-    "addr_postal",
-];
+/// Whether either entity type has `attribute` as an overridable golden column:
+/// the shape check before the dataset is known. [`dataset_overridable`] then
+/// holds each attribute to the dataset's own type (#1370).
+fn any_overridable(attribute: &str) -> bool {
+    er_cli::PERSON_OVERRIDABLE_GOLDEN_ATTRS.contains(&attribute)
+        || er_cli::ACCT_OVERRIDABLE_GOLDEN_ATTRS.contains(&attribute)
+}
+
+/// The overridable golden columns of a dataset's entity type.
+fn dataset_overridable(entity_type: &str) -> &'static [&'static str] {
+    if entity_type == "account" {
+        &er_cli::ACCT_OVERRIDABLE_GOLDEN_ATTRS
+    } else {
+        &er_cli::PERSON_OVERRIDABLE_GOLDEN_ATTRS
+    }
+}
+
+#[cfg(test)]
+mod overridable_tests {
+    use super::{any_overridable, dataset_overridable};
+
+    /// #1370: an account dataset accepts its own golden columns and refuses the
+    /// person-only ones; a person dataset is unchanged.
+    #[test]
+    fn each_entity_type_overrides_its_own_golden_columns() {
+        for attr in ["company_name", "domain", "phone_e164", "addr_postal"] {
+            assert!(dataset_overridable("account").contains(&attr), "{attr}");
+            assert!(any_overridable(attr), "{attr}");
+        }
+        for attr in ["given_name", "birth_date", "addr_unit"] {
+            assert!(!dataset_overridable("account").contains(&attr), "{attr}");
+            assert!(dataset_overridable("person").contains(&attr), "{attr}");
+        }
+        assert!(!dataset_overridable("person").contains(&"company_name"));
+        assert!(!any_overridable("survivorship_version"));
+    }
+}
 
 #[derive(Deserialize)]
 struct MassUpdateItem {
@@ -16717,7 +16751,7 @@ async fn mass_update(
     if !body
         .items
         .iter()
-        .all(|i| !i.entity_id.is_empty() && OVERRIDABLE_ATTRS.contains(&i.attribute.as_str()))
+        .all(|i| !i.entity_id.is_empty() && any_overridable(&i.attribute))
     {
         return detail_err(
             StatusCode::UNPROCESSABLE_ENTITY,
@@ -16752,6 +16786,19 @@ async fn mass_update(
         Ok(row) => row,
         Err(r) => return *r,
     };
+    if let Some(i) = body
+        .items
+        .iter()
+        .find(|i| !dataset_overridable(&d.entity_type).contains(&i.attribute.as_str()))
+    {
+        return detail_err(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            format!(
+                "'{}' is not an overridable golden field of a {} dataset",
+                i.attribute, d.entity_type
+            ),
+        );
+    }
     let mut action_ids = Vec::new();
     for item in &body.items {
         let action = if item.clear {

@@ -2554,9 +2554,8 @@ pub fn preview_transform(
         .collect())
 }
 
-/// The 11 overridable golden columns (er-golden SCALAR + ADDRESS) — the set
-/// both golden-override arms accept, entity-keyed and record-keyed alike.
-const OVERRIDABLE_GOLDEN_ATTRS: [&str; 11] = [
+/// The 11 overridable PERSON golden columns (er-golden SCALAR + ADDRESS).
+pub const PERSON_OVERRIDABLE_GOLDEN_ATTRS: [&str; 11] = [
     "given_name",
     "family_name",
     "email",
@@ -2569,6 +2568,36 @@ const OVERRIDABLE_GOLDEN_ATTRS: [&str; 11] = [
     "addr_region",
     "addr_postal",
 ];
+
+/// The 7 overridable ACCOUNT golden columns: every `acct_golden_records` value
+/// column (#1370).
+pub const ACCT_OVERRIDABLE_GOLDEN_ATTRS: [&str; 7] = [
+    "company_name",
+    "domain",
+    "phone_e164",
+    "addr_street",
+    "addr_city",
+    "addr_region",
+    "addr_postal",
+];
+
+/// The golden columns a steward may override on a lake of this entity type.
+#[must_use]
+pub fn overridable_golden_attrs(entity_type: er_config::EntityType) -> &'static [&'static str] {
+    if entity_type.is_person() {
+        &PERSON_OVERRIDABLE_GOLDEN_ATTRS
+    } else {
+        &ACCT_OVERRIDABLE_GOLDEN_ATTRS
+    }
+}
+
+/// Whether either entity type can override `attribute`: the drain's check. The
+/// API already refused an attribute the dataset's type does not have, and an
+/// assembly applies only its own type's columns.
+fn is_overridable_golden_attr(attribute: &str) -> bool {
+    PERSON_OVERRIDABLE_GOLDEN_ATTRS.contains(&attribute)
+        || ACCT_OVERRIDABLE_GOLDEN_ATTRS.contains(&attribute)
+}
 
 /// Apply one drained steward action to the lake (the control plane's
 /// `staged_steward_actions`, dispatched when the org's writer lock is free):
@@ -2716,7 +2745,7 @@ pub fn apply_staged_action_labeled(
             create_ddl_table(session, "golden_overrides")?;
             let entity_id = field("entity_id");
             let attribute = field("attribute");
-            if !entity_id.is_empty() && OVERRIDABLE_GOLDEN_ATTRS.contains(&attribute) {
+            if !entity_id.is_empty() && is_overridable_golden_attr(attribute) {
                 let value = if kind == "clear_field" {
                     None
                 } else {
@@ -2748,7 +2777,7 @@ pub fn apply_staged_action_labeled(
             create_ddl_table(session, "golden_record_overrides")?;
             let record_key = field("record_key");
             let attribute = field("attribute");
-            if !record_key.is_empty() && OVERRIDABLE_GOLDEN_ATTRS.contains(&attribute) {
+            if !record_key.is_empty() && is_overridable_golden_attr(attribute) {
                 let value = action.get("value").and_then(serde_json::Value::as_str);
                 er_entities::golden_record_override::delete::clear(
                     session.connection(),
