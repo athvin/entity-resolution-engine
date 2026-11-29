@@ -376,8 +376,11 @@ pub struct ResolveCandidate {
 #[derive(Debug, Clone, serde::Serialize, utoipa::ToSchema)]
 pub struct ResolveResult {
     pub candidates: Vec<ResolveCandidate>,
-    /// The best candidate's band, or `reject` when there are none — the single
-    /// value a form or an ingestion pipeline actually branches on.
+    /// The single value a form or an ingestion pipeline branches on: the best
+    /// candidate's band (`auto_merge` / `review`), `reject` when there are none,
+    /// or `ambiguous` when candidates in two or more different entities each
+    /// clear `auto_merge` — the record would merge into either, so no one
+    /// entity is the answer and a person should decide.
     pub decision: String,
     /// The lake snapshot the corpus was read at, so a caller can tell whether it
     /// resolved against fresh data.
@@ -438,10 +441,16 @@ pub fn resolve_record(
     settings.retain_intermediate = true;
 
     // The corpus. A lake that has never standardized has nothing to match
-    // against, which is a legitimate answer rather than a failure.
-    let corpus = match session.register_lake_table("int_std_records", "int_std_records") {
+    // against, which is a legitimate answer rather than a failure. An account
+    // dataset's standardized corpus is its own relation (#529).
+    let corpus_rel = if config.entity_type.is_person() {
+        "int_std_records"
+    } else {
+        "acct_int_std_records"
+    };
+    let corpus = match session.register_lake_table(corpus_rel, corpus_rel) {
         Ok(handle) => handle,
-        Err(e) if is_missing_table(&e.to_string(), "int_std_records") => {
+        Err(e) if is_missing_table(&e.to_string(), corpus_rel) => {
             return Ok(ResolveResult {
                 candidates: Vec::new(),
                 decision: "reject".to_string(),
@@ -487,7 +496,11 @@ pub fn resolve_record(
              now() as created_at,
              now() as updated_at"
     ))?;
-    build_int_std_records(session, config, raw, LEXICON, std, "1970-01-01 00:00:00")?;
+    if config.entity_type.is_person() {
+        build_int_std_records(session, config, raw, LEXICON, std, "1970-01-01 00:00:00")?;
+    } else {
+        build_acct_int_std_records(session, config, raw, std, "1970-01-01 00:00:00")?;
+    }
 
     let probe = session.register_table(std, std)?;
     let corpus_concat = dedupe_core::predict::materialize_concat(session, &corpus)?;
@@ -583,15 +596,27 @@ pub fn resolve_record(
     session.execute_batch(&format!("drop table if exists {raw}"))?;
     session.execute_batch(&format!("drop table if exists {std}"))?;
 
-    let decision = candidates
-        .first()
-        .map_or("reject", |c| c.band.as_str())
-        .to_string();
+    let decision = decide(&candidates).to_string();
     Ok(ResolveResult {
         candidates,
         decision,
         snapshot: session.latest_snapshot_version().unwrap_or(0),
     })
+}
+
+/// The resolve decision over candidates sorted best-first: `ambiguous` when
+/// `auto_merge` candidates span two or more entities (an unreconciled record
+/// counts as its own), otherwise the best candidate's band, or `reject`.
+fn decide(candidates: &[ResolveCandidate]) -> &str {
+    let merging: std::collections::BTreeSet<&str> = candidates
+        .iter()
+        .filter(|c| c.band == "auto_merge")
+        .map(|c| c.entity_id.as_deref().unwrap_or(c.record_key.as_str()))
+        .collect();
+    if merging.len() > 1 {
+        return "ambiguous";
+    }
+    candidates.first().map_or("reject", |c| c.band.as_str())
 }
 
 /// Which threshold band a probability falls in. The same three-band policy the
@@ -5135,6 +5160,47 @@ fn stage_match_labels(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn cand(key: &str, entity: Option<&str>, band: &str) -> ResolveCandidate {
+        ResolveCandidate {
+            record_key: key.to_string(),
+            entity_id: entity.map(str::to_string),
+            match_probability: 0.0,
+            confidence: 0,
+            band: band.to_string(),
+            evidence: serde_json::Value::Null,
+        }
+    }
+
+    #[test]
+    fn resolve_decision_is_ambiguous_only_across_entities() {
+        assert_eq!(decide(&[]), "reject");
+        // Two strong candidates in ONE entity: a clean merge.
+        let one = [
+            cand("a:1", Some("E1"), "auto_merge"),
+            cand("a:2", Some("E1"), "auto_merge"),
+        ];
+        assert_eq!(decide(&one), "auto_merge");
+        // In two entities: the record would merge into either.
+        let two = [
+            cand("a:1", Some("E1"), "auto_merge"),
+            cand("a:2", Some("E2"), "auto_merge"),
+        ];
+        assert_eq!(decide(&two), "ambiguous");
+        // An unreconciled strong candidate is its own entity.
+        let loose = [
+            cand("a:1", Some("E1"), "auto_merge"),
+            cand("a:3", None, "auto_merge"),
+        ];
+        assert_eq!(decide(&loose), "ambiguous");
+        // A second entity only in review does not make it ambiguous.
+        let review = [
+            cand("a:1", Some("E1"), "auto_merge"),
+            cand("a:2", Some("E2"), "review"),
+        ];
+        assert_eq!(decide(&review), "auto_merge");
+        assert_eq!(decide(&[cand("a:2", Some("E2"), "review")]), "review");
+    }
 
     #[test]
     fn prior_fingerprint_only_treats_the_absent_runs_relation_as_empty() {

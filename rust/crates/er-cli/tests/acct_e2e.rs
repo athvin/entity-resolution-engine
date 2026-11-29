@@ -255,6 +255,57 @@ fn acct_run_all_clusters_accounts_and_assembles_golden() {
         );
     }
 
+    // #529: online resolve works on an account dataset — the probe is
+    // standardized as an account and scored against acct_int_std_records. A
+    // re-keyed copy of Acme lands in Acme's entity; a stranger matches nothing.
+    let model = er_cli::MatchModel {
+        settings_json: &model_json,
+        tf_csv_path: Path::new(&tf_csv),
+        model_version: "acct_v1",
+        tf_snapshot_id: "ACCTTFSNAP0000000000000001",
+    };
+    let acme = serde_json::json!({
+        "crm_id": "c-new", "company": "ACME, Inc", "website": "acme.com",
+        "phone": "415.555.0100", "street": "1 Main St", "city": "Springfield",
+        "state": "CA", "zip": "90001", "last_modified": "2026-03-04"
+    });
+    let hit = er_cli::resolve_record(
+        &session,
+        &config,
+        &model,
+        "crm",
+        &acme,
+        er_cli::Dictionaries::default(),
+        10,
+    )
+    .unwrap();
+    let best = hit
+        .candidates
+        .first()
+        .unwrap_or_else(|| panic!("Acme resolves: {hit:?}"));
+    assert_eq!(
+        best.entity_id.as_deref(),
+        by_rk.get("crm:c1").map(String::as_str),
+        "{hit:?}"
+    );
+    assert_ne!(hit.decision, "reject", "{hit:?}");
+    let stranger = serde_json::json!({
+        "crm_id": "c-x", "company": "Zyxwv Holdings", "website": "zyxwv.example",
+        "phone": "212-555-9999", "street": "77 Nowhere Ln", "city": "Lakeview",
+        "state": "WA", "zip": "98001", "last_modified": "2026-03-04"
+    });
+    let miss = er_cli::resolve_record(
+        &session,
+        &config,
+        &model,
+        "crm",
+        &stranger,
+        er_cli::Dictionaries::default(),
+        10,
+    )
+    .unwrap();
+    assert_eq!(miss.decision, "reject", "{miss:?}");
+
     let _ = std::fs::remove_dir_all(&tmp);
 }
 

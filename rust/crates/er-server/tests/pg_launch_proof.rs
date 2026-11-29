@@ -408,6 +408,76 @@ async fn a_tenant_configures_ingests_resolves_and_reads_back_with_its_own_key() 
         "{detail}"
     );
 
+    // --- 4b. Resolve an unsaved record over HTTP (#529) --------------------
+    // A re-keyed copy of a delivered crm record resolves into that record's
+    // entity; a stranger is a reject; the status map holds.
+    let mut probe = crm[0].clone();
+    let original = format!("crm:{}", probe["crm_id"].as_str().unwrap());
+    probe["crm_id"] = json!("C-PROBE");
+    let (status, resolved) = json_call(
+        &router,
+        "POST",
+        &format!("{base}/resolve"),
+        &key,
+        Some(json!({"source": "crm", "record": probe})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{resolved}");
+    let candidates = resolved["candidates"].as_array().unwrap();
+    assert!(
+        candidates
+            .iter()
+            .any(|c| c["record_key"] == original.as_str()),
+        "the copy finds its original: {resolved}"
+    );
+    assert!(
+        ["auto_merge", "review"].contains(&resolved["decision"].as_str().unwrap()),
+        "{resolved}"
+    );
+    assert!(resolved["snapshot"].as_i64().unwrap() > 0, "{resolved}");
+    let stranger = json!({
+        "crm_id": "C-STRANGER", "first_name": "Zebulon", "last_name": "Quixwright",
+        "email_address": "zq@nowhere.invalid", "phone": "(212) 555-9999",
+        "street_address": "77 Nowhere Ln", "city": "Lakeview", "state": "WA",
+        "zip": "98001", "dob": "1901-01-01", "last_modified": "2024-02-01 00:00:00"
+    });
+    let (status, miss) = json_call(
+        &router,
+        "POST",
+        &format!("{base}/resolve"),
+        &key,
+        Some(json!({"source": "crm", "record": stranger})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{miss}");
+    assert_eq!(miss["decision"], "reject", "{miss}");
+    let (status, undeclared) = json_call(
+        &router,
+        "POST",
+        &format!("{base}/resolve"),
+        &key,
+        Some(json!({"source": "nope", "record": {"crm_id": "x"}})),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "an undeclared source: {undeclared}"
+    );
+    assert!(
+        undeclared["detail"].as_str().unwrap().contains("crm"),
+        "names the declared sources: {undeclared}"
+    );
+    let (status, _) = json_call(
+        &router,
+        "POST",
+        &format!("{base}/resolve"),
+        &key,
+        Some(json!({"source": "crm", "record": ["not", "an", "object"]})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+
     // --- 5. A redelivery is accepted and changes nothing --------------------
     let reply = upload("billing").await;
     let again = settle(

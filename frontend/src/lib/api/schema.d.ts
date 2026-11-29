@@ -4519,8 +4519,11 @@ export interface components {
         ResolveResult: {
             candidates: components["schemas"]["ResolveCandidate"][];
             /**
-             * @description The best candidate's band, or `reject` when there are none — the single
-             *     value a form or an ingestion pipeline actually branches on.
+             * @description The single value a form or an ingestion pipeline branches on: the best
+             *     candidate's band (`auto_merge` / `review`), `reject` when there are none,
+             *     or `ambiguous` when candidates in two or more different entities each
+             *     clear `auto_merge` — the record would merge into either, so no one
+             *     entity is the answer and a person should decide.
              */
             decision: string;
             /**

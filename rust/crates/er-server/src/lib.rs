@@ -8460,7 +8460,22 @@ struct ResolveIn {
 /// The payload goes through the same standardization and the same model the
 /// batch path uses, so an online decision and a batch one agree. The response
 /// carries the per-comparison evidence, so a caller can explain the decision it
-/// just made.
+/// just made. Person and account datasets both resolve, each against its own
+/// standardized corpus.
+///
+/// `decision` is `auto_merge`, `review` or `reject` — the best candidate's band
+/// under the dataset's thresholds — or `ambiguous` when candidates in two or
+/// more different entities each clear `auto_merge`, so a person should decide.
+///
+/// Statuses: `409` while the dataset is not yet resolvable (no model or no
+/// published config — a full run fixes it, as does an org or dataset that is
+/// not active); `422` for a source the active config does not declare (the
+/// detail lists the declared ones) or a `record` that is not an object; `500`
+/// for a model or lake that will not load.
+///
+/// During a run, resolve reads the last committed lake snapshot, never a
+/// half-written one; `snapshot` names it, so a caller can tell whether a newer
+/// run has landed since.
 async fn resolve_record(
     principal: Principal,
     State(state): State<AppState>,
@@ -8506,7 +8521,7 @@ async fn resolve_record(
         .await
     {
         Ok(Ok(body)) => Json::<er_cli::ResolveResult>(body).into_response(),
-        Ok(Err(msg)) => detail_err(StatusCode::CONFLICT, msg),
+        Ok(Err((status, msg))) => detail_err(status, msg),
         Err(e) => detail_err(
             StatusCode::INTERNAL_SERVER_ERROR,
             format!("resolve task panicked: {e}"),
@@ -8520,19 +8535,37 @@ fn resolve_blocking(
     source: &str,
     record: &Value,
     limit: usize,
-) -> Result<er_cli::ResolveResult, String> {
+) -> Result<er_cli::ResolveResult, (StatusCode, String)> {
+    // The status map (#529): 409 when the dataset is not yet resolvable (no
+    // model, no published config — a full run fixes it), 422 when the request
+    // names a source the active config does not declare, 500 for anything the
+    // caller cannot act on (an unreadable model, a lake that will not open).
+    let not_ready = |m: String| (StatusCode::CONFLICT, m);
+    let internal = |m: String| (StatusCode::INTERNAL_SERVER_ERROR, m);
     let s = |k: &str| env.get(k).and_then(Value::as_str).filter(|v| !v.is_empty());
-    let model_path =
-        s("ER_MODEL_PATH").ok_or("no model yet (ER_MODEL_PATH); run a full run first")?;
-    let tf_path = s("ER_TF_PATH").ok_or("no model yet (ER_TF_PATH); run a full run first")?;
-    let config_path = s("ER_CONFIG_PATH").ok_or("org env missing ER_CONFIG_PATH")?;
+    let model_path = s("ER_MODEL_PATH")
+        .ok_or_else(|| not_ready("no model yet (ER_MODEL_PATH); run a full run first".into()))?;
+    let tf_path = s("ER_TF_PATH")
+        .ok_or_else(|| not_ready("no model yet (ER_TF_PATH); run a full run first".into()))?;
+    let config_path = s("ER_CONFIG_PATH")
+        .ok_or_else(|| not_ready("no published config yet (ER_CONFIG_PATH)".into()))?;
 
     let settings_json =
-        std::fs::read_to_string(model_path).map_err(|e| format!("read model: {e}"))?;
+        std::fs::read_to_string(model_path).map_err(|e| internal(format!("read model: {e}")))?;
     let config_text =
-        std::fs::read_to_string(config_path).map_err(|e| format!("read config: {e}"))?;
+        std::fs::read_to_string(config_path).map_err(|e| internal(format!("read config: {e}")))?;
     let config = er_config::load_config_str(&config_text)
-        .map_err(|e| format!("config: {}", errfmt::chain(&e)))?;
+        .map_err(|e| internal(format!("config: {}", errfmt::chain(&e))))?;
+    if !config.sources.contains_key(source) {
+        let known: Vec<&str> = config.sources.keys().map(String::as_str).collect();
+        return Err((
+            StatusCode::UNPROCESSABLE_ENTITY,
+            format!(
+                "source {source:?} is not declared in the active config (declared: {})",
+                known.join(", ")
+            ),
+        ));
+    }
     // The same reader the run's work order uses (#856), so the probe and the
     // run standardize against byte-identical dictionaries.
     let dictionary = |key: &str, ignore_words: bool| {
@@ -8540,11 +8573,11 @@ fn resolve_blocking(
             .map(|p| er_cli::read_dictionary_file(std::path::Path::new(p), ignore_words))
             .transpose()
             .map(Option::unwrap_or_default)
-            .map_err(|e| format!("{e:#}"))
+            .map_err(|e| internal(format!("{e:#}")))
     };
     let lexicon = dictionary("ER_LEXICON_PATH", false)?;
     let ignore_words = dictionary("ER_IGNORE_WORDS_PATH", true)?;
-    let session = crate::schema::open_lake_env(env)?;
+    let session = crate::schema::open_lake_env(env).map_err(internal)?;
     let model = er_cli::MatchModel {
         settings_json: &settings_json,
         tf_csv_path: std::path::Path::new(tf_path),
@@ -8563,7 +8596,7 @@ fn resolve_blocking(
         },
         limit,
     )
-    .map_err(|e| format!("{e:#}"))
+    .map_err(|e| internal(format!("{e:#}")))
 }
 
 /// The query parameters of `blocking_estimate`.
