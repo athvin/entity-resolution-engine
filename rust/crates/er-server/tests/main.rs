@@ -125,6 +125,7 @@ mod pg_steward;
 mod pg_tags;
 mod pg_task_instances;
 mod pg_train;
+mod pg_train_acct_dag;
 mod pg_unmatch;
 mod pg_unmerge;
 mod pg_upsert_apply;

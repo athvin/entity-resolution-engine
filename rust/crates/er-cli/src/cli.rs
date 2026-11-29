@@ -419,6 +419,9 @@ pub fn run() -> Result<()> {
                     // training here is always the EM path. Label-driven `m` is
                     // the dispatcher's, which holds the Postgres client.
                     match_labels: &[],
+                    // The CLI trains a person lake; an account lake trains
+                    // through the dispatcher, which holds the config.
+                    entity_type: er_config::EntityType::Person,
                 },
                 &out_model,
                 &out_tf,
