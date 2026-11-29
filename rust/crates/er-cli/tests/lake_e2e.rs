@@ -1923,7 +1923,7 @@ fn the_blocking_estimate_matches_what_a_run_actually_scores() {
         "base_10's model declares four blocking rules"
     );
 
-    let estimate = er_cli::estimate_blocking(&session, &model_json, &rules, 3).unwrap();
+    let estimate = er_cli::estimate_blocking(&session, &config, &model_json, &rules, 3).unwrap();
 
     // Blocking is a reduction: it must be cheaper than comparing everything.
     assert!(
@@ -3128,13 +3128,14 @@ fn preview_match_scores_without_committing() {
     }
     // Standardized only — run_match is deliberately NOT called, so match_scores
     // does not exist going in. A read-only preview must leave it that way.
-    let (session, _config, tmp) = standardized_lake("preview");
+    let (session, config, tmp) = standardized_lake("preview");
     let snap_before = session.latest_snapshot_version().unwrap();
 
     let model_json = std::fs::read_to_string(repo_fixture("model_test_v1.json")).unwrap();
     let tf_csv = repo_fixture("model_test_v1.tf.csv");
     let preview = er_cli::preview_match(
         &session,
+        &config,
         &er_cli::MatchModel {
             settings_json: &model_json,
             tf_csv_path: std::path::Path::new(&tf_csv),

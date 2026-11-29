@@ -421,6 +421,17 @@ pub struct Dictionaries<'a> {
 /// model will not load, or when the lake read fails. A corpus that has never
 /// been standardized yields no candidates rather than an error — a first record
 /// legitimately matches nothing.
+/// The standardized corpus of the config's entity type: one lake holds one type,
+/// and the account corpus is its own relation (#529, #1368).
+#[must_use]
+pub fn std_corpus(config: &Config) -> &'static str {
+    if config.entity_type.is_person() {
+        "int_std_records"
+    } else {
+        "acct_int_std_records"
+    }
+}
+
 pub fn resolve_record(
     session: &Session,
     config: &Config,
@@ -443,11 +454,7 @@ pub fn resolve_record(
     // The corpus. A lake that has never standardized has nothing to match
     // against, which is a legitimate answer rather than a failure. An account
     // dataset's standardized corpus is its own relation (#529).
-    let corpus_rel = if config.entity_type.is_person() {
-        "int_std_records"
-    } else {
-        "acct_int_std_records"
-    };
+    let corpus_rel = std_corpus(config);
     let corpus = match session.register_lake_table(corpus_rel, corpus_rel) {
         Ok(handle) => handle,
         Err(e) if is_missing_table(&e.to_string(), corpus_rel) => {
@@ -654,13 +661,15 @@ fn band_for(probability: f64, review_low: f64, auto_merge: f64) -> &'static str 
 /// `largest_blocks` comes back empty rather than failing the whole estimate.
 pub fn estimate_blocking(
     session: &Session,
+    config: &Config,
     settings_json: &str,
     rules: &[String],
     n_largest: usize,
 ) -> Result<BlockingEstimate> {
     let settings = load_model(settings_json)?;
-    let input = session.register_lake_table("int_std_records", "int_std_records")?;
-    let refs: Vec<(&dedupe_core::session::TableHandle, &str)> = vec![(&input, "int_std_records")];
+    let corpus = std_corpus(config);
+    let input = session.register_lake_table(corpus, corpus)?;
+    let refs: Vec<(&dedupe_core::session::TableHandle, &str)> = vec![(&input, corpus)];
     let concat = dedupe_core::predict::materialize_concat_multi(session, &refs, &settings)?;
 
     let counts = dedupe_core::blocking_analysis::count_comparisons_from_blocking_rules(
@@ -1877,6 +1886,7 @@ pub struct MatchPreview {
 /// Propagates model-load / predict / lake query errors.
 pub fn preview_match(
     session: &Session,
+    config: &Config,
     model: &MatchModel,
     review_low: f64,
     auto_merge: f64,
@@ -1885,7 +1895,8 @@ pub fn preview_match(
     let mut settings = load_model(model.settings_json)?;
     settings.retain_intermediate = true;
 
-    let input = session.register_lake_table("int_std_records", "int_std_records")?;
+    let corpus = std_corpus(config);
+    let input = session.register_lake_table(corpus, corpus)?;
     let tf_tables = build_frozen_tf_tables(
         session,
         &settings,

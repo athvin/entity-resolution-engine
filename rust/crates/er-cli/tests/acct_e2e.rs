@@ -830,3 +830,103 @@ fn the_account_scale_is_bounded_above_by_the_shared_switchboard() {
         "the default stays below the bound"
     );
 }
+
+/// #1368: the match preview and the blocking estimate read the ACCOUNT corpus
+/// (`acct_int_std_records`) of an account lake. Both registered
+/// `int_std_records` unconditionally, so an account dataset got a 409 from each.
+#[test]
+fn acct_match_preview_and_blocking_estimate_read_the_account_corpus() {
+    if !enabled() {
+        eprintln!("skipping Account DuckLake e2e (set DEDUPE_E2E_DUCKLAKE=1 to run)");
+        return;
+    }
+    let tmp = std::env::temp_dir().join(format!("er_cli_acct_preview_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    std::fs::create_dir_all(tmp.join("data")).unwrap();
+    let session = er_cli::open_lake(
+        &tmp.join("catalog.ducklake").to_string_lossy(),
+        &tmp.join("data").to_string_lossy(),
+    )
+    .unwrap();
+    let config =
+        load_config_str(&std::fs::read_to_string(repo_fixture("acct_base/config.yaml")).unwrap())
+            .unwrap();
+    let deliveries: Vec<(String, String)> = ["crm", "vendors"]
+        .iter()
+        .map(|s| {
+            (
+                (*s).to_string(),
+                std::fs::read_to_string(repo_fixture(&format!("acct_base/{s}.csv"))).unwrap(),
+            )
+        })
+        .collect();
+    let model_json = std::fs::read_to_string(repo_fixture("acct_model_v1.json")).unwrap();
+    let tf_csv = repo_fixture("acct_model_v1.tf.csv");
+    let model = er_cli::MatchModel {
+        settings_json: &model_json,
+        tf_csv_path: Path::new(&tf_csv),
+        model_version: "acct_v1",
+        tf_snapshot_id: "ACCTTFSNAP0000000000000001",
+    };
+    er_cli::run_all(
+        &session,
+        &config,
+        &er_cli::PipelineInputs {
+            mode: "full",
+            rebuild_reason: None,
+            segment: None,
+            lexicon: &[],
+            ignore_words: &[],
+            deliveries: &deliveries,
+            model: &model,
+            run_id: "01ACCTPREVIEW000000000000000",
+            ingested_at: "2026-03-01 00:00:00",
+            scored_at: "2026-03-02 00:00:00",
+            run_at: "2026-03-03 00:00:00",
+        },
+    )
+    .unwrap();
+    assert_eq!(er_cli::std_corpus(&config), "acct_int_std_records");
+
+    // The blocking estimate counts pairs over the account corpus.
+    let rules: Vec<String> = serde_json::from_str::<serde_json::Value>(&model_json).unwrap()
+        ["blocking_rules_to_generate_predictions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|r| {
+            r.as_str()
+                .map(str::to_string)
+                .or_else(|| r["blocking_rule"].as_str().map(str::to_string))
+        })
+        .collect();
+    assert_ne!(rules.len(), 0, "the account model declares blocking rules");
+    let estimate = er_cli::estimate_blocking(&session, &config, &model_json, &rules, 3).unwrap();
+    // 7 account records: 21 possible pairs, and blocking keeps a strict subset.
+    assert_eq!(estimate.total_possible_pairs, 21, "{estimate:?}");
+    assert!(
+        estimate.candidate_pairs > 0 && estimate.candidate_pairs < estimate.total_possible_pairs,
+        "{estimate:?}"
+    );
+
+    // The match preview scores the account corpus, read-only.
+    let before = session.latest_snapshot_version().unwrap();
+    let preview = er_cli::preview_match(&session, &config, &model, 0.60, 0.95, 10).unwrap();
+    assert!(
+        preview.total > 0,
+        "the account pairs are scored: {}",
+        preview.total
+    );
+    assert!(
+        preview.would_auto_merge > 0,
+        "the duplicate companies would merge: {} of {}",
+        preview.would_auto_merge,
+        preview.total
+    );
+    assert_eq!(
+        session.latest_snapshot_version().unwrap(),
+        before,
+        "a preview commits nothing"
+    );
+    let _ = std::fs::remove_dir_all(&tmp);
+}
