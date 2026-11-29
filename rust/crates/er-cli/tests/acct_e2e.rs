@@ -1214,3 +1214,149 @@ fn acct_incremental_match_correction_and_profile_run_on_the_account_lake() {
     }
     let _ = std::fs::remove_dir_all(&tmp);
 }
+
+/// Resolve a scenario at `bits` with `cfg`, optionally with TF on `phone_e164`
+/// (#1360). The TF snapshot is computed from the corpus itself: pass 1 runs
+/// without TF and its standardized phones give each value's frequency; pass 2
+/// scores on a fresh lake with `tf: true` against that snapshot.
+fn resolve_with_phone_tf(
+    scenario: &str,
+    tag: &str,
+    bits: f64,
+    cfg: &str,
+    am: f64,
+    tf_on: bool,
+) -> BTreeSet<BTreeSet<String>> {
+    let tmp = std::env::temp_dir().join(format!(
+        "er_cli_tf1360_{scenario}_{tag}_{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&tmp);
+    std::fs::create_dir_all(&tmp).unwrap();
+    let deliveries: Vec<(String, String)> = ["crm", "vendors", "billing"]
+        .iter()
+        .map(|s| {
+            (
+                (*s).to_string(),
+                std::fs::read_to_string(repo_fixture(&format!("{scenario}/base/{s}.csv"))).unwrap(),
+            )
+        })
+        .collect();
+    let mut config = load_config_str(&std::fs::read_to_string(repo_fixture(cfg)).unwrap()).unwrap();
+    config.thresholds.full_agreement_bits = Some(bits);
+    config.thresholds.auto_merge = am;
+    let run = |dir: &str, config: &er_config::Config, tf_csv: &Path| {
+        std::fs::create_dir_all(tmp.join(dir).join("data")).unwrap();
+        let session = er_cli::open_lake(
+            &tmp.join(dir).join("catalog.ducklake").to_string_lossy(),
+            &tmp.join(dir).join("data").to_string_lossy(),
+        )
+        .unwrap();
+        let compiled = er_compile::compile(config).unwrap();
+        er_cli::run_all(
+            &session,
+            config,
+            &er_cli::PipelineInputs {
+                mode: "full",
+                rebuild_reason: None,
+                segment: None,
+                lexicon: &[],
+                ignore_words: &[],
+                deliveries: &deliveries,
+                model: &er_cli::MatchModel {
+                    settings_json: &compiled.model_json,
+                    tf_csv_path: tf_csv,
+                    model_version: "acct_tf",
+                    tf_snapshot_id: "TF1360",
+                },
+                run_id: "01ACCTTF1360000000000000000",
+                ingested_at: "2026-03-01 00:00:00",
+                scored_at: "2026-03-02 00:00:00",
+                run_at: "2026-03-03 00:00:00",
+            },
+        )
+        .unwrap();
+        session
+    };
+    let empty_tf = repo_fixture("acct_model_v1.tf.csv");
+    let s1 = run("p1", &config, Path::new(&empty_tf));
+    let tf_csv = tmp.join("tf.csv");
+    let rows = s1.query_strings("select phone_e164, count(*) * 1.0 / sum(count(*)) over () from lake.main.acct_int_std_records where phone_e164 is not null group by 1 order by 1").unwrap();
+    let mut csv = String::from("model_version,tf_snapshot_id,column_name,value,tf_value\n");
+    for r in &rows {
+        use std::fmt::Write as _;
+        writeln!(csv, "acct_tf,TF1360,phone_e164,{},{}", r[0], r[1]).unwrap();
+    }
+    std::fs::write(&tf_csv, csv).unwrap();
+    let session = if tf_on {
+        drop(s1);
+        config.comparisons.get_mut("phone_e164").unwrap().tf = true;
+        run("p2", &config, &tf_csv)
+    } else {
+        s1
+    };
+    let pairs: Vec<(String, String)> = session
+        .query_strings(
+            "select entity_id, record_key from lake.main.entity_membership order by record_key",
+        )
+        .unwrap()
+        .into_iter()
+        .map(|r| (r[0].clone(), r[1].clone()))
+        .collect();
+    drop(session);
+    let _ = std::fs::remove_dir_all(&tmp);
+    partition(&pairs)
+}
+
+/// #1360: term frequencies on `phone_e164` widen the account scale window.
+///
+/// Without them the two corpora agree only on 44–48 bits: below, `acct_10`
+/// misses a true pair; above, `acct_16`'s shared switchboard fuses two
+/// companies. With a TF snapshot that carries the phone frequencies, the
+/// switchboard number — shared by four records — is down-weighted, and both
+/// corpora resolve as designed from 56 to 70 bits (`acct_10` breaks above 70,
+/// `acct_16` above 100). Measured over 36–130 bits; the two ends are pinned.
+#[test]
+fn phone_tf_widens_the_account_scale_window() {
+    if !enabled() {
+        eprintln!("skipping Account scale (set DEDUPE_E2E_DUCKLAKE=1 to run)");
+        return;
+    }
+    let gray: BTreeSet<String> = ["crm:c12", "vendors:v12"]
+        .iter()
+        .map(|s| (*s).to_string())
+        .collect();
+    for (scenario, cfg) in [
+        ("acct_10", "acct_10/config_domain_jw.yaml"),
+        ("acct_16", "acct_16/config_domain_jw.yaml"),
+    ] {
+        let mut expected = truth_partition(scenario);
+        if scenario == "acct_16" {
+            // The designed-marginal pair stays apart at every scale.
+            expected.remove(&gray);
+            expected.insert(BTreeSet::from(["crm:c12".to_string()]));
+            expected.insert(BTreeSet::from(["vendors:v12".to_string()]));
+        }
+        for bits in [56.0, 70.0] {
+            let got = resolve_with_phone_tf(
+                scenario,
+                &format!("w{}", bits as i64),
+                bits,
+                cfg,
+                0.99,
+                true,
+            );
+            assert_eq!(got, expected, "{scenario} at {bits} bits with phone TF");
+        }
+    }
+    // And without TF, 56 bits is past the window: the switchboard fuses.
+    let fused: BTreeSet<String> = ["crm:c6", "vendors:v6", "crm:c7", "vendors:v7"]
+        .iter()
+        .map(|s| (*s).to_string())
+        .collect();
+    let no_tf = resolve_with_phone_tf("acct_16", "w56off", 56.0, JW16_CFG, 0.99, false);
+    assert!(
+        no_tf.contains(&fused),
+        "without TF, 56 bits fuses the switchboard: {no_tf:?}"
+    );
+}

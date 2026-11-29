@@ -33,3 +33,7 @@ truth except the gray-band pair, which stays apart at every scale (a reviewer's
 call). From 52 bits, `shared_switchboard` fuses Adatum with Lucerne. With
 `auto_merge: 0.95` it fuses from 44. Together with `acct_10`, which needs at
 least 44, that bounds the account default to 44–48 (#663).
+
+With term frequencies on `phone_e164` (a snapshot computed from the corpus),
+the switchboard stays apart up to 100 bits, and together with `acct_10` the
+window becomes 56–70 (#1360).
