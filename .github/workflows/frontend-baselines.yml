@@ -24,8 +24,10 @@ on:
         required: false
         default: ""
 
+# `contents: write` is for the fallback below: with no CI-trigger token the push
+# is made with the workflow's own token, which needs it.
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -41,12 +43,18 @@ jobs:
     container:
       image: mcr.microsoft.com/playwright:v1.63.0-jammy
     steps:
-      # The CI-trigger token, not GITHUB_TOKEN: a push made with GITHUB_TOKEN
-      # starts no workflow, so the baseline commit would sit on the pull request
-      # with none of its required checks ever reporting.
+      # The CI-trigger token when the repository has one: a push made with the
+      # workflow's own token starts no workflow, so the baseline commit would
+      # sit on the pull request with none of its required checks reporting.
+      #
+      # It falls back to that token all the same. The first dispatch found the
+      # secret unset and died in checkout ("Input required and not supplied:
+      # token"), having regenerated nothing. A baseline commit that needs a
+      # following push to start CI is better than no baseline commit, and the
+      # run's summary says which of the two happened.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          token: ${{ secrets.GH_AW_CI_TRIGGER_TOKEN }}
+          token: ${{ secrets.GH_AW_CI_TRIGGER_TOKEN || github.token }}
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
           node-version: 22
@@ -60,5 +68,6 @@ jobs:
       - name: Regenerate, commit and push
         env:
           BRANCH: ${{ github.ref_name }}
+          STARTS_CI: ${{ secrets.GH_AW_CI_TRIGGER_TOKEN != '' }}
           SPECS: ${{ inputs.specs }}
         run: bash scripts/ci/frontend-baselines.sh
