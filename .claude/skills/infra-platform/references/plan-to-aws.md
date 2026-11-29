@@ -73,9 +73,12 @@ that consumes it.
   Registrar pins the apex to Cloudflare nameservers, so Cloudflare is the DNS plane —
   external-dns (Cloudflare provider, unproxied records), ACM validation and SES DKIM
   CNAMEs via the Terraform `cloudflare` provider. Track S and 1.4 are unblocked.
-- [ ] **D3 — progress reporting** (§6.3, §18.5). The recommendation (runner writes its own
-  progress to Postgres) stands unless overturned. **Confirm before 2.3 is started**, since
-  the Job launcher is built around the answer.
+- [x] **D3 — progress reporting** (§6.3, §18.5). Decided as **D-PROGRESS**
+  (infrastructure-decisions.md): the runner reports its own progress. Amended by
+  batch-orchestration-design so it goes through er-server's attempt routes
+  (`/v1/internal/attempts/{id}` start / heartbeat / finish) and never holds a DSN.
+  Built in `er-server/src/exec_task.rs`; counters land in `task_instances.counters`
+  and reach customers through `GET …/jobs/{job_id}/tasks` (#564).
 - [ ] **Prod gate** — Phase 3 starts when there is a first paying/piloting tenant, not
   before (§15). Deferral is the design, not slippage.
 
