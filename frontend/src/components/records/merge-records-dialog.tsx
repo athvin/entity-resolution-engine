@@ -1,9 +1,10 @@
 "use client";
 
-import { useEffect, useId, useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { GitMerge, Search } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
+import { DIALOG_SHEET, Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { goldenAttributes, displayName } from "@/lib/domain/attributes";
@@ -45,7 +46,6 @@ export function MergeRecordsDialog({
   const [q, setQ] = useState("");
   const [debounced, setDebounced] = useState("");
   const [targetId, setTargetId] = useState<string | null>(null);
-  const headingId = useId();
   const assertion = useAddAssertion(org, ds);
 
   useEffect(() => {
@@ -77,8 +77,6 @@ export function MergeRecordsDialog({
     [search.data, source.golden.id],
   );
 
-  if (!open) return null;
-
   const comparison =
     targetId !== null && target.data
       ? diffFields(goldenAttributes(entityType), source.golden, target.data.golden)
@@ -109,29 +107,25 @@ export function MergeRecordsDialog({
   }
 
   return (
-    <div
-      className="animate-fade-in fixed inset-0 z-50 flex items-end justify-center bg-black/50 p-4 lg:items-center"
-      onKeyDown={(event) => {
-        if (event.key === "Escape") onClose();
-      }}
-      onClick={(event) => {
-        if (event.target === event.currentTarget) onClose();
+    // On the dialog primitive (#1378): the focus stays in it, Escape closes it
+    // wherever focus is, and it drops out rather than vanishing. Kept mounted
+    // by its parent, which is what lets the exit play.
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        if (!next) onClose();
       }}
     >
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={headingId}
-        // Lifts from below on both breakpoints: it is a bottom sheet on
-        // mobile (`items-end`) and a centred modal above `lg`, and arriving
-        // from the direction a sheet lives reads correctly in both.
-        className="animate-lift-in bg-background flex max-h-[85vh] w-full max-w-2xl flex-col gap-3 overflow-y-auto rounded-lg border p-5 shadow-xl"
+      <DialogContent
+        // The heading names it; there is no separate description.
+        aria-describedby={undefined}
+        className={cn(DIALOG_SHEET, "max-w-2xl gap-3 rounded-lg p-5 shadow-xl")}
         data-testid="merge-dialog"
       >
-        <h2 id={headingId} className="flex items-center gap-2 text-base font-semibold">
+        <DialogTitle className="flex items-center gap-2 pr-10 text-base leading-normal">
           <GitMerge className="size-4" /> Merge{" "}
           {displayName(source.golden, entityType) || source.golden.id} with…
-        </h2>
+        </DialogTitle>
 
         {targetId === null ? (
           <>
@@ -237,7 +231,7 @@ export function MergeRecordsDialog({
             </div>
           </>
         )}
-      </div>
-    </div>
+      </DialogContent>
+    </Dialog>
   );
 }

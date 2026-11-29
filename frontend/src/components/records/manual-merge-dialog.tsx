@@ -1,11 +1,18 @@
 "use client";
 
-import { useEffect, useId, useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useQueries } from "@tanstack/react-query";
 import { GitMerge } from "lucide-react";
 
 import { bffFetch } from "@/lib/api/client";
 import { Button } from "@/components/ui/button";
+import {
+  DIALOG_SHEET,
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { Skeleton } from "@/components/ui/skeleton";
 import { displayName } from "@/lib/domain/attributes";
 import { manualMergePayload, type ManualMergeSide } from "@/lib/domain/manual-merge";
@@ -13,6 +20,7 @@ import { useOrgEntityType } from "@/lib/query/config";
 import type { EntityDetail, GoldenRecord } from "@/lib/query/hooks";
 import { queryKeys } from "@/lib/query/keys";
 import { useMergeGroupSubmit } from "@/lib/query/merge-group";
+import { cn } from "@/lib/utils";
 import { useDatasetSlug } from "@/lib/use-dataset-slug";
 import type { ManualMergeRequest } from "./manual-merge-receipt";
 
@@ -41,7 +49,6 @@ export function ManualMergeDialog({
 }) {
   const ds = useDatasetSlug();
   const entityType = useOrgEntityType(org, ds);
-  const headingId = useId();
   const submit = useMergeGroupSubmit(org, ds);
 
   const [survivorId, setSurvivorId] = useState<string | null>(null);
@@ -73,8 +80,6 @@ export function ManualMergeDialog({
   const payload = ready && survivorId !== null ? manualMergePayload(sides, survivorId) : null;
   const refusal = payload !== null && "error" in payload ? payload.error : null;
 
-  if (!open) return null;
-
   function confirm() {
     if (payload === null || "error" in payload) return;
     const survivor = sides.find((side) => side.record.id === survivorId);
@@ -95,29 +100,26 @@ export function ManualMergeDialog({
   }
 
   return (
-    <div
-      className="animate-fade-in fixed inset-0 z-50 flex items-end justify-center bg-black/50 p-4 lg:items-center"
-      onKeyDown={(event) => {
-        if (event.key === "Escape") onClose();
-      }}
-      onClick={(event) => {
-        if (event.target === event.currentTarget) onClose();
+    // On the dialog primitive (#1378): the focus stays in it, Escape closes it
+    // wherever focus is, and it drops out rather than vanishing. Kept mounted
+    // by its parent, which is what lets the exit play.
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        if (!next) onClose();
       }}
     >
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={headingId}
-        className="animate-lift-in bg-background flex max-h-[85vh] w-full max-w-xl flex-col gap-3 overflow-y-auto rounded-lg border p-5 shadow-xl"
+      <DialogContent
+        className={cn(DIALOG_SHEET, "max-w-xl gap-3 rounded-lg p-5 shadow-xl")}
         data-testid="manual-merge-dialog"
       >
-        <h2 id={headingId} className="flex items-center gap-2 text-base font-semibold">
+        <DialogTitle className="flex items-center gap-2 pr-10 text-base leading-normal">
           <GitMerge className="size-4" /> Merge {selected.length} records
-        </h2>
-        <p className="text-muted-foreground text-sm">
+        </DialogTitle>
+        <DialogDescription>
           The matcher never grouped these — you are saying they are the same. The merge runs the
           configured survivorship rules, and the audit trail records it as manual.
-        </p>
+        </DialogDescription>
 
         {!ready ? (
           <Skeleton className="h-32 w-full" />
@@ -176,7 +178,7 @@ export function ManualMergeDialog({
             {submit.isPending ? "Merging…" : "Merge"}
           </Button>
         </div>
-      </div>
-    </div>
+      </DialogContent>
+    </Dialog>
   );
 }
