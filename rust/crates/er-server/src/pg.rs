@@ -316,6 +316,43 @@ pub async fn enqueue(
         .expect("enqueue RETURNING yields exactly one row"))
 }
 
+/// Queue a job that may not be claimed for `delay_seconds` (#544's purge
+/// grace period). Otherwise exactly [`enqueue`].
+///
+/// # Errors
+/// Propagates the insert error.
+#[allow(clippy::too_many_arguments)] // mirrors the statement's parameter list
+pub async fn enqueue_deferred(
+    client: &Client,
+    org_id: &str,
+    dataset_id: Option<&str>,
+    kind: &str,
+    idempotency_key: Option<&str>,
+    params: Option<&serde_json::Value>,
+    delay_seconds: i64,
+    provenance: Provenance<'_>,
+) -> Result<Job, PgError> {
+    let job_id = er_ids::new_v7();
+    let jobs = er_entities::job::create::enqueue_deferred(
+        client,
+        &job_id,
+        org_id,
+        dataset_id,
+        kind,
+        0,
+        idempotency_key,
+        params,
+        provenance.created_by,
+        provenance.trace_context,
+        delay_seconds,
+    )
+    .await?;
+    Ok(jobs
+        .into_iter()
+        .next()
+        .expect("enqueue RETURNING yields exactly one row"))
+}
+
 /// Claim the next runnable job (queue.py `claim`): the highest-priority `queued`
 /// job whose org has no active job, via `FOR UPDATE SKIP LOCKED`. A lost
 /// one-active-per-org race surfaces as a unique violation → `None`, never an
@@ -694,6 +731,14 @@ pub async fn issue_key(
 pub async fn revoke_key(client: &Client, key_id: &str, org_id: &str) -> Result<bool, PgError> {
     let n = er_entities::api_key::update::revoke(client, key_id, org_id).await?;
     Ok(n == 1)
+}
+
+/// Revoke every live key of an org (#544's org purge); the count revoked.
+///
+/// # Errors
+/// Propagates the update error.
+pub async fn revoke_all_keys(client: &Client, org_id: &str) -> Result<u64, PgError> {
+    er_entities::api_key::update::revoke_all_for_org(client, org_id).await
 }
 
 /// Resolve a live (non-revoked) key by id, returning `(org, role, key_hash)`

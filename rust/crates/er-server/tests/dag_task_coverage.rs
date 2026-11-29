@@ -158,6 +158,8 @@ fn variant(kind: JobKind) -> &'static str {
         JobKind::MergeRestore => "MergeRestore",
         JobKind::UpsertApply => "UpsertApply",
         JobKind::LeadConvert => "LeadConvert",
+        JobKind::DatasetPurge => "DatasetPurge",
+        JobKind::OrgPurge => "OrgPurge",
     }
 }
 

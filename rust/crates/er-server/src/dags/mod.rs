@@ -23,8 +23,8 @@ use er_dag::{Dag, DagBuilder, TriggerRule};
 
 use control::{
     Activate, AdvanceSfCursor, ApplyMerges, ApplyUpserts, ConvertLeads, CreateCatalog,
-    DrainActions, EmitWriteBack, PublishPreviews, RegisterModel, RestoreMerges, SettleActions,
-    StageApproved,
+    DrainActions, EmitWriteBack, PublishPreviews, PurgeDataset, PurgeOrg, RegisterModel,
+    RestoreMerges, SettleActions, StageApproved,
 };
 use tasks::{
     ApplyStaged, Assemble, CorrectReconcile, CorrectionsInit, CorrectionsReconcile, ExportResults,
@@ -63,10 +63,12 @@ pub enum JobKind {
     MergeRestore,
     UpsertApply,
     LeadConvert,
+    DatasetPurge,
+    OrgPurge,
 }
 
 impl JobKind {
-    pub const ALL: [JobKind; 18] = [
+    pub const ALL: [JobKind; 20] = [
         JobKind::RunAllFull,
         JobKind::RunAllIncremental,
         JobKind::Correct,
@@ -85,6 +87,8 @@ impl JobKind {
         JobKind::MergeRestore,
         JobKind::UpsertApply,
         JobKind::LeadConvert,
+        JobKind::DatasetPurge,
+        JobKind::OrgPurge,
     ];
 
     #[must_use]
@@ -108,6 +112,8 @@ impl JobKind {
             JobKind::MergeRestore => "merge_restore",
             JobKind::UpsertApply => "upsert_apply",
             JobKind::LeadConvert => "lead_convert",
+            JobKind::DatasetPurge => "dataset_purge",
+            JobKind::OrgPurge => "org_purge",
         }
     }
 
@@ -151,6 +157,8 @@ pub fn dag_for(kind: JobKind) -> Dag {
         JobKind::MergePreview => merge_preview(),
         JobKind::MergeApply => merge_apply(),
         JobKind::MergeRestore => merge_restore(),
+        JobKind::DatasetPurge => dataset_purge(),
+        JobKind::OrgPurge => org_purge(),
         JobKind::UpsertApply => upsert_apply(),
         JobKind::LeadConvert => lead_convert(),
     }
@@ -298,6 +306,17 @@ pub async fn run_control_task(
         (JobKind::UpsertApply, "apply_upserts") => {
             completed(control::ApplyUpserts { egress }.run(ctx, ()).await?)
         }
+        // The purges (#544): one control task each; they open no lake.
+        (JobKind::DatasetPurge, "purge_dataset") => completed(
+            control::PurgeDataset::from_profile(profile)
+                .run(ctx, ())
+                .await?,
+        ),
+        (JobKind::OrgPurge, "purge_org") => completed(
+            control::PurgeOrg::from_profile(profile)
+                .run(ctx, ())
+                .await?,
+        ),
         (JobKind::MergeRestore, "restore_merges") => {
             completed(control::RestoreMerges { egress }.run(ctx, ()).await?)
         }
@@ -635,6 +654,20 @@ fn upsert_apply() -> Dag {
     let mut d = Builder::new(JobKind::UpsertApply.dag_name());
     let _ = d.control::<ApplyUpserts>(());
     d.build().expect("the upsert_apply DAG assembles")
+}
+
+/// Drop a dataset's lake and data after the grace period (#544).
+fn dataset_purge() -> Dag {
+    let mut d = Builder::new(JobKind::DatasetPurge.dag_name());
+    let _ = d.control::<PurgeDataset>(());
+    d.build().expect("the dataset_purge DAG assembles")
+}
+
+/// Drop every dataset of an org, its workspace and its catalog database (#544).
+fn org_purge() -> Dag {
+    let mut d = Builder::new(JobKind::OrgPurge.dag_name());
+    let _ = d.control::<PurgeOrg>(());
+    d.build().expect("the org_purge DAG assembles")
 }
 
 /// Undo applied merges (#996): one control task.

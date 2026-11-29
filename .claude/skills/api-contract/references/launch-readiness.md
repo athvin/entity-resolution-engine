@@ -54,6 +54,12 @@ The derivation over-approximates: a helper's every status counts.
 - **Writeback:** none through the core API. Results are the product: duplicate
   groups, golden records, lineage and exports. Provider writeback is
   Salesforce-specific (#514).
+- **Deletion:** `DELETE …/datasets/{ds}` (admin; not the default dataset) and
+  `DELETE /v1/orgs/{org}` (operator; revokes every key at once) 404 the target
+  immediately and drop its lake, data and files after a grace period
+  (`ER_PURGE_GRACE_HOURS`, default seven days) — `pg_purge` (#544). On the
+  deployed platform the purge job still needs the provisioning profile and a
+  lake delete grant (#1380).
 
 ## Recovery: each failure and its call (#530)
 

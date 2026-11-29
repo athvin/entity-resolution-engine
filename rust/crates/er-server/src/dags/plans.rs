@@ -481,6 +481,10 @@ impl PlanDoc for crate::upsert_apply::Report {
     const STABLE_NAME: &'static str = "upserts_applied";
 }
 
+impl PlanDoc for crate::purge::Report {
+    const STABLE_NAME: &'static str = "storage_purged";
+}
+
 impl PlanDoc for crate::merge_restore::Report {
     const STABLE_NAME: &'static str = "merges_restored";
 }

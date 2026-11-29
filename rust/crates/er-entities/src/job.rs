@@ -314,6 +314,119 @@ RETURNING
             .collect())
     }
 
+    /// Queue a job that may not be claimed before `delay_seconds` from now (`not_before`, which the claim honours): the purge jobs' grace period (#544). Otherwise the same idempotent upsert as `enqueue`.
+    pub async fn enqueue_deferred(
+        client: &impl ::tokio_postgres::GenericClient,
+        job_id: &str,
+        org_id: &str,
+        dataset_id: Option<&str>,
+        kind: &str,
+        priority: i64,
+        idempotency_key: Option<&str>,
+        params: Option<&::serde_json::Value>,
+        created_by: Option<&str>,
+        trace_context: Option<&str>,
+        delay_seconds: i64,
+    ) -> ::std::result::Result<Vec<super::Job>, ::tokio_postgres::Error> {
+        const SQL: &str = "INSERT INTO public.jobs (id, org_id, dataset_id, kind, priority, idempotency_key, params, created_by,
+                         trace_context, not_before)
+VALUES ($1, $2, $3, $4, $5, $6, coalesce($7, '{}'::jsonb),
+        $8, $9, now() + make_interval(secs => $10::bigint))
+ON CONFLICT (org_id, idempotency_key) WHERE idempotency_key IS NOT NULL
+  DO UPDATE SET kind = jobs.kind, updated_at = now()
+RETURNING
+  id,
+  org_id,
+  dataset_id,
+  kind,
+  params,
+  state,
+  priority,
+  idempotency_key,
+  run_id,
+  attempt,
+  max_attempts,
+  error_class,
+  error_detail,
+  not_before,
+  created_by,
+  schedule_id,
+  resource_class,
+  trace_context,
+  structural_fingerprint,
+  policy_hash,
+  image_digest,
+  clear_number,
+  owner_epoch,
+  created_at,
+  updated_at,
+  started_at,
+  finished_at
+";
+        let __span = ::er_span::sql_span(
+            ::er_span::Store::Control,
+            "job",
+            "create",
+            "enqueue_deferred",
+            "jobs",
+            SQL,
+        );
+        let __result = ::er_span::instrument(
+            &__span,
+            client.query(
+                SQL,
+                &[
+                    &job_id,
+                    &org_id,
+                    &dataset_id,
+                    &kind,
+                    &priority,
+                    &idempotency_key,
+                    &params,
+                    &created_by,
+                    &trace_context,
+                    &delay_seconds,
+                ],
+            ),
+        )
+        .await;
+        let __entered = __span.enter();
+        let rows = ::er_span::check(&__span, __result)?;
+        ::er_span::rows(&__span, rows.len() as u64);
+        Ok(rows
+            .iter()
+            .map(|row| super::Job {
+                id: row.get("id"),
+                org_id: row.get("org_id"),
+                dataset_id: row.get("dataset_id"),
+                kind: row.get("kind"),
+                params: row.get("params"),
+                state: row.get("state"),
+                priority: row.get("priority"),
+                idempotency_key: row.get("idempotency_key"),
+                run_id: row.get("run_id"),
+                attempt: row.get("attempt"),
+                max_attempts: row.get("max_attempts"),
+                error_class: row.get("error_class"),
+                error_detail: row.get("error_detail"),
+                not_before: row.get("not_before"),
+                created_by: row.get("created_by"),
+                schedule_id: row.get("schedule_id"),
+                resource_class: row.get("resource_class"),
+                trace_context: row.get("trace_context"),
+                structural_fingerprint: row.get("structural_fingerprint"),
+                policy_hash: row.get("policy_hash"),
+                image_digest: row.get("image_digest"),
+                clear_number: row.get("clear_number"),
+                owner_epoch: row.get("owner_epoch"),
+                created_at: row.get("created_at"),
+                updated_at: row.get("updated_at"),
+                started_at: row.get("started_at"),
+                finished_at: row.get("finished_at"),
+            })
+            .collect())
+    }
+
     /// Queue a job on behalf of a schedule: same idempotent upsert as enqueue, but it records the originating schedule_id and a 'scheduler' principal so a scheduled run is attributable to the rule that caused it. `trace_context` is the scheduler tick's own traceparent — there is no click behind a scheduled run, so the trace roots at the tick (infrastructure.md §10.2).
     pub async fn enqueue_scheduled(
         client: &impl ::tokio_postgres::GenericClient,

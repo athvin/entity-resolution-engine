@@ -1,0 +1,7 @@
+kind: statement
+operation: update
+mode: partial
+description: "Revoke every live key an org holds — the org purge's first step (#544), so an offboarded tenant's keys stop working the moment the purge is requested, not when its data is dropped. Idempotent: already-revoked keys are untouched."
+params:
+  - { name: org_id, type: varchar }
+returns: none

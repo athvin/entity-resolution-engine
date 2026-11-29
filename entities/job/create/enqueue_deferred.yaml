@@ -1,0 +1,16 @@
+kind: statement
+operation: create
+mode: partial
+description: "Queue a job that may not be claimed before `delay_seconds` from now (`not_before`, which the claim honours): the purge jobs' grace period (#544). Otherwise the same idempotent upsert as `enqueue`."
+params:
+  - { name: job_id, type: varchar }
+  - { name: org_id, type: varchar }
+  - { name: dataset_id, type: varchar, nullable: true }
+  - { name: kind, type: varchar }
+  - { name: priority, type: bigint }
+  - { name: idempotency_key, type: varchar, nullable: true }
+  - { name: params, type: json, nullable: true }
+  - { name: created_by, type: varchar, nullable: true }
+  - { name: trace_context, type: varchar, nullable: true }
+  - { name: delay_seconds, type: bigint }
+returns: entity
