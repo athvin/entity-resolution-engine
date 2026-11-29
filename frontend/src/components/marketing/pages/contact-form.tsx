@@ -6,7 +6,7 @@ import { useSearchParams } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { INFO_EMAIL, SUPPORT_EMAIL } from "@/lib/site/contacts";
+import { CONTACT_INTAKE_PATH, INFO_EMAIL, SUPPORT_EMAIL } from "@/lib/site/contacts";
 
 const MESSAGE_MAX = 2_000;
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -30,6 +30,10 @@ export function validateContact(values: { name: string; email: string; message: 
 }
 
 export function ContactForm() {
+  return CONTACT_INTAKE_PATH ? <ContactFormFields endpoint={CONTACT_INTAKE_PATH} /> : null;
+}
+
+function ContactFormFields({ endpoint }: { endpoint: string }) {
   const initialTopic = useSearchParams().get("topic") === "support" ? "support" : "general";
   const id = useId();
   const [topic, setTopic] = useState(initialTopic);
@@ -46,7 +50,7 @@ export function ContactForm() {
 
   useEffect(() => {
     const request = new AbortController();
-    void fetch("/api/contact", { signal: request.signal, cache: "no-store" })
+    void fetch(endpoint, { signal: request.signal, cache: "no-store" })
       .then(async (response) => {
         if (!response.ok) return;
         const config: unknown = await response.json();
@@ -63,7 +67,7 @@ export function ContactForm() {
     return () => {
       request.abort();
     };
-  }, []);
+  }, [endpoint]);
 
   async function onSubmit(event: React.SyntheticEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -85,7 +89,7 @@ export function ContactForm() {
     inFlight.current = true;
     setPending(true);
     try {
-      const response = await fetch("/api/contact", {
+      const response = await fetch(endpoint, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ ...values, id: attempt.current.key }),
