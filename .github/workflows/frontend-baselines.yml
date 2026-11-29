@@ -1,0 +1,64 @@
+name: frontend baselines
+
+# Regenerates the committed visual baselines on a pull request's branch.
+#
+# The baselines are compared in the pinned Playwright image, so they have to be
+# rendered in it. `make frontend-baselines` does that with a local Docker
+# daemon; this is the same thing for a session that has none (a cloud agent
+# has the Docker client and no daemon). Dispatch it on the branch whose screens
+# changed:
+#
+#   Actions → frontend baselines → Run workflow → pick the branch
+#
+# It commits the changed PNGs to that branch and pushes. Nothing here runs on a
+# pull request or a push, so it is never a required check.
+
+on:
+  workflow_dispatch:
+    inputs:
+      specs:
+        description: >-
+          Spec file names under frontend/tests/functional, space-separated
+          (e.g. "dashboard.spec.ts runs.spec.ts"). Empty regenerates every
+          @visual test.
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  regenerate:
+    name: regenerate visual baselines
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    # The image the Playwright tier compares in (frontend.yml's `e2e` job);
+    # browsers are preinstalled, so there is no `playwright install` step.
+    container:
+      image: mcr.microsoft.com/playwright:v1.63.0-jammy
+    steps:
+      # The CI-trigger token, not GITHUB_TOKEN: a push made with GITHUB_TOKEN
+      # starts no workflow, so the baseline commit would sit on the pull request
+      # with none of its required checks ever reporting.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          token: ${{ secrets.GH_AW_CI_TRIGGER_TOKEN }}
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: 22
+      - name: Enable corepack (pnpm from packageManager)
+        run: corepack enable
+      - run: pnpm install --frozen-lockfile
+        working-directory: frontend
+      # CI=true makes playwright.config.ts serve the built app, so build first.
+      - run: pnpm build
+        working-directory: frontend
+      - name: Regenerate, commit and push
+        env:
+          BRANCH: ${{ github.ref_name }}
+          SPECS: ${{ inputs.specs }}
+        run: bash scripts/ci/frontend-baselines.sh
