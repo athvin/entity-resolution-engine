@@ -1,6 +1,6 @@
 kind: statement
 operation: read
-description: "One keyset page of active pairwise match scores at a pinned snapshot, keyed on the record pair, optionally within a probability band."
+description: "One keyset page of active pairwise match scores at a pinned snapshot, keyed on the record pair, optionally within a probability band. Measured (#833): with rows in write order the keyset half is read, p50 245 ms at 2M active scores and 780 ms at 8M. On a copy sorted by rec_a_key it prunes to 20 to 23 ms flat. That layout needs a table-level sort, because upsert_from_scored is a MERGE (#1440)."
 params:
   - { name: snapshot, type: bigint }
   - { name: after_a, type: varchar, nullable: true }

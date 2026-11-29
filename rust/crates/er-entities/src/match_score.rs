@@ -76,7 +76,7 @@ impl MatchScore {
 
 pub mod read {
     //! @generated query functions for this entity + operation.
-    /// One row of `active_page`: One keyset page of active pairwise match scores at a pinned snapshot, keyed on the record pair, optionally within a probability band.
+    /// One row of `active_page`: One keyset page of active pairwise match scores at a pinned snapshot, keyed on the record pair, optionally within a probability band. Measured (#833): with rows in write order the keyset half is read, p50 245 ms at 2M active scores and 780 ms at 8M. On a copy sorted by rec_a_key it prunes to 20 to 23 ms flat. That layout needs a table-level sort, because upsert_from_scored is a MERGE (#1440).
     #[derive(Debug, Clone, PartialEq, ::serde::Serialize, ::utoipa::ToSchema)]
     pub struct ActivePageRow {
         pub rec_a_key: String,
@@ -157,7 +157,7 @@ pub mod read {
         }
     }
 
-    /// One keyset page of active pairwise match scores at a pinned snapshot, keyed on the record pair, optionally within a probability band.
+    /// One keyset page of active pairwise match scores at a pinned snapshot, keyed on the record pair, optionally within a probability band. Measured (#833): with rows in write order the keyset half is read, p50 245 ms at 2M active scores and 780 ms at 8M. On a copy sorted by rec_a_key it prunes to 20 to 23 ms flat. That layout needs a table-level sort, because upsert_from_scored is a MERGE (#1440).
     pub fn active_page(
         conn: &::duckdb::Connection,
         snapshot: i64,
@@ -517,7 +517,7 @@ ORDER BY rec_a_key, rec_b_key
         AutoMergeEdgesPerModelRow::from_batches(&batches)
     }
 
-    /// One row of `uncertain_page`: Active pairs ordered by how UNSURE the model is about them — nearest the decision threshold first. This is uncertainty sampling, and it is the difference between a labelling session that teaches the model something and one that does not: pairs it already scores at 0.99 or 0.01 confirm what it knows, while the pairs either side of the threshold are where its m/u estimates are actually wrong. Tie-broken by the pair so the order is deterministic and a second request returns the same page.
+    /// One row of `uncertain_page`: Active pairs ordered by how UNSURE the model is about them — nearest the decision threshold first. This is uncertainty sampling, and it is the difference between a labelling session that teaches the model something and one that does not: pairs it already scores at 0.99 or 0.01 confirm what it knows, while the pairs either side of the threshold are where its m/u estimates are actually wrong. Tie-broken by the pair so the order is deterministic and a second request returns the same page. Measured (#833): reads the whole probability band of active scores (~60% in the harness). p50 254 ms at 2M active scores and 784 ms at 8M. Accepted at current scale; a probability-sorted layout is a candidate in #1440.
     #[derive(Debug, Clone, PartialEq, ::serde::Serialize, ::utoipa::ToSchema)]
     pub struct UncertainPageRow {
         pub rec_a_key: String,
@@ -598,7 +598,7 @@ ORDER BY rec_a_key, rec_b_key
         }
     }
 
-    /// Active pairs ordered by how UNSURE the model is about them — nearest the decision threshold first. This is uncertainty sampling, and it is the difference between a labelling session that teaches the model something and one that does not: pairs it already scores at 0.99 or 0.01 confirm what it knows, while the pairs either side of the threshold are where its m/u estimates are actually wrong. Tie-broken by the pair so the order is deterministic and a second request returns the same page.
+    /// Active pairs ordered by how UNSURE the model is about them — nearest the decision threshold first. This is uncertainty sampling, and it is the difference between a labelling session that teaches the model something and one that does not: pairs it already scores at 0.99 or 0.01 confirm what it knows, while the pairs either side of the threshold are where its m/u estimates are actually wrong. Tie-broken by the pair so the order is deterministic and a second request returns the same page. Measured (#833): reads the whole probability band of active scores (~60% in the harness). p50 254 ms at 2M active scores and 784 ms at 8M. Accepted at current scale; a probability-sorted layout is a candidate in #1440.
     pub fn uncertain_page(
         conn: &::duckdb::Connection,
         snapshot: i64,
@@ -642,7 +642,7 @@ LIMIT $4
         UncertainPageRow::from_batches(&batches)
     }
 
-    /// One row of `within_groups`: The scored half of a page of duplicate groups' confidence: every active scored edge whose endpoints are members of the same entity in the page's id range. The per-entity join is what keeps a pair score from leaking across groups: two records may be duplicates of each other only inside their own entity. A member held by a transitive or cut path with no direct edge of its own simply appears in no row — the caller averages the members that carry evidence rather than inventing a zero. Edges repeat freely (a pair scored by two ensemble members); the caller's max is indifferent. `model_version` and `evidence` ride along so the duplicates read can answer 'matched by which model' and 'matched on which fields' per group without a second round trip. The caller fetches this arm only when the lake has a `match_scores` table — a lake resolved without a match run legitimately does not — so the statement itself never has to fail on its absence; `assertion.read.within_groups` supplies the other arm. Reads `entity_membership` as well as `match_scores`, declared through `reads:` so the impact surface is explicit (E009).
+    /// One row of `within_groups`: The scored half of a page of duplicate groups' confidence: every active scored edge whose endpoints are members of the same entity in the page's id range. The per-entity join is what keeps a pair score from leaking across groups: two records may be duplicates of each other only inside their own entity. A member held by a transitive or cut path with no direct edge of its own simply appears in no row — the caller averages the members that carry evidence rather than inventing a zero. Edges repeat freely (a pair scored by two ensemble members); the caller's max is indifferent. `model_version` and `evidence` ride along so the duplicates read can answer 'matched by which model' and 'matched on which fields' per group without a second round trip. The caller fetches this arm only when the lake has a `match_scores` table — a lake resolved without a match run legitimately does not — so the statement itself never has to fail on its absence; `assertion.read.within_groups` supplies the other arm. Reads `entity_membership` as well as `match_scores`, declared through `reads:` so the impact surface is explicit (E009). Measured (#833): linear in the ACTIVE match_scores, not the page. All of them are read: p50 196 ms at 2M active scores and 761 ms at 8M (DuckDB 2.0.1, rows in write order, 50-entity page). Restricting `scored` through `members` was measured and gains nothing, because a page's members are scattered across the key space and nothing prunes. Accepted at current tenant scale (p3live, 780k records: /duplicates p50 1227 ms per page end to end). The bounded fix at 10^7, an entity-keyed edge projection, is #1440.
     #[derive(Debug, Clone, PartialEq, ::serde::Serialize, ::utoipa::ToSchema)]
     pub struct WithinGroupsRow {
         pub entity_id: String,
@@ -711,7 +711,7 @@ LIMIT $4
         }
     }
 
-    /// The scored half of a page of duplicate groups' confidence: every active scored edge whose endpoints are members of the same entity in the page's id range. The per-entity join is what keeps a pair score from leaking across groups: two records may be duplicates of each other only inside their own entity. A member held by a transitive or cut path with no direct edge of its own simply appears in no row — the caller averages the members that carry evidence rather than inventing a zero. Edges repeat freely (a pair scored by two ensemble members); the caller's max is indifferent. `model_version` and `evidence` ride along so the duplicates read can answer 'matched by which model' and 'matched on which fields' per group without a second round trip. The caller fetches this arm only when the lake has a `match_scores` table — a lake resolved without a match run legitimately does not — so the statement itself never has to fail on its absence; `assertion.read.within_groups` supplies the other arm. Reads `entity_membership` as well as `match_scores`, declared through `reads:` so the impact surface is explicit (E009).
+    /// The scored half of a page of duplicate groups' confidence: every active scored edge whose endpoints are members of the same entity in the page's id range. The per-entity join is what keeps a pair score from leaking across groups: two records may be duplicates of each other only inside their own entity. A member held by a transitive or cut path with no direct edge of its own simply appears in no row — the caller averages the members that carry evidence rather than inventing a zero. Edges repeat freely (a pair scored by two ensemble members); the caller's max is indifferent. `model_version` and `evidence` ride along so the duplicates read can answer 'matched by which model' and 'matched on which fields' per group without a second round trip. The caller fetches this arm only when the lake has a `match_scores` table — a lake resolved without a match run legitimately does not — so the statement itself never has to fail on its absence; `assertion.read.within_groups` supplies the other arm. Reads `entity_membership` as well as `match_scores`, declared through `reads:` so the impact surface is explicit (E009). Measured (#833): linear in the ACTIVE match_scores, not the page. All of them are read: p50 196 ms at 2M active scores and 761 ms at 8M (DuckDB 2.0.1, rows in write order, 50-entity page). Restricting `scored` through `members` was measured and gains nothing, because a page's members are scattered across the key space and nothing prunes. Accepted at current tenant scale (p3live, 780k records: /duplicates p50 1227 ms per page end to end). The bounded fix at 10^7, an entity-keyed edge projection, is #1440.
     pub fn within_groups(
         conn: &::duckdb::Connection,
         snapshot: i64,
