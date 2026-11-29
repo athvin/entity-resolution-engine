@@ -4059,7 +4059,9 @@ const server = http.createServer((req, res) => {
         created_at: "2026-09-26T12:00:00Z",
       };
       rows.push(minted);
-      return send(res, 201, minted);
+      // `ModelCompiled`: the registry row plus the compiler's notes, which say
+      // what it decided (#1354). The row itself, kept for GET, has none.
+      return send(res, 201, { ...minted, notes: [] });
     }
     if (
       (match = /^\/v1\/orgs\/([^/]+)\/datasets\/(?:[^/]+)\/models\/versions$/.exec(path)) &&
