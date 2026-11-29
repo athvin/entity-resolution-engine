@@ -202,9 +202,21 @@ pair on a shared switchboard carry byte-identical evidence, and no scale or
 threshold separates them. `fixtures/static/acct_10/config_domain_jw.yaml` is
 the worked config, and `er-cli/tests/acct_e2e.rs` gates both corpora. The
 window is narrow (44–48), so a tenant with its own measurement (`er train`)
-should declare `thresholds.full_agreement_bits`. Term-frequency adjustment on
-`phone_e164`, the other candidate discriminator for a shared switchboard, is
-not yet evaluated (#1360).
+should declare `thresholds.full_agreement_bits`.
+
+**Term frequencies on `phone_e164` widen that window (#1360).** A shared
+switchboard number repeats, so TF down-weights an agreement on it. With a TF
+snapshot that carries the phone frequencies and `phone_e164: { levels: [exact,
+null], tf: true }`, both corpora resolve as designed from **56 to 70 bits**:
+`acct_10` breaks above 70, and `acct_16` above 100. That is 14 bits of
+headroom where the TF-less configuration has 4, and it is not redundant with
+the domain near-match level, since the two together do this.
+
+The default stays 44 because it cannot assume a snapshot carries phone
+frequencies. An account config whose TF snapshot does should declare `tf:
+true` on the phone level and `full_agreement_bits: 60`.
+`phone_tf_widens_the_account_scale_window` (`er-cli/tests/acct_e2e.rs`) pins
+both ends.
 
 **The knob only exists on the compile path.** `full_agreement_bits` scales
 parameters as a model is compiled, so it does nothing to a model that was
