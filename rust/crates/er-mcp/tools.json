@@ -1,8 +1,10 @@
 {
   "tools": [
+    { "name": "delete_orgs_by_org", "method": "DELETE", "path": "/v1/orgs/{org}", "role": "operator", "params": ["org"], "needs_body": false, "body": null, "summary": "purge an org" },
     { "name": "delete_orgs_by_org_api_keys_by_key_id", "method": "DELETE", "path": "/v1/orgs/{org}/api-keys/{key_id}", "role": "admin", "params": ["org", "key_id"], "needs_body": false, "body": null, "summary": "revoke an API key, org-scoped and idempotent" },
     { "name": "delete_orgs_by_org_connections_by_connection_id", "method": "DELETE", "path": "/v1/orgs/{org}/connections/{connection_id}", "role": "admin", "params": ["org", "connection_id"], "needs_body": false, "body": null, "summary": "retire a Salesforce connection" },
     { "name": "delete_orgs_by_org_connections_by_connection_id_writeback_authorization", "method": "DELETE", "path": "/v1/orgs/{org}/connections/{connection_id}/writeback-authorization", "role": "admin", "params": ["org", "connection_id"], "needs_body": false, "body": null, "summary": "revoke a connection's delegated writeback authorization" },
+    { "name": "delete_orgs_by_org_datasets_by_ds", "method": "DELETE", "path": "/v1/orgs/{org}/datasets/{ds}", "role": "admin", "params": ["org", "ds"], "needs_body": false, "body": null, "summary": "delete a dataset" },
     { "name": "delete_orgs_by_org_datasets_by_ds_assertions_by_assertion_id", "method": "DELETE", "path": "/v1/orgs/{org}/datasets/{ds}/assertions/{assertion_id}", "role": "steward", "params": ["org", "ds", "assertion_id"], "needs_body": false, "body": null, "summary": "stage an assertion retraction" },
     { "name": "delete_orgs_by_org_datasets_by_ds_entity_links_by_link_id", "method": "DELETE", "path": "/v1/orgs/{org}/datasets/{ds}/entity-links/{link_id}", "role": "steward", "params": ["org", "ds", "link_id"], "needs_body": false, "body": null, "summary": "remove a link" },
     { "name": "delete_orgs_by_org_datasets_by_ds_schedules_by_schedule_id", "method": "DELETE", "path": "/v1/orgs/{org}/datasets/{ds}/schedules/{schedule_id}", "role": "admin", "params": ["org", "ds", "schedule_id"], "needs_body": false, "body": null, "summary": "delete a schedule" },

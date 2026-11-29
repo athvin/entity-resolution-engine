@@ -1631,3 +1631,126 @@ fn load_published_config(lake_env: &serde_json::Value) -> Result<er_config::Conf
     er_config::load_config_str(&text)
         .map_err(|e| TaskError::Failed(er_errors::ErError::config(crate::errfmt::chain(&e))))
 }
+
+/// Build a profile-carrying control task the way [`CreateCatalog`] does: the
+/// resolved profile, or the rendered misconfiguration.
+fn profile_or_message(
+    profile: &Result<Option<crate::provision::Profile>, crate::provision::ProfileError>,
+) -> (Option<crate::provision::Profile>, Option<String>) {
+    match profile {
+        Ok(p) => (p.clone(), None),
+        Err(e) => (None, Some(e.to_string())),
+    }
+}
+
+fn require_profile(
+    profile: Option<&crate::provision::Profile>,
+    error: Option<&String>,
+) -> Result<crate::provision::Profile, TaskError> {
+    if let Some(detail) = error {
+        return Err(TaskError::Failed(er_errors::ErError::config(format!(
+            "auto-provisioning is misconfigured: {detail}"
+        ))));
+    }
+    profile.cloned().ok_or_else(|| {
+        TaskError::Failed(er_errors::ErError::config(
+            "a purge needs the provisioning profile (ER_PROVISION_MODE) to know where the lake lives"
+                .to_string(),
+        ))
+    })
+}
+
+fn purge_failed(e: String) -> TaskError {
+    TaskError::Failed(
+        er_errors::ErError::stage_failure(format!("purge: {e}"))
+            .with_class(er_errors::ErrorClass::TransientIo),
+    )
+}
+
+/// Drop one dataset's lake and data after its grace period (#544) — see
+/// [`crate::purge`].
+#[derive(Default)]
+pub struct PurgeDataset {
+    profile: Option<crate::provision::Profile>,
+    profile_error: Option<String>,
+}
+
+impl PurgeDataset {
+    #[must_use]
+    pub fn from_profile(
+        profile: &Result<Option<crate::provision::Profile>, crate::provision::ProfileError>,
+    ) -> Self {
+        let (profile, profile_error) = profile_or_message(profile);
+        Self {
+            profile,
+            profile_error,
+        }
+    }
+}
+
+impl ControlTask<PgClient> for PurgeDataset {
+    const NAME: &'static str = "purge_dataset";
+    const VERSION: u32 = 1;
+    type Input = ();
+    type Output = Plan<crate::purge::Report>;
+
+    async fn run(
+        &mut self,
+        ctx: &mut ControlCtx<'_, PgClient>,
+        (): Self::Input,
+    ) -> Result<Outcome<Self::Output>, TaskError> {
+        let Some(dataset_id) = ctx.order.dataset_id.clone() else {
+            return Err(TaskError::Failed(er_errors::ErError::precondition(
+                "a dataset_purge job must name a dataset".to_string(),
+            )));
+        };
+        let profile = require_profile(self.profile.as_ref(), self.profile_error.as_ref())?;
+        let report =
+            crate::purge::purge_dataset(ctx.client, &profile, &ctx.order.org_id, &dataset_id)
+                .await
+                .map_err(purge_failed)?;
+        let counters = serde_json::to_value(&report).unwrap_or_default();
+        Ok(Outcome::Done(Plan(report), er_dag::Counters(counters)))
+    }
+}
+
+/// Drop every dataset of an org, its workspace and its catalog database after
+/// the grace period (#544) — see [`crate::purge`].
+#[derive(Default)]
+pub struct PurgeOrg {
+    profile: Option<crate::provision::Profile>,
+    profile_error: Option<String>,
+}
+
+impl PurgeOrg {
+    #[must_use]
+    pub fn from_profile(
+        profile: &Result<Option<crate::provision::Profile>, crate::provision::ProfileError>,
+    ) -> Self {
+        let (profile, profile_error) = profile_or_message(profile);
+        Self {
+            profile,
+            profile_error,
+        }
+    }
+}
+
+impl ControlTask<PgClient> for PurgeOrg {
+    const NAME: &'static str = "purge_org";
+    const VERSION: u32 = 1;
+    type Input = ();
+    type Output = Plan<crate::purge::Report>;
+
+    async fn run(
+        &mut self,
+        ctx: &mut ControlCtx<'_, PgClient>,
+        (): Self::Input,
+    ) -> Result<Outcome<Self::Output>, TaskError> {
+        let profile = require_profile(self.profile.as_ref(), self.profile_error.as_ref())?;
+        let report = crate::purge::purge_org(ctx.client, &profile, &ctx.order.org_id)
+            .await
+            .map_err(purge_failed)?;
+        let counters = serde_json::to_value(&report).unwrap_or_default();
+        Ok(Outcome::Done(Plan(report), er_dag::Counters(counters)))
+    }
+}

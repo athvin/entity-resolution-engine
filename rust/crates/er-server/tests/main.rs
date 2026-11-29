@@ -99,6 +99,7 @@ mod pg_profile;
 mod pg_protect_master;
 mod pg_provision;
 mod pg_publish;
+mod pg_purge;
 mod pg_readiness_reads;
 mod pg_record_delete;
 mod pg_record_overlays;

@@ -225,4 +225,27 @@ WHERE id = $1 AND org_id = $2 AND revoked_at IS NULL
         ::er_span::rows(&__span, __n);
         Ok(__n)
     }
+
+    /// Revoke every live key an org holds — the org purge's first step (#544), so an offboarded tenant's keys stop working the moment the purge is requested, not when its data is dropped. Idempotent: already-revoked keys are untouched.
+    pub async fn revoke_all_for_org(
+        client: &impl ::tokio_postgres::GenericClient,
+        org_id: &str,
+    ) -> ::std::result::Result<u64, ::tokio_postgres::Error> {
+        const SQL: &str = "UPDATE public.api_keys SET revoked_at = now(), updated_at = now()
+WHERE org_id = $1 AND revoked_at IS NULL
+";
+        let __span = ::er_span::sql_span(
+            ::er_span::Store::Control,
+            "api_key",
+            "update",
+            "revoke_all_for_org",
+            "api_keys",
+            SQL,
+        );
+        let __result = ::er_span::instrument(&__span, client.execute(SQL, &[&org_id])).await;
+        let __entered = __span.enter();
+        let __n = ::er_span::check(&__span, __result)?;
+        ::er_span::rows(&__span, __n);
+        Ok(__n)
+    }
 }
