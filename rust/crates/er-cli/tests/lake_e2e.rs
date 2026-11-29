@@ -2744,6 +2744,7 @@ fn train_produces_a_scorable_model() {
             // it produced before `match_labels` existed. The label pass only
             // ever replaces `m`, so an empty set must not touch anything.
             match_labels: &[],
+            entity_type: er_config::EntityType::Person,
         },
         &out_model,
         &out_tf,
@@ -5197,6 +5198,7 @@ fn train_once(
             model_version: "vlabels",
             tf_snapshot_id: "01LABELSNAP000000000000001",
             match_labels,
+            entity_type: er_config::EntityType::Person,
         },
         &out_model,
         &out_tf,

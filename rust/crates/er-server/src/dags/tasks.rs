@@ -1603,10 +1603,13 @@ impl Task<Session> for Train {
         // first delivery. There is nothing to train on, which is a no-op,
         // not an engine failure. The active model stays until data exists.
         // (#1186: this used to fail on the missing table.)
+        // The corpus of the lake's entity type (#1369): probing only the person
+        // relation made an account train a permanent no-op.
+        let corpus = er_cli::std_relation(run.config.entity_type);
         let has_records = ctx
             .session
-            .lake_table_exists("int_std_records")
-            .map_err(|e| engine_error(&format!("train: probing int_std_records: {e:#}")))?;
+            .lake_table_exists(corpus)
+            .map_err(|e| engine_error(&format!("train: probing {corpus}: {e:#}")))?;
         if !has_records {
             tracing::info!(
                 er.task_id = "train",
@@ -1648,6 +1651,7 @@ impl Task<Session> for Train {
                 model_version: &label,
                 tf_snapshot_id: &tf_snapshot_id,
                 match_labels: &labels,
+                entity_type: run.config.entity_type,
             },
             &out_model,
             &out_tf,

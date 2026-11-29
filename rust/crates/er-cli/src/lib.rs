@@ -425,11 +425,7 @@ pub struct Dictionaries<'a> {
 /// and the account corpus is its own relation (#529, #1368).
 #[must_use]
 pub fn std_corpus(config: &Config) -> &'static str {
-    if config.entity_type.is_person() {
-        "int_std_records"
-    } else {
-        "acct_int_std_records"
-    }
+    std_relation(config.entity_type)
 }
 
 pub fn resolve_record(
@@ -4862,6 +4858,20 @@ pub struct TrainInputs<'a> {
     /// Empty means train exactly as before — EM for `m`, random sampling for
     /// `u`. The label path only ever *replaces* `m`.
     pub match_labels: &'a [(String, String)],
+    /// The lake's entity type: it chooses the standardized corpus training fits
+    /// on. An account lake's is `acct_int_std_records` (#1369).
+    pub entity_type: er_config::EntityType,
+}
+
+/// The standardized relation of an entity type: one lake holds one type, and an
+/// account lake's corpus is its own relation.
+#[must_use]
+pub fn std_relation(entity_type: er_config::EntityType) -> &'static str {
+    if entity_type.is_person() {
+        "int_std_records"
+    } else {
+        "acct_int_std_records"
+    }
 }
 
 /// Export the frozen term-frequency snapshot the trained model scores against
@@ -5025,7 +5035,8 @@ pub fn run_train(
     out_tf: &Path,
 ) -> Result<TrainReport> {
     let settings = er_match::load_model(inputs.template_settings_json)?;
-    let input = session.register_lake_table("int_std_records", "int_std_records")?;
+    let corpus = std_relation(inputs.entity_type);
+    let input = session.register_lake_table(corpus, corpus)?;
     let mut linker = dedupe_core::linker::Linker::new(session, settings, &input)
         .map_err(|e| anyhow::anyhow!("linker setup: {e}"))?;
     let outcome = linker
