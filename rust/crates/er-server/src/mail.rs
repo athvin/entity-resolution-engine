@@ -1,19 +1,12 @@
 //! Outbound email: the one path the platform has.
 //!
-//! The BFF never talks to a mail server — it relays through `POST /v1/email`
-//! with the operator token (`frontend/src/lib/bff/relay.ts`), so the platform
-//! has one transport and one template set.
+//! The BFF relays account messages through the operator-only `POST /v1/email`.
+//! Website inquiries are accepted into the contact queue before using the
+//! same SES transport and their delivery is reconciled asynchronously.
 //!
-//! Sending is **synchronous, with no outbox and no retry**. The Python design
-//! this replaces had a durable `email_outbox` table drained by the dispatcher's
-//! leader tick, and that is deliberately not what shipped: the relay already
-//! treats failure as data, because every caller has a usable fallback (an invite
-//! link to copy, an enumeration-safe 202). An outbox would add a table, a drain
-//! loop and a retry policy to make reliable something no flow blocks on. When
-//! one does, the outbox is the right answer then.
-//!
-//! The same reasoning is why [`Backend::Off`] answers 503 rather than pretending
-//! to have sent something: a caller that can fall back needs to know it must.
+//! Account email is synchronous. An unavailable backend returns 503, so an
+//! invite caller can provide a link directly and password reset can preserve
+//! its enumeration-safe response.
 //!
 //! **Transport is the SES API, not SES's SMTP interface.** The SMTP interface
 //! cannot accept credentials derived from temporary ones, which is the whole
