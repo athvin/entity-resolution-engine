@@ -125,12 +125,12 @@ old_impl_result=$(
     bash -c '
         set -euo pipefail
         '"$(extract skill_body)"'
-        old() { skill_body "$1" | grep -qF "\`$2\`"; }
+        old() { skill_body "$1" | grep -qF "\`$2\`"; }  # piped-grep-q: intentional (the pre-fix form, kept as the mutation control)
         if old "$1" "$2"; then echo pass; else echo fail; fi
     ' _ "$tmp/big.md" "frontend-design" 2>/dev/null || echo fail
 )
 if [ "$old_impl_result" = fail ]; then
-    ok "the pre-fix 'skill_body | grep -qF' implementation DOES fail this case"
+    ok "the pre-fix 'skill_body | grep -qF' implementation DOES fail this case"  # piped-grep-q: intentional (the pre-fix form, kept as the mutation control)
 else
     no "the pre-fix implementation also passes — this suite does not discriminate" \
         "the SIGPIPE was not provoked; raise the filler line count"
@@ -159,7 +159,7 @@ fi
 
 if [ -z "$(extract warn)" ]; then
     no "warn() not found in $SCRIPT — was it renamed?"
-elif extract warn | grep -q 'fail=1'; then
+elif extract warn | grep 'fail=1' >/dev/null; then
     no "warn() sets fail=1 — a warning that fails the gate is an error" \
         "$(extract warn)"
 else
@@ -169,7 +169,7 @@ fi
 cap_line=$(grep -n 'from the 1024 cap' "$SCRIPT" | head -1 || true)
 if [ -z "$cap_line" ]; then
     no "the description-headroom check is gone from $SCRIPT"
-elif printf '%s' "$cap_line" | grep -q 'err '; then
+elif printf '%s' "$cap_line" | grep 'err ' >/dev/null; then
     no "the headroom check calls err, not warn" "$cap_line"
 else
     ok "the description-headroom check calls warn, not err"
@@ -226,7 +226,7 @@ else
 fi
 
 if grep -q 'desc_truncated_by_yaml_comment "\$desc"' "$SCRIPT" &&
-    grep -A1 'if desc_truncated_by_yaml_comment "\$desc"; then' "$SCRIPT" | grep -q 'err '; then
+    grep -A1 'if desc_truncated_by_yaml_comment "\$desc"; then' "$SCRIPT" | grep 'err ' >/dev/null; then
     ok "the YAML-comment rule is wired into the lint as an error"
 else
     no "the YAML-comment rule is not called from the lint, or no longer calls err" \
@@ -329,7 +329,7 @@ fi
 # above carries, and it must be an `err`, not a `warn`: a skill the agent never
 # loaded is not a style problem.
 if grep -q 'frontmatter_scalar_breaks_yaml "\$fm_val"' "$SCRIPT" &&
-    grep -A1 'if frontmatter_scalar_breaks_yaml "\$fm_val"; then' "$SCRIPT" | grep -q 'err '; then
+    grep -A1 'if frontmatter_scalar_breaks_yaml "\$fm_val"; then' "$SCRIPT" | grep 'err ' >/dev/null; then
     ok "the strict-YAML rule is wired into the lint as an error"
 else
     no "the strict-YAML rule is not called from the lint, or no longer calls err" \

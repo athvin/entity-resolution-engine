@@ -149,7 +149,7 @@ expect_exit "rejects no arguments"                2 bash "$GUARD"
 # Captured into a variable and THEN grepped, not piped. `set -o pipefail` is on
 # in this file, so `guard | grep -q` would return the guard's own exit 1 — which
 # is the behaviour under test — and the assertion would read false however
-# correct the message was. `grep -q` would also SIGPIPE the guard on the way.
+# correct the message was. `grep -q` would also SIGPIPE the guard on the way (the repo-wide rule: ci-and-supply-chain, enforced by scripts/ci/piped-grep-q-check.sh).
 refusal="$(bash "$GUARD" "$tmp/destroy.txt" "$tmp/msg-plain.txt" 2>&1 || true)"
 case "$refusal" in
 *ALLOW-DESTROY*) ok "names ALLOW-DESTROY in the refusal" ;;

@@ -506,6 +506,11 @@ jobs:
         # would skip.
         working-directory: ${{ github.workspace }}
         run: bash scripts/ci/scripts-home-check.sh
+      - name: no piped grep -q under pipefail
+        # Ungated with its neighbours (#641): a repo-wide shell rule, so it
+        # must run on the script-only PR a path filter would skip.
+        working-directory: ${{ github.workspace }}
+        run: bash scripts/ci/piped-grep-q-check-test.sh && bash scripts/ci/piped-grep-q-check.sh
       - name: no static AWS credentials in the Terraform tree
         # Ungated like its neighbours, and for a sharper version of the same
         # reason: a new `aws_iam_access_key` arrives on an infra-only PR, which

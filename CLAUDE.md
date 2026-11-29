@@ -25,7 +25,8 @@ the PR-equivalent gate and mirrors `.github/workflows/rust.yml`:
 ```
 make check   # = fmt + lint + doc + entities-check + skills-check
              #   + agent-bridge-check + scripts-home-check
-             #   + workflow-shell-check + pr-contract-check
+             #   + workflow-shell-check + piped-grep-q-check
+             #   + pr-contract-check
              #   + tf-static-credentials-check + test
 ```
 
