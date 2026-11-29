@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
 
-import { DS, login, ORG, USERS } from "./helpers";
+import { DS, login, ORG, USERS, watchOrg } from "./helpers";
+import { recordAnimations, seenAnimations } from "./motion";
 
 /** The duplicates uplift (design §5.3): groups with sort/filter, and the
  * probability-band browse over match_scores with per-pair evidence. */
@@ -145,29 +146,47 @@ test.describe("duplicates", () => {
     await expect(page.getByTestId("flag-not-a-match")).toBeDisabled();
   });
 
-  test("a steward merges two entities ad hoc from entity detail", async ({ page }) => {
+  // In the project's watch org (#1347), where the merge's apply job runs, one
+  // task per poll of its ledger, and the entities become one when it does, as
+  // on the server. Each attempt takes a fresh pair of one-record entities,
+  // because a merge is for good.
+  test("a steward merges two entities ad hoc, and the merge lands with its apply job", async ({
+    page,
+  }, testInfo) => {
+    test.setTimeout(90_000);
+    const org = watchOrg(testInfo.project.name);
+    const attempts: readonly (readonly [string, string, string])[] = [
+      ["01jm0e000001", "01jm0e000002", "Alan"],
+      ["01jm0e000004", "01jm0e000005", "Donald"],
+      ["01jm0e000007", "01jm0e000008", "Ada"],
+    ];
+    const [entityId, targetId, targetName] = attempts[testInfo.retry] ?? ["", "", ""];
     await login(page, USERS.steward);
-    // Entity 0 (Ada Lovelace) has two source records in the mock's shape.
-    await page.goto("/selectall-dev/default/records/01jm0e000000");
+    await page.goto(`/${org}/${DS}/records/${entityId}`);
     await expect(page.getByTestId("entity-view")).toBeVisible();
 
     await page.getByTestId("merge-with-button").click();
-    await page.getByTestId("merge-search").fill("Grace");
-    await page.getByTestId("merge-candidate-01jm0e000001").click();
-
+    await page.getByTestId("merge-search").fill(targetName);
+    await page.getByTestId(`merge-candidate-${targetId}`).click();
     // The field-by-field compare renders before anything is written.
     await expect(page.getByTestId("merge-compare")).toContainText("Given name");
-    await expect(page.getByTestId("merge-compare")).toContainText("Ada");
-    await expect(page.getByTestId("merge-compare")).toContainText("Grace");
+    await page.getByTestId("merge-confirm").click();
 
-    const [response] = await Promise.all([
-      page.waitForResponse(
-        (r) => r.url().includes("/assertions") && r.request().method() === "POST",
-      ),
-      page.getByTestId("merge-confirm").click(),
-    ]);
-    expect(response.status()).toBe(201);
-    await expect(page.getByTestId("merge-note")).toContainText("always-rule written");
+    // Confirming folds nothing: the rule is written, and the entities become
+    // one when its apply job reconciles.
+    await expect(page.getByTestId("merge-receipt-text")).toContainText(
+      "Merge requested: an always-match rule",
+    );
+    await expect(page.getByTestId("entity-members").locator("tbody tr")).toHaveCount(1);
+    await recordAnimations(page);
+
+    await expect(page.getByTestId("merge-receipt-text")).toContainText("joined this entity", {
+      timeout: 60_000,
+    });
+    await expect(page.getByTestId("entity-members").locator("tbody tr")).toHaveCount(2);
+    await expect(page.getByTestId("source-record-count")).toHaveText("2 source records");
+    // The arrived record rose into the list, as did the history's new line.
+    expect(await seenAnimations(page)).toContain("rise-in");
   });
 
   test("a steward flags a scored pair as not-a-match", async ({ page }) => {

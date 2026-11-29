@@ -211,7 +211,9 @@ test.describe("manual merge of arbitrary records", () => {
     expect(posted).not.toHaveProperty("review_id");
     expect(posted.apply_now).toBe(true);
 
-    await expect(page.getByTestId("manual-merge-done")).toContainText("merge staged");
+    // The line follows the apply job the merge was handed to (#1347). Nothing
+    // runs in this org, so the mock's job is born succeeded.
+    await expect(page.getByTestId("manual-merge-done")).toContainText("Merged into");
     // The selection resets with the merge handed off.
     await expect(page.getByTestId("merge-selection-bar")).toHaveCount(0);
   });
