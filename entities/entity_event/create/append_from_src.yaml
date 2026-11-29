@@ -1,0 +1,7 @@
+kind: statement
+operation: create
+mode: partial
+description: "Append a run's lifecycle events in ONE write from the session's __event_src staging (id, seq, run_id, entity_id, event_type, details, details_hash), with the dense per-run seq and replay-idempotence hash. Replaced a per-event INSERT whose one-transaction-per-event cost made reconcile run past half an hour at 260k records (#1409)."
+params:
+  - { name: occurred_at, type: varchar }
+returns: none

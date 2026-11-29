@@ -58,49 +58,29 @@ impl EntityEvent {
 
 pub mod create {
     //! @generated query functions for this entity + operation.
-    /// Append one lifecycle event with its dense per-run seq and replay-idempotence hash.
-    pub fn append(
+    /// Append a run's lifecycle events in ONE write from the session's __event_src staging (id, seq, run_id, entity_id, event_type, details, details_hash), with the dense per-run seq and replay-idempotence hash. Replaced a per-event INSERT whose one-transaction-per-event cost made reconcile run past half an hour at 260k records (#1409).
+    pub fn append_from_src(
         conn: &::duckdb::Connection,
-        event_id: &str,
-        seq: i64,
-        run_id: &str,
-        entity_id: &str,
-        event_type: &str,
-        details: &str,
-        details_hash: &str,
         occurred_at: &str,
     ) -> ::duckdb::Result<usize> {
         const SQL: &str = "INSERT INTO lake.main.entity_events
   (id, seq, run_id, entity_id, event_type, details, details_hash, occurred_at,
    created_at, updated_at)
-VALUES ($1, $2, $3, $4, $5, $6::json, $7, $8::timestamp,
-  $8::timestamp, $8::timestamp)
+SELECT id, seq, run_id, entity_id, event_type, details::json, details_hash,
+       $1::timestamp, $1::timestamp, $1::timestamp
+FROM __event_src
+ORDER BY seq
 ";
         let __span = ::er_span::sql_span(
             ::er_span::Store::Lake,
             "entity_event",
             "create",
-            "append",
+            "append_from_src",
             "entity_events",
             SQL,
         );
         let __entered = __span.enter();
-        let __n = ::er_span::check(
-            &__span,
-            conn.execute(
-                SQL,
-                ::duckdb::params![
-                    event_id,
-                    seq,
-                    run_id,
-                    entity_id,
-                    event_type,
-                    details,
-                    details_hash,
-                    occurred_at
-                ],
-            ),
-        )?;
+        let __n = ::er_span::check(&__span, conn.execute(SQL, ::duckdb::params![occurred_at]))?;
         ::er_span::rows(&__span, __n as u64);
         drop(__entered);
         Ok(__n)
