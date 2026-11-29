@@ -360,6 +360,103 @@ ORDER BY id
         ByIdsRow::from_batches(&batches)
     }
 
+    /// One row of `completeness_counts`: Per-attribute non-null counts over the seven survivable account golden columns at a pinned snapshot: the account data-quality completeness score, and `n` is the account golden count the metrics read (#1367).
+    #[derive(Debug, Clone, PartialEq, ::serde::Serialize, ::utoipa::ToSchema)]
+    pub struct CompletenessCountsRow {
+        pub n: Option<i64>,
+        pub c_company_name: Option<i64>,
+        pub c_domain: Option<i64>,
+        pub c_phone_e164: Option<i64>,
+        pub c_addr_street: Option<i64>,
+        pub c_addr_city: Option<i64>,
+        pub c_addr_region: Option<i64>,
+        pub c_addr_postal: Option<i64>,
+    }
+
+    impl CompletenessCountsRow {
+        /// The declared result schema, the compiled-in expected shape.
+        #[must_use]
+        pub fn expected_fields() -> Vec<(&'static str, ::arrow::datatypes::DataType)> {
+            vec![
+                ("n", ::arrow::datatypes::DataType::Int64),
+                ("c_company_name", ::arrow::datatypes::DataType::Int64),
+                ("c_domain", ::arrow::datatypes::DataType::Int64),
+                ("c_phone_e164", ::arrow::datatypes::DataType::Int64),
+                ("c_addr_street", ::arrow::datatypes::DataType::Int64),
+                ("c_addr_city", ::arrow::datatypes::DataType::Int64),
+                ("c_addr_region", ::arrow::datatypes::DataType::Int64),
+                ("c_addr_postal", ::arrow::datatypes::DataType::Int64),
+            ]
+        }
+
+        /// Convert Arrow batches to typed rows; any shape, type or null
+        /// violation is an `Err`, never a panic.
+        pub fn from_batches(
+            batches: &[::arrow::record_batch::RecordBatch],
+        ) -> ::duckdb::Result<Vec<Self>> {
+            let expected = Self::expected_fields();
+            let mut out = Vec::new();
+            for batch in batches {
+                crate::batch::check_columns(batch, &expected)?;
+                let c0: &::arrow::array::Int64Array = crate::batch::col(batch, 0, "n")?;
+                let c1: &::arrow::array::Int64Array =
+                    crate::batch::col(batch, 1, "c_company_name")?;
+                let c2: &::arrow::array::Int64Array = crate::batch::col(batch, 2, "c_domain")?;
+                let c3: &::arrow::array::Int64Array = crate::batch::col(batch, 3, "c_phone_e164")?;
+                let c4: &::arrow::array::Int64Array = crate::batch::col(batch, 4, "c_addr_street")?;
+                let c5: &::arrow::array::Int64Array = crate::batch::col(batch, 5, "c_addr_city")?;
+                let c6: &::arrow::array::Int64Array = crate::batch::col(batch, 6, "c_addr_region")?;
+                let c7: &::arrow::array::Int64Array = crate::batch::col(batch, 7, "c_addr_postal")?;
+                for i in 0..batch.num_rows() {
+                    out.push(Self {
+                        n: crate::batch::opt_i64(c0, i),
+                        c_company_name: crate::batch::opt_i64(c1, i),
+                        c_domain: crate::batch::opt_i64(c2, i),
+                        c_phone_e164: crate::batch::opt_i64(c3, i),
+                        c_addr_street: crate::batch::opt_i64(c4, i),
+                        c_addr_city: crate::batch::opt_i64(c5, i),
+                        c_addr_region: crate::batch::opt_i64(c6, i),
+                        c_addr_postal: crate::batch::opt_i64(c7, i),
+                    });
+                }
+            }
+            Ok(out)
+        }
+    }
+
+    /// Per-attribute non-null counts over the seven survivable account golden columns at a pinned snapshot: the account data-quality completeness score, and `n` is the account golden count the metrics read (#1367).
+    pub fn completeness_counts(
+        conn: &::duckdb::Connection,
+        snapshot: i64,
+    ) -> ::duckdb::Result<Vec<CompletenessCountsRow>> {
+        const SQL: &str = "SELECT count(*) AS n,
+       count(company_name) AS c_company_name,
+       count(domain) AS c_domain,
+       count(phone_e164) AS c_phone_e164,
+       count(addr_street) AS c_addr_street,
+       count(addr_city) AS c_addr_city,
+       count(addr_region) AS c_addr_region,
+       count(addr_postal) AS c_addr_postal
+FROM lake.main.acct_golden_records AT (VERSION => {snapshot})
+";
+        let __span = ::er_span::sql_span(
+            ::er_span::Store::Lake,
+            "acct_golden_record",
+            "read",
+            "completeness_counts",
+            "acct_golden_records",
+            SQL,
+        );
+        let __entered = __span.enter();
+        let sql = SQL.replace("{snapshot}", &snapshot.to_string());
+        let mut stmt = ::er_span::check(&__span, conn.prepare(&sql))?;
+        let batches =
+            ::er_span::check(&__span, stmt.query_arrow(::duckdb::params![]))?.collect::<Vec<_>>();
+        ::er_span::rows(&__span, batches.iter().map(|b| b.num_rows() as u64).sum());
+        drop(__entered);
+        CompletenessCountsRow::from_batches(&batches)
+    }
+
     /// One keyset page of account golden records at a pinned snapshot, optionally filtered by a company/domain contains-search.
     pub fn list_page(
         conn: &::duckdb::Connection,

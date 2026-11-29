@@ -7170,12 +7170,13 @@ async fn org_metrics(
         Ok(dataset) => dataset,
         Err(response) => return *response,
     };
-    with_dataset_lake(dataset, move |session, _dataset| {
+    with_dataset_lake(dataset, move |session, dataset| {
         let snapshot = match read::latest_snapshot(session) {
             Ok(s) => s,
             Err(e) => return detail_err(StatusCode::SERVICE_UNAVAILABLE, format!("lake: {e}")),
         };
-        match read::metrics(session, snapshot) {
+        let account = dataset.entity_type == "account";
+        match read::metrics(session, snapshot, account) {
             Ok(m) => Json::<read::Metrics>(m).into_response(),
             Err(e) => detail_err(StatusCode::SERVICE_UNAVAILABLE, format!("lake read: {e}")),
         }
@@ -7213,12 +7214,13 @@ async fn org_data_quality(
         Ok(dataset) => dataset,
         Err(response) => return *response,
     };
-    with_dataset_lake(dataset, move |session, _dataset| {
+    with_dataset_lake(dataset, move |session, dataset| {
         let snapshot = match read::latest_snapshot(session) {
             Ok(s) => s,
             Err(e) => return detail_err(StatusCode::SERVICE_UNAVAILABLE, format!("lake: {e}")),
         };
-        match read::data_quality(session, snapshot, stale_days) {
+        let account = dataset.entity_type == "account";
+        match read::data_quality(session, snapshot, stale_days, account) {
             Ok(m) => Json::<read::DataQuality>(m).into_response(),
             Err(e) => detail_err(StatusCode::SERVICE_UNAVAILABLE, format!("lake read: {e}")),
         }
