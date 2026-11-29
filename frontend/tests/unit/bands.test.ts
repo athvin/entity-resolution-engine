@@ -1,10 +1,14 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  bandCounts,
+  bandDelta,
   bandOf,
   bandSentence,
+  bandShift,
   scaleFloor,
   scalePosition,
+  thresholdChange,
   thresholdLabel,
 } from "@/lib/domain/bands";
 
@@ -58,5 +62,74 @@ describe("the scale", () => {
     expect(scalePosition(0.75, 0.5)).toBe(50);
     expect(scalePosition(0.2, 0.5)).toBe(0);
     expect(scalePosition(1.2, 0.5)).toBe(100);
+  });
+});
+
+// The config studio's consequences (#1349): what each band gains or loses when
+// a threshold moves, counted from the sample the histogram draws.
+const PUBLISHED = { review_low: 0.6, auto_merge: 0.95 };
+const SAMPLE = [0.55, 0.6, 0.62, 0.8, 0.94, 0.95, 0.96, 0.97, 0.99];
+
+describe("bandCounts", () => {
+  it("counts an empty sample as nothing in every band", () => {
+    expect(bandCounts([], PUBLISHED)).toEqual({ apart: 0, decide: 0, join: 0 });
+  });
+
+  it("counts each pair once, inclusive at each threshold", () => {
+    expect(bandCounts(SAMPLE, PUBLISHED)).toEqual({ apart: 1, decide: 4, join: 4 });
+    // Raising auto-merge to 0.97 moves 0.95 and 0.96 into review.
+    expect(bandCounts(SAMPLE, { ...PUBLISHED, auto_merge: 0.97 })).toEqual({
+      apart: 1,
+      decide: 6,
+      join: 2,
+    });
+  });
+});
+
+describe("bandDelta", () => {
+  it("says a band is unchanged rather than printing a zero", () => {
+    expect(bandDelta(4, 4)).toBe("as published");
+  });
+
+  it("names the direction and drops the sign", () => {
+    expect(bandDelta(6, 4)).toBe("≈2 more than published");
+    expect(bandDelta(2, 4)).toBe("≈2 fewer than published");
+  });
+});
+
+describe("thresholdChange", () => {
+  it("restates both thresholds in the sliders' unit, naming the one left alone", () => {
+    expect(thresholdChange(PUBLISHED, { ...PUBLISHED, auto_merge: 0.97 })).toBe(
+      "Review from 0.60, unchanged; auto-merge at 0.95 → 0.97.",
+    );
+    expect(thresholdChange(PUBLISHED, { review_low: 0.55, auto_merge: 0.9 })).toBe(
+      "Review from 0.60 → 0.55; auto-merge at 0.95 → 0.90.",
+    );
+  });
+});
+
+describe("bandShift", () => {
+  const before = bandCounts(SAMPLE, PUBLISHED);
+
+  it("has nothing to say about an empty sample", () => {
+    expect(bandShift(0, before, before)).toBeNull();
+  });
+
+  it("says so when no pair changes band", () => {
+    expect(bandShift(SAMPLE.length, before, before)).toBe(
+      "None of the 9 recently scored pairs changes band.",
+    );
+    expect(bandShift(1, before, before)).toBe("None of the 1 recently scored pair changes band.");
+  });
+
+  it("names every band that moved, in scale order", () => {
+    const after = bandCounts(SAMPLE, { ...PUBLISHED, auto_merge: 0.97 });
+    expect(bandShift(SAMPLE.length, after, before)).toBe(
+      "Of the 9 recently scored pairs, ≈2 more come to review and ≈2 fewer join without asking.",
+    );
+    const wider = bandCounts(SAMPLE, { review_low: 0.5, auto_merge: 0.97 });
+    expect(bandShift(SAMPLE.length, wider, before)).toBe(
+      "Of the 9 recently scored pairs, ≈1 fewer stays apart, ≈3 more come to review and ≈2 fewer join without asking.",
+    );
   });
 });

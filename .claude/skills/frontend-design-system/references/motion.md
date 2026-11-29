@@ -164,6 +164,19 @@ So everything here is either still or seen while watching.
 - **Inbox zero:** the empty state's mark plays only when the queue is seen
   emptying; a queue that loads empty is at rest.
 
+### The threshold editor
+
+The config studio's sliders are direct manipulation, so nothing on the card
+animates (`config/threshold-editor.tsx`). The consequence is shown instead:
+
+- the published thresholds stay on the histogram as dashed lines under the
+  draft's solid ones;
+- each band counts its pairs and says "≈N more / fewer than published";
+- every figure is recomputed in the render that moves the thumb.
+
+The same numbers are restated in the publish confirmation, taken at the moment
+of publishing, because after that the published thresholds are the draft.
+
 ### Dialogs
 
 `components/ui/dialog.tsx` lifts in and drops out: `lift-in` and `fade-in`

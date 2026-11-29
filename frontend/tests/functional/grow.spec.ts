@@ -23,6 +23,43 @@ test.describe("config studio", () => {
     await expect(page.getByTestId("slider-auto-merge")).toBeDisabled();
   });
 
+  // #1349. What a threshold change costs, said while it is being made. On
+  // acme-dev and render-only: the slider moves, nothing is published.
+  test("moving a threshold says what each band gains or loses against the published values", async ({
+    page,
+  }) => {
+    await login(page, USERS.admin);
+    await page.goto(`/${ORG}/${DS}/settings/config`);
+    // The sample is acme-dev's 30 match scores (0.95 to 0.99, six at each
+    // step) and its 13 scored reviews (0.62 to 0.92), under 0.60 and 0.95.
+    await expect(page.getByTestId("band-estimate")).toContainText(
+      "Counted from the 43 recently scored pairs. A moved threshold leaves a dashed line where it is published.",
+    );
+    const apart = page.getByTestId("band-count-apart");
+    const decide = page.getByTestId("band-count-decide");
+    const join = page.getByTestId("band-count-join");
+    await expect(decide).toContainText("13 pairs");
+    await expect(join).toContainText("30 pairs");
+    await expect(decide).toContainText("as published");
+    await expect(page.getByTestId("published-thresholds").locator("line")).toHaveCount(0);
+
+    // Auto-merge up two steps: the pairs at 0.95 and 0.96 now come to review.
+    await page.getByTestId("slider-auto-merge").fill("0.97");
+    await expect(decide).toContainText("25 pairs");
+    await expect(decide).toContainText("≈12 more than published");
+    await expect(join).toContainText("18 pairs");
+    await expect(join).toContainText("≈12 fewer than published");
+    await expect(apart).toContainText("as published");
+    // The published auto-merge stays on the chart, dashed, where it was.
+    await expect(page.getByTestId("published-auto_merge")).toBeAttached();
+    await expect(page.getByTestId("published-review_low")).toHaveCount(0);
+
+    // Back where it was published, and every band says so.
+    await page.getByTestId("slider-auto-merge").fill("0.95");
+    await expect(join).toContainText("30 pairs");
+    await expect(join).toContainText("as published");
+  });
+
   test("shows the nickname lexicon, read-only for viewers", async ({ page }) => {
     await login(page, USERS.viewer);
     await page.goto(`/${ORG}/${DS}/settings/config`);
@@ -51,6 +88,9 @@ test.describe("config studio", () => {
     await login(page, USERS.admin);
     await page.goto(`/${org}/${DS}/settings/config`);
     await expect(page.getByTestId("threshold-editor")).toBeVisible();
+    // The sample the confirmation counts from. A publish made before it loads
+    // restates the thresholds alone, which is right, and not what this checks.
+    await expect(page.getByTestId("band-estimate")).toContainText("recently scored pairs");
 
     // Nothing changed yet — publish is disabled.
     await expect(page.getByTestId("publish-button")).toBeDisabled();
@@ -60,6 +100,16 @@ test.describe("config studio", () => {
 
     await expect(page.getByTestId("publish-result")).toContainText("v2 published (tier A)");
     await expect(page.getByTestId("publish-result")).toContainText("1 job enqueued");
+    // The confirmation restates what the publish did to the thresholds (#1349):
+    // the values exactly, and the pairs that changed band in its sample. That
+    // sample is this org's open reviews, which parallel triage journeys
+    // resolve, so the sentence is checked for its form here; its counting is
+    // pinned on acme-dev above and in the unit tests.
+    const restated = page.getByTestId("publish-thresholds");
+    await expect(restated).toContainText("Review from 0.60, unchanged; auto-merge at 0.95 → 0.97.");
+    await expect(restated).toContainText(
+      /(Of the \d+ recently scored pairs, ≈\d+ more come to review and ≈\d+ fewer join without asking|None of the \d+ recently scored pairs? changes band)\./,
+    );
 
     // Profile-derived advice, BELOW the confirmation and never instead of it.
     // The publish succeeded; these are things the latest profile says about the

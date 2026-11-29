@@ -23,6 +23,7 @@ import {
 } from "@/lib/domain/config";
 import type { DiffLine } from "@/lib/domain/config";
 import { CONFIG_TEMPLATES } from "@/lib/domain/config-templates";
+import { bandCounts, bandShift, thresholdChange } from "@/lib/domain/bands";
 import {
   useActiveConfig,
   useConfigVersion,
@@ -209,6 +210,11 @@ function ConfigStudioForDataset({ org }: { org: string }) {
     jobs: string[];
     /** Profile-derived advice about the config that just went live. */
     advisories: string[];
+    /**
+     * What the publish did to the thresholds, said in the confirmation: the
+     * values, and the pairs that change band in the sample the editor counted.
+     */
+    thresholds: { change: string; shift: string | null } | null;
   } | null>(null);
 
   // Seed the edit state from the active config exactly once per load.
@@ -273,6 +279,20 @@ function ConfigStudioForDataset({ org }: { org: string }) {
     setBlockingErrorIndex(null);
     if (!active.data) return;
     const yaml = applyEdits(active.data.yaml, edits);
+    // Restated from what the editor showed at the moment of publishing: once
+    // this lands, the active config IS the draft and the comparison is gone.
+    const before = view.thresholds;
+    const after = edits.thresholds;
+    const sample = scores.data;
+    const thresholdNote =
+      before && after
+        ? {
+            change: thresholdChange(before, after),
+            shift: sample
+              ? bandShift(sample.length, bandCounts(sample, after), bandCounts(sample, before))
+              : null,
+          }
+        : null;
     try {
       const draft = await createDraft.mutateAsync(yaml);
       const result = await publish.mutateAsync(draft.version);
@@ -283,6 +303,7 @@ function ConfigStudioForDataset({ org }: { org: string }) {
         // `?? []` because an older backend sends no such field, and because
         // the empty list already means "no advice" either way.
         advisories: result.advisories ?? [],
+        thresholds: thresholdNote,
       });
     } catch (error) {
       if (error instanceof BffRequestError) {
@@ -350,6 +371,17 @@ function ConfigStudioForDataset({ org }: { org: string }) {
               watch in Runs
             </Link>
           </CardContent>
+          {published.thresholds && (
+            <CardContent
+              className="flex flex-col gap-0.5 p-3 pt-0 text-xs"
+              data-testid="publish-thresholds"
+            >
+              <p>{published.thresholds.change}</p>
+              {published.thresholds.shift && (
+                <p className="text-muted-foreground">{published.thresholds.shift}</p>
+              )}
+            </CardContent>
+          )}
           {/* Advice, below the confirmation and never instead of it: the
               publish SUCCEEDED, and these are things the latest profile says
               about the config that is now live. A blocking rule on an empty
@@ -533,6 +565,7 @@ function ConfigStudioForDataset({ org }: { org: string }) {
               probabilities={scores.data ?? []}
               pending={scores.isPending}
               value={thresholds}
+              published={view.thresholds ?? null}
               onChange={setThresholds}
               disabled={!isAdmin}
             />
