@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useQueryClient } from "@tanstack/react-query";
 
 import { JobRail } from "@/components/runs/pipeline-rail";
+import { RUN_OPEN_TYPES, RunMorph } from "@/components/runs/run-morph";
 import { useJob, type JobRow } from "@/lib/query/hooks";
 import { queryKeys } from "@/lib/query/keys";
 import { useObservedChange } from "@/lib/use-motion";
@@ -55,16 +56,20 @@ export function useApplyJob(
 export function JobFollow({ org, ds, job }: { org: string; ds: string; job: JobRow | undefined }) {
   if (!job || !ACTIVE_JOB.has(job.state)) return null;
   return (
-    <span className="flex items-center gap-3">
-      <JobRail org={org} ds={ds} job={job} />
-      <Link
-        href={`/${org}/${ds}/runs/${job.id}`}
-        className="text-muted-foreground shrink-0 text-xs hover:underline"
-        data-testid="receipt-job"
-      >
-        watch →
-      </Link>
-    </span>
+    // "watch" opens the rail into the run page's header (#1351).
+    <RunMorph jobId={job.id}>
+      <span className="flex items-center gap-3">
+        <JobRail org={org} ds={ds} job={job} />
+        <Link
+          href={`/${org}/${ds}/runs/${job.id}`}
+          transitionTypes={RUN_OPEN_TYPES}
+          className="text-muted-foreground shrink-0 text-xs hover:underline"
+          data-testid="receipt-job"
+        >
+          watch →
+        </Link>
+      </span>
+    </RunMorph>
   );
 }
 

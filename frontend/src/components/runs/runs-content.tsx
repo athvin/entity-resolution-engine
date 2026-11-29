@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { effectiveRole, useJobs, useRuns, useSession, type RunRow } from "@/lib/query/hooks";
+import { RUN_OPEN_TYPES, RunMorph } from "@/components/runs/run-morph";
 import { useSubmitJob } from "@/lib/query/steward";
 import { JobRail } from "./pipeline-rail";
 import { RunCost } from "./run-cost";
@@ -180,15 +181,23 @@ export function RunsContent({ org }: { org: string }) {
       )}
 
       {activeJob && (
-        <Link href={`/${org}/${ds}/runs/${activeJob.id}`} data-testid="active-job-link">
-          <Card className="border-primary/40">
-            <CardContent className="flex flex-wrap items-center gap-3 p-4 text-sm">
-              <span className="font-medium">{activeJob.kind}</span>
-              <StateChip state={activeJob.state} />
-              <JobRail org={org} ds={ds} job={activeJob} />
-              <span className="text-muted-foreground text-xs">watch →</span>
-            </CardContent>
-          </Card>
+        // Opens into the run page's header (#1351): a typed link, so this is
+        // the one way onto that page that morphs.
+        <Link
+          href={`/${org}/${ds}/runs/${activeJob.id}`}
+          transitionTypes={RUN_OPEN_TYPES}
+          data-testid="active-job-link"
+        >
+          <RunMorph jobId={activeJob.id}>
+            <Card className="border-primary/40">
+              <CardContent className="flex flex-wrap items-center gap-3 p-4 text-sm">
+                <span className="font-medium">{activeJob.kind}</span>
+                <StateChip state={activeJob.state} />
+                <JobRail org={org} ds={ds} job={activeJob} />
+                <span className="text-muted-foreground text-xs">watch →</span>
+              </CardContent>
+            </Card>
+          </RunMorph>
         </Link>
       )}
 

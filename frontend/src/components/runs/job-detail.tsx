@@ -1,5 +1,6 @@
 "use client";
 
+import { RunMorph } from "@/components/runs/run-morph";
 import { useEffect } from "react";
 import Link from "next/link";
 import { useQueryClient } from "@tanstack/react-query";
@@ -74,48 +75,51 @@ export function JobDetail({ org, jobId }: { org: string; jobId: string }) {
         >
           <ArrowLeft className="size-3.5" /> Runs
         </Link>
-        <div className="flex flex-wrap items-center gap-3">
-          <h1 className="text-xl font-semibold lg:text-2xl">{data.kind}</h1>
-          <StateChip state={data.state} />
-          <span className="text-muted-foreground font-mono text-xs">{jobId}</span>
-          {(data as { created_by?: string | null }).created_by && (
-            <span className="text-muted-foreground text-xs" data-testid="job-attribution">
-              by{" "}
-              {(data as { schedule_id?: string | null }).schedule_id
-                ? "schedule"
-                : ((data as { created_by?: string }).created_by ?? "")
-                    .replace(/^user:/, "")
-                    .replace(/ via key:.*$/, "")}
-            </span>
-          )}
-          <span className="flex-1" />
-          {isSteward && ACTIVE.has(data.state) && data.state !== "canceling" && (
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => {
-                cancel.mutate();
-              }}
-              disabled={cancel.isPending}
-              data-testid="job-cancel"
-            >
-              Cancel
-            </Button>
-          )}
-          {isSteward && (data.state === "failed" || data.state === "canceled") && (
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => {
-                resume.mutate();
-              }}
-              disabled={resume.isPending}
-              data-testid="job-resume"
-            >
-              Resume
-            </Button>
-          )}
-        </div>
+        {/* Where a "watch" link opens into (#1351). */}
+        <RunMorph jobId={jobId}>
+          <div className="flex flex-wrap items-center gap-3" data-testid="job-header">
+            <h1 className="text-xl font-semibold lg:text-2xl">{data.kind}</h1>
+            <StateChip state={data.state} />
+            <span className="text-muted-foreground font-mono text-xs">{jobId}</span>
+            {(data as { created_by?: string | null }).created_by && (
+              <span className="text-muted-foreground text-xs" data-testid="job-attribution">
+                by{" "}
+                {(data as { schedule_id?: string | null }).schedule_id
+                  ? "schedule"
+                  : ((data as { created_by?: string }).created_by ?? "")
+                      .replace(/^user:/, "")
+                      .replace(/ via key:.*$/, "")}
+              </span>
+            )}
+            <span className="flex-1" />
+            {isSteward && ACTIVE.has(data.state) && data.state !== "canceling" && (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  cancel.mutate();
+                }}
+                disabled={cancel.isPending}
+                data-testid="job-cancel"
+              >
+                Cancel
+              </Button>
+            )}
+            {isSteward && (data.state === "failed" || data.state === "canceled") && (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  resume.mutate();
+                }}
+                disabled={resume.isPending}
+                data-testid="job-resume"
+              >
+                Resume
+              </Button>
+            )}
+          </div>
+        </RunMorph>
       </div>
 
       <Card data-testid="job-stages">
