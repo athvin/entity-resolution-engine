@@ -29,7 +29,7 @@ export function StateChip({ state }: { state: string }) {
         "inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium",
         state === "succeeded" && "bg-secondary text-secondary-foreground",
         state === "failed" && "bg-destructive/10 text-destructive",
-        ACTIVE.has(state) && "bg-primary/10 text-primary",
+        ACTIVE.has(state) && "bg-brand-subtle text-brand-ink",
         state === "canceled" && "bg-muted text-muted-foreground",
       )}
     >

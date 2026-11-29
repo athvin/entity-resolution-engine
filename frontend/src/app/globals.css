@@ -9,7 +9,11 @@
   --card-foreground: oklch(0.145 0 0);
   --popover: oklch(1 0 0);
   --popover-foreground: oklch(0.145 0 0);
-  --primary: oklch(0.205 0 0);
+  /* The primary action is the brand ink under white (5.97:1), the same fill
+   * in both themes, as on the marketing site. As TEXT it fails on a dark
+   * surface (3.3:1), so nothing takes `text-primary`: links and tinted chips
+   * use `brand-ink`, which is tuned per theme. */
+  --primary: oklch(0.514 0.215 264.3);
   --primary-foreground: oklch(0.985 0 0);
   --secondary: oklch(0.97 0 0);
   --secondary-foreground: oklch(0.205 0 0);
@@ -26,7 +30,9 @@
   --destructive-foreground: oklch(0.985 0 0);
   --border: oklch(0.922 0 0);
   --input: oklch(0.922 0 0);
-  --ring: oklch(0.708 0 0);
+  /* Focus is brand light: 4.4:1 against the page in either theme, above the
+   * 3:1 a focus indicator needs. */
+  --ring: oklch(0.581 0.229 263.9);
   /* Colour, as of the client-facing redesign (design doc §3.3). One accent and
    * three states, and nothing else: no categorical palette, no tinted cards.
    *
@@ -69,8 +75,8 @@
   --card-foreground: oklch(0.985 0 0);
   --popover: oklch(0.205 0 0);
   --popover-foreground: oklch(0.985 0 0);
-  --primary: oklch(0.922 0 0);
-  --primary-foreground: oklch(0.205 0 0);
+  --primary: oklch(0.514 0.215 264.3);
+  --primary-foreground: oklch(0.985 0 0);
   --secondary: oklch(0.269 0 0);
   --secondary-foreground: oklch(0.985 0 0);
   --muted: oklch(0.269 0 0);
@@ -81,7 +87,7 @@
   --destructive-foreground: oklch(0.985 0 0);
   --border: oklch(1 0 0 / 10%);
   --input: oklch(1 0 0 / 15%);
-  --ring: oklch(0.556 0 0);
+  --ring: oklch(0.581 0.229 263.9);
   --brand: oklch(0.581 0.229 263.9);
   --brand-ink: oklch(0.764 0.12 266.3);
   --brand-subtle: oklch(0.255 0.059 267);

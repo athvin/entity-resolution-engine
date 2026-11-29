@@ -320,7 +320,7 @@ function GroupsTab({ org }: { org: string }) {
               className={cn(
                 "rounded-full border px-2.5 py-1 text-xs",
                 sourceFilter === source
-                  ? "border-primary bg-primary/10 text-primary"
+                  ? "border-brand-ink bg-brand-subtle text-brand-ink"
                   : "text-muted-foreground hover:bg-accent",
               )}
               data-testid={`source-chip-${source}`}

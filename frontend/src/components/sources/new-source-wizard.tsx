@@ -384,7 +384,7 @@ export function NewSourceWizard({ org }: { org: string }) {
                 {index < phaseIndex ? (
                   <CheckCircle2 className="text-foreground size-4" />
                 ) : index === phaseIndex && activation.running ? (
-                  <Loader2 className="text-primary size-4 animate-spin" />
+                  <Loader2 className="text-brand-ink size-4 animate-spin" />
                 ) : index === phaseIndex && activation.error ? (
                   <CircleAlert className="text-destructive size-4" />
                 ) : (
