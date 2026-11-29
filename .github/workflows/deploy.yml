@@ -253,6 +253,14 @@ jobs:
           AP: ${{ steps.env.outputs.ap }}
         run: bash scripts/ci/deploy-inactive-colour.sh
 
+      - name: Say why the deploy failed
+        # A failed helm hook's job outlives the rollback until the next deploy
+        # deletes it, so this is the one moment its pods, events and logs can
+        # be read. What it reads, and why it never fails the job, is in the
+        # script (#1385).
+        if: failure()
+        run: bash scripts/ci/deploy-hook-diagnostics.sh
+
       - name: Smoke-test the inactive colour
         # Through the PREVIEW Services, which select the inactive colour —
         # hitting the live ones would pass for the wrong reason. Why that is
@@ -399,6 +407,14 @@ jobs:
           AP: ${{ steps.env.outputs.ap }}
           TARGET_GROUP_ARN: ${{ steps.env.outputs.tg }}
         run: bash scripts/ci/deploy-inactive-colour.sh
+
+      - name: Say why the deploy failed
+        # A failed helm hook's job outlives the rollback until the next deploy
+        # deletes it, so this is the one moment its pods, events and logs can
+        # be read. What it reads, and why it never fails the job, is in the
+        # script (#1385).
+        if: failure()
+        run: bash scripts/ci/deploy-hook-diagnostics.sh
 
       - name: Smoke-test the inactive colour
         if: steps.colour.outputs.first != 'true'
