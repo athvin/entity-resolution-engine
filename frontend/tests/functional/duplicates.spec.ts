@@ -186,7 +186,7 @@ test.describe("duplicates", () => {
     await expect(page.getByTestId("entity-members").locator("tbody tr")).toHaveCount(2);
     await expect(page.getByTestId("source-record-count")).toHaveText("2 source records");
     // The arrived record rose into the list, as did the history's new line.
-    expect(await seenAnimations(page)).toContain("rise-in");
+    await expect.poll(() => seenAnimations(page)).toContain("rise-in");
   });
 
   test("a steward flags a scored pair as not-a-match", async ({ page }) => {

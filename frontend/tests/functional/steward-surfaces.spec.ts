@@ -230,7 +230,7 @@ test.describe("unmerge", () => {
     expect(
       await page.evaluate(() => (window as unknown as { __leavingSeen?: boolean }).__leavingSeen),
     ).toBe(true);
-    expect(await seenAnimations(page)).toContain("rise-in");
+    await expect.poll(() => seenAnimations(page)).toContain("rise-in");
     // That exit moves the row and never fades it, so the muted text in a leaving
     // row keeps its contrast at every frame (motion.md, Trap 3). Read from the
     // shipped stylesheet, not assumed.

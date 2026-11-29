@@ -134,7 +134,9 @@ test.describe("steward triage", () => {
     expect(body.failed).toBe(0);
     await expect(page.getByTestId("inbox-empty")).toBeVisible({ timeout: 10_000 });
     // Emptied while the steward watched: the one moment the inbox marks (#1348).
-    expect(await seenAnimations(page)).toContain("mark-in");
+    // Polled: the empty state can be visible a frame before its mark starts,
+    // and CI read the recorder in exactly that frame.
+    await expect.poll(() => seenAnimations(page)).toContain("mark-in");
   });
 
   test("bulk resolve lands as one batch with one reconcile job", async ({

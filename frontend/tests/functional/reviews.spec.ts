@@ -175,6 +175,6 @@ test.describe("the staged queue", () => {
       { timeout: 60_000 },
     );
     await expect(banner).toHaveCount(0);
-    expect(await seenAnimations(page)).toContain("rise-in");
+    await expect.poll(() => seenAnimations(page)).toContain("rise-in");
   });
 });

@@ -46,6 +46,9 @@ test.describe("the run rail", () => {
 
     await expect(summary(page)).toHaveText("All 7 steps done.", { timeout: 60_000 });
     await expect(page.getByTestId("job-success")).toHaveAttribute("data-watched", "true");
+    // The finish card enters in the commit that marks it watched, so its
+    // animation can start a frame after that attribute is visible.
+    await expect.poll(() => seenAnimations(page)).toContain("scale-in");
     const seen = await seenAnimations(page);
     // Each finished step's mark, the summary line moving, a connector filling
     // (across or down, by the layout this device gets) and the finish card.
