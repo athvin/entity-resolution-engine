@@ -22,6 +22,94 @@ CREATE UNIQUE INDEX IF NOT EXISTS matching_models_org_name_version ON public.mat
 CREATE INDEX IF NOT EXISTS matching_models_org_state ON public.matching_models (org_id, state);
 CREATE UNIQUE INDEX IF NOT EXISTS matching_models_one_active_per_name ON public.matching_models (org_id, name) WHERE state = 'active';
 CREATE INDEX IF NOT EXISTS matching_models_dataset ON public.matching_models (dataset_id, state);
+DO $er$
+DECLARE added name;
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint c
+    JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1]
+    WHERE c.conrelid = 'public.matching_models'::regclass AND c.contype = 'f'
+      AND cardinality(c.conkey) = 1 AND a.attname = 'org_id'
+  ) THEN
+    ALTER TABLE public.matching_models ADD FOREIGN KEY (org_id) REFERENCES orgs(id) NOT VALID;
+    SELECT c.conname INTO added FROM pg_constraint c
+    JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1]
+    WHERE c.conrelid = 'public.matching_models'::regclass AND c.contype = 'f'
+      AND cardinality(c.conkey) = 1 AND a.attname = 'org_id';
+    BEGIN
+      EXECUTE format('ALTER TABLE public.%I VALIDATE CONSTRAINT %I', 'matching_models', added);
+    EXCEPTION WHEN check_violation OR foreign_key_violation THEN
+      RAISE WARNING 'constraint % on public.matching_models enforces new writes only: existing rows violate it', added;
+    END;
+  END IF;
+END
+$er$;
+DO $er$
+DECLARE added name;
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint c
+    JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1]
+    WHERE c.conrelid = 'public.matching_models'::regclass AND c.contype = 'f'
+      AND cardinality(c.conkey) = 1 AND a.attname = 'dataset_id'
+  ) THEN
+    ALTER TABLE public.matching_models ADD FOREIGN KEY (dataset_id) REFERENCES datasets(id) NOT VALID;
+    SELECT c.conname INTO added FROM pg_constraint c
+    JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1]
+    WHERE c.conrelid = 'public.matching_models'::regclass AND c.contype = 'f'
+      AND cardinality(c.conkey) = 1 AND a.attname = 'dataset_id';
+    BEGIN
+      EXECUTE format('ALTER TABLE public.%I VALIDATE CONSTRAINT %I', 'matching_models', added);
+    EXCEPTION WHEN check_violation OR foreign_key_violation THEN
+      RAISE WARNING 'constraint % on public.matching_models enforces new writes only: existing rows violate it', added;
+    END;
+  END IF;
+END
+$er$;
+DO $er$
+DECLARE added name;
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint c
+    JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1]
+    WHERE c.conrelid = 'public.matching_models'::regclass AND c.contype = 'c'
+      AND cardinality(c.conkey) = 1 AND a.attname = 'entity_type'
+  ) THEN
+    ALTER TABLE public.matching_models ADD CHECK (entity_type IN ('person', 'account')) NOT VALID;
+    SELECT c.conname INTO added FROM pg_constraint c
+    JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1]
+    WHERE c.conrelid = 'public.matching_models'::regclass AND c.contype = 'c'
+      AND cardinality(c.conkey) = 1 AND a.attname = 'entity_type';
+    BEGIN
+      EXECUTE format('ALTER TABLE public.%I VALIDATE CONSTRAINT %I', 'matching_models', added);
+    EXCEPTION WHEN check_violation OR foreign_key_violation THEN
+      RAISE WARNING 'constraint % on public.matching_models enforces new writes only: existing rows violate it', added;
+    END;
+  END IF;
+END
+$er$;
+DO $er$
+DECLARE added name;
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint c
+    JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1]
+    WHERE c.conrelid = 'public.matching_models'::regclass AND c.contype = 'c'
+      AND cardinality(c.conkey) = 1 AND a.attname = 'state'
+  ) THEN
+    ALTER TABLE public.matching_models ADD CHECK (state IN ('draft', 'active', 'archived')) NOT VALID;
+    SELECT c.conname INTO added FROM pg_constraint c
+    JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1]
+    WHERE c.conrelid = 'public.matching_models'::regclass AND c.contype = 'c'
+      AND cardinality(c.conkey) = 1 AND a.attname = 'state';
+    BEGIN
+      EXECUTE format('ALTER TABLE public.%I VALIDATE CONSTRAINT %I', 'matching_models', added);
+    EXCEPTION WHEN check_violation OR foreign_key_violation THEN
+      RAISE WARNING 'constraint % on public.matching_models enforces new writes only: existing rows violate it', added;
+    END;
+  END IF;
+END
+$er$;
 CREATE TABLE IF NOT EXISTS public.matching_models_history (
   history_id bigserial NOT NULL,
   row_id text NOT NULL,

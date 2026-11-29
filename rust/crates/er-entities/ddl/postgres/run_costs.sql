@@ -21,3 +21,25 @@ CREATE TABLE IF NOT EXISTS public.run_costs (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS run_costs_attempt ON public.run_costs (task_instance_id);
 CREATE INDEX IF NOT EXISTS run_costs_org_period ON public.run_costs (org_id, billing_period, dataset_id);
+DO $er$
+DECLARE added name;
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint c
+    JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1]
+    WHERE c.conrelid = 'public.run_costs'::regclass AND c.contype = 'f'
+      AND cardinality(c.conkey) = 1 AND a.attname = 'org_id'
+  ) THEN
+    ALTER TABLE public.run_costs ADD FOREIGN KEY (org_id) REFERENCES orgs(id) NOT VALID;
+    SELECT c.conname INTO added FROM pg_constraint c
+    JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1]
+    WHERE c.conrelid = 'public.run_costs'::regclass AND c.contype = 'f'
+      AND cardinality(c.conkey) = 1 AND a.attname = 'org_id';
+    BEGIN
+      EXECUTE format('ALTER TABLE public.%I VALIDATE CONSTRAINT %I', 'run_costs', added);
+    EXCEPTION WHEN check_violation OR foreign_key_violation THEN
+      RAISE WARNING 'constraint % on public.run_costs enforces new writes only: existing rows violate it', added;
+    END;
+  END IF;
+END
+$er$;

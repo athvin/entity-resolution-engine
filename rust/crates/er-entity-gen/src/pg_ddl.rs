@@ -78,6 +78,46 @@ pub fn emit_postgres_ddl(entity: &Entity) -> Result<String, ConvertError> {
         ));
     }
 
+    // Constraint parity (#914). A column added to an existing store by the
+    // reconciler was historically born without the CHECK / REFERENCES the
+    // fresh DDL gives it inline, so a healed store and a fresh one enforced
+    // different rules. Every boot replays this: for each constrained column,
+    // add the constraint if no constraint of that kind covers exactly that
+    // column. NOT VALID first, so existing rows cannot fail the boot, then a
+    // VALIDATE that is allowed to fail with a warning: a historical violation
+    // leaves the constraint enforcing new writes rather than blocking a deploy.
+    // Postgres auto-names it `<table>_<column>_check` / `_fkey`, exactly as the
+    // inline form does, so the two stores converge by name too. On a store
+    // that does not have the column yet this raises undefined_column, which
+    // ensure_schema defers until the reconciler has added it.
+    for column in &entity.columns {
+        let mut wanted: Vec<(char, String)> = Vec::new();
+        if let Some(values) = &column.accepted_values {
+            let set = values
+                .iter()
+                .map(|v| format!("'{}'", v.replace('\'', "''")))
+                .collect::<Vec<_>>()
+                .join(", ");
+            wanted.push(('c', format!("CHECK ({} IN ({set}))", column.name)));
+        }
+        if let Some(reference) = &column.references {
+            wanted.push((
+                'f',
+                format!(
+                    "FOREIGN KEY ({}) REFERENCES {}({})",
+                    column.name, reference.relation, reference.column
+                ),
+            ));
+        }
+        for (kind, clause) in wanted {
+            out.push_str(&format!(
+                "DO $er$\nDECLARE added name;\nBEGIN\n  IF NOT EXISTS (\n    SELECT 1 FROM pg_constraint c\n    JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1]\n    WHERE c.conrelid = 'public.{rel}'::regclass AND c.contype = '{kind}'\n      AND cardinality(c.conkey) = 1 AND a.attname = '{col}'\n  ) THEN\n    ALTER TABLE public.{rel} ADD {clause} NOT VALID;\n    SELECT c.conname INTO added FROM pg_constraint c\n    JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1]\n    WHERE c.conrelid = 'public.{rel}'::regclass AND c.contype = '{kind}'\n      AND cardinality(c.conkey) = 1 AND a.attname = '{col}';\n    BEGIN\n      EXECUTE format('ALTER TABLE public.%I VALIDATE CONSTRAINT %I', '{rel}', added);\n    EXCEPTION WHEN check_violation OR foreign_key_violation THEN\n      RAISE WARNING 'constraint % on public.{rel} enforces new writes only: existing rows violate it', added;\n    END;\n  END IF;\nEND\n$er$;\n",
+                rel = entity.relation,
+                col = column.name,
+            ));
+        }
+    }
+
     // The history companion + trigger ride in the entity's own DDL entry.
     if let Some(companion) = emit_history_companion_ddl(entity) {
         out.push_str(&companion);
