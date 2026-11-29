@@ -107,6 +107,19 @@ export const TRIAGE_ORGS = [
   "watch-dev",
   "watch-ios",
   "watch-android",
+  // The first results (#1350): a fresh tenant whose first run is still to
+  // come, per device project and per retry (a first run happens once), and one
+  // whose first run already landed.
+  "first-dev-0",
+  "first-dev-1",
+  "first-dev-2",
+  "first-ios-0",
+  "first-ios-1",
+  "first-ios-2",
+  "first-android-0",
+  "first-android-1",
+  "first-android-2",
+  "firstdone-dev",
 ] as const;
 
 export async function installTestFixtures(db: Db): Promise<void> {
