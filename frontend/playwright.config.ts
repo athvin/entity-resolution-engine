@@ -1,5 +1,7 @@
 import { defineConfig, devices } from "@playwright/test";
 
+import { MOCK_WRITE_LOG } from "./tests/support/mock-write-log";
+
 /**
  * The fast tier: Playwright against the mock erserver (tests/mock-erserver).
  * Carries all functional coverage, all visual baselines, and all three device
@@ -18,6 +20,8 @@ export default defineConfig({
   // working tree — the failure mode `reuseExistingServer` below creates. It is
   // local-only, because CI never reuses.
   globalSetup: "./tests/functional/global-setup.ts",
+  // The contract gate on the mock's write responses (#1354).
+  globalTeardown: "./tests/functional/global-teardown.ts",
   fullyParallel: true,
   forbidOnly: !!process.env.CI,
   retries: process.env.CI ? 2 : 0,
@@ -83,6 +87,8 @@ export default defineConfig({
   webServer: [
     {
       command: "node tests/mock-erserver/server.mjs",
+      // Every response to a write is logged for the contract gate (#1354).
+      env: { MOCK_WRITE_LOG },
       port: 8010,
       reuseExistingServer: !process.env.CI,
     },

@@ -164,10 +164,16 @@ export function useResolveReview(org: string, ds: string) {
   });
 }
 
+/**
+ * A bulk decision as the server answers it (`StagedBatch` /
+ * `StagedBatchApplied`): one staged action per item, and the apply job when
+ * `apply_now` enqueued one. It reports no per-item outcome and no failure
+ * count; this type used to declare both, because the mock invented them
+ * (#1354), so a multi-chunk batch summed two `undefined`s into `NaN`.
+ */
 export interface BulkResult {
-  status: "applied" | "staged";
-  results: unknown[];
-  failed: number;
+  status: "staged";
+  action_ids: string[];
   apply_job?: string;
 }
 
@@ -224,7 +230,9 @@ export function useBulkResolve(org: string, ds: string) {
             body: JSON.stringify({ items: chunk, apply_now: true }),
           },
         );
-        combined = combined ? { ...result, failed: combined.failed + result.failed } : result;
+        combined = combined
+          ? { ...result, action_ids: [...combined.action_ids, ...result.action_ids] }
+          : result;
       }
       if (combined === null) throw new Error("bulk resolve needs at least one item");
       return combined;
