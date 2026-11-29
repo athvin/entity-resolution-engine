@@ -447,13 +447,23 @@ pub(crate) async fn ensure_default_dataset_for(
             // field and panic. It is also the only read in the system that
             // legitimately has no dataset to address: it exists to decide
             // what the first dataset should be.
+            //
+            // `LIMIT 1`, not `query_opt`: config versions are numbered per
+            // dataset, so once an org has a second dataset that published
+            // its own v1 this matches two rows. `query_opt` then fails with
+            // RowCount and the control plane refuses every boot (#1445). An
+            // org with a second dataset already has its `default`, and the
+            // ensure below is ON CONFLICT DO NOTHING, so which row answers
+            // only matters when there is exactly one.
             client
-                .query_opt(
+                .query(
                     "SELECT yaml FROM public.config_versions
-                     WHERE org_id = $1 AND version = $2",
+                     WHERE org_id = $1 AND version = $2
+                     LIMIT 1",
                     &[&org.id, &version],
                 )
                 .await?
+                .first()
                 .and_then(|row| er_config::load_config_str(row.get::<_, &str>("yaml")).ok())
                 .map_or("person", |c| match c.entity_type {
                     er_config::EntityType::Person => "person",

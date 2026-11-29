@@ -45,6 +45,7 @@ mod pg_apply_corrections_dag;
 mod pg_approval;
 mod pg_audit;
 mod pg_auth;
+mod pg_boot_multi_dataset;
 mod pg_bulk_upload;
 mod pg_clear_endpoint;
 mod pg_config;
