@@ -213,6 +213,14 @@ nothing reads exactly like a clean pass. One blind spot, by construction: a
 `motion/react` animation on inline styles creates no animation object, which is
 one more reason that tool stays with gestures.
 
+To assert that a motion played, poll the recorder:
+`await expect.poll(() => seenAnimations(page)).toContain("mark-in")`. Never use a
+one-shot `expect(await seenAnimations(page))` after waiting for the element. An
+element is visible from the commit that adds its class, and its animation starts
+a frame later, so a read in between finds nothing. CI hit exactly that: a 1.2 s
+run read the recorder in that frame (#1381). The one-shot read stays right for
+the opposite claim, `toEqual([])` once the page has settled.
+
 ## Trap 1: `prefers-reduced-motion` does not reach `motion/react`
 
 `globals.css` has a `@layer base` block that clamps `animation-duration`,
