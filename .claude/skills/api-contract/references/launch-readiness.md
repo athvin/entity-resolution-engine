@@ -5,6 +5,14 @@ configurable deduplication API, and what is still owed. The executable proof is
 `rust/crates/er-server/tests/pg_launch_proof.rs`: one tenant, its own admin key,
 no operator call after onboarding, no SQL, no Salesforce.
 
+## Contents
+
+- What the proof exercises
+- Supported boundaries
+- Recovery: each failure and its call
+- Owed before the first external production key
+- Person × account support
+
 ## What the proof exercises
 
 | Workflow step | Public operations | Failure cases covered |
@@ -46,6 +54,30 @@ The derivation over-approximates: a helper's every status counts.
 - **Writeback:** none through the core API. Results are the product: duplicate
   groups, golden records, lineage and exports. Provider writeback is
   Salesforce-specific (#514).
+
+## Recovery: each failure and its call (#530)
+
+Every path is under `/v1/orgs/{org}/datasets/{ds}`. **A bad config is rolled
+back by republishing an earlier version**; there is no restore to a prior
+snapshot without recompute, by decision. A republish is classified and rebuilt
+like any publish, and `pg_config_rollback` proves it returns the earlier
+version's duplicate groups exactly. (Until #530 it silently did not: the
+rebuild's idempotency key named only the version, so a republish got its first
+publish's finished job back and ran nothing.)
+
+| Failure | Recovery |
+|---|---|
+| A published config made results worse | `POST …/config/versions/{earlier}/publish` |
+| A job failed | read why: `GET …/jobs/{job_id}/tasks` (`error_detail`, `error_class`, `exit_code`); then `POST …/jobs/{job_id}/resume` |
+| One task failed and its inputs are now fixed | `POST …/jobs/{job_id}/tasks/{task_id}/clear` re-runs it and everything downstream |
+| A job should not finish | `POST …/jobs/{job_id}/cancel` |
+| A delivery may have been sent twice | resend with the same `Idempotency-Key`; the reply says `Idempotent-Replayed` |
+| Two entities were wrongly merged | `POST …/golden-records/{entity_id}/unmerge`, or `POST …/records/unmatch` for one record |
+| A steward assertion forced a wrong merge or split | `DELETE …/assertions/{assertion_id}` |
+| A record was deleted by mistake | `POST …/records/undelete` |
+| Compare with what an earlier run said | `?snapshot=` on `GET …/duplicates` and `GET …/golden-records`, from a run's `snapshot` |
+
+How far back `?snapshot=` reaches is bounded by snapshot expiry.
 
 ## Owed before the first external production key
 
