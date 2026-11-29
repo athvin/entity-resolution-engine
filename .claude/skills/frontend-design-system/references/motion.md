@@ -225,6 +225,24 @@ clamp for the `::view-transition-*` pseudo-elements, which the base-layer clamp
 cannot reach, and `::view-transition { pointer-events: none }` live in
 `globals.css`, so they hold on app routes as well as marketing ones.
 
+**The worked example: the run morph** (`runs/run-morph.tsx`, #1351).
+
+- **What morphs.** An active run's dashboard strip, its runs-page card and a
+  receipt's rail each open into the run page's header. Only their "watch"
+  links carry `transitionTypes={RUN_OPEN_TYPES}`.
+- **Both ends.** Both ends sit in `RunMorph`, which has one name per run,
+  `share={{ "run-open": "run-morph", default: "none" }}` and `default="none"`.
+- **What does not.** The back button, the sidebar, a jobs-table row and ⌘K
+  carry no type. Even with the same name on both pages, the pair resolves to
+  `none`, and React then starts no transition at all; the guard counts zero.
+  That was the plan's open question, settled on Chromium and WebKit.
+- **What makes it pair.** The destination must render its end in the
+  navigation's first commit, or there is nothing to pair with. `useJob` is
+  seeded from the jobs list the link sat on, so the header is there at once
+  instead of a skeleton.
+- **One name per page.** A duplicate aborts the whole transition, which is why
+  the runs table's rows are never wrapped.
+
 ### The guard
 
 `tests/functional/motion-guard.spec.ts` presses the inbox's j, k, m, n and x and

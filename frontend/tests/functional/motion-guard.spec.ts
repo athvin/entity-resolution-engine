@@ -114,4 +114,24 @@ test.describe("keyboard paths start no motion", () => {
     // seen-while-watching rule's, not this spec's.)
     expect(await viewTransitions(page)).toBe(0);
   });
+
+  // The run page's header is one end of a named morph (#1351), so this is the
+  // case that could go wrong: only a typed "watch" link may start it. A row of
+  // the jobs table and the back button carry no type, and must open and leave
+  // that page with nothing moving.
+  test("a jobs-table row and the back button open and leave a run page with nothing moving", async ({
+    page,
+  }) => {
+    await countViewTransitions(page);
+    await login(page, USERS.steward);
+    await page.goto(`/${ORG}/${DS}/runs`);
+    const table = page.getByTestId("jobs-table");
+    await expect(table).toBeVisible();
+    await table.getByRole("link").first().click();
+    await expect(page.getByTestId("job-header")).toBeVisible();
+    expect(await viewTransitions(page)).toBe(0);
+    await page.goBack();
+    await expect(table).toBeVisible();
+    expect(await viewTransitions(page)).toBe(0);
+  });
 });

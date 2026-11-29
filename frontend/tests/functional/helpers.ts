@@ -62,6 +62,18 @@ export function firstRunOrg(projectName: string, retry: number): string {
   return `first-${device}-${String(Math.min(retry, 2))}`;
 }
 
+/** Where the run morph's journey starts its runs (#1351): they stay queued. */
+export function morphOrg(projectName: string): string {
+  const byProject: Record<string, string> = {
+    "desktop-chromium": "morph-dev",
+    "mobile-safari": "morph-ios",
+    "mobile-chrome": "morph-android",
+  };
+  const org = byProject[projectName];
+  if (!org) throw new Error(`no morph org for project ${projectName}`);
+  return org;
+}
+
 export function watchOrg(projectName: string): string {
   const byProject: Record<string, string> = {
     "desktop-chromium": "watch-dev",

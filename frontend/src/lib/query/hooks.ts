@@ -214,9 +214,17 @@ export function useEntityDetail(org: string, ds: string, entityId: string, enabl
 }
 
 export function useJob(org: string, ds: string, jobId: string) {
+  const queryClient = useQueryClient();
   return useQuery({
     queryKey: queryKeys.job(org, ds, jobId),
     queryFn: () => bffFetch<JobRow>(`/api/orgs/${org}/datasets/${ds}/jobs/${jobId}`),
+    // The same row the runs page and the dashboard already hold. Seeded from
+    // their list, the run page renders its header in the navigation's first
+    // commit instead of a skeleton, which is what lets a "watch" link's card
+    // pair with it and morph (#1351). It is read again at once all the same.
+    initialData: () =>
+      queryClient.getQueryData<JobRow[]>(queryKeys.jobs(org, ds))?.find((row) => row.id === jobId),
+    initialDataUpdatedAt: () => queryClient.getQueryState(queryKeys.jobs(org, ds))?.dataUpdatedAt,
     refetchInterval: (query) =>
       query.state.data && ACTIVE_JOB_STATES.has(query.state.data.state) ? 1_500 : false,
   });
