@@ -78,10 +78,16 @@ unreachable before-SHA (force-push, new branch) reports `true` rather than
 `false`. A wrongly-skipped plan is cosmetic; a wrongly-skipped apply silently
 diverges the account from its configuration until someone notices.
 
-Every `detect` job uses `grep -c`, not `grep -q`. `-q` closes the pipe as soon
-as it matches, which can SIGPIPE the `git diff` feeding it under `pipefail`, and
-the result is a flaky **false skip** — the worst failure mode available, because
-it skips the gate rather than failing it.
+**No shell anywhere pipes into `grep -q`** — not just the `detect` jobs. `-q`
+closes the pipe as soon as it matches, which SIGPIPEs the writer under
+`pipefail`, so the pipeline returns 141 and a needle that WAS present reads as
+absent. In a `detect` job that is a flaky **false skip**, the worst failure mode
+available because it skips the gate rather than failing it; elsewhere it is a
+check that fails an unrelated PR. Write `writer | grep PATTERN >/dev/null`
+(grep without `-q` drains its input), `grep -c`, or capture and test with
+`[[ $out == *needle* ]]`. `scripts/ci/piped-grep-q-check.sh` enforces it over
+every tracked `*.sh` in `make check` and in rust.yml's ungated layout steps; a
+deliberate exception carries `# piped-grep-q: intentional` on the line.
 
 > **`skipped` is only trustworthy when the job that decided to skip SUCCEEDED.**
 

@@ -7,7 +7,7 @@
 set -euo pipefail
 # Defence in depth: the agent job validated this, but this job holds
 # the App token and re-checks anything that reaches a ref name.
-printf '%s' "$TASK_ID" | grep -Eq '^[0-9]{1,20}$'
+printf '%s' "$TASK_ID" | grep -E '^[0-9]{1,20}$' >/dev/null
 head="agent/$TASK_ID"
 
 if ! sha=$(gh api "repos/$REPO/git/ref/heads/agent-wip/$TASK_ID" --jq .object.sha 2>/dev/null); then

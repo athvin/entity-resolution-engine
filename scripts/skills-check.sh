@@ -297,7 +297,7 @@ lint_one_skill() {
 		fi
 		# First person in a description is injected into the system prompt and
 		# measurably hurts discovery.
-		if printf '%s' "$desc" | grep -qiE '(^| )(I |I'\''m|I can|we can|you can use this)'; then
+		if printf '%s' "$desc" | grep -iE '(^| )(I |I'\''m|I can|we can|you can use this)' >/dev/null; then
 			err "$slug: description must be third person (no 'I'/'you can use this')"
 		fi
 		# The cap above bounds how much of the description is too much. This one
@@ -1098,7 +1098,7 @@ gen_required_checks() {
 		# `*.lock.yml` alone missed `agentics-maintenance.yml`, and a
 		# filename list would miss whatever the next gh-aw release adds.
 		# Both markers are checked because the two files word it differently.
-		if head -3 "$wf" | grep -qiE 'DO NOT EDIT|automatically generated'; then
+		if head -3 "$wf" | grep -iE 'DO NOT EDIT|automatically generated' >/dev/null; then
 			continue
 		fi
 		echo "### \`$(basename "$wf")\`"

@@ -49,7 +49,7 @@ check 'required + absent exits non-zero' 1 "$got" "$out"
 
 # And it must say WHY, not just fail. A bare non-zero here sends the reader to
 # the pin check, which is the half that was working all along.
-if printf '%s' "$out" | grep -q 'REQUIRED but not on PATH'; then
+if printf '%s' "$out" | grep 'REQUIRED but not on PATH' >/dev/null; then
 	pass=$((pass + 1))
 	printf 'ok   required + absent names the real cause\n'
 else
@@ -59,7 +59,7 @@ fi
 
 # The pin check must still have run and reported. The linting half failing must
 # not swallow the half that works.
-if printf '%s' "$out" | grep -qE '`uses:` references across .* workflow files'; then
+if printf '%s' "$out" | grep -E '`uses:` references across .* workflow files' >/dev/null; then
 	pass=$((pass + 1))
 	printf 'ok   the pin check still runs and reports when linting is absent\n'
 else
@@ -75,7 +75,7 @@ out=$(PATH="$NOLINT_PATH" bash "$GATE" 2>&1)
 got=$?
 check 'absent without the flag still exits 0' 0 "$got" "$out"
 
-if printf '%s' "$out" | grep -q 'workflow linting skipped'; then
+if printf '%s' "$out" | grep 'workflow linting skipped' >/dev/null; then
 	pass=$((pass + 1))
 	printf 'ok   the local skip still says it skipped\n'
 else

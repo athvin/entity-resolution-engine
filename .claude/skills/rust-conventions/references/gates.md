@@ -19,7 +19,7 @@ grown twice — `doc` and `skills-check` were both added after this reference wa
 written, and nothing failed while the prose said otherwise.
 
 <!-- BEGIN GENERATED: rust-gates -->
-**`make check` = ci-speed-check + fmt + lint + doc + entities-check + skills-check + agent-bridge-check + scripts-home-check + workflow-shell-check + pr-contract-check + api-launch-gate-check + tf-static-credentials-check + test** — the `check:` target's prerequisites, in order.
+**`make check` = ci-speed-check + fmt + lint + doc + entities-check + skills-check + agent-bridge-check + scripts-home-check + workflow-shell-check + piped-grep-q-check + pr-contract-check + api-launch-gate-check + tf-static-credentials-check + test** — the `check:` target's prerequisites, in order.
 
 | Step | Command |
 |---|---|
@@ -32,6 +32,7 @@ written, and nothing failed while the prose said otherwise.
 | `agent-bridge-check` | `bash scripts/ci/agent-bridge-check-test.sh && bash scripts/ci/agent-bridge-check.sh && bash scripts/ci/codex-mcp-sync-test.sh && bash scripts/ci/codex-hooks-sync-test.sh && bash scripts/ci/kimi-mcp-sync-test.sh && bash scripts/ci/kimi-hooks-sync-test.sh` |
 | `scripts-home-check` | `bash scripts/ci/scripts-home-check.sh` |
 | `workflow-shell-check` | `bash scripts/ci/workflow-shell-check-test.sh && bash scripts/ci/workflow-shell-check.sh` |
+| `piped-grep-q-check` | `bash scripts/ci/piped-grep-q-check-test.sh && bash scripts/ci/piped-grep-q-check.sh` |
 | `pr-contract-check` | `bash scripts/ci/pr-contract-test.sh` |
 | `api-launch-gate-check` | `bash scripts/ci/api-launch-gate-test.sh` |
 | `tf-static-credentials-check` | `bash scripts/ci/tf-static-credentials-check-test.sh && bash scripts/ci/tf-static-credentials-check.sh` |

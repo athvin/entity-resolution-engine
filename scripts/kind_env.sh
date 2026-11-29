@@ -60,7 +60,7 @@ up() {
     # The pods run as uid 1001 (the image's er user) and hostPath preserves
     # host ownership, so the tree must be writable for them.
     chmod -R a+rwx "${DATA_DIR}"
-    if ! kind get clusters 2>/dev/null | grep -qx "${CLUSTER}"; then
+    if ! kind get clusters 2>/dev/null | grep -x "${CLUSTER}" >/dev/null; then
         sed "s|__ER_KIND_DATA_DIR__|${DATA_DIR}|" "${ROOT}/infra/k8s/kind/cluster.yaml" \
             | kind create cluster --config=-
     fi

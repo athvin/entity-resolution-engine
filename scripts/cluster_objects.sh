@@ -129,13 +129,13 @@ for pool in $live_pools; do
 	# grep -qx, an exact-LINE match — the lists are newline-separated, and a
 	# glob over " $list " only matches space-separated entries (it reported
 	# every pool as drift in the smoke test).
-	echo "$tree_pools" | grep -qx "$pool" ||
+	echo "$tree_pools" | grep -x "$pool" >/dev/null ||
 		echo "::notice title=$CONTEXT nodepool/$pool::exists on the cluster but not in the tree — apply never deletes; remove by hand if it is really retired (measure/ pools are expected here while a measurement runs)"
 done
 tree_pcs="$(kubectl --context "$CONTEXT" apply --dry-run=client -f infra/k8s/priorityclasses/ -o name 2>/dev/null | sed 's|.*/||' | sort -u)"
 live_pcs="$(kubectl --context "$CONTEXT" get priorityclasses -o name | sed 's|.*/||' | grep '^er-task-' | sort -u)"
 for pc in $live_pcs; do
-	echo "$tree_pcs" | grep -qx "$pc" ||
+	echo "$tree_pcs" | grep -x "$pc" >/dev/null ||
 		echo "::notice title=$CONTEXT priorityclass/$pc::exists on the cluster but not in the tree — remove by hand if retired"
 done
 

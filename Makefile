@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := check
-.PHONY: check-duckfleet-task check-duckfleet-reads check-duckfleet-compat build fmt lint doc test check check-e2e entities-check skills-check agent-bridge-check scripts-home-check workflow-shell-check api-launch-gate-check tf-static-credentials-check frontend frontend-audit frontend-coverage run frontend-dev frontend-e2e frontend-baselines frontend-dev-reset image-api cluster-objects nodepools kind-up kind-down check-kind measure-runner-startup dev-up dev-suspend dev-resume dev-down obs-up clean symposium
+.PHONY: check-duckfleet-task check-duckfleet-reads check-duckfleet-compat build fmt lint doc test check check-e2e entities-check skills-check agent-bridge-check scripts-home-check workflow-shell-check piped-grep-q-check api-launch-gate-check tf-static-credentials-check frontend frontend-audit frontend-coverage run frontend-dev frontend-e2e frontend-baselines frontend-dev-reset image-api cluster-objects nodepools kind-up kind-down check-kind measure-runner-startup dev-up dev-suspend dev-resume dev-down obs-up clean symposium
 
 # --- Rust backend: the application (engine, CLI, control plane) lives in rust/ ---
 #
@@ -91,6 +91,12 @@ scripts-home-check:
 workflow-shell-check:
 	bash scripts/ci/workflow-shell-check-test.sh && bash scripts/ci/workflow-shell-check.sh
 
+# No `writer | grep -q` under pipefail in any tracked shell script (#641): the
+# early exit SIGPIPEs the writer and a FOUND match reads as missing. Self-test
+# first, for the reason workflow-shell-check's runs first.
+piped-grep-q-check:
+	bash scripts/ci/piped-grep-q-check-test.sh && bash scripts/ci/piped-grep-q-check.sh
+
 # The classifier behind the `pull request contract` check (a ticket link and a
 # post-merge ledger). It is in `make check` because the COMMITTED TEMPLATE is
 # one of its fixtures: an edit to .github/pull_request_template.md that drops a
@@ -117,7 +123,7 @@ tf-static-credentials-check:
 # The fast PR-equivalent backend gate (mirrors rust.yml's lint + test tiers),
 # plus the skill gate — a stale generated reference is the same class of defect
 # as a stale generated entity artifact.
-check: ci-speed-check fmt lint doc entities-check skills-check agent-bridge-check scripts-home-check workflow-shell-check pr-contract-check api-launch-gate-check tf-static-credentials-check test
+check: ci-speed-check fmt lint doc entities-check skills-check agent-bridge-check scripts-home-check workflow-shell-check piped-grep-q-check pr-contract-check api-launch-gate-check tf-static-credentials-check test
 
 # The gated e2e tiers: the DuckLake + extension pipeline and the Postgres
 # control-plane queue/dispatch. Needs the DuckDB extensions and a local

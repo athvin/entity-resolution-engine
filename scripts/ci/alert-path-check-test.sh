@@ -35,7 +35,7 @@ grep_out() {
 	local name="$1" body="$2" pattern="$3" out
 	printf '%s' "$body" >"$TMP/subs.json"
 	out="$(bash "$CHECK" "$TMP/subs.json" 2>&1)"
-	if printf '%s' "$out" | grep -q -- "$pattern"; then
+	if printf '%s' "$out" | grep -- "$pattern" >/dev/null; then
 		pass=$((pass + 1))
 		printf 'ok   %s\n' "$name"
 	else
@@ -77,7 +77,7 @@ grep_out "a pending subscriber is reported even when passing" "$MIXED" "still pe
 # Endpoints reach a public repository's CI log, so they must be masked.
 grep_out "the endpoint local part is redacted" "$PENDING" 'd\*\*\*@gmail.com'
 
-if printf '%s' "$(bash "$CHECK" <<<'' 2>&1 || true)" | grep -q "usage"; then
+if printf '%s' "$(bash "$CHECK" <<<'' 2>&1 || true)" | grep "usage" >/dev/null; then
 	pass=$((pass + 1))
 	printf 'ok   %s\n' "no argument is a usage error"
 else
@@ -87,7 +87,7 @@ fi
 
 # A missing file must not be mistaken for a healthy path.
 out="$(bash "$CHECK" "$TMP/does-not-exist.json" 2>&1)"
-if [ $? -ne 0 ] && printf '%s' "$out" | grep -q "no such file"; then
+if [ $? -ne 0 ] && printf '%s' "$out" | grep "no such file" >/dev/null; then
 	pass=$((pass + 1))
 	printf 'ok   %s\n' "a missing file is refused"
 else

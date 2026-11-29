@@ -123,7 +123,7 @@ fi
 # regress.
 HANDWRITTEN=()
 for wf in "${WORKFLOWS[@]}"; do
-    if head -5 "$wf" | grep -qiE 'generated|DO NOT EDIT|gh aw'; then continue; fi
+    if head -5 "$wf" | grep -iE 'generated|DO NOT EDIT|gh aw' >/dev/null; then continue; fi
     HANDWRITTEN+=("$wf")
 done
 

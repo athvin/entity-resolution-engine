@@ -63,7 +63,7 @@ skipped=0
 blocks=0
 
 for wf in "${workflows[@]}"; do
-	if head -5 "$wf" | grep -qiE 'generated|DO NOT EDIT|gh aw'; then
+	if head -5 "$wf" | grep -iE 'generated|DO NOT EDIT|gh aw' >/dev/null; then
 		skipped=$((skipped + 1))
 		continue
 	fi
