@@ -6,6 +6,7 @@
 - Handler conventions
 - The scope-safe lookup
 - The read path: snapshots and cursors
+- Online resolve: a cached session per dataset
 - Config publish is an analysis step
 - Request-body limits
 - What is deliberately not ported
@@ -89,6 +90,50 @@ bug. See the ducklake-lakehouse skill.
 Treat the cursor as opaque in clients. Its contents are an implementation
 detail, and the base64 is not a security boundary — it is a "do not parse this"
 signal.
+
+## Online resolve: a cached session per dataset
+
+`POST …/resolve` scores one record against the whole standardized corpus.
+Before #1429 every call opened a lake session, read the term-frequency CSV,
+and copied the entire corpus through `materialize_concat`. At about 520k
+records that cost p50 2092 ms and p95 2199 ms on er-dev (#1365's
+measurement).
+
+What each call now does:
+
+- **A long-lived session.** `resolve_blocking` keeps one session and its
+  `er_cli::ResolveCache` per dataset lake env in `RESOLVE_SESSIONS`.
+  - The key is the whole env, so a publish opens a fresh session.
+  - A failed resolve drops its session.
+  - Calls serialize per dataset.
+  - This applies only over a `postgres:` catalog. A DuckDB-file catalog holds
+    a process-wide lock, so a cached session would lock out the run that
+    writes the lake ("open lake: database error"). Those lakes still open per
+    request.
+- **Cached term frequencies.** The frozen TF tables are keyed by CSV path,
+  model version and TF snapshot.
+- **A blocking prefilter.** The corpus's `record_key` plus the columns the
+  blocking rules read are cached in memory, keyed by lake snapshot. Every rule,
+  in both orientations, selects the records that can pair with the probe. Only
+  those rows are read from the lake and scored.
+  - Blocking already limited the comparisons to those pairs, and the TF tables
+    are frozen, so the answer is unchanged.
+  - A rule that explodes arrays disables the prefilter.
+- **A one-source probe.** The probe is standardized with only its own source
+  declared, rather than planning every source's SQL arm.
+
+Measured locally by `resolve_latency_at_scale`, an ignored er-cli test, at
+519,984 synthetic records with distinct blocking keys. The machine was loaded,
+so expect ±50 ms between runs.
+
+| Path | p50 | p95 |
+|---|---|---|
+| before (full corpus per call) | 1414 ms | 1639 ms |
+| prefilter only | 1029 ms | 1204 ms |
+| cached session (prefilter + key cache + TF cache + one-source probe) | 295 ms | 340 ms |
+
+Answers are identical: the test checks every cached call against the uncached
+first call. Re-measure on er-dev after a deploy with #1365's 55-call script.
 
 ## Config publish is an analysis step
 
