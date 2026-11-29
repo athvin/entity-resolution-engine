@@ -96,6 +96,7 @@ mod pg_merge_preview_dag;
 mod pg_merge_restore;
 mod pg_migrate_plan;
 mod pg_migrate_tenants;
+mod pg_model_per_dataset;
 mod pg_model_registry;
 mod pg_operational;
 mod pg_orgs;

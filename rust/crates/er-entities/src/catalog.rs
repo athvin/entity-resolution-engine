@@ -2034,8 +2034,12 @@ columns:
     volatile: true
     description: "Wall-clock last-write time (database default; advanced by mutations once the entity migrates)."
 indexes:
-  - name: matching_models_org_name_version
-    columns: [org_id, name, version]
+  # Per DATASET (#1444). Every statement allocates and reads versions by
+  # (dataset_id, name), so an org-scoped key made a second dataset's first
+  # upload under the default name a unique violation (a 500). Fixup
+  # 0007_per_dataset_model_keys drops the org-scoped originals.
+  - name: matching_models_dataset_name_version
+    columns: [dataset_id, name, version]
     unique: true
   - name: matching_models_org_state
     columns: [org_id, state]
@@ -2046,8 +2050,11 @@ indexes:
   # retired the first. An ensemble is a list of named models all active at once
   # (E5b), which makes the real invariant per name. Partial, so archived and
   # draft versions stay unconstrained.
-  - name: matching_models_one_active_per_name
-    columns: [org_id, name]
+  # Per (dataset, name) since #1444, for the same reason as the key above:
+  # activation archives within a dataset, so a second dataset activating its
+  # own `default` must not collide with the first's.
+  - name: matching_models_one_active_per_dataset_name
+    columns: [dataset_id, name]
     unique: true
     where: "state = 'active'"
   # V17: the dataset-scoped read path.
@@ -4624,7 +4631,7 @@ indexes:
     columns: [org_id, name]
   # One live tag per name per tenant. Partial on `active`, so retiring a tag
   # frees its name for reuse while the retired row stays for history — the same
-  # shape `matching_models_one_active_per_name` uses for the same reason.
+  # shape `matching_models_one_active_per_dataset_name` uses for the same reason.
   - name: tags_one_active_per_name
     columns: [org_id, name]
     unique: true

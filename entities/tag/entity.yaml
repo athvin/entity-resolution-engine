@@ -63,7 +63,7 @@ indexes:
     columns: [org_id, name]
   # One live tag per name per tenant. Partial on `active`, so retiring a tag
   # frees its name for reuse while the retired row stays for history — the same
-  # shape `matching_models_one_active_per_name` uses for the same reason.
+  # shape `matching_models_one_active_per_dataset_name` uses for the same reason.
   - name: tags_one_active_per_name
     columns: [org_id, name]
     unique: true

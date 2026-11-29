@@ -2896,6 +2896,16 @@ async fn create_model_version(
             .await;
             (StatusCode::CREATED, Json(ModelSummary::from(&m))).into_response()
         }
+        // Versions are allocated max+1 per (dataset, name), so the unique key
+        // can only refuse a concurrent upload that took the same number. That
+        // is the caller's retry, not a server fault, and the raw constraint
+        // text is not a contract (#1444).
+        Err(e) if e.code() == Some(&tokio_postgres::error::SqlState::UNIQUE_VIOLATION) => {
+            detail_err(
+                StatusCode::CONFLICT,
+                "a concurrent upload took this model version; retry",
+            )
+        }
         Err(e) => pg_err(e),
     }
 }
