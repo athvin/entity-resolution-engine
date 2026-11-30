@@ -550,6 +550,55 @@ impl Session {
     /// steward drain may not have created it yet. Catalog introspection, one of
     /// the deliberate non-statement reads (the relation NAMES stay governed by
     /// the registry/entity gates).
+    /// The data files that hold a lake table's rows, when those files alone
+    /// reproduce it: no delete files, and as many rows as the table reports
+    /// (none inlined in the catalog). `None` otherwise, or when the table is
+    /// missing or empty. For a reader that must not hold the catalog: a
+    /// DuckDB-file catalog's handle locks other processes out.
+    ///
+    /// # Errors
+    /// Propagates the catalog reads.
+    pub fn lake_data_files(&self, table: &str) -> Result<Option<Vec<String>>> {
+        if !self.lake_table_exists(table)? {
+            return Ok(None);
+        }
+        let lake = self.lake()?;
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT data_file, coalesce(delete_file, '') FROM ducklake_list_files('{}', '{}', schema => '{}')",
+            lake.alias.replace('\'', "''"),
+            table.replace('\'', "''"),
+            lake.schema.replace('\'', "''"),
+        ))?;
+        let rows: Vec<(String, String)> = stmt
+            .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
+            .collect::<std::result::Result<_, _>>()?;
+        if rows.is_empty() || rows.iter().any(|(_, delete)| !delete.is_empty()) {
+            return Ok(None);
+        }
+        let files: Vec<String> = rows.into_iter().map(|(file, _)| file).collect();
+        let listed = files
+            .iter()
+            .map(|f| format!("'{}'", f.replace('\'', "''")))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let in_table: i64 = self.conn.query_row(
+            &format!(
+                "SELECT count(*) FROM {}.{}.{}",
+                lake.alias,
+                lake.schema,
+                quote_ident_list(&[table.to_string()])
+            ),
+            [],
+            |r| r.get(0),
+        )?;
+        let in_files: i64 = self.conn.query_row(
+            &format!("SELECT count(*) FROM read_parquet([{listed}], union_by_name = true)"),
+            [],
+            |r| r.get(0),
+        )?;
+        Ok((in_table == in_files).then_some(files))
+    }
+
     pub fn lake_table_exists(&self, table: &str) -> Result<bool> {
         let lake = self.lake()?;
         let n: i64 = self.conn.query_row(

@@ -549,35 +549,16 @@ pub fn detach_corpus(
 }
 
 /// `read_parquet([...])` over one lake relation's data files, or `None` when
-/// they would not reproduce the table exactly.
+/// they would not reproduce the table exactly (`Session::lake_data_files`).
 fn relation_files(lake: &Session, relation: &str) -> Result<Option<String>> {
-    if !lake.lake_table_exists(relation)? {
-        return Ok(None);
-    }
-    let rows = lake.query_strings(&format!(
-        "select data_file, coalesce(delete_file, '') from ducklake_list_files('lake', '{relation}')"
-    ))?;
-    if rows.is_empty() || rows.iter().any(|r| r.get(1).is_some_and(|d| !d.is_empty())) {
-        return Ok(None);
-    }
-    let files = rows
-        .iter()
-        .filter_map(|r| r.first())
-        .map(|f| format!("'{}'", f.replace('\'', "''")))
-        .collect::<Vec<_>>()
-        .join(", ");
-    let source = format!("read_parquet([{files}], union_by_name = true)");
-    let count = |sql: &str| -> Result<i64> {
-        Ok(lake
-            .query_strings(sql)?
-            .first()
-            .and_then(|r| r.first())
-            .and_then(|v| v.parse().ok())
-            .unwrap_or(-1))
-    };
-    let in_table = count(&format!("select count(*) from lake.main.{relation}"))?;
-    let in_files = count(&format!("select count(*) from {source}"))?;
-    Ok((in_table >= 0 && in_table == in_files).then_some(source))
+    Ok(lake.lake_data_files(relation)?.map(|files| {
+        let listed = files
+            .iter()
+            .map(|f| format!("'{}'", f.replace('\'', "''")))
+            .collect::<Vec<_>>()
+            .join(", ");
+        format!("read_parquet([{listed}], union_by_name = true)")
+    }))
 }
 
 /// The session temp table holding the cached blocking keys.
