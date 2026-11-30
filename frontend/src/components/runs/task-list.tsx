@@ -101,8 +101,8 @@ export function TaskList({
                 key={task.id}
                 className={cn(
                   "flex flex-wrap items-center gap-x-3 gap-y-1 rounded-md border px-3 py-2 text-sm",
-                  // Weight and border, never hue: the design is grayscale and
-                  // state is already carried by the chip.
+                  // Weight and border only: the task's state colour already
+                  // rides on its chip, and a second coloured edge would repeat it.
                   ACTIVE.has(task.state) && "border-foreground/40",
                 )}
                 data-testid={`task-row-${task.task_id}`}

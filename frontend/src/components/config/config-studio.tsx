@@ -91,7 +91,8 @@ function VersionHistory({ org }: { org: string }) {
               className={cn(
                 "rounded-full px-2 py-0.5 text-xs",
                 // Filled vs muted: the live version has to be findable at a
-                // glance, and fill is what a grayscale theme has instead of hue.
+                // glance. Fill carries it; "published" is a fact about the
+                // version, not a state that went well or badly, so no state colour.
                 row.state === "published"
                   ? "bg-foreground text-background font-medium"
                   : "bg-muted text-muted-foreground",

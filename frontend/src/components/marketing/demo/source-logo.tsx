@@ -21,7 +21,7 @@ import type { SOURCE_NAMES } from "./story-model";
  *
  * `brand` selects the colour token in story.css (`--brand-<key>`). SFTP and
  * Custom API are protocols, not brands, so they keep a generic icon and the
- * site's grayscale.
+ * site's neutral ink.
  */
 
 type SourceName = (typeof SOURCE_NAMES)[number];

@@ -369,9 +369,9 @@ can still accept a routing clause.
 |   72 | `infra-platform` | 952 |
 |   76 | `health-sweep` | 948 |
 |   80 | `ducklake-lakehouse` | 944 |
-|   86 | `landing-page` | 938 |
 |   88 | `frontend-data-ui` | 936 |
 |   89 | `frontend-testing` | 935 |
+|   89 | `landing-page` | 935 |
 |   96 | `er-matching` | 928 |
 |  102 | `claim-ticket` | 922 |
 |  104 | `ducklake-performance` | 920 |
@@ -408,9 +408,9 @@ measured harmless, lost trigger vocabulary measured as a misroute.
 | `observability` | TRIGGER TEXT | 313 |
 | `entity-framework` | TRIGGER TEXT | 307 |
 | `health-sweep` | TRIGGER TEXT | 300 |
-| `landing-page` | TRIGGER TEXT | 290 |
 | `frontend-data-ui` | TRIGGER TEXT | 288 |
 | `frontend-testing` | TRIGGER TEXT | 287 |
+| `landing-page` | TRIGGER TEXT | 287 |
 | `er-matching` | TRIGGER TEXT | 280 |
 | `claim-ticket` | TRIGGER TEXT | 274 |
 | `skill-writer` | TRIGGER TEXT | 249 |

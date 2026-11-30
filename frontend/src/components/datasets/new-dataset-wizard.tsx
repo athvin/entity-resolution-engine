@@ -184,8 +184,9 @@ export function NewDatasetWizard({ org }: { org: string }) {
                   value={option.value}
                   defaultChecked={index === 0}
                   // Without this the control renders in the browser's own
-                  // accent — blue everywhere — which no palette lint can see.
-                  className="accent-foreground mt-0.5"
+                  // accent, a blue that is not the brand's and that no
+                  // palette lint can see. Selection takes the brand token.
+                  className="accent-brand mt-0.5"
                   data-testid={`entity-type-${option.value}`}
                 />
                 <span>

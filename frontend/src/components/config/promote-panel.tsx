@@ -149,11 +149,12 @@ export function PromotePanel({
               {diff.map((line, index) => (
                 <div
                   key={`${String(index)}:${line.text}`}
-                  // Shape, not hue: a leading +/- and a weight change, because
-                  // the palette is unavailable (design §3.3).
+                  // The leading +/- and the weight change say the direction;
+                  // the state ground repeats it, as in the studio's version
+                  // diff (design §3.3).
                   className={cn(
-                    line.kind === "added" && "font-medium",
-                    line.kind === "removed" && "text-muted-foreground line-through",
+                    line.kind === "added" && "bg-positive-subtle font-medium",
+                    line.kind === "removed" && "bg-negative-subtle line-through",
                   )}
                 >
                   {line.kind === "added" ? "+ " : line.kind === "removed" ? "- " : "  "}
