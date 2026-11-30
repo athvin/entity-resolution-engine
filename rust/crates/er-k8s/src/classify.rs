@@ -141,6 +141,7 @@ pub enum TerminalVerdict {
     /// OOMKilled, or the kubelet's local-storage eviction: `resources`,
     /// escalate per policy.
     FailResources {
+        exit_code: Option<i64>,
         reason: String,
         detail: Option<String>,
     },
@@ -268,8 +269,13 @@ pub fn terminal(
     // No record. Platform evidence decides.
     if reason.as_deref() == Some("OOMKilled") {
         return TerminalVerdict::FailResources {
+            exit_code,
             reason: "OOMKilled".into(),
-            detail: None,
+            detail: pod.and_then(|p| {
+                p.termination_message
+                    .clone()
+                    .or_else(|| p.status_message.clone())
+            }),
         };
     }
     if let Some(p) = pod {
@@ -277,8 +283,12 @@ pub fn terminal(
         // DisruptionTarget: this task's spill exceeded its class (§6.5).
         if p.status_reason.as_deref() == Some("Evicted") && p.disruption_target.is_none() {
             return TerminalVerdict::FailResources {
+                exit_code,
                 reason: "Evicted".into(),
-                detail: p.termination_message.clone(),
+                detail: p
+                    .status_message
+                    .clone()
+                    .or_else(|| p.termination_message.clone()),
             };
         }
         if let Some(target) = p.disruption_target.clone() {
@@ -344,6 +354,7 @@ mod tests {
             termination_message: None,
             disruption_target: None,
             status_reason: None,
+            status_message: None,
             unschedulable: false,
             scheduling_message: None,
             node_not_ready: false,
@@ -538,6 +549,45 @@ mod tests {
                 reason: "sigkill".into()
             }
         );
+    }
+
+    #[test]
+    fn kubelet_messages_reach_the_resource_failure_verdict() {
+        let evicted = serde_json::json!({
+            "status": {"phase": "Failed", "reason": "Evicted",
+                       "message": "Pod ephemeral local storage usage exceeds 400Gi"}
+        });
+        let oom = serde_json::json!({
+            "status": {"phase": "Failed", "message": "pod level message", "containerStatuses": [{
+                "name": "task", "ready": false, "restartCount": 0, "image": "task", "imageID": "test",
+                "state": {"terminated": {"exitCode": 137, "reason": "OOMKilled",
+                                          "message": "container memory limit exceeded"}}
+            }]}
+        });
+        for (object, reason, detail, exit_code) in [
+            (
+                evicted,
+                "Evicted",
+                "Pod ephemeral local storage usage exceeds 400Gi",
+                None,
+            ),
+            (
+                oom,
+                "OOMKilled",
+                "container memory limit exceeded",
+                Some(137),
+            ),
+        ] {
+            let snapshot = PodSnapshot::from_pod(&serde_json::from_value(object).unwrap());
+            assert_eq!(
+                terminal(running_row(), Some(&snapshot), &job(), false, 0),
+                TerminalVerdict::FailResources {
+                    exit_code,
+                    reason: reason.into(),
+                    detail: Some(detail.into())
+                }
+            );
+        }
     }
 
     #[test]

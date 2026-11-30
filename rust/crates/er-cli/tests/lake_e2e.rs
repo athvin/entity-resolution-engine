@@ -359,6 +359,37 @@ fn match_through_ducklake_matches_golden() {
         .unwrap();
     assert_eq!(null_evidence, 0, "every scored pair must carry evidence");
 
+    // Refusing a different model must leave the prior active scores intact.
+    let mut limited = config.clone();
+    limited.max_candidate_pairs_per_rule = Some(0);
+    let failure = er_cli::run_match(
+        &session,
+        &limited,
+        &er_cli::MatchModel {
+            settings_json: &model_json,
+            tf_csv_path: std::path::Path::new(&tf_csv),
+            model_version: "oversized",
+            tf_snapshot_id: "oversized",
+        },
+        0.60,
+        "rejected",
+        "2026-01-03 00:00:00",
+    )
+    .unwrap_err();
+    assert!(
+        failure.to_string().contains("candidate pairs"),
+        "{failure:#}"
+    );
+    assert_eq!(
+        session
+            .count(&format!(
+                "(select 1 from {} where is_active and model_version = 'v0001')",
+                er_cli::MATCH_SCORES
+            ))
+            .unwrap(),
+        19
+    );
+
     let _ = std::fs::remove_dir_all(&tmp);
 }
 

@@ -102,6 +102,8 @@ pub struct PodSnapshot {
     pub disruption_target: Option<String>,
     /// `status.reason` (`Evicted`, `NodeLost`, …).
     pub status_reason: Option<String>,
+    /// Kubelet explanation in pod status, including ephemeral-storage evictions.
+    pub status_message: Option<String>,
     /// `PodScheduled=False` with `reason: Unschedulable`.
     pub unschedulable: bool,
     /// The `PodScheduled=False` message plus the newest FailedScheduling text.
@@ -193,6 +195,7 @@ impl PodSnapshot {
             termination_message,
             disruption_target,
             status_reason: status.and_then(|s| s.reason.clone()),
+            status_message: status.and_then(|s| s.message.clone()),
             unschedulable,
             scheduling_message,
             node_not_ready,
