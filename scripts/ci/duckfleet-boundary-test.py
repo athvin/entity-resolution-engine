@@ -44,4 +44,12 @@ namespace = next(o for o in objects if o['kind'] == 'Namespace')
 assert namespace['metadata']['labels']['pod-security.kubernetes.io/enforce'] == 'restricted'
 quota = next(o for o in objects if o['kind'] == 'ResourceQuota')['spec']['hard']
 assert quota['limits.cpu'] == '8' and quota['services.loadbalancers'] == '0'
+node_role = roles[('ClusterRole', 'duckfleet-node-metadata')]
+assert node_role['rules'] == [{'apiGroups': [''], 'resources': ['nodes'], 'verbs': ['get']}]
+node_bindings = [o for o in objects if o.get('roleRef', {}).get('name') == 'duckfleet-node-metadata']
+assert len(node_bindings) == 1
+binding = node_bindings[0]
+assert binding['kind'] == 'ClusterRoleBinding'
+assert binding['roleRef'] == {'apiGroup': 'rbac.authorization.k8s.io', 'kind': 'ClusterRole', 'name': 'duckfleet-node-metadata'}
+assert binding['subjects'] == [{'kind': 'ServiceAccount', 'name': 'duckfleet-gateway', 'namespace': 'duckfleet-dev'}]
 print('DuckFleet RBAC: application operations allowed; cross-namespace, RBAC, quota and cluster writes denied')

@@ -88,3 +88,27 @@ roleRef:
   kind: ClusterRole
   name: duckfleet-discovery
   apiGroup: rbac.authorization.k8s.io
+---
+# The gateway looks up the Node named by a scheduled isolated Pod to record
+# its instance type and creation timestamp in compute history.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: duckfleet-node-metadata
+rules:
+  - apiGroups: [""]
+    resources: [nodes]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: duckfleet-node-metadata-duckfleet-dev
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: duckfleet-node-metadata
+subjects:
+  - kind: ServiceAccount
+    name: duckfleet-gateway
+    namespace: duckfleet-dev
