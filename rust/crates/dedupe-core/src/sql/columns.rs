@@ -11,7 +11,7 @@
 
 use std::ops::ControlFlow;
 
-use sqlparser::ast::{BinaryOperator, Expr, Ident, visit_expressions};
+use sqlparser::ast::{BinaryOperator, Expr, Ident, visit_expressions, visit_expressions_mut};
 use sqlparser::dialect::DuckDbDialect;
 use sqlparser::parser::Parser;
 
@@ -130,6 +130,51 @@ fn conjuncts(expr: &Expr) -> Vec<&Expr> {
         }
         other => vec![other],
     }
+}
+
+/// Scalar keys for a conjunction of identical left/right expressions. A grouped
+/// census can count these pairs without constructing the join. Other predicates
+/// must use the model's actual join condition.
+pub(crate) fn symmetric_block_keys(sql: &str) -> Option<Vec<String>> {
+    fn unqualify(mut expr: Expr, side: &str) -> Option<Expr> {
+        let visit = visit_expressions_mut(&mut expr, |e| {
+            match e {
+                Expr::CompoundIdentifier(ids)
+                    if ids.len() == 2 && ids[0].value.eq_ignore_ascii_case(side) =>
+                {
+                    *e = Expr::Identifier(ids[1].clone());
+                }
+                Expr::Identifier(_) | Expr::CompoundIdentifier(_) | Expr::Subquery(_) => {
+                    return ControlFlow::Break(());
+                }
+                _ => {}
+            }
+            ControlFlow::Continue(())
+        });
+        visit.is_continue().then_some(expr)
+    }
+    let parsed = parse_expr(sql, "blocking pair estimate").ok()?;
+    conjuncts(&parsed)
+        .into_iter()
+        .map(|expr| {
+            let Expr::BinaryOp {
+                left,
+                op: BinaryOperator::Eq,
+                right,
+            } = expr
+            else {
+                return None;
+            };
+            for (a, b) in [(left, right), (right, left)] {
+                if let (Some(l), Some(r)) = (unqualify(*a.clone(), "l"), unqualify(*b.clone(), "r"))
+                    && l == r
+                {
+                    return Some(l.to_string());
+                }
+            }
+            None
+        })
+        .collect()
 }
 
 fn as_bare_column(expr: &Expr) -> Option<String> {

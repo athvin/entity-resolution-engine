@@ -1015,6 +1015,10 @@ pub struct Config {
     pub replacement_dictionaries: ReplacementDictionaries,
     pub sources: BTreeMap<String, SourceSpec>,
     pub blocking: Vec<BlockingRule>,
+    /// Maximum candidate pairs any single rule may generate in one match pass.
+    /// Absent from older documents (and their canonical hashes).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_candidate_pairs_per_rule: Option<u64>,
     /// Hard candidate rules. Omitted from the canonical document when empty, so
     /// every config written before constraints existed hashes identically.
     #[serde(default, skip_serializing_if = "MatchConstraints::is_empty")]

@@ -5,6 +5,9 @@
 //! Use this before `predict()` to check that blocking rules generate a
 //! tractable number of pairs without being so tight they miss matches.
 
+mod pair_budget;
+pub use pair_budget::{ScopedRuleCount, scoped_rule_pairs};
+
 use std::collections::BTreeMap;
 
 use crate::blocking::BlockingRule;

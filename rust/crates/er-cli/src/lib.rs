@@ -19,6 +19,7 @@
 /// and the multicall dispatch in `er-server`'s `main`.
 pub mod cli;
 mod dictionary;
+mod pair_budget;
 pub use dictionary::{parse_dictionary_csv, read_dictionary_file};
 pub mod golden_task;
 pub mod profile;
@@ -1069,6 +1070,17 @@ pub fn run_match_ensemble(
         !members.is_empty(),
         "a run always scores with at least one member"
     );
+    let input = full_match_input(session, config)?;
+    for member in members {
+        pair_budget::check(
+            session,
+            config,
+            member.name,
+            &load_model(member.model.settings_json)?,
+            &input.table.physical,
+            None,
+        )?;
+    }
     // Retire the non-members ONCE, with the whole live set. Doing it per member
     // would retire the members scored earlier in this very loop — which is
     // precisely the bug E5a fixed for the single-model case, reappearing inside
@@ -1094,7 +1106,7 @@ pub fn run_match_ensemble(
         )
         .then_some(earlier.as_slice());
         score_member_full(
-            session, config, member, review_low, run_id, scored_at, cascade,
+            session, &input, member, review_low, run_id, scored_at, cascade,
         )?;
         earlier.push((
             member.model.model_version,
@@ -1286,6 +1298,27 @@ fn predict_member(
     ))
 }
 
+struct FullMatchInput {
+    table: dedupe_core::session::TableHandle,
+    standard: &'static str,
+}
+
+/// Use the same widened corpus for the size preflight and actual scoring.
+fn full_match_input(session: &Session, config: &Config) -> Result<FullMatchInput> {
+    let (name, standard) = if config.entity_type.is_person() {
+        ("int_std_records", INT_STD_RECORDS)
+    } else {
+        ("acct_int_std_records", ACCT_INT_STD_RECORDS)
+    };
+    let wide = widened_std(session, config, standard)?;
+    let table = if wide == standard {
+        session.register_lake_table(name, name)?
+    } else {
+        session.register_table(&wide, &wide)?
+    };
+    Ok(FullMatchInput { table, standard })
+}
+
 /// One member's FULL pass: score the whole corpus under its identity and claim
 /// the whole corpus in the ledger.
 ///
@@ -1299,7 +1332,7 @@ fn predict_member(
 /// Propagates model-load / predict / lake DDL+MERGE errors.
 fn score_member_full(
     session: &Session,
-    config: &Config,
+    input: &FullMatchInput,
     member: &EnsembleMember,
     review_low: f64,
     run_id: &str,
@@ -1309,26 +1342,11 @@ fn score_member_full(
     // candidate pair — the default and what every member did before cascades.
     cascade_after: Option<&[(&str, &str, f64)]>,
 ) -> Result<()> {
-    let (std_unqual, std_qual) = if config.entity_type.is_person() {
-        ("int_std_records", INT_STD_RECORDS)
-    } else {
-        ("acct_int_std_records", ACCT_INT_STD_RECORDS)
-    };
-    // E11a: the corpus the engine sees, with any borrowed columns already on
-    // it. `concat_sql_single` projects `input.columns`, so they flow through
-    // without dedupe-core being touched. Here rather than in the caller's loop
-    // because this is the one place a FULL pass registers its input — the
-    // incremental path widens separately, at the source of its projections.
-    let wide = widened_std(session, config, std_qual)?;
+    let std_qual = input.standard;
     {
         let model = &member.model;
         let mut settings = load_model(model.settings_json)?;
         settings.retain_intermediate = true;
-        let input = if wide == std_qual {
-            session.register_lake_table(std_unqual, std_unqual)?
-        } else {
-            session.register_table(&wide, &wide)?
-        };
         let tf_tables = build_frozen_tf_tables(
             session,
             &settings,
@@ -1360,7 +1378,7 @@ fn score_member_full(
             );
         }
         let (predictions, pairs) =
-            predict_member(session, &settings, &input, &tf_tables, cascade_after)?;
+            predict_member(session, &settings, &input.table, &tf_tables, cascade_after)?;
         if pairs.scored < pairs.blocked {
             // Said out loud: the cascade's only effect is this number, so a
             // run log that does not show it gives an operator no way to tell
@@ -1911,11 +1929,20 @@ fn run_match_partial(session: &Session, config: &Config, pass: &PartialPass) -> 
         // when the fallback happens first (the later members rescore anyway)
         // and silent corruption when it happens last: the members already
         // scored in this run are retired and never revisited.
+        let input = full_match_input(session, config)?;
+        pair_budget::check(
+            session,
+            config,
+            member.name,
+            &load_model(member.model.settings_json)?,
+            &input.table.physical,
+            None,
+        )?;
         retire_other_models(session, live, run_id, scored_at)?;
         // No cascade on a fallback: this member is scoring the whole corpus
         // precisely BECAUSE it has no usable ledger, and the members it would
         // skip past may not have scored in this run at all.
-        score_member_full(session, config, member, review_low, run_id, scored_at, None)?;
+        score_member_full(session, &input, member, review_low, run_id, scored_at, None)?;
         return Ok(MatchDelta {
             mode: er_versions::MODE_FULL,
             corpus_records: count_rows(session, std_qual)?,
@@ -1975,6 +2002,17 @@ fn run_match_partial(session: &Session, config: &Config, pass: &PartialPass) -> 
     ))?;
     let delta_records = count_rows(session, delta_std)?;
     let corpus_records = delta_records + count_rows(session, kept_std)?;
+
+    if delta_records > 0 {
+        pair_budget::check(
+            session,
+            config,
+            member.name,
+            &settings,
+            delta_std,
+            (corpus_records > delta_records).then_some(kept_std),
+        )?;
+    }
 
     // Every score that is about to be superseded: pairs touching a delta record,
     // and pairs touching a record the corpus no longer has at all (a tombstone
