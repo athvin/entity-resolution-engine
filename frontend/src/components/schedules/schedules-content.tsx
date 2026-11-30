@@ -190,7 +190,7 @@ export function SchedulesContent({ org }: { org: string }) {
                   Create
                 </Button>
                 {error && (
-                  <p className="text-destructive text-sm" role="alert">
+                  <p className="text-negative text-sm" role="alert">
                     {error}
                   </p>
                 )}

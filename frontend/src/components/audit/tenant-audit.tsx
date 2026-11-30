@@ -41,7 +41,7 @@ export function TenantAuditFeed({ org }: { org: string }) {
               href={`/api/orgs/${org}/audit?format=csv&limit=100`}
               download
               data-testid="audit-export"
-              className="text-sm font-medium underline underline-offset-4"
+              className="text-brand-ink text-sm font-medium underline underline-offset-4"
             >
               Export CSV
             </a>

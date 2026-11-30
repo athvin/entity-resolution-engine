@@ -128,7 +128,7 @@ export default function AcceptInvitePage({ params }: { params: Promise<{ token: 
                 {pending ? "Joining…" : "Accept invitation"}
               </Button>
               {error && (
-                <p className="text-destructive text-sm" role="alert" data-testid="invite-error">
+                <p className="text-negative text-sm" role="alert" data-testid="invite-error">
                   {error}
                 </p>
               )}

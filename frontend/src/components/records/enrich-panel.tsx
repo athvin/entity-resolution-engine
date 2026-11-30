@@ -92,12 +92,12 @@ export function EnrichPanel({
         </p>
 
         {enrich.error && (
-          <p className="text-destructive text-sm" role="alert" data-testid="enrich-error">
+          <p className="text-negative text-sm" role="alert" data-testid="enrich-error">
             {enrich.error instanceof BffRequestError ? enrich.error.message : "enrichment failed"}
           </p>
         )}
         {applyError && (
-          <p className="text-destructive text-sm" role="alert" data-testid="enrich-apply-error">
+          <p className="text-negative text-sm" role="alert" data-testid="enrich-apply-error">
             {applyError}
           </p>
         )}

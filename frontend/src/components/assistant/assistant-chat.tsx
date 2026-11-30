@@ -186,7 +186,7 @@ export function AssistantChat({ org }: { org: string }) {
               <CardContent className="flex flex-col gap-2 p-3 text-sm whitespace-pre-wrap">
                 {turn.content || (turn.role === "assistant" && !turn.error ? "…" : "")}
                 {turn.error && (
-                  <span className="text-destructive text-xs" data-testid="assistant-error">
+                  <span className="text-negative text-xs" data-testid="assistant-error">
                     {turn.error}
                   </span>
                 )}

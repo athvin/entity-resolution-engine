@@ -273,13 +273,13 @@ function ResourcesCard({ org, resources }: { org: string; resources: OrgResource
           </Button>
         </div>
         {!threadsValid && (
-          <span className="text-destructive text-xs">Threads must be a whole number 1–32.</span>
+          <span className="text-negative text-xs">Threads must be a whole number 1–32.</span>
         )}
         {!memoryValid && (
-          <span className="text-destructive text-xs">Memory must look like 6GB or 512MB.</span>
+          <span className="text-negative text-xs">Memory must look like 6GB or 512MB.</span>
         )}
         {update.isError && (
-          <span className="text-destructive text-xs" data-testid="resources-error">
+          <span className="text-negative text-xs" data-testid="resources-error">
             {update.error instanceof Error ? update.error.message : "Could not update resources."}
           </span>
         )}
