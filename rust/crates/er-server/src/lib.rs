@@ -8858,14 +8858,16 @@ static RESOLVE_SESSIONS: std::sync::LazyLock<
 const RESOLVE_SESSIONS_MAX: usize = 32;
 
 /// Whether a resolve session may be kept open between requests: only over a
-/// catalog many processes can hold at once (`postgres:`, as every deployed lake
-/// uses). A DuckDB-file catalog takes a process-wide lock, so a cached session
+/// catalog many processes can hold at once: Postgres, which every deployed lake
+/// uses (`ducklake:postgres:…` from provisioning, or a bare `postgres:`). A DuckDB-file catalog takes a process-wide lock, so a cached session
 /// would shut the run that writes the lake out ("open lake: database error");
 /// such a lake opens per request, as before.
 fn resolve_session_cacheable(env: &Value) -> bool {
     env.get("ER_LAKE_CATALOG")
         .and_then(Value::as_str)
-        .is_some_and(|catalog| catalog.starts_with("postgres:"))
+        .is_some_and(|catalog| {
+            catalog.starts_with("postgres:") || catalog.starts_with("ducklake:postgres:")
+        })
 }
 
 #[cfg(test)]
@@ -8879,6 +8881,11 @@ mod resolve_session_tests {
         let env = |catalog: &str| serde_json::json!({ "ER_LAKE_CATALOG": catalog });
         assert!(resolve_session_cacheable(&env(
             "postgres:dbname=lake host=pg"
+        )));
+        // What provisioning actually writes. #1476 missed it, so er-dev never
+        // cached (#1429).
+        assert!(resolve_session_cacheable(&env(
+            "ducklake:postgres:dbname=er_t_p3live host=pg"
         )));
         assert!(!resolve_session_cacheable(&env(
             "/var/lake/catalog.ducklake"
@@ -8976,7 +8983,7 @@ fn resolve_blocking(
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     if held.is_none() {
         let session = crate::schema::open_lake_env(env).map_err(internal)?;
-        *held = Some((session, er_cli::ResolveCache::default()));
+        *held = Some((session, er_cli::ResolveCache::persistent()));
     }
     let Some((session, cache)) = held.as_mut() else {
         return Err(internal("resolve session missing".into()));
