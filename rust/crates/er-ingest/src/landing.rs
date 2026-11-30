@@ -131,8 +131,21 @@ fn append_base_delivery(
         }
     }
 
-    let mut rows: Vec<er_entities::raw_record::AppendRow> = Vec::with_capacity(APPEND_BATCH_ROWS);
-    let mut landed = 0;
+    // Staged through the session's own catalog and written in ONE statement
+    // (#1453), as #1409 did for events. A 500-row bound-parameter INSERT per
+    // chunk was 20,000 statements and 20,000 Parquet files at 10M records, and
+    // ingest ran on one core past an hour.
+    session.execute_batch(
+        "drop table if exists __raw_src; \
+         create temp table __raw_src (seq bigint, id varchar, source_system varchar, \
+         source_record_id varchar, payload varchar, content_hash varchar, \
+         ingest_batch_id varchar)",
+    )?;
+    let mut appender =
+        session
+            .connection()
+            .appender_to_catalog_and_db("__raw_src", "temp", "main")?;
+    let mut landed: usize = 0;
     for record in reader.records() {
         let record = record?;
         let mut payload: BTreeMap<String, Option<String>> = BTreeMap::new();
@@ -161,33 +174,28 @@ fn append_base_delivery(
             })
             .collect();
         let payload_json = serde_json::to_string(&serde_json::Value::Object(json_map))?;
-        rows.push(er_entities::raw_record::AppendRow {
-            id: er_ids::natural_id(
-                "raw_records",
-                &[source, &source_record_id, &content_hash, ingest_batch_id],
-            ),
-            source_system: source.to_string(),
+        let id = er_ids::natural_id(
+            "raw_records",
+            &[source, &source_record_id, &content_hash, ingest_batch_id],
+        );
+        appender.append_row(duckdb::params![
+            i64::try_from(landed).unwrap_or(i64::MAX),
+            id,
+            source,
             source_record_id,
-            payload: Some(payload_json),
+            payload_json,
             content_hash,
-            is_deleted: false,
-            deleted_at: None,
-            ingest_batch_id: ingest_batch_id.to_string(),
-            ingested_at: ingested_at.to_string(),
-            created_at: ingested_at.to_string(),
-            updated_at: ingested_at.to_string(),
-        });
-        if rows.len() == APPEND_BATCH_ROWS {
-            landed += er_entities::raw_record::append_rows(session.connection(), &rows)
-                .map_err(|e| anyhow::anyhow!("append into raw_records: {e}"))?;
-            rows.clear();
-        }
+            ingest_batch_id,
+        ])?;
+        landed += 1;
     }
-
-    if !rows.is_empty() {
-        landed += er_entities::raw_record::append_rows(session.connection(), &rows)
+    appender.flush()?;
+    drop(appender);
+    if landed > 0 {
+        er_entities::raw_record::create::append_from_src(session.connection(), ingested_at)
             .map_err(|e| anyhow::anyhow!("append into raw_records: {e}"))?;
     }
+    session.execute_batch("drop table __raw_src")?;
     Ok(landed)
 }
 
