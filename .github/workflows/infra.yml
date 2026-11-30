@@ -273,13 +273,8 @@ jobs:
         # `validate` configures the aws provider but makes no AWS API call, so
         # dummy creds + a disabled metadata probe keep it fully offline.
         #
-        # ALL FIVE stacks, including both bootstrap ones — this is the only tier
-        # that covers `bootstrap/organization` at all. It needs no variable
-        # value to do so: `terraform validate` does not evaluate variables, so
-        # the gitignored `terraform.tfvars` that stack depends on (a member
-        # account's root email, deliberately kept out of version control) is not
-        # required here. That is also why it cannot join the plan tier, which
-        # would need the value.
+        # Include the operator bootstrap stacks. Only their live operators
+        # supply Workspace Directory credentials or the organization root email.
         run: bash scripts/ci/tf-validate-all.sh
 
   plan:
