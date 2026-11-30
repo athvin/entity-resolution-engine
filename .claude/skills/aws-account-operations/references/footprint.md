@@ -58,9 +58,9 @@ creating two sets of real resources.
 Distinct `resource "aws_*"` blocks across `infra/terraform/`, by count:
 
 ```
-  30  aws_iam_role_policy
+  31  aws_iam_role_policy
   29  aws_iam_role
-  14  aws_cloudwatch_metric_alarm
+  16  aws_cloudwatch_metric_alarm
   14  aws_eks_pod_identity_association
   10  aws_s3_bucket
   10  aws_s3_bucket_public_access_block
@@ -94,6 +94,9 @@ Distinct `resource "aws_*"` blocks across `infra/terraform/`, by count:
    2  aws_route
    2  aws_route_table
    2  aws_route_table_association
+   2  aws_sns_topic
+   2  aws_sns_topic_policy
+   2  aws_sns_topic_subscription
    2  aws_ssoadmin_permission_set_inline_policy
    2  aws_subnet
    1  aws_acm_certificate
@@ -132,11 +135,11 @@ Distinct `resource "aws_*"` blocks across `infra/terraform/`, by count:
    1  aws_rds_cluster_parameter_group
    1  aws_s3_bucket_object_lock_configuration
    1  aws_sesv2_configuration_set
+   1  aws_sesv2_configuration_set_event_destination
    1  aws_sesv2_email_identity
    1  aws_sesv2_email_identity_mail_from_attributes
-   1  aws_sns_topic
-   1  aws_sns_topic_policy
-   1  aws_sns_topic_subscription
+   1  aws_sqs_queue
+   1  aws_sqs_queue_policy
    1  aws_vpc
    1  aws_vpc_endpoint
    1  aws_vpc_security_group_egress_rule
@@ -159,7 +162,6 @@ drops off this list on the next regeneration, so an absence here cannot rot.
 - GuardDuty
 - Lambda
 - Route 53
-- SQS
 - Security Hub
 - Step Functions
 
@@ -167,9 +169,9 @@ drops off this list on the next regeneration, so an absence here cannot rot.
 
 | Resource type | Declared |
 |---|---|
-| `aws_cloudwatch_metric_alarm` | 14 |
-| `aws_sns_topic` | 1 |
-| `aws_sns_topic_subscription` | 1 |
+| `aws_cloudwatch_metric_alarm` | 16 |
+| `aws_sns_topic` | 2 |
+| `aws_sns_topic_subscription` | 2 |
 | `aws_cloudwatch_dashboard` | 1 |
 | `aws_cloudwatch_log_metric_filter` | 0 |
 | `aws_budgets_budget` | 2 |
