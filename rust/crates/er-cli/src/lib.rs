@@ -469,6 +469,22 @@ pub fn resolve_record(
 pub struct ResolveCache {
     tf: Option<(String, Vec<dedupe_core::session::TableHandle>)>,
     keys: Option<String>,
+    /// Whether this cache outlives the call. A one-off call (`resolve_record`)
+    /// filters the lake corpus directly in one scan: building the key table
+    /// first would cost a second scan that nothing reuses.
+    persistent: bool,
+}
+
+impl ResolveCache {
+    /// A cache for a session kept across requests: the blocking keys are cached
+    /// in memory, keyed by lake snapshot.
+    #[must_use]
+    pub fn persistent() -> Self {
+        Self {
+            persistent: true,
+            ..Self::default()
+        }
+    }
 }
 
 /// The session temp table holding the cached blocking keys.
@@ -578,6 +594,14 @@ pub fn resolve_record_cached(
     let candidates_table = "__resolve_candidates";
     session.execute_batch(&format!("drop table if exists {candidates_table}"))?;
     let corpus = match blocking_prefilter(&settings.blocking_rules) {
+        Some((condition, _)) if !cache.persistent => {
+            session.execute_batch(&format!(
+                "create temp table {candidates_table} as
+                 select __c.* from {corpus} __c, {std} __p where {condition}",
+                corpus = corpus.physical,
+            ))?;
+            session.register_table(candidates_table, corpus_rel)?
+        }
         Some((condition, columns)) => {
             let snapshot = session.latest_snapshot_version().unwrap_or(0);
             let key = format!("{snapshot}|{corpus_rel}|{}", columns.join(","));
