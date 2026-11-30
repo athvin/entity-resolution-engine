@@ -6304,7 +6304,7 @@ fn resolve_latency_at_scale() {
     let mut first = None;
     // One cache across calls, as the server keeps per dataset. Call 0 is the
     // uncached path, so every cached answer is checked against it.
-    let mut cache = er_cli::ResolveCache::default();
+    let mut cache = er_cli::ResolveCache::persistent();
     for i in 0..25 {
         let start = std::time::Instant::now();
         let mut fresh = er_cli::ResolveCache::default();
