@@ -361,7 +361,7 @@ function GroupsTab({ org }: { org: string }) {
                       </span>
                     )}
                     <span className="bg-secondary text-secondary-foreground ml-auto rounded-full px-2 py-0.5 text-xs">
-                      {group.member_count} records
+                      {group.member_count} records became 1
                     </span>
                     {typeof group.group_confidence === "number" && (
                       <span

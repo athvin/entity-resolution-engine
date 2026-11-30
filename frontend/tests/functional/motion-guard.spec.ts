@@ -41,9 +41,13 @@ async function motionStarted(page: Page): Promise<string[]> {
   return (await seenAnimations(page)).filter((name) => !LOADING_INDICATORS.has(name));
 }
 
-/** The active review's keys, which is what each verdict or cursor key changes. */
+/**
+ * The active review's row id, which is what each verdict or cursor key changes.
+ * The id and not the row's text: the text also changes when the row's names
+ * land, which would read here as a cursor move that never happened.
+ */
 const activeReview = (page: Page) =>
-  page.getByTestId("review-list").locator("[aria-current=true]").textContent();
+  page.getByTestId("review-list").locator("[aria-current=true]").getAttribute("data-testid");
 
 test.describe("keyboard paths start no motion", () => {
   test.skip(({ isMobile }) => isMobile, "the keyboard paths are the desktop surface");

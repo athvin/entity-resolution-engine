@@ -111,6 +111,15 @@ const LABELS: ReadonlyMap<string, string> = new Map(
   [...RECORD_ATTRIBUTES, ...ACCOUNT_RECORD_ATTRIBUTES].map((attr) => [attr.key, attr.label]),
 );
 
+const KINDS: ReadonlyMap<string, AttributeKind> = new Map(
+  [...RECORD_ATTRIBUTES, ...ACCOUNT_RECORD_ATTRIBUTES].map((attr) => [attr.key, attr.kind]),
+);
+
+/** What kind of value an attribute holds; an unknown key is treated as text. */
+export function attributeKind(key: string): AttributeKind {
+  return KINDS.get(key) ?? "text";
+}
+
 /**
  * The label a person reads for an attribute key, wherever one is shown outside
  * the descriptor-driven grids: a completeness bar, a profile column, a diff.
