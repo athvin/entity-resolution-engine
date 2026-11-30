@@ -17,7 +17,7 @@ provider "aws" {
 }
 
 module "duckfleet_demo_exposure" {
-  source      = "git::https://github.com/athvin/duck-fleet.git//infra/terraform/exposure/resources?ref=ecbb102120c4630aa1e61e7c4f893a1cd86a4430"
+  source      = "git::https://github.com/athvin/duck-fleet.git//infra/terraform/exposure/resources?ref=1091624b0695e97f530e5d5b8cace153fd09ea34"
   providers   = { aws = aws.duckfleet_exposure }
   account     = data.aws_caller_identity.current.account_id
   region      = data.aws_region.current.region
