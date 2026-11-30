@@ -30,6 +30,9 @@ pub const TOMBSTONE_CONTENT_HASH: &str =
 // transport row from a delivery in memory at once.
 const APPEND_BATCH_ROWS: usize = 500;
 
+/// Rows per raw_records Parquet file a staged delivery writes (#1494).
+const RAW_FILE_ROWS: i64 = 500;
+
 /// The unmapped delivered fields, sorted (S4.2): the delivered keys minus the
 /// mapped canonical columns, the record-id column, the updated-at column, and the
 /// reserved `persona_id`. This is both `source_metadata`'s retained set and the
@@ -191,9 +194,25 @@ fn append_base_delivery(
     }
     appender.flush()?;
     drop(appender);
-    if landed > 0 {
-        er_entities::raw_record::create::append_from_src(session.connection(), ingested_at)
-            .map_err(|e| anyhow::anyhow!("append into raw_records: {e}"))?;
+    // Bounded files, not one (#1494). With the whole delivery in one Parquet
+    // file, standardize's per-thread scan state outgrew class L's 8 GB at 10M
+    // records. Locally at 2M with 1.5 GB: one file OOMs at 4 and 12 threads,
+    // and 500-row files pass at 12. Small Parquet row groups inside one file
+    // did not help, so it is the file. Each slice is a short INSERT … SELECT
+    // from the staged rows. What made the old path slow was 5,500 bound
+    // parameters per statement, not the statement count.
+    let total = i64::try_from(landed).unwrap_or(i64::MAX);
+    let mut from = 0;
+    while from < total {
+        let to = from.saturating_add(RAW_FILE_ROWS);
+        er_entities::raw_record::create::append_from_src(
+            session.connection(),
+            ingested_at,
+            from,
+            to,
+        )
+        .map_err(|e| anyhow::anyhow!("append into raw_records: {e}"))?;
+        from = to;
     }
     session.execute_batch("drop table __raw_src")?;
     Ok(landed)
