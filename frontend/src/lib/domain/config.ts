@@ -60,6 +60,33 @@ export const SURVIVORSHIP_RULES = [
   "numeric_min",
 ] as const;
 
+const RULE_PHRASES: Readonly<Record<string, string>> = {
+  validated: "a validated value",
+  source_priority: "the source you trust most",
+  recency: "the most recent value",
+  most_recent: "the most recent value",
+  frequency: "the most common value",
+  most_common: "the most common value",
+  completeness: "the most complete value",
+  most_complete: "the most complete value",
+  longest: "the longest value",
+  shortest: "the shortest value",
+  numeric_max: "the largest value",
+  numeric_min: "the smallest value",
+};
+
+/**
+ * Why a golden value won, in the words the marketing site uses ("the source
+ * you trust most"), for a rule name as the lake recorded it.
+ *
+ * Returns `null` for a rule this list does not know. The caller then shows the
+ * rule's own name and nothing else: a made-up explanation for an unknown rule
+ * would be a claim about survivorship nobody checked.
+ */
+export function survivorshipPhrase(rule: string): string | null {
+  return RULE_PHRASES[rule] ?? null;
+}
+
 /** The one parameterized survivorship rule: `prioritized:<v1|v2|...>` (ranked
  * value list, earlier = higher priority). Mirrors `jaro_winkler:<T>`. */
 export const PRIORITIZED_PREFIX = "prioritized:";

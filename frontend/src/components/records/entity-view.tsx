@@ -21,6 +21,9 @@ import { GroupMergeEditor } from "./group-merge-editor";
 import { useMassUpdate, type GoldenField } from "@/lib/query/mass-update";
 import { useRuns } from "@/lib/query/hooks";
 import { goldenAttributes, displayName } from "@/lib/domain/attributes";
+import { survivorshipPhrase } from "@/lib/domain/config";
+import { relativeTime, shortId } from "@/lib/format";
+import { useNow } from "@/lib/use-now";
 import { useOrgEntityType } from "@/lib/query/config";
 import {
   effectiveRole,
@@ -57,6 +60,7 @@ const ROLE_RANK = { viewer: 0, steward: 1, admin: 2 } as const;
  */
 export function EntityView({ org, entityId }: { org: string; entityId: string }) {
   const ds = useDatasetSlug();
+  const now = useNow();
   const query = useEntityDetail(org, ds, entityId);
   const entityType = useOrgEntityType(org, ds);
   const session = useSession();
@@ -254,8 +258,10 @@ export function EntityView({ org, entityId }: { org: string; entityId: string })
                       className="text-muted-foreground mt-0.5 text-[11px]"
                       data-testid={`lineage-${key}`}
                     >
-                      from {provenance.source_system}:{provenance.source_record_id} via{" "}
-                      <span className="font-mono">{provenance.rule}</span>
+                      from {provenance.source_system}:{provenance.source_record_id}
+                      {survivorshipPhrase(provenance.rule) !== null &&
+                        `, ${survivorshipPhrase(provenance.rule) ?? ""}`}{" "}
+                      <span className="font-mono">({provenance.rule})</span>
                     </div>
                   )}
                 </div>
@@ -702,10 +708,15 @@ export function EntityView({ org, entityId }: { org: string; entityId: string })
                     </span>
                   </td>
                   <td className="text-muted-foreground py-2 pr-4 text-xs">
-                    {member.assigned_at ?? "—"}
+                    <time dateTime={member.assigned_at ?? undefined} title={member.assigned_at}>
+                      {relativeTime(member.assigned_at, now)}
+                    </time>
                   </td>
-                  <td className="text-muted-foreground py-2 font-mono text-xs">
-                    {member.run_id ?? "—"}
+                  <td
+                    className="text-muted-foreground py-2 font-mono text-xs"
+                    title={member.run_id ?? undefined}
+                  >
+                    {member.run_id ? shortId(member.run_id) : "—"}
                   </td>
                 </tr>
               ))}
@@ -777,7 +788,10 @@ export function EntityView({ org, entityId }: { org: string; entityId: string })
                   <span className="bg-border absolute -left-[3px] mt-1.5 size-1.5 rounded-full" />
                   <span className="font-medium">{describeEntityEvent(event)}</span>
                   <span className="text-muted-foreground block text-xs sm:ml-2 sm:inline">
-                    {event.occurred_at} · run {event.run_id}
+                    <time dateTime={event.occurred_at} title={event.occurred_at}>
+                      {relativeTime(event.occurred_at, now)}
+                    </time>{" "}
+                    · <span title={event.run_id}>run {shortId(event.run_id)}</span>
                   </span>
                 </li>
               ))}

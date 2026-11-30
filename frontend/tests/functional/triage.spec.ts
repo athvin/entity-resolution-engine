@@ -22,7 +22,7 @@ test.describe("steward triage", () => {
       const active = await page
         .getByTestId("review-list")
         .locator("[aria-current=true]")
-        .textContent();
+        .getAttribute("data-testid");
       // m / n / x in rotation — all three verdicts get exercised.
       const key = ["m", "n", "x"][index % 3] ?? "m";
       await page.keyboard.press(key);
@@ -31,7 +31,7 @@ test.describe("steward triage", () => {
         const current = await page
           .getByTestId("review-list")
           .locator("[aria-current=true]")
-          .textContent();
+          .getAttribute("data-testid");
         expect(current).not.toBe(active);
       }).toPass({ timeout: 5_000 });
     }
@@ -41,8 +41,11 @@ test.describe("steward triage", () => {
   test("j and k move the cursor without resolving", async ({ page, isMobile }, testInfo) => {
     test.skip(isMobile, "cursor keys are desktop-only");
     await openInbox(page, testInfo.project.name);
+    // The row's id, not its text: a row gains its two records' names when the
+    // names read lands, so its text can change under a cursor that has not
+    // moved, and "back on the first row" has to mean the same row.
     const current = () =>
-      page.getByTestId("review-list").locator("[aria-current=true]").textContent();
+      page.getByTestId("review-list").locator("[aria-current=true]").getAttribute("data-testid");
     const first = await current();
     await page.keyboard.press("j");
     const second = await current();

@@ -3,8 +3,10 @@
 import { AlertTriangle } from "lucide-react";
 
 import { Skeleton } from "@/components/ui/skeleton";
-import { goldenAttributes, recordAttributes } from "@/lib/domain/attributes";
+import { attributeKind, goldenAttributes, recordAttributes } from "@/lib/domain/attributes";
 import { diffFields } from "@/lib/domain/field-diff";
+import { attributeValue } from "@/lib/format";
+import { useNow } from "@/lib/use-now";
 import { useOrgEntityType } from "@/lib/query/config";
 import { useRecordPair, type SourceRecord } from "@/lib/query/reviews";
 import { cn } from "@/lib/utils";
@@ -32,6 +34,7 @@ export function FieldCompareGrid({
   layout?: "grid" | "stacked";
 }) {
   const ds = useDatasetSlug();
+  const now = useNow();
   const entityType = useOrgEntityType(org, ds);
   const pair = useRecordPair(org, ds, keyA, keyB);
 
@@ -109,7 +112,7 @@ export function FieldCompareGrid({
             <span className="text-muted-foreground flex items-center gap-1 text-xs">
               {!row.same && (
                 <>
-                  <AlertTriangle className="text-foreground size-3 shrink-0" aria-hidden />
+                  <AlertTriangle className="text-caution size-3 shrink-0" aria-hidden />
                   {/* Real text, not just the tint or the icon: the difference
                       has to survive both colour blindness and a screen reader. */}
                   <span className="sr-only">differs — </span>
@@ -117,11 +120,17 @@ export function FieldCompareGrid({
               )}
               {row.label}
             </span>
-            <span className={cn("truncate", layout === "stacked" && "text-xs")}>
-              {row.a ?? "—"}
+            <span
+              className={cn("truncate", layout === "stacked" && "text-xs")}
+              title={row.a ?? undefined}
+            >
+              {row.a === null ? "—" : attributeValue(attributeKind(row.key), row.a, now)}
             </span>
-            <span className={cn("truncate", layout === "stacked" && "text-xs")}>
-              {row.b ?? "—"}
+            <span
+              className={cn("truncate", layout === "stacked" && "text-xs")}
+              title={row.b ?? undefined}
+            >
+              {row.b === null ? "—" : attributeValue(attributeKind(row.key), row.b, now)}
             </span>
           </div>
         ))}

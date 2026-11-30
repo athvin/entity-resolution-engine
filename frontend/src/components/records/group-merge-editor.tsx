@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import type { FieldAcrossMembers } from "@/lib/query/member-values";
 import { cn } from "@/lib/utils";
+import { attributeLabel } from "@/lib/domain/attributes";
 
 export interface GroupMergeEditorProps {
   fields: FieldAcrossMembers[];
@@ -110,7 +111,7 @@ export function GroupMergeEditor({
             <tbody>
               {shown.map((field) => (
                 <tr key={field.attribute} data-testid={`merge-row-${field.attribute}`}>
-                  <td className="py-1 pr-3">{field.attribute}</td>
+                  <td className="py-1 pr-3">{attributeLabel(field.attribute)}</td>
                   <td className="py-1 pr-3 font-medium">{field.master ?? "—"}</td>
                   {field.values.map((entry) => (
                     <td key={entry.recordKey} className="py-1 pr-3">

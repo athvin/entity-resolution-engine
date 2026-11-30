@@ -8,6 +8,14 @@ import { cn } from "@/lib/utils";
  * a horizontal bar from a centre axis — right supports the match, left argues
  * against. Deliberately hand-rolled DOM/CSS (no canvas): pixel-deterministic
  * for visual baselines and legible to assistive tech.
+ *
+ * Polarity is carried three times: the bar's side of the axis, the sign on the
+ * number, and the state colour (positive for, negative against). The colour is
+ * the redundant one (design §3.3).
+ *
+ * From `sm` the label has its own column. It used to overlay the bar's left
+ * half, which is exactly where a bar that argues against is drawn, so the
+ * words "argues against" sat underneath their own bar.
  */
 export function WaterfallChart({
   blob,
@@ -36,13 +44,13 @@ export function WaterfallChart({
         return (
           <div
             key={row.column}
-            className="grid grid-cols-[1fr_auto] items-end gap-3 text-sm sm:items-center"
+            className="grid grid-cols-[1fr_auto] items-end gap-x-3 text-sm sm:grid-cols-[minmax(0,15rem)_1fr_auto] sm:items-center"
           >
-            {/* Below sm the label sits above its bar; wider, it overlays the bar's left half. */}
-            <div className="relative min-w-0">
-              <span className="text-muted-foreground mb-0.5 block text-xs sm:absolute sm:inset-y-0 sm:left-0 sm:z-10 sm:mb-0 sm:flex sm:items-center">
-                {describeRow(row)}
-              </span>
+            {/* Below sm the label sits above its bar; from sm it has its own column. */}
+            <span className="text-muted-foreground col-span-2 text-xs sm:col-span-1">
+              {describeRow(row)}
+            </span>
+            <div className="min-w-0">
               <div className="relative h-6">
                 {/* centre axis */}
                 <span className="bg-border absolute inset-y-0 left-1/2 w-px" />
@@ -50,8 +58,8 @@ export function WaterfallChart({
                   className={cn(
                     "absolute inset-y-1 w-(--bar-w) rounded-sm",
                     row.supports
-                      ? "bg-foreground/70 left-1/2 origin-left"
-                      : "bg-foreground/70 right-1/2 origin-right",
+                      ? "bg-positive left-1/2 origin-left"
+                      : "bg-negative right-1/2 origin-right",
                     reveal && "motion-safe:animate-bar-grow",
                   )}
                   style={
@@ -67,8 +75,10 @@ export function WaterfallChart({
             <span
               className={cn(
                 "w-12 text-right font-mono text-xs tabular-nums",
-                // No hue: the sign and the bar's side carry the polarity.
-                "text-foreground",
+                // The sign and the bar's side carry the polarity; the colour repeats it.
+                row.weight > 0 && "text-positive",
+                row.weight < 0 && "text-negative",
+                row.weight === 0 && "text-muted-foreground",
               )}
             >
               {row.weight >= 0 ? "+" : ""}
