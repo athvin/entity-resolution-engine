@@ -760,8 +760,9 @@ pub fn resolve_record_cached(
             session.register_table(candidates_table, corpus_rel)?
         }
         Some(Prefilter {
-            keyed: condition,
             keys,
+            probes,
+            scan,
             columns,
             ..
         }) => {
@@ -814,14 +815,64 @@ pub fn resolve_record_cached(
                     "create or replace temp table {RESOLVE_KEYS} as
                      select {projection} from {source} __c"
                 ))?;
+                // An index per precomputed key, so a call looks up the probe's
+                // keys instead of scanning every corpus key (#1429).
+                for (name, _) in &keys {
+                    session.execute_batch(&format!(
+                        "create index __resolve_{name} on {RESOLVE_KEYS} ({name})"
+                    ))?;
+                }
                 cache.keys = Some(key);
             }
+            // The candidates: an indexed point lookup per precomputed key with
+            // the probe's own value (a NULL key matches nothing, as `=` would),
+            // plus a scan for any rule without one.
+            let locator = if detached.is_some() {
+                "__c.__file, __c.__row"
+            } else {
+                "__c.record_key"
+            };
+            let mut lookups = Vec::new();
+            if !probes.is_empty() {
+                let select = probes
+                    .iter()
+                    .map(|e| format!("typeof({e})::varchar, ({e})::varchar"))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                let probe_row = session
+                    .query_scratch_strings(&format!("select {select} from {std} __p"))?
+                    .into_iter()
+                    .next()
+                    .unwrap_or_default();
+                for (i, (name, _)) in keys.iter().enumerate() {
+                    let (Some(ty), Some(value)) = (probe_row.get(2 * i), probe_row.get(2 * i + 1))
+                    else {
+                        continue;
+                    };
+                    if ty == "NULL" || value == "NULL" {
+                        continue;
+                    }
+                    lookups.push(format!(
+                        "select {locator} from {RESOLVE_KEYS} __c \
+                         where __c.{name} = cast('{}' as {ty})",
+                        value.replace('\'', "''")
+                    ));
+                }
+            }
+            if !scan.is_empty() {
+                lookups.push(format!(
+                    "select {locator} from {RESOLVE_KEYS} __c, {std} __p where {}",
+                    scan.join(" or ")
+                ));
+            }
+            let hits_sql = if lookups.is_empty() {
+                format!("select {locator} from {RESOLVE_KEYS} __c where false")
+            } else {
+                lookups.join(" union ")
+            };
             match &detached {
                 Some(d) => {
-                    let hits = session.query_scratch_strings(&format!(
-                        "select __c.__file, __c.__row from {RESOLVE_KEYS} __c, {std} __p \
-                         where {condition}"
-                    ))?;
+                    let hits = session.query_scratch_strings(&hits_sql)?;
                     let mut by_file: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
                     for hit in &hits {
                         if let (Some(file), Some(row)) = (hit.first(), hit.get(1)) {
@@ -878,9 +929,7 @@ pub fn resolve_record_cached(
                 None => session.execute_batch(&format!(
                     "create temp table {candidates_table} as
                      select * from {corpus}
-                     where record_key in (
-                         select __c.record_key from {RESOLVE_KEYS} __c, {std} __p where {condition}
-                     )",
+                     where record_key in ({hits_sql})",
                     corpus = corpus.physical,
                 ))?,
             }
@@ -1048,11 +1097,12 @@ struct Prefilter {
     /// Every rule in both orientations over the corpus (`__c`) and the probe
     /// (`__p`): what a one-off call filters the corpus with.
     raw: String,
-    /// The same filter over the cached key table: a symmetric rule compares a
-    /// precomputed key column to the probe's value; any other rule is `raw`'s.
-    keyed: String,
     /// The precomputed key expressions over the corpus, by key column.
     keys: Vec<(String, String)>,
+    /// Each key's expression over the probe (`__p`), in `keys` order.
+    probes: Vec<String>,
+    /// The rules with no precomputable key, both orientations each: scanned.
+    scan: Vec<String>,
     /// Every column a rule reads, for the asymmetric terms.
     columns: Vec<String>,
 }
@@ -1062,8 +1112,9 @@ fn blocking_prefilter(rules: &[dedupe_core::blocking::BlockingRule]) -> Option<P
         return None;
     }
     let mut raw = Vec::new();
-    let mut keyed = Vec::new();
     let mut keys = Vec::new();
+    let mut probes = Vec::new();
+    let mut scan = Vec::new();
     let mut columns = BTreeSet::new();
     for rule in rules {
         let both = format!(
@@ -1075,22 +1126,19 @@ fn blocking_prefilter(rules: &[dedupe_core::blocking::BlockingRule]) -> Option<P
         columns.extend(rule_columns(&rule.sql));
         // A rule `f(l) = f(r)` holds exactly when f(corpus) = f(probe), in
         // either orientation, so f(corpus) can be computed once per refresh.
-        match symmetric_key(&rule.sql) {
-            Some(f) => {
-                let name = format!("__k{}", keys.len());
-                keyed.push(format!(
-                    "(__c.{name} = ({}))",
-                    rewrite_rule_aliases(&f, "__p", "__p")
-                ));
-                keys.push((name, rewrite_rule_aliases(&f, "__c", "__c")));
-            }
-            None => keyed.push(both),
+        if let Some(f) = symmetric_key(&rule.sql) {
+            let name = format!("__k{}", keys.len());
+            keys.push((name, rewrite_rule_aliases(&f, "__c", "__c")));
+            probes.push(rewrite_rule_aliases(&f, "__p", "__p"));
+        } else {
+            scan.push(both);
         }
     }
     Some(Prefilter {
         raw: raw.join(" or "),
-        keyed: keyed.join(" or "),
         keys,
+        probes,
+        scan,
         columns: columns.into_iter().collect(),
     })
 }
