@@ -51,7 +51,7 @@ bootstrap:
 # nothing until it is used, while ephemeral storage is EBS that gets paid for:
 #
 #   limits.cpu                   3 × 12 (L) + 5 at a cutover = 41  → 40 (!)
-#   requests.memory              3 × 14Gi (L) + app          = 46Gi → 80Gi is already clear
+#   requests.memory              2 × 26Gi (L) + app          = 57Gi → 80Gi is clear (#558 raised L from 14Gi)
 #   requests.ephemeral-storage   3 × 400Gi (L spill)         = 1200Gi → LEFT at 900Gi
 #
 # That first line used to read `+ 2 for the app = 38`, which the colour

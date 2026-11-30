@@ -236,7 +236,12 @@ executor:
   classes:
     S: { cpu: "2", memory: 6Gi, duckdbMemory: 4GB, spill: 40Gi, nodepool: runner-sm }
     M: { cpu: "6", memory: 10Gi, duckdbMemory: 6GB, spill: 150Gi, nodepool: runner-sm }
-    L: { cpu: "12", memory: 14Gi, duckdbMemory: 8GB, spill: 400Gi, nodepool: runner-l }
+    # L at 26Gi / 18GB (#558): standardize over a realistic 10M corpus ran
+    # DuckDB out of memory at 8GB (7.4/7.4 GiB) with a 14Gi container. Every
+    # runner-l shape has at least 32 GiB (c5ad/c6id/c8id.4xlarge; m6id 64), so
+    # one L pod per node now. The namespace already admits at most two L pods,
+    # because ephemeral storage refuses a third.
+    L: { cpu: "12", memory: 26Gi, duckdbMemory: 18GB, spill: 400Gi, nodepool: runner-l }
   # §7.1: priority orders the pending queue and never kills (all three classes
   # are preemptionPolicy: Never; infra/k8s/priorityclasses/, applied by
   # `make cluster-objects` because PriorityClass is cluster-scoped). Phase 2
