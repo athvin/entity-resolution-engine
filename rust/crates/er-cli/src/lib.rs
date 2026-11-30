@@ -843,14 +843,37 @@ pub fn resolve_record_cached(
                             .collect::<Vec<_>>()
                             .join(" or ")
                     };
-                    session.execute_batch(&format!(
-                        "create temp table {candidates_table} as
-                         select * exclude (filename, file_row_number)
-                         from read_parquet({}, union_by_name = true, filename = true,
-                                           file_row_number = true)
-                         where {filter}",
-                        d.files
-                    ))?;
+                    // Only the files holding a candidate, with the corpus's own
+                    // column list: on a network filesystem, opening every file
+                    // per call was most of this step. A hit file missing one of
+                    // the corpus's columns (schema evolution) falls back to the
+                    // whole file set, whose union has them all.
+                    let hit_files = format!(
+                        "[{}]",
+                        by_file
+                            .keys()
+                            .map(|f| format!("'{}'", f.replace('\'', "''")))
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    );
+                    let columns = corpus
+                        .columns
+                        .iter()
+                        .map(|c| format!("\"{}\"", c.replace('"', "\"\"")))
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    let fetch = |files: &str| {
+                        session.execute_batch(&format!(
+                            "create or replace temp table {candidates_table} as
+                             select {columns}
+                             from read_parquet({files}, union_by_name = true, filename = true,
+                                               file_row_number = true)
+                             where {filter}"
+                        ))
+                    };
+                    if by_file.is_empty() || fetch(&hit_files).is_err() {
+                        fetch(&d.files)?;
+                    }
                 }
                 None => session.execute_batch(&format!(
                     "create temp table {candidates_table} as
