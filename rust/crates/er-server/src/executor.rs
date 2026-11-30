@@ -1202,14 +1202,18 @@ impl Executor {
                 let _ = taskpg::fail_or_retry_task(&mut self.client, &row.id, &failure).await;
                 self.tombstone(job_name, None).await;
             }
-            TerminalVerdict::FailResources { reason, detail } => {
+            TerminalVerdict::FailResources {
+                exit_code,
+                reason,
+                detail,
+            } => {
                 let escalate =
                     escalates(kind, &row.task_id) && row.resource_class.as_deref() != Some("L");
                 let failure = taskpg::TaskFailure {
                     terminal_state: "failed",
                     retryable: true,
                     escalate,
-                    exit_code: None,
+                    exit_code,
                     termination_reason: Some(&reason),
                     error_class: Some("resources"),
                     error_detail: detail.as_deref(),
