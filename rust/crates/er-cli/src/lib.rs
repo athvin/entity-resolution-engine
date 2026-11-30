@@ -476,6 +476,9 @@ pub struct ResolveCache {
     /// The corpus as Parquet files, for a session that holds no lake handle
     /// (a DuckDB-file catalog, which a held handle would lock).
     detached: Option<DetachedCorpus>,
+    /// The change stamp at which detaching was refused, so a dataset that falls
+    /// back to the lake does not retry the detach on every call.
+    refused: Option<String>,
     /// Whether this cache outlives the call. A one-off call (`resolve_record`)
     /// filters the lake corpus directly in one scan: building the key table
     /// first would cost a second scan that nothing reuses.
@@ -496,6 +499,18 @@ impl ResolveCache {
     /// Resolve from these Parquet files instead of an attached lake.
     pub fn set_detached(&mut self, detached: Option<DetachedCorpus>) {
         self.detached = detached;
+    }
+
+    /// Record that the corpus could not be detached at this change stamp.
+    pub fn refuse(&mut self, stamp: &str) {
+        self.detached = None;
+        self.refused = Some(stamp.to_string());
+    }
+
+    /// The change stamp at which detaching was last refused, if any.
+    #[must_use]
+    pub fn refused_stamp(&self) -> Option<&str> {
+        self.refused.as_deref()
     }
 
     /// The change stamp the current detached corpus was read at, if any.
@@ -519,33 +534,74 @@ pub struct DetachedCorpus {
     stamp: String,
 }
 
-/// List what a detached resolve needs from an attached lake.
+/// The session temp table a detached resolve reads the membership from.
+const RESOLVE_MEMBERSHIP: &str = "__resolve_membership";
+
+/// Prepare a session for a detached resolve while it has the lake attached:
+/// the corpus as its data files, the membership copied into a session temp
+/// table, and the snapshot. The caller detaches the lake afterwards.
 ///
-/// `Ok(None)` when the relation cannot be read from its files alone: it is
-/// missing, empty, has delete files, or its files do not add up to the table
-/// (rows inlined in the catalog). The caller then resolves through the lake as
-/// before.
+/// The membership is copied rather than read from its files, because a table
+/// that incremental runs keep appending to carries delete files and inlined rows,
+/// and only the catalog applies those exactly.
+///
+/// `Ok(Err(reason))` when the corpus cannot be read from its files alone
+/// (missing, empty, delete files, or rows inlined in the catalog). The caller
+/// then resolves through the lake.
 ///
 /// # Errors
-/// Propagates the catalog reads.
+/// Propagates the catalog reads and the copy.
 pub fn detach_corpus(
-    lake: &Session,
+    session: &Session,
     config: &Config,
     stamp: &str,
-) -> Result<Option<DetachedCorpus>> {
-    let Some(corpus) = relation_files(lake, std_corpus(config))? else {
-        return Ok(None);
+) -> Result<std::result::Result<DetachedCorpus, String>> {
+    let corpus_rel = std_corpus(config);
+    let Some(corpus) = relation_files(session, corpus_rel)? else {
+        return Ok(Err(format!(
+            "{corpus_rel} is not readable from its data files alone \
+             (missing, empty, delete files, or inlined rows)"
+        )));
     };
-    let membership = relation_files(lake, "entity_membership")?;
-    if membership.is_none() && lake.lake_table_exists("entity_membership")? {
-        return Ok(None);
-    }
-    Ok(Some(DetachedCorpus {
+    let membership = session
+        .copy_lake_table(
+            "entity_membership",
+            &[
+                "record_key".to_string(),
+                "entity_id".to_string(),
+                "assigned_at".to_string(),
+                "run_id".to_string(),
+            ],
+            RESOLVE_MEMBERSHIP,
+        )?
+        .then(|| RESOLVE_MEMBERSHIP.to_string());
+    Ok(Ok(DetachedCorpus {
         corpus,
         membership,
-        snapshot: lake.latest_snapshot_version().unwrap_or(0),
+        snapshot: session.latest_snapshot_version().unwrap_or(0),
         stamp: stamp.to_string(),
     }))
+}
+
+/// Attach a DuckLake catalog to an existing session, as [`open_lake_with`]
+/// attaches one to a new session: for a long-lived reader that attaches only
+/// to refresh and then detaches.
+///
+/// # Errors
+/// Propagates the attach.
+pub fn attach_lake(
+    session: &mut Session,
+    catalog: &str,
+    data_path: &str,
+    catalog_schema: Option<&str>,
+) -> Result<()> {
+    session.attach_ducklake(&DuckLakeConfig {
+        metadata: catalog.to_string(),
+        data_path: Some(data_path.to_string()),
+        metadata_schema: catalog_schema.map(str::to_string),
+        ..DuckLakeConfig::default()
+    })?;
+    Ok(())
 }
 
 /// `read_parquet([...])` over one lake relation's data files, or `None` when

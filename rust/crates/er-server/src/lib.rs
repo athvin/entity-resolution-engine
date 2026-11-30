@@ -8998,9 +8998,9 @@ fn resolve_blocking(
         ignore_words: &ignore_words,
     };
     // A DuckDB-file catalog: a session kept between requests must not hold the
-    // lake, whose lock would shut the writing run out. It holds an in-memory
-    // session and reads the lake's data files directly, re-listing them only
-    // when the catalog file changes (#1429).
+    // lake, whose lock would shut the writing run out. It keeps an in-memory
+    // session that attaches only when the catalog changes, to list the corpus's
+    // data files and copy the membership, then detaches (#1429).
     if !resolve_session_cacheable(env)
         && let Some(stamp) = file_catalog_stamp(env)
     {
@@ -9008,31 +9008,47 @@ fn resolve_blocking(
         let mut held = slot
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let stale = held
-            .as_ref()
-            .is_none_or(|(_, cache)| cache.detached_stamp() != Some(stamp.as_str()));
-        let mut detached_ok = !stale;
-        if stale {
-            let lake = crate::schema::open_lake_env(env).map_err(internal)?;
-            let detached = er_cli::detach_corpus(&lake, &config, &stamp)
-                .map_err(|e| internal(format!("{e:#}")))?;
-            drop(lake);
-            if let Some(detached) = detached {
-                if held.is_none() {
-                    let memory = dedupe_core::Session::open_in_memory(
-                        dedupe_core::session::SessionOptions::deterministic()
-                            .with_baked_extensions(),
-                    )
-                    .map_err(|e| internal(format!("resolve session: {e}")))?;
-                    *held = Some((memory, er_cli::ResolveCache::persistent()));
+        if held.is_none() {
+            let memory = dedupe_core::Session::open_in_memory(
+                dedupe_core::session::SessionOptions::deterministic().with_baked_extensions(),
+            )
+            .map_err(|e| internal(format!("resolve session: {e}")))?;
+            *held = Some((memory, er_cli::ResolveCache::persistent()));
+        }
+        let Some((session, cache)) = held.as_mut() else {
+            return Err(internal("resolve session missing".into()));
+        };
+        if cache.detached_stamp() != Some(stamp.as_str())
+            && cache.refused_stamp() != Some(stamp.as_str())
+        {
+            let attached = er_cli::attach_lake(
+                session,
+                s("ER_LAKE_CATALOG").unwrap_or_default(),
+                s("ER_LAKE_DATA_PATH").unwrap_or_default(),
+                s("ER_LAKE_CATALOG_SCHEMA"),
+            )
+            .and_then(|()| er_cli::detach_corpus(session, &config, &stamp));
+            // Always release the catalog, whatever the refresh did.
+            let released = session.detach_lake();
+            match (attached, released) {
+                (Ok(Ok(detached)), Ok(())) => cache.set_detached(Some(detached)),
+                (Ok(Err(reason)), Ok(())) => {
+                    tracing::warn!(%reason, "resolve reads this dataset through the lake");
+                    cache.refuse(&stamp);
                 }
-                if let Some((_, cache)) = held.as_mut() {
-                    cache.set_detached(Some(detached));
+                (Err(e), _) => {
+                    *held = None;
+                    return Err(internal(format!("resolve refresh: {e:#}")));
                 }
-                detached_ok = true;
+                (_, Err(e)) => {
+                    *held = None;
+                    return Err(internal(format!("resolve refresh: {e}")));
+                }
             }
         }
-        if detached_ok && let Some((session, cache)) = held.as_mut() {
+        if let Some((session, cache)) = held.as_mut()
+            && cache.detached_stamp() == Some(stamp.as_str())
+        {
             let result = er_cli::resolve_record_cached(
                 cache,
                 session,
@@ -9048,8 +9064,7 @@ fn resolve_blocking(
             }
             return result.map_err(|e| internal(format!("{e:#}")));
         }
-        // Not readable from files alone (delete files, inlined rows): resolve
-        // through the lake for this call, as before.
+        // Refused at this stamp: resolve through the lake for this call.
     }
     if !resolve_session_cacheable(env) {
         let session = crate::schema::open_lake_env(env).map_err(internal)?;

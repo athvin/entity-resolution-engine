@@ -6394,7 +6394,7 @@ fn a_detached_resolve_matches_the_lake_resolve() {
     if !enabled() {
         return;
     }
-    let (session, config, _tmp) = run_all_base("resolve_detached");
+    let (session, config, tmp) = run_all_base("resolve_detached");
     let model_json = std::fs::read_to_string(repo_fixture("model_test_v1.json")).unwrap();
     let tf_csv = repo_fixture("model_test_v1.tf.csv");
     let model = er_cli::MatchModel {
@@ -6455,12 +6455,24 @@ fn a_detached_resolve_matches_the_lake_resolve() {
     )
     .unwrap();
 
-    let detached = er_cli::detach_corpus(&session, &config, "stamp-1")
-        .unwrap()
-        .expect("base_10's corpus and membership are plain data files");
-    let memory =
+    // The serving session refreshes itself: attach, list the corpus files and
+    // copy the membership, detach. The lake session holds the file catalog's
+    // lock, so it is released first, as a separate pod would be.
+    drop(session);
+    let mut memory =
         dedupe_core::Session::open_in_memory(dedupe_core::session::SessionOptions::deterministic())
             .unwrap();
+    er_cli::attach_lake(
+        &mut memory,
+        &tmp.join("catalog.ducklake").to_string_lossy(),
+        &tmp.join("data").to_string_lossy(),
+        None,
+    )
+    .unwrap();
+    let detached = er_cli::detach_corpus(&memory, &config, "stamp-1")
+        .unwrap()
+        .expect("base_10's corpus is plain data files");
+    memory.detach_lake().unwrap();
     let mut cache = er_cli::ResolveCache::persistent();
     cache.set_detached(Some(detached));
     for _ in 0..2 {
