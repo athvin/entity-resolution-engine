@@ -469,6 +469,9 @@ pub fn resolve_record(
 pub struct ResolveCache {
     tf: Option<(String, Vec<dedupe_core::session::TableHandle>)>,
     keys: Option<String>,
+    /// A content hash of the dictionaries last seeded into the session: an
+    /// unchanged lexicon and ignore-words list is not re-seeded per call.
+    dictionaries: Option<u64>,
     /// Whether this cache outlives the call. A one-off call (`resolve_record`)
     /// filters the lake corpus directly in one scan: building the key table
     /// first would cost a second scan that nothing reuses.
@@ -541,12 +544,27 @@ pub fn resolve_record_cached(
     // same pairs is a no-op in content, and the lexicon has to be present or
     // standardization cannot expand nicknames — which would make the probe
     // incomparable to the corpus it is being scored against.
-    session.execute_batch(&format!("drop table if exists {LEXICON}"))?;
-    seed_lexicon(session, dictionaries.lexicon)?;
-    // The probe must see the same ignore-words dictionary the corpus was
-    // standardized with, for the same reason it re-seeds the lexicon above.
-    session.execute_batch(&format!("drop table if exists {IGNORE_WORDS}"))?;
-    seed_ignore_words(session, dictionaries.ignore_words)?;
+    // A persistent cache seeds them once per content (#1429): a production
+    // lexicon is large, and re-inserting it on every call was CPU the probe
+    // did not need.
+    let started = std::time::Instant::now();
+    let dictionaries_hash = {
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        dictionaries.lexicon.hash(&mut hasher);
+        dictionaries.ignore_words.hash(&mut hasher);
+        hasher.finish()
+    };
+    if !cache.persistent || cache.dictionaries != Some(dictionaries_hash) {
+        session.execute_batch(&format!("drop table if exists {LEXICON}"))?;
+        seed_lexicon(session, dictionaries.lexicon)?;
+        // The probe must see the same ignore-words dictionary the corpus was
+        // standardized with, for the same reason it re-seeds the lexicon above.
+        session.execute_batch(&format!("drop table if exists {IGNORE_WORDS}"))?;
+        seed_ignore_words(session, dictionaries.ignore_words)?;
+        cache.dictionaries = Some(dictionaries_hash);
+    }
+    let seeded = started.elapsed();
     let probe_id = "__resolve_probe";
     let raw = "__resolve_raw";
     let std = "__resolve_std";
@@ -587,6 +605,7 @@ pub fn resolve_record_cached(
     }
 
     let probe = session.register_table(std, std)?;
+    let standardized = started.elapsed();
     // Only the corpus records some blocking rule can pair with the probe (#1429).
     // Blocking already limits the comparisons to those pairs, and the term
     // frequencies are frozen, so the scores are identical; what changes is that
@@ -634,7 +653,17 @@ pub fn resolve_record_cached(
         }
         None => corpus,
     };
+    let prefiltered = started.elapsed();
     let corpus_concat = dedupe_core::predict::materialize_concat(session, &corpus)?;
+    let corpus_candidates: i64 = session
+        .query_scratch_strings(&format!("select count(*) from {}", corpus_concat.physical))
+        .ok()
+        .and_then(|rows| {
+            rows.first()
+                .and_then(|r| r.first())
+                .and_then(|v| v.parse().ok())
+        })
+        .unwrap_or(-1);
     let probe_concat = dedupe_core::predict::materialize_concat(session, &probe)?;
     let tf_key = format!(
         "{}|{}|{}",
@@ -657,6 +686,7 @@ pub fn resolve_record_cached(
         .as_ref()
         .map(|(_, t)| t.clone())
         .unwrap_or_default();
+    let prepared = started.elapsed();
     let scored = dedupe_core::incremental::predict_between(
         session,
         &settings,
@@ -669,6 +699,7 @@ pub fn resolve_record_cached(
     // Project the corpus side, its current entity, and the evidence. The
     // membership join is a LEFT join: a record that has not been reconciled yet
     // is still a legitimate candidate, it just has no entity id to report.
+    let predicted = started.elapsed();
     let uid = &settings.unique_id_column;
     let evidence = evidence_json(&settings);
     let review_low = config.thresholds.review_low;
@@ -742,6 +773,21 @@ pub fn resolve_record_cached(
     session.execute_batch(&format!("drop table if exists {std}"))?;
     session.execute_batch(&format!("drop table if exists {candidates_table}"))?;
 
+    // One event per call with where the time went, so a slow deployment can be
+    // read from its logs rather than reproduced (#1429).
+    let ms = |d: std::time::Duration| d.as_secs_f64() * 1000.0;
+    tracing::info!(
+        seed_ms = ms(seeded),
+        standardize_ms = ms(standardized.saturating_sub(seeded)),
+        prefilter_ms = ms(prefiltered.saturating_sub(standardized)),
+        prepare_ms = ms(prepared.saturating_sub(prefiltered)),
+        predict_ms = ms(predicted.saturating_sub(prepared)),
+        select_ms = ms(started.elapsed().saturating_sub(predicted)),
+        total_ms = ms(started.elapsed()),
+        corpus_candidates,
+        persistent = cache.persistent,
+        "resolve timings"
+    );
     let decision = decide(&candidates).to_string();
     Ok(ResolveResult {
         candidates,

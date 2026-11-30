@@ -6305,6 +6305,13 @@ fn resolve_latency_at_scale() {
     // One cache across calls, as the server keeps per dataset. Call 0 is the
     // uncached path, so every cached answer is checked against it.
     let mut cache = er_cli::ResolveCache::persistent();
+    // er-dev's web-api pod has a 1-CPU limit, so time the calls single-threaded
+    // (ER_RESOLVE_THREADS, default 1): a multi-core laptop otherwise hides most
+    // of the per-call CPU.
+    let threads = std::env::var("ER_RESOLVE_THREADS").unwrap_or_else(|_| "1".into());
+    session
+        .execute_batch(&format!("SET threads = {threads}"))
+        .unwrap();
     for i in 0..25 {
         let start = std::time::Instant::now();
         let mut fresh = er_cli::ResolveCache::default();

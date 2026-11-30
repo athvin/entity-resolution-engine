@@ -8918,6 +8918,7 @@ fn resolve_blocking(
     // caller cannot act on (an unreadable model, a lake that will not open).
     let not_ready = |m: String| (StatusCode::CONFLICT, m);
     let internal = |m: String| (StatusCode::INTERNAL_SERVER_ERROR, m);
+    let load_started = std::time::Instant::now();
     let s = |k: &str| env.get(k).and_then(Value::as_str).filter(|v| !v.is_empty());
     let model_path = s("ER_MODEL_PATH")
         .ok_or_else(|| not_ready("no model yet (ER_MODEL_PATH); run a full run first".into()))?;
@@ -8953,6 +8954,14 @@ fn resolve_blocking(
     };
     let lexicon = dictionary("ER_LEXICON_PATH", false)?;
     let ignore_words = dictionary("ER_IGNORE_WORDS_PATH", true)?;
+    // The model, config and dictionaries are read per request; their cost is
+    // logged beside er_cli's "resolve timings" (#1429).
+    tracing::info!(
+        load_ms = load_started.elapsed().as_secs_f64() * 1000.0,
+        lexicon_rows = lexicon.len(),
+        ignore_words = ignore_words.len(),
+        "resolve inputs loaded"
+    );
     let model = er_cli::MatchModel {
         settings_json: &settings_json,
         tf_csv_path: std::path::Path::new(tf_path),
