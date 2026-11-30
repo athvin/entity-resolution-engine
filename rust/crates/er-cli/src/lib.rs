@@ -401,6 +401,13 @@ pub struct Dictionaries<'a> {
     pub ignore_words: &'a [(String, String)],
 }
 
+/// The standardized corpus of the config's entity type: one lake holds one type,
+/// and the account corpus is its own relation (#529, #1368).
+#[must_use]
+pub fn std_corpus(config: &Config) -> &'static str {
+    std_relation(config.entity_type)
+}
+
 /// Score an UNSAVED record against the resolved corpus and return its candidate
 /// entities, without writing anything.
 ///
@@ -425,14 +432,56 @@ pub struct Dictionaries<'a> {
 /// model will not load, or when the lake read fails. A corpus that has never
 /// been standardized yields no candidates rather than an error — a first record
 /// legitimately matches nothing.
-/// The standardized corpus of the config's entity type: one lake holds one type,
-/// and the account corpus is its own relation (#529, #1368).
-#[must_use]
-pub fn std_corpus(config: &Config) -> &'static str {
-    std_relation(config.entity_type)
+pub fn resolve_record(
+    session: &Session,
+    config: &Config,
+    model: &MatchModel,
+    source: &str,
+    payload: &serde_json::Value,
+    dictionaries: Dictionaries<'_>,
+    limit: usize,
+) -> Result<ResolveResult> {
+    resolve_record_cached(
+        &mut ResolveCache::default(),
+        session,
+        config,
+        model,
+        source,
+        payload,
+        dictionaries,
+        limit,
+    )
 }
 
-pub fn resolve_record(
+/// What a long-lived resolve session keeps between requests (#1429). Both
+/// parts are keyed by everything they depend on, so a stale entry is rebuilt,
+/// never served:
+///
+/// - the frozen term-frequency tables, by CSV path, model version and TF
+///   snapshot: they are read from the CSV once, not once per request;
+/// - the corpus's blocking keys (`record_key` plus every column a blocking rule
+///   reads), by lake snapshot, relation and column set. The blocking prefilter
+///   scans this in-memory table rather than the lake, and only the matching
+///   records' full rows are read from the lake.
+///
+/// A cache belongs to one [`Session`]: it names that session's temp tables.
+#[derive(Default)]
+pub struct ResolveCache {
+    tf: Option<(String, Vec<dedupe_core::session::TableHandle>)>,
+    keys: Option<String>,
+}
+
+/// The session temp table holding the cached blocking keys.
+const RESOLVE_KEYS: &str = "__resolve_corpus_keys";
+
+/// [`resolve_record`] with a [`ResolveCache`] kept across calls on the same
+/// session. The answer is identical; only the per-request setup changes.
+///
+/// # Errors
+/// As [`resolve_record`].
+#[allow(clippy::too_many_arguments)] // resolve_record's inputs plus its cache
+pub fn resolve_record_cached(
+    cache: &mut ResolveCache,
     session: &Session,
     config: &Config,
     model: &MatchModel,
@@ -503,22 +552,87 @@ pub fn resolve_record(
              now() as created_at,
              now() as updated_at"
     ))?;
+    // Only the probe's own source: the standardization SQL is one arm per
+    // declared source, and planning the others for a one-row probe was most of
+    // its cost (#1429).
+    let mut probe_config = config.clone();
+    probe_config.sources.retain(|name, _| name == source);
     if config.entity_type.is_person() {
-        build_int_std_records(session, config, raw, LEXICON, std, "1970-01-01 00:00:00")?;
+        build_int_std_records(
+            session,
+            &probe_config,
+            raw,
+            LEXICON,
+            std,
+            "1970-01-01 00:00:00",
+        )?;
     } else {
-        build_acct_int_std_records(session, config, raw, std, "1970-01-01 00:00:00")?;
+        build_acct_int_std_records(session, &probe_config, raw, std, "1970-01-01 00:00:00")?;
     }
 
     let probe = session.register_table(std, std)?;
+    // Only the corpus records some blocking rule can pair with the probe (#1429).
+    // Blocking already limits the comparisons to those pairs, and the term
+    // frequencies are frozen, so the scores are identical; what changes is that
+    // the per-request concat no longer copies the whole standardized corpus.
+    let candidates_table = "__resolve_candidates";
+    session.execute_batch(&format!("drop table if exists {candidates_table}"))?;
+    let corpus = match blocking_prefilter(&settings.blocking_rules) {
+        Some((condition, columns)) => {
+            let snapshot = session.latest_snapshot_version().unwrap_or(0);
+            let key = format!("{snapshot}|{corpus_rel}|{}", columns.join(","));
+            if cache.keys.as_deref() != Some(key.as_str()) {
+                let projection = std::iter::once("record_key".to_string())
+                    .chain(
+                        columns
+                            .iter()
+                            .filter(|c| *c != "record_key")
+                            .map(|c| format!("\"{c}\"")),
+                    )
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                session.execute_batch(&format!(
+                    "create or replace temp table {RESOLVE_KEYS} as
+                     select {projection} from {corpus}",
+                    corpus = corpus.physical,
+                ))?;
+                cache.keys = Some(key);
+            }
+            session.execute_batch(&format!(
+                "create temp table {candidates_table} as
+                 select * from {corpus}
+                 where record_key in (
+                     select __c.record_key from {RESOLVE_KEYS} __c, {std} __p where {condition}
+                 )",
+                corpus = corpus.physical,
+            ))?;
+            session.register_table(candidates_table, corpus_rel)?
+        }
+        None => corpus,
+    };
     let corpus_concat = dedupe_core::predict::materialize_concat(session, &corpus)?;
     let probe_concat = dedupe_core::predict::materialize_concat(session, &probe)?;
-    let tf_tables = build_frozen_tf_tables(
-        session,
-        &settings,
-        model.tf_csv_path,
+    let tf_key = format!(
+        "{}|{}|{}",
+        model.tf_csv_path.display(),
         model.model_version,
-        model.tf_snapshot_id,
-    )?;
+        model.tf_snapshot_id
+    );
+    if cache.tf.as_ref().map(|(k, _)| k.as_str()) != Some(tf_key.as_str()) {
+        let tables = build_frozen_tf_tables(
+            session,
+            &settings,
+            model.tf_csv_path,
+            model.model_version,
+            model.tf_snapshot_id,
+        )?;
+        cache.tf = Some((tf_key, tables));
+    }
+    let tf_tables = cache
+        .tf
+        .as_ref()
+        .map(|(_, t)| t.clone())
+        .unwrap_or_default();
     let scored = dedupe_core::incremental::predict_between(
         session,
         &settings,
@@ -602,6 +716,7 @@ pub fn resolve_record(
     // the next.
     session.execute_batch(&format!("drop table if exists {raw}"))?;
     session.execute_batch(&format!("drop table if exists {std}"))?;
+    session.execute_batch(&format!("drop table if exists {candidates_table}"))?;
 
     let decision = decide(&candidates).to_string();
     Ok(ResolveResult {
@@ -609,6 +724,90 @@ pub fn resolve_record(
         decision,
         snapshot: session.latest_snapshot_version().unwrap_or(0),
     })
+}
+
+/// The corpus-side filter for a one-record probe: every blocking rule, in both
+/// orientations, with the corpus aliased `__c` and the probe `__p` (#1429).
+/// `None` when a rule explodes arrays, which a row filter cannot express, so the
+/// caller keeps the whole corpus.
+fn blocking_prefilter(
+    rules: &[dedupe_core::blocking::BlockingRule],
+) -> Option<(String, Vec<String>)> {
+    if rules.is_empty() || rules.iter().any(|r| !r.arrays_to_explode.is_empty()) {
+        return None;
+    }
+    let mut terms = Vec::new();
+    let mut columns = BTreeSet::new();
+    for rule in rules {
+        terms.push(format!(
+            "({})",
+            rewrite_rule_aliases(&rule.sql, "__c", "__p")
+        ));
+        terms.push(format!(
+            "({})",
+            rewrite_rule_aliases(&rule.sql, "__p", "__c")
+        ));
+        columns.extend(rule_columns(&rule.sql));
+    }
+    Some((terms.join(" or "), columns.into_iter().collect()))
+}
+
+/// Every column a blocking rule reads through its `l.`/`r.` aliases, bare or
+/// double-quoted, so the cached key table carries exactly what the prefilter
+/// evaluates.
+fn rule_columns(sql: &str) -> BTreeSet<String> {
+    let marked = rewrite_rule_aliases(sql, "\u{1}", "\u{1}");
+    let mut columns = BTreeSet::new();
+    let mut rest = marked.as_str();
+    while let Some(at) = rest.find("\u{1}.") {
+        rest = &rest[at + 2..];
+        let column: String = if let Some(quoted) = rest.strip_prefix('"') {
+            quoted.chars().take_while(|c| *c != '"').collect()
+        } else {
+            rest.chars()
+                .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+                .collect()
+        };
+        if !column.is_empty() {
+            columns.insert(column);
+        }
+    }
+    columns
+}
+
+/// A blocking rule with its `l.` and `r.` table aliases renamed. An alias is a
+/// bare `l` or `r` directly before a `.`, not inside a single-quoted literal and
+/// not the tail of a longer identifier (`col.` and `"l".x` are left alone).
+fn rewrite_rule_aliases(sql: &str, left: &str, right: &str) -> String {
+    let chars: Vec<char> = sql.chars().collect();
+    let mut out = String::with_capacity(sql.len() + 8);
+    let mut in_literal = false;
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        if c == '\'' {
+            in_literal = !in_literal;
+            out.push(c);
+            i += 1;
+            continue;
+        }
+        let starts_identifier = i == 0
+            || !(chars[i - 1].is_ascii_alphanumeric()
+                || chars[i - 1] == '_'
+                || chars[i - 1] == '"');
+        if !in_literal
+            && starts_identifier
+            && (c == 'l' || c == 'r')
+            && chars.get(i + 1) == Some(&'.')
+        {
+            out.push_str(if c == 'l' { left } else { right });
+            i += 1;
+            continue;
+        }
+        out.push(c);
+        i += 1;
+    }
+    out
 }
 
 /// The resolve decision over candidates sorted best-first: `ambiguous` when
@@ -5342,5 +5541,40 @@ mod tests {
         // reporting on it would fire on every run that failed before training.
         assert_eq!(report_at(0.0).scale_divergence(), None, "unmeasured");
         assert_eq!(report_at(-5.0).scale_divergence(), None, "nonsensical");
+    }
+}
+
+#[cfg(test)]
+mod resolve_prefilter_tests {
+    use super::{rewrite_rule_aliases, rule_columns};
+
+    #[test]
+    fn rule_columns_lists_what_the_prefilter_reads() {
+        let cols: Vec<String> = rule_columns(
+            "SUBSTRING(l.family_name, 1, 4) || '|' || l.addr_postal = SUBSTRING(r.family_name, 1, 4) || '|' || r.\"addr_postal\" and l.\"email\" = 'l.x'",
+        )
+        .into_iter()
+        .collect();
+        assert_eq!(cols, ["addr_postal", "email", "family_name"]);
+    }
+
+    /// #1429: the corpus prefilter renames exactly the rule's table aliases.
+    #[test]
+    fn rule_aliases_are_renamed_and_nothing_else() {
+        let cases = [
+            (r#"l."email" = r."email""#, r#"__c."email" = __p."email""#),
+            (
+                "SUBSTRING(l.family_name, 1, 4) || '|' || l.addr_postal = SUBSTRING(r.family_name, 1, 4) || '|' || r.addr_postal",
+                "SUBSTRING(__c.family_name, 1, 4) || '|' || __c.addr_postal = SUBSTRING(__p.family_name, 1, 4) || '|' || __p.addr_postal",
+            ),
+            // A literal, a longer identifier and a quoted alias are not aliases.
+            (
+                "l.x = 'l.r.' and col.y = r.y and \"l\".z = r.z",
+                "__c.x = 'l.r.' and col.y = __p.y and \"l\".z = __p.z",
+            ),
+        ];
+        for (rule, expected) in cases {
+            assert_eq!(rewrite_rule_aliases(rule, "__c", "__p"), expected, "{rule}");
+        }
     }
 }
