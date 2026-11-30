@@ -101,14 +101,14 @@ function Curve({
             </span>
             <div className="flex min-w-0 flex-1 flex-col gap-0.5">
               <div
-                className="bg-foreground h-1.5 w-(--bar-w)"
+                className="bg-brand h-1.5 w-(--bar-w)"
                 style={
                   { "--bar-w": `${((p.precision ?? 0) * 100).toFixed(1)}%` } as React.CSSProperties
                 }
                 data-testid={`eval-curve-precision-${p.threshold.toFixed(2)}`}
               />
               <div
-                className="bg-foreground/70 h-1.5 w-(--bar-w)"
+                className="bg-brand/50 h-1.5 w-(--bar-w)"
                 style={
                   { "--bar-w": `${((p.recall ?? 0) * 100).toFixed(1)}%` } as React.CSSProperties
                 }
@@ -244,7 +244,7 @@ export function ModelEvaluation({
         )}
 
         {evaluation.isError && (
-          <p className="text-destructive text-sm" role="alert" data-testid="eval-error">
+          <p className="text-negative text-sm" role="alert" data-testid="eval-error">
             could not load the evaluation
           </p>
         )}

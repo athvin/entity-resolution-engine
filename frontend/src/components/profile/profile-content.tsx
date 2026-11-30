@@ -183,7 +183,7 @@ export function ProfileContent({ org }: { org: string }) {
             className={cn(
               "rounded-md border px-3 py-1.5 text-xs font-medium transition-colors",
               subject === item.id
-                ? "bg-foreground text-background"
+                ? "bg-brand-subtle text-foreground border-brand"
                 : "text-muted-foreground hover:bg-accent",
             )}
           >

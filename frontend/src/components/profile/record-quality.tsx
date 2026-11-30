@@ -99,7 +99,7 @@ export function RecordQuality({ quality }: { quality: Quality | undefined }) {
             <span>{label}</span>
             <span className="bg-muted h-1.5 overflow-hidden rounded-full">
               <span
-                className="bg-foreground block h-full rounded-full"
+                className="bg-brand block h-full rounded-full"
                 style={{ width: `${String(value === null ? 0 : Math.round(value))}%` }}
               />
             </span>

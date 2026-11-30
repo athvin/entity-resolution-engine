@@ -55,7 +55,7 @@ export function Sparkline({
         return (
           <span
             key={i}
-            className="bg-foreground/70 h-(--bar-h) flex-1 rounded-t-[1px]"
+            className="bg-brand h-(--bar-h) flex-1 rounded-t-[1px]"
             style={{ "--bar-h": `${String(share)}%` } as React.CSSProperties}
             data-testid={`${testId}-bar-${String(i)}`}
           />

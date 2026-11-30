@@ -145,8 +145,8 @@ function VersionHistory({ org }: { org: string }) {
                     className={cn(
                       // The rendered "+ " / "- " prefix is the direction; these
                       // only need to separate changed lines from context.
-                      line.kind === "added" && "bg-foreground/10 text-foreground font-medium",
-                      line.kind === "removed" && "bg-muted text-muted-foreground",
+                      line.kind === "added" && "bg-positive-subtle font-medium",
+                      line.kind === "removed" && "bg-negative-subtle",
                     )}
                   >
                     {line.kind === "added" ? "+ " : line.kind === "removed" ? "- " : "  "}
@@ -362,17 +362,20 @@ function ConfigStudioForDataset({ org }: { org: string }) {
       />
 
       {publishError && (
-        <p className="text-destructive text-sm" role="alert" data-testid="publish-error">
+        <p className="text-negative text-sm" role="alert" data-testid="publish-error">
           {publishError}
         </p>
       )}
       {published && (
-        <Card className="border-foreground/40" data-testid="publish-result">
+        <Card className="border-positive/60" data-testid="publish-result">
           <CardContent className="flex flex-wrap items-center gap-2 p-3 text-sm">
-            <Rocket className="text-foreground size-4" />v{published.version} published (tier{" "}
+            <Rocket className="text-positive size-4" />v{published.version} published (tier{" "}
             {published.tier ?? "—"}) — {published.jobs.length} job
             {published.jobs.length === 1 ? "" : "s"} enqueued.
-            <Link href={`/${org}/${ds}/runs`} className="underline underline-offset-2">
+            <Link
+              href={`/${org}/${ds}/runs`}
+              className="text-brand-ink font-medium underline-offset-4 hover:underline"
+            >
               watch in Runs
             </Link>
           </CardContent>
