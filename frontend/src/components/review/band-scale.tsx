@@ -50,7 +50,9 @@ export function BandScale({
       <div className="relative h-7" aria-hidden="true">
         <div className="absolute inset-x-0 top-2.5 flex h-2 overflow-hidden rounded-full">
           <span className="bg-negative/45 h-full" style={{ width: `${String(low)}%` }} />
-          <span className="bg-caution h-full" style={{ width: `${String(auto - low)}%` }} />
+          {/* 70%: at full strength the light theme's caution is a dark amber that
+              outweighs the two bands beside it. The label carries the colour. */}
+          <span className="bg-caution/70 h-full" style={{ width: `${String(auto - low)}%` }} />
           <span className="bg-positive h-full flex-1" />
         </div>
         <span

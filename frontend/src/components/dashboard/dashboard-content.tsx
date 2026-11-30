@@ -30,6 +30,7 @@ import { queryKeys } from "@/lib/query/keys";
 import { useDatasetSlug } from "@/lib/use-dataset-slug";
 import { useObservedChange } from "@/lib/use-motion";
 import { cn } from "@/lib/utils";
+import { jobKindLabel } from "@/lib/domain/run-kinds";
 
 const ACTIVE_STATES = new Set(["queued", "dispatching", "running", "retrying", "canceling"]);
 /** The jobs whose success moves what the dashboard counts. */
@@ -494,7 +495,9 @@ export function DashboardContent({ org }: { org: string }) {
               data-testid="active-job-strip"
             >
               <CardContent className="flex items-center gap-3 p-4 text-sm">
-                <span className="font-medium">{activeJob.kind}</span>
+                <span className="font-medium" title={activeJob.kind}>
+                  {jobKindLabel(activeJob.kind)}
+                </span>
                 <JobRail org={org} ds={ds} job={activeJob} />
                 <span className="text-muted-foreground ml-auto shrink-0 text-xs">watch →</span>
               </CardContent>

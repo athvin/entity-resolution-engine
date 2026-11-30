@@ -29,7 +29,7 @@ test.describe("dashboard", () => {
     await expect(page.getByTestId("last-run-strip")).toContainText(
       "incremental — succeeded in 72s",
     );
-    await expect(page.getByTestId("active-job-strip")).toContainText("run_all_incremental");
+    await expect(page.getByTestId("active-job-strip")).toContainText("Incremental run");
     await expect(page.getByTestId("attention-nudges")).toContainText("14 reviews waiting");
     await expect(page.getByTestId("attention-nudges")).toContainText(
       "last job failed (transient_io)",

@@ -24,6 +24,7 @@ import { PipelineRail } from "./pipeline-rail";
 import { StateChip } from "./runs-content";
 import { TaskList } from "./task-list";
 import { useDatasetSlug } from "@/lib/use-dataset-slug";
+import { jobKindLabel } from "@/lib/domain/run-kinds";
 
 const ACTIVE = new Set(["queued", "dispatching", "running", "retrying", "canceling"]);
 const ROLE_RANK = { viewer: 0, steward: 1, admin: 2 } as const;
@@ -78,7 +79,9 @@ export function JobDetail({ org, jobId }: { org: string; jobId: string }) {
         {/* Where a "watch" link opens into (#1351). */}
         <RunMorph jobId={jobId}>
           <div className="flex flex-wrap items-center gap-3" data-testid="job-header">
-            <h1 className="text-xl font-semibold lg:text-2xl">{data.kind}</h1>
+            <h1 className="text-xl font-semibold lg:text-2xl" title={data.kind}>
+              {jobKindLabel(data.kind)}
+            </h1>
             <StateChip state={data.state} />
             <span className="text-muted-foreground font-mono text-xs">{jobId}</span>
             {(data as { created_by?: string | null }).created_by && (

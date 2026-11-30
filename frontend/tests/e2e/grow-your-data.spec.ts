@@ -104,7 +104,7 @@ test("the wizard activates a new source and its file clusters", async ({ page, i
   // Draft → publish → upload land the browser on the import job's page while
   // it queues behind the publish's train + rebuild.
   await page.waitForURL(/\/runs\//, { timeout: 120_000 });
-  await expect(page.getByTestId("job-detail")).toContainText("run_all_incremental");
+  await expect(page.getByTestId("job-detail")).toContainText("Incremental run");
   await snap(page, "real-wizard-import-queued");
 
   await waitForQuietQueue(page, 780_000);

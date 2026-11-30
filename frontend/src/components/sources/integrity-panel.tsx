@@ -3,6 +3,7 @@
 import { CircleAlert, CircleX, Info } from "lucide-react";
 
 import type { Finding, Severity } from "@/lib/domain/integrity";
+import { cn } from "@/lib/utils";
 
 const GLYPH = { block: CircleX, warn: CircleAlert, info: Info } as const;
 
@@ -15,10 +16,12 @@ const HEADING: Record<Severity, string> = {
 /**
  * What is wrong with this file, before it is uploaded (F2).
  *
- * **Shape, not hue** — the palette is unavailable (design §3.3), so severity
- * reads from the glyph and from the heading each group carries. A heading that
- * says what the severity MEANS beats a coloured dot the reader has to decode:
- * "must be fixed before this file can load" is actionable, red is not.
+ * **Shape first, colour second** (design §3.3). Severity reads from the glyph
+ * and from the heading each group carries, because a heading that says what
+ * the severity MEANS beats a coloured dot the reader has to decode: "must be
+ * fixed before this file can load" is actionable, red is not. The state colour
+ * then repeats it on the glyph: negative for what blocks, caution for a
+ * warning, nothing for information.
  *
  * Every finding names its column and, where it is meaningful, how many rows —
  * "the record id repeats" is a sentence someone can act on only once they know
@@ -50,7 +53,14 @@ export function IntegrityPanel({ findings }: { findings: Finding[] }) {
                 key={`${finding.column ?? ""}:${String(index)}`}
                 className="flex items-start gap-2 text-xs"
               >
-                <Glyph className="mt-0.5 size-3.5 shrink-0" aria-hidden />
+                <Glyph
+                  className={cn(
+                    "mt-0.5 size-3.5 shrink-0",
+                    severity === "block" && "text-negative",
+                    severity === "warn" && "text-caution",
+                  )}
+                  aria-hidden
+                />
                 <span className={severity === "block" ? "font-medium" : undefined}>
                   {finding.message}
                   {finding.rows !== undefined && severity !== "info" && (

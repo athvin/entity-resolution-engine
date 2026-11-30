@@ -192,6 +192,8 @@ thing was being written slightly differently on every screen.
 | why a golden value won | `survivorshipPhrase(rule)` (`lib/domain/config.ts`) | "the source you trust most", in the marketing site's words. `null` for an unknown rule: show the rule's name and invent nothing |
 | names for rows that carry only keys | `useRecordNames` (`lib/query/reviews.ts`), `pairTitle` (`lib/domain/record-names.ts`) | the records endpoint answers 50 keys per request and drops the rest silently, so the lookup is chunked. The name line is always in the row, empty until it lands: no skeleton, no shift |
 | the clock for `relativeTime` | `useNow()` (`lib/use-now.ts`) | read once at mount and held, so a list ages all its rows against one instant |
+| what a job is called | `jobKindLabel(kind)` (`lib/domain/run-kinds.ts`) | the label the "Run now" menu uses, so a run has one name where it is started and where it is watched. The raw kind stays in a `title`; an unknown kind is made readable, never renamed |
+| a writeback status | `writebackTone(status)` (`writeback/writeback-content.tsx`) with `StatusChip` | the chip prints the server's own word. A status the mapping has not met stays neutral |
 | sign in, invite, reset | `AuthFrame` (`shell/auth-frame.tsx`) | the form beside the marketing site's words and its golden record from `lg`; the form alone below it |
 
 A name, a relative time and a plain label come before an identifier, a

@@ -398,7 +398,7 @@ test.describe("new-source wizard", () => {
 
     // Draft → publish → upload, then straight onto the import job's page.
     await page.waitForURL(/\/runs\//);
-    await expect(page.getByTestId("job-detail")).toContainText("run_all_incremental");
+    await expect(page.getByTestId("job-detail")).toContainText("Incremental run");
 
     // The mock's jobs succeed instantly, so the results CTA is already up. It
     // used to read "Run complete — see how your data clusters"; it now states

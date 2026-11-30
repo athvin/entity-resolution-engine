@@ -11,7 +11,7 @@ test.describe("runs monitor", () => {
   test("shows the active job, the ledger and run history", async ({ page }) => {
     await login(page, USERS.viewer);
     await page.goto(`/${ORG}/${DS}/runs`);
-    await expect(page.getByTestId("active-job-link")).toContainText("run_all_incremental");
+    await expect(page.getByTestId("active-job-link")).toContainText("Incremental run");
     await expect(page.getByTestId("jobs-table")).toContainText("transient_io");
     await expect(page.getByTestId("runs-table")).toContainText("incremental");
     await expect(page.getByTestId("runs-table")).toContainText("72s");
@@ -63,7 +63,7 @@ test.describe("runs monitor", () => {
     await page.getByTestId("run-kind-run_all_full").click();
 
     await page.waitForURL(/\/runs\/[^/]+$/);
-    await expect(page.getByTestId("job-detail")).toContainText("run_all_full");
+    await expect(page.getByTestId("job-detail")).toContainText("Full re-resolution");
   });
 
   test("run-now is blocked while a job is already in flight", async ({ page }) => {
