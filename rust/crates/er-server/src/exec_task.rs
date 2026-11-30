@@ -660,6 +660,42 @@ fn run_inner(args: &[String]) -> Result<i32, String> {
     }
 }
 
+/// The DuckDB memory limit a task's session gets, from the class's
+/// `ER_DUCKDB_MEMORY_LIMIT` (#558).
+///
+/// The class limit is sized for SQL stages, where DuckDB is the process's
+/// memory. `reconcile` is not one of those. It builds the clusters in Rust:
+/// every record key twice, the edges, the clusters and one lifecycle event per
+/// record. At 10M records that heap plus an 18GB DuckDB buffer pool overran
+/// class L's 26Gi container, and the pod was OOMKilled 53 s in, after match
+/// and standardize had passed. Reconcile's DuckDB gets a third of the class
+/// limit, and the rest is left to the heap it actually needs.
+fn duckdb_memory_for(task_id: &str, class_limit: &str) -> String {
+    const RUST_HEAVY: &[(&str, u64)] = &[("reconcile", 3)];
+    let Some((_, divisor)) = RUST_HEAVY.iter().find(|(t, _)| *t == task_id) else {
+        return class_limit.to_string();
+    };
+    let trimmed = class_limit.trim();
+    let split = trimmed
+        .find(|c: char| !c.is_ascii_digit())
+        .unwrap_or(trimmed.len());
+    let (number, unit) = trimmed.split_at(split);
+    match number.parse::<u64>() {
+        // Down a unit (GB to MB) so a 3-way split of "8GB" is still exact
+        // enough: 2730MB, not 2GB.
+        Ok(n) if unit.trim().eq_ignore_ascii_case("GB") => {
+            format!("{}MB", n * 1000 / divisor)
+        }
+        Ok(n) if unit.trim().eq_ignore_ascii_case("GiB") => {
+            format!("{}MiB", n * 1024 / divisor)
+        }
+        Ok(n) if !unit.trim().is_empty() => format!("{}{}", n / divisor, unit.trim()),
+        // A shape this does not understand keeps the class limit rather than
+        // guessing a smaller one.
+        _ => class_limit.to_string(),
+    }
+}
+
 /// The lake session from the work order's tenant env plus the class's resource
 /// settings (`ER_DUCKDB_THREADS` / `ER_DUCKDB_MEMORY_LIMIT` from the pod env —
 /// the same template operation as `requests.cpu`, §6.2), subject to the §9.3
@@ -676,7 +712,7 @@ fn open_order_session(order: &WorkOrder) -> Result<dedupe_core::Session, String>
         options = options.with_threads(threads);
     }
     if let Some(limit) = env_var("ER_DUCKDB_MEMORY_LIMIT") {
-        options = options.with_memory_limit(limit);
+        options = options.with_memory_limit(duckdb_memory_for(&order.task_id, &limit));
     }
     let mut session = dedupe_core::Session::open_in_memory(options)
         .map_err(|e| format!("open session: {e:#}"))?;
@@ -693,6 +729,18 @@ fn open_order_session(order: &WorkOrder) -> Result<dedupe_core::Session, String>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #558: reconcile's DuckDB takes a third of the class limit, and every
+    /// other task keeps all of it.
+    #[test]
+    fn reconcile_leaves_the_heap_room_and_sql_stages_keep_the_class_limit() {
+        assert_eq!(duckdb_memory_for("reconcile", "18GB"), "6000MB");
+        assert_eq!(duckdb_memory_for("reconcile", "8GiB"), "2730MiB");
+        assert_eq!(duckdb_memory_for("reconcile", "6000MB"), "2000MB");
+        assert_eq!(duckdb_memory_for("standardize", "18GB"), "18GB");
+        assert_eq!(duckdb_memory_for("match", "18GB"), "18GB");
+        assert_eq!(duckdb_memory_for("reconcile", "lots"), "lots");
+    }
 
     #[test]
     fn transient_channel_responses_retry_but_conflict_is_terminal() {
