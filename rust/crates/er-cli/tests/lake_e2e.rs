@@ -6265,7 +6265,7 @@ fn resolve_latency_at_scale() {
     if !enabled() {
         return;
     }
-    let (session, config, _tmp) = run_all_base("resolve_scale");
+    let (session, config, tmp) = run_all_base("resolve_scale");
     let target: i64 = std::env::var("ER_RESOLVE_SCALE")
         .ok()
         .and_then(|v| v.parse().ok())
@@ -6332,23 +6332,58 @@ fn resolve_latency_at_scale() {
         "last_modified": "2026-01-01 00:00:00",
     });
     let mut millis = Vec::new();
-    let mut first = None;
-    // One cache across calls, as the server keeps per dataset. Call 0 is the
-    // uncached path, so every cached answer is checked against it.
-    let mut cache = er_cli::ResolveCache::persistent();
-    // er-dev's web-api pod has a 1-CPU limit, so time the calls single-threaded
-    // (ER_RESOLVE_THREADS, default 1): a multi-core laptop otherwise hides most
-    // of the per-call CPU.
+    // The expected answer, through the lake (the uncached path).
+    let expected = {
+        let r = er_cli::resolve_record(
+            &session,
+            &config,
+            &model,
+            "crm",
+            &payload,
+            er_cli::Dictionaries {
+                lexicon: &lexicon,
+                ignore_words: &[],
+            },
+            10,
+        )
+        .unwrap();
+        let shape: Vec<(String, String)> = r
+            .candidates
+            .iter()
+            .map(|c| (c.record_key.clone(), format!("{:.6}", c.match_probability)))
+            .collect();
+        (r.decision, shape)
+    };
+    // Then er-dev's shape: the lake session is gone, and a lake-free session
+    // refreshes itself from the catalog and resolves from the data files.
+    // er-dev's web-api pod has a 1-CPU limit, so time single-threaded
+    // (ER_RESOLVE_THREADS, default 1): a multi-core laptop hides per-call CPU.
+    drop(session);
+    let mut memory =
+        dedupe_core::Session::open_in_memory(dedupe_core::session::SessionOptions::deterministic())
+            .unwrap();
     let threads = std::env::var("ER_RESOLVE_THREADS").unwrap_or_else(|_| "1".into());
-    session
+    memory
         .execute_batch(&format!("SET threads = {threads}"))
         .unwrap();
+    er_cli::attach_lake(
+        &mut memory,
+        &tmp.join("catalog.ducklake").to_string_lossy(),
+        &tmp.join("data").to_string_lossy(),
+        None,
+    )
+    .unwrap();
+    let detached = er_cli::detach_corpus(&memory, &config, "bench")
+        .unwrap()
+        .expect("the inflated corpus is plain data files");
+    memory.detach_lake().unwrap();
+    let mut cache = er_cli::ResolveCache::persistent();
+    cache.set_detached(Some(detached));
     for i in 0..25 {
         let start = std::time::Instant::now();
-        let mut fresh = er_cli::ResolveCache::default();
         let result = er_cli::resolve_record_cached(
-            if i == 0 { &mut fresh } else { &mut cache },
-            &session,
+            &mut cache,
+            &memory,
             &config,
             &model,
             "crm",
@@ -6369,14 +6404,11 @@ fn resolve_latency_at_scale() {
             .iter()
             .map(|c| (c.record_key.clone(), format!("{:.6}", c.match_probability)))
             .collect();
-        match &first {
-            None => first = Some((result.decision.clone(), shape)),
-            Some(expected) => assert_eq!(expected, &(result.decision.clone(), shape)),
-        }
+        assert_eq!(expected, (result.decision.clone(), shape));
     }
     millis.sort_by(f64::total_cmp);
     let pct = |p: f64| millis[((millis.len() as f64 - 1.0) * p).round() as usize];
-    let (decision, candidates) = first.unwrap();
+    let (decision, candidates) = expected;
     eprintln!(
         "resolve over {corpus} records: p50 {:.0} ms, p95 {:.0} ms, max {:.0} ms ({} timed calls); decision {decision}, candidates {candidates:?}",
         pct(0.50),

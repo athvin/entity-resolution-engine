@@ -529,6 +529,8 @@ impl ResolveCache {
 #[derive(Clone, Debug)]
 pub struct DetachedCorpus {
     corpus: String,
+    /// The corpus's data files, so a call can read just its candidates' rows.
+    files: String,
     membership: Option<String>,
     snapshot: i64,
     stamp: String,
@@ -557,7 +559,7 @@ pub fn detach_corpus(
     stamp: &str,
 ) -> Result<std::result::Result<DetachedCorpus, String>> {
     let corpus_rel = std_corpus(config);
-    let Some(corpus) = relation_files(session, corpus_rel)? else {
+    let Some((corpus, files)) = relation_files(session, corpus_rel)? else {
         return Ok(Err(format!(
             "{corpus_rel} is not readable from its data files alone \
              (missing, empty, delete files, or inlined rows)"
@@ -577,6 +579,7 @@ pub fn detach_corpus(
         .then(|| RESOLVE_MEMBERSHIP.to_string());
     Ok(Ok(DetachedCorpus {
         corpus,
+        files,
         membership,
         snapshot: session.latest_snapshot_version().unwrap_or(0),
         stamp: stamp.to_string(),
@@ -606,14 +609,17 @@ pub fn attach_lake(
 
 /// `read_parquet([...])` over one lake relation's data files, or `None` when
 /// they would not reproduce the table exactly (`Session::lake_data_files`).
-fn relation_files(lake: &Session, relation: &str) -> Result<Option<String>> {
+fn relation_files(lake: &Session, relation: &str) -> Result<Option<(String, String)>> {
     Ok(lake.lake_data_files(relation)?.map(|files| {
         let listed = files
             .iter()
             .map(|f| format!("'{}'", f.replace('\'', "''")))
             .collect::<Vec<_>>()
             .join(", ");
-        format!("read_parquet([{listed}], union_by_name = true)")
+        (
+            format!("read_parquet([{listed}], union_by_name = true)"),
+            format!("[{listed}]"),
+        )
     }))
 }
 
@@ -745,7 +751,7 @@ pub fn resolve_record_cached(
     let candidates_table = "__resolve_candidates";
     session.execute_batch(&format!("drop table if exists {candidates_table}"))?;
     let corpus = match blocking_prefilter(&settings.blocking_rules) {
-        Some((condition, _)) if !cache.persistent => {
+        Some(Prefilter { raw: condition, .. }) if !cache.persistent => {
             session.execute_batch(&format!(
                 "create temp table {candidates_table} as
                  select __c.* from {corpus} __c, {std} __p where {condition}",
@@ -753,37 +759,108 @@ pub fn resolve_record_cached(
             ))?;
             session.register_table(candidates_table, corpus_rel)?
         }
-        Some((condition, columns)) => {
+        Some(Prefilter {
+            keyed: condition,
+            keys,
+            columns,
+            ..
+        }) => {
             let snapshot = match &detached {
                 Some(d) => d.stamp.clone(),
                 None => session.latest_snapshot_version().unwrap_or(0).to_string(),
             };
-            let key = format!("{snapshot}|{corpus_rel}|{}", columns.join(","));
+            let key = format!(
+                "{snapshot}|{corpus_rel}|{}|{}",
+                columns.join(","),
+                keys.iter()
+                    .map(|(n, e)| format!("{n}={e}"))
+                    .collect::<Vec<_>>()
+                    .join(";")
+            );
             if cache.keys.as_deref() != Some(key.as_str()) {
-                let projection = std::iter::once("record_key".to_string())
+                let projection = std::iter::once("__c.record_key".to_string())
                     .chain(
                         columns
                             .iter()
                             .filter(|c| *c != "record_key")
-                            .map(|c| format!("\"{c}\"")),
+                            .map(|c| format!("__c.\"{c}\"")),
+                    )
+                    .chain(keys.iter().map(|(name, expr)| format!("{expr} as {name}")))
+                    .chain(
+                        detached
+                            .is_some()
+                            .then(|| {
+                                [
+                                    "__c.filename as __file".to_string(),
+                                    "__c.file_row_number as __row".to_string(),
+                                ]
+                            })
+                            .into_iter()
+                            .flatten(),
                     )
                     .collect::<Vec<_>>()
                     .join(", ");
+                // A detached corpus also records where each row lives, so a call
+                // reads only its candidates' rows rather than every file.
+                let source = match &detached {
+                    Some(d) => format!(
+                        "read_parquet({}, union_by_name = true, filename = true, \
+                         file_row_number = true)",
+                        d.files
+                    ),
+                    None => corpus.physical.clone(),
+                };
                 session.execute_batch(&format!(
                     "create or replace temp table {RESOLVE_KEYS} as
-                     select {projection} from {corpus}",
-                    corpus = corpus.physical,
+                     select {projection} from {source} __c"
                 ))?;
                 cache.keys = Some(key);
             }
-            session.execute_batch(&format!(
-                "create temp table {candidates_table} as
-                 select * from {corpus}
-                 where record_key in (
-                     select __c.record_key from {RESOLVE_KEYS} __c, {std} __p where {condition}
-                 )",
-                corpus = corpus.physical,
-            ))?;
+            match &detached {
+                Some(d) => {
+                    let hits = session.query_scratch_strings(&format!(
+                        "select __c.__file, __c.__row from {RESOLVE_KEYS} __c, {std} __p \
+                         where {condition}"
+                    ))?;
+                    let mut by_file: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+                    for hit in &hits {
+                        if let (Some(file), Some(row)) = (hit.first(), hit.get(1)) {
+                            by_file.entry(file).or_default().push(row);
+                        }
+                    }
+                    let filter = if by_file.is_empty() {
+                        "false".to_string()
+                    } else {
+                        by_file
+                            .iter()
+                            .map(|(file, rows)| {
+                                format!(
+                                    "(filename = '{}' and file_row_number in ({}))",
+                                    file.replace('\'', "''"),
+                                    rows.join(", ")
+                                )
+                            })
+                            .collect::<Vec<_>>()
+                            .join(" or ")
+                    };
+                    session.execute_batch(&format!(
+                        "create temp table {candidates_table} as
+                         select * exclude (filename, file_row_number)
+                         from read_parquet({}, union_by_name = true, filename = true,
+                                           file_row_number = true)
+                         where {filter}",
+                        d.files
+                    ))?;
+                }
+                None => session.execute_batch(&format!(
+                    "create temp table {candidates_table} as
+                     select * from {corpus}
+                     where record_key in (
+                         select __c.record_key from {RESOLVE_KEYS} __c, {std} __p where {condition}
+                     )",
+                    corpus = corpus.physical,
+                ))?,
+            }
             session.register_table(candidates_table, corpus_rel)?
         }
         None => corpus,
@@ -944,26 +1021,92 @@ pub fn resolve_record_cached(
 /// orientations, with the corpus aliased `__c` and the probe `__p` (#1429).
 /// `None` when a rule explodes arrays, which a row filter cannot express, so the
 /// caller keeps the whole corpus.
-fn blocking_prefilter(
-    rules: &[dedupe_core::blocking::BlockingRule],
-) -> Option<(String, Vec<String>)> {
+struct Prefilter {
+    /// Every rule in both orientations over the corpus (`__c`) and the probe
+    /// (`__p`): what a one-off call filters the corpus with.
+    raw: String,
+    /// The same filter over the cached key table: a symmetric rule compares a
+    /// precomputed key column to the probe's value; any other rule is `raw`'s.
+    keyed: String,
+    /// The precomputed key expressions over the corpus, by key column.
+    keys: Vec<(String, String)>,
+    /// Every column a rule reads, for the asymmetric terms.
+    columns: Vec<String>,
+}
+
+fn blocking_prefilter(rules: &[dedupe_core::blocking::BlockingRule]) -> Option<Prefilter> {
     if rules.is_empty() || rules.iter().any(|r| !r.arrays_to_explode.is_empty()) {
         return None;
     }
-    let mut terms = Vec::new();
+    let mut raw = Vec::new();
+    let mut keyed = Vec::new();
+    let mut keys = Vec::new();
     let mut columns = BTreeSet::new();
     for rule in rules {
-        terms.push(format!(
-            "({})",
-            rewrite_rule_aliases(&rule.sql, "__c", "__p")
-        ));
-        terms.push(format!(
-            "({})",
+        let both = format!(
+            "({}) or ({})",
+            rewrite_rule_aliases(&rule.sql, "__c", "__p"),
             rewrite_rule_aliases(&rule.sql, "__p", "__c")
-        ));
+        );
+        raw.push(both.clone());
         columns.extend(rule_columns(&rule.sql));
+        // A rule `f(l) = f(r)` holds exactly when f(corpus) = f(probe), in
+        // either orientation, so f(corpus) can be computed once per refresh.
+        match symmetric_key(&rule.sql) {
+            Some(f) => {
+                let name = format!("__k{}", keys.len());
+                keyed.push(format!(
+                    "(__c.{name} = ({}))",
+                    rewrite_rule_aliases(&f, "__p", "__p")
+                ));
+                keys.push((name, rewrite_rule_aliases(&f, "__c", "__c")));
+            }
+            None => keyed.push(both),
+        }
     }
-    Some((terms.join(" or "), columns.into_iter().collect()))
+    Some(Prefilter {
+        raw: raw.join(" or "),
+        keyed: keyed.join(" or "),
+        keys,
+        columns: columns.into_iter().collect(),
+    })
+}
+
+/// The `f` of a blocking rule written `f(l) = f(r)`: one top-level `=`, the
+/// left side reading only `l.` and the right side its exact `l`/`r` mirror.
+/// `None` for anything else, which then stays a per-call condition.
+fn symmetric_key(sql: &str) -> Option<String> {
+    let chars: Vec<char> = sql.chars().collect();
+    let (mut depth, mut in_literal, mut split) = (0i32, false, None);
+    for (i, &c) in chars.iter().enumerate() {
+        match c {
+            '\'' => in_literal = !in_literal,
+            '(' if !in_literal => depth += 1,
+            ')' if !in_literal => depth -= 1,
+            '=' if !in_literal && depth == 0 => {
+                let before = i.checked_sub(1).map(|j| chars[j]);
+                let after = chars.get(i + 1).copied();
+                if matches!(before, Some('<' | '>' | '!' | '='))
+                    || matches!(after, Some('=' | '>'))
+                    || split.is_some()
+                {
+                    return None;
+                }
+                split = Some(i);
+            }
+            _ => {}
+        }
+    }
+    let at = split?;
+    let lhs: String = chars[..at].iter().collect::<String>().trim().to_string();
+    let rhs: String = chars[at + 1..]
+        .iter()
+        .collect::<String>()
+        .trim()
+        .to_string();
+    // Only `l.` on the left, and the right is the left with l and r swapped.
+    let left_only = rewrite_rule_aliases(&lhs, "l", "\u{2}") == lhs;
+    (left_only && rewrite_rule_aliases(&rhs, "r", "l") == lhs).then_some(lhs)
 }
 
 /// Every column a blocking rule reads through its `l.`/`r.` aliases, bare or
@@ -5797,7 +5940,27 @@ mod tests {
 
 #[cfg(test)]
 mod resolve_prefilter_tests {
-    use super::{rewrite_rule_aliases, rule_columns};
+    use super::{rewrite_rule_aliases, rule_columns, symmetric_key};
+
+    #[test]
+    fn symmetric_rules_yield_their_key_and_others_do_not() {
+        assert_eq!(
+            symmetric_key(r#"l."email" = r."email""#).as_deref(),
+            Some(r#"l."email""#)
+        );
+        assert_eq!(
+            symmetric_key("SUBSTRING(l.family_name, 1, 4) || '|' || l.addr_postal = SUBSTRING(r.family_name, 1, 4) || '|' || r.addr_postal").as_deref(),
+            Some("SUBSTRING(l.family_name, 1, 4) || '|' || l.addr_postal")
+        );
+        // Not mirrored, a range, two equalities, an `=` inside a literal only.
+        assert_eq!(symmetric_key("l.a = r.b"), None);
+        assert_eq!(symmetric_key("l.a <= r.a"), None);
+        assert_eq!(symmetric_key("l.a = r.a and l.b = r.b"), None);
+        assert_eq!(
+            symmetric_key("l.a || 'x=y' = r.a || 'x=y'").as_deref(),
+            Some("l.a || 'x=y'")
+        );
+    }
 
     #[test]
     fn rule_columns_lists_what_the_prefilter_reads() {
