@@ -6222,3 +6222,128 @@ fn record_keyed_overrides_land_on_the_entity_the_merge_mints() {
 
     let _ = std::fs::remove_dir_all(&tmp);
 }
+
+/// #1429's measurement: resolve latency against a ~520k-record standardized
+/// corpus. base_10 is inflated with SQL so the corpus is large but its blocking
+/// keys stay realistic (each synthetic record has its own email, phone, name and
+/// birth date). Ignored by default: `DEDUPE_E2E_DUCKLAKE=1 cargo test -p er-cli
+/// --test main resolve_latency_at_scale -- --ignored --nocapture`.
+#[test]
+#[ignore = "timing measurement for #1429; run on demand"]
+fn resolve_latency_at_scale() {
+    if !enabled() {
+        return;
+    }
+    let (session, config, _tmp) = run_all_base("resolve_scale");
+    let target: i64 = std::env::var("ER_RESOLVE_SCALE")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(520_000);
+    let base: i64 = session
+        .query_strings("select count(*) from lake.main.int_std_records")
+        .unwrap()[0][0]
+        .parse()
+        .unwrap();
+    let copies = (target / base).max(1);
+    session
+        .execute_batch(&format!(
+            "insert into lake.main.int_std_records
+             select s.* replace (
+                 id || ':s' || i as id,
+                 record_key || ':s' || i as record_key,
+                 content_hash || ':s' || i as content_hash,
+                 chr(97 + (i % 26)::int) || (i // 26) || given_name as given_name,
+                 'x' || i || family_name as family_name,
+                 lpad((i % 99991)::varchar, 5, '0') as addr_postal,
+                 'syn' || i || '.' || email as email,
+                 '+1555' || lpad(i::varchar, 7, '0') as phone_e164,
+                 birth_date - (i % 20000)::int as birth_date
+             )
+             from lake.main.int_std_records s, range(1, {copies}) t(i)
+             where s.record_key not like '%:s%'"
+        ))
+        .unwrap();
+    let corpus: i64 = session
+        .query_strings("select count(*) from lake.main.int_std_records")
+        .unwrap()[0][0]
+        .parse()
+        .unwrap();
+    eprintln!("corpus: {corpus} standardized records");
+
+    let model_json = std::fs::read_to_string(repo_fixture("model_test_v1.json")).unwrap();
+    let tf_csv = repo_fixture("model_test_v1.tf.csv");
+    let model = er_cli::MatchModel {
+        settings_json: &model_json,
+        tf_csv_path: std::path::Path::new(&tf_csv),
+        model_version: "v0001",
+        tf_snapshot_id: "01JWMDTFSNAP00000000000001",
+    };
+    let lexicon: Vec<(String, String)> = include_str!("fixtures/nickname_variants.csv")
+        .lines()
+        .skip(1)
+        .filter(|l| !l.is_empty())
+        .map(|l| {
+            let (a, b) = l.split_once(',').unwrap();
+            (a.to_string(), b.to_string())
+        })
+        .collect();
+    let payload = serde_json::json!({
+        "crm_id": "LIVE-1",
+        "first_name": "Robert",
+        "last_name": "Chen",
+        "email_address": "robert.chen@example.com",
+        "phone": "(628) 555-0101",
+        "street_address": "1420 Judah Street Apt 5",
+        "city": "San Francisco",
+        "state": "CA",
+        "zip": "94107",
+        "dob": "1985-03-14",
+        "last_modified": "2026-01-01 00:00:00",
+    });
+    let mut millis = Vec::new();
+    let mut first = None;
+    // One cache across calls, as the server keeps per dataset. Call 0 is the
+    // uncached path, so every cached answer is checked against it.
+    let mut cache = er_cli::ResolveCache::default();
+    for i in 0..25 {
+        let start = std::time::Instant::now();
+        let mut fresh = er_cli::ResolveCache::default();
+        let result = er_cli::resolve_record_cached(
+            if i == 0 { &mut fresh } else { &mut cache },
+            &session,
+            &config,
+            &model,
+            "crm",
+            &payload,
+            er_cli::Dictionaries {
+                lexicon: &lexicon,
+                ignore_words: &[],
+            },
+            10,
+        )
+        .unwrap();
+        let elapsed = start.elapsed().as_secs_f64() * 1000.0;
+        if i >= 5 {
+            millis.push(elapsed);
+        }
+        let shape: Vec<(String, String)> = result
+            .candidates
+            .iter()
+            .map(|c| (c.record_key.clone(), format!("{:.6}", c.match_probability)))
+            .collect();
+        match &first {
+            None => first = Some((result.decision.clone(), shape)),
+            Some(expected) => assert_eq!(expected, &(result.decision.clone(), shape)),
+        }
+    }
+    millis.sort_by(f64::total_cmp);
+    let pct = |p: f64| millis[((millis.len() as f64 - 1.0) * p).round() as usize];
+    let (decision, candidates) = first.unwrap();
+    eprintln!(
+        "resolve over {corpus} records: p50 {:.0} ms, p95 {:.0} ms, max {:.0} ms ({} timed calls); decision {decision}, candidates {candidates:?}",
+        pct(0.50),
+        pct(0.95),
+        pct(1.0),
+        millis.len()
+    );
+}

@@ -182,6 +182,15 @@ fn large_delivery_preserves_count_and_content_hash_across_buffer_flushes() {
         1201
     );
     assert_eq!(session.count("lake.main.raw_records").unwrap(), 1201);
+    // #1453: the delivery is staged and written in one statement, in CSV order.
+    let order: Vec<String> = session
+        .query_strings("SELECT source_record_id FROM lake.main.raw_records")
+        .unwrap()
+        .into_iter()
+        .map(|r| r[0].clone())
+        .collect();
+    let expected: Vec<String> = (0..1201).map(|i| format!("C{i:04}")).collect();
+    assert_eq!(order, expected, "rows land in CSV order");
     for i in [0, 499, 500, 999, 1000, 1200] {
         let id = format!("C{i:04}");
         let payload = BTreeMap::from([

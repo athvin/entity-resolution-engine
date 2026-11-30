@@ -8839,6 +8839,66 @@ async fn resolve_record(
 }
 
 /// The blocking half of [`resolve_record`].
+/// A long-lived resolve session and its cache, per dataset lake (#1429).
+type ResolveSlot =
+    std::sync::Arc<std::sync::Mutex<Option<(dedupe_core::Session, er_cli::ResolveCache)>>>;
+
+/// The resolve sessions, keyed by the dataset's whole lake env: a publish that
+/// changes the config, model or lake changes the key, so it opens a fresh
+/// session rather than reuse one built for the previous env. Opening a session
+/// attaches the lake catalog and loads extensions, which was a large part of
+/// every request's cost. The cache inside keeps the frozen term frequencies and
+/// the corpus's blocking keys between requests (`er_cli::ResolveCache`).
+static RESOLVE_SESSIONS: std::sync::LazyLock<
+    std::sync::Mutex<std::collections::HashMap<String, ResolveSlot>>,
+> = std::sync::LazyLock::new(Default::default);
+
+/// Past this many envs (each publish makes a new one) the map is cleared, so
+/// superseded sessions do not accumulate in a long-lived pod.
+const RESOLVE_SESSIONS_MAX: usize = 32;
+
+/// Whether a resolve session may be kept open between requests: only over a
+/// catalog many processes can hold at once (`postgres:`, as every deployed lake
+/// uses). A DuckDB-file catalog takes a process-wide lock, so a cached session
+/// would shut the run that writes the lake out ("open lake: database error");
+/// such a lake opens per request, as before.
+fn resolve_session_cacheable(env: &Value) -> bool {
+    env.get("ER_LAKE_CATALOG")
+        .and_then(Value::as_str)
+        .is_some_and(|catalog| catalog.starts_with("postgres:"))
+}
+
+#[cfg(test)]
+mod resolve_session_tests {
+    use super::resolve_session_cacheable;
+
+    /// #1429: only a multi-writer catalog keeps a resolve session open; a
+    /// DuckDB-file catalog would lock the writer out.
+    #[test]
+    fn only_a_postgres_catalog_caches_resolve_sessions() {
+        let env = |catalog: &str| serde_json::json!({ "ER_LAKE_CATALOG": catalog });
+        assert!(resolve_session_cacheable(&env(
+            "postgres:dbname=lake host=pg"
+        )));
+        assert!(!resolve_session_cacheable(&env(
+            "/var/lake/catalog.ducklake"
+        )));
+        assert!(!resolve_session_cacheable(&env("sqlite:meta.db")));
+        assert!(!resolve_session_cacheable(&serde_json::json!({})));
+    }
+}
+
+fn resolve_slot(env: &Value) -> ResolveSlot {
+    let key = env.to_string();
+    let mut sessions = RESOLVE_SESSIONS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if !sessions.contains_key(&key) && sessions.len() >= RESOLVE_SESSIONS_MAX {
+        sessions.clear();
+    }
+    std::sync::Arc::clone(sessions.entry(key).or_default())
+}
+
 fn resolve_blocking(
     env: &Value,
     source: &str,
@@ -8886,15 +8946,44 @@ fn resolve_blocking(
     };
     let lexicon = dictionary("ER_LEXICON_PATH", false)?;
     let ignore_words = dictionary("ER_IGNORE_WORDS_PATH", true)?;
-    let session = crate::schema::open_lake_env(env).map_err(internal)?;
     let model = er_cli::MatchModel {
         settings_json: &settings_json,
         tf_csv_path: std::path::Path::new(tf_path),
         model_version: s("ER_MODEL_VERSION").unwrap_or("v0001"),
         tf_snapshot_id: s("ER_TF_SNAPSHOT_ID").unwrap_or("tf"),
     };
-    er_cli::resolve_record(
-        &session,
+    if !resolve_session_cacheable(env) {
+        let session = crate::schema::open_lake_env(env).map_err(internal)?;
+        return er_cli::resolve_record(
+            &session,
+            &config,
+            &model,
+            source,
+            record,
+            er_cli::Dictionaries {
+                lexicon: &lexicon,
+                ignore_words: &ignore_words,
+            },
+            limit,
+        )
+        .map_err(|e| internal(format!("{e:#}")));
+    }
+    // One resolve at a time per dataset: the session is not shareable, and the
+    // lock is what lets it and its cache live across requests.
+    let slot = resolve_slot(env);
+    let mut held = slot
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if held.is_none() {
+        let session = crate::schema::open_lake_env(env).map_err(internal)?;
+        *held = Some((session, er_cli::ResolveCache::default()));
+    }
+    let Some((session, cache)) = held.as_mut() else {
+        return Err(internal("resolve session missing".into()));
+    };
+    let result = er_cli::resolve_record_cached(
+        cache,
+        session,
         &config,
         &model,
         source,
@@ -8904,8 +8993,14 @@ fn resolve_blocking(
             ignore_words: &ignore_words,
         },
         limit,
-    )
-    .map_err(|e| internal(format!("{e:#}")))
+    );
+    // A failed resolve may have left the session in an unknown state (an
+    // aborted transaction, a lost catalog connection), so the next request
+    // opens a fresh one rather than inherit it.
+    if result.is_err() {
+        *held = None;
+    }
+    result.map_err(|e| internal(format!("{e:#}")))
 }
 
 /// The query parameters of `blocking_estimate`.
