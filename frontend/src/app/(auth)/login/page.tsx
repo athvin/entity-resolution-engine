@@ -133,7 +133,7 @@ function LoginForm() {
               />
             </div>
             {error && (
-              <p className="text-destructive text-sm" role="alert" data-testid="login-error">
+              <p className="text-negative text-sm" role="alert" data-testid="login-error">
                 {error}
               </p>
             )}
@@ -143,7 +143,7 @@ function LoginForm() {
             <p className="text-muted-foreground text-center text-sm">
               <Link
                 href="/reset"
-                className="underline underline-offset-4"
+                className="text-brand-ink underline underline-offset-4"
                 data-testid="login-forgot"
               >
                 Forgot your password?

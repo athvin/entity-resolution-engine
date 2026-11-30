@@ -59,7 +59,7 @@ export default function RequestResetPage() {
                 If that address has an account, a reset link is on its way.
               </p>
               <p className="text-center text-sm">
-                <Link href="/login" className="underline underline-offset-4">
+                <Link href="/login" className="text-brand-ink underline underline-offset-4">
                   Back to sign in
                 </Link>
               </p>
@@ -79,7 +79,7 @@ export default function RequestResetPage() {
                 />
               </div>
               {error && (
-                <p className="text-destructive text-sm" role="alert" data-testid="reset-error">
+                <p className="text-negative text-sm" role="alert" data-testid="reset-error">
                   {error}
                 </p>
               )}
@@ -92,7 +92,7 @@ export default function RequestResetPage() {
                 {pending ? "Sending…" : "Send reset link"}
               </Button>
               <p className="text-muted-foreground text-center text-sm">
-                <Link href="/login" className="underline underline-offset-4">
+                <Link href="/login" className="text-brand-ink underline underline-offset-4">
                   Back to sign in
                 </Link>
               </p>

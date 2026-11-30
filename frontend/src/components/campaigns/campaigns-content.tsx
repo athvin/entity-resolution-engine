@@ -173,7 +173,7 @@ export function CampaignsContent({ org }: { org: string }) {
               </Button>
             </div>
             {error && (
-              <p className="text-destructive text-sm" role="alert">
+              <p className="text-negative text-sm" role="alert">
                 {error}
               </p>
             )}

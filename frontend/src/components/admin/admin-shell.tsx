@@ -46,7 +46,7 @@ export function AdminShell({ user, children }: { user: SessionUser; children: Re
                 className={cn(
                   "shrink-0 rounded-md px-3 py-1.5 text-sm font-medium whitespace-nowrap",
                   pathname.startsWith(tab.href)
-                    ? "bg-accent text-accent-foreground"
+                    ? "bg-brand-subtle text-foreground"
                     : "text-muted-foreground hover:bg-accent/50",
                 )}
               >

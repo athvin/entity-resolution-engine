@@ -156,12 +156,12 @@ export function ManualMergeDialog({
         )}
 
         {refusal !== null && (
-          <p className="text-destructive text-sm" role="alert" data-testid="manual-merge-refusal">
+          <p className="text-negative text-sm" role="alert" data-testid="manual-merge-refusal">
             {refusal}
           </p>
         )}
         {submit.isError && (
-          <p className="text-destructive text-sm" role="alert" data-testid="manual-merge-error">
+          <p className="text-negative text-sm" role="alert" data-testid="manual-merge-error">
             the merge could not be staged
           </p>
         )}

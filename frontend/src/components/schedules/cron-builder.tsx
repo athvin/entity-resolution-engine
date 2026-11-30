@@ -109,7 +109,7 @@ export function CronBuilder({
             className={cn(
               "rounded-md px-2.5 py-1 text-xs font-medium",
               preset === entry.id
-                ? "bg-accent text-accent-foreground"
+                ? "bg-brand-subtle text-foreground"
                 : "text-muted-foreground hover:bg-accent/50",
             )}
             data-testid={`cron-preset-${entry.id}`}

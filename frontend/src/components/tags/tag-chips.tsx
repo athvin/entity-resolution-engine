@@ -160,7 +160,7 @@ export function TagChipsView({
         {applied.map((tag) => (
           <span
             key={tag.id}
-            className="bg-foreground text-background inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium"
+            className="bg-primary text-primary-foreground inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium"
             title={tag.description ?? undefined}
             data-testid={`tag-chip-${tag.name}`}
           >
@@ -210,8 +210,9 @@ export function TagChipsView({
                   key={tag.id}
                   type="button"
                   // OUTLINED: offered, not applied. The opposite of the filled
-                  // chips above, carried by border rather than hue.
-                  className="border-foreground text-foreground rounded-full border px-2 py-0.5 text-xs font-medium hover:opacity-70"
+                  // chips above; fill against outline is what says it, in the
+                  // same brand colour on both.
+                  className="border-brand text-brand-ink rounded-full border px-2 py-0.5 text-xs font-medium hover:opacity-70"
                   disabled={busy}
                   onClick={() => {
                     onApply(tag.id);
@@ -263,7 +264,7 @@ export function TagChipsView({
       )}
 
       {failure !== null && (
-        <p className="text-destructive text-xs" role="alert" data-testid="tag-error">
+        <p className="text-negative text-xs" role="alert" data-testid="tag-error">
           {failure}
         </p>
       )}

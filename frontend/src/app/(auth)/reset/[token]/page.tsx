@@ -102,7 +102,7 @@ export default function ConfirmResetPage({ params }: { params: Promise<{ token: 
                 />
               </div>
               {error && (
-                <p className="text-destructive text-sm" role="alert" data-testid="reset-error">
+                <p className="text-negative text-sm" role="alert" data-testid="reset-error">
                   {error}
                 </p>
               )}
@@ -115,7 +115,7 @@ export default function ConfirmResetPage({ params }: { params: Promise<{ token: 
                 {pending ? "Saving…" : "Set new password"}
               </Button>
               <p className="text-muted-foreground text-center text-sm">
-                <Link href="/login" className="underline underline-offset-4">
+                <Link href="/login" className="text-brand-ink underline underline-offset-4">
                   Back to sign in
                 </Link>
               </p>

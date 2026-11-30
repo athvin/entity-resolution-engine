@@ -200,7 +200,7 @@ export function NewDatasetWizard({ org }: { org: string }) {
           </p>
         </fieldset>
         {error && (
-          <p className="text-destructive text-sm" role="alert" data-testid="create-dataset-error">
+          <p className="text-negative text-sm" role="alert" data-testid="create-dataset-error">
             {error}
           </p>
         )}

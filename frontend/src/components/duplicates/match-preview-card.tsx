@@ -47,7 +47,7 @@ export function MatchPreviewCard({ org }: { org: string }) {
 
         {run && preview.isPending && <Skeleton className="h-16 w-full" />}
         {preview.isError && (
-          <p className="text-destructive text-sm" role="alert" data-testid="match-preview-error">
+          <p className="text-negative text-sm" role="alert" data-testid="match-preview-error">
             {preview.error instanceof Error ? preview.error.message : "preview failed"}
           </p>
         )}

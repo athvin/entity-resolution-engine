@@ -92,7 +92,7 @@ export function ContactForm() {
           data-testid="contact-name"
         />
         {errors.name && (
-          <p id={`${id}-name-error`} className="text-destructive text-sm">
+          <p id={`${id}-name-error`} className="text-negative text-sm">
             {errors.name}
           </p>
         )}
@@ -114,7 +114,7 @@ export function ContactForm() {
           data-testid="contact-email"
         />
         {errors.email && (
-          <p id={`${id}-email-error`} className="text-destructive text-sm">
+          <p id={`${id}-email-error`} className="text-negative text-sm">
             {errors.email}
           </p>
         )}
@@ -139,7 +139,7 @@ export function ContactForm() {
           data-testid="contact-message"
         />
         {errors.message && (
-          <p id={`${id}-message-error`} className="text-destructive text-sm">
+          <p id={`${id}-message-error`} className="text-negative text-sm">
             {errors.message}
           </p>
         )}

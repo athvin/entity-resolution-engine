@@ -157,7 +157,7 @@ export function MassEditPanel({ org, q }: { org: string; q: string }) {
         </Button>
       </div>
       {error && (
-        <p className="text-destructive text-sm" role="alert" data-testid="mass-edit-error">
+        <p className="text-negative text-sm" role="alert" data-testid="mass-edit-error">
           {error}
         </p>
       )}

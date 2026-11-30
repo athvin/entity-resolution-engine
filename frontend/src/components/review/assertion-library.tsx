@@ -25,9 +25,9 @@ function ContradictionInspector({ org }: { org: string }) {
     );
   }
   return (
-    <Card className="border-destructive/40" data-testid="contradictions">
+    <Card className="border-negative/40" data-testid="contradictions">
       <CardHeader className="p-4 pb-1">
-        <CardTitle className="text-destructive flex items-center gap-2 text-sm">
+        <CardTitle className="text-negative flex items-center gap-2 text-sm">
           <AlertTriangle className="size-4" />
           {contradictions.data.length} rule conflict
           {contradictions.data.length === 1 ? "" : "s"} — these cannot all hold

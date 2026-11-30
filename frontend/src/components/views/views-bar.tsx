@@ -68,12 +68,12 @@ export function ViewsBar({
                 onClick={() => {
                   onApply(view);
                 }}
-                // Applied = filled, available = outlined. The only channel
-                // available with no palette (design §3.3).
+                // Applied = filled with the brand ground, available = outlined.
+                // The fill says it; the brand colour repeats it (design §3.3).
                 className={cn(
                   "rounded-l-md border px-2 py-0.5 text-xs",
                   view.id === activeId
-                    ? "bg-foreground text-background border-foreground"
+                    ? "bg-brand-subtle text-foreground border-brand"
                     : "border-border hover:bg-accent/50",
                 )}
                 data-testid={`view-${view.name}`}

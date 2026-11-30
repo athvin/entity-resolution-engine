@@ -89,7 +89,7 @@ export function ToasterProvider({ children }: { children: React.ReactNode }) {
               // `motion/react` and its reduced-motion guard; neither is worth
               // it for something that auto-dismisses after six seconds.
               "animate-lift-in bg-background pointer-events-auto flex w-full max-w-sm items-start gap-3 rounded-md border p-3 text-sm shadow-lg",
-              toast.tone === "destructive" && "border-destructive/50 text-destructive",
+              toast.tone === "destructive" && "border-negative/50 text-negative",
             )}
           >
             <div className="flex-1">

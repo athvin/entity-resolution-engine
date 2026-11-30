@@ -112,7 +112,7 @@ export function ProfileForm() {
               </Button>
             </div>
             {error && (
-              <p className="text-destructive text-sm" role="alert" data-testid="password-error">
+              <p className="text-negative text-sm" role="alert" data-testid="password-error">
                 {error}
               </p>
             )}

@@ -167,7 +167,7 @@ export function RunsContent({ org }: { org: string }) {
       />
 
       {submitError && (
-        <p className="text-destructive text-sm" role="alert" data-testid="run-now-error">
+        <p className="text-negative text-sm" role="alert" data-testid="run-now-error">
           {submitError}
         </p>
       )}
