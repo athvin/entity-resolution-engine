@@ -125,7 +125,7 @@ EKS per environment, on the newest minor current at build time (1.36 as of this 
 | `runner-sm` | `c6id.2xlarge`, `c8id.2xlarge`, `c5ad.2xlarge`, `c5d.2xlarge`, `m6id.2xlarge` — 8 vCPU, local NVMe | spot, on-demand fallback | S and M classes |
 | `runner-l` | `c6id.4xlarge`, `c8id.4xlarge`, `c5ad.4xlarge`, `m6id.4xlarge` — 16 vCPU, local NVMe | spot, on-demand fallback | L class |
 
-The runner pools are compute-optimized with local NVMe (`c6id` and siblings), not memory-optimized `r6id`, and list many families plus both capacity types deliberately (rationale: D-NODE, D-SPOT). One exclusion is load-bearing: **`c5d.4xlarge` carries only 400 GB of NVMe against the L class's 400 GiB spill limit (§5.3)** — negative headroom before image and kubelet overhead — so it stays out of `runner-l`, while `c5d.2xlarge` (200 GB against S/M's 40–150 GiB) stays in `runner-sm`. `c6id.8xlarge` (32 vCPU) is the top of the ladder, bounded by the `le=32` cap on `duckdb_threads`. Spare capacity is not waste: the one-active-job-per-org constraint means two *different* tenants' runs bin-pack onto one node, and at ~14 GiB per L pod a `c6id.4xlarge` holds two.
+The runner pools are compute-optimized with local NVMe (`c6id` and siblings), not memory-optimized `r6id`, and list many families plus both capacity types deliberately (rationale: D-NODE, D-SPOT). One exclusion is load-bearing: **`c5d.4xlarge` carries only 400 GB of NVMe against the L class's 400 GiB spill limit (§5.3)** — negative headroom before image and kubelet overhead — so it stays out of `runner-l`, while `c5d.2xlarge` (200 GB against S/M's 40–150 GiB) stays in `runner-sm`. `c6id.8xlarge` (32 vCPU) is the top of the ladder, bounded by the `le=32` cap on `duckdb_threads`. Spare capacity is not waste: the one-active-job-per-org constraint means two *different* tenants' runs bin-pack onto one node, and an L pod is 26 GiB since #558 (a realistic 10M standardize needs more than 8GB of DuckDB), so a 32 GiB `c6id.4xlarge` holds one.
 
 **Account vCPU quota is the real floor on node size, and it stopped being the binding one on 2026-11-01.** The two quotas these NodePools draw on — *All Standard Spot Instance Requests* (`L-34B43A08`) and *Running On-Demand Standard instances* (`L-1216C47A`) — are measured in vCPUs, not instances. A single `runner-l` node is 16 vCPU and a `runner-sm` node is 8, so when the ceiling is low a run can never place: Karpenter's fleet request fails `VcpuLimitExceeded`/`MaxSpotInstanceCountExceeded`, the NodeClaim is torn down and retried, and the pod sits `Pending` while nothing obvious appears in its own events (observed 2026-10-11, first 10M run).
 
@@ -323,7 +323,7 @@ Because the dispatcher knows the tenant's record count before it launches anythi
 |---|---|---|---|---|---|
 | S | ≤100k | 2 | 6 GiB | 4GB | 40 GiB |
 | M | ≤1M | 6 | 10 GiB | 6GB | 150 GiB |
-| L | ≤10M | 12–16 | 14 GiB | 8GB | 400 GiB |
+| L | ≤10M | 12–16 | 26 GiB | 18GB | 400 GiB |
 
 Pod memory grows a little because peak container usage was 9.37 GiB against a 4 GB DuckDB limit (Python heap, Arrow buffers, the dbt subprocess); ephemeral storage is sized from measured spill. Two invariants are load-bearing and tested rather than trusted:
 
