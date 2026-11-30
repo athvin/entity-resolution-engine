@@ -4177,28 +4177,30 @@ pub fn run_reconcile(session: &Session, config: &Config, run_id: &str, run_at: &
     let plan = reconcile_plan(&p_old, &p_new, &ids);
 
     if !plan.assignments.is_empty() {
-        let rows: Vec<String> = plan
-            .assignments
-            .iter()
-            .map(|a| {
+        // Staged through an appender (#558), as #1409 did for events. This
+        // used to be ONE `create … as select * from (values (…), (…), …)` with
+        // a tuple per assigned record. At 1M records DuckDB parsed a
+        // million-tuple literal and reconcile peaked at 8.3 GB RSS; at 10M the
+        // pod was OOMKilled at 26Gi.
+        session.execute_batch(
+            "drop table if exists __mem_src; \
+             create temp table __mem_src (source_system varchar, source_record_id varchar, \
+             record_key varchar, entity_id varchar)",
+        )?;
+        {
+            let mut appender =
+                session
+                    .connection()
+                    .appender_to_catalog_and_db("__mem_src", "temp", "main")?;
+            for a in &plan.assignments {
                 let (sys, srid) = a
                     .record_key
                     .split_once(':')
                     .unwrap_or((a.record_key.as_str(), ""));
-                format!(
-                    "('{}', '{}', '{}', '{}')",
-                    esc(sys),
-                    esc(srid),
-                    esc(&a.record_key),
-                    esc(&a.entity_id)
-                )
-            })
-            .collect();
-        session.execute_batch(&format!(
-            "create temp table __mem_src as select * from (values {}) \
-             as t(source_system, source_record_id, record_key, entity_id)",
-            rows.join(", ")
-        ))?;
+                appender.append_row(duckdb::params![sys, srid, a.record_key, a.entity_id])?;
+            }
+            appender.flush()?;
+        }
         er_entities::entity_membership::update::upsert_from_src(
             session.connection(),
             run_at,
@@ -4240,22 +4242,23 @@ pub fn run_reconcile(session: &Session, config: &Config, run_id: &str, run_at: &
     session.execute_batch("drop table __membership_live")?;
 
     if !plan.transitions.is_empty() {
-        let rows: Vec<String> = plan
-            .transitions
-            .iter()
-            .map(|t| {
-                let merged = t
-                    .merged_into
-                    .as_ref()
-                    .map_or_else(|| "null".to_string(), |m| format!("'{}'", esc(m)));
-                format!("('{}', '{}', {merged})", esc(&t.entity_id), esc(&t.status))
-            })
-            .collect();
-        session.execute_batch(&format!(
-            "create temp table __ent_src as select * from (values {}) \
-             as t(entity_id, status, merged_into)",
-            rows.join(", ")
-        ))?;
+        // Appender-staged for the same reason as __mem_src (#558): one
+        // transition per entity, so a 10M corpus made a ~10M-tuple literal.
+        session.execute_batch(
+            "drop table if exists __ent_src; \
+             create temp table __ent_src (entity_id varchar, status varchar, \
+             merged_into varchar)",
+        )?;
+        {
+            let mut appender =
+                session
+                    .connection()
+                    .appender_to_catalog_and_db("__ent_src", "temp", "main")?;
+            for t in &plan.transitions {
+                appender.append_row(duckdb::params![t.entity_id, t.status, t.merged_into])?;
+            }
+            appender.flush()?;
+        }
         er_entities::resolved_entity::update::upsert_from_src(
             session.connection(),
             run_at,
