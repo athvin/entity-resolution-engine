@@ -377,6 +377,12 @@ of the glyph, side or label, never instead of it.
 | emerald/amber histogram zones | three **lightness** steps | ordering already carries it |
 | emerald success icons | `text-foreground` | the glyph (`CheckCircle2` vs `Circle`) was already saying it |
 
+The "Now" column is the state the conversion left, not today's. The redesign
+(#1454 to #1488) put a state colour back on several of these rows, each time on
+top of the channel named in the last column: the waterfall bars are `positive`
+and `negative`, the histogram zones are the three band colours, and the
+impersonation banner is a `caution` strip.
+
 **Historical: the audit that found `--destructive` was the only hue.**
 
 This section records the state before 2026-11-29; the token set now also

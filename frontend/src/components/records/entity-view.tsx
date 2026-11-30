@@ -666,8 +666,8 @@ export function EntityView({ org, entityId }: { org: string; entityId: string })
                             return next;
                           });
                         }}
-                        // No user-agent accent: the app is grayscale (frontend-design-system).
-                        className="accent-foreground size-4"
+                        // The brand token, not the user-agent accent: selection is the brand's job (frontend-design-system).
+                        className="accent-brand size-4"
                       />
                     </td>
                   )}

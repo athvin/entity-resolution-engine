@@ -1,4 +1,4 @@
-/** Shape carries meaning in both grayscale themes. These are data marks, not logos. */
+/** Shape carries meaning in both themes, with or without colour. These are data marks, not logos. */
 export const RECORD_STATES = {
   dirty: { label: "Dirty", detail: "Original values, before normalization" },
   standardized: { label: "Standardized", detail: "Consistent fields and formats" },

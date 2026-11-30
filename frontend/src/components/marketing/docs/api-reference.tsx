@@ -18,7 +18,7 @@ export const API_REFERENCE_GROUPS = GROUPS.map((g) => ({ id: g.id, title: g.titl
 
 /**
  * The HTTP method, distinguished without hue (#867, owner decision): every stock
- * viewer colour-codes methods, and the design system has no palette. A read is
+ * viewer colour-codes methods, and the design system has no categorical palette. A read is
  * plain; a write is heavier; a delete is boxed, since it is the one that cannot
  * be taken back.
  */

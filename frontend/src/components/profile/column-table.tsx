@@ -34,7 +34,7 @@ function FillBar({ filled, total }: { filled: number; total: number }) {
 /**
  * The distribution of a column's top values, as bars.
  *
- * The `ThresholdEditor` idiom — hand-rolled, no library, lightness for weight —
+ * The `ThresholdEditor` idiom — hand-rolled, no library, one fill on a muted track —
  * at the scale this needs. Values are shown when the viewer is entitled to
  * them and the bar is shown regardless, because the SHAPE is what reads a skew
  * finding: that the top value covers 31% of rows is the point, and a viewer who

@@ -15,8 +15,8 @@ export type DeliveryMark = "delivered" | "failed" | "pending";
 /**
  * Which glyph a delivery's state gets.
  *
- * The UI is grayscale by decision (frontend-design §3.3), so the outcomes are
- * told apart by SHAPE: a check for arrived, a slash for given up on, a dashed
+ * A state is always said by something other than colour (frontend-design
+ * §3.3), so the outcomes are told apart by SHAPE: a check for arrived, a slash for given up on, a dashed
  * ring for still due. An unrecognised state maps to `pending` rather than
  * throwing — a new state added server-side should render as "not finished yet",
  * which is the safe reading, not crash the page.

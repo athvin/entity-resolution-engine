@@ -9,9 +9,9 @@ import { cn } from "@/lib/utils";
 /**
  * The glyph per verdict.
  *
- * Shape, not hue — the palette is unavailable (`.claude/skills/frontend-design-system/references/frontend-design.md` §3.3)
- * and these three states are exactly the kind a product would otherwise colour
- * green/red/grey. The same three glyphs the decision buttons use, so the
+ * Shape first (`.claude/skills/frontend-design-system/references/frontend-design.md` §3.3):
+ * these three states are exactly the kind a product would colour green/red/grey
+ * and stop there, and the glyph is what still reads without the colour. The same three glyphs the decision buttons use, so the
  * model's answer reads as "this button" rather than as a separate vocabulary.
  */
 const GLYPHS = {
