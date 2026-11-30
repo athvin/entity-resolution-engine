@@ -16,6 +16,8 @@ import { queryKeys } from "@/lib/query/keys";
 import { useImportFile, useSources } from "@/lib/query/steward";
 import { cn } from "@/lib/utils";
 import { useDatasetSlug } from "@/lib/use-dataset-slug";
+import { relativeTime } from "@/lib/format";
+import { useNow } from "@/lib/use-now";
 
 export interface ReceiptRow {
   id: string;
@@ -42,6 +44,7 @@ export interface ReceiptRow {
 
 function ReceiptsPanel({ org }: { org: string }) {
   const ds = useDatasetSlug();
+  const now = useNow();
   const receipts = useQuery({
     queryKey: [...queryKeys.org(org), "receipts"],
     queryFn: () =>
@@ -112,7 +115,11 @@ function ReceiptsPanel({ org }: { org: string }) {
                       {receipt.review_count ?? "—"}
                     </td>
                     <td className="py-2 pr-4 tabular-nums">{receipt.unmatched_count ?? "—"}</td>
-                    <td className="text-muted-foreground py-2 text-xs">{receipt.created_at}</td>
+                    <td className="text-muted-foreground py-2 text-xs">
+                      <time dateTime={receipt.created_at} title={receipt.created_at}>
+                        {relativeTime(receipt.created_at, now)}
+                      </time>
+                    </td>
                   </tr>
                 );
               })}
