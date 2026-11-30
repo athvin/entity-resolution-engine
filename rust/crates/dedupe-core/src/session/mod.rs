@@ -599,6 +599,41 @@ impl Session {
         Ok((in_table == in_files).then_some(files))
     }
 
+    /// Detach the lake catalog. A DuckDB-file catalog holds a process lock
+    /// while attached, so a long-lived reader attaches only to refresh what it
+    /// copied out, then detaches. Session temp tables survive the detach.
+    ///
+    /// # Errors
+    /// Propagates the `DETACH`.
+    pub fn detach_lake(&mut self) -> Result<()> {
+        if let Some(lake) = self.lake.take() {
+            self.conn.execute_batch(&format!("DETACH {}", lake.alias))?;
+        }
+        Ok(())
+    }
+
+    /// Copy columns of a lake table into a session temp table (replacing it),
+    /// through the catalog, so delete files and inlined rows apply exactly.
+    /// Returns `false`, copying nothing, when the table does not exist.
+    ///
+    /// # Errors
+    /// Propagates the catalog read and the copy.
+    pub fn copy_lake_table(&self, table: &str, columns: &[String], temp: &str) -> Result<bool> {
+        if !self.lake_table_exists(table)? {
+            return Ok(false);
+        }
+        let lake = self.lake()?;
+        self.conn.execute_batch(&format!(
+            "CREATE OR REPLACE TEMP TABLE {} AS SELECT {} FROM {}.{}.{}",
+            quote_ident_list(&[temp.to_string()]),
+            quote_ident_list(columns),
+            lake.alias,
+            lake.schema,
+            quote_ident_list(&[table.to_string()]),
+        ))?;
+        Ok(true)
+    }
+
     pub fn lake_table_exists(&self, table: &str) -> Result<bool> {
         let lake = self.lake()?;
         let n: i64 = self.conn.query_row(
