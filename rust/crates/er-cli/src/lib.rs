@@ -473,6 +473,9 @@ pub struct ResolveCache {
     /// A content hash of the dictionaries last seeded into the session: an
     /// unchanged lexicon and ignore-words list is not re-seeded per call.
     dictionaries: Option<u64>,
+    /// The corpus as Parquet files, for a session that holds no lake handle
+    /// (a DuckDB-file catalog, which a held handle would lock).
+    detached: Option<DetachedCorpus>,
     /// Whether this cache outlives the call. A one-off call (`resolve_record`)
     /// filters the lake corpus directly in one scan: building the key table
     /// first would cost a second scan that nothing reuses.
@@ -489,6 +492,92 @@ impl ResolveCache {
             ..Self::default()
         }
     }
+
+    /// Resolve from these Parquet files instead of an attached lake.
+    pub fn set_detached(&mut self, detached: Option<DetachedCorpus>) {
+        self.detached = detached;
+    }
+
+    /// The change stamp the current detached corpus was read at, if any.
+    #[must_use]
+    pub fn detached_stamp(&self) -> Option<&str> {
+        self.detached.as_ref().map(|d| d.stamp.as_str())
+    }
+}
+
+/// What a lake-free resolve session reads instead of the lake catalog (#1429):
+/// the standardized corpus and the membership as `read_parquet` over the data
+/// files the lake listed, and the snapshot they were listed at. A DuckDB-file
+/// catalog takes a lock that would shut the writing run out, so a session kept
+/// between requests must not hold it; it reads the lake's immutable data files
+/// directly, and re-lists them when the catalog changes (`stamp`).
+#[derive(Clone, Debug)]
+pub struct DetachedCorpus {
+    corpus: String,
+    membership: Option<String>,
+    snapshot: i64,
+    stamp: String,
+}
+
+/// List what a detached resolve needs from an attached lake.
+///
+/// `Ok(None)` when the relation cannot be read from its files alone: it is
+/// missing, empty, has delete files, or its files do not add up to the table
+/// (rows inlined in the catalog). The caller then resolves through the lake as
+/// before.
+///
+/// # Errors
+/// Propagates the catalog reads.
+pub fn detach_corpus(
+    lake: &Session,
+    config: &Config,
+    stamp: &str,
+) -> Result<Option<DetachedCorpus>> {
+    let Some(corpus) = relation_files(lake, std_corpus(config))? else {
+        return Ok(None);
+    };
+    let membership = relation_files(lake, "entity_membership")?;
+    if membership.is_none() && lake.lake_table_exists("entity_membership")? {
+        return Ok(None);
+    }
+    Ok(Some(DetachedCorpus {
+        corpus,
+        membership,
+        snapshot: lake.latest_snapshot_version().unwrap_or(0),
+        stamp: stamp.to_string(),
+    }))
+}
+
+/// `read_parquet([...])` over one lake relation's data files, or `None` when
+/// they would not reproduce the table exactly.
+fn relation_files(lake: &Session, relation: &str) -> Result<Option<String>> {
+    if !lake.lake_table_exists(relation)? {
+        return Ok(None);
+    }
+    let rows = lake.query_strings(&format!(
+        "select data_file, coalesce(delete_file, '') from ducklake_list_files('lake', '{relation}')"
+    ))?;
+    if rows.is_empty() || rows.iter().any(|r| r.get(1).is_some_and(|d| !d.is_empty())) {
+        return Ok(None);
+    }
+    let files = rows
+        .iter()
+        .filter_map(|r| r.first())
+        .map(|f| format!("'{}'", f.replace('\'', "''")))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let source = format!("read_parquet([{files}], union_by_name = true)");
+    let count = |sql: &str| -> Result<i64> {
+        Ok(lake
+            .query_strings(sql)?
+            .first()
+            .and_then(|r| r.first())
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(-1))
+    };
+    let in_table = count(&format!("select count(*) from lake.main.{relation}"))?;
+    let in_files = count(&format!("select count(*) from {source}"))?;
+    Ok((in_table >= 0 && in_table == in_files).then_some(source))
 }
 
 /// The session temp table holding the cached blocking keys.
@@ -524,7 +613,12 @@ pub fn resolve_record_cached(
     // against, which is a legitimate answer rather than a failure. An account
     // dataset's standardized corpus is its own relation (#529).
     let corpus_rel = std_corpus(config);
-    let corpus = match session.register_lake_table(corpus_rel, corpus_rel) {
+    let detached = cache.detached.clone();
+    let registered = match &detached {
+        Some(d) => session.register_table(&d.corpus, corpus_rel),
+        None => session.register_lake_table(corpus_rel, corpus_rel),
+    };
+    let corpus = match registered {
         Ok(handle) => handle,
         Err(e) if is_missing_table(&e.to_string(), corpus_rel) => {
             return Ok(ResolveResult {
@@ -623,7 +717,10 @@ pub fn resolve_record_cached(
             session.register_table(candidates_table, corpus_rel)?
         }
         Some((condition, columns)) => {
-            let snapshot = session.latest_snapshot_version().unwrap_or(0);
+            let snapshot = match &detached {
+                Some(d) => d.stamp.clone(),
+                None => session.latest_snapshot_version().unwrap_or(0).to_string(),
+            };
             let key = format!("{snapshot}|{corpus_rel}|{}", columns.join(","));
             if cache.keys.as_deref() != Some(key.as_str()) {
                 let projection = std::iter::once("record_key".to_string())
@@ -705,9 +802,15 @@ pub fn resolve_record_cached(
     let evidence = evidence_json(&settings);
     let review_low = config.thresholds.review_low;
     let auto_merge = config.thresholds.auto_merge;
-    let membership_ok = session
-        .register_lake_table("entity_membership", "entity_membership")
-        .is_ok();
+    let membership_source = match &detached {
+        Some(d) => d.membership.clone(),
+        None => session
+            .register_lake_table("entity_membership", "entity_membership")
+            .is_ok()
+            .then(|| ENTITY_MEMBERSHIP.to_string()),
+    };
+    let membership_ok = membership_source.is_some();
+    let membership_rel = membership_source.unwrap_or_default();
     // Newest membership row per record. `entity_membership` carries
     // `assigned_at` + `run_id` rather than an active flag, so a record that has
     // been through several runs has several rows and the latest is the one that
@@ -721,7 +824,7 @@ pub fn resolve_record_cached(
                             partition by record_key
                             order by assigned_at desc, run_id desc
                         ) as rn
-                 from {ENTITY_MEMBERSHIP}
+                 from {membership_rel}
              ) m on m.record_key = corpus_key and m.rn = 1"
         )
     } else {
@@ -793,7 +896,10 @@ pub fn resolve_record_cached(
     Ok(ResolveResult {
         candidates,
         decision,
-        snapshot: session.latest_snapshot_version().unwrap_or(0),
+        snapshot: match &detached {
+            Some(d) => d.snapshot,
+            None => session.latest_snapshot_version().unwrap_or(0),
+        },
     })
 }
 

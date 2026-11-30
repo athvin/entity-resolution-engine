@@ -6385,3 +6385,104 @@ fn resolve_latency_at_scale() {
         millis.len()
     );
 }
+
+/// #1429: a resolve over the lake's data files (`detach_corpus`, for a session
+/// that must not hold a DuckDB-file catalog) answers exactly as a resolve
+/// through the lake: same decision, candidates, probabilities and entities.
+#[test]
+fn a_detached_resolve_matches_the_lake_resolve() {
+    if !enabled() {
+        return;
+    }
+    let (session, config, _tmp) = run_all_base("resolve_detached");
+    let model_json = std::fs::read_to_string(repo_fixture("model_test_v1.json")).unwrap();
+    let tf_csv = repo_fixture("model_test_v1.tf.csv");
+    let model = er_cli::MatchModel {
+        settings_json: &model_json,
+        tf_csv_path: std::path::Path::new(&tf_csv),
+        model_version: "v0001",
+        tf_snapshot_id: "01JWMDTFSNAP00000000000001",
+    };
+    let lexicon: Vec<(String, String)> = include_str!("fixtures/nickname_variants.csv")
+        .lines()
+        .skip(1)
+        .filter(|l| !l.is_empty())
+        .map(|l| {
+            let (a, b) = l.split_once(',').unwrap();
+            (a.to_string(), b.to_string())
+        })
+        .collect();
+    let payload = serde_json::json!({
+        "crm_id": "LIVE-1",
+        "first_name": "Robert",
+        "last_name": "Chen",
+        "email_address": "robert.chen@example.com",
+        "phone": "(628) 555-0101",
+        "street_address": "1420 Judah Street Apt 5",
+        "city": "San Francisco",
+        "state": "CA",
+        "zip": "94107",
+        "dob": "1985-03-14",
+        "last_modified": "2026-01-01 00:00:00",
+    });
+    let dictionaries = || er_cli::Dictionaries {
+        lexicon: &lexicon,
+        ignore_words: &[],
+    };
+    let shape = |r: &er_cli::ResolveResult| {
+        (
+            r.decision.clone(),
+            r.candidates
+                .iter()
+                .map(|c| {
+                    (
+                        c.record_key.clone(),
+                        c.entity_id.clone(),
+                        format!("{:.9}", c.match_probability),
+                    )
+                })
+                .collect::<Vec<_>>(),
+        )
+    };
+    let through_lake = er_cli::resolve_record(
+        &session,
+        &config,
+        &model,
+        "crm",
+        &payload,
+        dictionaries(),
+        10,
+    )
+    .unwrap();
+
+    let detached = er_cli::detach_corpus(&session, &config, "stamp-1")
+        .unwrap()
+        .expect("base_10's corpus and membership are plain data files");
+    let memory =
+        dedupe_core::Session::open_in_memory(dedupe_core::session::SessionOptions::deterministic())
+            .unwrap();
+    let mut cache = er_cli::ResolveCache::persistent();
+    cache.set_detached(Some(detached));
+    for _ in 0..2 {
+        let from_files = er_cli::resolve_record_cached(
+            &mut cache,
+            &memory,
+            &config,
+            &model,
+            "crm",
+            &payload,
+            dictionaries(),
+            10,
+        )
+        .unwrap();
+        assert_eq!(shape(&from_files), shape(&through_lake));
+        assert_eq!(from_files.snapshot, through_lake.snapshot);
+    }
+    assert!(
+        through_lake
+            .candidates
+            .iter()
+            .any(|c| c.entity_id.is_some()),
+        "the comparison covers the membership join"
+    );
+}
