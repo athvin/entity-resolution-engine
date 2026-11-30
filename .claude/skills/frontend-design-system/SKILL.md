@@ -188,11 +188,19 @@ thing was being written slightly differently on every screen.
 | when something happened | `relativeTime(iso, now)` (`lib/format.ts`) | "4 minutes ago", "yesterday", "23 Sep". `now` is passed in, so it is pure. Keep the exact value in a `title` or `<time dateTime>` |
 | an identifier in a row | `shortId(id)` (`lib/format.ts`) | the tail of a ULID, where two from one afternoon differ. The full id stays one step away |
 | an attribute's name | `attributeLabel(key)` (`lib/domain/attributes.ts`) | `phone_e164` reads "Phone". An unknown key is made readable, never given an invented meaning |
+| a value in a cell | `attributeValue(kind, value, now)` (`lib/format.ts`) with `attributeKind(key)` | a flag reads "yes" or "no", a timestamp reads as a relative time, a birth date is left alone, and anything unrecognised is returned untouched |
+| why a golden value won | `survivorshipPhrase(rule)` (`lib/domain/config.ts`) | "the source you trust most", in the marketing site's words. `null` for an unknown rule: show the rule's name and invent nothing |
+| names for rows that carry only keys | `useRecordNames` (`lib/query/reviews.ts`), `pairTitle` (`lib/domain/record-names.ts`) | the records endpoint answers 50 keys per request and drops the rest silently, so the lookup is chunked. The name line is always in the row, empty until it lands: no skeleton, no shift |
+| the clock for `relativeTime` | `useNow()` (`lib/use-now.ts`) | read once at mount and held, so a list ages all its rows against one instant |
 | sign in, invite, reset | `AuthFrame` (`shell/auth-frame.tsx`) | the form beside the marketing site's words and its golden record from `lg`; the form alone below it |
 
 A name, a relative time and a plain label come before an identifier, a
 timestamp and a column name. The raw value is never removed, only moved one
 step away.
+
+**A test that finds a row must not find it by its text.** A row's text now
+changes when its names land, under a cursor that has not moved. Identify a row
+by its `data-testid`; `triage.spec.ts` raced exactly this until it did.
 
 ## Motion explains a state change, or it does not ship
 
