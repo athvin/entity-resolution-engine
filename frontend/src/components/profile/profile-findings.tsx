@@ -3,6 +3,7 @@
 import { CircleAlert, CircleX, Info } from "lucide-react";
 
 import type { ProfileFindingRow } from "@/lib/query/profile";
+import { cn } from "@/lib/utils";
 
 type Severity = ProfileFindingRow["severity"];
 
@@ -11,10 +12,10 @@ const GLYPH = { error: CircleX, warning: CircleAlert, info: Info } as const;
 /**
  * What each severity MEANS, rather than its name.
  *
- * Taken from `IntegrityPanel`, whose reasoning applies unchanged: the palette
- * is unavailable (design §3.3) so severity reads from glyph, heading, order and
- * weight — and a heading that says what the level implies beats a coloured dot
- * the reader has to decode.
+ * Taken from `IntegrityPanel`, whose reasoning applies unchanged: severity reads
+ * from glyph, heading, order and weight, and the state colour on the glyph only
+ * repeats it (design §3.3) — a heading that says what the level implies beats a
+ * coloured dot the reader has to decode.
  *
  * The wording differs from the upload panel's on purpose. Nothing here blocks:
  * a profile is descriptive, and an `error` finding is not a refusal but a
@@ -25,6 +26,13 @@ const HEADING: Record<Severity, string> = {
   error: "will hurt matching if left as it is",
   warning: "worth a look before you train",
   info: "worth knowing",
+};
+
+/** The state colour that repeats what the glyph and the heading already say. */
+const TONE: Record<Severity, string> = {
+  error: "text-negative",
+  warning: "text-caution",
+  info: "text-muted-foreground",
 };
 
 const ORDER: Severity[] = ["error", "warning", "info"];
@@ -71,7 +79,7 @@ export function ProfileFindings({ findings }: { findings: ProfileFindingRow[] })
                 className="flex items-start gap-2 text-xs"
                 data-testid={`finding-${finding.code}`}
               >
-                <Glyph className="mt-0.5 size-3.5 shrink-0" aria-hidden />
+                <Glyph className={cn("mt-0.5 size-3.5 shrink-0", TONE[severity])} aria-hidden />
                 <span className={severity === "error" ? "font-medium" : undefined}>
                   {/* The code is shown because `.claude/skills/er-engine-ops/references/profile-findings.md`
                       documents each one with its reasoning, so a reader who

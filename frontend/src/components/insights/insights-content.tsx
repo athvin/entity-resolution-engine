@@ -274,7 +274,7 @@ function SourceAttributionCard({ org }: { org: string }) {
                 </div>
                 <div className="bg-muted mt-1 h-2 w-full rounded-sm">
                   <div
-                    className="bg-foreground/70 h-2 w-(--bar-w) rounded-sm"
+                    className="bg-brand h-2 w-(--bar-w) rounded-sm"
                     style={
                       {
                         "--bar-w": `${String(Math.max((source.duplicate_records / worst) * 100, 1))}%`,

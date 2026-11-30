@@ -6,6 +6,13 @@ import { BAND_LABEL, BANDS, bandCounts, bandDelta } from "@/lib/domain/bands";
 import type { Thresholds } from "@/lib/domain/config";
 import { cn } from "@/lib/utils";
 
+/** Each band's colour, the same three the review scale uses (band-scale.tsx). */
+const BAND_TEXT: Record<(typeof BANDS)[number], string> = {
+  apart: "text-negative",
+  decide: "text-caution",
+  join: "text-positive",
+};
+
 const BUCKETS = 25; // 0.50 … 1.00 in 0.02 steps
 
 interface ThresholdEditorProps {
@@ -85,7 +92,7 @@ export function ThresholdEditor({
             y={0}
             width={Math.max(x(value.auto_merge) - x(Math.max(value.review_low, 0.5)), 0)}
             height={28}
-            className="fill-foreground/10"
+            className="fill-caution/10"
             data-testid="gray-band"
           />
           {buckets.map((count, index) => {
@@ -101,12 +108,12 @@ export function ThresholdEditor({
                 width={100 / BUCKETS - 0.8}
                 height={height}
                 className={cn(
-                  // Three zones, three lightness steps: below / gray band /
-                  // auto-merge. Hue was carrying no information the ordering
-                  // does not already carry.
-                  "fill-muted-foreground/40",
-                  above && "fill-foreground/80",
-                  inGray && "fill-foreground/45",
+                  // The review scale's three bands in its three colours
+                  // (band-scale.tsx): stays apart, you decide, joins. Position
+                  // on the axis says the band; the colour repeats it.
+                  !above && !inGray && "fill-negative/45",
+                  inGray && "fill-caution/70",
+                  above && "fill-positive",
                 )}
               />
             );
@@ -140,7 +147,7 @@ export function ThresholdEditor({
             x2={x(value.review_low)}
             y1={0}
             y2={28}
-            className="stroke-foreground/55"
+            className="stroke-caution"
             strokeWidth={1.5}
             vectorEffect="non-scaling-stroke"
           />
@@ -149,7 +156,7 @@ export function ThresholdEditor({
             x2={x(value.auto_merge)}
             y1={0}
             y2={28}
-            className="stroke-foreground"
+            className="stroke-positive"
             strokeWidth={1.5}
             vectorEffect="non-scaling-stroke"
           />
@@ -183,7 +190,7 @@ export function ThresholdEditor({
             onChange={(event) => {
               onChange({ ...value, review_low: Number(event.target.value) });
             }}
-            className="accent-foreground/55"
+            className="accent-caution"
           />
         </label>
         <label className="flex flex-col gap-1 text-sm">
@@ -204,7 +211,7 @@ export function ThresholdEditor({
             onChange={(event) => {
               onChange({ ...value, auto_merge: Number(event.target.value) });
             }}
-            className="accent-foreground"
+            className="accent-positive"
           />
         </label>
       </div>
@@ -219,7 +226,7 @@ export function ThresholdEditor({
             className="flex min-w-0 flex-col gap-0.5"
             data-testid={`band-count-${band}`}
           >
-            <dt className="text-muted-foreground text-[11px]">{BAND_LABEL[band]}</dt>
+            <dt className={cn("text-[11px]", BAND_TEXT[band])}>{BAND_LABEL[band]}</dt>
             <dd className="text-sm font-medium tabular-nums">
               {pending ? "—" : `${String(counts[band])} pair${counts[band] === 1 ? "" : "s"}`}
             </dd>

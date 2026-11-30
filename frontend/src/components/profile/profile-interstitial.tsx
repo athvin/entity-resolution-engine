@@ -49,8 +49,10 @@ export function ProfileInterstitial({
         >
           <span className="mt-0.5 shrink-0">
             {step.state === "running" && <Loader2 className="size-3.5 animate-spin" aria-hidden />}
-            {step.state === "done" && <Check className="size-3.5" aria-hidden />}
-            {step.state === "failed" && <CircleAlert className="size-3.5" aria-hidden />}
+            {step.state === "done" && <Check className="text-positive size-3.5" aria-hidden />}
+            {step.state === "failed" && (
+              <CircleAlert className="text-negative size-3.5" aria-hidden />
+            )}
             {step.state === "idle" && (
               <span className="border-muted-foreground/40 mt-1 block size-2 rounded-full border" />
             )}
@@ -70,7 +72,7 @@ export function ProfileInterstitial({
                 onClick={() => {
                   onRetry(step.tier);
                 }}
-                className="self-start underline"
+                className="text-brand-ink self-start font-medium underline-offset-4 hover:underline"
                 data-testid={`profile-retry-${String(step.tier)}`}
               >
                 Run tier {step.tier} again
