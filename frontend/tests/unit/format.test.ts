@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { attributeKind, attributeLabel } from "@/lib/domain/attributes";
 import { survivorshipPhrase } from "@/lib/domain/config";
+import { jobKindLabel, RUN_KINDS } from "@/lib/domain/run-kinds";
 import { attributeValue, relativeTime, shortId } from "@/lib/format";
 
 const NOW = new Date("2026-11-29T12:00:00Z");
@@ -106,5 +107,21 @@ describe("attributeKind", () => {
     expect(attributeKind("updated_at_source")).toBe("date");
     expect(attributeKind("given_name")).toBe("text");
     expect(attributeKind("loyalty_tier")).toBe("text");
+  });
+});
+
+describe("jobKindLabel", () => {
+  it("calls a run what the Run now menu calls it", () => {
+    for (const entry of RUN_KINDS) expect(jobKindLabel(entry.kind)).toBe(entry.label);
+  });
+
+  it("names the kinds only the system starts", () => {
+    expect(jobKindLabel("train")).toBe("Model training");
+    expect(jobKindLabel("apply_corrections")).toBe("Apply decisions");
+  });
+
+  it("makes an unknown kind readable without inventing a name", () => {
+    expect(jobKindLabel("rebuild_index")).toBe("Rebuild index");
+    expect(jobKindLabel("___")).toBe("___");
   });
 });

@@ -61,7 +61,7 @@ test.describe("palette — runs", () => {
     await page.getByRole("option", { name: /Full re-resolution/ }).click();
 
     await page.waitForURL(/\/runs\/[^/]+$/);
-    await expect(page.getByTestId("job-detail")).toContainText("run_all_full");
+    await expect(page.getByTestId("job-detail")).toContainText("Full re-resolution");
   });
 
   test("viewers get no run commands", async ({ page }) => {

@@ -14,7 +14,7 @@ import { useSubmitJob } from "@/lib/query/steward";
 import { JobRail } from "./pipeline-rail";
 import { RunCost } from "./run-cost";
 import { useConfigSegments } from "@/lib/query/blocking";
-import { RUN_KINDS } from "@/lib/domain/run-kinds";
+import { jobKindLabel, RUN_KINDS } from "@/lib/domain/run-kinds";
 import { JobStateChip } from "@/components/ui/status-chip";
 import { PageHeader } from "@/components/ui/page-header";
 import { useDatasetSlug } from "@/lib/use-dataset-slug";
@@ -183,7 +183,9 @@ export function RunsContent({ org }: { org: string }) {
           <RunMorph jobId={activeJob.id}>
             <Card className="border-primary/40">
               <CardContent className="flex flex-wrap items-center gap-3 p-4 text-sm">
-                <span className="font-medium">{activeJob.kind}</span>
+                <span className="font-medium" title={activeJob.kind}>
+                  {jobKindLabel(activeJob.kind)}
+                </span>
                 <StateChip state={activeJob.state} />
                 <JobRail org={org} ds={ds} job={activeJob} />
                 <span className="text-muted-foreground text-xs">watch →</span>
@@ -220,7 +222,9 @@ export function RunsContent({ org }: { org: string }) {
               <tbody>
                 {(jobs.data ?? []).map((job) => (
                   <tr key={job.id} className="border-b last:border-0">
-                    <td className="py-2 pr-4 font-medium">{job.kind}</td>
+                    <td className="py-2 pr-4 font-medium" title={job.kind}>
+                      {jobKindLabel(job.kind)}
+                    </td>
                     <td className="py-2 pr-4">
                       <StateChip state={job.state} />
                     </td>
