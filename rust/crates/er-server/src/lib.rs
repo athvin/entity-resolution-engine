@@ -8895,6 +8895,31 @@ mod resolve_session_tests {
     }
 }
 
+/// A DuckDB-file catalog's change stamp: the mtime and size of the catalog and
+/// of its write-ahead log, where a commit can sit before a checkpoint. `None`
+/// when the catalog is not a local file.
+fn file_catalog_stamp(env: &Value) -> Option<String> {
+    let catalog = env.get("ER_LAKE_CATALOG").and_then(Value::as_str)?;
+    let stat = |path: &str| {
+        std::fs::metadata(path).ok().map(|m| {
+            let modified = m
+                .modified()
+                .ok()
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map_or(0, |d| d.as_nanos());
+            format!("{modified}:{}", m.len())
+        })
+    };
+    std::fs::metadata(catalog)
+        .ok()
+        .filter(std::fs::Metadata::is_file)?;
+    Some(format!(
+        "{}|{}",
+        stat(catalog).unwrap_or_default(),
+        stat(&format!("{catalog}.wal")).unwrap_or_default()
+    ))
+}
+
 fn resolve_slot(env: &Value) -> ResolveSlot {
     let key = env.to_string();
     let mut sessions = RESOLVE_SESSIONS
@@ -8968,6 +8993,64 @@ fn resolve_blocking(
         model_version: s("ER_MODEL_VERSION").unwrap_or("v0001"),
         tf_snapshot_id: s("ER_TF_SNAPSHOT_ID").unwrap_or("tf"),
     };
+    let dictionaries = er_cli::Dictionaries {
+        lexicon: &lexicon,
+        ignore_words: &ignore_words,
+    };
+    // A DuckDB-file catalog: a session kept between requests must not hold the
+    // lake, whose lock would shut the writing run out. It holds an in-memory
+    // session and reads the lake's data files directly, re-listing them only
+    // when the catalog file changes (#1429).
+    if !resolve_session_cacheable(env)
+        && let Some(stamp) = file_catalog_stamp(env)
+    {
+        let slot = resolve_slot(env);
+        let mut held = slot
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let stale = held
+            .as_ref()
+            .is_none_or(|(_, cache)| cache.detached_stamp() != Some(stamp.as_str()));
+        let mut detached_ok = !stale;
+        if stale {
+            let lake = crate::schema::open_lake_env(env).map_err(internal)?;
+            let detached = er_cli::detach_corpus(&lake, &config, &stamp)
+                .map_err(|e| internal(format!("{e:#}")))?;
+            drop(lake);
+            if let Some(detached) = detached {
+                if held.is_none() {
+                    let memory = dedupe_core::Session::open_in_memory(
+                        dedupe_core::session::SessionOptions::deterministic()
+                            .with_baked_extensions(),
+                    )
+                    .map_err(|e| internal(format!("resolve session: {e}")))?;
+                    *held = Some((memory, er_cli::ResolveCache::persistent()));
+                }
+                if let Some((_, cache)) = held.as_mut() {
+                    cache.set_detached(Some(detached));
+                }
+                detached_ok = true;
+            }
+        }
+        if detached_ok && let Some((session, cache)) = held.as_mut() {
+            let result = er_cli::resolve_record_cached(
+                cache,
+                session,
+                &config,
+                &model,
+                source,
+                record,
+                dictionaries,
+                limit,
+            );
+            if result.is_err() {
+                *held = None;
+            }
+            return result.map_err(|e| internal(format!("{e:#}")));
+        }
+        // Not readable from files alone (delete files, inlined rows): resolve
+        // through the lake for this call, as before.
+    }
     if !resolve_session_cacheable(env) {
         let session = crate::schema::open_lake_env(env).map_err(internal)?;
         return er_cli::resolve_record(
