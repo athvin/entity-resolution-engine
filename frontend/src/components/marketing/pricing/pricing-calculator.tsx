@@ -22,6 +22,7 @@ import {
   type OptionResult,
   type Term,
 } from "@/lib/pricing/calculator";
+import { DEMO_PATH } from "@/components/marketing/site-links";
 import { PRICING_CONFIG as CONFIG } from "@/lib/pricing/config";
 
 import { RollingFigure } from "./rolling-figure";
@@ -459,7 +460,7 @@ export function PricingCalculator() {
       <section className="pricing-cta" aria-label="Get started">
         <div className="pricing-cta-buttons">
           <Button asChild size="lg">
-            <Link href={CONFIG.TRIAL_URL}>Start {CONFIG.TRIAL_DAYS}-day free trial</Link>
+            <Link href={DEMO_PATH}>Book a demo</Link>
           </Button>
           <Button asChild size="lg" variant="outline">
             <a href={CONFIG.SALES_URL}>Talk to sales</a>
@@ -475,10 +476,10 @@ export function PricingCalculator() {
 
       <ul className="pricing-footnotes story-muted">
         <li>
-          Price depends only on your total records, counted across every system you connect,
-          Salesforce and any other supported system combined. Records are the rows in the objects
-          you choose to scan, such as leads, contacts, accounts and custom objects; activities,
-          tasks and other objects we do not process are not counted.
+          Price depends only on your total records, counted across every system you connect, added
+          together. A record is one person or company record a system sends: counted once however
+          often it is re-delivered or updated, and never for activities, tasks or other data we do
+          not resolve.
         </li>
         <li>
           Records are counted at signup and again at renewal. In between, each tier has a{" "}

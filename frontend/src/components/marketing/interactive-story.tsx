@@ -9,6 +9,7 @@ import { UsageStream } from "./demo/usage-stream";
 import { AuditStory } from "./demo/audit-story";
 import { SourceLogo, sourceBrand } from "./demo/source-logo";
 import {
+  CUSTOM_SOURCES,
   DEMO_DATASETS,
   SOURCE_NAMES,
   DEFAULT_VOLUME_POSITION,
@@ -74,11 +75,11 @@ export function InteractiveStory() {
               <span aria-hidden="true">{sources.includes(i) ? "−" : "+"}</span>
               <SourceLogo name={name} size={14} />
               {name}
-              {name === "ZoomInfo" ? "*" : ""}
+              {CUSTOM_SOURCES.has(name) ? "*" : ""}
             </button>
           ))}
         </div>
-        <p>* ZoomInfo is a proposed custom integration.</p>
+        <p>* A custom integration, scoped and built with you.</p>
       </div>
       <VolumeControl id={`${id}-volume`} position={volumePosition} onChange={setVolumePosition} />
       <p role="status" style={{ visibility: auditing ? "visible" : "hidden" }}>

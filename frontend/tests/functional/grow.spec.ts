@@ -440,7 +440,7 @@ test.describe("new-source wizard", () => {
     await expect(page.getByTestId("duplicates-page")).toBeVisible();
   });
 
-  test("save draft only leaves the config for operator review", async ({ page }, testInfo) => {
+  test("save draft only leaves the config for an admin to publish", async ({ page }, testInfo) => {
     const org = wizardOrg(testInfo.project.name);
     await login(page, USERS.admin);
     await walkToReview(page, org, `erp_draft_${testInfo.project.name.replaceAll("-", "_")}`);

@@ -97,7 +97,7 @@ export const POSTS: readonly Post[] = [
         heading: "Finding them",
         paragraphs: [
           "Treat Leads and Contacts as two sources describing the same set of people. In DupeZero, that means bringing both into one people dataset and resolving them together.",
-          "Emails are cleaned before they are compared, so capitals and plus tags do not hide a match, and common nicknames are matched to full names. Each proposed match shows which fields agreed and which did not, so a person can decide the close calls. Then decide, case by case, whether to convert the Lead or retire it.",
+          "Emails are cleaned before they are compared, so capitals and plus tags do not hide a match, and common nicknames are matched to full names. Each proposed match shows which fields agreed and which did not, so a person can decide the close calls. Then decide, case by case, whether to convert the Lead into the existing Contact or retire it; DupeZero can carry out an approved conversion in Salesforce.",
         ],
       },
     ],

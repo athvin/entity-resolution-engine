@@ -67,6 +67,12 @@ function ApiReferencePageContent() {
             against. The <Link href="/docs">developer guide</Link> walks the workflow; this page is
             the detail.
           </p>
+          <p data-testid="api-not-open">
+            <strong>The public endpoint is not open yet.</strong> Keys can be created today, and
+            this contract is the one the server is built against, but there is no API origin a
+            customer can reach from outside DupeZero yet. The steps below are how a connection will
+            work once it opens; until then, the web application is how you use DupeZero.
+          </p>
           <p>
             The document itself is at{" "}
             <Link href="/api/openapi" prefetch={false}>
@@ -87,8 +93,8 @@ function ApiReferencePageContent() {
               within its own organization and never above its role.
             </li>
             <li>
-              <strong>Make the first call.</strong> Read your organization back. A 200 means the
-              key, the origin and the organization name are all right.
+              <strong>Make the first call</strong>, once the endpoint opens. Read your organization
+              back. A 200 means the key, the origin and the organization name are all right.
             </li>
           </ol>
           <CodeExample label="First call">{`export ER_API_ORIGIN='https://your-api.example.com'

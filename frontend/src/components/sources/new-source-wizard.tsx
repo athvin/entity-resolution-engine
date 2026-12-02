@@ -594,8 +594,9 @@ export function NewSourceWizard({ org }: { org: string }) {
               the Sources page to run the pipeline over it.
             </p>
             <p className="text-muted-foreground">
-              Match preview before commit ("would merge / would review") still needs the engine's
-              score-only mode and remains on the roadmap. Your mapping is saved — nothing to redo.
+              Once records have landed, <strong>Duplicates → Match preview</strong> dry-runs the
+              model over them and shows what it would merge and what it would send to review,
+              writing nothing. Your mapping is saved — nothing to redo.
             </p>
           </CardContent>
         </Card>
@@ -924,7 +925,7 @@ export function NewSourceWizard({ org }: { org: string }) {
             <CardDescription>
               "Activate & run" publishes this config, uploads {state.fileName || "your sample"}, and
               queues the pipeline so you can watch the data cluster. "Save draft only" leaves a
-              draft for operator review instead.
+              draft for an admin to publish from Settings → Config instead.
             </CardDescription>
           </CardHeader>
           <CardContent className="p-4 pt-2">

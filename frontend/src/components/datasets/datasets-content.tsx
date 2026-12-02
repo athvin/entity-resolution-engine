@@ -211,7 +211,7 @@ export function DatasetsContent({ org }: { org: string }) {
                             size="sm"
                             disabled
                             data-testid={`purge-${dataset.name}`}
-                            title="purge (drop the dataset's lake and its rows) is deliberately unimplemented — roadmap, as at the org level"
+                            title="Deleting a dataset is not available from this screen yet. Ask us to delete one: deletion keeps a seven-day grace period."
                           >
                             Purge
                           </Button>

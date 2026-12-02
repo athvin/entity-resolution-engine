@@ -20,7 +20,7 @@ export const metadata = pageMetadata({
   path: "/features/golden-records",
   title: "Golden records",
   description:
-    "One record per person or company, built by field rules you choose, traceable to every source record behind it, and written back to the systems it came from.",
+    "One record per person or company, built by field rules you choose, traceable to every source record behind it, written back into Salesforce and exported anywhere else.",
 });
 
 /**
@@ -121,17 +121,16 @@ export default function GoldenRecordsPage() {
 
       <Section
         id="out"
-        title="Clean records go back where they came from."
+        title="Clean records go where they are needed."
         intro={
           <>
             <p>
-              Golden records are written back to the systems they came from, so your Salesforce org
-              and your other connected systems all hold the same deduplicated data.
+              Golden records are written back into your Salesforce org, each change previewed,
+              approved and recorded in a journal that can undo it.
             </p>
             <p>
-              You can also download a filtered set of golden records as CSV, up to 10,000 per
-              download, or have DupeZero notify your systems by signed webhook when records are
-              created, merged or split.
+              Every other system takes them as a CSV download of a filtered set, up to 10,000 per
+              download, or hears by signed webhook when records are created, merged or split.
             </p>
           </>
         }

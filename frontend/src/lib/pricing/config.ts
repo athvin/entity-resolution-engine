@@ -95,10 +95,12 @@ export const PRICING_CONFIG = {
   SLIDER_STEPS: 1_000,
   DEFAULT_RECORDS: 750_000,
 
-  /** Calls to action. Placeholders: replace before launch. */
-  TRIAL_URL: "/app",
+  /**
+   * Calls to action. There is no self-serve sign-up (accounts are created by
+   * invitation), so the primary action books a demo rather than promising a
+   * trial nothing can start.
+   */
   SALES_URL: "mailto:sales@dupezero.com",
-  TRIAL_DAYS: 14,
 
   /** Footnote figures. */
   SOFT_BUFFER_BP: 1_000,
