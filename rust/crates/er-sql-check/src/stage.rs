@@ -279,6 +279,16 @@ mod tests {
                 "int_std_records output missing {required}: {int_cols:?}"
             );
         }
+
+        // The staged rendering resolve standardizes its probe with (#1429)
+        // plans to the same columns.
+        let staged = er_standardize::int_std_records_sql_staged(
+            &config,
+            "lake.main.raw_records",
+            "nickname_variants",
+            "2000-01-01 00:00:00",
+        );
+        assert_eq!(plan_stage(&catalog, &staged), int_cols);
     }
 
     /// The account standardize fixture (account-shaped sources/column maps),
@@ -297,6 +307,16 @@ mod tests {
             "2000-01-01 00:00:00",
         );
         let cols = plan_stage(&catalog, &int_std);
+        let staged = er_standardize::acct_int_std_records_sql_staged(
+            &config,
+            "lake.main.raw_records",
+            "2000-01-01 00:00:00",
+        );
+        assert_eq!(
+            plan_stage(&catalog, &staged),
+            cols,
+            "the staged rendering (#1429)"
+        );
         for required in [
             "id",
             "record_key",
