@@ -136,17 +136,29 @@ const decodeCursor = (cursor) => JSON.parse(Buffer.from(cursor, "base64url").toS
  * be claiming something about the server that is not true.
  */
 const MOCK_STAGES = {
-  run_all_full: ["init", "ingest", "standardize", "match", "reconcile", "assemble", "finish"],
+  // The compiled graphs' task order (`er-server/src/dags/mod.rs`), `golden`
+  // included: it is its own task between `reconcile` and `assemble`.
+  run_all_full: [
+    "init",
+    "ingest",
+    "standardize",
+    "match",
+    "reconcile",
+    "golden",
+    "assemble",
+    "finish",
+  ],
   run_all_incremental: [
     "init",
     "ingest",
     "standardize",
     "match",
     "reconcile",
+    "golden",
     "assemble",
     "finish",
   ],
-  correct: ["init", "reconcile", "assemble", "finish"],
+  correct: ["init", "reconcile", "golden", "assemble", "finish"],
   lake_maintain: ["reconcile_schema", "maintain"],
   lake_migrate: ["reconcile_schema"],
   profile: ["reconcile_schema", "profile"],
@@ -156,8 +168,11 @@ const MOCK_STAGES = {
     "init",
     "apply_staged",
     "reconcile",
+    "golden",
     "assemble",
     "settle_actions",
+    "write_back_scan",
+    "emit_write_back",
     "finish",
   ],
   apply_approved: ["stage_approved"],
@@ -347,10 +362,139 @@ const MOCK_CONTROL_TASKS = new Set([
   "register_model",
   "drain_actions",
   "settle_actions",
+  "emit_write_back",
   "create_catalog",
   "activate",
   "stage_approved",
 ]);
+
+/**
+ * How long each task took, in seconds, so a finished ledger has a shape to
+ * replay: the match is the long one, as it is on a real corpus. A task not
+ * listed takes four seconds. Deterministic, for the visual baselines.
+ */
+const MOCK_TASK_SECONDS = {
+  reconcile_schema: 2,
+  init: 3,
+  ingest: 12,
+  standardize: 41,
+  match: 108,
+  reconcile: 22,
+  golden: 15,
+  assemble: 9,
+  finish: 2,
+  train: 96,
+  register_model: 1,
+  drain_actions: 1,
+  apply_staged: 6,
+  settle_actions: 1,
+  write_back_scan: 5,
+  emit_write_back: 1,
+  profile: 18,
+  maintain: 30,
+};
+
+/** How long `match` waited for a machine once ready: the one wait worth saying. */
+const MOCK_WAIT_SECONDS = { match: 48 };
+
+const MOCK_RUN_START = Date.parse("2026-01-01T00:00:00Z");
+
+/**
+ * What a finished task reports, in the server's own shapes
+ * (`er-server/src/dags/tasks.rs`): `counters` as each body writes them, and
+ * `output` as `er-dag` serializes it — a lake hand-off as
+ * `{ edge, snapshot_end, rows }`, a plan as `{ plan, doc }`. The BFF narrows
+ * both (`lib/domain/task-facts.ts`), so the mock serves them raw, as the
+ * server does, including fields the BFF must drop.
+ */
+function mockReport(job, task) {
+  const mode = job.kind === "run_all_incremental" ? "incremental" : "full";
+  const lake = (edge) => ({ edge, snapshot_end: 12, rows: 0 });
+  switch (task) {
+    case "init":
+      return {
+        counters: {
+          deliveries: job.kind.startsWith("run_all") ? 2 : 0,
+          members: 1,
+          promoted: false,
+        },
+        output: {
+          plan: "run_plan",
+          doc: {
+            mode,
+            rebuild_reason:
+              job.kind === "correct" || job.kind === "apply_corrections" ? "correction_pass" : null,
+            model_version: "trained-01jm000000000000000000000a",
+            tf_snapshot_id: "tf-1",
+            lexicon_hash: null,
+            snapshot_start: 11,
+            run_at: "2026-01-01 00:00:00",
+            corpus_records: 812,
+          },
+        },
+      };
+    case "ingest":
+      return { counters: { deliveries: 2 }, output: lake("landed") };
+    case "match":
+      return { counters: { mode, members: 1, segment: null }, output: lake("scored") };
+    case "finish":
+      return {
+        counters: {},
+        output: {
+          plan: "finish_report",
+          doc: {
+            settled: "closed",
+            entity_counts: [
+              { event_type: "created", n: 3 },
+              { event_type: "member_added", n: 2 },
+              { event_type: "merged", n: 1 },
+            ],
+            snapshot: 12,
+          },
+        },
+      };
+    case "train":
+      return {
+        counters: {
+          labels_used: 24,
+          em_sessions: 2,
+          em_converged: true,
+          em_max_iterations: 14,
+          em_not_converged: [],
+          levels_fully_measured: false,
+          levels_defaulted: ["family_name / exact (m and u)"],
+          full_agreement_bits: 41.6,
+          bits_per_field: ["email 22.3 bits", "family_name 11.2 bits", "phone 8.1 bits"],
+          assumed_scale_diverges: false,
+        },
+        output: { plan: "trained_model", doc: {} },
+      };
+    case "drain_actions":
+      // The drained payloads ride this output on the server (`DrainedActions`):
+      // exactly what the BFF must never pass to a viewer.
+      return {
+        counters: { drained: 1 },
+        output: {
+          plan: "drained_actions",
+          doc: {
+            action_ids: ["act-1"],
+            actions: [{ id: "act-1", payload: { record_key: "crm:1" } }],
+          },
+        },
+      };
+    case "apply_staged":
+      return { counters: { applied: 1 }, output: { plan: "applied_actions", doc: {} } };
+    case "write_back_scan":
+      return { counters: { write_back: 1 }, output: { plan: "write_back", doc: {} } };
+    case "profile":
+      return {
+        counters: { columns_profiled: 8, rows_read: 812, findings: 2 },
+        output: lake("profiled"),
+      };
+    default:
+      return { counters: {}, output: lake(task) };
+  }
+}
 
 /**
  * One job's task ledger, derived from the job's own state.
@@ -391,6 +535,17 @@ function mockTasks(job, clearedFrom, advancing) {
             : typeof advancing?.[job.id] === "number"
               ? advancing[job.id]
               : Math.min(2, stages.length - 1);
+  // Each task's stamps, laid end to end from a fixed start: a replay of a
+  // finished mock run has the shape of a real one.
+  let clock = MOCK_RUN_START;
+  const stamps = stages.map((task) => {
+    const wait = (MOCK_WAIT_SECONDS[task] ?? 0) * 1000;
+    const ran = (MOCK_TASK_SECONDS[task] ?? 4) * 1000;
+    const ready = new Date(clock).toISOString();
+    const started = new Date(clock + wait).toISOString();
+    clock += wait + ran;
+    return { ready, started, finished: new Date(clock).toISOString() };
+  });
   return stages.map((task, i) => {
     const settled = i < frontier;
     const isFrontier = i === frontier;
@@ -407,8 +562,12 @@ function mockTasks(job, clearedFrom, advancing) {
       // the teardown runs anyway.
       taskState = task === TEARDOWN_TASK ? "succeeded" : "upstream_failed";
     }
+    const launched = taskState !== "none" && taskState !== "upstream_failed";
+    const finished = settled || taskState === "succeeded";
+    const report = finished ? mockReport(job, task) : null;
     return {
       id: `${job.id}-${task}`,
+      job_id: job.id,
       task_id: task,
       kind: MOCK_CONTROL_TASKS.has(task) ? "control" : "pod",
       state: taskState,
@@ -418,12 +577,21 @@ function mockTasks(job, clearedFrom, advancing) {
       error_class: taskState === "failed" ? (job.error_class ?? "internal") : null,
       error_detail: taskState === "failed" ? (job.error_detail ?? null) : null,
       resource_class: MOCK_CONTROL_TASKS.has(task) ? null : "M",
+      escalated_from: null,
       // An upstream-failed task never launched, so it has no stamps either.
-      launches: taskState === "none" || taskState === "upstream_failed" ? 0 : 1,
+      launches: launched ? 1 : 0,
       max_tries: 2,
-      started_at:
-        taskState === "none" || taskState === "upstream_failed" ? null : "2026-01-01T00:00:00Z",
-      finished_at: settled || taskState === "succeeded" ? "2026-01-01T00:00:05Z" : null,
+      outcome: finished ? "done" : null,
+      termination_reason: null,
+      // The work order and pod identity the server serves and the BFF drops.
+      input: launched ? { run_id: job.id, params: job.params ?? {} } : null,
+      pod_name: launched && !MOCK_CONTROL_TASKS.has(task) ? `er-t-${task}-pod` : null,
+      counters: report?.counters ?? null,
+      output: report?.output ?? null,
+      scheduled_at: launched ? stamps[i].ready : null,
+      queued_at: launched ? stamps[i].ready : null,
+      started_at: launched ? stamps[i].started : null,
+      finished_at: finished ? stamps[i].finished : null,
     };
   });
 }

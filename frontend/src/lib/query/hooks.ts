@@ -4,6 +4,7 @@ import { useEffect, useRef } from "react";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { arrowFetch, bffFetch } from "@/lib/api/client";
+import type { TaskFacts } from "@/lib/domain/task-facts";
 import type { AcctGoldenRecord } from "@/lib/entities/bindings/AcctGoldenRecord";
 import type { GoldenRecord as PersonGoldenRecord } from "@/lib/entities/bindings/GoldenRecord";
 import { decodeGoldenTable } from "@/lib/entities/golden-page";
@@ -256,6 +257,18 @@ export interface TaskRow {
   max_tries: number;
   started_at: string | null;
   finished_at: string | null;
+  /**
+   * The rest of the BFF's narrowed row (`lib/domain/task-facts.ts`,
+   * `LedgerTask`). Optional so a fixture written before them still type-checks;
+   * the route always sends them.
+   */
+  escalated_from?: string | null;
+  outcome?: string | null;
+  termination_reason?: string | null;
+  scheduled_at?: string | null;
+  queued_at?: string | null;
+  /** What the task reported about its own work, allowlisted by the BFF. */
+  facts?: TaskFacts;
 }
 
 /**
