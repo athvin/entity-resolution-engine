@@ -12,10 +12,41 @@ use anyhow::Context as _;
 use dedupe_core::session::Session;
 use er_config::{Config, SourceSpec};
 use er_std::sql::{
-    address_parse, company_name, company_name_norm, company_variants, domain, domain_norm,
-    email_norm, lowercase_trim, name_norm, name_variants, null_semantics, parse_date, phone_e164,
-    source_metadata,
+    Inline, Share, Staged, address_parse_in, company_name_in, company_name_norm_in,
+    company_variants_in, domain_in, domain_norm_in, email_norm_in, lowercase_trim, name_norm_in,
+    name_variants_in, null_semantics_in, parse_date_in, phone_e164_in, source_metadata,
 };
+
+/// How an arm renders the values its normalizers read more than once (#1429).
+///
+/// The corpus is standardized `Inline`, the text this stage has always run.
+/// Resolve standardizes one record per request, where planning and evaluating
+/// every inlined copy was most of the request, so it renders the same
+/// normalizers `Staged`: each repeated value computed once, below the
+/// projection that reads it. Both come from the same generators, so they
+/// cannot drift apart; `staged_standardization_equals_inline` holds them equal.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Rendering {
+    Inline,
+    Staged,
+}
+
+/// One arm's `select` over `raw_table`, filtered to `source`: `projection` read
+/// straight from the source rows, or from `staged`'s projections over them.
+fn arm_select(projection: &str, raw_table: &str, source: &str, staged: Option<&Staged>) -> String {
+    let source = single_quote(source);
+    match staged {
+        None => {
+            format!("select\n    {projection}\nfrom {raw_table}\nwhere source_system = '{source}'")
+        }
+        Some(staged) => format!(
+            "select\n    {projection}\nfrom {}",
+            staged.wrap(&format!(
+                "(select * from {raw_table} where source_system = '{source}')"
+            ))
+        ),
+    }
+}
 
 /// The `int_std_records` payload columns, in S5 order (`record_key` is computed
 /// in the final projection and prepended, so it is not in this list).
@@ -114,6 +145,7 @@ fn stg_arm(
     config: &Config,
     raw_table: &str,
     lexicon: &str,
+    rendering: Rendering,
 ) -> String {
     let std_version = single_quote(&config.versions.std_version);
     let region = &config.standardization.phone_default_region;
@@ -126,44 +158,83 @@ fn stg_arm(
         .collect();
     let excluded = metadata_excluded(spec);
     let excluded_refs: Vec<&str> = excluded.iter().map(String::as_str).collect();
+    let mut inline = Inline;
+    let mut staged = Staged::default();
+    let share: &mut dyn Share = match rendering {
+        Rendering::Inline => &mut inline,
+        Rendering::Staged => &mut staged,
+    };
     // One place that both extracts a mapped column and applies its cleanse
     // rules, so no attribute can silently skip the transforms.
-    let raw = |attribute: &str| transformed(config, attribute, field(&spec.columns[attribute]));
+    let mut raw = |attribute: &str| {
+        share.share(transformed(
+            config,
+            attribute,
+            field(&spec.columns[attribute]),
+        ))
+    };
+    let given_name = raw("given_name");
+    let family_name = raw("family_name");
+    let email = raw("email");
+    let phone = raw("phone");
+    let address_line = raw("address_line");
+    let addr_city = raw("addr_city");
+    let addr_region = raw("addr_region");
+    let addr_postal = raw("addr_postal");
+    let birth_date = raw("birth_date");
 
-    format!(
-        "select\n    source_system,\n    source_record_id,\n    content_hash,\n    '{std_version}' as std_version,\n    \
+    let projection = format!(
+        "source_system,\n    source_record_id,\n    content_hash,\n    '{std_version}' as std_version,\n    \
          {} as given_name,\n    {} as family_name,\n    {} as name_variants,\n    {},\n    {},\n    {},\n    \
          {} as birth_date,\n    {} as metadata,\n    try_cast({} as timestamp) as updated_at_source,\n    \
-         ingest_batch_id,\n    ingested_at\nfrom {raw_table}\nwhere source_system = '{}'",
-        name_norm(&raw("given_name")),
-        name_norm(&raw("family_name")),
+         ingest_batch_id,\n    ingested_at",
+        name_norm_in(share, &given_name),
+        name_norm_in(share, &family_name),
         // `name_variants` reads the given name too, so it sees the SAME cleansed
         // value the normalizer does — otherwise a nickname expansion could come
         // from the raw spelling and the two would disagree about one record.
-        name_variants(&raw("given_name"), lexicon),
-        email_norm(&raw("email"), strip_plus, &placeholders),
-        phone_e164(&raw("phone"), region),
-        address_parse(
-            &raw("address_line"),
-            &raw("addr_city"),
-            &raw("addr_region"),
-            &raw("addr_postal"),
-        ),
-        parse_date(&raw("birth_date"), &spec.date_format),
+        name_variants_in(share, &given_name, lexicon),
+        email_norm_in(share, &email, strip_plus, &placeholders),
+        phone_e164_in(share, &phone, region),
+        address_parse_in(share, &address_line, &addr_city, &addr_region, &addr_postal),
+        parse_date_in(share, &birth_date, &spec.date_format),
         source_metadata("payload", &excluded_refs),
         field(&spec.updated_at_column),
-        single_quote(source),
+    );
+    arm_select(
+        &projection,
+        raw_table,
+        source,
+        (rendering == Rendering::Staged).then_some(&staged),
     )
 }
 
 /// The `stg_records` SQL: one union arm per source, in sorted source order.
 #[must_use]
 pub fn stg_records_sql(config: &Config, raw_table: &str, lexicon: &str) -> String {
+    stg_records_sql_rendered(config, raw_table, lexicon, Rendering::Inline)
+}
+
+fn stg_records_sql_rendered(
+    config: &Config,
+    raw_table: &str,
+    lexicon: &str,
+    rendering: Rendering,
+) -> String {
     let mut sources: Vec<&String> = config.sources.keys().collect();
     sources.sort();
     sources
         .iter()
-        .map(|source| stg_arm(source, &config.sources[*source], config, raw_table, lexicon))
+        .map(|source| {
+            stg_arm(
+                source,
+                &config.sources[*source],
+                config,
+                raw_table,
+                lexicon,
+                rendering,
+            )
+        })
         .collect::<Vec<_>>()
         .join("\nunion all\n")
 }
@@ -181,8 +252,31 @@ pub fn int_std_records_sql(
     lexicon: &str,
     run_at: &str,
 ) -> String {
+    int_std_records_sql_rendered(config, raw_table, lexicon, run_at, Rendering::Inline)
+}
+
+/// [`int_std_records_sql`] with each source's repeated values computed once
+/// (`Rendering::Staged`): the same rows, for a caller that standardizes one
+/// record per statement, where planning the inlined copies dominates (#1429).
+#[must_use]
+pub fn int_std_records_sql_staged(
+    config: &Config,
+    raw_table: &str,
+    lexicon: &str,
+    run_at: &str,
+) -> String {
+    int_std_records_sql_rendered(config, raw_table, lexicon, run_at, Rendering::Staged)
+}
+
+fn int_std_records_sql_rendered(
+    config: &Config,
+    raw_table: &str,
+    lexicon: &str,
+    run_at: &str,
+    rendering: Rendering,
+) -> String {
     let payload = STD_PAYLOAD.join(", ");
-    let stg = stg_records_sql(config, raw_table, lexicon);
+    let stg = stg_records_sql_rendered(config, raw_table, lexicon, rendering);
     let run_at = single_quote(run_at);
     let record_key = checked_record_key_sql();
     format!(
@@ -233,6 +327,25 @@ pub fn build_int_std_records_with(
     build_bucketed(session, raw_table, out_table, rows_per_bucket, |raw| {
         int_std_records_sql(config, raw, lexicon, run_at)
     })
+}
+
+/// [`build_int_std_records`] rendered with [`int_std_records_sql_staged`]: the
+/// same table, for resolve's one-record probe (#1429).
+pub fn build_int_std_records_staged(
+    session: &Session,
+    config: &Config,
+    raw_table: &str,
+    lexicon: &str,
+    out_table: &str,
+    run_at: &str,
+) -> anyhow::Result<()> {
+    build_bucketed(
+        session,
+        raw_table,
+        out_table,
+        std_rows_per_bucket(),
+        |raw| int_std_records_sql_staged(config, raw, lexicon, run_at),
+    )
 }
 
 /// Rows of `raw_table` standardized per statement (#558).
@@ -328,54 +441,95 @@ pub const ACCT_STD_PAYLOAD: [&str; 19] = [
 
 /// `null_semantics(lowercase_trim(field))` — the directly-mapped Account address
 /// columns (no `address_line` parse; the Account schema has no addr_number/unit).
-fn addr_passthrough(col: &str) -> String {
-    null_semantics(&lowercase_trim(col))
+fn addr_passthrough(share: &mut dyn Share, col: &str) -> String {
+    null_semantics_in(share, &lowercase_trim(col))
 }
 
 /// One Account `stg_records` union arm: projects `raw_records` through the Account
 /// S4.2 macros into the Account staging shape.
-fn acct_stg_arm(source: &str, spec: &SourceSpec, config: &Config, raw_table: &str) -> String {
+fn acct_stg_arm(
+    source: &str,
+    spec: &SourceSpec,
+    config: &Config,
+    raw_table: &str,
+    rendering: Rendering,
+) -> String {
     let std_version = single_quote(&config.versions.std_version);
     let region = &config.standardization.phone_default_region;
     let excluded = metadata_excluded(spec);
     let excluded_refs: Vec<&str> = excluded.iter().map(String::as_str).collect();
+    let mut inline = Inline;
+    let mut staged = Staged::default();
+    let share: &mut dyn Share = match rendering {
+        Rendering::Inline => &mut inline,
+        Rendering::Staged => &mut staged,
+    };
     // The same one-extraction-point rule as the person arm's `raw` closure:
     // every attribute passes through `transformed`, so an account config's
     // `transforms` block cannot be silently ignored — which it was here until
     // the ignore-words dictionary (#799) made that gap observable.
-    let raw = |attribute: &str| transformed(config, attribute, field(&spec.columns[attribute]));
+    let mut raw = |attribute: &str| {
+        share.share(transformed(
+            config,
+            attribute,
+            field(&spec.columns[attribute]),
+        ))
+    };
     let company = raw("company_name");
-    format!(
-        "select\n    source_system,\n    source_record_id,\n    content_hash,\n    '{std_version}' as std_version,\n    \
+    let domain = raw("domain");
+    let phone = raw("phone");
+    let addr_street = raw("addr_street");
+    let addr_city = raw("addr_city");
+    let addr_region = raw("addr_region");
+    let addr_postal = raw("addr_postal");
+    let projection = format!(
+        "source_system,\n    source_record_id,\n    content_hash,\n    '{std_version}' as std_version,\n    \
          {} as company_name,\n    {} as company_name_norm,\n    {} as company_variants,\n    \
          {} as domain,\n    {} as domain_norm,\n    {},\n    \
          {} as addr_street,\n    {} as addr_city,\n    {} as addr_region,\n    {} as addr_postal,\n    \
          {} as metadata,\n    try_cast({} as timestamp) as updated_at_source,\n    \
-         ingest_batch_id,\n    ingested_at\nfrom {raw_table}\nwhere source_system = '{}'",
-        company_name(&company),
-        company_name_norm(&company),
-        company_variants(&company),
-        domain(&raw("domain")),
-        domain_norm(&raw("domain")),
-        phone_e164(&raw("phone"), region),
-        addr_passthrough(&raw("addr_street")),
-        addr_passthrough(&raw("addr_city")),
-        addr_passthrough(&raw("addr_region")),
-        addr_passthrough(&raw("addr_postal")),
+         ingest_batch_id,\n    ingested_at",
+        company_name_in(share, &company),
+        company_name_norm_in(share, &company),
+        company_variants_in(share, &company),
+        domain_in(share, &domain),
+        domain_norm_in(share, &domain),
+        phone_e164_in(share, &phone, region),
+        addr_passthrough(share, &addr_street),
+        addr_passthrough(share, &addr_city),
+        addr_passthrough(share, &addr_region),
+        addr_passthrough(share, &addr_postal),
         source_metadata("payload", &excluded_refs),
         field(&spec.updated_at_column),
-        single_quote(source),
+    );
+    arm_select(
+        &projection,
+        raw_table,
+        source,
+        (rendering == Rendering::Staged).then_some(&staged),
     )
 }
 
 /// The Account `stg_records` SQL: one union arm per source, sorted source order.
 #[must_use]
 pub fn acct_stg_records_sql(config: &Config, raw_table: &str) -> String {
+    acct_stg_records_sql_rendered(config, raw_table, Rendering::Inline)
+}
+
+fn acct_stg_records_sql_rendered(config: &Config, raw_table: &str, rendering: Rendering) -> String {
     let mut sources: Vec<&String> = config.sources.keys().collect();
     sources.sort();
     sources
         .iter()
-        .map(|source| acct_stg_arm(source, &config.sources[*source], config, raw_table))
+        .map(|source| {
+            acct_stg_arm(
+                source,
+                &config.sources[*source],
+                config,
+                raw_table,
+                rendering,
+            )
+        })
         .collect::<Vec<_>>()
         .join("\nunion all\n")
 }
@@ -385,8 +539,24 @@ pub fn acct_stg_records_sql(config: &Config, raw_table: &str) -> String {
 /// conventions included: content-derived `id` first, run-logical stamps last).
 #[must_use]
 pub fn acct_int_std_records_sql(config: &Config, raw_table: &str, run_at: &str) -> String {
+    acct_int_std_records_sql_rendered(config, raw_table, run_at, Rendering::Inline)
+}
+
+/// [`acct_int_std_records_sql`] with each source's repeated values computed
+/// once: the account twin of [`int_std_records_sql_staged`] (#1429).
+#[must_use]
+pub fn acct_int_std_records_sql_staged(config: &Config, raw_table: &str, run_at: &str) -> String {
+    acct_int_std_records_sql_rendered(config, raw_table, run_at, Rendering::Staged)
+}
+
+fn acct_int_std_records_sql_rendered(
+    config: &Config,
+    raw_table: &str,
+    run_at: &str,
+    rendering: Rendering,
+) -> String {
     let payload = ACCT_STD_PAYLOAD.join(", ");
-    let stg = acct_stg_records_sql(config, raw_table);
+    let stg = acct_stg_records_sql_rendered(config, raw_table, rendering);
     let run_at = single_quote(run_at);
     let record_key = checked_record_key_sql();
     format!(
@@ -416,5 +586,24 @@ pub fn build_acct_int_std_records(
         out_table,
         std_rows_per_bucket(),
         |raw| acct_int_std_records_sql(config, raw, run_at),
+    )
+}
+
+/// [`build_acct_int_std_records`] rendered with
+/// [`acct_int_std_records_sql_staged`]: the same table, for resolve's
+/// one-record probe (#1429).
+pub fn build_acct_int_std_records_staged(
+    session: &Session,
+    config: &Config,
+    raw_table: &str,
+    out_table: &str,
+    run_at: &str,
+) -> anyhow::Result<()> {
+    build_bucketed(
+        session,
+        raw_table,
+        out_table,
+        std_rows_per_bucket(),
+        |raw| acct_int_std_records_sql_staged(config, raw, run_at),
     )
 }

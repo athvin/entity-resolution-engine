@@ -6530,3 +6530,178 @@ fn a_detached_resolve_matches_the_lake_resolve() {
         "the comparison covers the membership join"
     );
 }
+
+/// #1429: what a warm call costs the session er-dev keeps between requests.
+/// p3live is served from a detached corpus on a network filesystem, where a
+/// 411 ms resolve was 227 ms standardizing the one probe record and 138 ms
+/// fetching candidate rows from the data files. Read from DuckDB's own query
+/// and file-system logs, a warm call:
+/// - opens and reads no corpus data file: what it reads is in the session's
+///   external file cache;
+/// - extracts each payload field once while standardizing the probe (the
+///   inline rendering planned `phone` 38 times);
+/// - leaves the session's temp tables and views as it found them (it used to
+///   add three of each, about 400 KB, per call);
+///
+/// and still answers exactly as a resolve through the lake.
+#[test]
+fn a_warm_detached_resolve_reads_no_file_and_standardizes_each_field_once() {
+    if !enabled() {
+        return;
+    }
+    let (session, config, tmp) = run_all_base("resolve_warm");
+    let model_json = std::fs::read_to_string(repo_fixture("model_test_v1.json")).unwrap();
+    let tf_csv = repo_fixture("model_test_v1.tf.csv");
+    let model = er_cli::MatchModel {
+        settings_json: &model_json,
+        tf_csv_path: std::path::Path::new(&tf_csv),
+        model_version: "v0001",
+        tf_snapshot_id: "01JWMDTFSNAP00000000000001",
+    };
+    let lexicon: Vec<(String, String)> = include_str!("fixtures/nickname_variants.csv")
+        .lines()
+        .skip(1)
+        .filter(|l| !l.is_empty())
+        .map(|l| {
+            let (a, b) = l.split_once(',').unwrap();
+            (a.to_string(), b.to_string())
+        })
+        .collect();
+    let payload = serde_json::json!({
+        "crm_id": "LIVE-1",
+        "first_name": "Robert",
+        "last_name": "Chen",
+        "email_address": "robert.chen@example.com",
+        "phone": "(628) 555-0101",
+        "street_address": "1420 Judah Street Apt 5",
+        "city": "San Francisco",
+        "state": "CA",
+        "zip": "94107",
+        "dob": "1985-03-14",
+        "last_modified": "2026-01-01 00:00:00",
+    });
+    let dictionaries = || er_cli::Dictionaries {
+        lexicon: &lexicon,
+        ignore_words: &[],
+    };
+    let shape = |r: &er_cli::ResolveResult| {
+        (
+            r.decision.clone(),
+            r.candidates
+                .iter()
+                .map(|c| {
+                    (
+                        c.record_key.clone(),
+                        c.entity_id.clone(),
+                        format!("{:.9}", c.match_probability),
+                    )
+                })
+                .collect::<Vec<_>>(),
+            r.snapshot,
+        )
+    };
+    let through_lake = er_cli::resolve_record(
+        &session,
+        &config,
+        &model,
+        "crm",
+        &payload,
+        dictionaries(),
+        10,
+    )
+    .unwrap();
+    assert!(!through_lake.candidates.is_empty(), "the probe has matches");
+
+    drop(session);
+    let mut memory =
+        dedupe_core::Session::open_in_memory(dedupe_core::session::SessionOptions::deterministic())
+            .unwrap();
+    er_cli::attach_lake(
+        &mut memory,
+        &tmp.join("catalog.ducklake").to_string_lossy(),
+        &tmp.join("data").to_string_lossy(),
+        None,
+    )
+    .unwrap();
+    let detached = er_cli::detach_corpus(&memory, &config, "stamp-1")
+        .unwrap()
+        .expect("base_10's corpus is plain data files");
+    memory.detach_lake().unwrap();
+    let mut cache = er_cli::ResolveCache::persistent();
+    cache.set_detached(Some(detached));
+    let mut resolve = |memory: &dedupe_core::Session| {
+        er_cli::resolve_record_cached(
+            &mut cache,
+            memory,
+            &config,
+            &model,
+            "crm",
+            &payload,
+            dictionaries(),
+            10,
+        )
+        .unwrap()
+    };
+    // Cold, then warm: the first call builds the key and TF tables and reads
+    // the candidates' files once.
+    for _ in 0..2 {
+        assert_eq!(shape(&resolve(&memory)), shape(&through_lake));
+    }
+
+    let temp_objects = |memory: &dedupe_core::Session| {
+        memory
+            .query_strings(
+                "select (select count(*) from duckdb_tables() where temporary) \
+                      + (select count(*) from duckdb_views() where temporary)",
+            )
+            .unwrap()[0][0]
+            .clone()
+    };
+    let before = temp_objects(&memory);
+    memory
+        .execute_batch(
+            "CALL enable_logging(['QueryLog', 'FileSystem'], level := 'trace'); \
+             CALL truncate_duckdb_logs();",
+        )
+        .unwrap();
+    let warm = resolve(&memory);
+    let logged = |kind: &str| {
+        memory
+            .query_strings(&format!(
+                "select message from duckdb_logs where type = '{kind}'"
+            ))
+            .unwrap()
+            .into_iter()
+            .map(|row| row[0].clone())
+            .collect::<Vec<_>>()
+    };
+    let file_ops = logged("FileSystem");
+    let queries = logged("QueryLog");
+    memory.execute_batch("CALL disable_logging();").unwrap();
+    assert_eq!(shape(&warm), shape(&through_lake));
+
+    let data = tmp.join("data");
+    let data = data.to_string_lossy();
+    let corpus_io: Vec<&String> = file_ops
+        .iter()
+        .filter(|op| op.contains(data.as_ref()))
+        .collect();
+    assert!(
+        corpus_io.is_empty(),
+        "a warm resolve opened or read the corpus files: {corpus_io:#?}"
+    );
+    assert!(
+        queries.iter().any(|q| q.contains("__resolve_std")),
+        "the query log saw the probe's standardization"
+    );
+    for column in config.sources["crm"].columns.values() {
+        let extract = format!("json_extract_string(payload, '{column}')");
+        let copies: usize = queries.iter().map(|q| q.matches(&extract).count()).sum();
+        assert_eq!(copies, 1, "{extract} was planned {copies} times");
+    }
+    assert_eq!(
+        temp_objects(&memory),
+        before,
+        "the call left temp tables or views behind"
+    );
+}
