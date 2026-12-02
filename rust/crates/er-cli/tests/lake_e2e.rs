@@ -6276,24 +6276,50 @@ fn resolve_latency_at_scale() {
         .parse()
         .unwrap();
     let copies = (target / base).max(1);
-    session
-        .execute_batch(&format!(
-            "insert into lake.main.int_std_records
-             select s.* replace (
-                 id || ':s' || i as id,
-                 record_key || ':s' || i as record_key,
-                 content_hash || ':s' || i as content_hash,
-                 chr(97 + (i % 26)::int) || (i // 26) || given_name as given_name,
-                 'x' || i || family_name as family_name,
-                 lpad((i % 99991)::varchar, 5, '0') as addr_postal,
-                 'syn' || i || '.' || email as email,
-                 '+1555' || lpad(i::varchar, 7, '0') as phone_e164,
-                 birth_date - (i % 20000)::int as birth_date
-             )
-             from lake.main.int_std_records s, range(1, {copies}) t(i)
-             where s.record_key not like '%:s%'"
-        ))
-        .unwrap();
+    // er-dev's corpus is about fifteen data files, with a probe's candidates
+    // spread across several of them (#1429). Each insert below writes its own
+    // file, and the first few each carry a copy of the probe's best match.
+    let files: i64 = std::env::var("ER_RESOLVE_FILES")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(15)
+        .max(1);
+    let per_file = ((copies - 1) / files).max(1);
+    for f in 0..files {
+        let (lo, hi) = (1 + f * per_file, (1 + (f + 1) * per_file).min(copies));
+        let planted = if f < 5 {
+            format!(
+                "union all
+                 select s.* replace (
+                     id || ':m{f}' as id,
+                     record_key || ':m{f}' as record_key,
+                     content_hash || ':m{f}' as content_hash
+                 )
+                 from lake.main.int_std_records s where s.record_key = 'crm:C001'"
+            )
+        } else {
+            String::new()
+        };
+        session
+            .execute_batch(&format!(
+                "insert into lake.main.int_std_records
+                 select s.* replace (
+                     id || ':s' || i as id,
+                     record_key || ':s' || i as record_key,
+                     content_hash || ':s' || i as content_hash,
+                     chr(97 + (i % 26)::int) || (i // 26) || given_name as given_name,
+                     'x' || i || family_name as family_name,
+                     lpad((i % 99991)::varchar, 5, '0') as addr_postal,
+                     'syn' || i || '.' || email as email,
+                     '+1555' || lpad(i::varchar, 7, '0') as phone_e164,
+                     birth_date - (i % 20000)::int as birth_date
+                 )
+                 from lake.main.int_std_records s, range({lo}, {hi}) t(i)
+                 where s.record_key not like '%:s%' and s.record_key not like '%:m%'
+                 {planted}"
+            ))
+            .unwrap();
+    }
     let corpus: i64 = session
         .query_strings("select count(*) from lake.main.int_std_records")
         .unwrap()[0][0]
@@ -6531,13 +6557,129 @@ fn a_detached_resolve_matches_the_lake_resolve() {
     );
 }
 
+/// #1429: a session kept attached to its lake (a Postgres catalog) serves its
+/// candidates from an in-memory corpus copy keyed by lake snapshot. It answers
+/// as the uncached lake resolve does, and a write that makes a new snapshot
+/// rebuilds the copy, so a record that lands later is a candidate at once.
+#[test]
+fn a_cached_attached_resolve_matches_the_lake_resolve() {
+    if !enabled() {
+        return;
+    }
+    let (session, config, _tmp) = run_all_base("resolve_attached");
+    let model_json = std::fs::read_to_string(repo_fixture("model_test_v1.json")).unwrap();
+    let tf_csv = repo_fixture("model_test_v1.tf.csv");
+    let model = er_cli::MatchModel {
+        settings_json: &model_json,
+        tf_csv_path: std::path::Path::new(&tf_csv),
+        model_version: "v0001",
+        tf_snapshot_id: "01JWMDTFSNAP00000000000001",
+    };
+    let lexicon: Vec<(String, String)> = include_str!("fixtures/nickname_variants.csv")
+        .lines()
+        .skip(1)
+        .filter(|l| !l.is_empty())
+        .map(|l| {
+            let (a, b) = l.split_once(',').unwrap();
+            (a.to_string(), b.to_string())
+        })
+        .collect();
+    let payload = serde_json::json!({
+        "crm_id": "LIVE-1",
+        "first_name": "Robert",
+        "last_name": "Chen",
+        "email_address": "robert.chen@example.com",
+        "phone": "(628) 555-0101",
+        "street_address": "1420 Judah Street Apt 5",
+        "city": "San Francisco",
+        "state": "CA",
+        "zip": "94107",
+        "dob": "1985-03-14",
+        "last_modified": "2026-01-01 00:00:00",
+    });
+    let dictionaries = || er_cli::Dictionaries {
+        lexicon: &lexicon,
+        ignore_words: &[],
+    };
+    let shape = |r: &er_cli::ResolveResult| {
+        (
+            r.decision.clone(),
+            r.candidates
+                .iter()
+                .map(|c| {
+                    (
+                        c.record_key.clone(),
+                        c.entity_id.clone(),
+                        format!("{:.9}", c.match_probability),
+                    )
+                })
+                .collect::<Vec<_>>(),
+            r.snapshot,
+        )
+    };
+    let uncached = |session: &dedupe_core::Session| {
+        er_cli::resolve_record(
+            session,
+            &config,
+            &model,
+            "crm",
+            &payload,
+            dictionaries(),
+            10,
+        )
+        .unwrap()
+    };
+    let mut cache = er_cli::ResolveCache::persistent();
+    let mut cached = |session: &dedupe_core::Session| {
+        er_cli::resolve_record_cached(
+            &mut cache,
+            session,
+            &config,
+            &model,
+            "crm",
+            &payload,
+            dictionaries(),
+            10,
+        )
+        .unwrap()
+    };
+    let before = uncached(&session);
+    for _ in 0..2 {
+        assert_eq!(shape(&cached(&session)), shape(&before));
+    }
+
+    // A new snapshot: a copy of the probe's best match lands in the lake.
+    session
+        .execute_batch(
+            "insert into lake.main.int_std_records
+             select s.* replace (
+                 id || ':late' as id,
+                 record_key || ':late' as record_key,
+                 content_hash || ':late' as content_hash
+             )
+             from lake.main.int_std_records s where s.record_key = 'crm:C001'",
+        )
+        .unwrap();
+    let after = uncached(&session);
+    assert!(
+        after
+            .candidates
+            .iter()
+            .any(|c| c.record_key == "crm:C001:late"),
+        "the late record is a candidate through the lake: {after:?}"
+    );
+    assert_eq!(shape(&cached(&session)), shape(&after));
+}
+
 /// #1429: what a warm call costs the session er-dev keeps between requests.
 /// p3live is served from a detached corpus on a network filesystem, where a
 /// 411 ms resolve was 227 ms standardizing the one probe record and 138 ms
 /// fetching candidate rows from the data files. Read from DuckDB's own query
 /// and file-system logs, a warm call:
-/// - opens and reads no corpus data file: what it reads is in the session's
-///   external file cache;
+/// - opens and reads no corpus data file, and runs no `read_parquet` at all:
+///   its candidates come out of the session's in-memory corpus copy. Serving
+///   the files' bytes from cache was not enough, because decoding even one row
+///   decodes its whole row group, and er-dev's candidates spanned several files;
 /// - extracts each payload field once while standardizing the probe (the
 ///   inline rendering planned `phone` 38 times);
 /// - leaves the session's temp tables and views as it found them (it used to
@@ -6693,6 +6835,14 @@ fn a_warm_detached_resolve_reads_no_file_and_standardizes_each_field_once() {
     assert!(
         queries.iter().any(|q| q.contains("__resolve_std")),
         "the query log saw the probe's standardization"
+    );
+    let parquet: Vec<&String> = queries
+        .iter()
+        .filter(|q| q.contains("read_parquet"))
+        .collect();
+    assert!(
+        parquet.is_empty(),
+        "a warm resolve decoded Parquet: {parquet:#?}"
     );
     for column in config.sources["crm"].columns.values() {
         let extract = format!("json_extract_string(payload, '{column}')");

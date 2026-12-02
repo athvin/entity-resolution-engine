@@ -137,7 +137,9 @@ pub(super) fn derive(
         } else if type_name(ty).is_some_and(|name| {
             matches!(
                 name.as_str(),
-                "Principal" | "State" | "Path" | "Query" | "RawQuery" | "HeaderMap"
+                // `Extension` carries server-side request state (#1429's reused
+                // key-auth connection), never client input.
+                "Principal" | "State" | "Path" | "Query" | "RawQuery" | "HeaderMap" | "Extension"
             )
         }) {
             None

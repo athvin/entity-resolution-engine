@@ -137,18 +137,35 @@ What each call now does:
   the same to plan and run as its expression tree is large.
   `staged_standardization_equals_inline` holds both renderings to the same rows
   over every er-std golden input.
-- **No file I/O on a warm detached call.** `detach_corpus` turns on DuckDB's
-  external file cache for local files (`cache_local_files`, with
-  `validate_external_file_cache = 'VALIDATE_REMOTE'`) and the Parquet metadata
-  cache. It also pins `parquet_prefetch_column_gap`, because the cost model
-  that would tune it opens the file. DuckLake data files are write-once and the
-  session re-lists them on every catalog change, so local entries need no
-  revalidation. The corpus view is registered once per listing, not per call.
+- **An in-memory corpus copy.** On each corpus change, the session copies the
+  whole standardized corpus with its precomputed blocking keys into
+  `__resolve_cache.main.corpus`, an `ATTACH ':memory:' … (COMPRESS)` database,
+  and indexes the keys. A call's indexed lookups return its candidates' rows
+  directly, so a warm call reads no Parquet on either path. The detached
+  corpus view is registered once per listing.
+  - Reading even one row from a Parquet file decodes its whole row group.
+    p3live's candidates sat in several of its ~15 files, so #1515's file cache
+    removed the EFS reads but not the decode: 123 ms of prefilter on one CPU.
+    Filtering the copy by row id also scans every row group holding a
+    candidate; only an index fetch avoids it.
+  - At 780k records the copy holds 215 MiB compressed (531 MiB as a temp
+    table) and takes about 2.4 s to build locally, once per corpus change. It
+    logs `resolve corpus cached` with its rows and memory.
 - **Nothing left behind.** Each call drops the views and scored tables it
   created. Without this, a kept session grew by three of each, about 400 KB,
   on every call.
   `a_warm_detached_resolve_reads_no_file_and_standardizes_each_field_once`
-  asserts all three from DuckDB's own query and file-system logs.
+  asserts all three from DuckDB's own query and file-system logs, including
+  that a warm call runs no `read_parquet`.
+- **One Postgres connection per request.** The route opts in with a
+  `ReuseKeyAuth` layer. The key extractor then keeps its connection and the
+  org row it already read (`KeyAuth`), and the handler reuses both instead of
+  reconnecting over TLS and re-reading the org by name. Other routes still drop
+  the authenticating connection at once.
+- **Where the time goes.** `resolve request timings` logs `auth_ms` (the key
+  check, connection included), `lookup_ms` (the dataset read) and
+  `blocking_ms`. `resolve timings` adds `setup_ms` (before its own clock
+  starts) and the prefilter's `prefilter_keys_ms` and `prefilter_lookup_ms`.
 
 Measured locally by `resolve_latency_at_scale`, an ignored er-cli test, at
 519,984 synthetic records with distinct blocking keys. The machine was loaded,
@@ -212,6 +229,18 @@ The local prefilter barely moves because a local SSD makes the fetch cheap.
 The cache targets EFS, where the fetch cost 138 ms. A warm call now opens no
 corpus file, which the guard test proves locally. The er-dev re-measurement
 that confirms the saving belongs to #1429.
+
+The er-dev pass on that build (`a1dd29d5`) confirmed standardize at 28.3 ms.
+The prefilter only fell to 123 ms p50, which was the row-group decode
+described above. `resolve_latency_at_scale` now writes its corpus in 15 files
+with the probe's matches planted in several (`ER_RESOLVE_FILES`). On that
+shape, local, one thread, p50 / p95 in ms:
+
+| Phase | Before (`a1dd29d5`) | After |
+|---|---|---|
+| `prefilter_ms` | 25.2 / 25.9 | 8.1 / 9.2 |
+| of which the candidate fetch | 21.1 / 21.7 | 6.0 / 6.8 |
+| end-to-end call | 87 / 90 | 69 / 73 |
 
 ## Config publish is an analysis step
 
