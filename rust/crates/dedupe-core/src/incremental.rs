@@ -112,6 +112,12 @@ pub fn predict_between(
     );
     let out = session.materialize(&p)?;
     session.drop_table(&blocked)?;
+    // The closure was read only by the blocked pairs above. A long-lived
+    // session (online resolve) calls this per request, so leaving it would grow
+    // the session on every call (#1429).
+    if let Some(a) = &ancestors {
+        session.drop_table(a)?;
+    }
     Ok(out)
 }
 

@@ -8,6 +8,126 @@
 //! the macro's whitespace, only its semantics. Region and other `standardization`
 //! settings are resolved at render time (the caller passes them), exactly as the
 //! macros resolve them from the `standardization` var.
+//!
+//! Every generator that reads a value more than once routes it through a
+//! [`Share`]. The plain functions use [`Inline`], which returns the value's own
+//! text, so their output is exactly the text they always rendered; the `_in`
+//! variants take any [`Share`], and [`Staged`] computes each such value once.
+
+/// Where a generator puts a value it reads more than once (#1429).
+///
+/// The generators are text templates, so a value read twice is rendered, and
+/// evaluated, twice, and the copies nest: `null_semantics` reads its input
+/// twice, `name_variants` reads `name_norm` three times, and `phone_e164` reads
+/// its input dozens of times. One person record's standardization rendered 83
+/// copies of its 11 payload fields. DuckDB binds, plans and evaluates every
+/// copy. Over a corpus that cost is per row; for resolve's one-record probe it
+/// was most of the request.
+pub trait Share {
+    /// An expression that evaluates to `expr`: `expr` itself, or a reference
+    /// to where it was computed.
+    fn share(&mut self, expr: String) -> String;
+}
+
+/// Renders a shared value in place: the generators' original text.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct Inline;
+
+impl Share for Inline {
+    fn share(&mut self, expr: String) -> String {
+        expr
+    }
+}
+
+/// Computes each shared value once, as a column of a projection below the one
+/// that reads it, and returns that column's name.
+///
+/// A value's projection is one above the deepest shared value it reads, so
+/// [`Staged::wrap`] nests one projection per level over the input relation.
+/// Identical text is shared once. The answer is the inline rendering's: every
+/// shared value is a deterministic expression that cannot fail (string, list,
+/// regex and date functions over the record's own fields), so computing it
+/// unconditionally rather than inside the CASE branch that reads it changes
+/// nothing but how often it runs.
+#[derive(Debug, Default, Clone)]
+pub struct Staged {
+    /// `(column, expression, level)`, in the order they were shared.
+    values: Vec<(String, String, usize)>,
+}
+
+impl Share for Staged {
+    fn share(&mut self, expr: String) -> String {
+        if is_identifier(&expr) {
+            return expr;
+        }
+        if let Some((column, ..)) = self.values.iter().find(|(_, e, _)| *e == expr) {
+            return column.clone();
+        }
+        // A quoted name cannot be a prefix of another (the closing quote), so
+        // `contains` finds exactly the shared values this one reads.
+        let level = 1 + self
+            .values
+            .iter()
+            .filter(|(column, ..)| expr.contains(column.as_str()))
+            .map(|(.., level)| *level)
+            .max()
+            .unwrap_or(0);
+        let column = format!("\"__std_{}\"", self.values.len());
+        self.values.push((column.clone(), expr, level));
+        column
+    }
+}
+
+impl Staged {
+    /// `relation` (a parenthesized subquery or a table name) with one
+    /// projection per level above it, each adding that level's shared values
+    /// to every column below. A generator's projection selects from this.
+    #[must_use]
+    pub fn wrap(&self, relation: &str) -> String {
+        let depth = self
+            .values
+            .iter()
+            .map(|(.., level)| *level)
+            .max()
+            .unwrap_or(0);
+        let mut from = format!("{relation} as __std_level_0");
+        for level in 1..=depth {
+            let columns = self
+                .values
+                .iter()
+                .filter(|(.., l)| *l == level)
+                .map(|(column, expr, _)| format!("{expr} as {column}"))
+                .collect::<Vec<_>>()
+                .join(",\n    ");
+            from = format!("(select *,\n    {columns}\nfrom {from}) as __std_level_{level}");
+        }
+        from
+    }
+
+    /// How many values are computed once rather than in place.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.values.len()
+    }
+
+    /// Whether nothing was shared.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.values.is_empty()
+    }
+}
+
+/// A bare or double-quoted identifier (a column, or a literal keyword such as
+/// `null`): already as cheap as a reference to it.
+fn is_identifier(expr: &str) -> bool {
+    let bare = expr
+        .strip_prefix('"')
+        .and_then(|e| e.strip_suffix('"'))
+        .unwrap_or(expr);
+    !bare.is_empty()
+        && !bare.starts_with(|c: char| c.is_ascii_digit())
+        && bare.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
 
 /// S4.2 `lowercase_trim(col)`: NFC-normalize, trim, lower, NFC again; `''` -> NULL.
 /// The trailing NFC is load-bearing (lowering can compose a sequence the leading
@@ -25,6 +145,13 @@ pub const NULL_SENTINELS_SQL: &str = "'', 'null', 'n/a', '-', 'unknown'";
 /// else through VERBATIM (presence only; `lowercase_trim` decides spelling).
 #[must_use]
 pub fn null_semantics(col: &str) -> String {
+    null_semantics_in(&mut Inline, col)
+}
+
+/// [`null_semantics`], reading `col` through `share`.
+#[must_use]
+pub fn null_semantics_in(share: &mut dyn Share, col: &str) -> String {
+    let col = share.share(col.to_string());
     format!(
         "case when list_contains([{NULL_SENTINELS_SQL}], lower(trim({col}))) then null else {col} end"
     )
@@ -38,9 +165,16 @@ pub fn null_semantics(col: &str) -> String {
 /// re-prefixed.
 #[must_use]
 pub fn phone_e164(col: &str, region: &str) -> String {
+    phone_e164_in(&mut Inline, col, region)
+}
+
+/// [`phone_e164`], with its repeated values read through `share`.
+#[must_use]
+pub fn phone_e164_in(share: &mut dyn Share, col: &str, region: &str) -> String {
     let region = region.to_uppercase();
-    let present = null_semantics(&lowercase_trim(col));
-    let digits = format!("regexp_replace({present}, '[^0-9]', '', 'g')");
+    let present = null_semantics_in(share, &lowercase_trim(col));
+    let present = share.share(present);
+    let digits = share.share(format!("regexp_replace({present}, '[^0-9]', '', 'g')"));
     let is_e164 = format!("starts_with({present}, '+')");
     let e164_ok = format!("length({digits}) between 7 and 15 and not starts_with({digits}, '0')");
     let region_branches = if region == "US" {
@@ -51,9 +185,9 @@ pub fn phone_e164(col: &str, region: &str) -> String {
     } else {
         String::new()
     };
-    let rendered = format!(
+    let rendered = share.share(format!(
         "case when {is_e164} then case when {e164_ok} then '+' || {digits} end{region_branches} end"
-    );
+    ));
     format!(
         "{rendered} as phone_e164, \
          case when {present} is null then null else {rendered} is not null end as phone_valid"
@@ -67,14 +201,26 @@ pub fn phone_e164(col: &str, region: &str) -> String {
 /// The validity pattern is the S6.1 V16 placeholder pattern in RE2.
 #[must_use]
 pub fn email_norm(col: &str, strip_plus_addressing: bool, placeholders: &[&str]) -> String {
+    email_norm_in(&mut Inline, col, strip_plus_addressing, placeholders)
+}
+
+/// [`email_norm`], with its repeated values read through `share`.
+#[must_use]
+pub fn email_norm_in(
+    share: &mut dyn Share,
+    col: &str,
+    strip_plus_addressing: bool,
+    placeholders: &[&str],
+) -> String {
     let mut normalized = lowercase_trim(col);
     if strip_plus_addressing {
         // Only the first `+...` run of the local part, and only before the `@`.
         normalized = format!("regexp_replace({normalized}, '[+][^@]*@', '@')");
     }
-    let valid = format!(
+    let normalized = share.share(normalized);
+    let valid = share.share(format!(
         "regexp_full_match({normalized}, '[^@[:space:]]+@[^@[:space:]]+[.][^@[:space:]]+')"
-    );
+    ));
     let is_placeholder = if placeholders.is_empty() {
         "false".to_string()
     } else {
@@ -83,7 +229,7 @@ pub fn email_norm(col: &str, strip_plus_addressing: bool, placeholders: &[&str])
             .map(|p| p.replace('\'', "''"))
             .collect::<Vec<_>>()
             .join("', '");
-        format!("{normalized} in ('{literals}')")
+        share.share(format!("{normalized} in ('{literals}')"))
     };
     format!(
         "case when {is_placeholder} or not {valid} then null else {normalized} end as email, \
@@ -97,13 +243,19 @@ pub fn email_norm(col: &str, strip_plus_addressing: bool, placeholders: &[&str])
 /// then `null_semantics` LAST (so the macro is unconditionally idempotent).
 #[must_use]
 pub fn name_norm(col: &str) -> String {
+    name_norm_in(&mut Inline, col)
+}
+
+/// [`name_norm`], with its repeated values read through `share`.
+#[must_use]
+pub fn name_norm_in(share: &mut dyn Share, col: &str) -> String {
     let lowered = lowercase_trim(col);
     let folded = format!("nfc_normalize(strip_accents({lowered}))");
     let separators = format!("regexp_replace({folded}, '[-_]', ' ', 'g')");
     // `''` is one apostrophe to DuckDB; the class is `.` `'` `’` `,`.
     let punctuated = format!("regexp_replace({separators}, '[.''’,]', '', 'g')");
     let collapsed = format!("trim(regexp_replace({punctuated}, '[[:space:]]+', ' ', 'g'))");
-    null_semantics(&format!("nullif({collapsed}, '')"))
+    null_semantics_in(share, &format!("nullif({collapsed}, '')"))
 }
 
 /// The precision a `strptime` format can resolve to (S4.2): `day` if it carries a
@@ -132,10 +284,16 @@ pub fn date_precision(fmt: &str) -> &'static str {
 /// sentinel is absence, not a parse failure.
 #[must_use]
 pub fn parse_date(col: &str, fmt: &str) -> String {
+    parse_date_in(&mut Inline, col, fmt)
+}
+
+/// [`parse_date`], with its repeated values read through `share`.
+#[must_use]
+pub fn parse_date_in(share: &mut dyn Share, col: &str, fmt: &str) -> String {
     if date_precision(fmt) != "day" {
         return "cast(null as date)".to_string();
     }
-    let present = null_semantics(&lowercase_trim(col));
+    let present = null_semantics_in(share, &lowercase_trim(col));
     let escaped = fmt.replace('\'', "''");
     format!("cast(try_strptime({present}, '{escaped}') as date)")
 }
@@ -179,6 +337,18 @@ pub fn source_metadata(payload: &str, excluded: &[&str]) -> String {
 /// literal `null` so a one-input harness can render over an address line alone.
 #[must_use]
 pub fn address_parse(address_line: &str, city: &str, region: &str, postal: &str) -> String {
+    address_parse_in(&mut Inline, address_line, city, region, postal)
+}
+
+/// [`address_parse`], with its repeated values read through `share`.
+#[must_use]
+pub fn address_parse_in(
+    share: &mut dyn Share,
+    address_line: &str,
+    city: &str,
+    region: &str,
+    postal: &str,
+) -> String {
     use crate::address::{ADDRESS_NUMBER_PATTERN, ADDRESS_PO_BOX_PATTERN, ADDRESS_UNIT_PATTERN};
     let stripped = format!(
         "regexp_replace({}, '[.,]', '', 'g')",
@@ -186,23 +356,27 @@ pub fn address_parse(address_line: &str, city: &str, region: &str, postal: &str)
     );
     let collapsed =
         format!("nullif(trim(regexp_replace({stripped}, '[[:space:]]+', ' ', 'g')), '')");
-    let vocabulary = null_semantics(&collapsed);
-    let line = format!(
+    let vocabulary = null_semantics_in(share, &collapsed);
+    let vocabulary = share.share(vocabulary);
+    let line = share.share(format!(
         "case when regexp_full_match({vocabulary}, '{ADDRESS_PO_BOX_PATTERN}') then null else {vocabulary} end"
-    );
+    ));
     let unit = format!("nullif(regexp_extract({line}, '{ADDRESS_UNIT_PATTERN}', 2), '')");
-    let rest = format!("trim(regexp_replace({line}, '{ADDRESS_UNIT_PATTERN}', ''))");
+    let rest = share.share(format!(
+        "trim(regexp_replace({line}, '{ADDRESS_UNIT_PATTERN}', ''))"
+    ));
     let number = format!("nullif(regexp_extract({rest}, '{ADDRESS_NUMBER_PATTERN}', 1), '')");
-    let street =
-        format!("nullif(trim(regexp_replace({rest}, '{ADDRESS_NUMBER_PATTERN}', '')), '')");
+    let street = share.share(format!(
+        "nullif(trim(regexp_replace({rest}, '{ADDRESS_NUMBER_PATTERN}', '')), '')"
+    ));
+    let city = null_semantics_in(share, &lowercase_trim(city));
+    let region = null_semantics_in(share, &lowercase_trim(region));
+    let postal = null_semantics_in(share, &lowercase_trim(postal));
     format!(
         "case when {street} is null then null else {number} end as addr_number, \
          {street} as addr_street, \
          case when {street} is null then null else {unit} end as addr_unit, \
-         {} as addr_city, {} as addr_region, {} as addr_postal",
-        null_semantics(&lowercase_trim(city)),
-        null_semantics(&lowercase_trim(region)),
-        null_semantics(&lowercase_trim(postal)),
+         {city} as addr_city, {region} as addr_region, {postal} as addr_postal"
     )
 }
 
@@ -214,7 +388,14 @@ pub fn address_parse(address_line: &str, city: &str, region: &str, postal: &str)
 /// `lexicon` is the qualified `nickname_variants` relation name.
 #[must_use]
 pub fn name_variants(col: &str, lexicon: &str) -> String {
-    let normalized = name_norm(col);
+    name_variants_in(&mut Inline, col, lexicon)
+}
+
+/// [`name_variants`], with its repeated values read through `share`.
+#[must_use]
+pub fn name_variants_in(share: &mut dyn Share, col: &str, lexicon: &str) -> String {
+    let normalized = name_norm_in(share, col);
+    let normalized = share.share(normalized);
     format!(
         "case when {normalized} is null then cast([] as varchar[]) \
          else list_prepend({normalized}, coalesce(( \
@@ -231,7 +412,13 @@ pub fn name_variants(col: &str, lexicon: &str) -> String {
 /// match key).
 #[must_use]
 pub fn company_name(col: &str) -> String {
-    null_semantics(&lowercase_trim(col))
+    company_name_in(&mut Inline, col)
+}
+
+/// [`company_name`], with its repeated values read through `share`.
+#[must_use]
+pub fn company_name_in(share: &mut dyn Share, col: &str) -> String {
+    null_semantics_in(share, &lowercase_trim(col))
 }
 
 /// Account `company_name_norm` (aggressive match key): lowercase/trim, diacritic
@@ -240,6 +427,12 @@ pub fn company_name(col: &str) -> String {
 /// so the macro is idempotent. NULL in → NULL out.
 #[must_use]
 pub fn company_name_norm(col: &str) -> String {
+    company_name_norm_in(&mut Inline, col)
+}
+
+/// [`company_name_norm`], with its repeated values read through `share`.
+#[must_use]
+pub fn company_name_norm_in(share: &mut dyn Share, col: &str) -> String {
     let lowered = lowercase_trim(col);
     let folded = format!("nfc_normalize(strip_accents({lowered}))");
     let depunct = format!("regexp_replace({folded}, '[.,''’&]', '', 'g')");
@@ -247,7 +440,7 @@ pub fn company_name_norm(col: &str) -> String {
     let collapsed = format!("trim(regexp_replace({spaced}, '[[:space:]]+', ' ', 'g'))");
     let suffix = "(inc|incorporated|llc|corp|corporation|ltd|limited|co|company|gmbh|plc|llp|lp)";
     let desuffixed = format!("trim(regexp_replace({collapsed}, '[[:space:]]{suffix}$', ''))");
-    null_semantics(&format!("nullif({desuffixed}, '')"))
+    null_semantics_in(share, &format!("nullif({desuffixed}, '')"))
 }
 
 /// Account `company_variants`: the `LIST(VARCHAR) NOT NULL` column. Never SQL NULL
@@ -256,7 +449,14 @@ pub fn company_name_norm(col: &str) -> String {
 /// contract, without synonym expansion).
 #[must_use]
 pub fn company_variants(col: &str) -> String {
-    let normalized = company_name_norm(col);
+    company_variants_in(&mut Inline, col)
+}
+
+/// [`company_variants`], with its repeated values read through `share`.
+#[must_use]
+pub fn company_variants_in(share: &mut dyn Share, col: &str) -> String {
+    let normalized = company_name_norm_in(share, col);
+    let normalized = share.share(normalized);
     format!(
         "case when {normalized} is null then cast([] as varchar[]) else list_value({normalized}) end"
     )
@@ -265,7 +465,13 @@ pub fn company_variants(col: &str) -> String {
 /// Account `domain` (light): lowercase/trim + sentinel NULLing, verbatim otherwise.
 #[must_use]
 pub fn domain(col: &str) -> String {
-    null_semantics(&lowercase_trim(col))
+    domain_in(&mut Inline, col)
+}
+
+/// [`domain`], with its repeated values read through `share`.
+#[must_use]
+pub fn domain_in(share: &mut dyn Share, col: &str) -> String {
+    null_semantics_in(share, &lowercase_trim(col))
 }
 
 /// Account `domain_norm`: lowercase/trim, strip `https?://` scheme, a leading
@@ -273,12 +479,18 @@ pub fn domain(col: &str) -> String {
 /// `null_semantics` LAST. NULL in → NULL out.
 #[must_use]
 pub fn domain_norm(col: &str) -> String {
+    domain_norm_in(&mut Inline, col)
+}
+
+/// [`domain_norm`], with its repeated values read through `share`.
+#[must_use]
+pub fn domain_norm_in(share: &mut dyn Share, col: &str) -> String {
     let lowered = lowercase_trim(col);
     let noscheme = format!("regexp_replace({lowered}, '^https?://', '')");
     let nowww = format!("regexp_replace({noscheme}, '^www[.]', '')");
     let nopath = format!("regexp_replace({nowww}, '[/?].*$', '')");
     let notrail = format!("regexp_replace({nopath}, '[.]+$', '')");
-    null_semantics(&format!("nullif({notrail}, '')"))
+    null_semantics_in(share, &format!("nullif({notrail}, '')"))
 }
 
 #[cfg(test)]

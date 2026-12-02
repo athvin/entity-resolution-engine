@@ -126,6 +126,29 @@ What each call now does:
   - A rule that explodes arrays disables the prefilter.
 - **A one-source probe.** The probe is standardized with only its own source
   declared, rather than planning every source's SQL arm.
+- **A staged probe standardization.** The normalizer generators in
+  `er_std::sql` read some values many times (`null_semantics` reads its
+  input twice, and `phone_e164` reads `phone` 38 times). The corpus
+  standardization keeps that inline text (`Inline`, byte-identical). The probe
+  uses `int_std_records_sql_staged`, which computes each repeated value once
+  as a column of a lower projection (`Staged`). DuckDB re-plans a prepared
+  statement that reads a table on every `EXECUTE` (`always_require_rebind`), so
+  preparing it once would not have helped. A one-row standardization costs about
+  the same to plan and run as its expression tree is large.
+  `staged_standardization_equals_inline` holds both renderings to the same rows
+  over every er-std golden input.
+- **No file I/O on a warm detached call.** `detach_corpus` turns on DuckDB's
+  external file cache for local files (`cache_local_files`, with
+  `validate_external_file_cache = 'VALIDATE_REMOTE'`) and the Parquet metadata
+  cache. It also pins `parquet_prefetch_column_gap`, because the cost model
+  that would tune it opens the file. DuckLake data files are write-once and the
+  session re-lists them on every catalog change, so local entries need no
+  revalidation. The corpus view is registered once per listing, not per call.
+- **Nothing left behind.** Each call drops the views and scored tables it
+  created. Without this, a kept session grew by three of each, about 400 KB,
+  on every call.
+  `a_warm_detached_resolve_reads_no_file_and_standardizes_each_field_once`
+  asserts all three from DuckDB's own query and file-system logs.
 
 Measured locally by `resolve_latency_at_scale`, an ignored er-cli test, at
 519,984 synthetic records with distinct blocking keys. The machine was loaded,
@@ -162,6 +185,33 @@ serving revision and repeat the same 55-call pass on er-dev.
 [Server phase measurements](https://github.com/athvin/entity-resolution-engine/issues/1510) ·
 [Indexed local benchmark](https://github.com/athvin/entity-resolution-engine/pull/1512) ·
 [Dev rollout](https://github.com/athvin/entity-resolution-engine/actions/runs/46495689124/job/142142167110)
+
+The 2026-12-02 er-dev pass on that build (`f3cb5ede`, 779,861 records) measured
+a server p50 of 411 ms. Of that, `standardize_ms` was 227 ms and
+`prefilter_ms` was 138 ms. p3live is served by the detached path, so neither
+stage touched a catalog. Standardize was CPU spent planning and evaluating the
+inlined normalizer copies. By elimination, prefilter was the candidate fetch
+from Parquet on EFS. The rest of the prefilter is in-memory work that takes
+about 3 ms locally, and locally the fetch itself takes about 2 ms.
+[Live pass](https://github.com/athvin/entity-resolution-engine/issues/1429#issuecomment-7335390797)
+
+The staged probe and the warm file cache, measured locally by
+`resolve_latency_at_scale` at 779,999 records on one thread (per-phase p50 /
+p95):
+
+| Phase | Before | After |
+|---|---|---|
+| `standardize_ms` | 85.5 / 88.2 | 11.7 / 12.3 |
+| `prefilter_ms` | 5.4 / 5.8 | 4.6 / 4.7 |
+| `prepare_ms` | 5.2 / 5.4 | 5.1 / 5.4 |
+| `predict_ms` | 38.0 / 39.1 | 38.1 / 39.3 |
+| `select_ms` | 3.8 / 4.0 | 4.2 / 4.8 |
+| end-to-end call | 141 / 144 | 64 / 66 |
+
+The local prefilter barely moves because a local SSD makes the fetch cheap.
+The cache targets EFS, where the fetch cost 138 ms. A warm call now opens no
+corpus file, which the guard test proves locally. The er-dev re-measurement
+that confirms the saving belongs to #1429.
 
 ## Config publish is an analysis step
 

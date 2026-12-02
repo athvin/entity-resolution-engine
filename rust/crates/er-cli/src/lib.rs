@@ -45,7 +45,10 @@ use er_reconcile::never_cut::{PathEdge, never_cut_fixpoint};
 use er_reconcile::reconcile::{
     DEPARTED, MEMBER_REMOVED, PlannedEvent, RETIRED, reconcile_plan, sort_planned_events,
 };
-use er_standardize::{build_acct_int_std_records, build_int_std_records};
+use er_standardize::{
+    build_acct_int_std_records, build_acct_int_std_records_staged, build_int_std_records,
+    build_int_std_records_staged,
+};
 use std::collections::BTreeSet;
 
 /// The lake relations this crate reads/writes, fully qualified.
@@ -420,9 +423,11 @@ pub fn std_corpus(config: &Config) -> &'static str {
 /// The payload goes through **the same standardization the corpus went
 /// through** — the same normalizers, the same nickname lexicon, the same
 /// declared source column mapping — because a score is only meaningful between
-/// comparably prepared values. That is why this reuses
-/// `build_int_std_records` against a temp table instead of normalizing the
-/// payload some cheaper way.
+/// comparably prepared values. That is why this renders the corpus's own
+/// standardization generators against a temp table instead of normalizing the
+/// payload some cheaper way. It renders them staged
+/// (`build_int_std_records_staged`): each repeated value computed once, which is
+/// the same rows for a fraction of the planning (#1429).
 ///
 /// Nothing is committed: the payload lands in the session's own catalog (never
 /// `lake.main`), and the only lake access is a read. A caller that wants the
@@ -483,6 +488,10 @@ pub struct ResolveCache {
     /// filters the lake corpus directly in one scan: building the key table
     /// first would cost a second scan that nothing reuses.
     persistent: bool,
+    /// The detached corpus's view, by the change stamp its files were listed
+    /// at. Registering it reads every data file's schema, so it is registered
+    /// once per listing, not once per call.
+    corpus_view: Option<(String, dedupe_core::session::TableHandle)>,
 }
 
 impl ResolveCache {
@@ -565,6 +574,22 @@ pub fn detach_corpus(
              (missing, empty, delete files, or inlined rows)"
         )));
     };
+    // A resolve then reads these files on every call, and on a network
+    // filesystem each read is a round trip (#1429). DuckDB's external file cache
+    // keeps what was read in the buffer pool, but by default it caches only
+    // remote files and reopens a file to revalidate each entry. A DuckLake data
+    // file is written once under a unique name, and this session re-lists the
+    // files whenever the catalog changes, so local entries skip revalidation;
+    // remote ones keep it. The parsed footers are cached the same way. The
+    // prefetch gap is pinned to DuckDB's default (16 KiB) because the cost
+    // model that would tune it opens the file to estimate its throughput, which
+    // is the round trip the cache removed.
+    session.execute_batch(
+        "SET GLOBAL cache_local_files = true; \
+         SET validate_external_file_cache = 'VALIDATE_REMOTE'; \
+         SET parquet_metadata_cache = true; \
+         SET parquet_prefetch_column_gap = 16384;",
+    )?;
     let membership = session
         .copy_lake_table(
             "entity_membership",
@@ -626,6 +651,43 @@ fn relation_files(lake: &Session, relation: &str) -> Result<Option<(String, Stri
 /// The session temp table holding the cached blocking keys.
 const RESOLVE_KEYS: &str = "__resolve_corpus_keys";
 
+/// The views and tables one resolve call creates, dropped when it returns.
+/// Without this, a session kept between requests gained three views and three
+/// scored tables on every call, about 400 KB each time (#1429).
+#[derive(Default)]
+struct CallObjects {
+    views: Vec<String>,
+    tables: Vec<String>,
+}
+
+impl CallObjects {
+    fn view(&mut self, handle: &dedupe_core::session::TableHandle) {
+        self.views.push(handle.physical.clone());
+    }
+
+    fn table(&mut self, handle: &dedupe_core::session::TableHandle) {
+        self.tables.push(handle.physical.clone());
+    }
+
+    /// Views first: a view over a dropped table would be left dangling.
+    fn drop_all(self, session: &Session) -> Result<()> {
+        let statements: Vec<String> = self
+            .views
+            .iter()
+            .map(|v| format!("drop view if exists {v};"))
+            .chain(
+                self.tables
+                    .iter()
+                    .map(|t| format!("drop table if exists {t};")),
+            )
+            .collect();
+        if !statements.is_empty() {
+            session.execute_batch(&statements.join("\n"))?;
+        }
+        Ok(())
+    }
+}
+
 /// [`resolve_record`] with a [`ResolveCache`] kept across calls on the same
 /// session. The answer is identical; only the per-request setup changes.
 ///
@@ -657,9 +719,22 @@ pub fn resolve_record_cached(
     // dataset's standardized corpus is its own relation (#529).
     let corpus_rel = std_corpus(config);
     let detached = cache.detached.clone();
+    let mut objects = CallObjects::default();
     let registered = match &detached {
-        Some(d) => session.register_table(&d.corpus, corpus_rel),
-        None => session.register_lake_table(corpus_rel, corpus_rel),
+        Some(d) => match &cache.corpus_view {
+            Some((stamp, view)) if *stamp == d.stamp => Ok(view.clone()),
+            _ => {
+                if let Some((_, stale)) = cache.corpus_view.take() {
+                    session.execute_batch(&format!("drop view if exists {}", stale.physical))?;
+                }
+                session
+                    .register_table(&d.corpus, corpus_rel)
+                    .inspect(|view| cache.corpus_view = Some((d.stamp.clone(), view.clone())))
+            }
+        },
+        None => session
+            .register_lake_table(corpus_rel, corpus_rel)
+            .inspect(|view| objects.view(view)),
     };
     let corpus = match registered {
         Ok(handle) => handle,
@@ -729,8 +804,11 @@ pub fn resolve_record_cached(
     // its cost (#1429).
     let mut probe_config = config.clone();
     probe_config.sources.retain(|name, _| name == source);
+    // Staged: the corpus's normalizers with each repeated value computed once.
+    // Inline, one record's standardization rendered its payload fields 83 times
+    // over and planning them was over half the request (#1429).
     if config.entity_type.is_person() {
-        build_int_std_records(
+        build_int_std_records_staged(
             session,
             &probe_config,
             raw,
@@ -739,10 +817,11 @@ pub fn resolve_record_cached(
             "1970-01-01 00:00:00",
         )?;
     } else {
-        build_acct_int_std_records(session, &probe_config, raw, std, "1970-01-01 00:00:00")?;
+        build_acct_int_std_records_staged(session, &probe_config, raw, std, "1970-01-01 00:00:00")?;
     }
 
     let probe = session.register_table(std, std)?;
+    objects.view(&probe);
     let standardized = started.elapsed();
     // Only the corpus records some blocking rule can pair with the probe (#1429).
     // Blocking already limits the comparisons to those pairs, and the term
@@ -757,7 +836,9 @@ pub fn resolve_record_cached(
                  select __c.* from {corpus} __c, {std} __p where {condition}",
                 corpus = corpus.physical,
             ))?;
-            session.register_table(candidates_table, corpus_rel)?
+            let candidates = session.register_table(candidates_table, corpus_rel)?;
+            objects.view(&candidates);
+            candidates
         }
         Some(Prefilter {
             keys,
@@ -933,12 +1014,15 @@ pub fn resolve_record_cached(
                     corpus = corpus.physical,
                 ))?,
             }
-            session.register_table(candidates_table, corpus_rel)?
+            let candidates = session.register_table(candidates_table, corpus_rel)?;
+            objects.view(&candidates);
+            candidates
         }
         None => corpus,
     };
     let prefiltered = started.elapsed();
     let corpus_concat = dedupe_core::predict::materialize_concat(session, &corpus)?;
+    objects.table(&corpus_concat);
     let corpus_candidates: i64 = session
         .query_scratch_strings(&format!("select count(*) from {}", corpus_concat.physical))
         .ok()
@@ -949,6 +1033,7 @@ pub fn resolve_record_cached(
         })
         .unwrap_or(-1);
     let probe_concat = dedupe_core::predict::materialize_concat(session, &probe)?;
+    objects.table(&probe_concat);
     let tf_key = format!(
         "{}|{}|{}",
         model.tf_csv_path.display(),
@@ -979,6 +1064,7 @@ pub fn resolve_record_cached(
         &tf_tables,
         None,
     )?;
+    objects.table(&scored);
 
     // Project the corpus side, its current entity, and the evidence. The
     // membership join is a LEFT join: a record that has not been reconciled yet
@@ -992,6 +1078,7 @@ pub fn resolve_record_cached(
         Some(d) => d.membership.clone(),
         None => session
             .register_lake_table("entity_membership", "entity_membership")
+            .inspect(|view| objects.view(view))
             .is_ok()
             .then(|| ENTITY_MEMBERSHIP.to_string()),
     };
@@ -1058,7 +1145,8 @@ pub fn resolve_record_cached(
         .collect();
 
     // Clean up the probe tables so a reused session cannot leak one resolve into
-    // the next.
+    // the next, and drop everything else this call created (#1429).
+    objects.drop_all(session)?;
     session.execute_batch(&format!("drop table if exists {raw}"))?;
     session.execute_batch(&format!("drop table if exists {std}"))?;
     session.execute_batch(&format!("drop table if exists {candidates_table}"))?;

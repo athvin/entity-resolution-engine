@@ -11,4 +11,5 @@
 //! To run one file's tests: `cargo test -p er-standardize --test main <name>`.
 
 mod acct_std;
+mod staged;
 mod std_hashes;
