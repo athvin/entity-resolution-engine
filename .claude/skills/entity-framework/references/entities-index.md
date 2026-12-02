@@ -30,7 +30,7 @@ statements is read or written only through the engine's own stage SQL, not
 through a typed query function.
 
 <!-- BEGIN GENERATED: entities-index -->
-**73 entities, 366 declared statements.**
+**74 entities, 375 declared statements.**
 
 | Entity | Relation | Store | Key | Natural key | History |
 |---|---|---|---|---|---|
@@ -44,6 +44,7 @@ through a typed query function.
 | `column_profile` | `column_profiles` | duckdb | `id` | `profile_run_id, column_name` | — |
 | `compute_rate` | `compute_rates` | postgres | `id` | `resource_class, billing_period` | — |
 | `config_version` | `config_versions` | postgres | `id` | `dataset_id, version` | yes |
+| `contact_submission` | `contact_submissions` | postgres | `id` | — | — |
 | `dataset` | `datasets` | postgres | `id` | `org_id, name` | yes |
 | `ddl_log` | `ddl_log` | postgres | `id` | — | — |
 | `entity_event` | `entity_events` | duckdb | `id` | `run_id, entity_id, event_type, details_hash` | — |
@@ -122,6 +123,7 @@ Declared statements per entity and operation:
 | `column_profile` | 1 | 2 | 0 | 0 |
 | `compute_rate` | 1 | 1 | 0 | 0 |
 | `config_version` | 1 | 2 | 1 | 0 |
+| `contact_submission` | 1 | 2 | 5 | 1 |
 | `dataset` | 1 | 3 | 4 | 0 |
 | `ddl_log` | 0 | 1 | 0 | 0 |
 | `entity_event` | 1 | 4 | 0 | 1 |

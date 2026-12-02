@@ -1,19 +1,12 @@
 //! Outbound email: the one path the platform has.
 //!
-//! The BFF never talks to a mail server — it relays through `POST /v1/email`
-//! with the operator token (`frontend/src/lib/bff/relay.ts`), so the platform
-//! has one transport and one template set.
+//! The BFF relays account messages through the operator-only `POST /v1/email`.
+//! Website inquiries are accepted into the contact queue before using the
+//! same SES transport and their delivery is reconciled asynchronously.
 //!
-//! Sending is **synchronous, with no outbox and no retry**. The Python design
-//! this replaces had a durable `email_outbox` table drained by the dispatcher's
-//! leader tick, and that is deliberately not what shipped: the relay already
-//! treats failure as data, because every caller has a usable fallback (an invite
-//! link to copy, an enumeration-safe 202). An outbox would add a table, a drain
-//! loop and a retry policy to make reliable something no flow blocks on. When
-//! one does, the outbox is the right answer then.
-//!
-//! The same reasoning is why [`Backend::Off`] answers 503 rather than pretending
-//! to have sent something: a caller that can fall back needs to know it must.
+//! Account email is synchronous. An unavailable backend returns 503, so an
+//! invite caller can provide a link directly and password reset can preserve
+//! its enumeration-safe response.
 //!
 //! **Transport is the SES API, not SES's SMTP interface.** The SMTP interface
 //! cannot accept credentials derived from temporary ones, which is the whole
@@ -192,6 +185,8 @@ pub enum Backend {
         from: String,
         /// An SES configuration set, for bounce and complaint tracking (§7.5).
         configuration_set: Option<String>,
+        /// Mailbox that answers questions about account invitations and resets.
+        account_reply_to: Option<String>,
     },
     /// Render and log instead of sending. The local and per-developer path:
     /// SES's sandbox only delivers to verified recipients, and a laptop stack
@@ -232,6 +227,9 @@ fn backend_from(get: &dyn Fn(&str) -> Option<String>) -> Backend {
             Backend::Ses {
                 from,
                 configuration_set: get("ER_MAIL_CONFIGURATION_SET")
+                    .map(|value| value.trim().to_string())
+                    .filter(|value| !value.is_empty()),
+                account_reply_to: get("ER_MAIL_ACCOUNT_REPLY_TO")
                     .map(|value| value.trim().to_string())
                     .filter(|value| !value.is_empty()),
             }
@@ -287,7 +285,7 @@ impl Mailer {
     /// value for any unrecognised setting — an environment that meant to send
     /// mail and typo'd the backend gets 503s and a warning, not a crash at
     /// boot). SES additionally needs `ER_MAIL_FROM`, and takes an optional
-    /// `ER_MAIL_CONFIGURATION_SET`.
+    /// `ER_MAIL_CONFIGURATION_SET` and `ER_MAIL_ACCOUNT_REPLY_TO`.
     ///
     /// Credentials come from the default provider chain, which in-cluster means
     /// the container-credentials provider that EKS Pod Identity populates. There
@@ -302,18 +300,7 @@ impl Mailer {
         if !matches!(backend, Backend::Ses { .. }) {
             return Self { backend, ses: None };
         }
-        // An explicit ring-backed HTTPS client: the SDK's default resolves TLS
-        // to aws-lc-rs, whose -sys crate needs cmake in the build image (see
-        // this crate's Cargo.toml).
-        let http = aws_smithy_http_client::Builder::new()
-            .tls_provider(aws_smithy_http_client::tls::Provider::Rustls(
-                aws_smithy_http_client::tls::rustls_provider::CryptoMode::Ring,
-            ))
-            .build_https();
-        let config = aws_config::defaults(aws_config::BehaviorVersion::latest())
-            .http_client(http)
-            .load()
-            .await;
+        let config = aws_mail_config().await;
         Self {
             backend,
             ses: Some(aws_sdk_sesv2::Client::new(&config)),
@@ -360,46 +347,173 @@ impl Mailer {
                 Backend::Ses {
                     from,
                     configuration_set,
+                    account_reply_to,
                 },
                 Some(client),
             ) => {
-                let body = aws_sdk_sesv2::types::Body::builder()
-                    .text(
-                        aws_sdk_sesv2::types::Content::builder()
-                            .data(&rendered.body)
-                            .charset("UTF-8")
-                            .build()
-                            .map_err(boxed)?,
-                    )
-                    .build();
-                let simple = aws_sdk_sesv2::types::Message::builder()
-                    .subject(
-                        aws_sdk_sesv2::types::Content::builder()
-                            .data(&rendered.subject)
-                            .charset("UTF-8")
-                            .build()
-                            .map_err(boxed)?,
-                    )
-                    .body(body)
-                    .build();
-                let content = aws_sdk_sesv2::types::EmailContent::builder()
-                    .simple(simple)
-                    .build();
-                let destination = aws_sdk_sesv2::types::Destination::builder()
-                    .to_addresses(&message.to)
-                    .build();
-                let mut call = client
-                    .send_email()
-                    .from_email_address(from)
-                    .destination(destination)
-                    .content(content);
-                if let Some(set) = configuration_set {
-                    call = call.configuration_set_name(set);
+                let mut call = ses_request(
+                    client,
+                    from,
+                    &message.to,
+                    configuration_set.as_deref(),
+                    &rendered,
+                )?;
+                if let Some(address) =
+                    account_reply_address(&message.template, account_reply_to.as_deref())
+                {
+                    call = call.reply_to_addresses(address);
                 }
                 call.send().await.map_err(boxed)?;
                 Ok(())
             }
         }
+    }
+
+    pub(crate) fn supports_contact(&self) -> bool {
+        self.ses.is_some()
+            && matches!(
+                &self.backend,
+                Backend::Ses {
+                    configuration_set: Some(_),
+                    ..
+                }
+            )
+    }
+
+    pub(crate) async fn send_contact(
+        &self,
+        to: &str,
+        reply_to: &str,
+        receipt: &str,
+        attempt: i64,
+        rendered: &Rendered,
+    ) -> ContactSendOutcome {
+        let (
+            Backend::Ses {
+                from,
+                configuration_set: Some(set),
+                ..
+            },
+            Some(client),
+        ) = (&self.backend, &self.ses)
+        else {
+            return ContactSendOutcome::Retry("mail_unavailable");
+        };
+        let Ok(call) = ses_request(client, from, to, Some(set), rendered) else {
+            return ContactSendOutcome::Failed("mail_content");
+        };
+        let submission_tag = aws_sdk_sesv2::types::MessageTag::builder()
+            .name("contact_submission")
+            .value(receipt)
+            .build();
+        let attempt_tag = aws_sdk_sesv2::types::MessageTag::builder()
+            .name("contact_attempt")
+            .value(attempt.to_string())
+            .build();
+        let (Ok(submission_tag), Ok(attempt_tag)) = (submission_tag, attempt_tag) else {
+            return ContactSendOutcome::Failed("mail_tags");
+        };
+
+        let send = call
+            .reply_to_addresses(reply_to)
+            .email_tags(submission_tag)
+            .email_tags(attempt_tag)
+            .customize()
+            .config_override(
+                aws_sdk_sesv2::config::Builder::new()
+                    .retry_config(aws_config::retry::RetryConfig::standard().with_max_attempts(1)),
+            )
+            .send();
+        match tokio::time::timeout(std::time::Duration::from_secs(20), send).await {
+            Ok(Ok(_)) => ContactSendOutcome::Submitted,
+            Ok(Err(error)) => match error.as_service_error() {
+                Some(service)
+                    if service.is_too_many_requests_exception()
+                        || service.is_limit_exceeded_exception() =>
+                {
+                    ContactSendOutcome::Retry("ses_throttled")
+                }
+                Some(service)
+                    if service.is_message_rejected()
+                        || service.is_bad_request_exception()
+                        || service.is_mail_from_domain_not_verified_exception() =>
+                {
+                    ContactSendOutcome::Failed("ses_rejected")
+                }
+                _ => ContactSendOutcome::Uncertain,
+            },
+            Err(_) => ContactSendOutcome::Uncertain,
+        }
+    }
+}
+
+pub(crate) enum ContactSendOutcome {
+    Submitted,
+    Retry(&'static str),
+    Failed(&'static str),
+    Uncertain,
+}
+
+/// Explicit ring-backed HTTPS for SDKs using the pod's temporary credentials.
+pub(crate) async fn aws_mail_config() -> aws_config::SdkConfig {
+    let http = aws_smithy_http_client::Builder::new()
+        .tls_provider(aws_smithy_http_client::tls::Provider::Rustls(
+            aws_smithy_http_client::tls::rustls_provider::CryptoMode::Ring,
+        ))
+        .build_https();
+    aws_config::defaults(aws_config::BehaviorVersion::latest())
+        .http_client(http)
+        .load()
+        .await
+}
+
+fn ses_request(
+    client: &aws_sdk_sesv2::Client,
+    from: &str,
+    to: &str,
+    configuration_set: Option<&str>,
+    rendered: &Rendered,
+) -> Result<aws_sdk_sesv2::operation::send_email::builders::SendEmailFluentBuilder, MailError> {
+    let body = aws_sdk_sesv2::types::Body::builder()
+        .text(
+            aws_sdk_sesv2::types::Content::builder()
+                .data(&rendered.body)
+                .charset("UTF-8")
+                .build()
+                .map_err(boxed)?,
+        )
+        .build();
+    let message = aws_sdk_sesv2::types::Message::builder()
+        .subject(
+            aws_sdk_sesv2::types::Content::builder()
+                .data(&rendered.subject)
+                .charset("UTF-8")
+                .build()
+                .map_err(boxed)?,
+        )
+        .body(body)
+        .build();
+    let content = aws_sdk_sesv2::types::EmailContent::builder()
+        .simple(message)
+        .build();
+    let destination = aws_sdk_sesv2::types::Destination::builder()
+        .to_addresses(to)
+        .build();
+    let mut call = client
+        .send_email()
+        .from_email_address(from)
+        .destination(destination)
+        .content(content);
+    if let Some(set) = configuration_set {
+        call = call.configuration_set_name(set);
+    }
+    Ok(call)
+}
+
+fn account_reply_address<'a>(template: &str, address: Option<&'a str>) -> Option<&'a str> {
+    match template {
+        "invite" | "password_reset" => address,
+        _ => None,
     }
 }
 
@@ -564,6 +678,15 @@ mod tests {
     }
 
     #[test]
+    fn replies_to_account_mail_use_the_configured_inbox() {
+        let address = Some("support@example.com");
+        assert_eq!(account_reply_address("invite", address), address);
+        assert_eq!(account_reply_address("password_reset", address), address);
+        assert_eq!(account_reply_address("run_report", address), None);
+        assert_eq!(account_reply_address("invite", None), None);
+    }
+
+    #[test]
     fn a_configured_environment_resolves_to_its_backend() {
         assert_eq!(
             backend_from(&envs(&[("ER_MAIL_BACKEND", "log")])),
@@ -579,6 +702,7 @@ mod tests {
                 // otherwise reach SES as part of the address.
                 from: "no-reply@example.com".to_string(),
                 configuration_set: None,
+                account_reply_to: None,
             }
         );
         assert_eq!(
@@ -586,10 +710,12 @@ mod tests {
                 ("ER_MAIL_BACKEND", "ses"),
                 ("ER_MAIL_FROM", "no-reply@example.com"),
                 ("ER_MAIL_CONFIGURATION_SET", "er-dev"),
+                ("ER_MAIL_ACCOUNT_REPLY_TO", " support@example.com "),
             ])),
             Backend::Ses {
                 from: "no-reply@example.com".to_string(),
                 configuration_set: Some("er-dev".to_string()),
+                account_reply_to: Some("support@example.com".to_string()),
             }
         );
     }

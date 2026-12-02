@@ -69,6 +69,20 @@ erDiagram
         timestamp published_at
         timestamp updated_at
     }
+    contact_submissions {
+        varchar id PK
+        varchar topic "in {general, support}"
+        varchar name
+        varchar reply_email
+        varchar message
+        varchar state "in {delivered, failed, pending, resolved, sending, submitted, uncertain}"
+        bigint attempt
+        bigint retry_count
+        timestamp due_at
+        varchar failure
+        timestamp created_at
+        timestamp updated_at
+    }
     datasets {
         varchar id PK
         varchar org_id FK
@@ -775,6 +789,7 @@ erDiagram
 | `audit_log` | The append-only audit ledger: one row per authenticated mutation (actor, action, optional org scope, and structured detail). Append-only constrains writes, not lifetime: rows past the deployment retention window (ER_AUDIT_RETENTION_DAYS, floor 400 days per the infra D-RETENTION decision) are retired by the dispatcher's retention sweep through delete/purge_expired. |
 | `compute_rates` | The self-calibrated price of one runner pod-hour per (resource class, billing period) (#667): the CUR's billed cost of every instance that hosted a runner attempt — usage, spot and the EKS Auto Mode fee — divided by the attempt-hours those instances hosted. Self-calibrated rather than read from the Pricing API, so it folds the family mix, the spot/on-demand mix and the Auto Mode fee in, and converges rather than drifts. Not tenant-scoped: it is the platform's own price. |
 | `config_versions` | A versioned config document for a tenant: its YAML, hash and publish state. |
+| `contact_submissions` | A durable website inquiry and the state of its delivery to a DupeZero inbox. |
 | `datasets` | One of a tenant's resolution domains: its own lake location, config pointer, entity type and lifecycle state. The lake env points at a DuckLake catalog of its own (a METADATA_SCHEMA inside the org's metadata database, or a file catalog locally), so two datasets never share tables. |
 | `ddl_log` | The DDL ledger: one row per DDL command executed against the control database, captured by the er_ddl_audit event triggers (migrations, operator DDL — boot replays are suppressed). |
 | `entity_links` | A relationship between two resolved entities that is NOT a merge: a household, a corporate hierarchy, a 'these are related but distinct' note. The product has one answer to 'these two records belong together' — merge them — and that answer is wrong for a husband and wife at one address, or a subsidiary and its parent. Merging them loses the distinction and no later run can recover it; refusing to record anything loses the relationship. A link records it without collapsing either side. |

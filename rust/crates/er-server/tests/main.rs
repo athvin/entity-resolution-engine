@@ -52,6 +52,7 @@ mod pg_config;
 mod pg_config_rollback;
 mod pg_connections;
 mod pg_constraint_parity;
+mod pg_contact_submissions;
 mod pg_cost_roll;
 mod pg_customer_rules;
 mod pg_dataset_concurrency;

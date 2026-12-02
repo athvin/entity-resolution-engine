@@ -1,0 +1,10 @@
+kind: statement
+operation: update
+mode: partial
+description: "Settle a send attempt without overwriting a newer state or delivery event."
+params:
+  - { name: id, type: varchar }
+  - { name: attempt, type: bigint }
+  - { name: result, type: varchar }
+  - { name: failure, type: varchar }
+returns: entity

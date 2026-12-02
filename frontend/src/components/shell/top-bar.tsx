@@ -7,6 +7,7 @@ import {
   Building2,
   ChevronsUpDown,
   Layers,
+  LifeBuoy,
   LogOut,
   Moon,
   Plus,
@@ -28,6 +29,7 @@ import {
 import { bffFetch } from "@/lib/api/client";
 import type { Membership, SessionUser } from "@/lib/auth/types";
 import { useDatasets } from "@/lib/query/datasets";
+import { SUPPORT_CONTACT_PATH } from "@/lib/site/contacts";
 import { useDatasetSlug } from "@/lib/use-dataset-slug";
 
 interface TopBarProps {
@@ -195,6 +197,12 @@ export function TopBar({ org, user, memberships, impersonating, onOpenPalette }:
               </Link>
             </DropdownMenuItem>
           )}
+          <DropdownMenuItem asChild>
+            <Link href={SUPPORT_CONTACT_PATH}>
+              <LifeBuoy />
+              Contact support
+            </Link>
+          </DropdownMenuItem>
           <DropdownMenuItem onSelect={() => void signOut()} data-testid="sign-out">
             <LogOut />
             Sign out

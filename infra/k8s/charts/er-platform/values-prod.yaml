@@ -12,6 +12,9 @@
 # `developer: app` (the namespace) this resolves to er/prod/app/{erserver,erweb}.
 environment: prod
 
+web:
+  publicBaseUrl: "https://dupezero.com"
+
 # The daily cost roll-up (#667, #1331). Its IAM is envs/prod/cost-roll.tf on the
 # prod er-api Pod Identity role; its alarms watch ER/Cost with Environment=prod.
 # Set here rather than with --set so the cutover's full upgrade keeps it too.
@@ -26,12 +29,13 @@ erserver:
     bucket: er-prod-lake-797781631727
     prefix: prod
   email:
-    # OFF until envs/prod grows ses.tf (the queue item after #556): POST
-    # /v1/email answers 503 and the BFF falls back, which is the designed
-    # degradation — better than dropping invites silently, and deliberately
-    # not `log` in an environment real users touch.
+    # Set apiBackend to ses once SES production access, the notifications alias,
+    # and authenticated delivery have been verified.
     backend: ""
-    from: ""
+    apiBackend: "off"
+    from: "DupeZero <notifications@dupezero.com>"
+    configurationSet: "er-prod"
+    accountReplyTo: "support@dupezero.com"
 
 # The edge lives here but its ARN does not — see the header. The deploy passes
 # `--set edge.targetGroupArn=…`; without it this renders no TargetGroupBinding

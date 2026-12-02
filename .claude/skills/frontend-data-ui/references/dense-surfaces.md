@@ -41,6 +41,7 @@ than the login screen, no filtered or searched view in the tenant
 surface can be linked, bookmarked or restored by the back button:
 
 - `frontend/src/app/(auth)/login/page.tsx`
+- `frontend/src/components/marketing/pages/contact-form.tsx`
 
 ### Semantic tables
 

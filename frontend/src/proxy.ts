@@ -65,7 +65,11 @@ export function proxy(request: NextRequest) {
     return NextResponse.next({ request: { headers } });
   };
 
-  if (PUBLIC_PATHS.some((path) => pathname === path || pathname.startsWith(`${path}/`))) {
+  // The unauthenticated contact handler accepts only validated inquiries to fixed inboxes.
+  if (
+    pathname === "/api/contact" ||
+    PUBLIC_PATHS.some((path) => pathname === path || pathname.startsWith(`${path}/`))
+  ) {
     return traced();
   }
   if (!request.cookies.has(SESSION_COOKIE)) {

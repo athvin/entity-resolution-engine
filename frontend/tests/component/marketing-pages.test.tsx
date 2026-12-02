@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import type { Metadata } from "next";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import AboutPage, { metadata as aboutMeta } from "@/app/(marketing)/about/page";
 import BlogPostPage, {
@@ -45,9 +45,10 @@ import {
   MARKETING_UNLISTED_PATHS,
 } from "@/lib/site/routes";
 
-const pathname = vi.hoisted(() => ({ current: "/product" }));
+const pathname = vi.hoisted(() => ({ current: "/product", search: "" }));
 vi.mock("next/navigation", () => ({
   usePathname: () => pathname.current,
+  useSearchParams: () => new URLSearchParams(pathname.search),
   notFound: () => {
     throw new Error("notFound");
   },
@@ -92,7 +93,7 @@ describe("the content pages", () => {
     ] as const) {
       const { unmount } = render(<Page />);
       expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
-      expect(document.body).toHaveTextContent("Last updated 20 November 2026");
+      expect(document.body).toHaveTextContent("Last updated 28 November 2026");
       expect(document.body).not.toHaveTextContent("TODO");
       expect(meta.robots).toEqual({ index: false, follow: true });
       expect(MARKETING_UNLISTED_PATHS).toContain(path);
@@ -148,7 +149,7 @@ describe("navigation", () => {
     for (const path of MARKETING_PATHS.filter((p) => p !== "/" && !fromIndex(p))) {
       expect(linked, path).toContain(path);
     }
-    for (const href of linked) expect(MARKETING_PUBLIC_PATHS).toContain(href.split("#")[0]);
+    for (const href of linked) expect(MARKETING_PUBLIC_PATHS).toContain(href.split(/[?#]/)[0]);
   });
 
   it("keeps the header to five items, with How it works inside Product", () => {
@@ -309,6 +310,25 @@ describe("navigation", () => {
 });
 
 describe("the contact form", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    pathname.search = "";
+  });
+  it("publishes a direct link to each monitored inbox with intake disabled", () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({ enabled: false })));
+    render(<ContactPage />);
+    expect(screen.queryByTestId("contact-form")).toBeNull();
+    expect(screen.getByRole("link", { name: "info@dupezero.com" })).toHaveAttribute(
+      "href",
+      "mailto:info@dupezero.com",
+    );
+    const support = screen.getByRole("region", { name: "Product and account support" });
+    expect(support).toHaveAttribute("id", "support");
+    expect(within(support).getByRole("link", { name: "support@dupezero.com" })).toHaveAttribute(
+      "href",
+      "mailto:support@dupezero.com",
+    );
+  });
   it("validates name, email and message length", () => {
     expect(validateContact({ name: "", email: "", message: "" })).toEqual({
       name: "Enter your name.",
@@ -323,9 +343,10 @@ describe("the contact form", () => {
     expect(validateContact({ name: "A", email: "a@b.co", message: "hi" })).toEqual({});
   });
 
-  it("shows errors inline and focuses the first one", () => {
+  it("shows errors inline and focuses the first one", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({ enabled: true })));
     render(<ContactPage />);
-    fireEvent.click(screen.getByTestId("contact-submit"));
+    fireEvent.click(await screen.findByTestId("contact-submit"));
     const name = screen.getByTestId("contact-name");
     expect(name).toHaveAttribute("aria-invalid", "true");
     expect(name).toHaveFocus();
@@ -333,14 +354,38 @@ describe("the contact form", () => {
     expect(screen.getByTestId("contact-status")).toHaveTextContent("");
   });
 
-  it("hands a valid message to the email app and says so", () => {
+  it("preserves a failed support draft, retries with the same ID, and shows a receipt", async () => {
+    pathname.search = "topic=support";
+    const request = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json({ enabled: true }))
+      .mockResolvedValueOnce(new Response(null, { status: 503 }))
+      .mockImplementationOnce((_url, init) => {
+        if (typeof init?.body !== "string") throw new Error("Expected a JSON submission");
+        const payload = JSON.parse(init.body) as { id: string };
+        return Promise.resolve(Response.json({ receipt: payload.id }, { status: 202 }));
+      });
+    vi.stubGlobal("fetch", request);
     render(<ContactPage />);
+    const send = await screen.findByRole("button", { name: "Send message" });
+    expect(screen.getByRole("combobox", { name: "Topic" })).toHaveValue("support");
     fireEvent.change(screen.getByTestId("contact-name"), { target: { value: "Sam" } });
     fireEvent.change(screen.getByTestId("contact-email"), { target: { value: "sam@co.com" } });
-    // No "What can we help with?" options any more; the message carries the topic.
-    expect(screen.queryByRole("radio")).toBeNull();
-    fireEvent.click(screen.getByTestId("contact-submit"));
-    expect(screen.getByTestId("contact-status")).toHaveTextContent("write to sales@dupezero.com");
+    fireEvent.change(screen.getByTestId("contact-message"), {
+      target: { value: "An API question" },
+    });
+    fireEvent.click(send);
+    await screen.findByText(/could not be confirmed/);
+    expect(screen.getByTestId("contact-message")).toHaveValue("An API question");
+    fireEvent.click(send);
+    await screen.findByText(/We received your message/);
+    const firstBody = request.mock.calls[1]?.[1]?.body;
+    if (typeof firstBody !== "string") throw new Error("Expected a JSON submission");
+    const first = JSON.parse(firstBody) as { id: string; topic: string };
+    expect(first.topic).toBe("support");
+    expect(request.mock.calls[2]?.[1]?.body).toBe(firstBody);
+    expect(screen.getByTestId("contact-status")).toHaveTextContent(first.id);
+    expect(screen.getByTestId("contact-message")).toHaveValue("");
   });
 });
 

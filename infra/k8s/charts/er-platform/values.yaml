@@ -75,8 +75,11 @@ erserver:
     # leaves POST /v1/email answering 503, which the BFF's relay treats as
     # "not configured" and falls back from.
     backend: "" # ER_MAIL_BACKEND: ses | log | off
+    apiBackend: "" # override ER_MAIL_BACKEND only for the web API
     from: "" # ER_MAIL_FROM; required by `ses`, which disables itself without it
     configurationSet: "" # ER_MAIL_CONFIGURATION_SET; terraform output ses_configuration_set_name
+    accountReplyTo: "" # ER_MAIL_ACCOUNT_REPLY_TO on invites and password resets
+    contactQueueUrl: "" # production contact_delivery_queue_url Terraform output
   # #994: redirect URIs a delegated Salesforce writeback authorization may
   # return to, comma-separated (ER_SF_OAUTH_REDIRECT_URIS). Each must also be
   # a Callback URL on the tenant's connected app. Empty leaves
@@ -277,6 +280,8 @@ tenantMigrate:
     schedule: "17 4 * * *"
 
 web:
+  contactIntakeEnabled: false
+  publicBaseUrl: ""
   # `enabled: false` (the kind profile) drops the er-web container, its
   # Service and the drizzle hook: the kind probe exercises the orchestration
   # stack, and building the web image for a throwaway cluster buys nothing.

@@ -32,6 +32,8 @@
 
 pub mod api_check;
 pub mod config_check;
+/// Durable delivery for messages received through the website.
+pub mod contact;
 pub mod cost_aws;
 pub mod cost_roll;
 pub mod cron;
@@ -130,6 +132,7 @@ pub struct AppState {
     /// `POST /v1/email` then answers 503, exactly as an environment with no mail
     /// backend does.
     mail: Arc<mail::Mailer>,
+    contact_queue_url: Option<String>,
     /// The `POST /v1/orgs/{org}/datasets/{ds}/imports` body cap, enforced both as the route's
     /// body limit and while the part streams. Defaults to
     /// [`DEFAULT_MAX_IMPORT_BYTES`]; configurable so an operator can tighten it
@@ -171,6 +174,7 @@ impl AppState {
             store: Arc::new(Mutex::new(JobStore::default())),
             dsn: None,
             mail: Arc::new(mail::Mailer::off()),
+            contact_queue_url: None,
             max_import_bytes: DEFAULT_MAX_IMPORT_BYTES,
             sf_redirect_uris: Vec::new(),
             purge_grace_seconds: crate::purge::grace_seconds(),
@@ -191,6 +195,7 @@ impl AppState {
             store: Arc::new(Mutex::new(JobStore::default())),
             dsn: Some(dsn),
             mail: Arc::new(mail::Mailer::off()),
+            contact_queue_url: None,
             max_import_bytes: DEFAULT_MAX_IMPORT_BYTES,
             sf_redirect_uris: Vec::new(),
             purge_grace_seconds: crate::purge::grace_seconds(),
@@ -1427,6 +1432,9 @@ async fn send_email(
     if let Err(e) = operator_only(&principal) {
         return e.into_response();
     }
+    if body.template == "website_contact" {
+        return contact::queue_website_contact(&state, body.params).await;
+    }
     if body.to.trim().is_empty() {
         return (
             StatusCode::UNPROCESSABLE_ENTITY,
@@ -1446,13 +1454,12 @@ async fn send_email(
             Json(json!({ "detail": e.to_string() })),
         )
             .into_response(),
-        Err(e @ mail::MailError::Transport { .. }) => {
+        Err(mail::MailError::Transport { .. }) => {
             // The recipient is deliberately absent from the log line: this runs
             // for password resets, so the address is the one thing worth not
             // writing down on every transport hiccup.
             tracing::error!(
                 er.template = %body.template,
-                error = %errfmt::chain(&e),
                 "the email transport failed"
             );
             (
@@ -17920,6 +17927,9 @@ pub async fn state_from_env() -> AppState {
     // channel stays fallback-token-only.
     let mut state = state.with_sa_verifier(satoken::Verifier::in_cluster());
     state.duckfleet_reads = duckfleet_reads::Config::from_lookup(|name| std::env::var(name).ok());
+    state.contact_queue_url = std::env::var("ER_CONTACT_EVENT_QUEUE_URL")
+        .ok()
+        .filter(|url| !url.trim().is_empty());
     // Async because a SES backend resolves credentials at construction; `off`
     // and `log` do not await anything.
     state

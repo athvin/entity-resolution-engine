@@ -43,7 +43,7 @@ export const PAGE_UPDATED: Readonly<Record<string, string>> = {
   "/resources/matching-rules-explained": "2026-11-20",
   "/blog": "2026-11-20",
   "/about": "2026-11-20",
-  "/contact": "2026-11-20",
+  "/contact": "2026-11-28",
   "/docs": "2026-11-20",
   "/docs/api": "2026-11-25",
 };

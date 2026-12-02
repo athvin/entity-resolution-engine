@@ -1,23 +1,12 @@
 "use client";
 
-import { useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
+import { useSearchParams } from "next/navigation";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { PRICING_CONFIG } from "@/lib/pricing/config";
-
-/**
- * The contact and demo-request form.
- *
- * There is no form backend yet, so submitting hands the message to the
- * visitor's own email app through a `mailto:` link addressed to
- * `PRICING_CONFIG.SALES_URL`. Nothing is stored and nothing is sent by this
- * page. TODO(owner): wire submissions to a real endpoint (a BFF route under
- * src/app/api, or a form service), then replace `send` below.
- *
- * Three fields: a name and work email to reply to, and an optional message.
- */
+import { CONTACT_INTAKE_PATH, INFO_EMAIL, SUPPORT_EMAIL } from "@/lib/site/contacts";
 
 const MESSAGE_MAX = 2_000;
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -31,132 +20,242 @@ interface Errors {
 export function validateContact(values: { name: string; email: string; message: string }): Errors {
   const errors: Errors = {};
   if (values.name.trim() === "") errors.name = "Enter your name.";
+  else if (values.name.trim().length > 120) errors.name = "Keep your name under 120 characters.";
   if (values.email.trim() === "") errors.email = "Enter your work email.";
-  else if (!EMAIL.test(values.email.trim()))
+  else if (values.email.trim().length > 254 || !EMAIL.test(values.email.trim()))
     errors.email = "Enter an email address like name@company.com.";
   if (values.message.length > MESSAGE_MAX)
     errors.message = `Keep the message under ${MESSAGE_MAX.toLocaleString("en-US")} characters.`;
   return errors;
 }
 
-function salesAddress(): string {
-  return PRICING_CONFIG.SALES_URL.replace(/^mailto:/, "");
+export function ContactForm() {
+  return CONTACT_INTAKE_PATH ? <ContactFormFields endpoint={CONTACT_INTAKE_PATH} /> : null;
 }
 
-export function ContactForm() {
+function ContactFormFields({ endpoint }: { endpoint: string }) {
+  const initialTopic = useSearchParams().get("topic") === "support" ? "support" : "general";
   const id = useId();
+  const [topic, setTopic] = useState(initialTopic);
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [message, setMessage] = useState("");
   const [errors, setErrors] = useState<Errors>({});
-  const [sent, setSent] = useState(false);
+  const [enabled, setEnabled] = useState(false);
+  const [pending, setPending] = useState(false);
+  const [outcome, setOutcome] = useState<{ receipt: string } | { error: string } | null>(null);
+  const attempt = useRef<{ key: string; payload: string } | null>(null);
+  const inFlight = useRef(false);
+  const address = topic === "support" ? SUPPORT_EMAIL : INFO_EMAIL;
 
-  const send = () => {
-    const subject = `DupeZero enquiry: ${name.trim()}`;
-    const body = `${message.trim()}\n\n${name.trim()}\n${email.trim()}`;
-    window.location.href = `mailto:${salesAddress()}?subject=${encodeURIComponent(
-      subject,
-    )}&body=${encodeURIComponent(body)}`;
-  };
+  useEffect(() => {
+    const request = new AbortController();
+    void fetch(endpoint, { signal: request.signal, cache: "no-store" })
+      .then(async (response) => {
+        if (!response.ok) return;
+        const config: unknown = await response.json();
+        setEnabled(
+          typeof config === "object" &&
+            config !== null &&
+            "enabled" in config &&
+            config.enabled === true,
+        );
+      })
+      .catch(() => {
+        // Both inboxes remain available directly if intake is unavailable.
+      });
+    return () => {
+      request.abort();
+    };
+  }, [endpoint]);
 
-  const onSubmit = (e: React.SyntheticEvent<HTMLFormElement>) => {
-    e.preventDefault();
-    const next = validateContact({ name, email, message });
+  async function onSubmit(event: React.SyntheticEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (inFlight.current) return;
+    const values = { topic, name: name.trim(), email: email.trim(), message: message.trim() };
+    const next = validateContact(values);
     setErrors(next);
-    if (Object.keys(next).length > 0) {
-      // Focus the first field in error so keyboard and screen-reader users land on it.
-      const first = (["name", "email", "message"] as const).find((k) => next[k]);
-      if (first) document.getElementById(`${id}-${first}`)?.focus();
+    setOutcome(null);
+    const first = (["name", "email", "message"] as const).find((field) => next[field]);
+    if (first) {
+      document.getElementById(`${id}-${first}`)?.focus();
       return;
     }
-    send();
-    setSent(true);
-  };
+
+    const payload = JSON.stringify(values);
+    if (attempt.current?.payload !== payload) {
+      attempt.current = { key: crypto.randomUUID(), payload };
+    }
+    inFlight.current = true;
+    setPending(true);
+    try {
+      const response = await fetch(endpoint, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ...values, id: attempt.current.key }),
+        signal: AbortSignal.timeout(15_000),
+      });
+      if (response.status === 202) {
+        const result: unknown = await response.json();
+        if (
+          typeof result !== "object" ||
+          result === null ||
+          !("receipt" in result) ||
+          result.receipt !== attempt.current.key
+        ) {
+          throw new Error("Missing contact receipt");
+        }
+        setOutcome({ receipt: attempt.current.key });
+        attempt.current = null;
+        setName("");
+        setEmail("");
+        setMessage("");
+      } else {
+        setOutcome({
+          error:
+            response.status === 422
+              ? "Check your name, email address, and message, then try again."
+              : response.status === 429
+                ? "Too many attempts. Wait a few minutes or email us directly."
+                : "Your submission could not be confirmed. Try again or email us directly.",
+        });
+      }
+    } catch {
+      setOutcome({
+        error: "Your submission could not be confirmed. Try again or email us directly.",
+      });
+    } finally {
+      inFlight.current = false;
+      setPending(false);
+    }
+  }
 
   const describedBy = (field: keyof Errors) => (errors[field] ? `${id}-${field}-error` : undefined);
 
+  if (!enabled) return null;
+
   return (
-    <form noValidate onSubmit={onSubmit} className="grid max-w-xl gap-5" data-testid="contact-form">
-      <div className="grid gap-2">
-        <Label htmlFor={`${id}-name`}>Name</Label>
-        <Input
-          id={`${id}-name`}
-          name="name"
-          autoComplete="name"
-          value={name}
-          aria-invalid={errors.name !== undefined}
-          aria-describedby={describedBy("name")}
-          onChange={(e) => {
-            setName(e.target.value);
-          }}
-          data-testid="contact-name"
-        />
-        {errors.name && (
-          <p id={`${id}-name-error`} className="text-negative text-sm">
-            {errors.name}
-          </p>
-        )}
-      </div>
+    <section id="form" className="page-section" aria-labelledby={`${id}-title`}>
+      <h2 id={`${id}-title`}>Send a message</h2>
+      <form
+        noValidate
+        onSubmit={(event) => {
+          void onSubmit(event);
+        }}
+        className="grid max-w-xl gap-5"
+        data-testid="contact-form"
+      >
+        <div className="grid gap-2">
+          <Label htmlFor={`${id}-topic`}>Topic</Label>
+          <select
+            id={`${id}-topic`}
+            value={topic}
+            disabled={pending}
+            onChange={(event) => {
+              setTopic(event.target.value === "support" ? "support" : "general");
+            }}
+            className="border-input bg-background focus-visible:ring-ring min-h-11 rounded-md border px-3 text-sm focus-visible:ring-2 focus-visible:outline-none"
+          >
+            <option value="general">General and sales</option>
+            <option value="support">Product and account support</option>
+          </select>
+        </div>
+        <div className="grid gap-2">
+          <Label htmlFor={`${id}-name`}>Name</Label>
+          <Input
+            id={`${id}-name`}
+            name="name"
+            autoComplete="name"
+            disabled={pending}
+            value={name}
+            aria-invalid={errors.name !== undefined}
+            aria-describedby={describedBy("name")}
+            onChange={(e) => {
+              setName(e.target.value);
+            }}
+            data-testid="contact-name"
+          />
+          {errors.name && (
+            <p id={`${id}-name-error`} className="text-negative text-sm">
+              {errors.name}
+            </p>
+          )}
+        </div>
 
-      <div className="grid gap-2">
-        <Label htmlFor={`${id}-email`}>Work email</Label>
-        <Input
-          id={`${id}-email`}
-          name="email"
-          type="email"
-          autoComplete="email"
-          value={email}
-          aria-invalid={errors.email !== undefined}
-          aria-describedby={describedBy("email")}
-          onChange={(e) => {
-            setEmail(e.target.value);
-          }}
-          data-testid="contact-email"
-        />
-        {errors.email && (
-          <p id={`${id}-email-error`} className="text-negative text-sm">
-            {errors.email}
-          </p>
-        )}
-      </div>
+        <div className="grid gap-2">
+          <Label htmlFor={`${id}-email`}>Work email</Label>
+          <Input
+            id={`${id}-email`}
+            name="email"
+            type="email"
+            autoComplete="email"
+            disabled={pending}
+            value={email}
+            aria-invalid={errors.email !== undefined}
+            aria-describedby={describedBy("email")}
+            onChange={(e) => {
+              setEmail(e.target.value);
+            }}
+            data-testid="contact-email"
+          />
+          {errors.email && (
+            <p id={`${id}-email-error`} className="text-negative text-sm">
+              {errors.email}
+            </p>
+          )}
+        </div>
 
-      <div className="grid gap-2">
-        <Label htmlFor={`${id}-message`}>
-          Message <span className="text-muted-foreground font-normal">(optional)</span>
-        </Label>
-        <textarea
-          id={`${id}-message`}
-          name="message"
-          rows={5}
-          className="border-input bg-background focus-visible:ring-ring rounded-md border px-3 py-2 text-sm focus-visible:ring-2 focus-visible:outline-none"
-          placeholder="How many records, which objects, and what you want to fix."
-          value={message}
-          aria-invalid={errors.message !== undefined}
-          aria-describedby={describedBy("message")}
-          onChange={(e) => {
-            setMessage(e.target.value);
-          }}
-          data-testid="contact-message"
-        />
-        {errors.message && (
-          <p id={`${id}-message-error`} className="text-negative text-sm">
-            {errors.message}
-          </p>
-        )}
-      </div>
+        <div className="grid gap-2">
+          <Label htmlFor={`${id}-message`}>
+            Message <span className="text-muted-foreground font-normal">(optional)</span>
+          </Label>
+          <textarea
+            id={`${id}-message`}
+            name="message"
+            rows={5}
+            className="border-input bg-background focus-visible:ring-ring rounded-md border px-3 py-2 text-sm focus-visible:ring-2 focus-visible:outline-none"
+            placeholder="How many records, which objects, and what you want to fix."
+            disabled={pending}
+            value={message}
+            aria-invalid={errors.message !== undefined}
+            aria-describedby={describedBy("message")}
+            onChange={(e) => {
+              setMessage(e.target.value);
+            }}
+            data-testid="contact-message"
+          />
+          {errors.message && (
+            <p id={`${id}-message-error`} className="text-negative text-sm">
+              {errors.message}
+            </p>
+          )}
+        </div>
 
-      <div>
-        <Button type="submit" size="lg" data-testid="contact-submit">
-          Open in your email app
-        </Button>
-        <p className="text-muted-foreground mt-3 text-sm">
-          Your message opens in your own email app, ready to send to {salesAddress()}. Nothing is
-          sent from this page.
+        <div>
+          <Button type="submit" size="lg" disabled={pending} data-testid="contact-submit">
+            {pending ? "Sending…" : "Send message"}
+          </Button>
+          <p className="text-muted-foreground mt-3 text-sm">
+            Keep passwords and customer records out of your message.
+          </p>
+        </div>
+        <p role="status" className="text-sm font-medium" data-testid="contact-status">
+          {outcome &&
+            ("receipt" in outcome ? (
+              <>
+                We received your message. Your reference is{" "}
+                <span className="break-all">{outcome.receipt}</span>.
+              </>
+            ) : (
+              <>
+                {outcome.error}{" "}
+                <a href={`mailto:${address}`} className="story-text-link">
+                  {address}
+                </a>
+              </>
+            ))}
         </p>
-      </div>
-      <p role="status" className="text-sm font-medium" data-testid="contact-status">
-        {sent ? `If your email app did not open, write to ${salesAddress()} directly.` : ""}
-      </p>
-    </form>
+      </form>
+    </section>
   );
 }
