@@ -1,6 +1,8 @@
 import Link from "next/link";
 
 import { FAQ_ITEMS } from "@/components/marketing/pages/faq-content";
+import { FAQ_SCENE } from "@/components/marketing/pages/figure-scenes";
+import { ResolutionFigure } from "@/components/marketing/scene/resolution-figure";
 import {
   CtaBand,
   DEMO,
@@ -43,6 +45,7 @@ export default function FaqPage() {
         title="Questions, answered plainly."
         lead="What DupeZero does, what it does not do yet, and how it handles your data."
       />
+      <ResolutionFigure id="faq-resolution" scene={FAQ_SCENE} />
       <Section id="questions" title="Common questions">
         <dl className="page-faq">
           {FAQ_ITEMS.map((item) => (
