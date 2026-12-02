@@ -1,8 +1,9 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { useQueryClient } from "@tanstack/react-query";
 import {
   ArrowLeft,
   ArrowRight,
@@ -10,7 +11,6 @@ import {
   Circle,
   CircleAlert,
   FileUp,
-  Loader2,
   Sparkles,
 } from "lucide-react";
 
@@ -18,7 +18,9 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { PageHeader } from "@/components/ui/page-header";
-import { BffRequestError } from "@/lib/api/client";
+import { BffRequestError, bffFetch } from "@/lib/api/client";
+import type { JobRow } from "@/lib/query/hooks";
+import { queryKeys } from "@/lib/query/keys";
 import { addSourceBlock } from "@/lib/domain/config";
 import {
   canonicalAttributes,
@@ -36,6 +38,9 @@ import { IntegrityPanel } from "./integrity-panel";
 import { useSuggestMapping } from "@/lib/query/schema-ai";
 import { redactProfile } from "@/lib/schema-ai/redact";
 import { useImportFile, useSources } from "@/lib/query/steward";
+import { RUN_OPEN_TYPES, RunMorph } from "@/components/runs/run-morph";
+import { Working } from "@/components/ui/working";
+import { useObservedChange } from "@/lib/use-motion";
 import { cn } from "@/lib/utils";
 import { useDatasetSlug } from "@/lib/use-dataset-slug";
 
@@ -45,8 +50,47 @@ const STEPS = ["Sample", "Profile", "Map", "Identity", "Review"] as const;
 const MAX_IMPORT_BYTES = 256 * 1024 * 1024;
 
 /** The activation pipeline's phases, in order; retries re-enter at the failed one. */
-type ActivationPhase = "draft" | "publish" | "upload";
-const ACTIVATION_PHASES: ActivationPhase[] = ["draft", "publish", "upload"];
+/** `done` is after the last step: the sample's run was accepted and the page is leaving. */
+type ActivationPhase = "draft" | "publish" | "upload" | "done";
+const ACTIVATION_PHASES: ActivationPhase[] = ["draft", "publish", "upload", "done"];
+
+type StepLook = "done" | "running" | "failed" | "waiting";
+
+/** The activation card, named after the sample's run once there is one (`RunMorph`). */
+function LandingMorph({ jobId, children }: { jobId: string | null; children: ReactNode }) {
+  return jobId ? <RunMorph jobId={jobId}>{children}</RunMorph> : <>{children}</>;
+}
+
+/**
+ * One activation step's mark, in a box that never changes size: hollow while
+ * it waits, the house's working dots while its request is in flight, a check
+ * that marks itself in when the request is seen to land, a cross on failure.
+ * These are the browser's own requests, not a job, so their landing is the
+ * thing to show.
+ */
+function ActivationMark({ look, step }: { look: StepLook; step: string }) {
+  const seen = useObservedChange(look);
+  return (
+    <span className="flex size-4 shrink-0 items-center justify-center">
+      <span
+        key={seen}
+        className={cn("flex", seen > 0 && look === "done" && "animate-mark-in")}
+        data-testid={`activation-mark-${step}`}
+        data-look={look}
+      >
+        {look === "done" ? (
+          <CheckCircle2 className="text-positive size-4" />
+        ) : look === "running" ? (
+          <Working className="text-brand-ink" />
+        ) : look === "failed" ? (
+          <CircleAlert className="text-negative size-4" />
+        ) : (
+          <Circle className="text-muted-foreground size-4" />
+        )}
+      </span>
+    </span>
+  );
+}
 
 interface Activation {
   phase: ActivationPhase;
@@ -89,6 +133,7 @@ function describeError(cause: unknown, fallback: string): string {
 export function NewSourceWizard({ org }: { org: string }) {
   const ds = useDatasetSlug();
   const router = useRouter();
+  const queryClient = useQueryClient();
   const activeConfig = useActiveConfig(org, ds);
   const entityType = useOrgEntityType(org, ds);
   const canonical = canonicalAttributes(entityType);
@@ -106,6 +151,19 @@ export function NewSourceWizard({ org }: { org: string }) {
   const [aiNote, setAiNote] = useState<string | null>(null);
   const [aiReasons, setAiReasons] = useState<Record<string, string>>({});
   const [activation, setActivation] = useState<Activation | null>(null);
+  // The sample's run, once its upload is accepted. The activation card is
+  // renamed after it and the page navigates with the `run-open` type, so the
+  // card opens into the run page's header (#1351) instead of cutting to it.
+  const [landing, setLanding] = useState<string | null>(null);
+  // Steps enter when the reader moves between them, never on first load
+  // (motion.md, "Seen while watching").
+  const stepSeen = useObservedChange(step);
+  const stepIn = stepSeen > 0 ? "animate-rise-in" : undefined;
+  useEffect(() => {
+    if (landing) {
+      router.push(`/${org}/${ds}/runs/${landing}`, { transitionTypes: RUN_OPEN_TYPES });
+    }
+  }, [landing, router, org, ds]);
   const [state, setState] = useState<WizardState>({
     fileName: "",
     file: null,
@@ -345,7 +403,17 @@ export function NewSourceWizard({ org }: { org: string }) {
     }
     try {
       const result = await importFile.mutateAsync({ source: state.name, file: state.file });
-      router.push(`/${org}/${ds}/runs/${result.job.id}`);
+      setActivation({ phase: "done", running: false, error: null });
+      // Hold the run's row before leaving, so its page renders its header in
+      // the navigation's first commit: that is what pairs the morph (#1351).
+      // A failed read only costs the morph, never the navigation.
+      await queryClient
+        .fetchQuery({
+          queryKey: queryKeys.job(org, ds, result.job.id),
+          queryFn: () => bffFetch<JobRow>(`/api/orgs/${org}/datasets/${ds}/jobs/${result.job.id}`),
+        })
+        .catch(() => undefined);
+      setLanding(result.job.id);
     } catch (cause) {
       setActivation({
         phase: "upload",
@@ -371,94 +439,108 @@ export function NewSourceWizard({ org }: { org: string }) {
         className="mx-auto flex w-full max-w-xl min-w-0 flex-col gap-4"
         data-testid="wizard-activate"
       >
-        <Card>
-          <CardHeader>
-            <CardTitle className="text-lg">Activating {state.name}</CardTitle>
-            <CardDescription>
-              The queue runs these in order: retrain, full rebuild, then your sample file's own run
-              — you land on that run to watch it.
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="flex flex-col gap-3 text-sm">
-            {rows.map((row, index) => (
-              <div key={row.key} className="flex items-center gap-2">
-                {index < phaseIndex ? (
-                  <CheckCircle2 className="text-foreground size-4" />
-                ) : index === phaseIndex && activation.running ? (
-                  <Loader2 className="text-brand-ink size-4 animate-spin" />
-                ) : index === phaseIndex && activation.error ? (
-                  <CircleAlert className="text-negative size-4" />
-                ) : (
-                  <Circle className="text-muted-foreground size-4" />
-                )}
-                <span className={index === phaseIndex ? "font-medium" : ""}>{row.label}</span>
-              </div>
-            ))}
-            {activation.error && (
-              <div className="flex flex-col gap-2 pt-1" role="alert" data-testid="activation-error">
-                <p className="text-negative">{activation.error}</p>
-                {activation.phase === "publish" ? (
-                  <div className="flex gap-2">
-                    <Button
-                      size="sm"
-                      onClick={() => void activate("publish")}
-                      data-testid="activation-retry"
-                    >
-                      Retry publish
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      onClick={() => {
-                        setActivation(null);
-                      }}
-                    >
-                      Keep as draft
-                    </Button>
-                  </div>
-                ) : activation.phase === "upload" ? (
-                  <>
-                    <p className="text-muted-foreground text-xs">
-                      {state.name} is live and the rebuild is queued — only the sample upload
-                      failed. Retry it, or import the file any time from the Sources page.
-                    </p>
+        <LandingMorph jobId={landing}>
+          <Card>
+            <CardHeader>
+              <CardTitle className="text-lg">Activating {state.name}</CardTitle>
+              <CardDescription>
+                The queue runs these in order: retrain, full rebuild, then your sample file's own
+                run — you land on that run to watch it.
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="flex flex-col gap-3 text-sm">
+              {rows.map((row, index) => (
+                <div key={row.key} className="flex items-center gap-2">
+                  <ActivationMark
+                    step={row.key}
+                    look={
+                      index < phaseIndex
+                        ? "done"
+                        : index === phaseIndex && activation.running
+                          ? "running"
+                          : index === phaseIndex && activation.error
+                            ? "failed"
+                            : "waiting"
+                    }
+                  />
+                  <span className={index === phaseIndex ? "font-medium" : ""}>{row.label}</span>
+                </div>
+              ))}
+              {landing && (
+                <p className="text-muted-foreground animate-rise-in text-xs" role="status">
+                  Opening the sample&apos;s run…
+                </p>
+              )}
+              {activation.error && (
+                <div
+                  className="flex flex-col gap-2 pt-1"
+                  role="alert"
+                  data-testid="activation-error"
+                >
+                  <p className="text-negative">{activation.error}</p>
+                  {activation.phase === "publish" ? (
                     <div className="flex gap-2">
                       <Button
                         size="sm"
-                        onClick={() => void activate("upload")}
+                        onClick={() => void activate("publish")}
                         data-testid="activation-retry"
                       >
-                        Retry upload
+                        Retry publish
                       </Button>
-                      <Button size="sm" variant="outline" asChild>
-                        <Link href={`/${org}/${ds}/sources`}>Go to sources</Link>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => {
+                          setActivation(null);
+                        }}
+                      >
+                        Keep as draft
                       </Button>
                     </div>
-                  </>
-                ) : (
-                  <div className="flex gap-2">
-                    <Button
-                      size="sm"
-                      onClick={() => void activate("draft")}
-                      data-testid="activation-retry"
-                    >
-                      Retry
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      onClick={() => {
-                        setActivation(null);
-                      }}
-                    >
-                      Back to review
-                    </Button>
-                  </div>
-                )}
-              </div>
-            )}
-          </CardContent>
-        </Card>
+                  ) : activation.phase === "upload" ? (
+                    <>
+                      <p className="text-muted-foreground text-xs">
+                        {state.name} is live and the rebuild is queued — only the sample upload
+                        failed. Retry it, or import the file any time from the Sources page.
+                      </p>
+                      <div className="flex gap-2">
+                        <Button
+                          size="sm"
+                          onClick={() => void activate("upload")}
+                          data-testid="activation-retry"
+                        >
+                          Retry upload
+                        </Button>
+                        <Button size="sm" variant="outline" asChild>
+                          <Link href={`/${org}/${ds}/sources`}>Go to sources</Link>
+                        </Button>
+                      </div>
+                    </>
+                  ) : (
+                    <div className="flex gap-2">
+                      <Button
+                        size="sm"
+                        onClick={() => void activate("draft")}
+                        data-testid="activation-retry"
+                      >
+                        Retry
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => {
+                          setActivation(null);
+                        }}
+                      >
+                        Back to review
+                      </Button>
+                    </div>
+                  )}
+                </div>
+              )}
+            </CardContent>
+          </Card>
+        </LandingMorph>
       </div>
     );
   }
@@ -548,7 +630,7 @@ export function NewSourceWizard({ org }: { org: string }) {
        * clamp. The panel arrives while the breadcrumb above it recolours,
        * which together read as one move forward. */}
       {step === 0 && (
-        <Card className="animate-rise-in">
+        <Card className={stepIn}>
           <CardContent className="flex flex-col items-center gap-3 p-10 text-center">
             <FileUp className="text-muted-foreground size-8" />
             <p className="text-sm font-medium">Upload a sample of the new source</p>
@@ -573,7 +655,7 @@ export function NewSourceWizard({ org }: { org: string }) {
       )}
 
       {step === 1 && (
-        <Card className="animate-rise-in" data-testid="wizard-profile">
+        <Card className={stepIn} data-testid="wizard-profile">
           <CardHeader className="p-4 pb-1">
             <CardTitle className="text-base">
               {state.fileName} — {state.rowCount} sample rows, {state.columns.length} columns
@@ -631,7 +713,7 @@ export function NewSourceWizard({ org }: { org: string }) {
       )}
 
       {step === 2 && (
-        <Card className="animate-rise-in" data-testid="wizard-map">
+        <Card className={stepIn} data-testid="wizard-map">
           <CardHeader className="p-4 pb-1">
             <CardTitle className="text-base">Map columns to canonical attributes</CardTitle>
             <CardDescription>
@@ -707,7 +789,7 @@ export function NewSourceWizard({ org }: { org: string }) {
       )}
 
       {step === 3 && state.columns.length > 0 && (
-        <Card className="animate-rise-in" data-testid="wizard-integrity">
+        <Card className={stepIn} data-testid="wizard-integrity">
           <CardHeader className="p-4 pb-1">
             <CardTitle className="text-base">File check</CardTitle>
             <CardDescription>
@@ -721,7 +803,7 @@ export function NewSourceWizard({ org }: { org: string }) {
       )}
 
       {step === 3 && (
-        <Card className="animate-rise-in" data-testid="wizard-identity">
+        <Card className={stepIn} data-testid="wizard-identity">
           <CardHeader className="p-4 pb-1">
             <CardTitle className="text-base">Identity & ordering</CardTitle>
           </CardHeader>
@@ -810,7 +892,7 @@ export function NewSourceWizard({ org }: { org: string }) {
       )}
 
       {step === 4 && (
-        <Card className="animate-rise-in" data-testid="wizard-review">
+        <Card className={stepIn} data-testid="wizard-review">
           <CardHeader className="p-4 pb-1">
             <CardTitle className="text-base">Review — this becomes config YAML</CardTitle>
             <CardDescription>

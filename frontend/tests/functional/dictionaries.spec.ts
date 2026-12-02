@@ -133,6 +133,10 @@ test("an admin publishes reusable replacement mappings and retains a failed draf
   await page.getByTestId("publish-button").click();
   await expect(page.getByTestId("publish-result")).toContainText("tier C");
   await expect(page.getByTestId("publish-result")).toContainText("2 jobs enqueued");
+  // Each queued job is followed on its own rail, with the way to watch it (#1524).
+  const followed = page.getByTestId("publish-jobs");
+  await expect(followed.getByTestId("compact-rail")).toHaveCount(2);
+  await expect(followed.getByTestId("receipt-job").first()).toHaveAttribute("href", /\/runs\//);
   await page.reload();
   await expect(editor.getByRole("cell", { name: "Strasse", exact: true })).toBeVisible();
   await expect(editor).toContainText("address_line · space-separated words");

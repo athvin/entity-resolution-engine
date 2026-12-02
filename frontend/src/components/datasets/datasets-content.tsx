@@ -5,6 +5,7 @@ import { Layers, Pause, Play, Plus } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
+import { EmptyDatasetsPoster } from "./empty-poster";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Working } from "@/components/ui/working";
 import { useToast } from "@/components/ui/toaster";
@@ -113,8 +114,12 @@ export function DatasetsContent({ org }: { org: string }) {
         </Card>
       ) : datasets.data.length === 0 ? (
         <Card>
-          <CardContent className="text-muted-foreground p-8 text-center text-sm">
-            No datasets yet — create the first one to start resolving.
+          <CardContent className="flex flex-col gap-6 p-8 text-center">
+            <EmptyDatasetsPoster />
+            <p className="text-muted-foreground text-sm">
+              No datasets yet — create the first one to start resolving. A dataset takes records
+              from your systems and makes one golden record of each person or company in them.
+            </p>
           </CardContent>
         </Card>
       ) : (

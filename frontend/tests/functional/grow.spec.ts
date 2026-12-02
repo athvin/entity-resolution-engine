@@ -1,6 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 
 import { DS, hydratedFill, login, ORG, triageOrg, USERS, wizardOrg } from "./helpers";
+import { recordAnimations, seenAnimations } from "./motion";
 
 test.describe("config studio", () => {
   test("renders thresholds over the histogram, survivorship, and rule editors", async ({
@@ -394,11 +395,16 @@ test.describe("new-source wizard", () => {
     await login(page, USERS.admin);
     await walkToReview(page, org, `erp_run_${testInfo.project.name.replaceAll("-", "_")}`);
 
+    await recordAnimations(page);
     await page.getByTestId("wizard-activate-run").click();
 
     // Draft → publish → upload, then straight onto the import job's page.
     await page.waitForURL(/\/runs\//);
     await expect(page.getByTestId("job-detail")).toContainText("Incremental run");
+    // The activation card opens into the run page's header (#1524), the way a
+    // "watch" link does: the run's row was held before leaving, so the header
+    // was there in the navigation's first commit to pair with.
+    await expect.poll(() => seenAnimations(page)).toContain("run-morph-surface");
 
     // The mock's jobs succeed instantly, so the results CTA is already up. It
     // used to read "Run complete — see how your data clusters"; it now states

@@ -60,8 +60,10 @@ It also rules out three things that look like polish and are not:
 - **Progress filled in between polls**, and time estimates. Both draw a state
   the server never reported.
 - **An entrance when data first arrives**, on any surface built from now on.
-  (Some older surfaces still have one, the dashboard tiles' fade among them; each
-  is reviewed when its surface is next changed, rather than all at once.)
+  (Older surfaces had one, each reviewed when its surface is next changed. The
+  dashboard tiles' fade and the source wizard's first step were removed in
+  #1524: a tile's figure now rises in only when it is seen to change, and a
+  wizard step enters only when the reader moves to it.)
 
 ### In code: `src/lib/use-motion.ts`
 
@@ -153,6 +155,24 @@ queued, which other journeys rely on. `tests/functional/run-rail.spec.ts` is
 the journey: watched, revisited, under reduced motion, a reader parked at the
 page's foot, and the run that explains itself — results at rest, a step's
 panel, Replay, and the narrowed ledger a viewer's browser receives.
+
+### The first hour: a hand-off that opens into the run
+
+Two first-run surfaces end in a job, and both now hand the reader to it the
+way a "watch" link does (#1524):
+
+- **The source wizard's activation** marks each of its three requests as it is
+  seen to land (`mark-in`; the house's working dots while one is in flight),
+  then holds the sample run's row in the query cache and navigates with the
+  `run-open` type, its card renamed after the run (`RunMorph`). Holding the
+  row first is the point: the run page then renders its header in the
+  navigation's first commit, which is what lets the pair morph. Without it the
+  page opened on a skeleton and nothing could pair.
+- **The config studio's publish card** follows each job the publish queued on
+  its compact rail (`JobFollow`), with "watch →" opening it into its page.
+- **The dashboard's onboarding checklist** marks a step that is seen to
+  complete, as a rail station does; a dashboard opened afterwards shows it at
+  rest.
 
 ### The receipt: a lake change, followed to where it lands
 

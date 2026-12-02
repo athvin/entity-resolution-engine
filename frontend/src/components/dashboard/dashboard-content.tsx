@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, type ReactNode } from "react";
 import Link from "next/link";
 import { useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, CheckCircle2, Circle } from "lucide-react";
@@ -41,6 +41,31 @@ const RESOLVING_KINDS = new Set([
   "apply_corrections",
 ]);
 
+/**
+ * One checklist step's mark, in a box that never changes size. A step seen
+ * to complete while the dashboard is open marks itself (`mark-in`), as a run
+ * rail's station does; a dashboard opened after the fact shows it at rest.
+ */
+function StepMark({ done, id }: { done: boolean; id: string }) {
+  const seen = useObservedChange(done);
+  return (
+    <span className="mt-0.5 flex size-4 shrink-0 items-center justify-center">
+      <span
+        key={seen}
+        className={cn("flex", seen > 0 && done && "animate-mark-in")}
+        data-testid={`onboarding-mark-${id}`}
+        data-done={done ? "true" : "false"}
+      >
+        {done ? (
+          <CheckCircle2 className="text-positive size-4" />
+        ) : (
+          <Circle className="text-muted-foreground size-4" />
+        )}
+      </span>
+    </span>
+  );
+}
+
 /** The fresh-tenant path (design §5.5's precondition, made a checklist instead
  * of a surprise): deliver files → train → resolve. Renders only while the
  * corpus is empty, and reads progress from real job history. */
@@ -54,6 +79,7 @@ function OnboardingChecklist({ org, jobs }: { org: string; jobs: JobRow[] }) {
 
   const steps = [
     {
+      id: "deliver",
       done: delivered,
       label: "Deliver your first files",
       body: (
@@ -68,6 +94,7 @@ function OnboardingChecklist({ org, jobs }: { org: string; jobs: JobRow[] }) {
       ),
     },
     {
+      id: "train",
       done: trained,
       label: "Train the matching model",
       body: (
@@ -88,6 +115,7 @@ function OnboardingChecklist({ org, jobs }: { org: string; jobs: JobRow[] }) {
       ),
     },
     {
+      id: "run",
       done: false,
       label: "Run the first resolution",
       body: (
@@ -117,11 +145,7 @@ function OnboardingChecklist({ org, jobs }: { org: string; jobs: JobRow[] }) {
       <CardContent className="flex flex-col gap-3 p-4 pt-2 text-sm lg:p-6 lg:pt-2">
         {steps.map((step) => (
           <div key={step.label} className="flex items-start gap-2">
-            {step.done ? (
-              <CheckCircle2 className="text-foreground mt-0.5 size-4 shrink-0" />
-            ) : (
-              <Circle className="text-muted-foreground mt-0.5 size-4 shrink-0" />
-            )}
+            <StepMark done={step.done} id={step.id} />
             <div>
               <span className="font-medium">{step.label}</span>
               <p className="text-muted-foreground mt-0.5">{step.body}</p>
@@ -178,20 +202,45 @@ function Tile({
         {value === undefined ? (
           <Skeleton className="h-8 w-20" />
         ) : (
-          // Fading the number in covers the skeleton-to-value swap, which is
-          // otherwise a hard cut from a grey block to a figure. 240ms is short
-          // enough to be felt rather than watched.
-          <div
-            className={cn(
-              "animate-fade-in text-2xl font-semibold tabular-nums lg:text-3xl",
-              emphasis === "caution" && value > 0 && "text-caution",
-            )}
+          // Still when the figure first arrives (motion.md, "Seen while
+          // watching"): it used to fade in on every load. A figure that changes
+          // while watched shows its new value rising in — the old value, then
+          // the new one, never a count between them.
+          <TileFigure
+            value={value}
+            className={cn(emphasis === "caution" && value > 0 && "text-caution")}
           >
             {value.toLocaleString()}
-          </div>
+          </TileFigure>
         )}
       </CardContent>
     </Card>
+  );
+}
+
+/** A tile's figure: at rest on arrival, rising in when it is seen to change. */
+function TileFigure({
+  value,
+  className,
+  children,
+}: {
+  value: number;
+  className?: string | false | undefined;
+  children: ReactNode;
+}) {
+  const seen = useObservedChange(value);
+  return (
+    <div
+      key={seen}
+      className={cn(
+        "text-2xl font-semibold tabular-nums lg:text-3xl",
+        seen > 0 && "animate-rise-in",
+        className,
+      )}
+      data-testid="tile-figure"
+    >
+      {children}
+    </div>
   );
 }
 
@@ -216,9 +265,7 @@ function PctTile({
         {value === undefined ? (
           <Skeleton className="h-8 w-20" />
         ) : (
-          <div className="animate-fade-in text-2xl font-semibold tabular-nums lg:text-3xl">
-            {Math.round(value * 100)}%
-          </div>
+          <TileFigure value={value}>{Math.round(value * 100)}%</TileFigure>
         )}
       </CardContent>
     </Card>
