@@ -1,4 +1,4 @@
-import { expect, type Page } from "@playwright/test";
+import { expect, type Page, type Request } from "@playwright/test";
 
 /** Fixture identities installed by ERWEB_TEST_FIXTURES=1 (see src/lib/db/test-fixtures.ts). */
 export const USERS = {
@@ -245,4 +245,30 @@ export async function framesSettled(page: Page, count = 10, budgetMs = 50): Prom
       }),
     [count, budgetMs] as const,
   );
+}
+
+/**
+ * The review inbox's record-pair reads in flight (#1357): the field grid's own
+ * fetch and the prefetch of the cursor's neighbours. Start it BEFORE the page
+ * loads; a request it never saw start is one it cannot see finish.
+ *
+ * `settled` waits for every one of them to land, which is the pause a person
+ * leaves between two key presses. A guard that presses keys faster than any
+ * prefetch could answer would be testing the network, not the inbox.
+ */
+export function trackRecordPairReads(page: Page): { settled: () => Promise<void> } {
+  const pending = new Set<Request>();
+  const done = (request: Request) => {
+    pending.delete(request);
+  };
+  page.on("request", (request) => {
+    if (request.url().includes("/records?key=")) pending.add(request);
+  });
+  page.on("requestfinished", done);
+  page.on("requestfailed", done);
+  return {
+    settled: async () => {
+      await expect.poll(() => pending.size).toBe(0);
+    },
+  };
 }

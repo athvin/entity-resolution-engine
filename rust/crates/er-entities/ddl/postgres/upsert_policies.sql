@@ -14,3 +14,91 @@ CREATE TABLE IF NOT EXISTS public.upsert_policies (
   PRIMARY KEY (id)
 );
 CREATE INDEX IF NOT EXISTS upsert_policies_scope ON public.upsert_policies (org_id, dataset_id, salesforce_connection_id, object);
+DO $er$
+DECLARE added name;
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint c
+    JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1]
+    WHERE c.conrelid = 'public.upsert_policies'::regclass AND c.contype = 'f'
+      AND cardinality(c.conkey) = 1 AND a.attname = 'org_id'
+  ) THEN
+    ALTER TABLE public.upsert_policies ADD FOREIGN KEY (org_id) REFERENCES orgs(id) NOT VALID;
+    SELECT c.conname INTO added FROM pg_constraint c
+    JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1]
+    WHERE c.conrelid = 'public.upsert_policies'::regclass AND c.contype = 'f'
+      AND cardinality(c.conkey) = 1 AND a.attname = 'org_id';
+    BEGIN
+      EXECUTE format('ALTER TABLE public.%I VALIDATE CONSTRAINT %I', 'upsert_policies', added);
+    EXCEPTION WHEN check_violation OR foreign_key_violation THEN
+      RAISE WARNING 'constraint % on public.upsert_policies enforces new writes only: existing rows violate it', added;
+    END;
+  END IF;
+END
+$er$;
+DO $er$
+DECLARE added name;
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint c
+    JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1]
+    WHERE c.conrelid = 'public.upsert_policies'::regclass AND c.contype = 'f'
+      AND cardinality(c.conkey) = 1 AND a.attname = 'dataset_id'
+  ) THEN
+    ALTER TABLE public.upsert_policies ADD FOREIGN KEY (dataset_id) REFERENCES datasets(id) NOT VALID;
+    SELECT c.conname INTO added FROM pg_constraint c
+    JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1]
+    WHERE c.conrelid = 'public.upsert_policies'::regclass AND c.contype = 'f'
+      AND cardinality(c.conkey) = 1 AND a.attname = 'dataset_id';
+    BEGIN
+      EXECUTE format('ALTER TABLE public.%I VALIDATE CONSTRAINT %I', 'upsert_policies', added);
+    EXCEPTION WHEN check_violation OR foreign_key_violation THEN
+      RAISE WARNING 'constraint % on public.upsert_policies enforces new writes only: existing rows violate it', added;
+    END;
+  END IF;
+END
+$er$;
+DO $er$
+DECLARE added name;
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint c
+    JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1]
+    WHERE c.conrelid = 'public.upsert_policies'::regclass AND c.contype = 'f'
+      AND cardinality(c.conkey) = 1 AND a.attname = 'salesforce_connection_id'
+  ) THEN
+    ALTER TABLE public.upsert_policies ADD FOREIGN KEY (salesforce_connection_id) REFERENCES salesforce_connections(id) NOT VALID;
+    SELECT c.conname INTO added FROM pg_constraint c
+    JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1]
+    WHERE c.conrelid = 'public.upsert_policies'::regclass AND c.contype = 'f'
+      AND cardinality(c.conkey) = 1 AND a.attname = 'salesforce_connection_id';
+    BEGIN
+      EXECUTE format('ALTER TABLE public.%I VALIDATE CONSTRAINT %I', 'upsert_policies', added);
+    EXCEPTION WHEN check_violation OR foreign_key_violation THEN
+      RAISE WARNING 'constraint % on public.upsert_policies enforces new writes only: existing rows violate it', added;
+    END;
+  END IF;
+END
+$er$;
+DO $er$
+DECLARE added name;
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint c
+    JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1]
+    WHERE c.conrelid = 'public.upsert_policies'::regclass AND c.contype = 'c'
+      AND cardinality(c.conkey) = 1 AND a.attname = 'object'
+  ) THEN
+    ALTER TABLE public.upsert_policies ADD CHECK (object IN ('Lead', 'Contact', 'Account')) NOT VALID;
+    SELECT c.conname INTO added FROM pg_constraint c
+    JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1]
+    WHERE c.conrelid = 'public.upsert_policies'::regclass AND c.contype = 'c'
+      AND cardinality(c.conkey) = 1 AND a.attname = 'object';
+    BEGIN
+      EXECUTE format('ALTER TABLE public.%I VALIDATE CONSTRAINT %I', 'upsert_policies', added);
+    EXCEPTION WHEN check_violation OR foreign_key_violation THEN
+      RAISE WARNING 'constraint % on public.upsert_policies enforces new writes only: existing rows violate it', added;
+    END;
+  END IF;
+END
+$er$;

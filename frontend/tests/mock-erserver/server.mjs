@@ -9,7 +9,7 @@
  * second poll). POST /__reset restores the initial state between suites.
  */
 import { createHash } from "node:crypto";
-import { readFileSync, readdirSync } from "node:fs";
+import { appendFileSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -17,6 +17,17 @@ import { fileURLToPath } from "node:url";
 import { encodeAccountGolden, encodePersonGolden } from "./arrow.mjs";
 
 const PORT = Number(process.env.MOCK_ERSERVER_PORT ?? 8010);
+
+/**
+ * The write log the contract gate reads (#1354): every JSON response this mock
+ * sends to a write, one line each. Off unless `MOCK_WRITE_LOG` names a file;
+ * the functional tier's config sets it, and its global teardown checks every
+ * line against the API contract (`tests/support/contract-shape.ts`). Emptied
+ * at startup, so a run is checked against its own writes only.
+ */
+const WRITE_LOG = process.env.MOCK_WRITE_LOG;
+const WRITE_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
+if (WRITE_LOG) writeFileSync(WRITE_LOG, "");
 
 const GIVEN = ["Ada", "Grace", "Alan", "Edsger", "Barbara", "Donald", "Radia", "Vint"];
 const FAMILY = ["Lovelace", "Hopper", "Turing", "Dijkstra", "Liskov", "Knuth", "Perlman", "Cerf"];
@@ -248,6 +259,12 @@ const TEARDOWN_TASK = "finish";
  * succeeded rather than queued, so it never holds the org's writer slot that
  * Run-now waits on.
  */
+/** A new job's timestamps: the contract's Job requires both (#1354). */
+function jobTimestamps() {
+  const now = new Date().toISOString();
+  return { created_at: now, updated_at: now };
+}
+
 function registerApplyJob(org, apply) {
   const id = `01jmapply${String(Object.values(state.jobs).flat().length).padStart(4, "0")}`;
   const watched = WATCH_ORGS.has(org);
@@ -1675,6 +1692,11 @@ function withConfidence(row) {
 
 function send(res, status, body) {
   const payload = JSON.stringify(body);
+  const req = res.req;
+  if (WRITE_LOG && req && WRITE_METHODS.has(req.method ?? "")) {
+    const path = new URL(req.url ?? "/", "http://mock").pathname;
+    appendFileSync(WRITE_LOG, `${JSON.stringify({ method: req.method, path, status, body })}\n`);
+  }
   res.writeHead(status, {
     "content-type": "application/json",
     "content-length": Buffer.byteLength(payload),
@@ -2389,7 +2411,8 @@ const server = http.createServer((req, res) => {
         });
       }
       row.state = match[3] === "suspend" ? "suspended" : "active";
-      return send(res, 200, row);
+      // The server answers the name and the new state, not the row (#1354).
+      return send(res, 200, { name: row.name, state: row.state });
     }
     if ((match = /^\/v1\/orgs\/([^/]+)$/.exec(path)) && req.method === "GET") {
       const org = state.orgs[match[1]];
@@ -2566,6 +2589,7 @@ const server = http.createServer((req, res) => {
       const row = {
         id: existing?.id ?? `01jmlabel${String(rows.length + 1).padStart(17, "0")}`,
         org_id: `uuid-${org}`,
+        dataset_id: `uuid-${org}-default`,
         rec_a_key: a,
         rec_b_key: b,
         verdict: body.verdict,
@@ -2896,6 +2920,7 @@ const server = http.createServer((req, res) => {
         max_attempts: 3,
         error_class: null,
         error_detail: null,
+        ...jobTimestamps(),
       };
       (state.jobs[match[1]] ??= []).unshift(job);
       // In a watch org the job runs, one task per ledger poll (WATCH_ORGS).
@@ -3018,7 +3043,8 @@ const server = http.createServer((req, res) => {
         return send(res, 409, { detail: "job is not cancelable" });
       }
       job.state = "canceled";
-      return send(res, 200, { id: job.id, state: "canceled" });
+      // The server answers the whole job row (`Job`), not a fragment (#1354).
+      return send(res, 200, { ...jobTimestamps(), ...job });
     }
     if (
       (match = /^\/v1\/orgs\/([^/]+)\/datasets\/(?:[^/]+)\/jobs\/([^/:]+):resume$/.exec(path)) &&
@@ -3030,7 +3056,8 @@ const server = http.createServer((req, res) => {
       }
       job.state = "queued";
       job.error_class = null;
-      return send(res, 200, { id: job.id, state: "queued" });
+      // `ResumeAccepted`: the job's id under `job_id`, and its state (#1354).
+      return send(res, 200, { job_id: job.id, state: "queued" });
     }
     if (
       (match = /^\/v1\/orgs\/([^/]+)\/datasets\/(?:[^/]+)\/lead-conversions$/.exec(path)) &&
@@ -3410,7 +3437,6 @@ const server = http.createServer((req, res) => {
       const org = match[1];
       const body = await readBody(req);
       const items = Array.isArray(body.items) ? body.items : [];
-      const results = [];
       for (const item of items) {
         const row = (state.reviews[org] ?? []).find((r) => r.id === item.review_id);
         if (row && row.status === "open") {
@@ -3421,17 +3447,18 @@ const server = http.createServer((req, res) => {
                 ? "resolved_no_match"
                 : "dismissed";
           state.metrics[org].open_reviews = Math.max(0, state.metrics[org].open_reviews - 1);
-          results.push({ applied: "resolve_review", review_id: item.review_id });
-        } else {
-          results.push({ action: "resolve_review", error: "not open" });
         }
       }
-      const failed = results.filter((r) => "error" in r).length;
+      // As the server answers (`bulk_resolve_reviews`): one staged action per
+      // item, and with `apply_now` the job that applies them. It reports no
+      // per-item outcome and no failure count; the mock used to invent both,
+      // and the contract gate caught it (#1354). The job is a real one now.
+      const action_ids = items.map((item) => `${String(item.review_id)}-resolve`);
+      if (!body.apply_now) return send(res, 200, { status: "staged", action_ids });
       return send(res, 200, {
-        status: "applied",
-        results,
-        failed,
-        apply_job: "01jmbulkapply000000000000j1",
+        status: "staged",
+        action_ids,
+        apply_job: registerApplyJob(org, () => undefined),
       });
     }
     if (
@@ -4032,7 +4059,9 @@ const server = http.createServer((req, res) => {
         created_at: "2026-09-26T12:00:00Z",
       };
       rows.push(minted);
-      return send(res, 201, minted);
+      // `ModelCompiled`: the registry row plus the compiler's notes, which say
+      // what it decided (#1354). The row itself, kept for GET, has none.
+      return send(res, 201, { ...minted, notes: [] });
     }
     if (
       (match = /^\/v1\/orgs\/([^/]+)\/datasets\/(?:[^/]+)\/models\/versions$/.exec(path)) &&
@@ -4182,7 +4211,14 @@ const server = http.createServer((req, res) => {
       }
       target.state = "active";
       target.activated_at = "2026-09-26T13:00:00Z";
-      return send(res, 200, target);
+      // The server answers the activated version's name, version, state and
+      // hash, not the registry row (#1354).
+      return send(res, 200, {
+        name: target.name,
+        version: target.version,
+        state: target.state,
+        model_hash: target.model_hash,
+      });
     }
 
     // ── entity links (E11b) ────────────────────────────────────────────────
@@ -4231,6 +4267,7 @@ const server = http.createServer((req, res) => {
       const link = {
         id: `01jmlink${String(state.entityLinks[org].length + 1).padStart(4, "0")}`,
         org_id: `uuid-${org}`,
+        dataset_id: `uuid-${org}-default`,
         parent_entity_id: body.parent_entity_id,
         child_entity_id: body.child_entity_id,
         kind: body.kind,
@@ -4346,6 +4383,7 @@ const server = http.createServer((req, res) => {
         max_attempts: 3,
         error_class: null,
         error_detail: null,
+        ...jobTimestamps(),
       };
       (state.jobs[org] ??= []).unshift(job);
       return send(res, 202, { delivery_id: `mockdelivery-${source}`, job });
@@ -4370,7 +4408,8 @@ const server = http.createServer((req, res) => {
         last_enqueued_at: null,
       };
       (state.schedules[match[1]] ??= []).push(schedule);
-      return send(res, 201, schedule);
+      // `ScheduleCreated` is the id, the kind and the cron, not the row (#1354).
+      return send(res, 201, { id: schedule.id, kind: schedule.kind, cron: schedule.cron });
     }
     if (
       (match = /^\/v1\/orgs\/([^/]+)\/datasets\/(?:[^/]+)\/schedules\/([^/]+)$/.exec(path)) &&

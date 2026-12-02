@@ -3,11 +3,14 @@
 import { useEffect } from "react";
 import Link from "next/link";
 import { useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, CheckCircle2, Circle, Inbox } from "lucide-react";
+import { AlertTriangle, CheckCircle2, Circle } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
+import { PageHeader } from "@/components/ui/page-header";
+import { StatusChip, type StatusTone } from "@/components/ui/status-chip";
+import { attributeLabel } from "@/lib/domain/attributes";
 import { BffRequestError } from "@/lib/api/client";
 import {
   useDataQuality,
@@ -27,6 +30,7 @@ import { queryKeys } from "@/lib/query/keys";
 import { useDatasetSlug } from "@/lib/use-dataset-slug";
 import { useObservedChange } from "@/lib/use-motion";
 import { cn } from "@/lib/utils";
+import { jobKindLabel } from "@/lib/domain/run-kinds";
 
 const ACTIVE_STATES = new Set(["queued", "dispatching", "running", "retrying", "canceling"]);
 /** The jobs whose success moves what the dashboard counts. */
@@ -142,15 +146,31 @@ function Tile({
   label,
   value,
   testId,
+  emphasis,
 }: {
   label: string;
   value: number | undefined;
   testId: string;
+  /**
+   * `golden` is the page's one inverted surface: the golden records are what
+   * everything else on this row exists to produce. `caution` colours the
+   * figure when it is above zero, for the count that is waiting on a person;
+   * the label already says what it counts.
+   */
+  emphasis?: "golden" | "caution";
 }) {
   return (
-    <Card data-testid={testId}>
+    <Card
+      data-testid={testId}
+      className={cn(emphasis === "golden" && "bg-foreground text-background border-foreground")}
+    >
       <CardHeader className="p-4 pb-1 lg:p-6 lg:pb-2">
-        <CardTitle className="text-muted-foreground text-xs font-medium tracking-wide uppercase">
+        <CardTitle
+          className={cn(
+            "text-xs font-medium tracking-wide uppercase",
+            emphasis === "golden" ? "text-background" : "text-muted-foreground",
+          )}
+        >
           {label}
         </CardTitle>
       </CardHeader>
@@ -161,7 +181,12 @@ function Tile({
           // Fading the number in covers the skeleton-to-value swap, which is
           // otherwise a hard cut from a grey block to a figure. 240ms is short
           // enough to be felt rather than watched.
-          <div className="animate-fade-in text-2xl font-semibold tabular-nums lg:text-3xl">
+          <div
+            className={cn(
+              "animate-fade-in text-2xl font-semibold tabular-nums lg:text-3xl",
+              emphasis === "caution" && value > 0 && "text-caution",
+            )}
+          >
             {value.toLocaleString()}
           </div>
         )}
@@ -224,14 +249,26 @@ function DataQualitySection({ dq }: { dq: DataQuality | undefined }) {
           <CardContent className="grid gap-2 p-4 pt-0 lg:p-6 lg:pt-0">
             {Object.entries(dq.completeness.by_attribute).map(([attr, frac]) => (
               <div key={attr} className="grid grid-cols-[9rem_1fr_3rem] items-center gap-3 text-sm">
-                <span className="truncate">{attr}</span>
+                <span className="truncate" title={attr}>
+                  {attributeLabel(attr)}
+                </span>
                 <span className="bg-muted h-2 overflow-hidden rounded-full">
                   <span
-                    className="bg-foreground block h-full rounded-full"
+                    className={cn(
+                      "block h-full rounded-full",
+                      frac < THIN_COMPLETENESS ? "bg-caution" : "bg-brand",
+                    )}
                     style={{ width: `${String(Math.round(frac * 100))}%` }}
                   />
                 </span>
-                <span className="text-muted-foreground text-right tabular-nums">
+                {/* A thin field is said by the bar's length and the figure; the
+                    caution colour repeats it on both. */}
+                <span
+                  className={cn(
+                    "text-right tabular-nums",
+                    frac < THIN_COMPLETENESS ? "text-caution font-medium" : "text-muted-foreground",
+                  )}
+                >
                   {Math.round(frac * 100)}%
                 </span>
               </div>
@@ -256,20 +293,44 @@ function describeRun(run: RunRow): string {
   return `${mode} — ${status}${duration}`;
 }
 
-function nudges(reviewCount: number | undefined, jobs: JobRow[] | undefined): string[] {
-  const items: string[] = [];
+/** Below this share of filled values a field is called thin. */
+const THIN_COMPLETENESS = 0.6;
+
+interface Nudge {
+  text: string;
+  tone: StatusTone;
+  /** The state in one word, for the chip. */
+  label: string;
+  /** Where the nudge is acted on, under the dataset. */
+  to: "reviews" | "runs";
+  cta: string;
+}
+
+function nudges(reviewCount: number | undefined, jobs: JobRow[] | undefined): Nudge[] {
+  const items: Nudge[] = [];
   if (reviewCount !== undefined && reviewCount > 0) {
-    items.push(
-      reviewCount >= 500
-        ? "500+ reviews waiting"
-        : `${String(reviewCount)} review${reviewCount === 1 ? "" : "s"} waiting`,
-    );
+    items.push({
+      text:
+        reviewCount >= 500
+          ? "500+ reviews waiting"
+          : `${String(reviewCount)} review${reviewCount === 1 ? "" : "s"} waiting`,
+      tone: "caution",
+      label: "needs you",
+      to: "reviews",
+      cta: "Review",
+    });
   }
   const lastFinished = (jobs ?? []).find((job) =>
     ["failed", "succeeded", "canceled"].includes(job.state),
   );
   if (lastFinished?.state === "failed") {
-    items.push(`last job failed (${lastFinished.error_class ?? "unknown"}) — see Runs`);
+    items.push({
+      text: `last job failed (${lastFinished.error_class ?? "unknown"}) — see Runs`,
+      tone: "negative",
+      label: "failed",
+      to: "runs",
+      cta: "Open runs",
+    });
   }
   return items;
 }
@@ -334,18 +395,49 @@ export function DashboardContent({ org }: { org: string }) {
       className="mx-auto flex w-full max-w-6xl min-w-0 flex-col gap-4 lg:gap-6"
       data-testid="dashboard"
     >
-      <div className="flex items-baseline justify-between">
-        <h1 className="text-xl font-semibold lg:text-2xl">Dashboard</h1>
-        {metrics.data?.snapshot !== undefined && (
-          <span className="text-muted-foreground text-xs" data-testid="snapshot-indicator">
-            snapshot {metrics.data.snapshot}
-          </span>
-        )}
-      </div>
+      <PageHeader
+        title="Dashboard"
+        description="What your data looks like after the last update, and what needs you."
+        actions={
+          metrics.data?.snapshot !== undefined && (
+            <span className="text-muted-foreground text-xs" data-testid="snapshot-indicator">
+              snapshot {metrics.data.snapshot}
+            </span>
+          )
+        }
+      />
+
+      {/* First on the page: what is waiting on a person comes before what the
+          data looks like. */}
+      {attention.length > 0 && (
+        <Card data-testid="attention-nudges">
+          <CardHeader className="p-4 pb-1 lg:p-6 lg:pb-2">
+            <CardTitle className="text-muted-foreground text-xs font-medium tracking-wide uppercase">
+              Needs attention
+            </CardTitle>
+          </CardHeader>
+          <CardContent className="flex flex-col p-4 pt-0 text-sm lg:p-6 lg:pt-0">
+            {attention.map((item) => (
+              <div
+                key={item.text}
+                className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t py-2.5 first:border-t-0"
+              >
+                <StatusChip tone={item.tone}>{item.label}</StatusChip>
+                <span className="min-w-0 flex-1">{item.text}</span>
+                <Link
+                  href={`/${org}/${ds}/${item.to}`}
+                  className="text-brand-ink font-medium underline-offset-4 hover:underline"
+                >
+                  {item.cta}
+                </Link>
+              </div>
+            ))}
+          </CardContent>
+        </Card>
+      )}
 
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-5 lg:gap-4">
         <Tile label="Records" value={metrics.data?.records} testId="tile-records" />
-        <Tile label="Entities" value={metrics.data?.entities} testId="tile-entities" />
         <Tile
           label="Duplicate groups"
           value={metrics.data?.duplicate_groups}
@@ -356,7 +448,18 @@ export function DashboardContent({ org }: { org: string }) {
           value={metrics.data?.records_in_duplicate_groups}
           testId="tile-records-in-groups"
         />
-        <Tile label="Open reviews" value={reviewCount} testId="tile-open-reviews" />
+        <Tile
+          label="Open reviews"
+          value={reviewCount}
+          testId="tile-open-reviews"
+          emphasis="caution"
+        />
+        <Tile
+          label="Golden records"
+          value={metrics.data?.entities}
+          testId="tile-entities"
+          emphasis="golden"
+        />
       </div>
 
       {/* Where the checklist was, so the results take its place rather than
@@ -392,7 +495,9 @@ export function DashboardContent({ org }: { org: string }) {
               data-testid="active-job-strip"
             >
               <CardContent className="flex items-center gap-3 p-4 text-sm">
-                <span className="font-medium">{activeJob.kind}</span>
+                <span className="font-medium" title={activeJob.kind}>
+                  {jobKindLabel(activeJob.kind)}
+                </span>
                 <JobRail org={org} ds={ds} job={activeJob} />
                 <span className="text-muted-foreground ml-auto shrink-0 text-xs">watch →</span>
               </CardContent>
@@ -419,24 +524,6 @@ export function DashboardContent({ org }: { org: string }) {
           )}
         </CardContent>
       </Card>
-
-      {attention.length > 0 && (
-        <Card data-testid="attention-nudges">
-          <CardHeader className="p-4 pb-1 lg:p-6 lg:pb-2">
-            <CardTitle className="text-muted-foreground text-xs font-medium tracking-wide uppercase">
-              Needs attention
-            </CardTitle>
-          </CardHeader>
-          <CardContent className="flex flex-col gap-2 p-4 pt-0 text-sm lg:p-6 lg:pt-0">
-            {attention.map((item) => (
-              <div key={item} className="flex items-center gap-2">
-                <Inbox className="text-muted-foreground size-4" />
-                {item}
-              </div>
-            ))}
-          </CardContent>
-        </Card>
-      )}
     </div>
   );
 }

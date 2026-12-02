@@ -76,17 +76,44 @@ fn heartbeat_fenced(misses: &mut u32, response: Result<(u16, Value), String>) ->
     }
 }
 
+/// Where the attempt bearer comes from.
+///
+/// `File` is the projected ServiceAccount token. The task template mounts it
+/// with `expirationSeconds: 3600`, and kubelet rewrites the file before it
+/// expires. It is re-read on EVERY request: a runner that read it once at
+/// startup presented an expired token from the 60-minute mark, every heartbeat
+/// was refused, and any task longer than an hour was killed (#1449, found by
+/// #558's 10M ingest). `Static` is the env fallback, a random token with no
+/// expiry of its own.
+#[derive(Clone, Debug)]
+pub(crate) enum Credential {
+    Static(String),
+    File(std::path::PathBuf),
+}
+
+impl Credential {
+    /// The bearer to present now.
+    pub(crate) fn current(&self) -> Result<String, String> {
+        match self {
+            Credential::Static(token) => Ok(token.clone()),
+            Credential::File(path) => std::fs::read_to_string(path)
+                .map(|t| t.trim().to_string())
+                .map_err(|e| format!("reading the attempt token at {}: {e}", path.display())),
+        }
+    }
+}
+
 /// The attempt channel's client: one current-thread runtime, one pooled
 /// connection, the per-attempt bearer.
 pub(crate) struct Channel {
     runtime: tokio::runtime::Runtime,
     http: reqwest::Client,
     pub(crate) base: String,
-    pub(crate) token: String,
+    pub(crate) credential: Credential,
 }
 
 impl Channel {
-    pub(crate) fn new(base: String, token: String) -> Result<Self, String> {
+    pub(crate) fn new(base: String, credential: Credential) -> Result<Self, String> {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
@@ -102,17 +129,18 @@ impl Channel {
             runtime,
             http,
             base,
-            token,
+            credential,
         })
     }
 
     fn get(&self, path: &str) -> Result<(u16, Value), String> {
         let url = format!("{}{path}", self.base);
+        let token = self.credential.current()?;
         self.runtime.block_on(async {
             let resp = self
                 .http
                 .get(&url)
-                .bearer_auth(&self.token)
+                .bearer_auth(&token)
                 .send()
                 .await
                 .map_err(|e| format!("GET {path}: {e}"))?;
@@ -124,13 +152,14 @@ impl Channel {
 
     pub(crate) fn post(&self, path: &str, body: &Value) -> Result<(u16, Value), String> {
         let url = format!("{}{path}", self.base);
+        let token = self.credential.current()?;
         self.runtime.block_on(async {
             // The workspace's reqwest carries no `json` feature; the body is
             // serialized by hand.
             let resp = self
                 .http
                 .post(&url)
-                .bearer_auth(&self.token)
+                .bearer_auth(&token)
                 .header("content-type", "application/json")
                 .body(body.to_string())
                 .send()
@@ -207,17 +236,19 @@ pub fn run(args: &[String]) -> i32 {
 fn run_inner(args: &[String]) -> Result<i32, String> {
     let args = parse_args(args)?;
     let base = env_var("ER_CONTROL_URL").ok_or("ER_CONTROL_URL is required")?;
-    let token = match env_var("ER_ATTEMPT_TOKEN_FILE") {
-        Some(path) => std::fs::read_to_string(&path)
-            .map_err(|e| format!("reading the attempt token at {path}: {e}"))?
-            .trim()
-            .to_string(),
-        None => env_var("ER_ATTEMPT_TOKEN").ok_or(
+    let credential = match env_var("ER_ATTEMPT_TOKEN_FILE") {
+        Some(path) => {
+            let credential = Credential::File(path.into());
+            // Read once up front so a missing volume still fails at startup.
+            credential.current()?;
+            credential
+        }
+        None => Credential::Static(env_var("ER_ATTEMPT_TOKEN").ok_or(
             "no attempt credential: set ER_ATTEMPT_TOKEN_FILE (the projected volume) or \
              ER_ATTEMPT_TOKEN",
-        )?,
+        )?),
     };
-    let channel = Channel::new(base, token)?;
+    let channel = Channel::new(base, credential)?;
     let attempt = args.attempt.clone();
 
     // Step 1: fetch the work order with a bounded six-attempt patience window
@@ -394,11 +425,11 @@ fn run_inner(args: &[String]) -> Result<i32, String> {
         let done = Arc::clone(&done);
         let counters = Arc::clone(&counters);
         let base = channel.base.clone();
-        let token = channel.token.clone();
+        let credential = channel.credential.clone();
         let attempt = attempt.clone();
         let pod_uid = pod_uid.clone();
         std::thread::spawn(move || {
-            let Ok(hb) = Channel::new(base, token) else {
+            let Ok(hb) = Channel::new(base, credential) else {
                 return;
             };
             let mut misses = 0u32;
@@ -629,6 +660,42 @@ fn run_inner(args: &[String]) -> Result<i32, String> {
     }
 }
 
+/// The DuckDB memory limit a task's session gets, from the class's
+/// `ER_DUCKDB_MEMORY_LIMIT` (#558).
+///
+/// The class limit is sized for SQL stages, where DuckDB is the process's
+/// memory. `reconcile` is not one of those. It builds the clusters in Rust:
+/// every record key twice, the edges, the clusters and one lifecycle event per
+/// record. At 10M records that heap plus an 18GB DuckDB buffer pool overran
+/// class L's 26Gi container, and the pod was OOMKilled 53 s in, after match
+/// and standardize had passed. Reconcile's DuckDB gets a third of the class
+/// limit, and the rest is left to the heap it actually needs.
+fn duckdb_memory_for(task_id: &str, class_limit: &str) -> String {
+    const RUST_HEAVY: &[(&str, u64)] = &[("reconcile", 3)];
+    let Some((_, divisor)) = RUST_HEAVY.iter().find(|(t, _)| *t == task_id) else {
+        return class_limit.to_string();
+    };
+    let trimmed = class_limit.trim();
+    let split = trimmed
+        .find(|c: char| !c.is_ascii_digit())
+        .unwrap_or(trimmed.len());
+    let (number, unit) = trimmed.split_at(split);
+    match number.parse::<u64>() {
+        // Down a unit (GB to MB) so a 3-way split of "8GB" is still exact
+        // enough: 2730MB, not 2GB.
+        Ok(n) if unit.trim().eq_ignore_ascii_case("GB") => {
+            format!("{}MB", n * 1000 / divisor)
+        }
+        Ok(n) if unit.trim().eq_ignore_ascii_case("GiB") => {
+            format!("{}MiB", n * 1024 / divisor)
+        }
+        Ok(n) if !unit.trim().is_empty() => format!("{}{}", n / divisor, unit.trim()),
+        // A shape this does not understand keeps the class limit rather than
+        // guessing a smaller one.
+        _ => class_limit.to_string(),
+    }
+}
+
 /// The lake session from the work order's tenant env plus the class's resource
 /// settings (`ER_DUCKDB_THREADS` / `ER_DUCKDB_MEMORY_LIMIT` from the pod env —
 /// the same template operation as `requests.cpu`, §6.2), subject to the §9.3
@@ -645,7 +712,7 @@ fn open_order_session(order: &WorkOrder) -> Result<dedupe_core::Session, String>
         options = options.with_threads(threads);
     }
     if let Some(limit) = env_var("ER_DUCKDB_MEMORY_LIMIT") {
-        options = options.with_memory_limit(limit);
+        options = options.with_memory_limit(duckdb_memory_for(&order.task_id, &limit));
     }
     let mut session = dedupe_core::Session::open_in_memory(options)
         .map_err(|e| format!("open session: {e:#}"))?;
@@ -662,6 +729,18 @@ fn open_order_session(order: &WorkOrder) -> Result<dedupe_core::Session, String>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #558: reconcile's DuckDB takes a third of the class limit, and every
+    /// other task keeps all of it.
+    #[test]
+    fn reconcile_leaves_the_heap_room_and_sql_stages_keep_the_class_limit() {
+        assert_eq!(duckdb_memory_for("reconcile", "18GB"), "6000MB");
+        assert_eq!(duckdb_memory_for("reconcile", "8GiB"), "2730MiB");
+        assert_eq!(duckdb_memory_for("reconcile", "6000MB"), "2000MB");
+        assert_eq!(duckdb_memory_for("standardize", "18GB"), "18GB");
+        assert_eq!(duckdb_memory_for("match", "18GB"), "18GB");
+        assert_eq!(duckdb_memory_for("reconcile", "lots"), "lots");
+    }
 
     #[test]
     fn transient_channel_responses_retry_but_conflict_is_terminal() {
@@ -708,6 +787,32 @@ mod tests {
         assert_eq!(result, None);
         assert_eq!(calls, CHANNEL_RETRY_ATTEMPTS);
         assert_eq!(waits, CHANNEL_RETRY_ATTEMPTS - 1);
+    }
+
+    /// #1449: a rotated projected token is the one presented next. Kubelet
+    /// rewrites the file before the old token's 3600 s expiry; reading it once
+    /// killed every task that ran past an hour.
+    #[test]
+    fn a_file_credential_presents_the_rotated_token() {
+        let path = std::env::temp_dir().join(format!("er_attempt_token_{}", std::process::id()));
+        std::fs::write(&path, "first-token\n").unwrap();
+        let credential = super::Credential::File(path.clone());
+        assert_eq!(credential.current().unwrap(), "first-token");
+        std::fs::write(&path, "rotated-token\n").unwrap();
+        assert_eq!(
+            credential.current().unwrap(),
+            "rotated-token",
+            "the next request must carry the rotated token, not the startup one"
+        );
+        std::fs::remove_file(&path).unwrap();
+        assert!(
+            credential.current().is_err(),
+            "a vanished file is a request error"
+        );
+        assert_eq!(
+            super::Credential::Static("t".into()).current().unwrap(),
+            "t"
+        );
     }
 
     #[test]

@@ -13,10 +13,14 @@ import type { Thresholds } from "@/lib/domain/config";
  * Where this pair sits between the dataset's two thresholds, and why the engine
  * is asking (design §3.3, "explain, don't gate").
  *
- * Three bands, as grey steps rather than hues:
- * - stays apart, below the review threshold;
- * - you decide, the review queue itself;
- * - joins, from auto-merge up.
+ * Three bands, each said by its position on the scale and its label, with the
+ * state colour repeating it (design §3.3):
+ * - stays apart, below the review threshold (negative);
+ * - you decide, the review queue itself (caution);
+ * - joins, from auto-merge up (positive).
+ *
+ * The same three colours mark the same three bands on the threshold editor's
+ * histogram, so a steward meets one vocabulary in both places.
  *
  * The pair's marker is placed by its raw probability, the value the engine
  * compares, and the sentence under it uses the confidence the rest of the
@@ -45,9 +49,11 @@ export function BandScale({
     <figure className="flex flex-col gap-1" data-testid="band-scale">
       <div className="relative h-7" aria-hidden="true">
         <div className="absolute inset-x-0 top-2.5 flex h-2 overflow-hidden rounded-full">
-          <span className="bg-muted h-full" style={{ width: `${String(low)}%` }} />
-          <span className="bg-foreground/25 h-full" style={{ width: `${String(auto - low)}%` }} />
-          <span className="bg-foreground/55 h-full flex-1" />
+          <span className="bg-negative/45 h-full" style={{ width: `${String(low)}%` }} />
+          {/* 70%: at full strength the light theme's caution is a dark amber that
+              outweighs the two bands beside it. The label carries the colour. */}
+          <span className="bg-caution/70 h-full" style={{ width: `${String(auto - low)}%` }} />
+          <span className="bg-positive h-full flex-1" />
         </div>
         <span
           className="bg-foreground ring-card absolute top-0 h-7 w-1 -translate-x-1/2 rounded-full ring-2"
@@ -56,14 +62,14 @@ export function BandScale({
         />
       </div>
       <div className="text-muted-foreground relative h-4 text-[11px]" aria-hidden="true">
-        <span className="absolute left-0 whitespace-nowrap">{BAND_LABEL.apart}</span>
+        <span className="text-negative absolute left-0 whitespace-nowrap">{BAND_LABEL.apart}</span>
         <span
-          className="absolute -translate-x-1/2 whitespace-nowrap"
+          className="text-caution absolute -translate-x-1/2 whitespace-nowrap"
           style={{ left: `${String((low + auto) / 2)}%` }}
         >
           {BAND_LABEL.decide}
         </span>
-        <span className="absolute right-0 whitespace-nowrap">{BAND_LABEL.join}</span>
+        <span className="text-positive absolute right-0 whitespace-nowrap">{BAND_LABEL.join}</span>
       </div>
       <figcaption className="text-muted-foreground text-xs" data-testid="band-sentence">
         <span className="sr-only">

@@ -7,6 +7,7 @@ import { History, LayoutTemplate, Rocket } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
+import { PageHeader } from "@/components/ui/page-header";
 import { BffRequestError } from "@/lib/api/client";
 import {
   applyEdits,
@@ -90,7 +91,8 @@ function VersionHistory({ org }: { org: string }) {
               className={cn(
                 "rounded-full px-2 py-0.5 text-xs",
                 // Filled vs muted: the live version has to be findable at a
-                // glance, and fill is what a grayscale theme has instead of hue.
+                // glance. Fill carries it; "published" is a fact about the
+                // version, not a state that went well or badly, so no state colour.
                 row.state === "published"
                   ? "bg-foreground text-background font-medium"
                   : "bg-muted text-muted-foreground",
@@ -144,8 +146,8 @@ function VersionHistory({ org }: { org: string }) {
                     className={cn(
                       // The rendered "+ " / "- " prefix is the direction; these
                       // only need to separate changed lines from context.
-                      line.kind === "added" && "bg-foreground/10 text-foreground font-medium",
-                      line.kind === "removed" && "bg-muted text-muted-foreground",
+                      line.kind === "added" && "bg-positive-subtle font-medium",
+                      line.kind === "removed" && "bg-negative-subtle",
                     )}
                   >
                     {line.kind === "added" ? "+ " : line.kind === "removed" ? "- " : "  "}
@@ -334,40 +336,47 @@ function ConfigStudioForDataset({ org }: { org: string }) {
       className="mx-auto flex w-full max-w-4xl min-w-0 flex-col gap-4 lg:gap-6"
       data-testid="config-studio"
     >
-      <div className="flex flex-wrap items-center gap-3">
-        <h1 className="text-xl font-semibold lg:text-2xl">Config studio</h1>
-        <span className="text-muted-foreground text-xs">
-          active v{active.data.version} · tenant {view.tenant}
-        </span>
-        <span className="flex-1" />
-        {isAdmin && (
-          <Button
-            disabled={!dirty || createDraft.isPending || publish.isPending}
-            onClick={() => void publishEdits()}
-            className="h-auto min-h-11 w-full whitespace-normal sm:w-auto lg:min-h-9"
-            data-er-action="config.publish"
-            data-testid="publish-button"
-          >
-            <Rocket />
-            {createDraft.isPending || publish.isPending
-              ? "Publishing…"
-              : `Publish changes · ${TIER_COST_COPY[tier ?? "A"]}`}
-          </Button>
-        )}
-      </div>
+      <PageHeader
+        title="Config studio"
+        description="How records are compared, and which value wins when they disagree."
+        actions={
+          <>
+            <span className="text-muted-foreground text-xs">
+              active v{active.data.version} · tenant {view.tenant}
+            </span>
+            {isAdmin && (
+              <Button
+                disabled={!dirty || createDraft.isPending || publish.isPending}
+                onClick={() => void publishEdits()}
+                className="h-auto min-h-11 w-full whitespace-normal sm:w-auto lg:min-h-9"
+                data-er-action="config.publish"
+                data-testid="publish-button"
+              >
+                <Rocket />
+                {createDraft.isPending || publish.isPending
+                  ? "Publishing…"
+                  : `Publish changes · ${TIER_COST_COPY[tier ?? "A"]}`}
+              </Button>
+            )}
+          </>
+        }
+      />
 
       {publishError && (
-        <p className="text-destructive text-sm" role="alert" data-testid="publish-error">
+        <p className="text-negative text-sm" role="alert" data-testid="publish-error">
           {publishError}
         </p>
       )}
       {published && (
-        <Card className="border-foreground/40" data-testid="publish-result">
+        <Card className="border-positive/60" data-testid="publish-result">
           <CardContent className="flex flex-wrap items-center gap-2 p-3 text-sm">
-            <Rocket className="text-foreground size-4" />v{published.version} published (tier{" "}
+            <Rocket className="text-positive size-4" />v{published.version} published (tier{" "}
             {published.tier ?? "—"}) — {published.jobs.length} job
             {published.jobs.length === 1 ? "" : "s"} enqueued.
-            <Link href={`/${org}/${ds}/runs`} className="underline underline-offset-2">
+            <Link
+              href={`/${org}/${ds}/runs`}
+              className="text-brand-ink font-medium underline-offset-4 hover:underline"
+            >
               watch in Runs
             </Link>
           </CardContent>

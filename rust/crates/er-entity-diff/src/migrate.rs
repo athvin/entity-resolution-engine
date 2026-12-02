@@ -5,6 +5,7 @@
 //! operations only.
 
 use std::collections::BTreeMap;
+use std::fmt::Write as _;
 
 use er_entity_spec::{Catalog, Column, Entity, Store};
 
@@ -107,6 +108,23 @@ fn add_column_sql(store: Store, relation: &str, column: &Column) -> String {
             if let Some(default) = &column.default {
                 sql.push_str(" DEFAULT ");
                 sql.push_str(default);
+            }
+            // Born with the constraints the fresh DDL gives the column (#914),
+            // so a store healed by this ADD enforces what a fresh one does.
+            if let Some(reference) = &column.references {
+                let _ = write!(
+                    sql,
+                    " REFERENCES {}({})",
+                    reference.relation, reference.column
+                );
+            }
+            if let Some(values) = &column.accepted_values {
+                let set = values
+                    .iter()
+                    .map(|v| format!("'{}'", v.replace('\'', "''")))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                let _ = write!(sql, " CHECK ({} IN ({set}))", column.name);
             }
             sql.push(';');
             sql
@@ -303,14 +321,15 @@ mod tests {
         assert_eq!(plan.breaking, Vec::new(), "{:?}", plan.breaking);
         assert!(
             plan.statements.iter().any(|s| s.sql
-                == "ALTER TABLE public.tags ADD COLUMN kind text NOT NULL DEFAULT 'user';"),
+                == "ALTER TABLE public.tags ADD COLUMN kind text NOT NULL DEFAULT 'user' CHECK (kind IN ('user', 'system'));"),
             "{:?}",
             plan.statements
         );
         assert!(
             plan.statements
                 .iter()
-                .any(|s| s.sql == "ALTER TABLE public.tags ADD COLUMN apply_min_role text;"),
+                .any(|s| s.sql
+                    == "ALTER TABLE public.tags ADD COLUMN apply_min_role text CHECK (apply_min_role IN ('steward', 'admin'));"),
             "{:?}",
             plan.statements
         );

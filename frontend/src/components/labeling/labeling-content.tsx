@@ -300,7 +300,7 @@ export function LabelingContent({ org }: { org: string }) {
           )}
 
           {failure !== null && (
-            <p className="text-destructive text-sm" role="alert" data-testid="labeling-error">
+            <p className="text-negative text-sm" role="alert" data-testid="labeling-error">
               {failure}
             </p>
           )}

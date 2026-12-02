@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 
+import { PageHeader } from "@/components/ui/page-header";
 import { effectiveRole, useSession } from "@/lib/query/hooks";
 import { cn } from "@/lib/utils";
 import { AssertionLibrary } from "./assertion-library";
@@ -24,30 +25,33 @@ export function ReviewsContent({ org }: { org: string }) {
       className="mx-auto flex h-full w-full max-w-6xl min-w-0 flex-col gap-4"
       data-testid="reviews-page"
     >
-      <div className="flex items-center gap-4">
-        <h1 className="text-xl font-semibold lg:text-2xl">Reviews</h1>
-        <div className="flex gap-1" role="tablist" aria-label="Review tabs">
-          {TABS.map((entry) => (
-            <button
-              key={entry.id}
-              role="tab"
-              aria-selected={tab === entry.id}
-              onClick={() => {
-                setTab(entry.id);
-              }}
-              className={cn(
-                "rounded-md px-3 py-1.5 text-sm font-medium",
-                tab === entry.id
-                  ? "bg-accent text-accent-foreground"
-                  : "text-muted-foreground hover:bg-accent/50",
-              )}
-              data-testid={`tab-${entry.id}`}
-            >
-              {entry.label}
-            </button>
-          ))}
-        </div>
-      </div>
+      <PageHeader
+        title="Reviews"
+        description="Pairs that scored between your two thresholds, so a person decides."
+        tabs={
+          <div className="flex gap-1" role="tablist" aria-label="Review tabs">
+            {TABS.map((entry) => (
+              <button
+                key={entry.id}
+                role="tab"
+                aria-selected={tab === entry.id}
+                onClick={() => {
+                  setTab(entry.id);
+                }}
+                className={cn(
+                  "rounded-md px-3 py-1.5 text-sm font-medium",
+                  tab === entry.id
+                    ? "bg-accent text-accent-foreground"
+                    : "text-muted-foreground hover:bg-accent/50",
+                )}
+                data-testid={`tab-${entry.id}`}
+              >
+                {entry.label}
+              </button>
+            ))}
+          </div>
+        }
+      />
       {tab === "inbox" ? (
         <ReviewInbox org={org} isSteward={isSteward} />
       ) : (

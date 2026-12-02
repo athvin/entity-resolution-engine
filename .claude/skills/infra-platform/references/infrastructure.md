@@ -125,7 +125,7 @@ EKS per environment, on the newest minor current at build time (1.36 as of this 
 | `runner-sm` | `c6id.2xlarge`, `c8id.2xlarge`, `c5ad.2xlarge`, `c5d.2xlarge`, `m6id.2xlarge` — 8 vCPU, local NVMe | spot, on-demand fallback | S and M classes |
 | `runner-l` | `c6id.4xlarge`, `c8id.4xlarge`, `c5ad.4xlarge`, `m6id.4xlarge` — 16 vCPU, local NVMe | spot, on-demand fallback | L class |
 
-The runner pools are compute-optimized with local NVMe (`c6id` and siblings), not memory-optimized `r6id`, and list many families plus both capacity types deliberately (rationale: D-NODE, D-SPOT). One exclusion is load-bearing: **`c5d.4xlarge` carries only 400 GB of NVMe against the L class's 400 GiB spill limit (§5.3)** — negative headroom before image and kubelet overhead — so it stays out of `runner-l`, while `c5d.2xlarge` (200 GB against S/M's 40–150 GiB) stays in `runner-sm`. `c6id.8xlarge` (32 vCPU) is the top of the ladder, bounded by the `le=32` cap on `duckdb_threads`. Spare capacity is not waste: the one-active-job-per-org constraint means two *different* tenants' runs bin-pack onto one node, and at ~14 GiB per L pod a `c6id.4xlarge` holds two.
+The runner pools are compute-optimized with local NVMe (`c6id` and siblings), not memory-optimized `r6id`, and list many families plus both capacity types deliberately (rationale: D-NODE, D-SPOT). One exclusion is load-bearing: **`c5d.4xlarge` carries only 400 GB of NVMe against the L class's 400 GiB spill limit (§5.3)** — negative headroom before image and kubelet overhead — so it stays out of `runner-l`, while `c5d.2xlarge` (200 GB against S/M's 40–150 GiB) stays in `runner-sm`. `c6id.8xlarge` (32 vCPU) is the top of the ladder, bounded by the `le=32` cap on `duckdb_threads`. Spare capacity is not waste: the one-active-job-per-org constraint means two *different* tenants' runs bin-pack onto one node, and an L pod is 26 GiB since #558 (a realistic 10M standardize needs more than 8GB of DuckDB), so a 32 GiB `c6id.4xlarge` holds one.
 
 **Account vCPU quota is the real floor on node size, and it stopped being the binding one on 2026-11-01.** The two quotas these NodePools draw on — *All Standard Spot Instance Requests* (`L-34B43A08`) and *Running On-Demand Standard instances* (`L-1216C47A`) — are measured in vCPUs, not instances. A single `runner-l` node is 16 vCPU and a `runner-sm` node is 8, so when the ceiling is low a run can never place: Karpenter's fleet request fails `VcpuLimitExceeded`/`MaxSpotInstanceCountExceeded`, the NodeClaim is torn down and retried, and the pod sits `Pending` while nothing obvious appears in its own events (observed 2026-10-11, first 10M run).
 
@@ -323,7 +323,7 @@ Because the dispatcher knows the tenant's record count before it launches anythi
 |---|---|---|---|---|---|
 | S | ≤100k | 2 | 6 GiB | 4GB | 40 GiB |
 | M | ≤1M | 6 | 10 GiB | 6GB | 150 GiB |
-| L | ≤10M | 12–16 | 14 GiB | 8GB | 400 GiB |
+| L | ≤10M | 12–16 | 26 GiB | 18GB | 400 GiB |
 
 Pod memory grows a little because peak container usage was 9.37 GiB against a 4 GB DuckDB limit (Python heap, Arrow buffers, the dbt subprocess); ephemeral storage is sized from measured spill. Two invariants are load-bearing and tested rather than trusted:
 
@@ -735,7 +735,14 @@ Suspend is the cost control (§5.2) and `dev-down` is the purge path [backend-de
 
 Lower environments take real records with no scrub step. The constraint is that a **full-fidelity lake clone is not supported by the engine today**: `er init` records `DATA_PATH` in the catalog and refuses to open one whose env disagrees (the check was `src/er/lake/init.py:180`'s `PreconditionFailure` in the Python implementation, deleted with it; the constraint it enforced stands — restoring a prod catalog into a dev namespace yields a catalog still pointing at `s3://er-prod-lake/...`, and no supported operation re-homes it).
 
-**Path A — export and re-ingest.** What this design builds.
+**Decision (#561, 2026-11-29): not built.** Copying production customer records
+into developer namespaces puts real personal data where the controls are
+weakest, for a convenience no customer workflow needs. Developers test against
+the synthetic and fixture corpora instead (`fixtures/static/`, and the
+generators the scale proofs use). Path A below is kept as the design
+reasoning, not as planned work; `make refresh-dev` does not exist and will not.
+
+**Path A — export and re-ingest.** What this design would have built.
 
 ```
 make refresh-dev DEV=alice ORG=acme
@@ -966,7 +973,7 @@ kubectl -n alice exec deploy/er-api -- df -h /app/.tmp   # NVMe, not the root fi
 - **The edge is actually internal.** From a network without Tailscale, `alice.dev.<domain>` must not connect; over the tailnet it must. And `kubectl get ingress -A` must list `er-web` only — er-api on an Ingress means the §4.1 boundary is fiction.
 - **IMDS is unreachable from pods.** `kubectl exec` into an app pod and curl `169.254.169.254` with a one-second timeout — it must time out. hostNetwork system pods still reach it; that split is the design (§5.6).
 
-**Phase 3 — refresh and spot resilience.** Run `make refresh-dev` and diff golden-record counts against prod. Then terminate a runner node mid-job and confirm the job requeues with `--resume` and completes — this validates the assumption §16 prices spot against. Separately, confirm a spill-heavy run is *not* evicted (§5.3).
+**Phase 3 — spot resilience.** Terminate or drain a runner node mid-job and confirm the job recovers and completes. This validates the assumption §16 prices spot against. Measured on er-dev (#561): a drained `ingest` pod was requeued without spending a try and the job succeeded (batch-orchestration-design §11). Refresh-dev was decided against; see §13. Separately, confirm a spill-heavy run is *not* evicted (§5.3).
 
 **The existing test tiers remain the gate.** `make check` (fmt + clippy + entities-check + test) must pass unchanged, plus `make check-e2e` for the DuckLake + Postgres tiers and `make frontend` for the BFF. The Python-era contract tests named here previously (`test_dockerfile_contract.py`, `test_dbt_profiles.py`) went with the Python tree; the image contract is now asserted by the Dockerfiles' own build-time checks and by `make dev-up` rolling the built tag. The e2e tiers, not the fast one, are what catch cross-module regressions — run them before merging Dockerfile changes.
 

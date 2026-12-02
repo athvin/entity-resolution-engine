@@ -22,7 +22,7 @@ for tree in rust frontend; do
   fi
 done
 # A change to this workflow rebuilds both.
-if printf '%s\n' "$changed" | grep -qE '^\.github/workflows/images\.yml$'; then
+if printf '%s\n' "$changed" | grep -E '^\.github/workflows/images\.yml$' >/dev/null; then
   echo "rust=true" >> "$GITHUB_OUTPUT"
   echo "frontend=true" >> "$GITHUB_OUTPUT"
 fi

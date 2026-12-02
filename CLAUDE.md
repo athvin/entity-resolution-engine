@@ -25,7 +25,8 @@ the PR-equivalent gate and mirrors `.github/workflows/rust.yml`:
 ```
 make check   # = fmt + lint + doc + entities-check + skills-check
              #   + agent-bridge-check + scripts-home-check
-             #   + workflow-shell-check + pr-contract-check
+             #   + workflow-shell-check + piped-grep-q-check
+             #   + pr-contract-check
              #   + tf-static-credentials-check + test
 ```
 
@@ -300,19 +301,21 @@ this for job-failure text and HTTP bodies — walk the chain at that point:
 - `anyhow::Error` → `format!("{e:#}")` (its alternate formatter walks the chain)
 - a `thiserror` type → `er_server::errfmt::chain(&e)`
 
-**The UI is strictly black and white.** Both themes are grayscale — no brand
-accent, no colored chips or badges, no palette (`.claude/skills/frontend-design-system/references/frontend-design.md` §3.3).
+**The UI has one accent and three state colours, and nothing else.** The app
+was strictly grayscale until the owner lifted that on 2026-11-29 for the
+client-facing redesign (`.claude/skills/frontend-design-system/references/frontend-design.md` §3.3).
+The neutrals are still chroma-0; colour is the logo blue (`brand`) for action,
+focus and selection, plus `positive`, `caution` and `negative` for state. No
+categorical palette, no tinted cards, no gradients.
 
 This is enforced, not just documented: a `no-restricted-syntax` rule in
 `frontend/eslint.config.mjs` rejects Tailwind palette utilities
 (`bg-emerald-500`, `text-red-600`, …) in string and template literals, so
-`make frontend` fails on a reintroduction. Use the semantic tokens in
-`globals.css` — all chroma-0 in both themes — and signal state with weight,
-scale, spacing or motion rather than hue. The `frontend-design-system` skill is
-the standard: the token system, the channel to reach for instead of each hue,
-and the one known exception (`--destructive` is still red). The techniques that
-replaced the 47 colour utilities this rule originally found are also tabulated
-in `.claude/skills/frontend-testing/references/frontend-testing.md`.
+`make frontend` fails on one. Colour arrives only through the semantic tokens in
+`globals.css`, and a state colour is always paired with the glyph, side, sign or
+label that already says it. The `frontend-design-system` skill is the standard:
+the token system, which token a state takes, and the difference between
+`negative` (failed) and `destructive` (an action that removes something).
 
 The marketing site has three explicit user-requested exceptions: the audit
 illustration's red for a flagged match and green for corrected entities, the
@@ -537,8 +540,8 @@ two of the three skills below were not naming their counterpart at all.
 | Skill | Wrong here because | Overridden by |
 |---|---|---|
 | `rust-best-practice` (symposium-synced under `rust/.claude/skills/`, gitignored) | its `cargo fmt` + `cargo clippy` + `cargo test` finish line **skips `entities-check`** | `rust-conventions` |
-| `frontend-design` | asks for a palette of 4–6 named hex values and deliberate aesthetic risk, against a product whose design doc forbids any palette | `frontend-design-system` |
-| `dataviz` | assumes a charting library and a colour-bearing palette, against a codebase whose charts are hand-rolled DOM/CSS by decision | `frontend-data-ui` |
+| `frontend-design` | asks for a palette of 4–6 named hex values and deliberate aesthetic risk, against a product whose colour is a closed set of semantic tokens | `frontend-design-system` |
+| `dataviz` | assumes a charting library and a categorical palette, against a codebase whose charts are hand-rolled DOM/CSS by decision and whose only colours are the state tokens | `frontend-data-ui` |
 
 Which third-party plugins and MCP servers are vetted in, which are deliberately
 out, and why, is recorded in

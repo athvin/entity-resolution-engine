@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { PageHeader } from "@/components/ui/page-header";
 import { BffRequestError } from "@/lib/api/client";
 import { ProvisionMark, useProvisionWatched } from "@/components/shell/provision-mark";
 import { useCreateDataset, useDataset, type EntityType } from "@/lib/query/datasets";
@@ -106,11 +107,10 @@ export function NewDatasetWizard({ org }: { org: string }) {
         >
           <ArrowLeft className="size-3.5" /> Datasets
         </Link>
-        <h1 className="text-xl font-semibold lg:text-2xl">New dataset</h1>
-        <p className="text-muted-foreground mt-1 text-sm">
-          A dataset gets its own lake, configuration, models and entity ids. Records in it never
-          match against records in another.
-        </p>
+        <PageHeader
+          title="New dataset"
+          description="A dataset gets its own lake, configuration, models and entity ids. Records in it never match against records in another."
+        />
       </div>
       <form
         className="grid gap-5"
@@ -184,8 +184,9 @@ export function NewDatasetWizard({ org }: { org: string }) {
                   value={option.value}
                   defaultChecked={index === 0}
                   // Without this the control renders in the browser's own
-                  // accent — blue everywhere — which no palette lint can see.
-                  className="accent-foreground mt-0.5"
+                  // accent, a blue that is not the brand's and that no
+                  // palette lint can see. Selection takes the brand token.
+                  className="accent-brand mt-0.5"
                   data-testid={`entity-type-${option.value}`}
                 />
                 <span>
@@ -200,7 +201,7 @@ export function NewDatasetWizard({ org }: { org: string }) {
           </p>
         </fieldset>
         {error && (
-          <p className="text-destructive text-sm" role="alert" data-testid="create-dataset-error">
+          <p className="text-negative text-sm" role="alert" data-testid="create-dataset-error">
             {error}
           </p>
         )}

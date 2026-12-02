@@ -239,7 +239,7 @@ export function MembersList({ org }: { org: string }) {
               </div>
             )}
             {error && (
-              <p className="text-destructive text-sm" role="alert" data-testid="members-error">
+              <p className="text-negative text-sm" role="alert" data-testid="members-error">
                 {error}
               </p>
             )}

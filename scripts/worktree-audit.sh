@@ -152,7 +152,7 @@ for p in "${paths[@]}"; do
 	# through and leaving half the fleet unjudged.
 	reasons=()
 	[[ $p == "$here" ]] && reasons+=("this audit is running from it")
-	printf '%s' "$live_cwds" | grep -qxF "$p" && reasons+=("a live claude process has it as cwd")
+	printf '%s' "$live_cwds" | grep -xF "$p" >/dev/null && reasons+=("a live claude process has it as cwd")
 	((dirty > 0)) && reasons+=("$dirty uncommitted path(s) — not landed anywhere")
 	((age_mins < idle_mins)) && reasons+=("git activity ${age_mins}m ago, under the ${idle_mins}m idle floor")
 

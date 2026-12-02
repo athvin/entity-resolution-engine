@@ -73,8 +73,8 @@ job instead — `terraform plan` is the worked example.
 
 | Job | Status-check context | Timeout | Condition |
 |---|---|---|---|
-| `deploy-dev` | deploy dev (ci namespace) | 30 | `github.event_name == 'workflow_dispatch' \|\| (github.event.workflow_run.conclusion == 'su …` |
-| `deploy-prod` | deploy prod (app namespace) | 30 | `github.event_name == 'workflow_dispatch' \|\| (github.event.workflow_run.conclusion == 'su …` |
+| `deploy-dev` | deploy dev (ci namespace) | 90 | `github.event_name == 'workflow_dispatch' \|\| (github.event.workflow_run.conclusion == 'su …` |
+| `deploy-prod` | deploy prod (app namespace) | 90 | `github.event_name == 'workflow_dispatch' \|\| (github.event.workflow_run.conclusion == 'su …` |
 
 ### `devcontainer.yml`
 
@@ -89,6 +89,12 @@ job instead — `terraform plan` is the worked example.
 |---|---|---|---|
 | `refresh` | drift (${{ matrix.key }}) | 20 | `always` |
 | `alert-path` | alert path (a confirmed subscriber) | 10 | `always` |
+
+### `frontend-baselines.yml`
+
+| Job | Status-check context | Timeout | Condition |
+|---|---|---|---|
+| `regenerate` | regenerate visual baselines | 45 | `always` |
 
 ### `frontend-experiments.yml`
 

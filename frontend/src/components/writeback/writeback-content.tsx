@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { PageHeader } from "@/components/ui/page-header";
 import { effectiveRole, useSession } from "@/lib/query/hooks";
 import {
   useApplyApproved,
@@ -28,6 +29,7 @@ import {
 } from "@/lib/query/writeback";
 import { useDatasetSlug } from "@/lib/use-dataset-slug";
 import { cn } from "@/lib/utils";
+import { StatusChip, type StatusTone } from "@/components/ui/status-chip";
 
 const ROLE_RANK = { viewer: 0, steward: 1, admin: 2 } as const;
 const STATUSES = [
@@ -37,6 +39,20 @@ const STATUSES = [
   { id: "superseded", label: "Superseded" },
   { id: "", label: "All" },
 ] as const;
+
+/**
+ * The tone a writeback status takes. The chip always prints the server's own
+ * word; the tone only repeats it. Approved is "the next action is ours"
+ * (brand), applied is done (positive), rejected and failed are negative, and
+ * everything else, including a status this list has not met, stays neutral
+ * instead of being guessed at.
+ */
+export function writebackTone(status: string): StatusTone {
+  if (status === "applied" || status === "succeeded") return "positive";
+  if (status === "approved" || status === "restoring" || status === "applying") return "brand";
+  if (status === "rejected" || status === "failed") return "negative";
+  return "neutral";
+}
 
 /** A score on the 0–1 scale, as a percentage with one decimal; "no evidence"
  * when absent — the case an auto-approval rule never approves on. */
@@ -104,66 +120,71 @@ export function WritebackContent({ org }: { org: string }) {
       className="mx-auto flex h-full w-full max-w-6xl min-w-0 flex-col gap-4"
       data-testid="writeback-page"
     >
-      <div className="flex flex-wrap items-center gap-3">
-        <h1 className="text-xl font-semibold lg:text-2xl">Writeback</h1>
-        <div className="flex flex-wrap gap-1" role="tablist" aria-label="Preview status">
-          {STATUSES.map((entry) => (
-            <button
-              key={entry.id || "all"}
-              role="tab"
-              aria-selected={status === entry.id}
-              onClick={() => {
-                setStatus(entry.id);
-                setChecked(new Set());
-              }}
-              className={cn(
-                "min-h-11 rounded-md px-3 py-1.5 text-sm font-medium",
-                status === entry.id
-                  ? "bg-accent text-accent-foreground"
-                  : "text-muted-foreground hover:bg-accent/50",
-              )}
-              data-testid={`writeback-tab-${entry.id || "all"}`}
-            >
-              {entry.label}
-            </button>
-          ))}
-        </div>
-        <div className="ml-auto flex gap-2">
-          {isSteward ? (
-            <Button
-              variant="outline"
-              disabled={generate.isPending}
-              onClick={() => {
-                generate.mutate(undefined, {
-                  onSuccess: () => {
-                    setNotice("Generating previews from the latest results.");
-                  },
-                });
-              }}
-            >
-              Generate previews
-            </Button>
-          ) : null}
-          {isAdmin ? (
-            <Button
-              disabled={apply.isPending}
-              onClick={() => {
-                apply.mutate(undefined, {
-                  onSuccess: () => {
-                    setNotice("Applying approved previews to Salesforce.");
-                  },
-                  onError: (error) => {
-                    setNotice(error.message);
-                  },
-                });
-              }}
-              data-testid="writeback-apply"
-            >
-              Apply approved
-            </Button>
-          ) : null}
-        </div>
-      </div>
+      <PageHeader
+        title="Writeback"
+        description="Changes waiting to go back to your source systems, and what was already sent."
+        tabs={
+          <div className="flex flex-wrap gap-1" role="tablist" aria-label="Preview status">
+            {STATUSES.map((entry) => (
+              <button
+                key={entry.id || "all"}
+                role="tab"
+                aria-selected={status === entry.id}
+                onClick={() => {
+                  setStatus(entry.id);
+                  setChecked(new Set());
+                }}
+                className={cn(
+                  "min-h-11 rounded-md px-3 py-1.5 text-sm font-medium",
+                  status === entry.id
+                    ? "bg-accent text-accent-foreground"
+                    : "text-muted-foreground hover:bg-accent/50",
+                )}
+                data-testid={`writeback-tab-${entry.id || "all"}`}
+              >
+                {entry.label}
+              </button>
+            ))}
+          </div>
+        }
+        actions={
+          <>
+            {isSteward ? (
+              <Button
+                variant="outline"
+                disabled={generate.isPending}
+                onClick={() => {
+                  generate.mutate(undefined, {
+                    onSuccess: () => {
+                      setNotice("Generating previews from the latest results.");
+                    },
+                  });
+                }}
+              >
+                Generate previews
+              </Button>
+            ) : null}
+            {isAdmin ? (
+              <Button
+                disabled={apply.isPending}
+                onClick={() => {
+                  apply.mutate(undefined, {
+                    onSuccess: () => {
+                      setNotice("Applying approved previews to Salesforce.");
+                    },
+                    onError: (error) => {
+                      setNotice(error.message);
+                    },
+                  });
+                }}
+                data-testid="writeback-apply"
+              >
+                Apply approved
+              </Button>
+            ) : null}
+          </>
+        }
+      />
       <p className="text-muted-foreground text-sm">
         A preview is a proposed Salesforce merge: one master, its victims, and the master fields the
         golden record would change. Nothing is written until a preview is approved and applied.
@@ -330,7 +351,9 @@ function UpsertPanel({
                         .join(" · ")}
                     </td>
                     <td className="px-2 py-1">
-                      {u.apply_status ?? u.status}
+                      <StatusChip tone={writebackTone(u.apply_status ?? u.status)}>
+                        {u.apply_status ?? u.status}
+                      </StatusChip>
                       {u.sf_record_id ? (
                         <span className="text-muted-foreground font-mono"> {u.sf_record_id}</span>
                       ) : null}
@@ -521,7 +544,7 @@ function PreviewTable({
                 {scoreLabel(p.score)}
               </td>
               <td className="px-2 py-1">
-                {p.status}
+                <StatusChip tone={writebackTone(p.status)}>{p.status}</StatusChip>
                 {p.decided_by?.startsWith("policy:") ? (
                   <span className="text-muted-foreground"> · auto</span>
                 ) : null}

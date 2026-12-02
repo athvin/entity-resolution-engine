@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 
-import { DS, framesSettled, login, ORG, triageOrg, USERS } from "./helpers";
+import { DS, framesSettled, login, ORG, trackRecordPairReads, triageOrg, USERS } from "./helpers";
 import {
   animationsSettled,
   countViewTransitions,
@@ -26,11 +26,13 @@ import {
 
 /**
  * The house's loading indicators: a skeleton's sheen, the `Working` dots and a
- * spinner. They say "waiting for data" rather than animating a change, and a
- * key press can legitimately reveal one: j onto a pair whose records are not
- * loaded yet shows the field grid's skeleton for as long as the fetch takes.
- * So they are not charged to the key. Anything else is, `pulse` included,
- * which is off the house scale.
+ * spinner. They say "waiting for data" rather than animating a change, so ⌘K's
+ * search, which really does wait on a read, is not charged for one. Anything
+ * else is, `pulse` included, which is off the house scale.
+ *
+ * The inbox's keys used to need the same pass: j onto a pair whose records
+ * were not loaded yet showed the field grid's skeleton for the fetch. The
+ * cursor's neighbours are now prefetched (#1357), so its test excuses nothing.
  */
 const LOADING_INDICATORS = new Set(["sheen", "working", "spin"]);
 
@@ -39,9 +41,13 @@ async function motionStarted(page: Page): Promise<string[]> {
   return (await seenAnimations(page)).filter((name) => !LOADING_INDICATORS.has(name));
 }
 
-/** The active review's keys, which is what each verdict or cursor key changes. */
+/**
+ * The active review's row id, which is what each verdict or cursor key changes.
+ * The id and not the row's text: the text also changes when the row's names
+ * land, which would read here as a cursor move that never happened.
+ */
 const activeReview = (page: Page) =>
-  page.getByTestId("review-list").locator("[aria-current=true]").textContent();
+  page.getByTestId("review-list").locator("[aria-current=true]").getAttribute("data-testid");
 
 test.describe("keyboard paths start no motion", () => {
   test.skip(({ isMobile }) => isMobile, "the keyboard paths are the desktop surface");
@@ -69,10 +75,12 @@ test.describe("keyboard paths start no motion", () => {
 
   test("the inbox's j, k, m, n and x move nothing", async ({ page }, testInfo) => {
     await countViewTransitions(page);
+    const pairs = trackRecordPairReads(page);
     await login(page, USERS.steward);
     // The project's own writable queue: m, n and x resolve for real.
     await page.goto(`/${triageOrg(testInfo.project.name)}/${DS}/reviews`);
     await expect(page.getByTestId("decision-panel")).toBeVisible();
+    await pairs.settled();
     await animationsSettled(page);
     await recordAnimations(page);
     for (const key of ["j", "k", "m", "n", "x"]) {
@@ -82,8 +90,13 @@ test.describe("keyboard paths start no motion", () => {
       // verdict by resolving the active review out of the list.
       await expect.poll(() => activeReview(page)).not.toBe(before);
       await framesSettled(page);
+      // The next neighbours' prefetch lands before the next key, as it would
+      // between two key presses a person makes.
+      await pairs.settled();
     }
-    expect(await motionStarted(page)).toEqual([]);
+    // Nothing excused, not even a skeleton's sheen: every key landed on a
+    // pair whose records were already there (#1357).
+    expect(await seenAnimations(page)).toEqual([]);
     expect(await viewTransitions(page)).toBe(0);
   });
 

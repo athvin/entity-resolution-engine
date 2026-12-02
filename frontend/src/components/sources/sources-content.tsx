@@ -9,12 +9,15 @@ import { AutoIngestPanel } from "@/components/sources/auto-ingest-panel";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
+import { PageHeader } from "@/components/ui/page-header";
 import { bffFetch, BffRequestError } from "@/lib/api/client";
 import { effectiveRole, useSession } from "@/lib/query/hooks";
 import { queryKeys } from "@/lib/query/keys";
 import { useImportFile, useSources } from "@/lib/query/steward";
 import { cn } from "@/lib/utils";
 import { useDatasetSlug } from "@/lib/use-dataset-slug";
+import { relativeTime } from "@/lib/format";
+import { useNow } from "@/lib/use-now";
 
 export interface ReceiptRow {
   id: string;
@@ -41,6 +44,7 @@ export interface ReceiptRow {
 
 function ReceiptsPanel({ org }: { org: string }) {
   const ds = useDatasetSlug();
+  const now = useNow();
   const receipts = useQuery({
     queryKey: [...queryKeys.org(org), "receipts"],
     queryFn: () =>
@@ -111,7 +115,11 @@ function ReceiptsPanel({ org }: { org: string }) {
                       {receipt.review_count ?? "—"}
                     </td>
                     <td className="py-2 pr-4 tabular-nums">{receipt.unmatched_count ?? "—"}</td>
-                    <td className="text-muted-foreground py-2 text-xs">{receipt.created_at}</td>
+                    <td className="text-muted-foreground py-2 text-xs">
+                      <time dateTime={receipt.created_at} title={receipt.created_at}>
+                        {relativeTime(receipt.created_at, now)}
+                      </time>
+                    </td>
                   </tr>
                 );
               })}
@@ -131,9 +139,13 @@ function SourceCard({ org, name, isSteward }: { org: string; name: string; isSte
   const inputRef = useRef<HTMLInputElement>(null);
   const [dragging, setDragging] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
+  // Whether the last delivery was refused. A refusal is said by its own words
+  // (the server's reason, or "upload failed") and the negative colour repeats it.
+  const [refused, setRefused] = useState(false);
 
   function deliver(file: File) {
     setMessage(null);
+    setRefused(false);
     importFile.mutate(
       { source: name, file },
       {
@@ -141,6 +153,7 @@ function SourceCard({ org, name, isSteward }: { org: string; name: string; isSte
           setMessage(`queued — job ${result.job.id.slice(-8)} runs the import`);
         },
         onError: (error) => {
+          setRefused(true);
           setMessage(error instanceof BffRequestError ? error.message : "upload failed");
         },
       },
@@ -150,7 +163,7 @@ function SourceCard({ org, name, isSteward }: { org: string; name: string; isSte
   return (
     <Card
       data-testid={`source-${name}`}
-      className={cn(dragging && "border-primary")}
+      className={cn(dragging && "border-brand")}
       onDragOver={(event) => {
         if (!isSteward) return;
         event.preventDefault();
@@ -169,7 +182,9 @@ function SourceCard({ org, name, isSteward }: { org: string; name: string; isSte
     >
       <CardHeader className="p-4 pb-1 lg:p-6 lg:pb-2">
         <CardTitle className="flex items-center gap-2 text-base">
-          <Database className="text-muted-foreground size-4" />
+          <span className="bg-brand-subtle text-brand-ink flex size-8 items-center justify-center rounded-lg">
+            <Database className="size-4" />
+          </span>
           {name}
         </CardTitle>
       </CardHeader>
@@ -204,7 +219,10 @@ function SourceCard({ org, name, isSteward }: { org: string; name: string; isSte
               Import file
             </Button>
             {message && (
-              <span className="text-muted-foreground text-xs" data-testid={`source-${name}-status`}>
+              <span
+                className={cn("text-xs", refused ? "text-negative" : "text-muted-foreground")}
+                data-testid={`source-${name}-status`}
+              >
                 {message}
               </span>
             )}
@@ -227,28 +245,33 @@ export function SourcesContent({ org }: { org: string }) {
       className="mx-auto flex w-full max-w-4xl min-w-0 flex-col gap-4 lg:gap-6"
       data-testid="sources-page"
     >
-      <div className="flex items-center justify-between gap-3">
-        <h1 className="text-xl font-semibold lg:text-2xl">Sources</h1>
-        <span className="flex items-center gap-3">
-          {sources.data && (
-            <span className="text-muted-foreground text-xs">
-              config v{sources.data.config_version}
-            </span>
-          )}
-          {role === "admin" && (
-            <Button size="sm" variant="outline" asChild data-testid="new-source">
-              <Link href={`/${org}/${ds}/sources/new`}>New source</Link>
-            </Button>
-          )}
-        </span>
-      </div>
+      <PageHeader
+        title="Sources"
+        description="Where your records come from. Each source keeps its own copy."
+        actions={
+          <span className="flex items-center gap-3">
+            {sources.data && (
+              <span className="text-muted-foreground text-xs">
+                config v{sources.data.config_version}
+              </span>
+            )}
+            {role === "admin" && (
+              <Button size="sm" asChild data-testid="new-source">
+                <Link href={`/${org}/${ds}/sources/new`}>New source</Link>
+              </Button>
+            )}
+          </span>
+        }
+      />
 
       {sources.isPending ? (
         <Skeleton className="h-48 w-full" />
       ) : (sources.data?.sources.length ?? 0) === 0 ? (
         <Card>
           <CardContent className="text-muted-foreground p-8 text-center text-sm">
-            No sources configured yet.
+            {role === "admin"
+              ? "No sources yet — add one to start importing records."
+              : "No sources yet — an admin adds the first one."}
           </CardContent>
         </Card>
       ) : (
@@ -267,11 +290,13 @@ export function SourcesContent({ org }: { org: string }) {
 
       <Card>
         <CardContent className="text-muted-foreground flex flex-wrap items-center gap-2 p-4 text-xs">
-          Adding a brand-new source (guided mapping, match preview) is the M4 wizard;
-          <Link href={`/${org}/${ds}/runs`} className="underline underline-offset-2">
-            watch imports land in Runs
+          Every import runs as a job.
+          <Link
+            href={`/${org}/${ds}/runs`}
+            className="text-brand-ink font-medium underline-offset-4 hover:underline"
+          >
+            Watch imports land in Runs
           </Link>
-          meanwhile.
         </CardContent>
       </Card>
     </div>

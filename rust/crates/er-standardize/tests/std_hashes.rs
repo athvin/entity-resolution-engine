@@ -146,6 +146,35 @@ fn base_10_std_hashes_match_fixture() {
     )
     .unwrap();
 
+    // #558: the same corpus standardized in 3-row key-hash buckets is the same
+    // table. Every version of a key shares a bucket, so the current-version
+    // window sees exactly what the single statement saw.
+    er_standardize::build_int_std_records_with(
+        &session,
+        &config,
+        "lake.main.raw_records",
+        "nickname_variants",
+        "int_std_records_bucketed",
+        "2026-01-01 00:00:00",
+        3,
+    )
+    .unwrap();
+    for (a, b) in [
+        ("int_std_records", "int_std_records_bucketed"),
+        ("int_std_records_bucketed", "int_std_records"),
+    ] {
+        let diff = session
+            .query_strings(&format!(
+                "select count(*) from (select * from {a} except all select * from {b})"
+            ))
+            .unwrap();
+        assert_eq!(diff[0][0], "0", "{a} has rows {b} lacks");
+    }
+    assert!(
+        session.count("int_std_records").unwrap() > 3,
+        "the fixture spans several buckets"
+    );
+
     // std_hash per row, computed from the pre-rendered columns.
     let select_cols: Vec<String> = STD_HASH_COLUMNS.iter().map(|c| render_col(c)).collect();
     let rows = session

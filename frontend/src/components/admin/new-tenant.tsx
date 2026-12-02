@@ -146,7 +146,7 @@ export function NewTenant() {
           <Input id="display_name" name="display_name" placeholder="Acme Corporation" />
         </div>
         {error && (
-          <p className="text-destructive text-sm" role="alert" data-testid="provision-error">
+          <p className="text-negative text-sm" role="alert" data-testid="provision-error">
             {error}
           </p>
         )}

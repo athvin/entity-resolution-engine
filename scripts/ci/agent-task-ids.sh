@@ -21,7 +21,7 @@ set -euo pipefail
 : "${BASE:?BASE must name the default branch}"
 
 if [ -n "${RESUME:-}" ]; then
-	if ! printf '%s' "$RESUME" | grep -Eq '^[0-9]{1,20}$'; then
+	if ! printf '%s' "$RESUME" | grep -E '^[0-9]{1,20}$' >/dev/null; then
 		echo "::error::resume must be the numeric run id that started the task, got '$RESUME'"
 		exit 1
 	fi

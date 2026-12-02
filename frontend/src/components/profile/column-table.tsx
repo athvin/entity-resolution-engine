@@ -9,7 +9,7 @@ import { count, decimal, inferredType, percent, rate } from "./format";
 /**
  * A fill meter. The dashboard's completeness meter
  * (`dashboard-content.tsx`, `grid-cols-[9rem_1fr_3rem]`) at table scale: the
- * same bar, the same `bg-muted` track and `bg-foreground` fill, because a
+ * same bar, the same `bg-muted` track and `bg-brand` fill, because a
  * second visual language for the same quantity on an adjacent screen is worse
  * than a slightly imperfect fit.
  */
@@ -19,7 +19,7 @@ function FillBar({ filled, total }: { filled: number; total: number }) {
     <span className="flex items-center gap-2">
       <span className="bg-muted h-1.5 w-16 shrink-0 overflow-hidden rounded-full">
         <span
-          className="bg-foreground block h-full rounded-full"
+          className="bg-brand block h-full rounded-full"
           // A real-but-tiny value floors at 2% rather than rendering as
           // nothing: the sparkline's rule, for the same reason — "almost none"
           // and "none" are different answers and must not look identical.
@@ -34,7 +34,7 @@ function FillBar({ filled, total }: { filled: number; total: number }) {
 /**
  * The distribution of a column's top values, as bars.
  *
- * The `ThresholdEditor` idiom — hand-rolled, no library, lightness for weight —
+ * The `ThresholdEditor` idiom — hand-rolled, no library, one fill on a muted track —
  * at the scale this needs. Values are shown when the viewer is entitled to
  * them and the bar is shown regardless, because the SHAPE is what reads a skew
  * finding: that the top value covers 31% of rows is the point, and a viewer who
@@ -62,7 +62,7 @@ function TopValues({ column }: { column: ColumnProfileRow }) {
           </span>
           <span className="bg-muted h-1.5 overflow-hidden rounded-full">
             <span
-              className="bg-foreground block h-full rounded-full"
+              className="bg-brand block h-full rounded-full"
               style={{ width: `${String(Math.max(2, Math.round(entry.share * 100)))}%` }}
             />
           </span>

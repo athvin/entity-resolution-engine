@@ -1,6 +1,6 @@
 kind: statement
 operation: read
-description: "Active pairs ordered by how UNSURE the model is about them — nearest the decision threshold first. This is uncertainty sampling, and it is the difference between a labelling session that teaches the model something and one that does not: pairs it already scores at 0.99 or 0.01 confirm what it knows, while the pairs either side of the threshold are where its m/u estimates are actually wrong. Tie-broken by the pair so the order is deterministic and a second request returns the same page."
+description: "Active pairs ordered by how UNSURE the model is about them — nearest the decision threshold first. This is uncertainty sampling, and it is the difference between a labelling session that teaches the model something and one that does not: pairs it already scores at 0.99 or 0.01 confirm what it knows, while the pairs either side of the threshold are where its m/u estimates are actually wrong. Tie-broken by the pair so the order is deterministic and a second request returns the same page. Measured (#833): reads the whole probability band of active scores (~60% in the harness). p50 254 ms at 2M active scores and 784 ms at 8M. Accepted at current scale; a probability-sorted layout is a candidate in #1440."
 params:
   - { name: snapshot, type: bigint }
   - { name: threshold, type: double }

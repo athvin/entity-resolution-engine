@@ -20,7 +20,8 @@ rsync -a --delete --exclude VENDORED.md /tmp/ss/stageshow/ .claude/skills/stages
 Stageshow builds faux product UI, such as hero and feature-card demos for the
 marketing surface. Where it conflicts with this repo, the house skills win:
 
-- **Colour.** The product UI is strictly grayscale (`frontend-design-system`,
+- **Colour.** The product UI's colour is a closed set, one brand accent and
+  three state tokens over neutral grays (`frontend-design-system`,
   `.claude/skills/frontend-design-system/references/frontend-design.md` §3.3).
   Ignore Stageshow's guidance on colour,
   "looks" and tinted backgrounds for anything placed under `frontend/`; the

@@ -100,6 +100,11 @@ concurrency:
   # arrangement silently skipped deploying at all.
   cancel-in-progress: false
 
+# The inactive-colour upgrade runs the tenant migration hook. Its default Job
+# deadline is 32 minutes. Helm must see the Job finish before it times out.
+env:
+  MIGRATION_HELM_TIMEOUT_MINUTES: '35'
+
 jobs:
   deploy-dev:
     name: deploy dev (ci namespace)
@@ -117,7 +122,8 @@ jobs:
       (github.event.workflow_run.conclusion == 'success' &&
        github.event.workflow_run.head_branch == 'main')
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # Leave time for a full Helm wait and atomic rollback, plus deployment steps.
+    timeout-minutes: 90
     permissions:
       contents: read
       id-token: write # OIDC exchange for er-ci-deploy-dev
@@ -253,6 +259,14 @@ jobs:
           AP: ${{ steps.env.outputs.ap }}
         run: bash scripts/ci/deploy-inactive-colour.sh
 
+      - name: Say why the deploy failed
+        # A failed helm hook's job outlives the rollback until the next deploy
+        # deletes it, so this is the one moment its pods, events and logs can
+        # be read. What it reads, and why it never fails the job, is in the
+        # script (#1385).
+        if: failure()
+        run: bash scripts/ci/deploy-hook-diagnostics.sh
+
       - name: Smoke-test the inactive colour
         # Through the PREVIEW Services, which select the inactive colour —
         # hitting the live ones would pass for the wrong reason. Why that is
@@ -301,7 +315,8 @@ jobs:
       (github.event.workflow_run.conclusion == 'success' &&
        github.event.workflow_run.head_branch == 'main')
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # Leave time for a full Helm wait and atomic rollback, plus deployment steps.
+    timeout-minutes: 90
     permissions:
       contents: read
       id-token: write # OIDC exchange for er-ci-deploy-prod
@@ -399,6 +414,14 @@ jobs:
           AP: ${{ steps.env.outputs.ap }}
           TARGET_GROUP_ARN: ${{ steps.env.outputs.tg }}
         run: bash scripts/ci/deploy-inactive-colour.sh
+
+      - name: Say why the deploy failed
+        # A failed helm hook's job outlives the rollback until the next deploy
+        # deletes it, so this is the one moment its pods, events and logs can
+        # be read. What it reads, and why it never fails the job, is in the
+        # script (#1385).
+        if: failure()
+        run: bash scripts/ci/deploy-hook-diagnostics.sh
 
       - name: Smoke-test the inactive colour
         if: steps.colour.outputs.first != 'true'

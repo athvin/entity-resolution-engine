@@ -8131,6 +8131,9 @@
           "404": {
             "$ref": "#/components/responses/Error404"
           },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
           "422": {
             "$ref": "#/components/responses/Error422"
           },
@@ -10152,6 +10155,9 @@
           },
           "409": {
             "$ref": "#/components/responses/Error409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
           },
           "422": {
             "$ref": "#/components/responses/Error422"
@@ -19493,7 +19499,7 @@
             "description": "The entity that record currently belongs to, when it belongs to one. A\nrecord that has never been through reconcile has no entity yet, and\nsaying `null` is more honest than inventing one."
           },
           "evidence": {
-            "description": "The per-comparison evidence behind the score — the same waterfall the\nreview queue shows, so a caller can explain the decision it just made."
+            "description": "Per-comparison evidence behind the score (the waterfall the review queue shows), keyed by each comparison's\noutput column `<c>`: `gamma_<c>` is the comparison level the pair\nreached, `mw_<c>` that level's match weight (log2 Bayes factor),\n`mw_tf_adj_<c>` the term-frequency adjustment (only on comparisons with\nterm frequencies), and `match_weight` the pair's total. The prefixes are\na fixed contract: a model declaring others is refused at upload."
           },
           "match_probability": {
             "type": "number",
@@ -20075,7 +20081,7 @@
             "format": "int64"
           },
           "evidence": {
-            "description": "The comparison evidence blob (`gamma_*`, `mw_*`, `match_weight`)."
+            "description": "Per-comparison evidence behind the score, keyed by each comparison's\noutput column `<c>`: `gamma_<c>` is the comparison level the pair\nreached, `mw_<c>` that level's match weight (log2 Bayes factor),\n`mw_tf_adj_<c>` the term-frequency adjustment (only on comparisons with\nterm frequencies), and `match_weight` the pair's total. The prefixes are\na fixed contract: a model declaring others is refused at upload."
           },
           "match_probability": {
             "type": "number",
@@ -20956,7 +20962,7 @@
             "format": "int64"
           },
           "evidence": {
-            "description": "The comparison evidence blob (`gamma_*`, `mw_*`, `match_weight`)."
+            "description": "Per-comparison evidence behind the score, keyed by each comparison's\noutput column `<c>`: `gamma_<c>` is the comparison level the pair\nreached, `mw_<c>` that level's match weight (log2 Bayes factor),\n`mw_tf_adj_<c>` the term-frequency adjustment (only on comparisons with\nterm frequencies), and `match_weight` the pair's total. The prefixes are\na fixed contract: a model declaring others is refused at upload."
           },
           "match_probability": {
             "type": "number",

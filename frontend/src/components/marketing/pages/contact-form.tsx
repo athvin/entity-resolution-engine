@@ -176,7 +176,7 @@ function ContactFormFields({ endpoint }: { endpoint: string }) {
             data-testid="contact-name"
           />
           {errors.name && (
-            <p id={`${id}-name-error`} className="text-destructive text-sm">
+            <p id={`${id}-name-error`} className="text-negative text-sm">
               {errors.name}
             </p>
           )}
@@ -199,7 +199,7 @@ function ContactFormFields({ endpoint }: { endpoint: string }) {
             data-testid="contact-email"
           />
           {errors.email && (
-            <p id={`${id}-email-error`} className="text-destructive text-sm">
+            <p id={`${id}-email-error`} className="text-negative text-sm">
               {errors.email}
             </p>
           )}
@@ -225,7 +225,7 @@ function ContactFormFields({ endpoint }: { endpoint: string }) {
             data-testid="contact-message"
           />
           {errors.message && (
-            <p id={`${id}-message-error`} className="text-destructive text-sm">
+            <p id={`${id}-message-error`} className="text-negative text-sm">
               {errors.message}
             </p>
           )}

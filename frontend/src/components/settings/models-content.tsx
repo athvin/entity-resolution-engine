@@ -384,7 +384,7 @@ export function ModelsContent({ org }: { org: string }) {
       )}
 
       {error !== null && (
-        <p className="text-destructive text-sm" role="alert" data-testid="models-error">
+        <p className="text-negative text-sm" role="alert" data-testid="models-error">
           {error}
         </p>
       )}

@@ -233,6 +233,11 @@ async fn lake_maintain_runs_end_to_end_through_the_executor() {
     assert!(archived.live.is_none());
     assert_eq!(archived.error_class.as_deref(), Some("resources"));
     assert_eq!(archived.termination_reason.as_deref(), Some("OOMKilled"));
+    assert_eq!(archived.exit_code, Some(137));
+    assert_eq!(
+        archived.error_detail.as_deref(),
+        Some("container memory limit exceeded")
+    );
 
     // Recovery: unscript, clear the backoff, and let the real body run try 2.
     api.unscript(&maintain1);

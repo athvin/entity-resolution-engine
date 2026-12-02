@@ -208,14 +208,89 @@ pub fn build_int_std_records(
     out_table: &str,
     run_at: &str,
 ) -> anyhow::Result<()> {
-    let sql = int_std_records_sql(config, raw_table, lexicon, run_at);
-    session
-        .execute_batch(&format!("create table {out_table} as\n{sql}"))
-        // `{e}` would print only DedupeError::Db's "database error" and drop the
-        // duckdb::Error it carries as a source (that variant deliberately does not
-        // interpolate it). Wrap instead of interpolate, so the chain survives.
-        .map_err(anyhow::Error::new)
-        .with_context(|| format!("build {out_table}"))?;
+    build_int_std_records_with(
+        session,
+        config,
+        raw_table,
+        lexicon,
+        out_table,
+        run_at,
+        std_rows_per_bucket(),
+    )
+}
+
+/// [`build_int_std_records`] with an explicit bucket size, so a test can force
+/// many buckets on a small corpus without touching the process environment.
+pub fn build_int_std_records_with(
+    session: &Session,
+    config: &Config,
+    raw_table: &str,
+    lexicon: &str,
+    out_table: &str,
+    run_at: &str,
+    rows_per_bucket: i64,
+) -> anyhow::Result<()> {
+    build_bucketed(session, raw_table, out_table, rows_per_bucket, |raw| {
+        int_std_records_sql(config, raw, lexicon, run_at)
+    })
+}
+
+/// Rows of `raw_table` standardized per statement (#558).
+///
+/// Standardization is one large projection plus a current-version window, and
+/// DuckDB doesn't spill enough of it. A realistic 10M corpus ran class L out of
+/// memory at 8GB, and again at 18GB (16.7/16.7 GiB). Locally, 2M rows needed
+/// more than 1.5GB. So the corpus is standardized in hash buckets of its key.
+/// The window partitions by `(source_system, source_record_id)`, and every
+/// version of a key lands in the same bucket, so the union of the buckets is
+/// exactly the single statement's result. `ER_STD_ROWS_PER_BUCKET` overrides it.
+pub const DEFAULT_STD_ROWS_PER_BUCKET: i64 = 1_000_000;
+
+fn std_rows_per_bucket() -> i64 {
+    std::env::var("ER_STD_ROWS_PER_BUCKET")
+        .ok()
+        .and_then(|v| v.trim().parse().ok())
+        .filter(|n: &i64| *n > 0)
+        .unwrap_or(DEFAULT_STD_ROWS_PER_BUCKET)
+}
+
+/// Build `out_table` from `raw_table` in key-hash buckets. `sql_for` renders
+/// the standardization over whatever relation it is handed. One bucket (any
+/// corpus up to the bucket size) is the single statement this always was.
+fn build_bucketed(
+    session: &Session,
+    raw_table: &str,
+    out_table: &str,
+    rows_per_bucket: i64,
+    sql_for: impl Fn(&str) -> String,
+) -> anyhow::Result<()> {
+    let rows = session.count(raw_table).map_err(anyhow::Error::new)?;
+    let per = rows_per_bucket.max(1);
+    let buckets = ((rows + per - 1) / per).max(1);
+    for bucket in 0..buckets {
+        let source = if buckets == 1 {
+            raw_table.to_string()
+        } else {
+            format!(
+                "(select * from {raw_table} \
+                 where hash(source_system, source_record_id) % {buckets} = {bucket})"
+            )
+        };
+        let sql = sql_for(&source);
+        let statement = if bucket == 0 {
+            format!("create table {out_table} as\n{sql}")
+        } else {
+            format!("insert into {out_table}\n{sql}")
+        };
+        session
+            .execute_batch(&statement)
+            // `{e}` would print only DedupeError::Db's "database error" and drop
+            // the duckdb::Error it carries as a source (that variant deliberately
+            // does not interpolate it). Wrap instead of interpolate, so the chain
+            // survives.
+            .map_err(anyhow::Error::new)
+            .with_context(|| format!("build {out_table} (bucket {bucket} of {buckets})"))?;
+    }
     Ok(())
 }
 
@@ -335,13 +410,11 @@ pub fn build_acct_int_std_records(
     out_table: &str,
     run_at: &str,
 ) -> anyhow::Result<()> {
-    let sql = acct_int_std_records_sql(config, raw_table, run_at);
-    session
-        .execute_batch(&format!("create table {out_table} as\n{sql}"))
-        // `{e}` would print only DedupeError::Db's "database error" and drop the
-        // duckdb::Error it carries as a source (that variant deliberately does not
-        // interpolate it). Wrap instead of interpolate, so the chain survives.
-        .map_err(anyhow::Error::new)
-        .with_context(|| format!("build {out_table}"))?;
-    Ok(())
+    build_bucketed(
+        session,
+        raw_table,
+        out_table,
+        std_rows_per_bucket(),
+        |raw| acct_int_std_records_sql(config, raw, run_at),
+    )
 }

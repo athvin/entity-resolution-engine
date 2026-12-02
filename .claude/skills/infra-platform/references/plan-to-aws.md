@@ -73,9 +73,12 @@ that consumes it.
   Registrar pins the apex to Cloudflare nameservers, so Cloudflare is the DNS plane —
   external-dns (Cloudflare provider, unproxied records), ACM validation and SES DKIM
   CNAMEs via the Terraform `cloudflare` provider. Track S and 1.4 are unblocked.
-- [ ] **D3 — progress reporting** (§6.3, §18.5). The recommendation (runner writes its own
-  progress to Postgres) stands unless overturned. **Confirm before 2.3 is started**, since
-  the Job launcher is built around the answer.
+- [x] **D3 — progress reporting** (§6.3, §18.5). Decided as **D-PROGRESS**
+  (infrastructure-decisions.md): the runner reports its own progress. Amended by
+  batch-orchestration-design so it goes through er-server's attempt routes
+  (`/v1/internal/attempts/{id}` start / heartbeat / finish) and never holds a DSN.
+  Built in `er-server/src/exec_task.rs`; counters land in `task_instances.counters`
+  and reach customers through `GET …/jobs/{job_id}/tasks` (#564).
 - [ ] **Prod gate** — Phase 3 starts when there is a first paying/piloting tenant, not
   before (§15). Deferral is the design, not slippage.
 
@@ -332,14 +335,14 @@ against a dev namespace, and the negative tests (no invite, email collision) bot
 - [ ] **3.3 Prod edge** (§4.1)
   - Internet-facing ALB + WAF; a synthetic single-IP flood against `/api/auth/login` gets rate-limited at the configured threshold while a second IP's legitimate login succeeds.
 - [ ] **3.4 Refresh path + spot resilience** (§13, §17 Phase 3)
-  - `make refresh-dev` completes; dev golden-record counts reconcile against prod.
-  - Terminate a runner node mid-job: the job requeues with `--resume` and completes — this is the test that validates the spot pricing assumption in §16.
+  - ~~`make refresh-dev` completes~~ — decided against (#561): no production customer records in dev namespaces.
+  - Terminate or drain a runner node mid-job and the job completes. This is the test that validates the spot pricing assumption in §16. **Done on er-dev (#561):** a drained `ingest` pod was requeued without spending a try, ran on a fresh spot node, and the job succeeded.
 - [ ] **3.5 Prod deploy path** (§14.2)
   - A deploy referencing a tag is refused; a digest not yet replicated blocks; the replicated digest deploys. All three cases exercised.
   - Re-run the full §17 Phase 0 SCP probes against the now-existing prod lake.
 
-**Phase 3 exit:** a real tenant's run completes in prod, and `refresh-dev` has moved its
-data into a developer namespace using only the designed path.
+**Phase 3 exit:** a real tenant's run completes in prod. (The refresh-dev half was
+decided against in #561.)
 
 ---
 

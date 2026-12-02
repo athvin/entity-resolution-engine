@@ -1,0 +1,15 @@
+{
+  "dataset": "historical_50k, every text column folded to ASCII in SQL: regexp_replace(strip_accents(c), '[^\\\\x00-\\\\x7F]', '', 'g')",
+  "generated_with": {
+    "splink": "5.0.0",
+    "duckdb": "1.5.5",
+    "script": "fixtures/golden/gen_historical_50k_golden.py --ascii"
+  },
+  "provenance": "2026-11-29 (#1206). The same script without --ascii reproduces the original Splink historical_50k golden exactly (prior, every m/u, every prediction to 1e-8, every cluster), so it is the original generator. dedupe-core on DuckDB 2.0.1 matches this twin exactly.",
+  "files": {
+    "clusters.parquet": "a8cc41a305f036505fcaf22a58307df478756ff74efb249b77a8826aa5fb7813",
+    "model_final.json": "3047c9833578026319adf86053ac066e8eaac46cba5f09b718a107c0f15817ff",
+    "model_initial.json": "9f5b8ac0f8d23059b3a03093a790fc216318b68286969ad57211d218d8463227",
+    "predictions.parquet": "7e1c4a78b89d7f09fad57d40319ed453f9a4af68d7fbdbb9d82851a08618ff1f"
+  }
+}

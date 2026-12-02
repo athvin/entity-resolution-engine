@@ -1,6 +1,6 @@
 ---
 name: landing-page
-description: Explains this repo's public marketing surface — the `(marketing)` route group that prerenders statically inside the same app that serves the BFF, why static `export` output and `ensureStatic` are unavailable, the metadata routes that must sit at the app root, the PUBLIC_PATHS entries without which crawlers are redirected to login, how a public page gets an absolute origin without `NEXT_PUBLIC_*`, the JSON-LD approach, and the grayscale rule it inherits. Use when editing or adding a marketing page or its copy, touching robots, sitemap, canonical URLs, Open Graph or structured data, changing where the portal CTA points, or when a crawler sees a redirect instead of a page. For tokens, type scale and copy voice see frontend-design-system; for a table, chart or stat on a marketing section see frontend-data-ui; for the proxy and the browser/server line see frontend-bff; for the axe gate and visual baselines see frontend-testing.
+description: Explains this repo's public marketing surface — the `(marketing)` route group that prerenders statically inside the same app that serves the BFF, why static `export` output and `ensureStatic` are unavailable, the metadata routes that must sit at the app root, the PUBLIC_PATHS entries without which crawlers are redirected to login, how a public page gets an absolute origin without `NEXT_PUBLIC_*`, the JSON-LD approach, and the colour rule it inherits. Use when editing or adding a marketing page or its copy, touching robots, sitemap, canonical URLs, Open Graph or structured data, changing where the portal CTA points, or when a crawler sees a redirect instead of a page. For tokens, type scale and copy voice see frontend-design-system; for a table, chart or stat on a marketing section see frontend-data-ui; for the proxy and the browser/server line see frontend-bff; for the axe gate and visual baselines see frontend-testing.
 ---
 
 # The marketing surface
@@ -143,8 +143,9 @@ palette-utility lint rule remain unchanged.
 - **The brand blue from the logo** (`frontend/assets/dupezero-logo-*.svg`).
   `--brand` is the logo's exact `#2F6BFF`, for marks and the flow's moving
   light only: it sits at the AA edge (4.4-4.5:1), so text and filled controls
-  use `--brand-ink` and a marketing-scoped `--primary`, which clear 5.8:1 in
-  both themes. Eyebrows, story links, focus rings, primary buttons and the
+  use `--brand-ink` and `--primary`, which clear 5.8:1 in both themes. These
+  are the app's own tokens in `globals.css` since #1462; `story.css` no longer
+  redefines them. Eyebrows, story links, focus rings, primary buttons and the
   next-chapter button carry it; everything else stays grayscale. One accent,
   no gradients, no second hue.
 - **Source logos on the home page's source buttons** (`demo/source-logo.tsx`).

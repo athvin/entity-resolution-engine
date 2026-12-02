@@ -3,7 +3,9 @@
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { dropPathFor, useS3Ingest } from "@/lib/query/s3-ingest";
+import { relativeTime } from "@/lib/format";
 import { useDatasetSlug } from "@/lib/use-dataset-slug";
+import { useNow } from "@/lib/use-now";
 
 /**
  * Auto-ingest state (E9c): where to drop a file, and what has been read.
@@ -22,6 +24,7 @@ import { useDatasetSlug } from "@/lib/use-dataset-slug";
  */
 export function AutoIngestPanel({ org, sources }: { org: string; sources: readonly string[] }) {
   const ds = useDatasetSlug();
+  const now = useNow();
   const state = useS3Ingest(org, ds);
 
   return (
@@ -77,7 +80,9 @@ export function AutoIngestPanel({ org, sources }: { org: string; sources: readon
                         {landed?.object_key ?? "— nothing yet"}
                       </td>
                       <td className="text-muted-foreground py-2 text-xs">
-                        {landed?.updated_at ?? "—"}
+                        <time dateTime={landed?.updated_at} title={landed?.updated_at}>
+                          {relativeTime(landed?.updated_at, now)}
+                        </time>
                       </td>
                     </tr>
                   );

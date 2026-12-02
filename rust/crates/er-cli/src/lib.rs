@@ -19,6 +19,7 @@
 /// and the multicall dispatch in `er-server`'s `main`.
 pub mod cli;
 mod dictionary;
+mod pair_budget;
 pub use dictionary::{parse_dictionary_csv, read_dictionary_file};
 pub mod golden_task;
 pub mod profile;
@@ -367,8 +368,12 @@ pub struct ResolveCandidate {
     /// Which band the score falls in under the org's thresholds:
     /// `auto_merge` / `review` / `reject`.
     pub band: String,
-    /// The per-comparison evidence behind the score — the same waterfall the
-    /// review queue shows, so a caller can explain the decision it just made.
+    /// Per-comparison evidence behind the score (the waterfall the review queue shows), keyed by each comparison's
+    /// output column `<c>`: `gamma_<c>` is the comparison level the pair
+    /// reached, `mw_<c>` that level's match weight (log2 Bayes factor),
+    /// `mw_tf_adj_<c>` the term-frequency adjustment (only on comparisons with
+    /// term frequencies), and `match_weight` the pair's total. The prefixes are
+    /// a fixed contract: a model declaring others is refused at upload.
     pub evidence: serde_json::Value,
 }
 
@@ -395,6 +400,13 @@ pub struct ResolveResult {
 pub struct Dictionaries<'a> {
     pub lexicon: &'a [(String, String)],
     pub ignore_words: &'a [(String, String)],
+}
+
+/// The standardized corpus of the config's entity type: one lake holds one type,
+/// and the account corpus is its own relation (#529, #1368).
+#[must_use]
+pub fn std_corpus(config: &Config) -> &'static str {
+    std_relation(config.entity_type)
 }
 
 /// Score an UNSAVED record against the resolved corpus and return its candidate
@@ -430,6 +442,206 @@ pub fn resolve_record(
     dictionaries: Dictionaries<'_>,
     limit: usize,
 ) -> Result<ResolveResult> {
+    resolve_record_cached(
+        &mut ResolveCache::default(),
+        session,
+        config,
+        model,
+        source,
+        payload,
+        dictionaries,
+        limit,
+    )
+}
+
+/// What a long-lived resolve session keeps between requests (#1429). Both
+/// parts are keyed by everything they depend on, so a stale entry is rebuilt,
+/// never served:
+///
+/// - the frozen term-frequency tables, by CSV path, model version and TF
+///   snapshot: they are read from the CSV once, not once per request;
+/// - the corpus's blocking keys (`record_key` plus every column a blocking rule
+///   reads), by lake snapshot, relation and column set. The blocking prefilter
+///   scans this in-memory table rather than the lake, and only the matching
+///   records' full rows are read from the lake.
+///
+/// A cache belongs to one [`Session`]: it names that session's temp tables.
+#[derive(Default)]
+pub struct ResolveCache {
+    tf: Option<(String, Vec<dedupe_core::session::TableHandle>)>,
+    keys: Option<String>,
+    /// A content hash of the dictionaries last seeded into the session: an
+    /// unchanged lexicon and ignore-words list is not re-seeded per call.
+    dictionaries: Option<u64>,
+    /// The corpus as Parquet files, for a session that holds no lake handle
+    /// (a DuckDB-file catalog, which a held handle would lock).
+    detached: Option<DetachedCorpus>,
+    /// The change stamp at which detaching was refused, so a dataset that falls
+    /// back to the lake does not retry the detach on every call.
+    refused: Option<String>,
+    /// Whether this cache outlives the call. A one-off call (`resolve_record`)
+    /// filters the lake corpus directly in one scan: building the key table
+    /// first would cost a second scan that nothing reuses.
+    persistent: bool,
+}
+
+impl ResolveCache {
+    /// A cache for a session kept across requests: the blocking keys are cached
+    /// in memory, keyed by lake snapshot.
+    #[must_use]
+    pub fn persistent() -> Self {
+        Self {
+            persistent: true,
+            ..Self::default()
+        }
+    }
+
+    /// Resolve from these Parquet files instead of an attached lake.
+    pub fn set_detached(&mut self, detached: Option<DetachedCorpus>) {
+        self.detached = detached;
+    }
+
+    /// Record that the corpus could not be detached at this change stamp.
+    pub fn refuse(&mut self, stamp: &str) {
+        self.detached = None;
+        self.refused = Some(stamp.to_string());
+    }
+
+    /// The change stamp at which detaching was last refused, if any.
+    #[must_use]
+    pub fn refused_stamp(&self) -> Option<&str> {
+        self.refused.as_deref()
+    }
+
+    /// The change stamp the current detached corpus was read at, if any.
+    #[must_use]
+    pub fn detached_stamp(&self) -> Option<&str> {
+        self.detached.as_ref().map(|d| d.stamp.as_str())
+    }
+}
+
+/// What a lake-free resolve session reads instead of the lake catalog (#1429):
+/// the standardized corpus and the membership as `read_parquet` over the data
+/// files the lake listed, and the snapshot they were listed at. A DuckDB-file
+/// catalog takes a lock that would shut the writing run out, so a session kept
+/// between requests must not hold it; it reads the lake's immutable data files
+/// directly, and re-lists them when the catalog changes (`stamp`).
+#[derive(Clone, Debug)]
+pub struct DetachedCorpus {
+    corpus: String,
+    /// The corpus's data files, so a call can read just its candidates' rows.
+    files: String,
+    membership: Option<String>,
+    snapshot: i64,
+    stamp: String,
+}
+
+/// The session temp table a detached resolve reads the membership from.
+const RESOLVE_MEMBERSHIP: &str = "__resolve_membership";
+
+/// Prepare a session for a detached resolve while it has the lake attached:
+/// the corpus as its data files, the membership copied into a session temp
+/// table, and the snapshot. The caller detaches the lake afterwards.
+///
+/// The membership is copied rather than read from its files, because a table
+/// that incremental runs keep appending to carries delete files and inlined rows,
+/// and only the catalog applies those exactly.
+///
+/// `Ok(Err(reason))` when the corpus cannot be read from its files alone
+/// (missing, empty, delete files, or rows inlined in the catalog). The caller
+/// then resolves through the lake.
+///
+/// # Errors
+/// Propagates the catalog reads and the copy.
+pub fn detach_corpus(
+    session: &Session,
+    config: &Config,
+    stamp: &str,
+) -> Result<std::result::Result<DetachedCorpus, String>> {
+    let corpus_rel = std_corpus(config);
+    let Some((corpus, files)) = relation_files(session, corpus_rel)? else {
+        return Ok(Err(format!(
+            "{corpus_rel} is not readable from its data files alone \
+             (missing, empty, delete files, or inlined rows)"
+        )));
+    };
+    let membership = session
+        .copy_lake_table(
+            "entity_membership",
+            &[
+                "record_key".to_string(),
+                "entity_id".to_string(),
+                "assigned_at".to_string(),
+                "run_id".to_string(),
+            ],
+            RESOLVE_MEMBERSHIP,
+        )?
+        .then(|| RESOLVE_MEMBERSHIP.to_string());
+    Ok(Ok(DetachedCorpus {
+        corpus,
+        files,
+        membership,
+        snapshot: session.latest_snapshot_version().unwrap_or(0),
+        stamp: stamp.to_string(),
+    }))
+}
+
+/// Attach a DuckLake catalog to an existing session, as [`open_lake_with`]
+/// attaches one to a new session: for a long-lived reader that attaches only
+/// to refresh and then detaches.
+///
+/// # Errors
+/// Propagates the attach.
+pub fn attach_lake(
+    session: &mut Session,
+    catalog: &str,
+    data_path: &str,
+    catalog_schema: Option<&str>,
+) -> Result<()> {
+    session.attach_ducklake(&DuckLakeConfig {
+        metadata: catalog.to_string(),
+        data_path: Some(data_path.to_string()),
+        metadata_schema: catalog_schema.map(str::to_string),
+        ..DuckLakeConfig::default()
+    })?;
+    Ok(())
+}
+
+/// `read_parquet([...])` over one lake relation's data files, or `None` when
+/// they would not reproduce the table exactly (`Session::lake_data_files`).
+fn relation_files(lake: &Session, relation: &str) -> Result<Option<(String, String)>> {
+    Ok(lake.lake_data_files(relation)?.map(|files| {
+        let listed = files
+            .iter()
+            .map(|f| format!("'{}'", f.replace('\'', "''")))
+            .collect::<Vec<_>>()
+            .join(", ");
+        (
+            format!("read_parquet([{listed}], union_by_name = true)"),
+            format!("[{listed}]"),
+        )
+    }))
+}
+
+/// The session temp table holding the cached blocking keys.
+const RESOLVE_KEYS: &str = "__resolve_corpus_keys";
+
+/// [`resolve_record`] with a [`ResolveCache`] kept across calls on the same
+/// session. The answer is identical; only the per-request setup changes.
+///
+/// # Errors
+/// As [`resolve_record`].
+#[allow(clippy::too_many_arguments)] // resolve_record's inputs plus its cache
+pub fn resolve_record_cached(
+    cache: &mut ResolveCache,
+    session: &Session,
+    config: &Config,
+    model: &MatchModel,
+    source: &str,
+    payload: &serde_json::Value,
+    dictionaries: Dictionaries<'_>,
+    limit: usize,
+) -> Result<ResolveResult> {
     if !config.sources.contains_key(source) {
         let known: Vec<&str> = config.sources.keys().map(String::as_str).collect();
         anyhow::bail!(
@@ -443,12 +655,13 @@ pub fn resolve_record(
     // The corpus. A lake that has never standardized has nothing to match
     // against, which is a legitimate answer rather than a failure. An account
     // dataset's standardized corpus is its own relation (#529).
-    let corpus_rel = if config.entity_type.is_person() {
-        "int_std_records"
-    } else {
-        "acct_int_std_records"
+    let corpus_rel = std_corpus(config);
+    let detached = cache.detached.clone();
+    let registered = match &detached {
+        Some(d) => session.register_table(&d.corpus, corpus_rel),
+        None => session.register_lake_table(corpus_rel, corpus_rel),
     };
-    let corpus = match session.register_lake_table(corpus_rel, corpus_rel) {
+    let corpus = match registered {
         Ok(handle) => handle,
         Err(e) if is_missing_table(&e.to_string(), corpus_rel) => {
             return Ok(ResolveResult {
@@ -469,12 +682,27 @@ pub fn resolve_record(
     // same pairs is a no-op in content, and the lexicon has to be present or
     // standardization cannot expand nicknames — which would make the probe
     // incomparable to the corpus it is being scored against.
-    session.execute_batch(&format!("drop table if exists {LEXICON}"))?;
-    seed_lexicon(session, dictionaries.lexicon)?;
-    // The probe must see the same ignore-words dictionary the corpus was
-    // standardized with, for the same reason it re-seeds the lexicon above.
-    session.execute_batch(&format!("drop table if exists {IGNORE_WORDS}"))?;
-    seed_ignore_words(session, dictionaries.ignore_words)?;
+    // A persistent cache seeds them once per content (#1429): a production
+    // lexicon is large, and re-inserting it on every call was CPU the probe
+    // did not need.
+    let started = std::time::Instant::now();
+    let dictionaries_hash = {
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        dictionaries.lexicon.hash(&mut hasher);
+        dictionaries.ignore_words.hash(&mut hasher);
+        hasher.finish()
+    };
+    if !cache.persistent || cache.dictionaries != Some(dictionaries_hash) {
+        session.execute_batch(&format!("drop table if exists {LEXICON}"))?;
+        seed_lexicon(session, dictionaries.lexicon)?;
+        // The probe must see the same ignore-words dictionary the corpus was
+        // standardized with, for the same reason it re-seeds the lexicon above.
+        session.execute_batch(&format!("drop table if exists {IGNORE_WORDS}"))?;
+        seed_ignore_words(session, dictionaries.ignore_words)?;
+        cache.dictionaries = Some(dictionaries_hash);
+    }
+    let seeded = started.elapsed();
     let probe_id = "__resolve_probe";
     let raw = "__resolve_raw";
     let std = "__resolve_std";
@@ -496,22 +724,253 @@ pub fn resolve_record(
              now() as created_at,
              now() as updated_at"
     ))?;
+    // Only the probe's own source: the standardization SQL is one arm per
+    // declared source, and planning the others for a one-row probe was most of
+    // its cost (#1429).
+    let mut probe_config = config.clone();
+    probe_config.sources.retain(|name, _| name == source);
     if config.entity_type.is_person() {
-        build_int_std_records(session, config, raw, LEXICON, std, "1970-01-01 00:00:00")?;
+        build_int_std_records(
+            session,
+            &probe_config,
+            raw,
+            LEXICON,
+            std,
+            "1970-01-01 00:00:00",
+        )?;
     } else {
-        build_acct_int_std_records(session, config, raw, std, "1970-01-01 00:00:00")?;
+        build_acct_int_std_records(session, &probe_config, raw, std, "1970-01-01 00:00:00")?;
     }
 
     let probe = session.register_table(std, std)?;
+    let standardized = started.elapsed();
+    // Only the corpus records some blocking rule can pair with the probe (#1429).
+    // Blocking already limits the comparisons to those pairs, and the term
+    // frequencies are frozen, so the scores are identical; what changes is that
+    // the per-request concat no longer copies the whole standardized corpus.
+    let candidates_table = "__resolve_candidates";
+    session.execute_batch(&format!("drop table if exists {candidates_table}"))?;
+    let corpus = match blocking_prefilter(&settings.blocking_rules) {
+        Some(Prefilter { raw: condition, .. }) if !cache.persistent => {
+            session.execute_batch(&format!(
+                "create temp table {candidates_table} as
+                 select __c.* from {corpus} __c, {std} __p where {condition}",
+                corpus = corpus.physical,
+            ))?;
+            session.register_table(candidates_table, corpus_rel)?
+        }
+        Some(Prefilter {
+            keys,
+            probes,
+            scan,
+            columns,
+            ..
+        }) => {
+            let snapshot = match &detached {
+                Some(d) => d.stamp.clone(),
+                None => session.latest_snapshot_version().unwrap_or(0).to_string(),
+            };
+            let key = format!(
+                "{snapshot}|{corpus_rel}|{}|{}",
+                columns.join(","),
+                keys.iter()
+                    .map(|(n, e)| format!("{n}={e}"))
+                    .collect::<Vec<_>>()
+                    .join(";")
+            );
+            if cache.keys.as_deref() != Some(key.as_str()) {
+                let projection = std::iter::once("__c.record_key".to_string())
+                    .chain(
+                        columns
+                            .iter()
+                            .filter(|c| *c != "record_key")
+                            .map(|c| format!("__c.\"{c}\"")),
+                    )
+                    .chain(keys.iter().map(|(name, expr)| format!("{expr} as {name}")))
+                    .chain(
+                        detached
+                            .is_some()
+                            .then(|| {
+                                [
+                                    "__c.filename as __file".to_string(),
+                                    "__c.file_row_number as __row".to_string(),
+                                ]
+                            })
+                            .into_iter()
+                            .flatten(),
+                    )
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                // A detached corpus also records where each row lives, so a call
+                // reads only its candidates' rows rather than every file.
+                let source = match &detached {
+                    Some(d) => format!(
+                        "read_parquet({}, union_by_name = true, filename = true, \
+                         file_row_number = true)",
+                        d.files
+                    ),
+                    None => corpus.physical.clone(),
+                };
+                session.execute_batch(&format!(
+                    "create or replace temp table {RESOLVE_KEYS} as
+                     select {projection} from {source} __c"
+                ))?;
+                // An index per precomputed key, so a call looks up the probe's
+                // keys instead of scanning every corpus key (#1429).
+                for (name, _) in &keys {
+                    session.execute_batch(&format!(
+                        "create index __resolve_{name} on {RESOLVE_KEYS} ({name})"
+                    ))?;
+                }
+                cache.keys = Some(key);
+            }
+            // The candidates: an indexed point lookup per precomputed key with
+            // the probe's own value (a NULL key matches nothing, as `=` would),
+            // plus a scan for any rule without one.
+            let locator = if detached.is_some() {
+                "__c.__file, __c.__row"
+            } else {
+                "__c.record_key"
+            };
+            let mut lookups = Vec::new();
+            if !probes.is_empty() {
+                let select = probes
+                    .iter()
+                    .map(|e| format!("typeof({e})::varchar, ({e})::varchar"))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                let probe_row = session
+                    .query_scratch_strings(&format!("select {select} from {std} __p"))?
+                    .into_iter()
+                    .next()
+                    .unwrap_or_default();
+                for (i, (name, _)) in keys.iter().enumerate() {
+                    let (Some(ty), Some(value)) = (probe_row.get(2 * i), probe_row.get(2 * i + 1))
+                    else {
+                        continue;
+                    };
+                    if ty == "NULL" || value == "NULL" {
+                        continue;
+                    }
+                    lookups.push(format!(
+                        "select {locator} from {RESOLVE_KEYS} __c \
+                         where __c.{name} = cast('{}' as {ty})",
+                        value.replace('\'', "''")
+                    ));
+                }
+            }
+            if !scan.is_empty() {
+                lookups.push(format!(
+                    "select {locator} from {RESOLVE_KEYS} __c, {std} __p where {}",
+                    scan.join(" or ")
+                ));
+            }
+            let hits_sql = if lookups.is_empty() {
+                format!("select {locator} from {RESOLVE_KEYS} __c where false")
+            } else {
+                lookups.join(" union ")
+            };
+            match &detached {
+                Some(d) => {
+                    let hits = session.query_scratch_strings(&hits_sql)?;
+                    let mut by_file: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+                    for hit in &hits {
+                        if let (Some(file), Some(row)) = (hit.first(), hit.get(1)) {
+                            by_file.entry(file).or_default().push(row);
+                        }
+                    }
+                    let filter = if by_file.is_empty() {
+                        "false".to_string()
+                    } else {
+                        by_file
+                            .iter()
+                            .map(|(file, rows)| {
+                                format!(
+                                    "(filename = '{}' and file_row_number in ({}))",
+                                    file.replace('\'', "''"),
+                                    rows.join(", ")
+                                )
+                            })
+                            .collect::<Vec<_>>()
+                            .join(" or ")
+                    };
+                    // Only the files holding a candidate, with the corpus's own
+                    // column list: on a network filesystem, opening every file
+                    // per call was most of this step. A hit file missing one of
+                    // the corpus's columns (schema evolution) falls back to the
+                    // whole file set, whose union has them all.
+                    let hit_files = format!(
+                        "[{}]",
+                        by_file
+                            .keys()
+                            .map(|f| format!("'{}'", f.replace('\'', "''")))
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    );
+                    let columns = corpus
+                        .columns
+                        .iter()
+                        .map(|c| format!("\"{}\"", c.replace('"', "\"\"")))
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    let fetch = |files: &str| {
+                        session.execute_batch(&format!(
+                            "create or replace temp table {candidates_table} as
+                             select {columns}
+                             from read_parquet({files}, union_by_name = true, filename = true,
+                                               file_row_number = true)
+                             where {filter}"
+                        ))
+                    };
+                    if by_file.is_empty() || fetch(&hit_files).is_err() {
+                        fetch(&d.files)?;
+                    }
+                }
+                None => session.execute_batch(&format!(
+                    "create temp table {candidates_table} as
+                     select * from {corpus}
+                     where record_key in ({hits_sql})",
+                    corpus = corpus.physical,
+                ))?,
+            }
+            session.register_table(candidates_table, corpus_rel)?
+        }
+        None => corpus,
+    };
+    let prefiltered = started.elapsed();
     let corpus_concat = dedupe_core::predict::materialize_concat(session, &corpus)?;
+    let corpus_candidates: i64 = session
+        .query_scratch_strings(&format!("select count(*) from {}", corpus_concat.physical))
+        .ok()
+        .and_then(|rows| {
+            rows.first()
+                .and_then(|r| r.first())
+                .and_then(|v| v.parse().ok())
+        })
+        .unwrap_or(-1);
     let probe_concat = dedupe_core::predict::materialize_concat(session, &probe)?;
-    let tf_tables = build_frozen_tf_tables(
-        session,
-        &settings,
-        model.tf_csv_path,
+    let tf_key = format!(
+        "{}|{}|{}",
+        model.tf_csv_path.display(),
         model.model_version,
-        model.tf_snapshot_id,
-    )?;
+        model.tf_snapshot_id
+    );
+    if cache.tf.as_ref().map(|(k, _)| k.as_str()) != Some(tf_key.as_str()) {
+        let tables = build_frozen_tf_tables(
+            session,
+            &settings,
+            model.tf_csv_path,
+            model.model_version,
+            model.tf_snapshot_id,
+        )?;
+        cache.tf = Some((tf_key, tables));
+    }
+    let tf_tables = cache
+        .tf
+        .as_ref()
+        .map(|(_, t)| t.clone())
+        .unwrap_or_default();
+    let prepared = started.elapsed();
     let scored = dedupe_core::incremental::predict_between(
         session,
         &settings,
@@ -524,13 +983,20 @@ pub fn resolve_record(
     // Project the corpus side, its current entity, and the evidence. The
     // membership join is a LEFT join: a record that has not been reconciled yet
     // is still a legitimate candidate, it just has no entity id to report.
+    let predicted = started.elapsed();
     let uid = &settings.unique_id_column;
     let evidence = evidence_json(&settings);
     let review_low = config.thresholds.review_low;
     let auto_merge = config.thresholds.auto_merge;
-    let membership_ok = session
-        .register_lake_table("entity_membership", "entity_membership")
-        .is_ok();
+    let membership_source = match &detached {
+        Some(d) => d.membership.clone(),
+        None => session
+            .register_lake_table("entity_membership", "entity_membership")
+            .is_ok()
+            .then(|| ENTITY_MEMBERSHIP.to_string()),
+    };
+    let membership_ok = membership_source.is_some();
+    let membership_rel = membership_source.unwrap_or_default();
     // Newest membership row per record. `entity_membership` carries
     // `assigned_at` + `run_id` rather than an active flag, so a record that has
     // been through several runs has several rows and the latest is the one that
@@ -544,7 +1010,7 @@ pub fn resolve_record(
                             partition by record_key
                             order by assigned_at desc, run_id desc
                         ) as rn
-                 from {ENTITY_MEMBERSHIP}
+                 from {membership_rel}
              ) m on m.record_key = corpus_key and m.rn = 1"
         )
     } else {
@@ -595,13 +1061,181 @@ pub fn resolve_record(
     // the next.
     session.execute_batch(&format!("drop table if exists {raw}"))?;
     session.execute_batch(&format!("drop table if exists {std}"))?;
+    session.execute_batch(&format!("drop table if exists {candidates_table}"))?;
 
+    // One event per call with where the time went, so a slow deployment can be
+    // read from its logs rather than reproduced (#1429).
+    let ms = |d: std::time::Duration| d.as_secs_f64() * 1000.0;
+    tracing::info!(
+        seed_ms = ms(seeded),
+        standardize_ms = ms(standardized.saturating_sub(seeded)),
+        prefilter_ms = ms(prefiltered.saturating_sub(standardized)),
+        prepare_ms = ms(prepared.saturating_sub(prefiltered)),
+        predict_ms = ms(predicted.saturating_sub(prepared)),
+        select_ms = ms(started.elapsed().saturating_sub(predicted)),
+        total_ms = ms(started.elapsed()),
+        corpus_candidates,
+        persistent = cache.persistent,
+        "resolve timings"
+    );
     let decision = decide(&candidates).to_string();
     Ok(ResolveResult {
         candidates,
         decision,
-        snapshot: session.latest_snapshot_version().unwrap_or(0),
+        snapshot: match &detached {
+            Some(d) => d.snapshot,
+            None => session.latest_snapshot_version().unwrap_or(0),
+        },
     })
+}
+
+/// The corpus-side filter for a one-record probe: every blocking rule, in both
+/// orientations, with the corpus aliased `__c` and the probe `__p` (#1429).
+/// `None` when a rule explodes arrays, which a row filter cannot express, so the
+/// caller keeps the whole corpus.
+struct Prefilter {
+    /// Every rule in both orientations over the corpus (`__c`) and the probe
+    /// (`__p`): what a one-off call filters the corpus with.
+    raw: String,
+    /// The precomputed key expressions over the corpus, by key column.
+    keys: Vec<(String, String)>,
+    /// Each key's expression over the probe (`__p`), in `keys` order.
+    probes: Vec<String>,
+    /// The rules with no precomputable key, both orientations each: scanned.
+    scan: Vec<String>,
+    /// Every column a rule reads, for the asymmetric terms.
+    columns: Vec<String>,
+}
+
+fn blocking_prefilter(rules: &[dedupe_core::blocking::BlockingRule]) -> Option<Prefilter> {
+    if rules.is_empty() || rules.iter().any(|r| !r.arrays_to_explode.is_empty()) {
+        return None;
+    }
+    let mut raw = Vec::new();
+    let mut keys = Vec::new();
+    let mut probes = Vec::new();
+    let mut scan = Vec::new();
+    let mut columns = BTreeSet::new();
+    for rule in rules {
+        let both = format!(
+            "({}) or ({})",
+            rewrite_rule_aliases(&rule.sql, "__c", "__p"),
+            rewrite_rule_aliases(&rule.sql, "__p", "__c")
+        );
+        raw.push(both.clone());
+        columns.extend(rule_columns(&rule.sql));
+        // A rule `f(l) = f(r)` holds exactly when f(corpus) = f(probe), in
+        // either orientation, so f(corpus) can be computed once per refresh.
+        if let Some(f) = symmetric_key(&rule.sql) {
+            let name = format!("__k{}", keys.len());
+            keys.push((name, rewrite_rule_aliases(&f, "__c", "__c")));
+            probes.push(rewrite_rule_aliases(&f, "__p", "__p"));
+        } else {
+            scan.push(both);
+        }
+    }
+    Some(Prefilter {
+        raw: raw.join(" or "),
+        keys,
+        probes,
+        scan,
+        columns: columns.into_iter().collect(),
+    })
+}
+
+/// The `f` of a blocking rule written `f(l) = f(r)`: one top-level `=`, the
+/// left side reading only `l.` and the right side its exact `l`/`r` mirror.
+/// `None` for anything else, which then stays a per-call condition.
+fn symmetric_key(sql: &str) -> Option<String> {
+    let chars: Vec<char> = sql.chars().collect();
+    let (mut depth, mut in_literal, mut split) = (0i32, false, None);
+    for (i, &c) in chars.iter().enumerate() {
+        match c {
+            '\'' => in_literal = !in_literal,
+            '(' if !in_literal => depth += 1,
+            ')' if !in_literal => depth -= 1,
+            '=' if !in_literal && depth == 0 => {
+                let before = i.checked_sub(1).map(|j| chars[j]);
+                let after = chars.get(i + 1).copied();
+                if matches!(before, Some('<' | '>' | '!' | '='))
+                    || matches!(after, Some('=' | '>'))
+                    || split.is_some()
+                {
+                    return None;
+                }
+                split = Some(i);
+            }
+            _ => {}
+        }
+    }
+    let at = split?;
+    let lhs: String = chars[..at].iter().collect::<String>().trim().to_string();
+    let rhs: String = chars[at + 1..]
+        .iter()
+        .collect::<String>()
+        .trim()
+        .to_string();
+    // Only `l.` on the left, and the right is the left with l and r swapped.
+    let left_only = rewrite_rule_aliases(&lhs, "l", "\u{2}") == lhs;
+    (left_only && rewrite_rule_aliases(&rhs, "r", "l") == lhs).then_some(lhs)
+}
+
+/// Every column a blocking rule reads through its `l.`/`r.` aliases, bare or
+/// double-quoted, so the cached key table carries exactly what the prefilter
+/// evaluates.
+fn rule_columns(sql: &str) -> BTreeSet<String> {
+    let marked = rewrite_rule_aliases(sql, "\u{1}", "\u{1}");
+    let mut columns = BTreeSet::new();
+    let mut rest = marked.as_str();
+    while let Some(at) = rest.find("\u{1}.") {
+        rest = &rest[at + 2..];
+        let column: String = if let Some(quoted) = rest.strip_prefix('"') {
+            quoted.chars().take_while(|c| *c != '"').collect()
+        } else {
+            rest.chars()
+                .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+                .collect()
+        };
+        if !column.is_empty() {
+            columns.insert(column);
+        }
+    }
+    columns
+}
+
+/// A blocking rule with its `l.` and `r.` table aliases renamed. An alias is a
+/// bare `l` or `r` directly before a `.`, not inside a single-quoted literal and
+/// not the tail of a longer identifier (`col.` and `"l".x` are left alone).
+fn rewrite_rule_aliases(sql: &str, left: &str, right: &str) -> String {
+    let chars: Vec<char> = sql.chars().collect();
+    let mut out = String::with_capacity(sql.len() + 8);
+    let mut in_literal = false;
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        if c == '\'' {
+            in_literal = !in_literal;
+            out.push(c);
+            i += 1;
+            continue;
+        }
+        let starts_identifier = i == 0
+            || !(chars[i - 1].is_ascii_alphanumeric()
+                || chars[i - 1] == '_'
+                || chars[i - 1] == '"');
+        if !in_literal
+            && starts_identifier
+            && (c == 'l' || c == 'r')
+            && chars.get(i + 1) == Some(&'.')
+        {
+            out.push_str(if c == 'l' { left } else { right });
+            i += 1;
+            continue;
+        }
+        out.push(c);
+        i += 1;
+    }
+    out
 }
 
 /// The resolve decision over candidates sorted best-first: `ambiguous` when
@@ -654,13 +1288,15 @@ fn band_for(probability: f64, review_low: f64, auto_merge: f64) -> &'static str 
 /// `largest_blocks` comes back empty rather than failing the whole estimate.
 pub fn estimate_blocking(
     session: &Session,
+    config: &Config,
     settings_json: &str,
     rules: &[String],
     n_largest: usize,
 ) -> Result<BlockingEstimate> {
     let settings = load_model(settings_json)?;
-    let input = session.register_lake_table("int_std_records", "int_std_records")?;
-    let refs: Vec<(&dedupe_core::session::TableHandle, &str)> = vec![(&input, "int_std_records")];
+    let corpus = std_corpus(config);
+    let input = session.register_lake_table(corpus, corpus)?;
+    let refs: Vec<(&dedupe_core::session::TableHandle, &str)> = vec![(&input, corpus)];
     let concat = dedupe_core::predict::materialize_concat_multi(session, &refs, &settings)?;
 
     let counts = dedupe_core::blocking_analysis::count_comparisons_from_blocking_rules(
@@ -837,6 +1473,17 @@ pub fn run_match_ensemble(
         !members.is_empty(),
         "a run always scores with at least one member"
     );
+    let input = full_match_input(session, config)?;
+    for member in members {
+        pair_budget::check(
+            session,
+            config,
+            member.name,
+            &load_model(member.model.settings_json)?,
+            &input.table.physical,
+            None,
+        )?;
+    }
     // Retire the non-members ONCE, with the whole live set. Doing it per member
     // would retire the members scored earlier in this very loop — which is
     // precisely the bug E5a fixed for the single-model case, reappearing inside
@@ -862,7 +1509,7 @@ pub fn run_match_ensemble(
         )
         .then_some(earlier.as_slice());
         score_member_full(
-            session, config, member, review_low, run_id, scored_at, cascade,
+            session, &input, member, review_low, run_id, scored_at, cascade,
         )?;
         earlier.push((
             member.model.model_version,
@@ -1054,6 +1701,27 @@ fn predict_member(
     ))
 }
 
+struct FullMatchInput {
+    table: dedupe_core::session::TableHandle,
+    standard: &'static str,
+}
+
+/// Use the same widened corpus for the size preflight and actual scoring.
+fn full_match_input(session: &Session, config: &Config) -> Result<FullMatchInput> {
+    let (name, standard) = if config.entity_type.is_person() {
+        ("int_std_records", INT_STD_RECORDS)
+    } else {
+        ("acct_int_std_records", ACCT_INT_STD_RECORDS)
+    };
+    let wide = widened_std(session, config, standard)?;
+    let table = if wide == standard {
+        session.register_lake_table(name, name)?
+    } else {
+        session.register_table(&wide, &wide)?
+    };
+    Ok(FullMatchInput { table, standard })
+}
+
 /// One member's FULL pass: score the whole corpus under its identity and claim
 /// the whole corpus in the ledger.
 ///
@@ -1067,7 +1735,7 @@ fn predict_member(
 /// Propagates model-load / predict / lake DDL+MERGE errors.
 fn score_member_full(
     session: &Session,
-    config: &Config,
+    input: &FullMatchInput,
     member: &EnsembleMember,
     review_low: f64,
     run_id: &str,
@@ -1077,26 +1745,11 @@ fn score_member_full(
     // candidate pair — the default and what every member did before cascades.
     cascade_after: Option<&[(&str, &str, f64)]>,
 ) -> Result<()> {
-    let (std_unqual, std_qual) = if config.entity_type.is_person() {
-        ("int_std_records", INT_STD_RECORDS)
-    } else {
-        ("acct_int_std_records", ACCT_INT_STD_RECORDS)
-    };
-    // E11a: the corpus the engine sees, with any borrowed columns already on
-    // it. `concat_sql_single` projects `input.columns`, so they flow through
-    // without dedupe-core being touched. Here rather than in the caller's loop
-    // because this is the one place a FULL pass registers its input — the
-    // incremental path widens separately, at the source of its projections.
-    let wide = widened_std(session, config, std_qual)?;
+    let std_qual = input.standard;
     {
         let model = &member.model;
         let mut settings = load_model(model.settings_json)?;
         settings.retain_intermediate = true;
-        let input = if wide == std_qual {
-            session.register_lake_table(std_unqual, std_unqual)?
-        } else {
-            session.register_table(&wide, &wide)?
-        };
         let tf_tables = build_frozen_tf_tables(
             session,
             &settings,
@@ -1128,7 +1781,7 @@ fn score_member_full(
             );
         }
         let (predictions, pairs) =
-            predict_member(session, &settings, &input, &tf_tables, cascade_after)?;
+            predict_member(session, &settings, &input.table, &tf_tables, cascade_after)?;
         if pairs.scored < pairs.blocked {
             // Said out loud: the cascade's only effect is this number, so a
             // run log that does not show it gives an operator no way to tell
@@ -1679,11 +2332,20 @@ fn run_match_partial(session: &Session, config: &Config, pass: &PartialPass) -> 
         // when the fallback happens first (the later members rescore anyway)
         // and silent corruption when it happens last: the members already
         // scored in this run are retired and never revisited.
+        let input = full_match_input(session, config)?;
+        pair_budget::check(
+            session,
+            config,
+            member.name,
+            &load_model(member.model.settings_json)?,
+            &input.table.physical,
+            None,
+        )?;
         retire_other_models(session, live, run_id, scored_at)?;
         // No cascade on a fallback: this member is scoring the whole corpus
         // precisely BECAUSE it has no usable ledger, and the members it would
         // skip past may not have scored in this run at all.
-        score_member_full(session, config, member, review_low, run_id, scored_at, None)?;
+        score_member_full(session, &input, member, review_low, run_id, scored_at, None)?;
         return Ok(MatchDelta {
             mode: er_versions::MODE_FULL,
             corpus_records: count_rows(session, std_qual)?,
@@ -1743,6 +2405,17 @@ fn run_match_partial(session: &Session, config: &Config, pass: &PartialPass) -> 
     ))?;
     let delta_records = count_rows(session, delta_std)?;
     let corpus_records = delta_records + count_rows(session, kept_std)?;
+
+    if delta_records > 0 {
+        pair_budget::check(
+            session,
+            config,
+            member.name,
+            &settings,
+            delta_std,
+            (corpus_records > delta_records).then_some(kept_std),
+        )?;
+    }
 
     // Every score that is about to be superseded: pairs touching a delta record,
     // and pairs touching a record the corpus no longer has at all (a tombstone
@@ -1877,6 +2550,7 @@ pub struct MatchPreview {
 /// Propagates model-load / predict / lake query errors.
 pub fn preview_match(
     session: &Session,
+    config: &Config,
     model: &MatchModel,
     review_low: f64,
     auto_merge: f64,
@@ -1885,7 +2559,8 @@ pub fn preview_match(
     let mut settings = load_model(model.settings_json)?;
     settings.retain_intermediate = true;
 
-    let input = session.register_lake_table("int_std_records", "int_std_records")?;
+    let corpus = std_corpus(config);
+    let input = session.register_lake_table(corpus, corpus)?;
     let tf_tables = build_frozen_tf_tables(
         session,
         &settings,
@@ -2547,9 +3222,8 @@ pub fn preview_transform(
         .collect())
 }
 
-/// The 11 overridable golden columns (er-golden SCALAR + ADDRESS) — the set
-/// both golden-override arms accept, entity-keyed and record-keyed alike.
-const OVERRIDABLE_GOLDEN_ATTRS: [&str; 11] = [
+/// The 11 overridable PERSON golden columns (er-golden SCALAR + ADDRESS).
+pub const PERSON_OVERRIDABLE_GOLDEN_ATTRS: [&str; 11] = [
     "given_name",
     "family_name",
     "email",
@@ -2562,6 +3236,36 @@ const OVERRIDABLE_GOLDEN_ATTRS: [&str; 11] = [
     "addr_region",
     "addr_postal",
 ];
+
+/// The 7 overridable ACCOUNT golden columns: every `acct_golden_records` value
+/// column (#1370).
+pub const ACCT_OVERRIDABLE_GOLDEN_ATTRS: [&str; 7] = [
+    "company_name",
+    "domain",
+    "phone_e164",
+    "addr_street",
+    "addr_city",
+    "addr_region",
+    "addr_postal",
+];
+
+/// The golden columns a steward may override on a lake of this entity type.
+#[must_use]
+pub fn overridable_golden_attrs(entity_type: er_config::EntityType) -> &'static [&'static str] {
+    if entity_type.is_person() {
+        &PERSON_OVERRIDABLE_GOLDEN_ATTRS
+    } else {
+        &ACCT_OVERRIDABLE_GOLDEN_ATTRS
+    }
+}
+
+/// Whether either entity type can override `attribute`: the drain's check. The
+/// API already refused an attribute the dataset's type does not have, and an
+/// assembly applies only its own type's columns.
+fn is_overridable_golden_attr(attribute: &str) -> bool {
+    PERSON_OVERRIDABLE_GOLDEN_ATTRS.contains(&attribute)
+        || ACCT_OVERRIDABLE_GOLDEN_ATTRS.contains(&attribute)
+}
 
 /// Apply one drained steward action to the lake (the control plane's
 /// `staged_steward_actions`, dispatched when the org's writer lock is free):
@@ -2709,7 +3413,7 @@ pub fn apply_staged_action_labeled(
             create_ddl_table(session, "golden_overrides")?;
             let entity_id = field("entity_id");
             let attribute = field("attribute");
-            if !entity_id.is_empty() && OVERRIDABLE_GOLDEN_ATTRS.contains(&attribute) {
+            if !entity_id.is_empty() && is_overridable_golden_attr(attribute) {
                 let value = if kind == "clear_field" {
                     None
                 } else {
@@ -2741,7 +3445,7 @@ pub fn apply_staged_action_labeled(
             create_ddl_table(session, "golden_record_overrides")?;
             let record_key = field("record_key");
             let attribute = field("attribute");
-            if !record_key.is_empty() && OVERRIDABLE_GOLDEN_ATTRS.contains(&attribute) {
+            if !record_key.is_empty() && is_overridable_golden_attr(attribute) {
                 let value = action.get("value").and_then(serde_json::Value::as_str);
                 er_entities::golden_record_override::delete::clear(
                     session.connection(),
@@ -3521,28 +4225,30 @@ pub fn run_reconcile(session: &Session, config: &Config, run_id: &str, run_at: &
     let plan = reconcile_plan(&p_old, &p_new, &ids);
 
     if !plan.assignments.is_empty() {
-        let rows: Vec<String> = plan
-            .assignments
-            .iter()
-            .map(|a| {
+        // Staged through an appender (#558), as #1409 did for events. This
+        // used to be ONE `create … as select * from (values (…), (…), …)` with
+        // a tuple per assigned record. At 1M records DuckDB parsed a
+        // million-tuple literal and reconcile peaked at 8.3 GB RSS; at 10M the
+        // pod was OOMKilled at 26Gi.
+        session.execute_batch(
+            "drop table if exists __mem_src; \
+             create temp table __mem_src (source_system varchar, source_record_id varchar, \
+             record_key varchar, entity_id varchar)",
+        )?;
+        {
+            let mut appender =
+                session
+                    .connection()
+                    .appender_to_catalog_and_db("__mem_src", "temp", "main")?;
+            for a in &plan.assignments {
                 let (sys, srid) = a
                     .record_key
                     .split_once(':')
                     .unwrap_or((a.record_key.as_str(), ""));
-                format!(
-                    "('{}', '{}', '{}', '{}')",
-                    esc(sys),
-                    esc(srid),
-                    esc(&a.record_key),
-                    esc(&a.entity_id)
-                )
-            })
-            .collect();
-        session.execute_batch(&format!(
-            "create temp table __mem_src as select * from (values {}) \
-             as t(source_system, source_record_id, record_key, entity_id)",
-            rows.join(", ")
-        ))?;
+                appender.append_row(duckdb::params![sys, srid, a.record_key, a.entity_id])?;
+            }
+            appender.flush()?;
+        }
         er_entities::entity_membership::update::upsert_from_src(
             session.connection(),
             run_at,
@@ -3584,22 +4290,23 @@ pub fn run_reconcile(session: &Session, config: &Config, run_id: &str, run_at: &
     session.execute_batch("drop table __membership_live")?;
 
     if !plan.transitions.is_empty() {
-        let rows: Vec<String> = plan
-            .transitions
-            .iter()
-            .map(|t| {
-                let merged = t
-                    .merged_into
-                    .as_ref()
-                    .map_or_else(|| "null".to_string(), |m| format!("'{}'", esc(m)));
-                format!("('{}', '{}', {merged})", esc(&t.entity_id), esc(&t.status))
-            })
-            .collect();
-        session.execute_batch(&format!(
-            "create temp table __ent_src as select * from (values {}) \
-             as t(entity_id, status, merged_into)",
-            rows.join(", ")
-        ))?;
+        // Appender-staged for the same reason as __mem_src (#558): one
+        // transition per entity, so a 10M corpus made a ~10M-tuple literal.
+        session.execute_batch(
+            "drop table if exists __ent_src; \
+             create temp table __ent_src (entity_id varchar, status varchar, \
+             merged_into varchar)",
+        )?;
+        {
+            let mut appender =
+                session
+                    .connection()
+                    .appender_to_catalog_and_db("__ent_src", "temp", "main")?;
+            for t in &plan.transitions {
+                appender.append_row(duckdb::params![t.entity_id, t.status, t.merged_into])?;
+            }
+            appender.flush()?;
+        }
         er_entities::resolved_entity::update::upsert_from_src(
             session.connection(),
             run_at,
@@ -3676,23 +4383,41 @@ pub fn run_reconcile(session: &Session, config: &Config, run_id: &str, run_at: &
     // a run whose departures all sat after its merges would describe the same
     // facts in an order no other run uses.
     sort_planned_events(&mut events);
-    for (i, e) in events.iter().enumerate() {
-        let details = serde_json::to_string(&e.details).unwrap_or_else(|_| "{}".to_string());
-        // Content-derived and rerun-stable: the retired per-run counter stream
-        // minted DUPLICATE event ids across runs (it restarted at 0).
-        let event_id = er_ids::natural_id("entity_events", &[run_id, &i.to_string()]);
-        er_entities::entity_event::create::append(
-            session.connection(),
-            &event_id,
-            i64::try_from(i).unwrap_or(i64::MAX),
-            run_id,
-            &e.entity_id,
-            &e.event_type,
-            &details,
-            &e.details_hash,
-            run_at,
-        )?;
+    // Staged through the session's own catalog and written in ONE statement
+    // (#1409): one INSERT per event was one DuckLake transaction per event —
+    // parse, plan, commit, fsync — and at 260k records that was the whole of a
+    // reconcile running past half an hour while match took seconds.
+    session.execute_batch(
+        "drop table if exists __event_src; \
+         create temp table __event_src (id varchar, seq bigint, run_id varchar, \
+         entity_id varchar, event_type varchar, details varchar, details_hash varchar)",
+    )?;
+    {
+        let mut appender =
+            session
+                .connection()
+                .appender_to_catalog_and_db("__event_src", "temp", "main")?;
+        for (i, e) in events.iter().enumerate() {
+            let details = serde_json::to_string(&e.details).unwrap_or_else(|_| "{}".to_string());
+            // Content-derived and rerun-stable: the retired per-run counter
+            // stream minted DUPLICATE event ids across runs (it restarted at 0).
+            let event_id = er_ids::natural_id("entity_events", &[run_id, &i.to_string()]);
+            appender.append_row(duckdb::params![
+                event_id,
+                i64::try_from(i).unwrap_or(i64::MAX),
+                run_id,
+                e.entity_id,
+                e.event_type,
+                details,
+                e.details_hash,
+            ])?;
+        }
+        appender.flush()?;
     }
+    if !events.is_empty() {
+        er_entities::entity_event::create::append_from_src(session.connection(), run_at)?;
+    }
+    session.execute_batch("drop table __event_src")?;
     Ok(())
 }
 
@@ -4833,6 +5558,20 @@ pub struct TrainInputs<'a> {
     /// Empty means train exactly as before — EM for `m`, random sampling for
     /// `u`. The label path only ever *replaces* `m`.
     pub match_labels: &'a [(String, String)],
+    /// The lake's entity type: it chooses the standardized corpus training fits
+    /// on. An account lake's is `acct_int_std_records` (#1369).
+    pub entity_type: er_config::EntityType,
+}
+
+/// The standardized relation of an entity type: one lake holds one type, and an
+/// account lake's corpus is its own relation.
+#[must_use]
+pub fn std_relation(entity_type: er_config::EntityType) -> &'static str {
+    if entity_type.is_person() {
+        "int_std_records"
+    } else {
+        "acct_int_std_records"
+    }
 }
 
 /// Export the frozen term-frequency snapshot the trained model scores against
@@ -4996,7 +5735,8 @@ pub fn run_train(
     out_tf: &Path,
 ) -> Result<TrainReport> {
     let settings = er_match::load_model(inputs.template_settings_json)?;
-    let input = session.register_lake_table("int_std_records", "int_std_records")?;
+    let corpus = std_relation(inputs.entity_type);
+    let input = session.register_lake_table(corpus, corpus)?;
     let mut linker = dedupe_core::linker::Linker::new(session, settings, &input)
         .map_err(|e| anyhow::anyhow!("linker setup: {e}"))?;
     let outcome = linker
@@ -5269,5 +6009,60 @@ mod tests {
         // reporting on it would fire on every run that failed before training.
         assert_eq!(report_at(0.0).scale_divergence(), None, "unmeasured");
         assert_eq!(report_at(-5.0).scale_divergence(), None, "nonsensical");
+    }
+}
+
+#[cfg(test)]
+mod resolve_prefilter_tests {
+    use super::{rewrite_rule_aliases, rule_columns, symmetric_key};
+
+    #[test]
+    fn symmetric_rules_yield_their_key_and_others_do_not() {
+        assert_eq!(
+            symmetric_key(r#"l."email" = r."email""#).as_deref(),
+            Some(r#"l."email""#)
+        );
+        assert_eq!(
+            symmetric_key("SUBSTRING(l.family_name, 1, 4) || '|' || l.addr_postal = SUBSTRING(r.family_name, 1, 4) || '|' || r.addr_postal").as_deref(),
+            Some("SUBSTRING(l.family_name, 1, 4) || '|' || l.addr_postal")
+        );
+        // Not mirrored, a range, two equalities, an `=` inside a literal only.
+        assert_eq!(symmetric_key("l.a = r.b"), None);
+        assert_eq!(symmetric_key("l.a <= r.a"), None);
+        assert_eq!(symmetric_key("l.a = r.a and l.b = r.b"), None);
+        assert_eq!(
+            symmetric_key("l.a || 'x=y' = r.a || 'x=y'").as_deref(),
+            Some("l.a || 'x=y'")
+        );
+    }
+
+    #[test]
+    fn rule_columns_lists_what_the_prefilter_reads() {
+        let cols: Vec<String> = rule_columns(
+            "SUBSTRING(l.family_name, 1, 4) || '|' || l.addr_postal = SUBSTRING(r.family_name, 1, 4) || '|' || r.\"addr_postal\" and l.\"email\" = 'l.x'",
+        )
+        .into_iter()
+        .collect();
+        assert_eq!(cols, ["addr_postal", "email", "family_name"]);
+    }
+
+    /// #1429: the corpus prefilter renames exactly the rule's table aliases.
+    #[test]
+    fn rule_aliases_are_renamed_and_nothing_else() {
+        let cases = [
+            (r#"l."email" = r."email""#, r#"__c."email" = __p."email""#),
+            (
+                "SUBSTRING(l.family_name, 1, 4) || '|' || l.addr_postal = SUBSTRING(r.family_name, 1, 4) || '|' || r.addr_postal",
+                "SUBSTRING(__c.family_name, 1, 4) || '|' || __c.addr_postal = SUBSTRING(__p.family_name, 1, 4) || '|' || __p.addr_postal",
+            ),
+            // A literal, a longer identifier and a quoted alias are not aliases.
+            (
+                "l.x = 'l.r.' and col.y = r.y and \"l\".z = r.z",
+                "__c.x = 'l.r.' and col.y = __p.y and \"l\".z = __p.z",
+            ),
+        ];
+        for (rule, expected) in cases {
+            assert_eq!(rewrite_rule_aliases(rule, "__c", "__p"), expected, "{rule}");
+        }
     }
 }

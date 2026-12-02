@@ -550,6 +550,90 @@ impl Session {
     /// steward drain may not have created it yet. Catalog introspection, one of
     /// the deliberate non-statement reads (the relation NAMES stay governed by
     /// the registry/entity gates).
+    /// The data files that hold a lake table's rows, when those files alone
+    /// reproduce it: no delete files, and as many rows as the table reports
+    /// (none inlined in the catalog). `None` otherwise, or when the table is
+    /// missing or empty. For a reader that must not hold the catalog: a
+    /// DuckDB-file catalog's handle locks other processes out.
+    ///
+    /// # Errors
+    /// Propagates the catalog reads.
+    pub fn lake_data_files(&self, table: &str) -> Result<Option<Vec<String>>> {
+        if !self.lake_table_exists(table)? {
+            return Ok(None);
+        }
+        let lake = self.lake()?;
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT data_file, coalesce(delete_file, '') FROM ducklake_list_files('{}', '{}', schema => '{}')",
+            lake.alias.replace('\'', "''"),
+            table.replace('\'', "''"),
+            lake.schema.replace('\'', "''"),
+        ))?;
+        let rows: Vec<(String, String)> = stmt
+            .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
+            .collect::<std::result::Result<_, _>>()?;
+        if rows.is_empty() || rows.iter().any(|(_, delete)| !delete.is_empty()) {
+            return Ok(None);
+        }
+        let files: Vec<String> = rows.into_iter().map(|(file, _)| file).collect();
+        let listed = files
+            .iter()
+            .map(|f| format!("'{}'", f.replace('\'', "''")))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let in_table: i64 = self.conn.query_row(
+            &format!(
+                "SELECT count(*) FROM {}.{}.{}",
+                lake.alias,
+                lake.schema,
+                quote_ident_list(&[table.to_string()])
+            ),
+            [],
+            |r| r.get(0),
+        )?;
+        let in_files: i64 = self.conn.query_row(
+            &format!("SELECT count(*) FROM read_parquet([{listed}], union_by_name = true)"),
+            [],
+            |r| r.get(0),
+        )?;
+        Ok((in_table == in_files).then_some(files))
+    }
+
+    /// Detach the lake catalog. A DuckDB-file catalog holds a process lock
+    /// while attached, so a long-lived reader attaches only to refresh what it
+    /// copied out, then detaches. Session temp tables survive the detach.
+    ///
+    /// # Errors
+    /// Propagates the `DETACH`.
+    pub fn detach_lake(&mut self) -> Result<()> {
+        if let Some(lake) = self.lake.take() {
+            self.conn.execute_batch(&format!("DETACH {}", lake.alias))?;
+        }
+        Ok(())
+    }
+
+    /// Copy columns of a lake table into a session temp table (replacing it),
+    /// through the catalog, so delete files and inlined rows apply exactly.
+    /// Returns `false`, copying nothing, when the table does not exist.
+    ///
+    /// # Errors
+    /// Propagates the catalog read and the copy.
+    pub fn copy_lake_table(&self, table: &str, columns: &[String], temp: &str) -> Result<bool> {
+        if !self.lake_table_exists(table)? {
+            return Ok(false);
+        }
+        let lake = self.lake()?;
+        self.conn.execute_batch(&format!(
+            "CREATE OR REPLACE TEMP TABLE {} AS SELECT {} FROM {}.{}.{}",
+            quote_ident_list(&[temp.to_string()]),
+            quote_ident_list(columns),
+            lake.alias,
+            lake.schema,
+            quote_ident_list(&[table.to_string()]),
+        ))?;
+        Ok(true)
+    }
+
     pub fn lake_table_exists(&self, table: &str) -> Result<bool> {
         let lake = self.lake()?;
         let n: i64 = self.conn.query_row(

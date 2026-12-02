@@ -7,6 +7,7 @@ import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { AuthFrame } from "@/components/shell/auth-frame";
 import { Label } from "@/components/ui/label";
 import { SUPPORT_CONTACT_PATH } from "@/lib/site/contacts";
 import { bffFetch, BffRequestError } from "@/lib/api/client";
@@ -51,7 +52,7 @@ export default function ConfirmResetPage({ params }: { params: Promise<{ token: 
   }
 
   return (
-    <main className="bg-muted/40 flex min-h-dvh items-center justify-center p-4">
+    <AuthFrame>
       <Card className="w-full max-w-sm" data-testid="reset-confirm-card">
         <CardHeader className="space-y-2 text-center">
           <CardTitle className="text-2xl">Choose a new password</CardTitle>
@@ -102,7 +103,7 @@ export default function ConfirmResetPage({ params }: { params: Promise<{ token: 
                 />
               </div>
               {error && (
-                <p className="text-destructive text-sm" role="alert" data-testid="reset-error">
+                <p className="text-negative text-sm" role="alert" data-testid="reset-error">
                   {error}
                 </p>
               )}
@@ -115,7 +116,7 @@ export default function ConfirmResetPage({ params }: { params: Promise<{ token: 
                 {pending ? "Saving…" : "Set new password"}
               </Button>
               <p className="text-muted-foreground text-center text-sm">
-                <Link href="/login" className="underline underline-offset-4">
+                <Link href="/login" className="text-brand-ink underline underline-offset-4">
                   Back to sign in
                 </Link>
               </p>
@@ -128,6 +129,6 @@ export default function ConfirmResetPage({ params }: { params: Promise<{ token: 
           </p>
         </CardContent>
       </Card>
-    </main>
+    </AuthFrame>
   );
 }

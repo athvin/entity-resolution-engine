@@ -6,6 +6,7 @@
 - Handler conventions
 - The scope-safe lookup
 - The read path: snapshots and cursors
+- Online resolve: a cached session per dataset
 - Config publish is an analysis step
 - Request-body limits
 - What is deliberately not ported
@@ -89,6 +90,78 @@ bug. See the ducklake-lakehouse skill.
 Treat the cursor as opaque in clients. Its contents are an implementation
 detail, and the base64 is not a security boundary — it is a "do not parse this"
 signal.
+
+## Online resolve: a cached session per dataset
+
+`POST …/resolve` scores one record against the whole standardized corpus.
+Before #1429 every call opened a lake session, read the term-frequency CSV,
+and copied the entire corpus through `materialize_concat`. At about 520k
+records that cost p50 2092 ms and p95 2199 ms on er-dev (#1365's
+measurement).
+
+What each call now does:
+
+- **A long-lived session.** `resolve_blocking` keeps one session and its
+  `er_cli::ResolveCache` per dataset lake env in `RESOLVE_SESSIONS`.
+  - The key is the whole env, so a publish opens a fresh session.
+  - A failed resolve drops its session.
+  - Calls serialize per dataset.
+  - PostgreSQL catalogs (`postgres:` and `ducklake:postgres:`) can stay
+    attached between requests. For a DuckDB-file catalog, the serving session
+    attaches during refresh, copies membership through the catalog, records
+    the standardized data files, and detaches so writers can acquire the lock.
+    A change in the catalog or WAL file stamp triggers another refresh. If the
+    standardized corpus cannot be read directly from its files, the service
+    remembers the refusal for that stamp and opens the lake per request.
+- **Cached term frequencies.** The frozen TF tables are keyed by CSV path,
+  model version and TF snapshot.
+- **A blocking prefilter.** The corpus's `record_key` plus the columns the
+  blocking rules read are cached in memory. A refresh indexes the
+  precomputed keys for symmetric equality rules. Each probe looks up its
+  non-null key values and scans for rules without a precomputed key. On the
+  detached path, the candidate fetch uses file names and row numbers and can
+  fall back to the full file list when a hit file lacks a required column.
+  - Blocking already limited the comparisons to those pairs, and the TF tables
+    are frozen, so the answer is unchanged.
+  - A rule that explodes arrays disables the prefilter.
+- **A one-source probe.** The probe is standardized with only its own source
+  declared, rather than planning every source's SQL arm.
+
+Measured locally by `resolve_latency_at_scale`, an ignored er-cli test, at
+519,984 synthetic records with distinct blocking keys. The machine was loaded,
+so expect ±50 ms between runs.
+
+| Path | p50 | p95 |
+|---|---|---|
+| before (full corpus per call) | 1414 ms | 1639 ms |
+| prefilter only | 1029 ms | 1204 ms |
+| cached session (prefilter + key cache + TF cache + one-source probe) | 295 ms | 340 ms |
+
+The test checks each cached answer against the lake resolve.
+
+**er-dev wall latency.** The `p3live/default` benchmark sent five warm-up calls
+and timed the next 55 through a port-forward to the one-CPU web API pod,
+with about 520,000 standardized person records. Each row is a separate pass.
+[Original measurement and later passes](https://github.com/athvin/entity-resolution-engine/issues/1429#issuecomment-7277217773)
+
+| Build | Wall p50 | Wall p95 |
+| --- | ---: | ---: |
+| Original baseline (#1365) | 2,092 ms | 2,199 ms |
+| Catalog detection (#1482) | 1,660 ms | 2,015 ms |
+| Per-session dictionary seeding (#1493) | 1,674 ms | 2,112 ms |
+| Detached session (#1503) | 1,164 ms | 1,447 ms |
+| Precomputed keys and candidate rows (#1506) | 817 ms | 972 ms |
+
+After restricting the read to candidate files (#1509), the next er-dev pass
+reported a **306 ms median prefilter** inside a **597 ms median server
+resolve**, with 46 candidates. The indexed lookup (#1512) subsequently
+measured 142 ms p50 and 155 ms p95 on a local single-thread, 520k-record
+benchmark. The er-dev rollout of that revision rolled back after its tenant
+migration job timed out. To evaluate the 300 ms wall p95 target, verify the
+serving revision and repeat the same 55-call pass on er-dev.
+[Server phase measurements](https://github.com/athvin/entity-resolution-engine/issues/1510) ·
+[Indexed local benchmark](https://github.com/athvin/entity-resolution-engine/pull/1512) ·
+[Dev rollout](https://github.com/athvin/entity-resolution-engine/actions/runs/46495689124/job/142142167110)
 
 ## Config publish is an analysis step
 

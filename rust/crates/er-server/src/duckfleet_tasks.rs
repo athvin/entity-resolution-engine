@@ -312,7 +312,7 @@ pub(crate) fn run(
     let journal = std::sync::Arc::new(ChannelJournal {
         channel: crate::exec_task::Channel::new(
             owner.channel.base.clone(),
-            owner.channel.token.clone(),
+            owner.channel.credential.clone(),
         )
         .map_err(|_| stage_error("could not build the remote attempt journal".into()))?,
         attempt: owner.attempt.to_owned(),

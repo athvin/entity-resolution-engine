@@ -38,7 +38,8 @@ task — and a generic data-visualization skill will reach for one by default.
 Concretely, this skill **supersedes the `dataviz` skill** on two points: the
 assumption that a charting library is available, and its colour-bearing
 categorical palette. Both are wrong here — charts are hand-rolled DOM/CSS by
-decision, and colour is not an encoding channel in a grayscale product. The rest
+decision, and the only colours here are the three state tokens, never a series
+palette. The rest
 of `dataviz` — the form heuristic, axis and legend conventions, accessible
 contrast floors — still applies. The supersession works because this is a root
 skill and loads first, but load order only decides anything if the conflict is

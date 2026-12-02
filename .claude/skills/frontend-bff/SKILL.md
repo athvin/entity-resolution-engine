@@ -205,8 +205,9 @@ a route handler.
 against the browser client. Note that `query/**` is deliberately outside the
 unit-coverage scope — it is Playwright's territory.
 
-**Adding a status indicator.** No colour — both themes are grayscale and ESLint
-rejects a palette utility even inside a `cva` variant. This is the rule most
-often broken while doing BFF work, when a handler's new state needs rendering
-somewhere; the channel to use instead, and the one `--destructive` exception,
-are the frontend-design-system skill's territory.
+**Adding a status indicator.** Use a state token (`positive`, `caution`,
+`negative`), never a raw palette utility: ESLint rejects one even inside a `cva`
+variant. This is the rule most often broken while doing BFF work, when a
+handler's new state needs rendering somewhere; which token a state takes, and
+the glyph or label it must be paired with, are the frontend-design-system
+skill's territory.

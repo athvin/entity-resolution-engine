@@ -67,11 +67,11 @@ describe("TagChipsView", () => {
         })}
       />,
     );
-    // The only channel distinguishing them, with no palette available: the
-    // applied chip is a filled background, the offered one a border.
-    expect(screen.getByTestId("tag-chip-urgent").className).toContain("bg-foreground");
-    expect(screen.getByTestId("tag-offer-watchlist").className).toContain("border-foreground");
-    expect(screen.getByTestId("tag-offer-watchlist").className).not.toContain("bg-foreground");
+    // What distinguishes them is fill against outline, both in the brand
+    // colour: the applied chip is a filled background, the offered one a border.
+    expect(screen.getByTestId("tag-chip-urgent").className).toContain("bg-primary");
+    expect(screen.getByTestId("tag-offer-watchlist").className).toContain("border-brand");
+    expect(screen.getByTestId("tag-offer-watchlist").className).not.toContain("bg-primary");
   });
 
   it("shows a tag's description as its title, where there is one", () => {

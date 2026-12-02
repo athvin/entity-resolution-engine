@@ -361,8 +361,12 @@ drifted: **12 component files, 47 colour utilities** using emerald, red and ambe
 to encode meaning. The `no-restricted-syntax` rule in `eslint.config.mjs` now
 rejects Tailwind palette utilities in string and template literals.
 
-What to use instead — the semantic tokens in `globals.css`, every one chroma-0 in
-both themes. The techniques that replaced hue:
+**The grayscale rule itself was lifted on 2026-11-29** for the client-facing
+redesign: the app now has a `brand` accent and `positive` / `caution` /
+`negative` state tokens. The lint rule stays, because a raw palette utility is
+still the drift it was written to stop. The techniques below are what replaced
+hue while the rule held, and they stay in place: a state colour is added on top
+of the glyph, side or label, never instead of it.
 
 | Was | Now | Why it still reads |
 |---|---|---|
@@ -373,7 +377,16 @@ both themes. The techniques that replaced hue:
 | emerald/amber histogram zones | three **lightness** steps | ordering already carries it |
 | emerald success icons | `text-foreground` | the glyph (`CheckCircle2` vs `Circle`) was already saying it |
 
-**Known exception, not yet resolved: `--destructive` is still red.**
+The "Now" column is the state the conversion left, not today's. The redesign
+(#1454 to #1488) put a state colour back on several of these rows, each time on
+top of the channel named in the last column: the waterfall bars are `positive`
+and `negative`, the histogram zones are the three band colours, and the
+impersonation banner is a `caution` strip.
+
+**Historical: the audit that found `--destructive` was the only hue.**
+
+This section records the state before 2026-11-29; the token set now also
+carries the brand and state families.
 
 After the conversion, an audit of every colour value in the built stylesheet
 leaves exactly two that are not grayscale, and both are this one token:
@@ -588,6 +601,15 @@ Linux-only, and committed. Regenerate with `make frontend-baselines`, which runs
 same image the CI `e2e` job uses, so the comparison environment matches. On other
 platforms snapshot comparison is skipped (`ignoreSnapshots`), so local runs never
 fight font rendering.
+
+Without a Docker daemon (a cloud agent session has the client and no daemon),
+dispatch the `frontend baselines` workflow on the pull request's branch instead.
+It runs the same regeneration in the same image, commits the changed PNGs to
+that branch and pushes. With a `GH_AW_CI_TRIGGER_TOKEN` secret the required
+checks run on the baseline commit; without one the push is made with the
+workflow's own token, which starts no workflow, so the checks report on the
+next push to the branch (the run's summary says which happened). Its optional `specs` input limits the rewrite to the named
+spec files, which keeps unrelated sub-tolerance churn out of the diff.
 
 **One baseline churns on every run, and it is not your change.**
 `reviews.spec.ts-snapshots/reviews-mobile-chrome-linux.png` is rewritten by

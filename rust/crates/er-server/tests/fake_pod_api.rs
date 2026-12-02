@@ -99,6 +99,7 @@ impl FakePodApi {
             termination_message: None,
             disruption_target: None,
             status_reason: None,
+            status_message: None,
             unschedulable: false,
             scheduling_message: None,
             node_not_ready: false,
@@ -176,6 +177,7 @@ impl PodApi for FakePodApi {
                     pod.phase = PodPhase::Failed;
                     pod.terminated_exit_code = Some(137);
                     pod.terminated_reason = Some("OOMKilled".into());
+                    pod.termination_message = Some("container memory limit exceeded".into());
                     let _ = frames.send(WatchFrame::Pod(pod));
                 }
                 None => {

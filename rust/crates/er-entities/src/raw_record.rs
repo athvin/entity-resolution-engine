@@ -135,6 +135,44 @@ pub fn append_rows(conn: &::duckdb::Connection, rows: &[AppendRow]) -> ::duckdb:
     Ok(rows.len())
 }
 
+pub mod create {
+    //! @generated query functions for this entity + operation.
+    /// Land a delivery's rows in ONE write from the session's __raw_src staging (seq, id, source_system, source_record_id, payload, content_hash, ingest_batch_id), in CSV order. Replaced a 500-row bound-parameter INSERT per chunk. At 10M records that was 20,000 statements and 20,000 Parquet files, and a single-core ingest that ran past an hour (#1453). Written in seq ranges of RAW_FILE_ROWS, one Parquet file each, never as one file: standardize over a single large raw_records file ran out of memory at 10M (#1494).
+    pub fn append_from_src(
+        conn: &::duckdb::Connection,
+        ingested_at: &str,
+        seq_from: i64,
+        seq_to: i64,
+    ) -> ::duckdb::Result<usize> {
+        const SQL: &str = "INSERT INTO lake.main.raw_records
+  (id, source_system, source_record_id, payload, content_hash, is_deleted,
+   deleted_at, ingest_batch_id, ingested_at, created_at, updated_at)
+SELECT id, source_system, source_record_id, payload::json, content_hash, false,
+       NULL::timestamp, ingest_batch_id, $1::timestamp,
+       $1::timestamp, $1::timestamp
+FROM __raw_src
+WHERE seq >= $2 AND seq < $3
+ORDER BY seq
+";
+        let __span = ::er_span::sql_span(
+            ::er_span::Store::Lake,
+            "raw_record",
+            "create",
+            "append_from_src",
+            "raw_records",
+            SQL,
+        );
+        let __entered = __span.enter();
+        let __n = ::er_span::check(
+            &__span,
+            conn.execute(SQL, ::duckdb::params![ingested_at, seq_from, seq_to]),
+        )?;
+        ::er_span::rows(&__span, __n as u64);
+        drop(__entered);
+        Ok(__n)
+    }
+}
+
 pub mod delete {
     //! @generated query functions for this entity + operation.
     /// Pre-image the whole run's landed rows before re-ingesting (the batch id is the run id): raw_records carries no per-source key beyond source_system, so a per-source skip has nothing to key on (§9.1).

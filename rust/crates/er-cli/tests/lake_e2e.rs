@@ -359,6 +359,37 @@ fn match_through_ducklake_matches_golden() {
         .unwrap();
     assert_eq!(null_evidence, 0, "every scored pair must carry evidence");
 
+    // Refusing a different model must leave the prior active scores intact.
+    let mut limited = config.clone();
+    limited.max_candidate_pairs_per_rule = Some(0);
+    let failure = er_cli::run_match(
+        &session,
+        &limited,
+        &er_cli::MatchModel {
+            settings_json: &model_json,
+            tf_csv_path: std::path::Path::new(&tf_csv),
+            model_version: "oversized",
+            tf_snapshot_id: "oversized",
+        },
+        0.60,
+        "rejected",
+        "2026-01-03 00:00:00",
+    )
+    .unwrap_err();
+    assert!(
+        failure.to_string().contains("candidate pairs"),
+        "{failure:#}"
+    );
+    assert_eq!(
+        session
+            .count(&format!(
+                "(select 1 from {} where is_active and model_version = 'v0001')",
+                er_cli::MATCH_SCORES
+            ))
+            .unwrap(),
+        19
+    );
+
     let _ = std::fs::remove_dir_all(&tmp);
 }
 
@@ -1923,7 +1954,7 @@ fn the_blocking_estimate_matches_what_a_run_actually_scores() {
         "base_10's model declares four blocking rules"
     );
 
-    let estimate = er_cli::estimate_blocking(&session, &model_json, &rules, 3).unwrap();
+    let estimate = er_cli::estimate_blocking(&session, &config, &model_json, &rules, 3).unwrap();
 
     // Blocking is a reduction: it must be cheaper than comparing everything.
     assert!(
@@ -2744,6 +2775,7 @@ fn train_produces_a_scorable_model() {
             // it produced before `match_labels` existed. The label pass only
             // ever replaces `m`, so an empty set must not touch anything.
             match_labels: &[],
+            entity_type: er_config::EntityType::Person,
         },
         &out_model,
         &out_tf,
@@ -3128,13 +3160,14 @@ fn preview_match_scores_without_committing() {
     }
     // Standardized only — run_match is deliberately NOT called, so match_scores
     // does not exist going in. A read-only preview must leave it that way.
-    let (session, _config, tmp) = standardized_lake("preview");
+    let (session, config, tmp) = standardized_lake("preview");
     let snap_before = session.latest_snapshot_version().unwrap();
 
     let model_json = std::fs::read_to_string(repo_fixture("model_test_v1.json")).unwrap();
     let tf_csv = repo_fixture("model_test_v1.tf.csv");
     let preview = er_cli::preview_match(
         &session,
+        &config,
         &er_cli::MatchModel {
             settings_json: &model_json,
             tf_csv_path: std::path::Path::new(&tf_csv),
@@ -5196,6 +5229,7 @@ fn train_once(
             model_version: "vlabels",
             tf_snapshot_id: "01LABELSNAP000000000000001",
             match_labels,
+            entity_type: er_config::EntityType::Person,
         },
         &out_model,
         &out_tf,
@@ -6218,4 +6252,281 @@ fn record_keyed_overrides_land_on_the_entity_the_merge_mints() {
     assert_eq!(p4[0][0], "marcus.whitfield@example.com", "P4 is untouched");
 
     let _ = std::fs::remove_dir_all(&tmp);
+}
+
+/// #1429's measurement: resolve latency against a ~520k-record standardized
+/// corpus. base_10 is inflated with SQL so the corpus is large but its blocking
+/// keys stay realistic (each synthetic record has its own email, phone, name and
+/// birth date). Ignored by default: `DEDUPE_E2E_DUCKLAKE=1 cargo test -p er-cli
+/// --test main resolve_latency_at_scale -- --ignored --nocapture`.
+#[test]
+#[ignore = "timing measurement for #1429; run on demand"]
+fn resolve_latency_at_scale() {
+    if !enabled() {
+        return;
+    }
+    let (session, config, tmp) = run_all_base("resolve_scale");
+    let target: i64 = std::env::var("ER_RESOLVE_SCALE")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(520_000);
+    let base: i64 = session
+        .query_strings("select count(*) from lake.main.int_std_records")
+        .unwrap()[0][0]
+        .parse()
+        .unwrap();
+    let copies = (target / base).max(1);
+    session
+        .execute_batch(&format!(
+            "insert into lake.main.int_std_records
+             select s.* replace (
+                 id || ':s' || i as id,
+                 record_key || ':s' || i as record_key,
+                 content_hash || ':s' || i as content_hash,
+                 chr(97 + (i % 26)::int) || (i // 26) || given_name as given_name,
+                 'x' || i || family_name as family_name,
+                 lpad((i % 99991)::varchar, 5, '0') as addr_postal,
+                 'syn' || i || '.' || email as email,
+                 '+1555' || lpad(i::varchar, 7, '0') as phone_e164,
+                 birth_date - (i % 20000)::int as birth_date
+             )
+             from lake.main.int_std_records s, range(1, {copies}) t(i)
+             where s.record_key not like '%:s%'"
+        ))
+        .unwrap();
+    let corpus: i64 = session
+        .query_strings("select count(*) from lake.main.int_std_records")
+        .unwrap()[0][0]
+        .parse()
+        .unwrap();
+    eprintln!("corpus: {corpus} standardized records");
+
+    let model_json = std::fs::read_to_string(repo_fixture("model_test_v1.json")).unwrap();
+    let tf_csv = repo_fixture("model_test_v1.tf.csv");
+    let model = er_cli::MatchModel {
+        settings_json: &model_json,
+        tf_csv_path: std::path::Path::new(&tf_csv),
+        model_version: "v0001",
+        tf_snapshot_id: "01JWMDTFSNAP00000000000001",
+    };
+    let lexicon: Vec<(String, String)> = include_str!("fixtures/nickname_variants.csv")
+        .lines()
+        .skip(1)
+        .filter(|l| !l.is_empty())
+        .map(|l| {
+            let (a, b) = l.split_once(',').unwrap();
+            (a.to_string(), b.to_string())
+        })
+        .collect();
+    let payload = serde_json::json!({
+        "crm_id": "LIVE-1",
+        "first_name": "Robert",
+        "last_name": "Chen",
+        "email_address": "robert.chen@example.com",
+        "phone": "(628) 555-0101",
+        "street_address": "1420 Judah Street Apt 5",
+        "city": "San Francisco",
+        "state": "CA",
+        "zip": "94107",
+        "dob": "1985-03-14",
+        "last_modified": "2026-01-01 00:00:00",
+    });
+    let mut millis = Vec::new();
+    // The expected answer, through the lake (the uncached path).
+    let expected = {
+        let r = er_cli::resolve_record(
+            &session,
+            &config,
+            &model,
+            "crm",
+            &payload,
+            er_cli::Dictionaries {
+                lexicon: &lexicon,
+                ignore_words: &[],
+            },
+            10,
+        )
+        .unwrap();
+        let shape: Vec<(String, String)> = r
+            .candidates
+            .iter()
+            .map(|c| (c.record_key.clone(), format!("{:.6}", c.match_probability)))
+            .collect();
+        (r.decision, shape)
+    };
+    // Then er-dev's shape: the lake session is gone, and a lake-free session
+    // refreshes itself from the catalog and resolves from the data files.
+    // er-dev's web-api pod has a 1-CPU limit, so time single-threaded
+    // (ER_RESOLVE_THREADS, default 1): a multi-core laptop hides per-call CPU.
+    drop(session);
+    let mut memory =
+        dedupe_core::Session::open_in_memory(dedupe_core::session::SessionOptions::deterministic())
+            .unwrap();
+    let threads = std::env::var("ER_RESOLVE_THREADS").unwrap_or_else(|_| "1".into());
+    memory
+        .execute_batch(&format!("SET threads = {threads}"))
+        .unwrap();
+    er_cli::attach_lake(
+        &mut memory,
+        &tmp.join("catalog.ducklake").to_string_lossy(),
+        &tmp.join("data").to_string_lossy(),
+        None,
+    )
+    .unwrap();
+    let detached = er_cli::detach_corpus(&memory, &config, "bench")
+        .unwrap()
+        .expect("the inflated corpus is plain data files");
+    memory.detach_lake().unwrap();
+    let mut cache = er_cli::ResolveCache::persistent();
+    cache.set_detached(Some(detached));
+    for i in 0..25 {
+        let start = std::time::Instant::now();
+        let result = er_cli::resolve_record_cached(
+            &mut cache,
+            &memory,
+            &config,
+            &model,
+            "crm",
+            &payload,
+            er_cli::Dictionaries {
+                lexicon: &lexicon,
+                ignore_words: &[],
+            },
+            10,
+        )
+        .unwrap();
+        let elapsed = start.elapsed().as_secs_f64() * 1000.0;
+        if i >= 5 {
+            millis.push(elapsed);
+        }
+        let shape: Vec<(String, String)> = result
+            .candidates
+            .iter()
+            .map(|c| (c.record_key.clone(), format!("{:.6}", c.match_probability)))
+            .collect();
+        assert_eq!(expected, (result.decision.clone(), shape));
+    }
+    millis.sort_by(f64::total_cmp);
+    let pct = |p: f64| millis[((millis.len() as f64 - 1.0) * p).round() as usize];
+    let (decision, candidates) = expected;
+    eprintln!(
+        "resolve over {corpus} records: p50 {:.0} ms, p95 {:.0} ms, max {:.0} ms ({} timed calls); decision {decision}, candidates {candidates:?}",
+        pct(0.50),
+        pct(0.95),
+        pct(1.0),
+        millis.len()
+    );
+}
+
+/// #1429: a resolve over the lake's data files (`detach_corpus`, for a session
+/// that must not hold a DuckDB-file catalog) answers exactly as a resolve
+/// through the lake: same decision, candidates, probabilities and entities.
+#[test]
+fn a_detached_resolve_matches_the_lake_resolve() {
+    if !enabled() {
+        return;
+    }
+    let (session, config, tmp) = run_all_base("resolve_detached");
+    let model_json = std::fs::read_to_string(repo_fixture("model_test_v1.json")).unwrap();
+    let tf_csv = repo_fixture("model_test_v1.tf.csv");
+    let model = er_cli::MatchModel {
+        settings_json: &model_json,
+        tf_csv_path: std::path::Path::new(&tf_csv),
+        model_version: "v0001",
+        tf_snapshot_id: "01JWMDTFSNAP00000000000001",
+    };
+    let lexicon: Vec<(String, String)> = include_str!("fixtures/nickname_variants.csv")
+        .lines()
+        .skip(1)
+        .filter(|l| !l.is_empty())
+        .map(|l| {
+            let (a, b) = l.split_once(',').unwrap();
+            (a.to_string(), b.to_string())
+        })
+        .collect();
+    let payload = serde_json::json!({
+        "crm_id": "LIVE-1",
+        "first_name": "Robert",
+        "last_name": "Chen",
+        "email_address": "robert.chen@example.com",
+        "phone": "(628) 555-0101",
+        "street_address": "1420 Judah Street Apt 5",
+        "city": "San Francisco",
+        "state": "CA",
+        "zip": "94107",
+        "dob": "1985-03-14",
+        "last_modified": "2026-01-01 00:00:00",
+    });
+    let dictionaries = || er_cli::Dictionaries {
+        lexicon: &lexicon,
+        ignore_words: &[],
+    };
+    let shape = |r: &er_cli::ResolveResult| {
+        (
+            r.decision.clone(),
+            r.candidates
+                .iter()
+                .map(|c| {
+                    (
+                        c.record_key.clone(),
+                        c.entity_id.clone(),
+                        format!("{:.9}", c.match_probability),
+                    )
+                })
+                .collect::<Vec<_>>(),
+        )
+    };
+    let through_lake = er_cli::resolve_record(
+        &session,
+        &config,
+        &model,
+        "crm",
+        &payload,
+        dictionaries(),
+        10,
+    )
+    .unwrap();
+
+    // The serving session refreshes itself: attach, list the corpus files and
+    // copy the membership, detach. The lake session holds the file catalog's
+    // lock, so it is released first, as a separate pod would be.
+    drop(session);
+    let mut memory =
+        dedupe_core::Session::open_in_memory(dedupe_core::session::SessionOptions::deterministic())
+            .unwrap();
+    er_cli::attach_lake(
+        &mut memory,
+        &tmp.join("catalog.ducklake").to_string_lossy(),
+        &tmp.join("data").to_string_lossy(),
+        None,
+    )
+    .unwrap();
+    let detached = er_cli::detach_corpus(&memory, &config, "stamp-1")
+        .unwrap()
+        .expect("base_10's corpus is plain data files");
+    memory.detach_lake().unwrap();
+    let mut cache = er_cli::ResolveCache::persistent();
+    cache.set_detached(Some(detached));
+    for _ in 0..2 {
+        let from_files = er_cli::resolve_record_cached(
+            &mut cache,
+            &memory,
+            &config,
+            &model,
+            "crm",
+            &payload,
+            dictionaries(),
+            10,
+        )
+        .unwrap();
+        assert_eq!(shape(&from_files), shape(&through_lake));
+        assert_eq!(from_files.snapshot, through_lake.snapshot);
+    }
+    assert!(
+        through_lake
+            .candidates
+            .iter()
+            .any(|c| c.entity_id.is_some()),
+        "the comparison covers the membership join"
+    );
 }

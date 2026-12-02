@@ -58,7 +58,7 @@ export function FirstResultsCard({
                     className={cn(
                       "block h-full origin-left rounded-full",
                       // The result, golden records out, carries the weight.
-                      figure.key === "golden" ? "bg-foreground" : "bg-foreground/40",
+                      figure.key === "golden" ? "bg-foreground" : "bg-brand",
                       watched && "motion-safe:animate-bar-grow",
                     )}
                     style={{

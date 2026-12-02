@@ -98,6 +98,15 @@ Two consequences worth internalising:
   `CAST(… AS BIGINT)`. Aggregate results are also plan-nullable: declare them
   nullable and `unwrap_or(0)` at the call site.
 
+**Parameter types are the Postgres side's blind spot, and they have their own
+gate.** The analyser cannot know what type Postgres *infers* for a parameter, so
+a declared `bigint` inside `make_interval(secs => $x)` (inferred `float8`) plans
+cleanly and fails every call with `WrongType`. That shipped twice (#1383).
+`er-server/tests/pg_param_types.rs` prepares every control-plane statement on
+the reconciled schema and checks the emitter's Rust type for each declared type
+`accepts` what Postgres inferred. The fix it names is a cast in the SQL
+(`$x::bigint`), never a different declared type.
+
 Result columns **default to nullable**, unlike params. Neither database reports
 result nullability on its own, so non-null is an opt-in assertion the analyser
 has to prove.

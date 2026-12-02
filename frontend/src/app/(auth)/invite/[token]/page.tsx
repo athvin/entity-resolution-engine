@@ -7,6 +7,7 @@ import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { AuthFrame } from "@/components/shell/auth-frame";
 import { Label } from "@/components/ui/label";
 import { SUPPORT_CONTACT_PATH } from "@/lib/site/contacts";
 import { bffFetch, BffRequestError } from "@/lib/api/client";
@@ -64,7 +65,7 @@ export default function AcceptInvitePage({ params }: { params: Promise<{ token: 
   }
 
   return (
-    <main className="bg-muted/40 flex min-h-dvh items-center justify-center p-4">
+    <AuthFrame>
       <Card className="w-full max-w-sm" data-testid="invite-card">
         <CardHeader className="space-y-2 text-center">
           <CardTitle className="text-2xl">You&apos;re invited</CardTitle>
@@ -129,7 +130,7 @@ export default function AcceptInvitePage({ params }: { params: Promise<{ token: 
                 {pending ? "Joining…" : "Accept invitation"}
               </Button>
               {error && (
-                <p className="text-destructive text-sm" role="alert" data-testid="invite-error">
+                <p className="text-negative text-sm" role="alert" data-testid="invite-error">
                   {error}
                 </p>
               )}
@@ -142,6 +143,6 @@ export default function AcceptInvitePage({ params }: { params: Promise<{ token: 
           </p>
         </CardContent>
       </Card>
-    </main>
+    </AuthFrame>
   );
 }

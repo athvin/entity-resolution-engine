@@ -49,8 +49,8 @@ Two upstream rules conflict with a local decision and **our decision wins**:
   locales, but match-score and weight columns here are deliberately fixed-point
   with `tabular-nums` so that digits align down a column. Alignment is the
   point.
-- Colour-bearing advice anywhere below is void. Both themes are grayscale; see
-  the skill body for the channel to use instead.
+- Colour-bearing advice anywhere below yields to the skill body: colour is the
+  closed set of semantic tokens there, never a value picked for one page.
 
 Everything else below is live guidance worth checking a page against.
 

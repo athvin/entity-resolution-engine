@@ -1822,16 +1822,7 @@
     "path": "/v1/orgs/{org}/datasets/{ds}/resolve",
     "role": "viewer",
     "params": ["org", "ds"],
-    "body": {
-      "type": "object",
-      "properties": {
-        "source": { "type": "string" },
-        "record": {},
-        "limit": { "type": "integer" }
-      },
-      "required": ["source", "record"],
-      "additionalProperties": false
-    },
+    "body": null,
     "needs_body": false,
     "summary": "resolve an UNSAVED record against the corpus",
     "response": null

@@ -6,6 +6,7 @@ import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { AuthFrame } from "@/components/shell/auth-frame";
 import { Label } from "@/components/ui/label";
 import { SUPPORT_CONTACT_PATH } from "@/lib/site/contacts";
 import { bffFetch, BffRequestError } from "@/lib/api/client";
@@ -44,7 +45,7 @@ export default function RequestResetPage() {
   }
 
   return (
-    <main className="bg-muted/40 flex min-h-dvh items-center justify-center p-4">
+    <AuthFrame>
       <Card className="w-full max-w-sm" data-testid="reset-request-card">
         <CardHeader className="space-y-2 text-center">
           <CardTitle className="text-2xl">Reset your password</CardTitle>
@@ -59,7 +60,7 @@ export default function RequestResetPage() {
                 If that address has an account, a reset link is on its way.
               </p>
               <p className="text-center text-sm">
-                <Link href="/login" className="underline underline-offset-4">
+                <Link href="/login" className="text-brand-ink underline underline-offset-4">
                   Back to sign in
                 </Link>
               </p>
@@ -79,7 +80,7 @@ export default function RequestResetPage() {
                 />
               </div>
               {error && (
-                <p className="text-destructive text-sm" role="alert" data-testid="reset-error">
+                <p className="text-negative text-sm" role="alert" data-testid="reset-error">
                   {error}
                 </p>
               )}
@@ -92,7 +93,7 @@ export default function RequestResetPage() {
                 {pending ? "Sending…" : "Send reset link"}
               </Button>
               <p className="text-muted-foreground text-center text-sm">
-                <Link href="/login" className="underline underline-offset-4">
+                <Link href="/login" className="text-brand-ink underline underline-offset-4">
                   Back to sign in
                 </Link>
               </p>
@@ -105,6 +106,6 @@ export default function RequestResetPage() {
           </p>
         </CardContent>
       </Card>
-    </main>
+    </AuthFrame>
   );
 }

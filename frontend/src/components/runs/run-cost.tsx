@@ -77,7 +77,7 @@ export function RunCost({ org }: { org: string }) {
             {unavailable}
           </p>
         ) : estimate.isError ? (
-          <p className="text-destructive text-sm" role="alert" data-testid="run-cost-error">
+          <p className="text-negative text-sm" role="alert" data-testid="run-cost-error">
             The estimate could not be computed.
           </p>
         ) : (

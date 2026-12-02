@@ -131,9 +131,12 @@ policy, not by editing the `aws-auth` ConfigMap.
 |---|---|
 | `envs/core/` | account-wide: CloudTrail, budgets, Config, cost reports, Identity Center, the one ECR registry, the GitHub OIDC role |
 | `envs/dev/` | the dev VPC, EKS, RDS, lake bucket, EFS, secrets, SES, observability, and the builder credential |
-| `envs/prod/` | the production subset — no builder, no secrets, no SES, no observability stack |
-| `bootstrap/organization/`, `bootstrap/state-backend/` | the two chicken-and-egg stacks |
+| `envs/prod/` | production workloads, including SES, the public edge and observability |
+| `bootstrap/organization/`, `bootstrap/state-backend/` | account and state bootstrap |
+| `bootstrap/workspace-mail/` | DupeZero mailbox aliases and [Directory access and verification](references/workspace-mail.md) |
 | `modules/` | `eks`, `network`, `lake`, `efs`, `ses`, `identity-center`, `github-oidc` |
+
+The Workspace alias stack uses a separate Google Directory identity. Its live plan and apply run from a Workspace admin session.
 
 Every stack shares **one S3 backend** with **`use_lockfile = true` and no
 DynamoDB table** — S3 conditional writes provide the lock. Do not add a
@@ -144,7 +147,7 @@ also has no builder credential and no secrets stack, which is deliberate.
 
 ## How Terraform reaches the account
 
-`infra.yml` runs four tiers and **CI owns every apply**: `fmt + validate`
+`infra.yml` runs four tiers and **CI owns every workload environment apply**: `fmt + validate`
 (credential-free, every stack) → `plan` per stack under the read-only
 `er-ci-tf-plan` role → one sticky PR comment carrying the add/change/destroy
 table and the diffs → `apply` on `main` only, unattended. It reads no stored

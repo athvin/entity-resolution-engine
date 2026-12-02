@@ -1,8 +1,10 @@
 "use client";
 
+import { useEffect } from "react";
 import {
   useInfiniteQuery,
   useMutation,
+  useQueries,
   useQuery,
   useQueryClient,
   type InfiniteData,
@@ -10,6 +12,8 @@ import {
 } from "@tanstack/react-query";
 
 import { bffFetch } from "@/lib/api/client";
+import type { EntityType } from "@/lib/domain/attributes";
+import { chunkRecordKeys, namesByKey } from "@/lib/domain/record-names";
 import { queryKeys } from "./keys";
 
 export type Resolution = "match" | "no_match" | "dismiss";
@@ -163,10 +167,16 @@ export function useResolveReview(org: string, ds: string) {
   });
 }
 
+/**
+ * A bulk decision as the server answers it (`StagedBatch` /
+ * `StagedBatchApplied`): one staged action per item, and the apply job when
+ * `apply_now` enqueued one. It reports no per-item outcome and no failure
+ * count; this type used to declare both, because the mock invented them
+ * (#1354), so a multi-chunk batch summed two `undefined`s into `NaN`.
+ */
 export interface BulkResult {
-  status: "applied" | "staged";
-  results: unknown[];
-  failed: number;
+  status: "staged";
+  action_ids: string[];
   apply_job?: string;
 }
 
@@ -223,7 +233,9 @@ export function useBulkResolve(org: string, ds: string) {
             body: JSON.stringify({ items: chunk, apply_now: true }),
           },
         );
-        combined = combined ? { ...result, failed: combined.failed + result.failed } : result;
+        combined = combined
+          ? { ...result, action_ids: [...combined.action_ids, ...result.action_ids] }
+          : result;
       }
       if (combined === null) throw new Error("bulk resolve needs at least one item");
       return combined;
@@ -263,20 +275,100 @@ export interface SourceRecord {
  * needs this lookup. Keyed by the pair so switching rows in the inbox reuses a
  * cached page instead of refetching what the steward just saw.
  */
-export function useRecordPair(org: string, ds: string, keyA: string | null, keyB: string | null) {
-  return useQuery({
-    queryKey: [...queryKeys.org(org), "record-pair", keyA ?? "", keyB ?? ""],
+/** The two source records a review compares: one read, shared by the grid and the prefetch. */
+function recordPairQuery(org: string, ds: string, keyA: string, keyB: string) {
+  return {
+    queryKey: [...queryKeys.org(org), "record-pair", keyA, keyB],
     queryFn: () => {
       const params = new URLSearchParams();
-      if (keyA) params.append("key", keyA);
-      if (keyB) params.append("key", keyB);
+      params.append("key", keyA);
+      params.append("key", keyB);
       return bffFetch<{ items: SourceRecord[]; snapshot: number }>(
         `/api/orgs/${org}/datasets/${ds}/records?${params.toString()}`,
       );
     },
-    enabled: keyA !== null && keyB !== null,
     staleTime: 60_000,
+  };
+}
+
+/**
+ * A name for each record key in the queue, so a row can say who it is about
+ * before which rows it is.
+ *
+ * Review rows carry keys only, so this is the one read the redesign added to
+ * the inbox: the same records endpoint the compare grid uses, asked for a
+ * whole page of keys at once. It is chunked because the server answers at
+ * most 50 keys per request and drops the rest silently (`chunkRecordKeys`),
+ * which makes a 50-row page two requests.
+ *
+ * Returns whatever has landed so far. A key with no entry is not an error and
+ * not a loading state the row shows: the row keeps its keys and gains a name
+ * when one arrives, with no skeleton and no motion, because the queue is
+ * worked by keyboard (motion.md's frequency gate).
+ */
+export function useRecordNames(
+  org: string,
+  ds: string,
+  keys: readonly (string | null)[],
+  entityType: EntityType,
+): Map<string, string> {
+  const chunks = chunkRecordKeys(keys);
+  const results = useQueries({
+    queries: chunks.map((chunk) => ({
+      queryKey: [...queryKeys.org(org), "record-names", ds, chunk.join("|")],
+      queryFn: () => {
+        const params = new URLSearchParams();
+        for (const key of chunk) params.append("key", key);
+        return bffFetch<{ items: SourceRecord[]; snapshot: number }>(
+          `/api/orgs/${org}/datasets/${ds}/records?${params.toString()}`,
+        );
+      },
+      staleTime: 60_000,
+    })),
   });
+  return namesByKey(
+    results.flatMap((result) => result.data?.items ?? []),
+    entityType,
+  );
+}
+
+export function useRecordPair(org: string, ds: string, keyA: string | null, keyB: string | null) {
+  return useQuery({
+    ...recordPairQuery(org, ds, keyA ?? "", keyB ?? ""),
+    enabled: keyA !== null && keyB !== null,
+  });
+}
+
+/**
+ * Fetch the record pairs around the inbox's cursor before they are needed
+ * (#1357), so j, k and a verdict land on loaded records rather than the
+ * field grid's skeleton. "Fast above all" is the design doc's first line on
+ * this screen, and a steward working a queue by keyboard presses a key every
+ * second or so.
+ *
+ * One behind (k) and two ahead (j). Two because a verdict resolves the active
+ * review out of the list, so the next one slides under the cursor, and the one
+ * after it is what the next verdict lands on. The cache dedupes, so a pair is
+ * fetched once however often the cursor passes it.
+ */
+export function usePrefetchRecordPairs(
+  org: string,
+  ds: string,
+  reviews: readonly Pick<ReviewRow, "rec_a_key" | "rec_b_key">[],
+  cursor: number,
+) {
+  const queryClient = useQueryClient();
+  useEffect(() => {
+    for (const offset of [1, -1, 2]) {
+      const review = reviews[cursor + offset];
+      if (!review?.rec_a_key || !review.rec_b_key) continue;
+      // `query` reads the cache first and fetches only a stale pair. A failed
+      // prefetch is not an error: the grid fetches again when it is shown.
+      void queryClient
+        .query(recordPairQuery(org, ds, review.rec_a_key, review.rec_b_key))
+        .catch(() => undefined);
+    }
+  }, [queryClient, org, ds, reviews, cursor]);
 }
 
 export function useStagedCount(org: string, ds: string) {

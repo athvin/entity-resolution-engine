@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# `terraform validate` every stack, including both bootstrap ones.
+# `terraform validate` every stack, including operator-run bootstrap stacks.
 #
 # THIS IS THE ONLY TIER THAT COVERS `bootstrap/organization` AT ALL, and it
 # needs no variable value to do so: `terraform validate` does not evaluate
@@ -17,11 +17,14 @@ set -euo pipefail
 
 cd "$(dirname "$0")/../.."
 
-for d in bootstrap/state-backend bootstrap/organization envs/core envs/dev envs/prod; do
+for d in bootstrap/state-backend bootstrap/organization bootstrap/workspace-mail envs/core envs/dev envs/prod; do
 	echo "== validate $d =="
 	terraform -chdir="infra/terraform/$d" init -backend=false -input=false
 	terraform -chdir="infra/terraform/$d" validate -no-color
 done
+
+# Check both mailbox routes with synthetic Directory responses.
+terraform -chdir=infra/terraform/bootstrap/workspace-mail test -no-color
 
 # Mock-provider plans exercise tenant trust/prefix boundaries without AWS.
 terraform -chdir=infra/terraform/modules/tenant-runner init -backend=false -input=false

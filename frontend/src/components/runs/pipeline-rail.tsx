@@ -19,12 +19,12 @@ import { cn } from "@/lib/utils";
  * to finish marks itself as it does. Nothing is filled in between polls: the
  * rail never shows progress the ledger has not reported.
  *
- * No hue anywhere. Where a station is shows in its mark, the weight of its
- * name and its words:
+ * Where a station is shows in its mark, the weight of its name and its words,
+ * and the state colour repeats what the mark already says (design §3.3):
  * - hollow: not started;
- * - a dot: running;
- * - inverted with a check: done;
- * - a heavy cross: failed.
+ * - a dot: running (brand);
+ * - filled with a check: done (positive);
+ * - a heavy cross: failed (negative).
  */
 
 /** The glyph for a station's look, inside a mark whose box never changes. */
@@ -32,15 +32,15 @@ function Glyph({ station }: { station: Station }) {
   switch (station.look) {
     case "done":
       return (
-        <span className="bg-foreground text-background flex size-4 items-center justify-center rounded-full">
+        <span className="bg-positive text-background flex size-4 items-center justify-center rounded-full">
           <Check className="size-3" strokeWidth={3} />
         </span>
       );
     case "running":
-      return <span className="bg-foreground size-2.5 rounded-full" />;
+      return <span className="bg-brand size-2.5 rounded-full" />;
     case "failed":
       return (
-        <span className="border-foreground bg-card text-foreground flex size-4 items-center justify-center rounded-full border-2">
+        <span className="border-negative bg-card text-negative flex size-4 items-center justify-center rounded-full border-2">
           <X className="size-2.5" strokeWidth={3} />
         </span>
       );
@@ -94,7 +94,7 @@ function Mark({ station, last }: { station: Station; last: boolean }) {
             <span
               key={seen}
               className={cn(
-                "bg-foreground absolute inset-0 origin-top @xl/rail:origin-left",
+                "bg-positive absolute inset-0 origin-top @xl/rail:origin-left",
                 moved && "animate-rail-fill-y @xl/rail:animate-rail-fill",
               )}
             />
@@ -205,9 +205,9 @@ function CompactMark({ station, first }: { station: Station; first: boolean }) {
         key={seen}
         className={cn(
           "size-2 rounded-full",
-          station.look === "done" && "bg-foreground",
-          station.look === "running" && "bg-foreground ring-foreground/30 ring-2",
-          station.look === "failed" && "border-foreground border-2",
+          station.look === "done" && "bg-positive",
+          station.look === "running" && "bg-brand ring-brand/30 ring-2",
+          station.look === "failed" && "border-negative border-2",
           (station.look === "waiting" ||
             station.look === "skipped" ||
             station.look === "stopped") &&

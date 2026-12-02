@@ -44,6 +44,46 @@ class Tools(unittest.TestCase):
                 self.assertIn('--max-time', curl.call_args.args[0])
                 self.assertFalse(list(Path(tmp).glob('*.tar.gz')))
 
+    def test_a_first_attempt_504_is_retried_and_installs(self):
+        """#849: a partial CDN outage answers 504 and then recovers. The real
+        curl invocation must ride it out rather than fail the job."""
+        import http.server, threading
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            archive = root / 'src.tar.gz'
+            with tarfile.open(archive, 'w:gz') as bundle:
+                member = tarfile.TarInfo('bin/tool')
+                member.size = 4
+                bundle.addfile(member, io.BytesIO(b'tool'))
+            payload = archive.read_bytes()
+            hits = []
+
+            class Flaky(http.server.BaseHTTPRequestHandler):
+                def do_GET(self):
+                    hits.append(self.path)
+                    if len(hits) == 1:
+                        self.send_response(504)
+                        self.end_headers()
+                        return
+                    self.send_response(200)
+                    self.send_header('Content-Length', str(len(payload)))
+                    self.end_headers()
+                    self.wfile.write(payload)
+
+                def log_message(self, *args):
+                    pass
+
+            server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Flaky)
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            try:
+                pin = dict(version='1', sha256=hashlib.sha256(payload).hexdigest(), member='bin/tool',
+                           url=f'http://127.0.0.1:{server.server_address[1]}/tool.tar.gz')
+                installer.install('tool', pin, root / 'cache', root / 'bin')
+            finally:
+                server.shutdown()
+            self.assertEqual(len(hits), 2, 'one 504, then one success')
+            self.assertEqual((root / 'bin/tool').read_bytes(), b'tool')
+
     def test_pins_have_checksums(self):
         pins = json.loads((HERE / 'tools.json').read_text())
         for pin in pins.values():

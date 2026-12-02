@@ -8,6 +8,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Working } from "@/components/ui/working";
 import { useToast } from "@/components/ui/toaster";
+import { PageHeader } from "@/components/ui/page-header";
 import { effectiveRole, useSession } from "@/lib/query/hooks";
 import { useDatasetLifecycle, useDatasets, type DatasetSummary } from "@/lib/query/datasets";
 import { cn } from "@/lib/utils";
@@ -80,22 +81,19 @@ export function DatasetsContent({ org }: { org: string }) {
 
   return (
     <div className="mx-auto flex w-full max-w-5xl min-w-0 flex-col gap-4" data-testid="datasets">
-      <div className="flex items-center justify-between gap-3">
-        <div>
-          <h1 className="text-xl font-semibold lg:text-2xl">Datasets</h1>
-          <p className="text-muted-foreground mt-1 text-sm">
-            Each dataset is its own corpus, configuration and models. Records never match across
-            them.
-          </p>
-        </div>
-        {isAdmin && (
-          <Button size="sm" asChild data-testid="new-dataset">
-            <Link href={`/${org}/datasets/new`}>
-              <Plus /> New dataset
-            </Link>
-          </Button>
-        )}
-      </div>
+      <PageHeader
+        title="Datasets"
+        description="Each dataset is resolved on its own, with its own sources and rules."
+        actions={
+          isAdmin && (
+            <Button size="sm" asChild data-testid="new-dataset">
+              <Link href={`/${org}/datasets/new`}>
+                <Plus /> New dataset
+              </Link>
+            </Button>
+          )
+        }
+      />
 
       {datasets.isPending ? (
         <Skeleton className="h-48 w-full" />

@@ -36,8 +36,8 @@ the profile to use.
 **A resource type absent from the list is genuinely absent**, and that is often
 the useful fact — which is why the absences are a *generated* set difference
 below rather than a sentence. The standing consequences of that list: TLS
-termination and DNS are Cloudflare's, and the edge has no cache. Pipeline job
-claims live in Postgres. SQS carries SES delivery events for the contact form.
+termination and DNS are Cloudflare's, there is no edge cache, and there is no
+queue service because the job queue is Postgres `SKIP LOCKED`.
 
 **Read an absence off the generated list, never off prose.** This file used to
 carry a hand-written "there is no … Athena, Glue … SNS …" one screen above the
@@ -60,7 +60,7 @@ Distinct `resource "aws_*"` blocks across `infra/terraform/`, by count:
 ```
   31  aws_iam_role_policy
   29  aws_iam_role
-  15  aws_cloudwatch_metric_alarm
+  16  aws_cloudwatch_metric_alarm
   14  aws_eks_pod_identity_association
   10  aws_s3_bucket
   10  aws_s3_bucket_public_access_block
@@ -169,7 +169,7 @@ drops off this list on the next regeneration, so an absence here cannot rot.
 
 | Resource type | Declared |
 |---|---|
-| `aws_cloudwatch_metric_alarm` | 15 |
+| `aws_cloudwatch_metric_alarm` | 16 |
 | `aws_sns_topic` | 2 |
 | `aws_sns_topic_subscription` | 2 |
 | `aws_cloudwatch_dashboard` | 1 |

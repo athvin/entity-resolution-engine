@@ -66,7 +66,7 @@ export function BlockingEditor({
             key={index}
             className={
               errorIndex === index
-                ? "border-destructive/60 rounded-md border p-2"
+                ? "border-negative/60 rounded-md border p-2"
                 : "rounded-md border p-2"
             }
             data-testid={`blocking-rule-${String(index)}`}
@@ -132,7 +132,7 @@ export function BlockingEditor({
             </div>
             {warnings.length > 0 && (
               <p
-                className="text-destructive mt-1 text-xs"
+                className="text-negative mt-1 text-xs"
                 data-testid={`blocking-warning-${String(index)}`}
               >
                 {warnings.join("; ")}

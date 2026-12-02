@@ -36,7 +36,7 @@ export function ImpersonationBanner({ impersonation }: { impersonation: Imperson
 
   return (
     <div
-      className="bg-foreground text-background flex items-center gap-2 px-4 py-1.5 text-sm font-medium"
+      className="bg-caution-subtle text-caution border-caution/40 flex items-center gap-2 border-b px-4 py-1.5 text-sm font-medium"
       data-testid="impersonation-banner"
     >
       <Eye className="size-4 shrink-0" />
@@ -48,7 +48,7 @@ export function ImpersonationBanner({ impersonation }: { impersonation: Imperson
       <Button
         size="sm"
         variant="outline"
-        className="border-background/40 text-background hover:bg-background/15 h-7 bg-transparent"
+        className="border-caution/50 text-caution hover:bg-caution/10 hover:text-caution h-7 bg-transparent"
         onClick={() => {
           exit.mutate();
         }}

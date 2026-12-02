@@ -158,6 +158,47 @@ fn fragment_rank(members: &BTreeSet<String>) -> (i64, &str) {
     )
 }
 
+/// The overlap matrix: group key -> entity_id -> (g_new ∩ g_old), non-empty
+/// cells only.
+///
+/// One pass over the members through a record -> old-entities index (#1409).
+/// The definition is "intersect every new group with every old entity", and
+/// that is what this computed until it made an incremental reconcile of a
+/// 260k delivery over a 260k corpus run for tens of minutes: groups × entities
+/// set intersections, almost all empty. Each member now lands in exactly the
+/// cells it belongs to. The index keeps every entity a record is in, so the
+/// result is identical to the pairwise definition even if `p_old` were not a
+/// partition (`overlap_matrix_equals_the_pairwise_definition` holds both).
+fn overlap_matrix(
+    groups: &BTreeMap<String, BTreeSet<String>>,
+    old: &BTreeMap<String, BTreeSet<String>>,
+) -> BTreeMap<String, BTreeMap<String, BTreeSet<String>>> {
+    let mut entities_of: BTreeMap<&str, Vec<&String>> = BTreeMap::new();
+    for (entity_id, members) in old {
+        for member in members {
+            entities_of
+                .entry(member.as_str())
+                .or_default()
+                .push(entity_id);
+        }
+    }
+    groups
+        .iter()
+        .map(|(key, members)| {
+            let mut cells: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+            for member in members {
+                for entity_id in entities_of.get(member.as_str()).into_iter().flatten() {
+                    cells
+                        .entry((*entity_id).clone())
+                        .or_default()
+                        .insert(member.clone());
+                }
+            }
+            (key.clone(), cells)
+        })
+        .collect()
+}
+
 /// Apply INV-PERM to a partition pair; see the module docs.
 #[must_use]
 pub fn reconcile_plan(
@@ -177,18 +218,7 @@ pub fn reconcile_plan(
         groups.insert(key, set);
     }
 
-    // Overlap matrix: group key -> entity_id -> (g_new ∩ g_old), non-empty cells.
-    let mut matrix: BTreeMap<String, BTreeMap<String, BTreeSet<String>>> = BTreeMap::new();
-    for (key, members) in &groups {
-        let mut cells: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
-        for (entity_id, entity_members) in &old {
-            let overlap: BTreeSet<String> = members.intersection(entity_members).cloned().collect();
-            if !overlap.is_empty() {
-                cells.insert(entity_id.clone(), overlap);
-            }
-        }
-        matrix.insert(key.clone(), cells);
-    }
+    let matrix = overlap_matrix(&groups, &old);
 
     // Offers: each entity offers its id to the group holding its rank-1 fragment.
     let mut fragments: BTreeMap<String, BTreeMap<String, BTreeSet<String>>> = BTreeMap::new();
@@ -409,5 +439,53 @@ pub fn reconcile_plan(
         transitions,
         events,
         minted,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::overlap_matrix;
+    use std::collections::{BTreeMap, BTreeSet};
+
+    fn set(v: &[&str]) -> BTreeSet<String> {
+        v.iter().map(|s| (*s).to_string()).collect()
+    }
+
+    /// #1409: the indexed overlap equals the pairwise definition — including a
+    /// record in two old entities, a departed record and new ones.
+    #[test]
+    fn overlap_matrix_equals_the_pairwise_definition() {
+        let old: BTreeMap<String, BTreeSet<String>> = [
+            ("E1", set(&["a", "b", "c"])),
+            ("E2", set(&["d", "e"])),
+            ("E3", set(&["f"])),
+            ("E4", set(&["c", "g"])), // c in two entities: not a partition
+            ("E5", set(&["x"])),      // x departed: in no new group
+        ]
+        .into_iter()
+        .map(|(k, v)| (k.to_string(), v))
+        .collect();
+        let groups: BTreeMap<String, BTreeSet<String>> = [
+            ("a", set(&["a", "b", "d"])),
+            ("c", set(&["c", "e", "g"])),
+            ("f", set(&["f", "n"])), // n is new
+            ("m", set(&["m"])),      // all new
+        ]
+        .into_iter()
+        .map(|(k, v)| (k.to_string(), v))
+        .collect();
+        let mut pairwise: BTreeMap<String, BTreeMap<String, BTreeSet<String>>> = BTreeMap::new();
+        for (key, members) in &groups {
+            let mut cells = BTreeMap::new();
+            for (entity_id, entity_members) in &old {
+                let overlap: BTreeSet<String> =
+                    members.intersection(entity_members).cloned().collect();
+                if !overlap.is_empty() {
+                    cells.insert(entity_id.clone(), overlap);
+                }
+            }
+            pairwise.insert(key.clone(), cells);
+        }
+        assert_eq!(overlap_matrix(&groups, &old), pairwise);
     }
 }

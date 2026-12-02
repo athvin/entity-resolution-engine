@@ -22,7 +22,7 @@ test.describe("steward triage", () => {
       const active = await page
         .getByTestId("review-list")
         .locator("[aria-current=true]")
-        .textContent();
+        .getAttribute("data-testid");
       // m / n / x in rotation — all three verdicts get exercised.
       const key = ["m", "n", "x"][index % 3] ?? "m";
       await page.keyboard.press(key);
@@ -31,7 +31,7 @@ test.describe("steward triage", () => {
         const current = await page
           .getByTestId("review-list")
           .locator("[aria-current=true]")
-          .textContent();
+          .getAttribute("data-testid");
         expect(current).not.toBe(active);
       }).toPass({ timeout: 5_000 });
     }
@@ -41,8 +41,11 @@ test.describe("steward triage", () => {
   test("j and k move the cursor without resolving", async ({ page, isMobile }, testInfo) => {
     test.skip(isMobile, "cursor keys are desktop-only");
     await openInbox(page, testInfo.project.name);
+    // The row's id, not its text: a row gains its two records' names when the
+    // names read lands, so its text can change under a cursor that has not
+    // moved, and "back on the first row" has to mean the same row.
     const current = () =>
-      page.getByTestId("review-list").locator("[aria-current=true]").textContent();
+      page.getByTestId("review-list").locator("[aria-current=true]").getAttribute("data-testid");
     const first = await current();
     await page.keyboard.press("j");
     const second = await current();
@@ -130,8 +133,10 @@ test.describe("steward triage", () => {
       page.waitForResponse((r) => r.url().includes("/reviews/bulk-resolve")),
       confirm.click(),
     ]);
-    const body = (await response.json()) as { failed: number };
-    expect(body.failed).toBe(0);
+    // The server's answer: one staged action per decided review, in one batch
+    // under the 200-item chunk (#1354; it reports no failure count).
+    const body = (await response.json()) as { action_ids: string[] };
+    expect(body.action_ids).toHaveLength(130);
     await expect(page.getByTestId("inbox-empty")).toBeVisible({ timeout: 10_000 });
     // Emptied while the steward watched: the one moment the inbox marks (#1348).
     // Polled: the empty state can be visible a frame before its mark starts,
@@ -155,8 +160,8 @@ test.describe("steward triage", () => {
       page.waitForResponse((r) => r.url().includes("/reviews/bulk-resolve")),
       page.getByTestId("bulk-match").click(),
     ]);
-    const body = (await response.json()) as { failed: number; apply_job?: string };
-    expect(body.failed).toBe(0);
+    const body = (await response.json()) as { action_ids: string[]; apply_job?: string };
+    expect(body.action_ids).toHaveLength(3);
     expect(body.apply_job).toBeTruthy();
     await expect(page.getByTestId("bulk-bar")).toHaveCount(0);
   });

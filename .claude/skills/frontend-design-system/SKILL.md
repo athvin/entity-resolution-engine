@@ -1,32 +1,32 @@
 ---
 name: frontend-design-system
-description: Explains this repo's design language and token system — the Tailwind v4 CSS-first tokens in `globals.css` and the two deliberate WCAG deviations from stock shadcn, the techniques that replace hue (weight, scale, spacing, motion, side-of-axis) because both themes are grayscale, the thin shadcn primitive set and the rule that a missing primitive is added through the CLI, the 44px touch target, and the copy voice for labels, empty states and failure text. Use when building or restyling a component or page, choosing a token, adding a primitive, signalling state without colour, writing interface copy, or when the ESLint palette rule rejects a class. Supersedes any generic frontend-design skill's palette and aesthetic-risk guidance. For dense data surfaces, tables and charts see frontend-data-ui; for the marketing surface see landing-page; for the browser/server line see frontend-bff; for test tiers and the axe gate see frontend-testing.
+description: Explains this repo's design language and token system — the Tailwind v4 CSS-first tokens in `globals.css` and the two deliberate WCAG deviations from stock shadcn, the closed colour set of one brand accent and three state tokens and the rule that a state colour always rides on a glyph, side, sign or label, the thin shadcn primitive set and the rule that a missing primitive is added through the CLI, the 44px touch target, and the copy voice for labels, empty states and failure text. Use when building or restyling a component or page, choosing a token, adding a primitive, signalling state, writing interface copy, or when the ESLint palette rule rejects a class. Supersedes any generic frontend-design skill's palette and aesthetic-risk guidance. For dense data surfaces, tables and charts see frontend-data-ui; for the marketing surface see landing-page; for the browser/server line see frontend-bff; for test tiers and the axe gate see frontend-testing.
 ---
 
 # The design language
 
-The product sells data quality, and the design doc stakes the visual identity on
-that claim rather than on decoration. Its defining property:
+The product sells data quality, and the app has to feel as considered as the
+marketing site a client saw first. Its defining property since the owner's
+decision of 2026-11-29, which replaced "black and white, period":
 
-> **Both themes are strictly grayscale.** No brand accent, no coloured chips or
-> badges, no palette. Hierarchy comes from type scale, weight, spacing and
-> motion. ([references/frontend-design.md](references/frontend-design.md) §3.3)
+> **One accent, three states, nothing else.** The logo blue for action, focus,
+> selection and links; positive, caution and negative for state. Neutrals stay
+> chroma-0. No categorical palette, no tinted cards, no gradients, no second
+> accent. ([references/frontend-design.md](references/frontend-design.md) §3.3)
 
-The marketing audit demonstration has an explicit user-requested exception:
-scoped red and green state tokens, paired with labels and shapes. See
-`landing-page`; no app palette or general utility exception follows from it.
+The set is closed and it is **ESLint-enforced**: a raw Tailwind palette utility
+is rejected, because while nothing enforced the old rule component files
+drifted into emerald, red and amber, each picking its own shade. Colour reaches
+a component only through a semantic token.
 
-This is a standing constraint on every surface and component, not a launch-phase
-simplification — and it is **ESLint-enforced**, because for a while it was
-enforced by nothing and component files drifted into emerald, red and amber to
-encode meaning.
+The marketing site keeps its own additions on top (the audit film's accents,
+third-party source colours), scoped in `story.css`. See `landing-page`.
 
-## The constraint is the product, so read it as a brief rather than a limit
+## Restraint is still the brief
 
 A generic design skill will ask for a palette of named hex values, a hero
 treatment with a gradient accent, and deliberate aesthetic risk. **Those do not
-apply here.** In a category of indigo-gradient dashboards, grayscale *is* the
-distinctive point of view, and restraint is the thing being sold. What those
+apply here.** The palette is already chosen and it is four colours. What those
 skills say about the quality floor — responsive to mobile, visible keyboard
 focus, reduced motion respected — does apply, and so does their writing
 guidance.
@@ -39,9 +39,9 @@ loads first, but load order only decides anything if the conflict is named — s
 it is named here, not only in `CLAUDE.md`. `scripts/skills-check.sh overrides`
 fails if this paragraph loses the name.
 
-The practical consequence: the interesting decisions on this product are type
-scale, weight, surface planes, spacing rhythm and where the single inversion
-goes. Spend effort there.
+The practical consequence: most decisions on this product are still type scale,
+weight, surface planes and spacing rhythm. Colour is spent where it tells the
+reader something: what to press, and what state a thing is in.
 
 ## Tokens: Tailwind v4, CSS-first, no config file
 
@@ -51,7 +51,7 @@ system, in four parts and in this order:
 | Part | Does |
 |---|---|
 | `@custom-variant dark (&:is(.dark *))` | class-based dark mode, driven by `next-themes` |
-| `:root { … }` | the token values, in `oklch`, every one chroma-0 except `--destructive` |
+| `:root { … }` | the token values, in `oklch`: chroma-0 neutrals, plus `--destructive` and the brand and state families |
 | `.dark { … }` | the same token names at inverted lightness |
 | `@theme inline { --color-*: var(--*) }` | lifts each token into Tailwind's utility namespace, so `--muted-foreground` becomes `text-muted-foreground` |
 
@@ -75,9 +75,8 @@ neither should be "corrected" back toward upstream:
 - **`--destructive` is red-700, not shadcn's red-600** — it has to clear AA both
   as small text on its own 10% tint and under white text on a filled button.
 
-The second is also the one exception to the grayscale rule. It is the *only*
-chroma-bearing token, and it is for destructive affordances, not for "bad state".
-A failed job is not destructive.
+`--destructive` is for destructive affordances, not for "bad state". A failed
+job is not destructive: it takes `--negative`.
 
 **Never put an opacity modifier on a text token.** `text-muted-foreground/70`
 takes a value tuned to exactly 4.6:1 and pushes it under the floor, which axe
@@ -85,31 +84,45 @@ reports as `color-contrast` at `serious` and the a11y gate fails on. Opacity
 modifiers on borders and backgrounds are fine, and `bg-foreground/70` is used
 deliberately.
 
-## Signalling state without hue
+## Colour: which token, and what it must ride on
 
-This is the instruction nobody can derive, and the one the palette rule exists to
-force. The question is never "which colour" but "which channel":
+Each family has an ink and a `-subtle` ground. The ink is for text, glyphs, bars
+and borders; the ground sits behind that ink in a chip or a banner. Every ink
+clears AA on the page, a card, `--muted` and its own ground, in both themes;
+the measured ratios are in the comment beside the tokens in `globals.css`. The
+opacity rule above covers the state inks too.
 
-| To signal | Reach for | Not |
+| Token family | Means | Use it for | Never for |
+|---|---|---|---|
+| `brand`, `brand-ink`, `brand-subtle` | this is the action, or where you are | the primary button, links, focus rings, the selected row or nav item, a running step | decoration, headings, a state |
+| `positive` | joined, succeeded, supports the match | a finished run, a group that joined on its own, an evidence bar on the "for" side | "good" numbers in general |
+| `caution` | a person is needed, or a warning | the review band, a thin field, finished with warnings | anything merely unusual |
+| `negative` | failed, or argues against | a failed run with its reason, an evidence bar on the "against" side | destructive buttons (`destructive`) |
+
+`--brand` itself sits at the AA edge on white, so it is for marks, bars and
+focus light. Text and filled controls take `brand-ink`.
+
+**A state colour never carries meaning alone.** It is added on top of a channel
+that already says the same thing, so the interface reads identically without
+hue. These channels were built while the app was grayscale and they stay:
+
+| To signal | The channel that carries it | Colour then adds |
 |---|---|---|
-| importance, primacy | type scale (a 6–8× ratio reads as hierarchy on its own) | a brand colour |
-| this one matters most | `font-medium` against `font-normal text-muted-foreground`, in the same line | bold **and** coloured |
-| the single strongest mark | **inversion** — `bg-foreground text-background`, at most once per viewport | a saturated fill |
-| grouping, structure | the three surface planes (`--card` 1.0, `--muted`/`--accent` 0.97, `--border`) and hairline rules | tinted cards |
-| polarity (supports / argues against) | sign, and **side of a centre axis** | green up, red down |
-| magnitude | bar length, `tabular-nums`, a monospace column | a heat scale |
-| recency, activity | spacing, position, a one-off motion on change | a pulsing dot in accent |
-| failure | weight, an explicit label, and the plain-language reason | red |
+| polarity (supports / argues against) | sign, and **side of a centre axis** | `positive` on one side, `negative` on the other |
+| run or step state | the glyph: hollow, dot, check, heavy cross | the matching state token |
+| a band (stays apart / you decide / joins) | position on the scale, and the label | `negative`, `caution`, `positive` |
+| failure | weight, an explicit label, and the plain-language reason | `negative` |
+| the single strongest object | **inversion** — `bg-foreground text-background`, as the golden-record card | nothing; it stays neutral |
+| importance, primacy | type scale and weight | nothing |
+| grouping, structure | the surface planes and hairline rules | nothing; no tinted cards |
+| magnitude | bar length, `tabular-nums`, a monospace column | nothing; no heat scale |
 
-The waterfall chart is the worked example of the last three at once:
-`src/components/review/waterfall-chart.tsx` carries a bar left or right of a
-centre axis and prints a signed number, with the comment `// No hue: the sign
-and the bar's side carry the polarity.`
+The waterfall chart is the worked example: `src/components/review/waterfall-chart.tsx`
+carries a bar left or right of a centre axis and prints a signed number.
 
 The ESLint rule matches the **string literal and template element**, not the JSX
 attribute — deliberately, so a palette class hidden inside `cn()`, a `cva`
-variant or a helper does not evade it. Its message names the remedy, so read the
-failure rather than working around it.
+variant or a helper does not evade it. Its message names the tokens to use.
 
 ### Three ways colour gets in that the rule cannot see
 
@@ -117,21 +130,18 @@ The gate matches Tailwind palette *utilities*. Colour that arrives by any other
 route is invisible to it, so these need checking by eye:
 
 - **Browser-default form controls.** A bare `<input type="checkbox">` or
-  `type="range"` renders in the user agent's accent colour — blue in every
-  mainstream browser — with no class for the rule to match. Every such control
-  needs `accent-foreground` (or `appearance-none` plus explicit styling). There
-  is at least one such checkbox in the config studio's comparison editor today;
-  the sliders beside it get this right.
+  `type="range"` renders in the user agent's accent colour, which is not the
+  brand blue. Every such control needs an explicit `accent-*` utility (or
+  `appearance-none` plus explicit styling).
 - **Anything with its own palette**: an embedded SVG with hardcoded `fill`, an
   inline `style`, a canvas, a third-party widget, a favicon. The standing case
   is the API reference. Every stock OpenAPI viewer colour-codes HTTP methods,
-  so `/docs/api` renders in-house instead (owner decision, #867), with no
-  exception minted. A read is plain, a write is heavier, and a delete is
-  outlined.
-- **A chroma-bearing token.** A value added to `globals.css` with a non-zero
-  middle number is a palette the rule will happily let through, because every
-  consumer uses a legitimate semantic class name. The generated token reference
-  shows both themes' raw values for exactly this reason.
+  so `/docs/api` renders in-house instead (owner decision, #867). A read is
+  plain, a write is heavier, and a delete is outlined.
+- **A new chroma-bearing token.** A value added to `globals.css` outside the
+  four families is a palette the rule will let through, because every consumer
+  uses a legitimate semantic class name. The generated token reference shows
+  both themes' raw values for exactly this reason.
 
 The visual baselines are the backstop, and they are only a backstop if they are
 current — a stale baseline keeps asserting the design it was captured from.
@@ -139,8 +149,9 @@ current — a stale baseline keeps asserting the design it was captured from.
 ## Primitives are added through the CLI, never hand-rolled
 
 `src/components/ui/` holds a deliberately thin set — far fewer than stock
-shadcn, because only what is used is installed. Two of the files there are
-bespoke to this repo rather than shadcn primitives.
+shadcn, because only what is used is installed. Some of the files there are
+bespoke to this repo rather than shadcn primitives; the generated list in the
+reference shows which are installed.
 
 When a needed primitive is missing, the answer is `pnpm dlx shadcn@latest add
 <name>`, which reads `frontend/components.json` (new-york, zinc base, lucide
@@ -163,6 +174,35 @@ because mobile is a first-class target, not a fallback. `size="sm"` drops below
 
 The installed primitive list:
 [references/tokens-and-primitives.md](references/tokens-and-primitives.md).
+
+## The house primitives every screen is built on
+
+Reach for these before writing the markup again. Each exists because the same
+thing was being written slightly differently on every screen.
+
+| Need | Use | The rule it carries |
+|---|---|---|
+| the top of a screen | `PageHeader` (`ui/page-header.tsx`) | title, a one-line purpose, `tabs` under the title, `actions` on the right. The eyebrow is for a fact about the screen right now, never a restatement of the title. It sets no outer margin |
+| a state | `StatusChip` (`ui/status-chip.tsx`) | glyph, word and colour together. The label is required and each tone has its own glyph, so the colour is the redundant channel |
+| a job's state | `JobStateChip` (same file) | keeps the server's own word; failed takes `negative`, never `destructive` |
+| when something happened | `relativeTime(iso, now)` (`lib/format.ts`) | "4 minutes ago", "yesterday", "23 Sep". `now` is passed in, so it is pure. Keep the exact value in a `title` or `<time dateTime>` |
+| an identifier in a row | `shortId(id)` (`lib/format.ts`) | the tail of a ULID, where two from one afternoon differ. The full id stays one step away |
+| an attribute's name | `attributeLabel(key)` (`lib/domain/attributes.ts`) | `phone_e164` reads "Phone". An unknown key is made readable, never given an invented meaning |
+| a value in a cell | `attributeValue(kind, value, now)` (`lib/format.ts`) with `attributeKind(key)` | a flag reads "yes" or "no", a timestamp reads as a relative time, a birth date is left alone, and anything unrecognised is returned untouched |
+| why a golden value won | `survivorshipPhrase(rule)` (`lib/domain/config.ts`) | "the source you trust most", in the marketing site's words. `null` for an unknown rule: show the rule's name and invent nothing |
+| names for rows that carry only keys | `useRecordNames` (`lib/query/reviews.ts`), `pairTitle` (`lib/domain/record-names.ts`) | the records endpoint answers 50 keys per request and drops the rest silently, so the lookup is chunked. The name line is always in the row, empty until it lands: no skeleton, no shift |
+| the clock for `relativeTime` | `useNow()` (`lib/use-now.ts`) | read once at mount and held, so a list ages all its rows against one instant |
+| what a job is called | `jobKindLabel(kind)` (`lib/domain/run-kinds.ts`) | the label the "Run now" menu uses, so a run has one name where it is started and where it is watched. The raw kind stays in a `title`; an unknown kind is made readable, never renamed |
+| a writeback status | `writebackTone(status)` (`writeback/writeback-content.tsx`) with `StatusChip` | the chip prints the server's own word. A status the mapping has not met stays neutral |
+| sign in, invite, reset | `AuthFrame` (`shell/auth-frame.tsx`) | the form beside the marketing site's words and its golden record from `lg`; the form alone below it |
+
+A name, a relative time and a plain label come before an identifier, a
+timestamp and a column name. The raw value is never removed, only moved one
+step away.
+
+**A test that finds a row must not find it by its text.** A row's text now
+changes when its names land, under a cursor that has not moved. Identify a row
+by its `data-testid`; `triage.spec.ts` raced exactly this until it did.
 
 ## Motion explains a state change, or it does not ship
 
@@ -199,19 +239,20 @@ Run a page against it before calling the work done.
 
 ## Common workflows
 
-**A state needs to stand out.** Pick a channel from the table above, not a hue.
-If nothing in that table fits, the state probably needs a label rather than a
-visual treatment.
+**A state needs to stand out.** Pick its channel from the table above first,
+then add the state token on top. If nothing in that table fits, the state
+probably needs a label rather than a visual treatment.
 
 **Adding a token.** Add it to `:root`, to `.dark`, and to `@theme inline`.
-Keep chroma 0. Then re-run `make skills-check`, because the token reference is
+A neutral keeps chroma 0; a colour belongs to one of the four families, or it
+is a new palette to ask the owner about. Then re-run `make skills-check`, because the token reference is
 generated and will otherwise be stale.
 
 **A primitive is missing.** `pnpm dlx shadcn@latest add <name>`. Check first
 whether a native element does the job with no dependency.
 
 **The palette rule rejected a class.** Read the message — it names the
-replacement. Do not reach for an inline `style`, a CSS variable carrying chroma,
+tokens to use. Do not reach for an inline `style`, a one-off CSS variable
 or an eslint-disable; those defeat the gate without changing the design.
 
 **Writing a label, empty state or error.** Match the voice above. If the copy

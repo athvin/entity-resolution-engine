@@ -9,7 +9,11 @@
   --card-foreground: oklch(0.145 0 0);
   --popover: oklch(1 0 0);
   --popover-foreground: oklch(0.145 0 0);
-  --primary: oklch(0.205 0 0);
+  /* The primary action is the brand ink under white (5.97:1), the same fill
+   * in both themes, as on the marketing site. As TEXT it fails on a dark
+   * surface (3.3:1), so nothing takes `text-primary`: links and tinted chips
+   * use `brand-ink`, which is tuned per theme. */
+  --primary: oklch(0.514 0.215 264.3);
   --primary-foreground: oklch(0.985 0 0);
   --secondary: oklch(0.97 0 0);
   --secondary-foreground: oklch(0.205 0 0);
@@ -26,10 +30,34 @@
   --destructive-foreground: oklch(0.985 0 0);
   --border: oklch(0.922 0 0);
   --input: oklch(0.922 0 0);
-  --ring: oklch(0.708 0 0);
+  /* Focus is brand light: 4.4:1 against the page in either theme, above the
+   * 3:1 a focus indicator needs. */
+  --ring: oklch(0.581 0.229 263.9);
+  /* Colour, as of the client-facing redesign (design doc §3.3). One accent and
+   * three states, and nothing else: no categorical palette, no tinted cards.
+   *
+   * `--brand` is the logo's #2F6BFF, for marks, bars and focus light only: it
+   * sits at the AA edge on white, so text and filled controls take
+   * `--brand-ink`. Each state has an ink (text, glyphs, bars) and a `-subtle`
+   * ground for a chip behind that ink. Every ink clears 5.3:1 on the page, a
+   * card and `--muted`, and 5.1:1 on its own `-subtle`, in both themes.
+   *
+   * A state colour never carries meaning alone. It rides on the glyph, side,
+   * sign or label that already said it, so nothing is lost without hue.
+   * `--negative` is "failed" or "argues against"; `--destructive` stays the
+   * affordance for an action that removes something. */
+  --brand: oklch(0.581 0.229 263.9);
+  --brand-ink: oklch(0.514 0.215 264.3);
+  --brand-subtle: oklch(0.946 0.025 268.8);
+  --positive: oklch(0.492 0.118 155.6);
+  --positive-subtle: oklch(0.954 0.022 164.5);
+  --caution: oklch(0.508 0.108 73.3);
+  --caution-subtle: oklch(0.958 0.032 85.5);
+  --negative: oklch(0.5 0.182 29.5);
+  --negative-subtle: oklch(0.947 0.023 24.1);
   --radius: 0.625rem;
-  /* The travelling highlight on a skeleton. Chroma 0, like everything else
-   * here, and deliberately NOT lifted into `@theme inline`: nothing should be
+  /* The travelling highlight on a skeleton. Chroma 0, and
+   * deliberately NOT lifted into `@theme inline`: nothing should be
    * able to reach it as a `bg-*`/`text-*` utility, because it is a property of
    * one effect rather than a surface in the palette.
    *
@@ -47,8 +75,8 @@
   --card-foreground: oklch(0.985 0 0);
   --popover: oklch(0.205 0 0);
   --popover-foreground: oklch(0.985 0 0);
-  --primary: oklch(0.922 0 0);
-  --primary-foreground: oklch(0.205 0 0);
+  --primary: oklch(0.514 0.215 264.3);
+  --primary-foreground: oklch(0.985 0 0);
   --secondary: oklch(0.269 0 0);
   --secondary-foreground: oklch(0.985 0 0);
   --muted: oklch(0.269 0 0);
@@ -59,7 +87,16 @@
   --destructive-foreground: oklch(0.985 0 0);
   --border: oklch(1 0 0 / 10%);
   --input: oklch(1 0 0 / 15%);
-  --ring: oklch(0.556 0 0);
+  --ring: oklch(0.581 0.229 263.9);
+  --brand: oklch(0.581 0.229 263.9);
+  --brand-ink: oklch(0.764 0.12 266.3);
+  --brand-subtle: oklch(0.255 0.059 267);
+  --positive: oklch(0.828 0.121 160.4);
+  --positive-subtle: oklch(0.258 0.036 164.7);
+  --caution: oklch(0.843 0.118 81.9);
+  --caution-subtle: oklch(0.267 0.036 83.4);
+  --negative: oklch(0.805 0.111 26.5);
+  --negative-subtle: oklch(0.239 0.05 32.6);
   /* Lighter and slightly stronger than the light theme's: it sweeps the dark
    * 0.269 `--muted`, where 7% would not register. */
   --skeleton-sheen: oklch(0.985 0 0 / 10%);
@@ -69,9 +106,9 @@
  * Motion
  *
  * Motion here has one job (docs/frontend-design.md §3.3): it explains a state
- * change. Because both themes are grayscale it is also one of the few channels
- * left for signalling state at all, which is why it gets a named scale rather
- * than a number picked fresh at each call site.
+ * change. It is one of the channels a state rides on (a state colour never
+ * carries meaning alone), which is why it gets a named scale rather than a
+ * number picked fresh at each call site.
  *
  * Durations are keyed to *what is being explained*, not to a size ramp. They
  * are theme-invariant, so unlike the colour tokens above they are declared
@@ -304,6 +341,15 @@
   --color-border: var(--border);
   --color-input: var(--input);
   --color-ring: var(--ring);
+  --color-brand: var(--brand);
+  --color-brand-ink: var(--brand-ink);
+  --color-brand-subtle: var(--brand-subtle);
+  --color-positive: var(--positive);
+  --color-positive-subtle: var(--positive-subtle);
+  --color-caution: var(--caution);
+  --color-caution-subtle: var(--caution-subtle);
+  --color-negative: var(--negative);
+  --color-negative-subtle: var(--negative-subtle);
   --radius-sm: calc(var(--radius) - 4px);
   --radius-md: calc(var(--radius) - 2px);
   --radius-lg: var(--radius);

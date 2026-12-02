@@ -506,6 +506,11 @@ jobs:
         # would skip.
         working-directory: ${{ github.workspace }}
         run: bash scripts/ci/scripts-home-check.sh
+      - name: no piped grep -q under pipefail
+        # Ungated with its neighbours (#641): a repo-wide shell rule, so it
+        # must run on the script-only PR a path filter would skip.
+        working-directory: ${{ github.workspace }}
+        run: bash scripts/ci/piped-grep-q-check-test.sh && bash scripts/ci/piped-grep-q-check.sh
       - name: no static AWS credentials in the Terraform tree
         # Ungated like its neighbours, and for a sharper version of the same
         # reason: a new `aws_iam_access_key` arrives on an infra-only PR, which
@@ -863,19 +868,24 @@ jobs:
     if: needs.detect.outputs.code == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    # cargo-deny runs in a musl container that pre-installs only the pinned MSRV,
-    # not the `channel = "stable"` our rust-toolchain.toml asks for — so rustup
-    # refuses `cargo metadata` with "toolchain not installed". cargo-deny never
-    # compiles, so pin it to the installed toolchain via RUSTUP_TOOLCHAIN (which
-    # overrides the toolchain file) to keep the check evaluating the lockfile.
-    env:
-      RUSTUP_TOOLCHAIN: "1.85.0"
+    # cargo-deny is the pinned binary from scripts/ci/tools.json, installed by
+    # ci-tools (checksum-verified, cached, and downloaded with retries), not
+    # EmbarkStudios/cargo-deny-action (#849). That action rebuilds a Docker
+    # image on every run, pulling a Docker Hub base and curling the release
+    # tarball with no retry, so a partial GitHub-CDN 504 (2026-11-08) failed
+    # this required check on three attempts while the URLs were healthy
+    # elsewhere. Same version (0.20.2) as the action ran, so deny.toml means
+    # what it meant.
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: EmbarkStudios/cargo-deny-action@3c6349835b2b7b196a839186cb8b78e02f7b5f25 # v2
+      - name: Install stable toolchain
+        working-directory: ${{ github.workspace }}
+        run: bash scripts/ci/install-rust.sh
+      - uses: ./.github/actions/ci-tools
         with:
-          manifest-path: rust/Cargo.toml
-          command: check advisories licenses bans sources
+          tools: cargo-deny
+      - name: cargo deny check
+        run: cargo deny check advisories licenses bans sources
 
   # SPLIT in three, and that is a measurement too — the opposite of the one a
   # previous version of this comment recorded against splitting. Run 41461727505

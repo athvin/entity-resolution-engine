@@ -485,7 +485,12 @@ pub struct UncertainPair {
     pub rec_b_key: String,
     pub match_probability: f64,
     pub model_version: String,
-    /// The comparison evidence blob (`gamma_*`, `mw_*`, `match_weight`).
+    /// Per-comparison evidence behind the score, keyed by each comparison's
+    /// output column `<c>`: `gamma_<c>` is the comparison level the pair
+    /// reached, `mw_<c>` that level's match weight (log2 Bayes factor),
+    /// `mw_tf_adj_<c>` the term-frequency adjustment (only on comparisons with
+    /// term frequencies), and `match_weight` the pair's total. The prefixes are
+    /// a fixed contract: a model declaring others is refused at upload.
     pub evidence: Value,
     pub run_id: String,
     /// Naive lake text (`YYYY-MM-DD HH:MM:SS[.ffffff]`), not RFC 3339.
@@ -528,7 +533,12 @@ pub struct ScoredPair {
     pub rec_b_key: String,
     pub match_probability: f64,
     pub model_version: String,
-    /// The comparison evidence blob (`gamma_*`, `mw_*`, `match_weight`).
+    /// Per-comparison evidence behind the score, keyed by each comparison's
+    /// output column `<c>`: `gamma_<c>` is the comparison level the pair
+    /// reached, `mw_<c>` that level's match weight (log2 Bayes factor),
+    /// `mw_tf_adj_<c>` the term-frequency adjustment (only on comparisons with
+    /// term frequencies), and `match_weight` the pair's total. The prefixes are
+    /// a fixed contract: a model declaring others is refused at upload.
     pub evidence: Value,
     pub run_id: String,
     /// Naive lake text (`YYYY-MM-DD HH:MM:SS[.ffffff]`), not RFC 3339.
@@ -3311,7 +3321,13 @@ pub fn merge_plans_csv(items: &[MergePlan]) -> String {
 
 /// A snapshot-pinned scalar count.
 /// The standardized-record count at `snapshot` via the declared statement.
-fn std_record_count(session: &Session, snapshot: i64) -> Result<i64, String> {
+/// An account dataset counts its own relation (#1367).
+fn std_record_count(session: &Session, snapshot: i64, account: bool) -> Result<i64, String> {
+    if account {
+        let rows = er_entities::acct_int_std_record::read::count(session.connection(), snapshot)
+            .map_err(|e| e.to_string())?;
+        return Ok(rows.first().and_then(|r| r.n).unwrap_or(0));
+    }
     let rows = er_entities::int_std_record::read::count(session.connection(), snapshot)
         .map_err(|e| e.to_string())?;
     Ok(rows.first().and_then(|r| r.n).unwrap_or(0))
@@ -3340,7 +3356,17 @@ pub fn connected_records(session: &Session, account: bool) -> Result<(i64, i64),
 }
 
 /// The golden-record count at `snapshot` via the declared statement.
-fn golden_record_count(session: &Session, snapshot: i64) -> Result<i64, String> {
+/// An account dataset counts `acct_golden_records`, through the completeness
+/// statement's `n` (#1367).
+fn golden_record_count(session: &Session, snapshot: i64, account: bool) -> Result<i64, String> {
+    if account {
+        let rows = er_entities::acct_golden_record::read::completeness_counts(
+            session.connection(),
+            snapshot,
+        )
+        .map_err(|e| e.to_string())?;
+        return Ok(rows.first().and_then(|r| r.n).unwrap_or(0));
+    }
     let rows = er_entities::golden_record::read::count(session.connection(), snapshot)
         .map_err(|e| e.to_string())?;
     Ok(rows.first().and_then(|r| r.n).unwrap_or(0))
@@ -3376,9 +3402,9 @@ pub struct Metrics {
 ///
 /// # Errors
 /// Propagates a lake query error (other than a missing `review_queue`).
-pub fn metrics(session: &Session, snapshot: i64) -> Result<Metrics, String> {
-    let records = std_record_count(session, snapshot)?;
-    let entities = golden_record_count(session, snapshot)?;
+pub fn metrics(session: &Session, snapshot: i64, account: bool) -> Result<Metrics, String> {
+    let records = std_record_count(session, snapshot, account)?;
+    let entities = golden_record_count(session, snapshot, account)?;
     let (duplicate_groups, records_in_dupes) = dup_group_stats(session, snapshot)?;
     // review_queue is optional in a base-pipeline lake; absence ⇒ 0 open.
     let open_reviews = er_entities::review::read::open_count(session.connection(), snapshot)
@@ -3439,52 +3465,87 @@ pub fn data_quality(
     session: &Session,
     snapshot: i64,
     stale_days: i64,
+    account: bool,
 ) -> Result<DataQuality, String> {
     let conn = session.connection();
-    let records = std_record_count(session, snapshot)?;
-    let entities = golden_record_count(session, snapshot)?;
+    let records = std_record_count(session, snapshot, account)?;
+    let entities = golden_record_count(session, snapshot, account)?;
 
-    // Completeness: per-column non-null fraction over golden_records — the 11
-    // survivable columns, each a named count in the declared statement.
-    let comp_rows = er_entities::golden_record::read::completeness_counts(conn, snapshot)
-        .map_err(|e| e.to_string())?;
-    let comp = comp_rows
-        .first()
-        .ok_or_else(|| "completeness query returned no row".to_string())?;
-    let n_golden = comp.n.unwrap_or(0) as f64;
-    let counts: [(&str, Option<i64>); 11] = [
-        ("given_name", comp.c_given_name),
-        ("family_name", comp.c_family_name),
-        ("email", comp.c_email),
-        ("phone_e164", comp.c_phone_e164),
-        ("addr_number", comp.c_addr_number),
-        ("addr_street", comp.c_addr_street),
-        ("addr_unit", comp.c_addr_unit),
-        ("addr_city", comp.c_addr_city),
-        ("addr_region", comp.c_addr_region),
-        ("addr_postal", comp.c_addr_postal),
-        ("birth_date", comp.c_birth_date),
-    ];
+    // Completeness: per-column non-null fraction over the golden relation —
+    // the survivable columns of this dataset's entity type (11 for persons,
+    // 7 for accounts, #1367), each a named count in a declared statement.
+    let (n_golden, counts): (f64, Vec<(&str, Option<i64>)>) = if account {
+        let rows = er_entities::acct_golden_record::read::completeness_counts(conn, snapshot)
+            .map_err(|e| e.to_string())?;
+        let c = rows
+            .first()
+            .ok_or_else(|| "completeness query returned no row".to_string())?;
+        (
+            c.n.unwrap_or(0) as f64,
+            vec![
+                ("company_name", c.c_company_name),
+                ("domain", c.c_domain),
+                ("phone_e164", c.c_phone_e164),
+                ("addr_street", c.c_addr_street),
+                ("addr_city", c.c_addr_city),
+                ("addr_region", c.c_addr_region),
+                ("addr_postal", c.c_addr_postal),
+            ],
+        )
+    } else {
+        let rows = er_entities::golden_record::read::completeness_counts(conn, snapshot)
+            .map_err(|e| e.to_string())?;
+        let c = rows
+            .first()
+            .ok_or_else(|| "completeness query returned no row".to_string())?;
+        (
+            c.n.unwrap_or(0) as f64,
+            vec![
+                ("given_name", c.c_given_name),
+                ("family_name", c.c_family_name),
+                ("email", c.c_email),
+                ("phone_e164", c.c_phone_e164),
+                ("addr_number", c.c_addr_number),
+                ("addr_street", c.c_addr_street),
+                ("addr_unit", c.c_addr_unit),
+                ("addr_city", c.c_addr_city),
+                ("addr_region", c.c_addr_region),
+                ("addr_postal", c.c_addr_postal),
+                ("birth_date", c.c_birth_date),
+            ],
+        )
+    };
     let mut by_attribute = std::collections::BTreeMap::new();
     let mut comp_sum = 0.0;
-    for (name, count) in counts {
+    for (name, count) in &counts {
         let cnt = count.unwrap_or(0) as f64;
         let frac = if n_golden > 0.0 { cnt / n_golden } else { 0.0 };
         comp_sum += frac;
-        by_attribute.insert(name.to_string(), frac);
+        by_attribute.insert((*name).to_string(), frac);
     }
     let completeness = comp_sum / counts.len() as f64;
 
-    // Junk + stale in one scan of int_std_records (the stale window crosses as
-    // a bound `$stale_days * INTERVAL '1 day'`, no longer inside a string).
-    let js_rows = er_entities::int_std_record::read::junk_stale_counts(conn, snapshot, stale_days)
-        .map_err(|e| e.to_string())?;
-    let js = js_rows
-        .first()
-        .ok_or_else(|| "junk/stale query returned no row".to_string())?;
-    let n_std = js.n.unwrap_or(0) as f64;
-    let junk = js.junk.unwrap_or(0) as f64;
-    let stale = js.stale.unwrap_or(0) as f64;
+    // Junk + stale in one scan of the standardized relation (the stale window
+    // crosses as a bound `$stale_days * INTERVAL '1 day'`).
+    let (n_std, junk, stale) = if account {
+        let rows =
+            er_entities::acct_int_std_record::read::junk_stale_counts(conn, snapshot, stale_days)
+                .map_err(|e| e.to_string())?;
+        let r = rows
+            .first()
+            .ok_or_else(|| "junk/stale query returned no row".to_string())?;
+        (r.n, r.junk, r.stale)
+    } else {
+        let rows = er_entities::int_std_record::read::junk_stale_counts(conn, snapshot, stale_days)
+            .map_err(|e| e.to_string())?;
+        let r = rows
+            .first()
+            .ok_or_else(|| "junk/stale query returned no row".to_string())?;
+        (r.n, r.junk, r.stale)
+    };
+    let n_std = n_std.unwrap_or(0) as f64;
+    let junk = junk.unwrap_or(0) as f64;
+    let stale = stale.unwrap_or(0) as f64;
     let junk_rate = if n_std > 0.0 { junk / n_std } else { 0.0 };
     let stale_rate = if n_std > 0.0 { stale / n_std } else { 0.0 };
 

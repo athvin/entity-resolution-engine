@@ -12,7 +12,7 @@ const SCREENS = {
   review: {
     src: "/screenshots/review-queue.png",
     width: 1440,
-    height: 1110,
+    height: 1363,
     alt: "The DupeZero review screen: a queue of possible duplicates on the left, and one pair compared field by field on the right, with the fields that differ flagged and the weight each agreement added to the match.",
     caption:
       "The review screen. Each pair shows which fields agree, which differ, and how much each counted.",
@@ -20,7 +20,7 @@ const SCREENS = {
   golden: {
     src: "/screenshots/golden-record.png",
     width: 1440,
-    height: 1334,
+    height: 1331,
     alt: "A DupeZero golden record: each value with the source record and rule it came from, the values each member record disagrees on, the member records, and the history of runs that formed it.",
     caption: "A golden record. Every value shows where it came from, and the history is kept.",
   },
@@ -49,7 +49,7 @@ export function ProductScreenshot({ screen }: { screen: keyof typeof SCREENS }) 
  * Example panel for the content pages, where no clean app screen exists: what the
  * source-mapping screen shows, drawn in HTML with fictional
  * records and labelled "Example". Agreement is carried by words and weight,
- * never colour, so the panels follow the grayscale rule.
+ * never colour alone, so the panels read the same in either theme.
  */
 
 /** The table scrolls sideways on a phone, so it takes focus and a name (axe: scrollable-region-focusable). */

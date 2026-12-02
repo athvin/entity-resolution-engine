@@ -17,6 +17,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { PageHeader } from "@/components/ui/page-header";
 import { BffRequestError } from "@/lib/api/client";
 import { addSourceBlock } from "@/lib/domain/config";
 import {
@@ -384,9 +385,9 @@ export function NewSourceWizard({ org }: { org: string }) {
                 {index < phaseIndex ? (
                   <CheckCircle2 className="text-foreground size-4" />
                 ) : index === phaseIndex && activation.running ? (
-                  <Loader2 className="text-primary size-4 animate-spin" />
+                  <Loader2 className="text-brand-ink size-4 animate-spin" />
                 ) : index === phaseIndex && activation.error ? (
-                  <CircleAlert className="text-destructive size-4" />
+                  <CircleAlert className="text-negative size-4" />
                 ) : (
                   <Circle className="text-muted-foreground size-4" />
                 )}
@@ -395,7 +396,7 @@ export function NewSourceWizard({ org }: { org: string }) {
             ))}
             {activation.error && (
               <div className="flex flex-col gap-2 pt-1" role="alert" data-testid="activation-error">
-                <p className="text-destructive">{activation.error}</p>
+                <p className="text-negative">{activation.error}</p>
                 {activation.phase === "publish" ? (
                   <div className="flex gap-2">
                     <Button
@@ -509,7 +510,7 @@ export function NewSourceWizard({ org }: { org: string }) {
         >
           <ArrowLeft className="size-3.5" /> Sources
         </Link>
-        <h1 className="text-xl font-semibold lg:text-2xl">New source</h1>
+        <PageHeader title="New source" />
       </div>
 
       <ol className="flex flex-wrap gap-2 text-xs" aria-label="Wizard steps">
@@ -536,7 +537,7 @@ export function NewSourceWizard({ org }: { org: string }) {
       </ol>
 
       {error && (
-        <p className="text-destructive text-sm" role="alert" data-testid="wizard-error">
+        <p className="text-negative text-sm" role="alert" data-testid="wizard-error">
           {error}
         </p>
       )}
@@ -738,7 +739,7 @@ export function NewSourceWizard({ org }: { org: string }) {
                 }}
               />
               {existingNames.has(state.name) && (
-                <span className="text-destructive text-xs">a source with this name exists</span>
+                <span className="text-negative text-xs">a source with this name exists</span>
               )}
             </label>
             <label className="flex flex-col gap-1 text-sm">
@@ -793,7 +794,7 @@ export function NewSourceWizard({ org }: { org: string }) {
                 }}
               />
               {usedRanks.has(state.priorityRank) && (
-                <span className="text-destructive text-xs">
+                <span className="text-negative text-xs">
                   rank {state.priorityRank} is taken — ranks must be unique across sources
                 </span>
               )}

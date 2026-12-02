@@ -1,0 +1,9 @@
+kind: statement
+operation: create
+mode: partial
+description: "Land a delivery's rows in ONE write from the session's __raw_src staging (seq, id, source_system, source_record_id, payload, content_hash, ingest_batch_id), in CSV order. Replaced a 500-row bound-parameter INSERT per chunk. At 10M records that was 20,000 statements and 20,000 Parquet files, and a single-core ingest that ran past an hour (#1453). Written in seq ranges of RAW_FILE_ROWS, one Parquet file each, never as one file: standardize over a single large raw_records file ran out of memory at 10M (#1494)."
+params:
+  - { name: ingested_at, type: varchar }
+  - { name: seq_from, type: bigint }
+  - { name: seq_to, type: bigint }
+returns: none

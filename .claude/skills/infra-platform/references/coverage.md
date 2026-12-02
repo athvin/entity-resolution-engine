@@ -49,6 +49,7 @@ same silence, which is what this table surfaces.
 |---|---|---|---|
 | `bootstrap/organization` | yes | — | — |
 | `bootstrap/state-backend` | yes | yes | — |
+| `bootstrap/workspace-mail` | yes | — | — |
 | `envs/core` | yes | yes | yes |
 | `envs/dev` | yes | yes | yes |
 | `envs/prod` | yes | yes | yes |

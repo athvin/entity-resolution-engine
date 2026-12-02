@@ -1,0 +1,73 @@
+name: frontend baselines
+
+# Regenerates the committed visual baselines on a pull request's branch.
+#
+# The baselines are compared in the pinned Playwright image, so they have to be
+# rendered in it. `make frontend-baselines` does that with a local Docker
+# daemon; this is the same thing for a session that has none (a cloud agent
+# has the Docker client and no daemon). Dispatch it on the branch whose screens
+# changed:
+#
+#   Actions → frontend baselines → Run workflow → pick the branch
+#
+# It commits the changed PNGs to that branch and pushes. Nothing here runs on a
+# pull request or a push, so it is never a required check.
+
+on:
+  workflow_dispatch:
+    inputs:
+      specs:
+        description: >-
+          Spec file names under frontend/tests/functional, space-separated
+          (e.g. "dashboard.spec.ts runs.spec.ts"). Empty regenerates every
+          @visual test.
+        required: false
+        default: ""
+
+# `contents: write` is for the fallback below: with no CI-trigger token the push
+# is made with the workflow's own token, which needs it.
+permissions:
+  contents: write
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  regenerate:
+    name: regenerate visual baselines
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    # The image the Playwright tier compares in (frontend.yml's `e2e` job);
+    # browsers are preinstalled, so there is no `playwright install` step.
+    container:
+      image: mcr.microsoft.com/playwright:v1.63.0-jammy
+    steps:
+      # The CI-trigger token when the repository has one: a push made with the
+      # workflow's own token starts no workflow, so the baseline commit would
+      # sit on the pull request with none of its required checks reporting.
+      #
+      # It falls back to that token all the same. The first dispatch found the
+      # secret unset and died in checkout ("Input required and not supplied:
+      # token"), having regenerated nothing. A baseline commit that needs a
+      # following push to start CI is better than no baseline commit, and the
+      # run's summary says which of the two happened.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          token: ${{ secrets.GH_AW_CI_TRIGGER_TOKEN || github.token }}
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: 22
+      - name: Enable corepack (pnpm from packageManager)
+        run: corepack enable
+      - run: pnpm install --frozen-lockfile
+        working-directory: frontend
+      # CI=true makes playwright.config.ts serve the built app, so build first.
+      - run: pnpm build
+        working-directory: frontend
+      - name: Regenerate, commit and push
+        env:
+          BRANCH: ${{ github.ref_name }}
+          STARTS_CI: ${{ secrets.GH_AW_CI_TRIGGER_TOKEN != '' }}
+          SPECS: ${{ inputs.specs }}
+        run: bash scripts/ci/frontend-baselines.sh

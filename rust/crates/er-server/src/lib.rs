@@ -2777,6 +2777,40 @@ struct ModelVersionIn {
     provenance: Option<Value>,
 }
 
+/// The evidence key prefixes every reader and `/resolve` depend on (#871).
+/// `matched_fields`, the `matched_on` filter and the documented `evidence`
+/// keys are derived by stripping exactly these, so a model that names its
+/// columns otherwise would silently lose its explanations. The defaults are
+/// the contract, so an upload that declares others is refused.
+fn evidence_prefixes_are_the_contract(s: &dedupe_core::Settings) -> Result<(), String> {
+    let wanted = [
+        (
+            "comparison_vector_value_column_prefix",
+            &s.gamma_prefix,
+            "gamma_",
+        ),
+        ("match_weight_column_prefix", &s.mw_prefix, "mw_"),
+        (
+            "term_frequency_adjustment_column_prefix",
+            &s.tf_prefix,
+            "tf_",
+        ),
+    ];
+    let wrong: Vec<String> = wanted
+        .iter()
+        .filter(|(_, got, want)| got.as_str() != *want)
+        .map(|(key, got, want)| format!("{key} is {got:?}, must be {want:?}"))
+        .collect();
+    if wrong.is_empty() {
+        Ok(())
+    } else {
+        Err(format!(
+            "model_json uses non-default evidence prefixes, which the results contract does not support: {}",
+            wrong.join("; ")
+        ))
+    }
+}
+
 /// Admin+: mint a new model version (`POST /v1/orgs/{org}/datasets/{ds}/models/versions`).
 ///
 /// Versions are immutable — this is the only way a model changes, and it always
@@ -2795,11 +2829,17 @@ async fn create_model_version(
     // parsed here would fail inside a dispatcher job later, where the only
     // symptom is a failed run.
     // `Settings::from_json_str` is exactly what the engine calls at run time.
-    if let Err(e) = dedupe_core::Settings::from_json_str(&body.model_json) {
-        return detail_err(
-            StatusCode::UNPROCESSABLE_ENTITY,
-            format!("model_json is not a loadable model: {}", errfmt::chain(&e)),
-        );
+    let settings = match dedupe_core::Settings::from_json_str(&body.model_json) {
+        Ok(s) => s,
+        Err(e) => {
+            return detail_err(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                format!("model_json is not a loadable model: {}", errfmt::chain(&e)),
+            );
+        }
+    };
+    if let Err(detail) = evidence_prefixes_are_the_contract(&settings) {
+        return detail_err(StatusCode::UNPROCESSABLE_ENTITY, detail);
     }
     let Some(dsn) = &state.dsn else {
         return model_registry_unavailable();
@@ -2862,6 +2902,16 @@ async fn create_model_version(
             )
             .await;
             (StatusCode::CREATED, Json(ModelSummary::from(&m))).into_response()
+        }
+        // Versions are allocated max+1 per (dataset, name), so the unique key
+        // can only refuse a concurrent upload that took the same number. That
+        // is the caller's retry, not a server fault, and the raw constraint
+        // text is not a contract (#1444).
+        Err(e) if e.code() == Some(&tokio_postgres::error::SqlState::UNIQUE_VIOLATION) => {
+            detail_err(
+                StatusCode::CONFLICT,
+                "a concurrent upload took this model version; retry",
+            )
         }
         Err(e) => pg_err(e),
     }
@@ -7177,12 +7227,13 @@ async fn org_metrics(
         Ok(dataset) => dataset,
         Err(response) => return *response,
     };
-    with_dataset_lake(dataset, move |session, _dataset| {
+    with_dataset_lake(dataset, move |session, dataset| {
         let snapshot = match read::latest_snapshot(session) {
             Ok(s) => s,
             Err(e) => return detail_err(StatusCode::SERVICE_UNAVAILABLE, format!("lake: {e}")),
         };
-        match read::metrics(session, snapshot) {
+        let account = dataset.entity_type == "account";
+        match read::metrics(session, snapshot, account) {
             Ok(m) => Json::<read::Metrics>(m).into_response(),
             Err(e) => detail_err(StatusCode::SERVICE_UNAVAILABLE, format!("lake read: {e}")),
         }
@@ -7220,12 +7271,13 @@ async fn org_data_quality(
         Ok(dataset) => dataset,
         Err(response) => return *response,
     };
-    with_dataset_lake(dataset, move |session, _dataset| {
+    with_dataset_lake(dataset, move |session, dataset| {
         let snapshot = match read::latest_snapshot(session) {
             Ok(s) => s,
             Err(e) => return detail_err(StatusCode::SERVICE_UNAVAILABLE, format!("lake: {e}")),
         };
-        match read::data_quality(session, snapshot, stale_days) {
+        let account = dataset.entity_type == "account";
+        match read::data_quality(session, snapshot, stale_days, account) {
             Ok(m) => Json::<read::DataQuality>(m).into_response(),
             Err(e) => detail_err(StatusCode::SERVICE_UNAVAILABLE, format!("lake read: {e}")),
         }
@@ -8670,6 +8722,16 @@ async fn match_preview(
     }
 }
 
+/// The largest serialized `record` a resolve accepts (#1365). One record is a
+/// few hundred bytes; 32 KiB is two orders of magnitude of headroom for wide
+/// sources, and small enough that a resolve can never be used as a bulk
+/// upload — the import path is for that.
+pub const RESOLVE_MAX_RECORD_BYTES: usize = 32 * 1024;
+/// The resolve route's body limit: the record plus its envelope (`source`,
+/// `limit`), with room for JSON escaping. Anything larger is refused by the
+/// extractor with 413 before the handler runs.
+pub const RESOLVE_MAX_BODY_BYTES: usize = 2 * RESOLVE_MAX_RECORD_BYTES;
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ResolveIn {
@@ -8717,6 +8779,10 @@ struct ResolveIn {
 /// During a run, resolve reads the last committed lake snapshot, never a
 /// half-written one; `snapshot` names it, so a caller can tell whether a newer
 /// run has landed since.
+///
+/// One record per call: `413` for a `record` over 32 KiB serialized, or a body
+/// over 64 KiB. Resolve calls do not count toward the record allowance — they
+/// write nothing (#1365).
 async fn resolve_record(
     principal: Principal,
     State(state): State<AppState>,
@@ -8730,6 +8796,15 @@ async fn resolve_record(
         return detail_err(
             StatusCode::UNPROCESSABLE_ENTITY,
             "record must be a JSON object of the source's columns",
+        );
+    }
+    let record_bytes = body.record.to_string().len();
+    if record_bytes > RESOLVE_MAX_RECORD_BYTES {
+        return detail_err(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            format!(
+                "record is {record_bytes} bytes; resolve accepts one record of at most {RESOLVE_MAX_RECORD_BYTES} — send batches through …/imports"
+            ),
         );
     }
     let Some(dsn) = &state.dsn else {
@@ -8771,6 +8846,98 @@ async fn resolve_record(
 }
 
 /// The blocking half of [`resolve_record`].
+/// A long-lived resolve session and its cache, per dataset lake (#1429).
+type ResolveSlot =
+    std::sync::Arc<std::sync::Mutex<Option<(dedupe_core::Session, er_cli::ResolveCache)>>>;
+
+/// The resolve sessions, keyed by the dataset's whole lake env: a publish that
+/// changes the config, model or lake changes the key, so it opens a fresh
+/// session rather than reuse one built for the previous env. Opening a session
+/// attaches the lake catalog and loads extensions, which was a large part of
+/// every request's cost. The cache inside keeps the frozen term frequencies and
+/// the corpus's blocking keys between requests (`er_cli::ResolveCache`).
+static RESOLVE_SESSIONS: std::sync::LazyLock<
+    std::sync::Mutex<std::collections::HashMap<String, ResolveSlot>>,
+> = std::sync::LazyLock::new(Default::default);
+
+/// Past this many envs (each publish makes a new one) the map is cleared, so
+/// superseded sessions do not accumulate in a long-lived pod.
+const RESOLVE_SESSIONS_MAX: usize = 32;
+
+/// Whether a resolve session may be kept open between requests: only over a
+/// catalog many processes can hold at once: Postgres, which every deployed lake
+/// uses (`ducklake:postgres:…` from provisioning, or a bare `postgres:`). A DuckDB-file catalog takes a process-wide lock, so a cached session
+/// would shut the run that writes the lake out ("open lake: database error");
+/// such a lake opens per request, as before.
+fn resolve_session_cacheable(env: &Value) -> bool {
+    env.get("ER_LAKE_CATALOG")
+        .and_then(Value::as_str)
+        .is_some_and(|catalog| {
+            catalog.starts_with("postgres:") || catalog.starts_with("ducklake:postgres:")
+        })
+}
+
+#[cfg(test)]
+mod resolve_session_tests {
+    use super::resolve_session_cacheable;
+
+    /// #1429: only a multi-writer catalog keeps a resolve session open; a
+    /// DuckDB-file catalog would lock the writer out.
+    #[test]
+    fn only_a_postgres_catalog_caches_resolve_sessions() {
+        let env = |catalog: &str| serde_json::json!({ "ER_LAKE_CATALOG": catalog });
+        assert!(resolve_session_cacheable(&env(
+            "postgres:dbname=lake host=pg"
+        )));
+        // What provisioning actually writes. #1476 missed it, so er-dev never
+        // cached (#1429).
+        assert!(resolve_session_cacheable(&env(
+            "ducklake:postgres:dbname=er_t_p3live host=pg"
+        )));
+        assert!(!resolve_session_cacheable(&env(
+            "/var/lake/catalog.ducklake"
+        )));
+        assert!(!resolve_session_cacheable(&env("sqlite:meta.db")));
+        assert!(!resolve_session_cacheable(&serde_json::json!({})));
+    }
+}
+
+/// A DuckDB-file catalog's change stamp: the mtime and size of the catalog and
+/// of its write-ahead log, where a commit can sit before a checkpoint. `None`
+/// when the catalog is not a local file.
+fn file_catalog_stamp(env: &Value) -> Option<String> {
+    let catalog = env.get("ER_LAKE_CATALOG").and_then(Value::as_str)?;
+    let stat = |path: &str| {
+        std::fs::metadata(path).ok().map(|m| {
+            let modified = m
+                .modified()
+                .ok()
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map_or(0, |d| d.as_nanos());
+            format!("{modified}:{}", m.len())
+        })
+    };
+    std::fs::metadata(catalog)
+        .ok()
+        .filter(std::fs::Metadata::is_file)?;
+    Some(format!(
+        "{}|{}",
+        stat(catalog).unwrap_or_default(),
+        stat(&format!("{catalog}.wal")).unwrap_or_default()
+    ))
+}
+
+fn resolve_slot(env: &Value) -> ResolveSlot {
+    let key = env.to_string();
+    let mut sessions = RESOLVE_SESSIONS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if !sessions.contains_key(&key) && sessions.len() >= RESOLVE_SESSIONS_MAX {
+        sessions.clear();
+    }
+    std::sync::Arc::clone(sessions.entry(key).or_default())
+}
+
 fn resolve_blocking(
     env: &Value,
     source: &str,
@@ -8783,6 +8950,7 @@ fn resolve_blocking(
     // caller cannot act on (an unreadable model, a lake that will not open).
     let not_ready = |m: String| (StatusCode::CONFLICT, m);
     let internal = |m: String| (StatusCode::INTERNAL_SERVER_ERROR, m);
+    let load_started = std::time::Instant::now();
     let s = |k: &str| env.get(k).and_then(Value::as_str).filter(|v| !v.is_empty());
     let model_path = s("ER_MODEL_PATH")
         .ok_or_else(|| not_ready("no model yet (ER_MODEL_PATH); run a full run first".into()))?;
@@ -8818,15 +8986,125 @@ fn resolve_blocking(
     };
     let lexicon = dictionary("ER_LEXICON_PATH", false)?;
     let ignore_words = dictionary("ER_IGNORE_WORDS_PATH", true)?;
-    let session = crate::schema::open_lake_env(env).map_err(internal)?;
+    // The model, config and dictionaries are read per request; their cost is
+    // logged beside er_cli's "resolve timings" (#1429).
+    tracing::info!(
+        load_ms = load_started.elapsed().as_secs_f64() * 1000.0,
+        lexicon_rows = lexicon.len(),
+        ignore_words = ignore_words.len(),
+        "resolve inputs loaded"
+    );
     let model = er_cli::MatchModel {
         settings_json: &settings_json,
         tf_csv_path: std::path::Path::new(tf_path),
         model_version: s("ER_MODEL_VERSION").unwrap_or("v0001"),
         tf_snapshot_id: s("ER_TF_SNAPSHOT_ID").unwrap_or("tf"),
     };
-    er_cli::resolve_record(
-        &session,
+    let dictionaries = er_cli::Dictionaries {
+        lexicon: &lexicon,
+        ignore_words: &ignore_words,
+    };
+    // A DuckDB-file catalog: a session kept between requests must not hold the
+    // lake, whose lock would shut the writing run out. It keeps an in-memory
+    // session that attaches only when the catalog changes, to list the corpus's
+    // data files and copy the membership, then detaches (#1429).
+    if !resolve_session_cacheable(env)
+        && let Some(stamp) = file_catalog_stamp(env)
+    {
+        let slot = resolve_slot(env);
+        let mut held = slot
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if held.is_none() {
+            let memory = dedupe_core::Session::open_in_memory(
+                dedupe_core::session::SessionOptions::deterministic().with_baked_extensions(),
+            )
+            .map_err(|e| internal(format!("resolve session: {e}")))?;
+            *held = Some((memory, er_cli::ResolveCache::persistent()));
+        }
+        let Some((session, cache)) = held.as_mut() else {
+            return Err(internal("resolve session missing".into()));
+        };
+        if cache.detached_stamp() != Some(stamp.as_str())
+            && cache.refused_stamp() != Some(stamp.as_str())
+        {
+            let attached = er_cli::attach_lake(
+                session,
+                s("ER_LAKE_CATALOG").unwrap_or_default(),
+                s("ER_LAKE_DATA_PATH").unwrap_or_default(),
+                s("ER_LAKE_CATALOG_SCHEMA"),
+            )
+            .and_then(|()| er_cli::detach_corpus(session, &config, &stamp));
+            // Always release the catalog, whatever the refresh did.
+            let released = session.detach_lake();
+            match (attached, released) {
+                (Ok(Ok(detached)), Ok(())) => cache.set_detached(Some(detached)),
+                (Ok(Err(reason)), Ok(())) => {
+                    tracing::warn!(%reason, "resolve reads this dataset through the lake");
+                    cache.refuse(&stamp);
+                }
+                (Err(e), _) => {
+                    *held = None;
+                    return Err(internal(format!("resolve refresh: {e:#}")));
+                }
+                (_, Err(e)) => {
+                    *held = None;
+                    return Err(internal(format!("resolve refresh: {e}")));
+                }
+            }
+        }
+        if let Some((session, cache)) = held.as_mut()
+            && cache.detached_stamp() == Some(stamp.as_str())
+        {
+            let result = er_cli::resolve_record_cached(
+                cache,
+                session,
+                &config,
+                &model,
+                source,
+                record,
+                dictionaries,
+                limit,
+            );
+            if result.is_err() {
+                *held = None;
+            }
+            return result.map_err(|e| internal(format!("{e:#}")));
+        }
+        // Refused at this stamp: resolve through the lake for this call.
+    }
+    if !resolve_session_cacheable(env) {
+        let session = crate::schema::open_lake_env(env).map_err(internal)?;
+        return er_cli::resolve_record(
+            &session,
+            &config,
+            &model,
+            source,
+            record,
+            er_cli::Dictionaries {
+                lexicon: &lexicon,
+                ignore_words: &ignore_words,
+            },
+            limit,
+        )
+        .map_err(|e| internal(format!("{e:#}")));
+    }
+    // One resolve at a time per dataset: the session is not shareable, and the
+    // lock is what lets it and its cache live across requests.
+    let slot = resolve_slot(env);
+    let mut held = slot
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if held.is_none() {
+        let session = crate::schema::open_lake_env(env).map_err(internal)?;
+        *held = Some((session, er_cli::ResolveCache::persistent()));
+    }
+    let Some((session, cache)) = held.as_mut() else {
+        return Err(internal("resolve session missing".into()));
+    };
+    let result = er_cli::resolve_record_cached(
+        cache,
+        session,
         &config,
         &model,
         source,
@@ -8836,8 +9114,14 @@ fn resolve_blocking(
             ignore_words: &ignore_words,
         },
         limit,
-    )
-    .map_err(|e| internal(format!("{e:#}")))
+    );
+    // A failed resolve may have left the session in an unknown state (an
+    // aborted transaction, a lost catalog connection), so the next request
+    // opens a fresh one rather than inherit it.
+    if result.is_err() {
+        *held = None;
+    }
+    result.map_err(|e| internal(format!("{e:#}")))
 }
 
 /// The query parameters of `blocking_estimate`.
@@ -8954,8 +9238,15 @@ fn blocking_estimate_blocking(
         return Err("the active model declares no blocking rules".to_string());
     }
 
+    // The config chooses the corpus: an account dataset's is its own relation
+    // (#1368).
+    let config_path = s("ER_CONFIG_PATH").ok_or("org env missing ER_CONFIG_PATH")?;
+    let config_text =
+        std::fs::read_to_string(config_path).map_err(|e| format!("read config: {e}"))?;
+    let config = er_config::load_config_str(&config_text)
+        .map_err(|e| format!("config: {}", errfmt::chain(&e)))?;
     let session = crate::schema::open_lake_env(env)?;
-    er_cli::estimate_blocking(&session, &settings_json, &rules, largest)
+    er_cli::estimate_blocking(&session, &config, &settings_json, &rules, largest)
         .map_err(|e| format!("{e:#}"))
 }
 
@@ -8986,6 +9277,7 @@ fn match_preview_blocking(env: &Value, limit: usize) -> Result<MatchPreviewView,
     };
     let preview = er_cli::preview_match(
         &session,
+        &config,
         &model,
         config.thresholds.review_low,
         config.thresholds.auto_merge,
@@ -16494,7 +16786,7 @@ async fn merge_group(
         .map(|o| o.attribute.as_str())
         .collect();
     if override_attrs.len() != body.overrides.len()
-        || !override_attrs.iter().all(|a| OVERRIDABLE_ATTRS.contains(a))
+        || !override_attrs.iter().all(|a| any_overridable(a))
     {
         return detail_err(
             StatusCode::UNPROCESSABLE_ENTITY,
@@ -16529,6 +16821,18 @@ async fn merge_group(
         Ok(row) => row,
         Err(r) => return *r,
     };
+    if let Some(a) = override_attrs
+        .iter()
+        .find(|a| !dataset_overridable(&d.entity_type).contains(a))
+    {
+        return detail_err(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            format!(
+                "'{a}' is not an overridable golden field of a {} dataset",
+                d.entity_type
+            ),
+        );
+    }
     let manual = body.review_id.is_none();
     let note = if manual {
         "manual merge (no detected group)"
@@ -16661,21 +16965,43 @@ async fn merge_group(
     }
 }
 
-/// The 11 overridable golden columns (er-golden SCALAR + ADDRESS); the mass-update
-/// API only accepts these.
-const OVERRIDABLE_ATTRS: [&str; 11] = [
-    "given_name",
-    "family_name",
-    "email",
-    "phone_e164",
-    "birth_date",
-    "addr_number",
-    "addr_street",
-    "addr_unit",
-    "addr_city",
-    "addr_region",
-    "addr_postal",
-];
+/// Whether either entity type has `attribute` as an overridable golden column:
+/// the shape check before the dataset is known. [`dataset_overridable`] then
+/// holds each attribute to the dataset's own type (#1370).
+fn any_overridable(attribute: &str) -> bool {
+    er_cli::PERSON_OVERRIDABLE_GOLDEN_ATTRS.contains(&attribute)
+        || er_cli::ACCT_OVERRIDABLE_GOLDEN_ATTRS.contains(&attribute)
+}
+
+/// The overridable golden columns of a dataset's entity type.
+fn dataset_overridable(entity_type: &str) -> &'static [&'static str] {
+    if entity_type == "account" {
+        &er_cli::ACCT_OVERRIDABLE_GOLDEN_ATTRS
+    } else {
+        &er_cli::PERSON_OVERRIDABLE_GOLDEN_ATTRS
+    }
+}
+
+#[cfg(test)]
+mod overridable_tests {
+    use super::{any_overridable, dataset_overridable};
+
+    /// #1370: an account dataset accepts its own golden columns and refuses the
+    /// person-only ones; a person dataset is unchanged.
+    #[test]
+    fn each_entity_type_overrides_its_own_golden_columns() {
+        for attr in ["company_name", "domain", "phone_e164", "addr_postal"] {
+            assert!(dataset_overridable("account").contains(&attr), "{attr}");
+            assert!(any_overridable(attr), "{attr}");
+        }
+        for attr in ["given_name", "birth_date", "addr_unit"] {
+            assert!(!dataset_overridable("account").contains(&attr), "{attr}");
+            assert!(dataset_overridable("person").contains(&attr), "{attr}");
+        }
+        assert!(!dataset_overridable("person").contains(&"company_name"));
+        assert!(!any_overridable("survivorship_version"));
+    }
+}
 
 #[derive(Deserialize)]
 struct MassUpdateItem {
@@ -16714,7 +17040,7 @@ async fn mass_update(
     if !body
         .items
         .iter()
-        .all(|i| !i.entity_id.is_empty() && OVERRIDABLE_ATTRS.contains(&i.attribute.as_str()))
+        .all(|i| !i.entity_id.is_empty() && any_overridable(&i.attribute))
     {
         return detail_err(
             StatusCode::UNPROCESSABLE_ENTITY,
@@ -16749,6 +17075,19 @@ async fn mass_update(
         Ok(row) => row,
         Err(r) => return *r,
     };
+    if let Some(i) = body
+        .items
+        .iter()
+        .find(|i| !dataset_overridable(&d.entity_type).contains(&i.attribute.as_str()))
+    {
+        return detail_err(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            format!(
+                "'{}' is not an overridable golden field of a {} dataset",
+                i.attribute, d.entity_type
+            ),
+        );
+    }
     let mut action_ids = Vec::new();
     for item in &body.items {
         let action = if item.clear {
@@ -17190,7 +17529,11 @@ fn build_routes(state: AppState) -> Router {
             "/v1/orgs/{org}/datasets/{ds}/blocking-estimate",
             get(blocking_estimate),
         )
-        .route("/v1/orgs/{org}/datasets/{ds}/resolve", post(resolve_record))
+        .route(
+            "/v1/orgs/{org}/datasets/{ds}/resolve",
+            post(resolve_record)
+                .layer(axum::extract::DefaultBodyLimit::max(RESOLVE_MAX_BODY_BYTES)),
+        )
         .route(
             "/v1/orgs/{org}/datasets/{ds}/records/ingest",
             post(push_records),
@@ -18076,6 +18419,98 @@ mod response_shape_tests {
         job.error_class = Some("config".into());
         job.started_at = Some(job.created_at);
         job
+    }
+
+    /// #1365: resolve takes one record. A record over the limit is a 413 from
+    /// the handler (before any lake or Postgres work), and a body over the
+    /// route limit is a 413 from the extractor.
+    #[tokio::test]
+    async fn resolve_refuses_an_oversized_record_and_body() {
+        use tower::ServiceExt as _;
+        let call = |body: String| async move {
+            super::app(AppState::new("op-secret".to_string()))
+                .oneshot(
+                    axum::http::Request::builder()
+                        .method("POST")
+                        .uri("/v1/orgs/acme/datasets/default/resolve")
+                        .header("authorization", "Bearer op-secret")
+                        .header("content-type", "application/json")
+                        .body(axum::body::Body::from(body))
+                        .unwrap(),
+                )
+                .await
+                .unwrap()
+                .status()
+        };
+        let record =
+            |n: usize| json!({"source": "crm", "record": {"note": "x".repeat(n)}}).to_string();
+        assert_eq!(
+            call(record(super::RESOLVE_MAX_RECORD_BYTES + 1)).await,
+            axum::http::StatusCode::PAYLOAD_TOO_LARGE,
+            "an oversized record"
+        );
+        assert_eq!(
+            call(record(super::RESOLVE_MAX_BODY_BYTES + 1)).await,
+            axum::http::StatusCode::PAYLOAD_TOO_LARGE,
+            "an oversized body"
+        );
+        // Under the limit it reaches the next check: no Postgres here, so 501.
+        assert_eq!(
+            call(record(100)).await,
+            axum::http::StatusCode::NOT_IMPLEMENTED,
+            "a normal record passes the size checks"
+        );
+    }
+
+    /// #871: a model whose evidence prefixes differ from the defaults is
+    /// refused with a 422 before any Postgres work; the stock model passes.
+    #[tokio::test]
+    async fn a_model_with_custom_evidence_prefixes_is_refused() {
+        use tower::ServiceExt as _;
+        let stock = std::fs::read_to_string(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../fixtures/static/model_test_v1.json"
+        ))
+        .unwrap();
+        let call = |model_json: String| async move {
+            let resp = super::app(AppState::new("op-secret".to_string()))
+                .oneshot(
+                    axum::http::Request::builder()
+                        .method("POST")
+                        .uri("/v1/orgs/acme/datasets/default/models/versions")
+                        .header("authorization", "Bearer op-secret")
+                        .header("content-type", "application/json")
+                        .body(axum::body::Body::from(
+                            json!({"model_json": model_json, "model_version_label": "v9"})
+                                .to_string(),
+                        ))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            let status = resp.status();
+            let body = axum::body::to_bytes(resp.into_body(), 1 << 20)
+                .await
+                .unwrap();
+            (status, String::from_utf8_lossy(&body).into_owned())
+        };
+        let mut custom: serde_json::Value = serde_json::from_str(&stock).unwrap();
+        custom["match_weight_column_prefix"] = json!("weight_");
+        let (status, body) = call(custom.to_string()).await;
+        assert_eq!(
+            status,
+            axum::http::StatusCode::UNPROCESSABLE_ENTITY,
+            "{body}"
+        );
+        assert!(body.contains("match_weight_column_prefix"), "{body}");
+        // The stock model passes the prefix check and reaches the next one:
+        // no Postgres here, so the registry is unavailable.
+        let (status, body) = call(stock).await;
+        assert_ne!(
+            status,
+            axum::http::StatusCode::UNPROCESSABLE_ENTITY,
+            "{body}"
+        );
     }
 
     #[test]

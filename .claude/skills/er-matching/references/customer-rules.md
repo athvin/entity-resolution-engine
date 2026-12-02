@@ -16,6 +16,7 @@ them together through a tenant admin key and pins the refusals.
 | `replacement_dictionaries` | reusable directed mappings, by value or by word | shape (`dictionaries::validate`) | inlined into the transform SQL |
 | `constraints` | `required_match`, `veto`, `exclude_when_equal`, `exclude_hierarchy` — hard candidate rules that similarity cannot outvote | each names a standardized column | conjuncts on every blocking rule |
 | `blocking[]` | which pairs are candidates | SQL parses; every column exists | candidate generation |
+| `max_candidate_pairs_per_rule` | maximum candidates from one model rule in a match pass (default 100,000,000) | unsigned integer, zero permits only empty rules | checked before scoring, including full fallbacks and pairs touching an incremental delta |
 | `comparisons`, `comparison_groups` | per-field and cross-field evidence levels, weights, TF | comparison keys are standardized columns; `tf` needs an `exact` level | the scoring stage |
 | `segments` | a named slice a run may be restricted to | predicate parses; columns exist | a run filter (`POST …/jobs {segment}`) |
 | `models` | an ensemble of registry models with thresholds | distinct non-empty names; each has an ACTIVE version | scoring + clustering |

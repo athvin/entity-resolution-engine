@@ -1,0 +1,14 @@
+kind: statement
+operation: read
+description: "Per-attribute non-null counts over the seven survivable account golden columns at a pinned snapshot: the account data-quality completeness score, and `n` is the account golden count the metrics read (#1367)."
+params:
+  - { name: snapshot, type: bigint }
+returns:
+  - { name: n, type: bigint }
+  - { name: c_company_name, type: bigint }
+  - { name: c_domain, type: bigint }
+  - { name: c_phone_e164, type: bigint }
+  - { name: c_addr_street, type: bigint }
+  - { name: c_addr_city, type: bigint }
+  - { name: c_addr_region, type: bigint }
+  - { name: c_addr_postal, type: bigint }

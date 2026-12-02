@@ -106,3 +106,34 @@ export function displayName(
   }
   return [record.given_name, record.family_name].filter(Boolean).join(" ");
 }
+
+const LABELS: ReadonlyMap<string, string> = new Map(
+  [...RECORD_ATTRIBUTES, ...ACCOUNT_RECORD_ATTRIBUTES].map((attr) => [attr.key, attr.label]),
+);
+
+const KINDS: ReadonlyMap<string, AttributeKind> = new Map(
+  [...RECORD_ATTRIBUTES, ...ACCOUNT_RECORD_ATTRIBUTES].map((attr) => [attr.key, attr.kind]),
+);
+
+/** What kind of value an attribute holds; an unknown key is treated as text. */
+export function attributeKind(key: string): AttributeKind {
+  return KINDS.get(key) ?? "text";
+}
+
+/**
+ * The label a person reads for an attribute key, wherever one is shown outside
+ * the descriptor-driven grids: a completeness bar, a profile column, a diff.
+ *
+ * A known key takes its descriptor's label, so `phone_e164` is "Phone"
+ * everywhere and never the column name. An unknown key (a tenant's own
+ * attribute, or one added before this list learns it) is still made readable
+ * instead of being printed raw: underscores become spaces and the first letter
+ * is capitalised. That fallback is deliberately dumb. It must never invent a
+ * meaning the key does not carry.
+ */
+export function attributeLabel(key: string): string {
+  const known = LABELS.get(key);
+  if (known !== undefined) return known;
+  const words = key.replace(/_+/g, " ").trim();
+  return words.length === 0 ? key : words.charAt(0).toUpperCase() + words.slice(1);
+}
