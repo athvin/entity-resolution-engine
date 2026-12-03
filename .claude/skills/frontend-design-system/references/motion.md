@@ -176,6 +176,15 @@ way a "watch" link does (#1524):
   (desktop's shorter page hid this). The card now scrolls into view, instantly,
   when activation starts. Any source that appears in place of something the
   reader scrolled through needs the same.
+- **A pushed morph is best-effort; do not gate a journey on it.** Even with the
+  row held, the run page's code prefetched at activation start and the card in
+  view, the wizard's morph paired in about three runs of four under three
+  parallel Playwright projects, for reasons not pinned down (deferring the push
+  a frame made no difference). So `grow.spec.ts` gates on landing and on the
+  card being in view, and records the morph as an annotation. When you do
+  assert a morph, count view transitions (`countViewTransitions`) rather than
+  sampling animation names: CI's Linux WebKit stalls frames and the recorder
+  once saw nothing but the working dots (#1550).
 - **The config studio's publish card** follows each job the publish queued on
   its compact rail (`JobFollow`), with "watch →" opening it into its page.
 - **The dashboard's onboarding checklist** marks a step that is seen to
