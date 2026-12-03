@@ -20,7 +20,9 @@ import {
 import { queryKeys } from "@/lib/query/keys";
 import { useObservedChange } from "@/lib/use-motion";
 import { cn } from "@/lib/utils";
-import { PipelineRail } from "./pipeline-rail";
+import { entityChangeLine } from "@/lib/domain/run-steps";
+import { RunSteps } from "./run-steps";
+import { TrainingCard } from "./training-card";
 import { StateChip } from "./runs-content";
 import { TaskList } from "./task-list";
 import { useDatasetSlug } from "@/lib/use-dataset-slug";
@@ -53,7 +55,7 @@ export function JobDetail({ org, jobId }: { org: string; jobId: string }) {
 
   if (job.isPending || !job.data) {
     return (
-      <div className="mx-auto flex w-full max-w-3xl min-w-0 flex-col gap-4">
+      <div className="mx-auto flex w-full max-w-4xl min-w-0 flex-col gap-4">
         <Skeleton className="h-8 w-56" />
         <Skeleton className="h-48 w-full" />
       </div>
@@ -62,11 +64,21 @@ export function JobDetail({ org, jobId }: { org: string; jobId: string }) {
   const data = job.data;
   const run = runs.data?.find((row) => row.id === (data as { run_id?: string | null }).run_id);
   const role = effectiveRole(session.data, org);
+  const ledger = tasks.data ?? [];
+  const live = (taskId: string) =>
+    ledger.find((task) => task.task_id === taskId && task.live !== false);
+  const trainTask = live("train");
+  const training = trainTask?.state === "succeeded" ? trainTask.facts?.training : undefined;
+  const finishTask = live("finish");
+  const changes =
+    finishTask?.state === "succeeded" && finishTask.facts?.entityChanges
+      ? entityChangeLine(finishTask.facts.entityChanges)
+      : null;
   const isSteward = role !== null && ROLE_RANK[role] >= ROLE_RANK.steward;
 
   return (
     <div
-      className="mx-auto flex w-full max-w-3xl min-w-0 flex-col gap-4 lg:gap-6"
+      className="mx-auto flex w-full max-w-4xl min-w-0 flex-col gap-4 lg:gap-6"
       data-testid="job-detail"
     >
       <div>
@@ -125,20 +137,15 @@ export function JobDetail({ org, jobId }: { org: string; jobId: string }) {
         </RunMorph>
       </div>
 
-      <Card data-testid="job-stages">
-        <CardHeader className="p-4 pb-1 lg:p-6 lg:pb-2">
-          <CardTitle className="text-muted-foreground text-xs font-medium tracking-wide uppercase">
-            Steps
-          </CardTitle>
-        </CardHeader>
-        <CardContent className="p-4 pt-2 lg:p-6 lg:pt-3">
-          {tasks.isPending ? (
-            <Skeleton className="h-16 w-full" />
-          ) : (
-            <PipelineRail tasks={tasks.data ?? []} jobState={data.state} />
-          )}
-        </CardContent>
-      </Card>
+      <RunSteps
+        tasks={ledger}
+        pending={tasks.isPending}
+        jobState={data.state}
+        jobActive={jobActive}
+        autoMergedPairs={run?.auto_merged_pairs}
+      />
+
+      {training && <TrainingCard training={training} org={org} ds={ds} />}
 
       {/* The ledger itself, try by try, with the steward's retry: the rail
        * above is the same rows read as a line. */}
@@ -168,6 +175,14 @@ export function JobDetail({ org, jobId }: { org: string; jobId: string }) {
               {typeof run?.auto_merged_pairs === "number" &&
                 ` — ${run.auto_merged_pairs.toLocaleString()} pair${run.auto_merged_pairs === 1 ? "" : "s"} merged automatically`}
               .
+              {changes && (
+                <span
+                  className="text-muted-foreground block text-xs font-normal tabular-nums"
+                  data-testid="job-success-changes"
+                >
+                  Entities: {changes}
+                </span>
+              )}
             </span>
             <span className="flex-1" />
             <Button asChild size="sm" variant="outline" data-testid="job-success-reviews">

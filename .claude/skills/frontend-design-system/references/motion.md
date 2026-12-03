@@ -114,14 +114,45 @@ that changes on its own: a run's task ledger, polled while the job can move.
   for a reader who saw the run finish (`data-watched`), observed as
   `state === "succeeded"`. Because `undefined` while loading is "not known
   yet", opening a finished run is not seeing it finish.
+- **Each finished station says what it reported** (#1520), on a result line
+  whose box is reserved from the first render (a non-breaking space while it
+  waits), so a landing result never resizes the station. The words come only
+  from the BFF's allowlisted `facts` (`lib/domain/task-facts.ts`) and are put
+  into sentences by `lib/domain/run-steps.ts`; they `rise-in` only when a poll
+  is seen to bring them.
+- **A station opens its panel** — what the step does on every run, and what
+  it did on this one. That is a disclosure, often opened from the keyboard,
+  so it does **not** animate.
+
+### Replay: motion the reader asks for
+
+A finished run opens still, so a reader who was not watching never sees it
+move. **Replay** (`runs/run-steps.tsx`, `lib/domain/run-replay.ts`) is the
+sanctioned way: a button that plays the recorded ledger back at a compressed
+clock, and it is the pattern for any "show me what happened" on a settled
+surface.
+
+- **It replays, never invents.** Steps run in the order the ledger recorded
+  them starting, and each lands on exactly its recorded row — state,
+  duration, result. Only the clock is compressed, and the card says so ("the
+  recorded 3m 05s, in 6s").
+- **It drives the live rail's own motion.** The replayed ledger is handed to
+  the same `PipelineRail`, so every `mark-in`, `rail-fill` and `rise-in` is
+  the change-while-watching rule firing on states the replay feeds it. There
+  is no second animation system to keep honest.
+- **It re-renders only at step boundaries**, never per frame.
+- **It is offered only where motion is allowed** (`useMotionAllowed`): under
+  reduced motion, the finished rail already is the replay's last frame, and a
+  replay in a tab that goes hidden stops rather than finishing unwatched.
 
 To see it move in the mock tier, start a run in a **watch org**
 (`watchOrg(project)` in `tests/functional/helpers.ts`). There the mock
 advances a job one task per poll of its ledger (`WATCH_ORGS` in
 `tests/mock-erserver/server.mjs`); everywhere else a submitted job stays
 queued, which other journeys rely on. `tests/functional/run-rail.spec.ts` is
-the journey: watched, revisited, under reduced motion, and a reader parked at
-the page's foot.
+the journey: watched, revisited, under reduced motion, a reader parked at the
+page's foot, and the run that explains itself — results at rest, a step's
+panel, Replay, and the narrowed ledger a viewer's browser receives.
 
 ### The receipt: a lake change, followed to where it lands
 

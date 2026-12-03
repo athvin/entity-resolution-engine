@@ -108,6 +108,13 @@ const EXPLAINED: Record<string, string> = {
     "a wire rename: the entity's `id` column is serialized as `assertion_id` (er-server/src/lib.rs:5974)",
   "run.auto_merged_pairs":
     "derived on read from the auto_merge threshold (er-server/src/read.rs:1020), asserted by pg_golden_read.rs",
+  // `init`'s task output is a `run_plan` document, not a runs row: it shares
+  // mode/rebuild_reason/model_version with `run`, so best-match attribution
+  // calls it one. The two below are RunPlan's own fields
+  // (er-server/src/dags/plans.rs), served inside the ledger row's `output`.
+  "run.run_at": "RunPlan.run_at, the run's logical clock, in init's task output (dags/plans.rs)",
+  "run.corpus_records":
+    "RunPlan.corpus_records, the corpus size init measured, in its task output (dags/plans.rs)",
   "matching_model.comparator_algorithm_version":
     "derived on read from the stored settings document in model_summary (er-server/src/lib.rs), never a column",
   // The five below are one response, not five strays. `model_version_evaluation`

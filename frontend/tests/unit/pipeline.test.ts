@@ -24,12 +24,26 @@ function task(taskId: string, state: string, extra: Partial<TaskRow> = {}): Task
   };
 }
 
-const CHAIN = ["init", "ingest", "standardize", "match", "reconcile", "assemble", "finish"];
+const CHAIN = [
+  "init",
+  "ingest",
+  "standardize",
+  "match",
+  "reconcile",
+  "golden",
+  "assemble",
+  "finish",
+];
 
 describe("stationLabel", () => {
-  it("humanises a task id", () => {
-    expect(stationLabel("init")).toBe("Init");
-    expect(stationLabel("reconcile_schema")).toBe("Reconcile schema");
+  it("names a step in plain words where the step guide describes it", () => {
+    expect(stationLabel("init")).toBe("Plan");
+    expect(stationLabel("reconcile")).toBe("Cluster");
+    expect(stationLabel("reconcile_schema")).toBe("Check schema");
+  });
+
+  it("humanises a task id it does not describe, rather than inventing a name", () => {
+    expect(stationLabel("purge_dataset")).toBe("Purge dataset");
   });
 });
 
@@ -115,11 +129,11 @@ describe("railSummary", () => {
   });
 
   it("says where a running job is", () => {
-    expect(railSummary(at(2), "running")).toBe("2 of 7 steps done. Standardize: running.");
+    expect(railSummary(at(2), "running")).toBe("2 of 8 steps done. Standardize: running.");
   });
 
   it("says when every step is done", () => {
-    expect(railSummary(at(7), "succeeded")).toBe("All 7 steps done.");
+    expect(railSummary(at(8), "succeeded")).toBe("All 8 steps done.");
   });
 
   it("says where a failed run stopped, and why", () => {

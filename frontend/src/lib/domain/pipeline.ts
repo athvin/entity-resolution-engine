@@ -1,4 +1,5 @@
 import type { TaskRow } from "@/lib/query/hooks";
+import { stepGuide, stepResult, type RunContext, type StepResult } from "@/lib/domain/run-steps";
 
 /**
  * A run's task ledger as a line of stations: what the run page's rail draws.
@@ -25,6 +26,14 @@ export interface Station {
   look: StationLook;
   /** What the station says under its name: a duration, or the state in words. */
   status: string;
+  /**
+   * What the step reported about its own work, once it has finished
+   * (`run-steps.ts`): `null` while it has not, and for a step that reports
+   * nothing.
+   */
+  result: StepResult | null;
+  /** The ledger row this station draws, for its detail panel. */
+  task: TaskRow;
 }
 
 /**
@@ -49,10 +58,13 @@ const STATES: Record<string, { look: StationLook; words: string }> = {
   canceled: { look: "stopped", words: "Canceled" },
 };
 
-/** `reconcile_schema` → "Reconcile schema". */
+/**
+ * A station's name: the step's plain name where `run-steps.ts` describes it
+ * ("Plan" for `init`, "Cluster" for `reconcile`), else its id humanised
+ * (`reconcile_schema` would read "Reconcile schema").
+ */
 export function stationLabel(taskId: string): string {
-  const words = taskId.replaceAll("_", " ").trim();
-  return words.charAt(0).toUpperCase() + words.slice(1);
+  return stepGuide(taskId).name;
 }
 
 /**
@@ -69,8 +81,23 @@ export function tryDuration(task: Pick<TaskRow, "started_at" | "finished_at">): 
   return `${String(minutes)}m ${String(seconds % 60).padStart(2, "0")}s`;
 }
 
-/** One station per task, from the live try of each, in the order served. */
-export function stations(tasks: readonly TaskRow[]): Station[] {
+/**
+ * One station per task, from the live try of each, in the order served.
+ *
+ * `run` carries what the run row knows that no task row does (the pairs at or
+ * above auto-merge). The entity changes `finish` counted are read from the
+ * same ledger and given to the clustering station, because that is the step
+ * that made them.
+ */
+export function stations(
+  tasks: readonly TaskRow[],
+  run: Pick<RunContext, "autoMergedPairs"> = {},
+): Station[] {
+  const finish = tasks.find((task) => task.task_id === "finish" && task.live !== false);
+  const context: RunContext = {
+    ...run,
+    entityChanges: finish?.state === "succeeded" ? finish.facts?.entityChanges : undefined,
+  };
   return tasks
     .filter((task) => task.live !== false)
     .map((task) => {
@@ -93,6 +120,11 @@ export function stations(tasks: readonly TaskRow[]): Station[] {
         state: task.state,
         look,
         status,
+        result:
+          look === "done"
+            ? stepResult(task.task_id, task.facts ?? {}, task.outcome, context)
+            : null,
+        task,
       };
     });
 }
