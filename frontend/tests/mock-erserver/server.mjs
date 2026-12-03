@@ -435,8 +435,38 @@ function mockReport(job, task) {
       };
     case "ingest":
       return { counters: { deliveries: 2 }, output: lake("landed") };
+    // What each pipeline step recorded (#1526). The figures agree with the
+    // plan's 812-record corpus: 812 records cleaned, cluster folds them into
+    // 700 entities, one golden record each.
+    case "standardize":
+      return { counters: { rows: 812 }, output: lake("standardized") };
     case "match":
-      return { counters: { mode, members: 1, segment: null }, output: lake("scored") };
+      return {
+        counters: {
+          mode,
+          members: 1,
+          segment: null,
+          pairs_stored: 260,
+          pairs_auto_merge: 190,
+        },
+        output: lake("scored"),
+      };
+    case "reconcile":
+      return {
+        counters: {
+          records: 812,
+          entities: 700,
+          multi_record_entities: 90,
+          links: 190,
+          links_cut: 2,
+          never_unsatisfiable: 0,
+        },
+        output: lake("resolved"),
+      };
+    case "golden":
+      return { counters: { golden_records: 700 }, output: lake("golden") };
+    case "assemble":
+      return { counters: { open_reviews: 14 }, output: lake("assembled") };
     case "finish":
       return {
         counters: {},
@@ -466,6 +496,21 @@ function mockReport(job, task) {
           full_agreement_bits: 41.6,
           bits_per_field: ["email 22.3 bits", "family_name 11.2 bits", "phone 8.1 bits"],
           assumed_scale_diverges: false,
+          // One trace per session; the slower one took the 14 iterations above
+          // (the initial state and 13 steps).
+          em_convergence: [
+            {
+              rule: "l.email = r.email",
+              changes: [
+                0.31, 0.12, 0.054, 0.023, 0.011, 0.0052, 0.0024, 0.0011, 0.00052, 0.00024,
+                0.00011, 0.000052, 0.000024,
+              ],
+            },
+            {
+              rule: "l.phone_e164 = r.phone_e164",
+              changes: [0.22, 0.061, 0.014, 0.0033, 0.00078, 0.00018, 0.000043, 0.00001],
+            },
+          ],
         },
         output: { plan: "trained_model", doc: {} },
       };

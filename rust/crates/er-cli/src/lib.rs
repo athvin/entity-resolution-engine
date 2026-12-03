@@ -4032,7 +4032,13 @@ pub fn reconcile_lake_schema(session: &Session) -> Result<usize> {
 ///
 /// # Errors
 /// Propagates lake DDL / query / write errors.
-pub fn run_reconcile(session: &Session, config: &Config, run_id: &str, run_at: &str) -> Result<()> {
+pub fn run_reconcile(
+    session: &Session,
+    config: &Config,
+    run_id: &str,
+    run_at: &str,
+) -> Result<ReconcileReport> {
+    let mut report = ReconcileReport::default();
     create_ddl_table(session, "entity_membership")?;
     create_ddl_table(session, "entities")?;
     create_ddl_table(session, "entity_events")?;
@@ -4174,7 +4180,9 @@ pub fn run_reconcile(session: &Session, config: &Config, run_id: &str, run_at: &
         .iter()
         .map(|a| (a.rec_a_key.clone(), a.rec_b_key.clone()))
         .collect();
+    let before_never = edges.len();
     edges.retain(|(a, b, _)| !never_pairs.contains(&(a.clone(), b.clone())));
+    report.links_cut = before_never - edges.len();
     // never-cut: sever the lowest-probability edge on any path still
     // co-clustering a never pair through OTHER records (S4.4.2). An edge
     // touching a protected record is off-limits; a never pair reachable only
@@ -4194,7 +4202,10 @@ pub fn run_reconcile(session: &Session, config: &Config, run_id: &str, run_at: &
             .iter()
             .map(|c| (c.rec_a_key.clone(), c.rec_b_key.clone()))
             .collect();
+        let before_cut = edges.len();
         edges.retain(|(a, b, _)| !cutset.contains(&(a.clone(), b.clone())));
+        report.links_cut += before_cut - edges.len();
+        report.never_unsatisfiable = result.escalations.len();
         // Surface protect-induced contradictions: a never pair that could not be
         // separated without cutting a protected record is a `never_unsatisfiable`
         // review item (the designed reason code, already shown in the review UI).
@@ -4214,6 +4225,7 @@ pub fn run_reconcile(session: &Session, config: &Config, run_id: &str, run_at: &
         }
     }
     let edges: Vec<(String, String)> = edges.into_iter().map(|(a, b, _)| (a, b)).collect();
+    report.links = edges.len();
 
     // Prior active membership (empty on the first run), MINUS the records that
     // have left the corpus.
@@ -4249,6 +4261,9 @@ pub fn run_reconcile(session: &Session, config: &Config, run_id: &str, run_at: &
             .push(record_key.clone());
     }
     let p_new: Vec<Vec<String>> = by_label.into_values().collect();
+    report.records = p_new.iter().map(Vec::len).sum();
+    report.entities = p_new.len();
+    report.multi_record_entities = p_new.iter().filter(|members| members.len() > 1).count();
 
     // Continue the entity-id counter past every entity ever minted, so a new
     // phase's ids never collide with persisted ones.
@@ -4457,7 +4472,31 @@ pub fn run_reconcile(session: &Session, config: &Config, run_id: &str, run_at: &
         er_entities::entity_event::create::append_from_src(session.connection(), run_at)?;
     }
     session.execute_batch("drop table __event_src")?;
-    Ok(())
+    Ok(report)
+}
+
+/// What one reconcile did, for the task ledger and the run page (#1526).
+///
+/// Counted where reconcile already holds the values, so describing a run costs
+/// no extra read: the edge set it clustered, the links it removed to keep
+/// `never` pairs apart, and the partition it produced.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ReconcileReport {
+    /// Links clustered: auto-merge pairs plus `always` assertions, after
+    /// suppression and after every `never` cut.
+    pub links: usize,
+    /// Links removed so no `never` pair (a steward's or a declared constraint's)
+    /// ends up in one entity: the direct pair edges plus the fixpoint's cuts.
+    pub links_cut: usize,
+    /// `never` pairs that could not be separated without cutting a protected
+    /// record, each now a `never_unsatisfiable` review item.
+    pub never_unsatisfiable: usize,
+    /// Records placed in an entity this run.
+    pub records: usize,
+    /// Entities the records form.
+    pub entities: usize,
+    /// Of those, entities holding more than one record: the duplicates found.
+    pub multi_record_entities: usize,
 }
 
 /// S4.6 golden: assemble `lake.main.golden_lineage` (who won each attribute +
@@ -5404,9 +5443,8 @@ pub fn stage_reconcile(
     session: &Session,
     config: &Config,
     inputs: &PipelineInputs<'_>,
-) -> Result<()> {
-    run_reconcile(session, config, inputs.run_id, inputs.run_at)?;
-    Ok(())
+) -> Result<ReconcileReport> {
+    run_reconcile(session, config, inputs.run_id, inputs.run_at)
 }
 
 /// The `assemble` stage: golden records, the review queue, then metrics and
@@ -5693,6 +5731,10 @@ pub struct TrainReport {
     /// Iterations the slowest session took, so "converged" can be read as
     /// "converged quickly" or "only just".
     pub max_iterations: usize,
+    /// Each session's convergence trace, `(blocking rule, change per step)`:
+    /// how fast the parameters settled, which a single "converged" cannot say
+    /// (#1526).
+    pub convergence: Vec<(String, Vec<f64>)>,
     /// Levels whose m or u is the built-in default because training measured
     /// nothing for them, as `comparison / level (m and u)` lines.
     ///
@@ -5800,6 +5842,11 @@ pub fn run_train(
             .map(|s| s.iterations.len())
             .max()
             .unwrap_or(0),
+        convergence: outcome
+            .em_sessions
+            .iter()
+            .map(|s| (s.blocking_rule.clone(), s.step_changes()))
+            .collect(),
         // Filled in below, once the model is final: the label pass can still
         // supply `m` for a level EM never observed, so reading it here would
         // report a fallback that the next few lines go on to remove. The scale

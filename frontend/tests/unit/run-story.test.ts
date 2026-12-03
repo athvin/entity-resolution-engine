@@ -155,6 +155,11 @@ describe("taskFacts", () => {
         full_agreement_bits: 41.6,
         bits_per_field: ["email 22.3 bits", "nonsense"],
         assumed_scale_diverges: true,
+        em_convergence: [
+          { rule: "l.email = r.email", changes: [0.2, 0.01, "x", -1, 0.0004] },
+          { changes: [0.1] },
+          "nonsense",
+        ],
       },
       null,
     );
@@ -168,7 +173,50 @@ describe("taskFacts", () => {
       fullAgreementBits: 41.6,
       bitsPerField: [{ field: "email", bits: 22.3 }],
       scaleDiverges: true,
+      // A trace without its rule, and a point that is not a change, are dropped.
+      convergence: [{ rule: "l.email = r.email", changes: [0.2, 0.01, 0.0004] }],
     });
+  });
+
+  it("reads what each pipeline step recorded (#1526)", () => {
+    expect(taskFacts("standardize", { rows: 812 }, null)).toEqual({ cleanedRecords: 812 });
+    expect(
+      taskFacts("match", { members: 1, pairs_stored: 40, pairs_auto_merge: 31 }, null),
+    ).toEqual({ members: 1, pairsStored: 40, pairsAutoMerge: 31 });
+    expect(
+      taskFacts(
+        "reconcile",
+        {
+          records: 812,
+          entities: 700,
+          multi_record_entities: 90,
+          links: 120,
+          links_cut: 4,
+          never_unsatisfiable: 0,
+        },
+        null,
+      ),
+    ).toEqual({
+      clustering: {
+        records: 812,
+        entities: 700,
+        multiRecordEntities: 90,
+        links: 120,
+        linksCut: 4,
+        neverUnsatisfiable: 0,
+      },
+    });
+    expect(taskFacts("golden", { golden_records: 700 }, null)).toEqual({ goldenRecords: 700 });
+    expect(taskFacts("assemble", { open_reviews: 6 }, null)).toEqual({ openReviews: 6 });
+  });
+
+  it("leaves out a count the engine could not take, rather than drawing it as zero", () => {
+    // er-server writes `null` when a best-effort count fails.
+    expect(taskFacts("standardize", { rows: null }, null)).toEqual({});
+    expect(taskFacts("golden", { golden_records: null }, null)).toEqual({});
+    expect(taskFacts("reconcile", { records: 3 }, null)).toEqual({});
+    // A step that predates #1526 has empty counters, and reports nothing.
+    expect(taskFacts("reconcile", {}, null)).toEqual({});
   });
 
   it("is not a training report without the counter every report carries", () => {
@@ -228,6 +276,55 @@ describe("stepResult", () => {
     expect(stepResult("match", {}, "done")).toBeNull();
   });
 
+  it("says what standardize, golden and publish produced (#1526)", () => {
+    expect(stepResult("standardize", { cleanedRecords: 812 }, "done")?.short).toBe("812 records");
+    expect(stepResult("golden", { goldenRecords: 1 }, "done")).toEqual({
+      short: "1 built",
+      long: "Built 1 golden record, one per entity, each value chosen by your survivorship rules.",
+    });
+    expect(stepResult("assemble", { openReviews: 6 }, "done")?.long).toBe(
+      "Published the results. 6 pairs wait for a person in the review queue.",
+    );
+    expect(stepResult("assemble", { openReviews: 0 }, "done")?.long).toMatch(/No pair is waiting/);
+  });
+
+  it("prefers match's own counts, and says how many pairs it kept", () => {
+    const line = stepResult("match", { pairsStored: 40, pairsAutoMerge: 31 }, "done", {
+      autoMergedPairs: 99,
+    });
+    expect(line?.short).toBe("31 to merge");
+    expect(line?.long).toMatch(/^It kept 40 pairs at or above your review threshold/);
+  });
+
+  it("says how cluster grouped the records, and the links it cut", () => {
+    const clustering = {
+      records: 812,
+      entities: 700,
+      multiRecordEntities: 90,
+      links: 120,
+      linksCut: 4,
+      neverUnsatisfiable: 1,
+    };
+    const line = stepResult("reconcile", { clustering }, "done", {
+      entityChanges: [{ kind: "created", n: 700 }],
+    });
+    expect(line?.short).toBe("700 new");
+    expect(line?.long).toBe(
+      "Grouped 812 records into 700 entities; 90 hold more than one record. 4 links were cut to keep never-match pairs apart. 1 never-match pair could only be separated through a protected record, so it is in review instead. Entities this run changed: 700 new.",
+    );
+    // No cut is not news; and before finish counts, the partition stands alone.
+    expect(
+      stepResult(
+        "reconcile",
+        { clustering: { ...clustering, linksCut: 0, neverUnsatisfiable: 0 } },
+        "done",
+      ),
+    ).toEqual({
+      short: "700 entities",
+      long: "Grouped 812 records into 700 entities; 90 hold more than one record.",
+    });
+  });
+
   it("gives the clustering step what finish counted", () => {
     expect(
       stepResult("reconcile", {}, "done", {
@@ -249,6 +346,7 @@ describe("stepResult", () => {
       fullAgreementBits: null,
       bitsPerField: [],
       scaleDiverges: null,
+      convergence: [],
     };
     expect(stepResult("train", { training: { ...base, converged: true } }, "done")).toEqual({
       short: "Converged",

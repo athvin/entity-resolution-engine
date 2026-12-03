@@ -1,4 +1,4 @@
-import type { EntityChangeCount, TaskFacts } from "@/lib/domain/task-facts";
+import type { ClusteringFacts, EntityChangeCount, TaskFacts } from "@/lib/domain/task-facts";
 
 /**
  * What each step of a run does, and what it said it did, in words.
@@ -217,6 +217,45 @@ export interface RunContext {
  * Only finished steps have a result; the caller passes facts only for them.
  * A step whose body found nothing to do (`outcome: no_op`) says so.
  */
+/**
+ * Cluster's line: the partition it produced, the links it cut to keep
+ * never-match pairs apart, and — once the run finished — what changed. Either
+ * half stands alone: a run before #1526 has only the changes, and a run still
+ * going has only the partition.
+ */
+function clusterResult(
+  clustering: ClusteringFacts | undefined,
+  changes: readonly EntityChangeCount[] | undefined,
+): StepResult | null {
+  const changeLine = changes ? entityChangeLine(changes) : null;
+  const parts: string[] = [];
+  if (clustering) {
+    parts.push(
+      `Grouped ${counted(clustering.records, "record", "records")} into ${counted(clustering.entities, "entity", "entities")}${
+        typeof clustering.multiRecordEntities === "number"
+          ? `; ${counted(clustering.multiRecordEntities, "holds", "hold")} more than one record`
+          : ""
+      }.`,
+    );
+    if (typeof clustering.linksCut === "number" && clustering.linksCut > 0) {
+      parts.push(
+        `${counted(clustering.linksCut, "link was", "links were")} cut to keep never-match pairs apart.`,
+      );
+    }
+    if (typeof clustering.neverUnsatisfiable === "number" && clustering.neverUnsatisfiable > 0) {
+      parts.push(
+        `${counted(clustering.neverUnsatisfiable, "never-match pair", "never-match pairs")} could only be separated through a protected record, so ${clustering.neverUnsatisfiable === 1 ? "it is" : "they are"} in review instead.`,
+      );
+    }
+  }
+  if (changeLine) parts.push(`Entities this run changed: ${changeLine}.`);
+  if (parts.length === 0) return null;
+  return {
+    short: changeLine ?? (clustering ? counted(clustering.entities, "entity", "entities") : ""),
+    long: parts.join(" "),
+  };
+}
+
 export function stepResult(
   taskId: string,
   facts: TaskFacts,
@@ -268,22 +307,48 @@ export function stepResult(
             long: `Landed ${counted(facts.deliveries, "delivery", "deliveries")}. The Sources page shows what each one held: new, changed, unchanged and removed records.`,
           }
         : null;
-    case "match":
-      return typeof run.autoMergedPairs === "number"
+    case "standardize":
+      return typeof facts.cleanedRecords === "number"
         ? {
-            short: `${run.autoMergedPairs.toLocaleString("en-US")} to merge`,
-            long: `${counted(run.autoMergedPairs, "pair", "pairs")} scored at or above your auto-merge threshold, so clustering joins them without asking. Pairs between your two thresholds go to review.`,
+            short: counted(facts.cleanedRecords, "record", "records"),
+            long: `The cleaned copy now holds ${counted(facts.cleanedRecords, "record", "records")}, each in the form your config sets out. Matching reads this copy, never the raw one.`,
           }
         : null;
-    case "reconcile": {
-      const line = run.entityChanges ? entityChangeLine(run.entityChanges) : null;
-      return line
-        ? {
-            short: line,
-            long: `Entities this run changed: ${line}. Counted when the run finished.`,
-          }
-        : null;
+    case "match": {
+      // The step's own count first; the run row's, read later, for runs that
+      // predate it.
+      const toMerge = facts.pairsAutoMerge ?? run.autoMergedPairs;
+      if (typeof toMerge !== "number") return null;
+      const kept =
+        typeof facts.pairsStored === "number"
+          ? `It kept ${counted(facts.pairsStored, "pair", "pairs")} at or above your review threshold, with their evidence. `
+          : "";
+      return {
+        short: `${toMerge.toLocaleString("en-US")} to merge`,
+        long: `${kept}${counted(toMerge, "pair", "pairs")} scored at or above your auto-merge threshold, so clustering joins them without asking. Pairs between your two thresholds go to review.`,
+      };
     }
+    case "reconcile":
+      return clusterResult(facts.clustering, run.entityChanges);
+    case "golden":
+      return typeof facts.goldenRecords === "number"
+        ? {
+            // The station is already labelled "Golden records"; the short line
+            // has a station's width, and the full sentence is in the panel.
+            short: `${facts.goldenRecords.toLocaleString("en-US")} built`,
+            long: `Built ${counted(facts.goldenRecords, "golden record", "golden records")}, one per entity, each value chosen by your survivorship rules.`,
+          }
+        : null;
+    case "assemble":
+      return typeof facts.openReviews === "number"
+        ? {
+            short: `${facts.openReviews.toLocaleString("en-US")} to review`,
+            long:
+              facts.openReviews === 0
+                ? "Published the results. No pair is waiting for review."
+                : `Published the results. ${counted(facts.openReviews, "pair waits", "pairs wait")} for a person in the review queue.`,
+          }
+        : null;
     case "train": {
       const t = facts.training;
       if (!t) return null;
