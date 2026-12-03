@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 
 import { DS, hydratedFill, login, ORG, triageOrg, USERS, wizardOrg } from "./helpers";
-import { recordAnimations, seenAnimations } from "./motion";
+import { countViewTransitions, viewTransitions } from "./motion";
 
 test.describe("config studio", () => {
   test("renders thresholds over the histogram, survivorship, and rule editors", async ({
@@ -391,20 +391,31 @@ test.describe("new-source wizard", () => {
     page,
   }, testInfo) => {
     const org = wizardOrg(testInfo.project.name);
+    // Counted from the first navigation: an init script, so it sees a
+    // transition React starts on any page of this test.
+    await countViewTransitions(page);
     // Publishing config is admin-territory, and the wizard's activate path does.
     await login(page, USERS.admin);
-    await walkToReview(page, org, `erp_run_${testInfo.project.name.replaceAll("-", "_")}`);
-
-    await recordAnimations(page);
+    // A retry (or a --repeat-each run) takes a fresh source name: the first
+    // attempt's source already exists in this shared org, and walking it
+    // again fails at "Next".
+    await walkToReview(
+      page,
+      org,
+      `erp_run_${testInfo.project.name.replaceAll("-", "_")}_${String(testInfo.retry)}_${String(testInfo.repeatEachIndex)}`,
+    );
+    const before = await viewTransitions(page);
     await page.getByTestId("wizard-activate-run").click();
 
     // Draft → publish → upload, then straight onto the import job's page.
     await page.waitForURL(/\/runs\//);
     await expect(page.getByTestId("job-detail")).toContainText("Incremental run");
     // The activation card opens into the run page's header (#1524), the way a
-    // "watch" link does: the run's row was held before leaving, so the header
-    // was there in the navigation's first commit to pair with.
-    await expect.poll(() => seenAnimations(page)).toContain("run-morph-surface");
+    // "watch" link does. Counted, not sampled: every other name on both pages
+    // resolves to `none`, so React starts a transition on this navigation only
+    // if the card and the header paired. Sampling the animation by name lost
+    // it on CI's Linux WebKit, whose frame stalls the recorder sees through.
+    await expect.poll(async () => (await viewTransitions(page)) - before).toBe(1);
 
     // The mock's jobs succeed instantly, so the results CTA is already up. It
     // used to read "Run complete — see how your data clusters"; it now states
