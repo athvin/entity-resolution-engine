@@ -125,4 +125,5 @@ the journal records.
 #1169 reruns the complete proof against upstream `778dbe02` on DuckDB 2.0.1.
 The lost-reply case reconciles `committed` with one receipt; the unsent case
 reconciles `rolled_back` with no receipt. The other fence, journal, owner and
-sweep invariants are unchanged.
+sweep invariants are unchanged. #1553 reran it at `d3a2ec72` with the same two
+outcomes.

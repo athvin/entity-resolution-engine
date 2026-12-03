@@ -2,11 +2,11 @@
 # Own every resource this command creates; no existing compose project is used.
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-PYTHON="${PYTHON:-python3}"
-"$PYTHON" -c 'import sys; assert sys.version_info >= (3, 11), "Python >= 3.11 required"'
-revision=778dbe023203570f55e1265a91d4ec26885b250a
+# Host-side Python goes through uv, pinned to the baseline container's minor.
+PYTHON=(uv run --no-project --python 3.12 python)
+revision=d3a2ec72394b7c26c41daac1954e0608a8ecbffb
 scratch="$(mktemp -d "${TMPDIR:-/tmp}/er-duckfleet-compat.XXXXXX")"
-project="er-duckfleet-compat-$("$PYTHON" -c 'import uuid; print(uuid.uuid4().hex[:12])')"
+project="er-duckfleet-compat-$("${PYTHON[@]}" -c 'import uuid; print(uuid.uuid4().hex[:12])')"
 output="${1:-$ROOT/artifacts/duckfleet/compatibility.json}"
 compose=(docker compose --project-name "$project" --file "$scratch/upstream/compose.yaml" --file "$scratch/override.yaml")
 cleanup() {
@@ -38,7 +38,7 @@ export DUCKFLEET_PORT=0
 export DUCKFLEET_TOKEN=duckfleet-local-development-token
 "${compose[@]}" up --detach --build server
 address="$("${compose[@]}" port server 8080)"
-"$PYTHON" - "$address" <<'READY'
+"${PYTHON[@]}" - "$address" <<'READY'
 import sys, time, urllib.request
 for attempt in range(120):
     try:
@@ -51,6 +51,10 @@ for attempt in range(120):
 else:
     raise SystemExit('disposable DuckFleet did not become healthy')
 READY
+# Worker SQL has no filesystem access, so the extension inventory comes from the
+# image itself; the worker re-verifies the same pins at boot.
+docker run --rm --env DUCKFLEET_ROLE=engine-security "$project:compat" \
+  duckfleet-server --extension-bundle > "$scratch/remote-extensions.txt"
 # The client runs in Linux on the Compose network, never on the host. Scores
 # are compared bit-for-bit and libm differs across operating systems: a macOS
 # baseline differed from the Linux workers by one ULP in match_probability,
@@ -63,9 +67,11 @@ docker run --rm --network "${project}_default" --env DUCKFLEET_TOKEN \
   --volume "$ROOT/rust/.cargo:/er/rust/.cargo:ro" \
   --volume "$ROOT/rust/fixtures/golden/fake_1000:/er/rust/fixtures/golden/fake_1000:ro" \
   --volume "$(cd "$(dirname "$output")" && pwd):/out" \
+  --volume "$scratch/remote-extensions.txt:/er/remote-extensions.txt:ro" \
   "$baseline_image" sh -euc '
     pip install --quiet --requirement /er/scripts/duckfleet/requirements.txt
     python -m unittest discover -s /er/scripts/duckfleet -p "test_*.py"
     python /er/scripts/duckfleet/compatibility.py --url http://server:8080 \
-      --duckfleet-revision "$0" --output "/out/$1" --disposable-compose
+      --duckfleet-revision "$0" --output "/out/$1" --disposable-compose \
+      --remote-extensions /er/remote-extensions.txt
   ' "$revision" "$(basename "$output")"

@@ -5,6 +5,14 @@ It does not introduce another customer upload or result API. Durable public
 receipts, resumable upload and bulk export remain #1011, #1012 and #521.
 Backend task adoption is #1132; live AWS qualification is #1134.
 
+> **Not runnable on the current upstream pin (#1554).** The worker-side half of
+> this contract has workers reading sealed `s3://` artifacts and `COPY`ing exports
+> to an attempt staging key. Upstream `d3a2ec72` refuses both: worker SQL reaches
+> only the worker's lake, private import staging, spill and profile output
+> (`duckfleet-compatibility.md`, "Requalification at d3a2ec72").
+> Nothing in the product dispatches this path; only the `artifact-proof` example
+> does. Remote adoption must move it onto upstream's import/export staging first.
+
 ## Contents
 
 - [Input inventory](#input-inventory)
