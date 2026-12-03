@@ -37,7 +37,10 @@ import { extractBlock, isExplainableBlock } from "@/lib/config-ai/blocks";
 import { useDraftFromProse, useExplainRule, useStarterConfig } from "@/lib/query/config-ai";
 import { promotableOrgs, useCompareConfigs, useImportConfig } from "@/lib/query/promote";
 import { PromotePanel } from "./promote-panel";
-import { effectiveRole, useSession } from "@/lib/query/hooks";
+import { effectiveRole, useJob, useSession } from "@/lib/query/hooks";
+import { JobRail } from "@/components/runs/pipeline-rail";
+import { RUN_OPEN_TYPES, RunMorph } from "@/components/runs/run-morph";
+import { jobKindLabel } from "@/lib/domain/run-kinds";
 import { cn } from "@/lib/utils";
 import { BlockingEditor } from "./blocking-editor";
 import { ConfigAiPanel } from "./config-ai-panel";
@@ -380,6 +383,15 @@ function ConfigStudioForDataset({ org }: { org: string }) {
               watch in Runs
             </Link>
           </CardContent>
+          {published.jobs.length > 0 && (
+            // Each job the publish queued, on its compact rail, with "watch →"
+            // opening it into its run page (#1351).
+            <CardContent className="flex flex-col gap-2 p-3 pt-0" data-testid="publish-jobs">
+              {published.jobs.map((jobId) => (
+                <PublishedJob key={jobId} org={org} ds={ds} jobId={jobId} />
+              ))}
+            </CardContent>
+          )}
           {published.thresholds && (
             <CardContent
               className="flex flex-col gap-0.5 p-3 pt-0 text-xs"
@@ -677,5 +689,34 @@ function ConfigStudioForDataset({ org }: { org: string }) {
 
       <VersionHistory org={org} />
     </div>
+  );
+}
+
+/**
+ * One job a publish queued, on its compact rail, in whatever state it is in:
+ * a queued or running job moves as its ledger is polled, and a finished one
+ * stays, saying so ("All 3 steps done."), rather than vanishing from the card
+ * that announced it. "watch →" opens it into its run page (#1351).
+ */
+function PublishedJob({ org, ds, jobId }: { org: string; ds: string; jobId: string }) {
+  const job = useJob(org, ds, jobId);
+  if (!job.data) return null;
+  return (
+    <RunMorph jobId={job.data.id}>
+      <span className="flex min-w-0 items-center gap-3" data-testid="publish-job">
+        <span className="w-28 shrink-0 truncate text-xs font-medium">
+          {jobKindLabel(job.data.kind)}
+        </span>
+        <JobRail org={org} ds={ds} job={job.data} />
+        <Link
+          href={`/${org}/${ds}/runs/${job.data.id}`}
+          transitionTypes={RUN_OPEN_TYPES}
+          className="text-muted-foreground shrink-0 text-xs hover:underline"
+          data-testid="receipt-job"
+        >
+          watch →
+        </Link>
+      </span>
+    </RunMorph>
   );
 }
