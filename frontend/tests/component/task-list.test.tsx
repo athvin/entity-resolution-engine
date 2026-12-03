@@ -127,7 +127,8 @@ describe("the task ledger", () => {
         task({ state: "running", error_class: null }),
         task({
           id: "job-1-match-try1",
-          live: false,
+          // The server archives a try with NULL, never false (task_instance).
+          live: null,
           try_number: 1,
           state: "failed",
           archived_reason: "retry",

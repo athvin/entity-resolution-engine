@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { railSummary, stationLabel, stations, tryDuration } from "@/lib/domain/pipeline";
+import { isLiveTry, railSummary, stationLabel, stations, tryDuration } from "@/lib/domain/pipeline";
 import type { TaskRow } from "@/lib/query/hooks";
 
 /** One live try of one task, settled unless the test says otherwise. */
@@ -67,7 +67,7 @@ describe("stations", () => {
   it("is one station per live try, in the order the ledger serves them", () => {
     const list = stations([
       task("init", "succeeded"),
-      task("ingest", "failed", { live: false, try_number: 1 }),
+      task("ingest", "failed", { live: null, try_number: 1 }),
       task("ingest", "running", { id: "job-ingest-2", try_number: 2 }),
       task("standardize", "none"),
     ]);
@@ -112,6 +112,36 @@ describe("stations", () => {
     const [station] = stations([task("init", "deferred")]);
     expect(station?.look).toBe("waiting");
     expect(station?.status).toBe("deferred");
+  });
+});
+
+describe("archived tries", () => {
+  // The shape a real dev ledger has (p3live / spill10m, 2026-11-30): a retried
+  // run keeps every try, the archived ones with `live: null` and the current
+  // one with `live: true`. Archived tries used to pass a `live !== false`
+  // filter and drew one station per try (#1558).
+  const retried = [
+    task("init", "succeeded"),
+    task("reconcile", "failed", { id: "r-1", live: null, try_number: 1, error_class: "resources" }),
+    task("reconcile", "failed", { id: "r-2", live: null, try_number: 2, error_class: "resources" }),
+    task("reconcile", "succeeded", { id: "r-3", try_number: 3 }),
+    task("finish", "succeeded", { id: "f-1", live: null, try_number: 1 }),
+    task("finish", "succeeded", {
+      id: "f-2",
+      try_number: 2,
+      facts: { entityChanges: [{ kind: "created", n: 7_682_499 }] },
+    }),
+  ];
+
+  it("draws one station per task, from its live try", () => {
+    expect(stations(retried).map((station) => station.id)).toEqual(["init", "reconcile", "finish"]);
+    expect(isLiveTry({ live: null })).toBe(false);
+    expect(isLiveTry({ live: true })).toBe(true);
+  });
+
+  it("reads finish's counts from its live try, not an archived one", () => {
+    const reconcile = stations(retried).find((station) => station.id === "reconcile");
+    expect(reconcile?.result?.short).toBe("7,682,499 new");
   });
 });
 

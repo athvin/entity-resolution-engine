@@ -247,7 +247,9 @@ export function stepResult(
         short = "Incremental";
         parts.push("An incremental pass: only what the new deliveries touch is redone.");
       }
-      if (typeof facts.deliveries === "number") {
+      // A full rebuild re-reads the whole corpus and plans no new delivery;
+      // "It planned 0 deliveries" would read as a run that did nothing.
+      if (typeof facts.deliveries === "number" && facts.deliveries > 0) {
         parts.push(`It planned ${counted(facts.deliveries, "delivery", "deliveries")}.`);
       }
       if (typeof facts.members === "number" && facts.members > 1) {

@@ -13,6 +13,20 @@ import { stepGuide, stepResult, type RunContext, type StepResult } from "@/lib/d
  * everything it says comes from that row.
  */
 
+/**
+ * Whether a ledger row is the current try of its task.
+ *
+ * The server writes `live = TRUE` on the current try and NULL once a try is
+ * archived (`entities/task_instance/entity.yaml`); it never writes FALSE. Every
+ * reader used to test `live !== false`, which let archived tries (NULL) through
+ * as extra stations — a retried run drew one "Finish" per try, and read
+ * `finish`'s counts off an archived row. The mock only ever served `true`, so
+ * no mock-backed test could see it; a real dev ledger did (#1558).
+ */
+export function isLiveTry(task: Pick<TaskRow, "live">): boolean {
+  return task.live === true;
+}
+
 /** How a station looks. Several ledger states share a look; the words differ. */
 export type StationLook = "waiting" | "running" | "done" | "failed" | "skipped" | "stopped";
 
@@ -93,40 +107,36 @@ export function stations(
   tasks: readonly TaskRow[],
   run: Pick<RunContext, "autoMergedPairs"> = {},
 ): Station[] {
-  const finish = tasks.find((task) => task.task_id === "finish" && task.live !== false);
+  const finish = tasks.find((task) => task.task_id === "finish" && isLiveTry(task));
   const context: RunContext = {
     ...run,
     entityChanges: finish?.state === "succeeded" ? finish.facts?.entityChanges : undefined,
   };
-  return tasks
-    .filter((task) => task.live !== false)
-    .map((task) => {
-      const known = STATES[task.state];
-      const look = known?.look ?? "waiting";
-      let status = known?.words ?? task.state.replaceAll("_", " ");
-      if (look === "done") status = tryDuration(task) ?? status;
-      // A retry is the same station on a later try, never a step backwards:
-      // say which try, so a station that was running and runs again reads as
-      // a retry rather than as the run going round twice.
-      if (task.try_number > 1 && (look === "running" || look === "waiting")) {
-        status = `${status}, try ${String(task.try_number)} of ${String(task.max_tries)}`;
-      }
-      if (look === "failed" && task.error_class) {
-        status = `${status}: ${task.error_class.replaceAll("_", " ")}`;
-      }
-      return {
-        id: task.task_id,
-        label: stationLabel(task.task_id),
-        state: task.state,
-        look,
-        status,
-        result:
-          look === "done"
-            ? stepResult(task.task_id, task.facts ?? {}, task.outcome, context)
-            : null,
-        task,
-      };
-    });
+  return tasks.filter(isLiveTry).map((task) => {
+    const known = STATES[task.state];
+    const look = known?.look ?? "waiting";
+    let status = known?.words ?? task.state.replaceAll("_", " ");
+    if (look === "done") status = tryDuration(task) ?? status;
+    // A retry is the same station on a later try, never a step backwards:
+    // say which try, so a station that was running and runs again reads as
+    // a retry rather than as the run going round twice.
+    if (task.try_number > 1 && (look === "running" || look === "waiting")) {
+      status = `${status}, try ${String(task.try_number)} of ${String(task.max_tries)}`;
+    }
+    if (look === "failed" && task.error_class) {
+      status = `${status}: ${task.error_class.replaceAll("_", " ")}`;
+    }
+    return {
+      id: task.task_id,
+      label: stationLabel(task.task_id),
+      state: task.state,
+      look,
+      status,
+      result:
+        look === "done" ? stepResult(task.task_id, task.facts ?? {}, task.outcome, context) : null,
+      task,
+    };
+  });
 }
 
 /**

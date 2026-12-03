@@ -1,3 +1,4 @@
+import { isLiveTry } from "@/lib/domain/pipeline";
 import type { TaskRow } from "@/lib/query/hooks";
 
 /**
@@ -59,7 +60,7 @@ export function replayPlan(tasks: readonly TaskRow[]): ReplayPlan | null {
     }))
     .filter(
       (row): row is { task: TaskRow; index: number; start: number; end: number } =>
-        row.task.live !== false && row.start !== null && row.end !== null && row.end >= row.start,
+        isLiveTry(row.task) && row.start !== null && row.end !== null && row.end >= row.start,
     )
     .sort((a, b) => a.start - b.start || a.index - b.index);
   if (timed.length === 0) return null;
@@ -90,7 +91,7 @@ export function replayAt(tasks: readonly TaskRow[], plan: ReplayPlan, ms: number
   return tasks.map((task) => {
     const step = byId.get(task.id);
     if (!step) {
-      return ms >= plan.totalMs || task.live === false ? task : waiting(task);
+      return ms >= plan.totalMs || !isLiveTry(task) ? task : waiting(task);
     }
     if (ms >= step.endMs) return task;
     if (ms >= step.startMs) {
