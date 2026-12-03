@@ -81,6 +81,7 @@ false the moment a screen renders different markup below `lg`.
 - `/[org]/settings/audit`
 - `/[org]/settings/members`
 - `/[org]/settings/profile`
+- `/[org]/settings/usage`
 - `/[org]/settings/webhooks`
 - `/about`
 - `/admin/audit`
