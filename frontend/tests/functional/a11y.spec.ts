@@ -404,6 +404,15 @@ const SCREENS: {
     },
   },
   {
+    // Listed in the change that adds it (#1522): connected records against the
+    // record allowance, readable by any member.
+    name: "usage-settings",
+    path: `/${ORG}/settings/usage`,
+    ready: async (page) => {
+      await expect(page.getByTestId("record-usage-total")).toBeVisible();
+    },
+  },
+  {
     // The two screens an unauthenticated user ever sees, and the highest-value
     // accessibility targets in the app: label/input association, error
     // announcement and focus order on a credential form (#767).

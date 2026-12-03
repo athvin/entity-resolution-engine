@@ -729,11 +729,14 @@ Content-Type: application/json
             dataset’s share, the allowance and what remains.
           </p>
           <p>
-            Each organization has a record allowance from its plan. Once the total reaches it, new
-            deliveries — JSON pushes, file imports and uploads — are refused with{" "}
-            <strong>402</strong> and a <code>detail</code> naming the total and the allowance.
-            Nothing else stops: reads, reviews, corrections and exports continue, and data already
-            accepted keeps resolving. Raising the allowance restores deliveries at once.
+            Each organization has a record allowance from its plan, with a soft buffer of 10% above
+            it. Past the allowance, deliveries are still accepted and the usage read reports{" "}
+            <code>over_allowance</code> and the <code>limit</code> where refusals start. Once the
+            total reaches that limit, new deliveries — JSON pushes, file imports and uploads — are
+            refused with <strong>402</strong> and a <code>detail</code> naming the total, the
+            allowance and the limit. Nothing else stops: reads, reviews, corrections and exports
+            continue, and data already accepted keeps resolving. Raising the allowance restores
+            deliveries at once.
           </p>
           <p>
             The web application’s usage panel meters AI calls and token units; those counts are not

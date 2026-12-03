@@ -962,14 +962,40 @@ async fn a_tenant_configures_ingests_resolves_and_reads_back_with_its_own_key() 
         usage["allowance"].is_null() && usage["at_limit"] == false,
         "{usage}"
     );
-    // The operator sets the pilot allowance at exactly what is held: the org
-    // is at its limit, so a new delivery is refused with 402 — and reads go on.
+    // An allowance just under what is held puts the org inside its soft
+    // buffer: over the allowance, still taking deliveries (#1522).
+    let held = delivered * 2;
     let (status, set) = json_call(
         &router,
         "PATCH",
         "/v1/orgs/acme/allowance",
         "op-secret",
-        Some(json!({"record_allowance": delivered * 2})),
+        Some(json!({"record_allowance": held - 1})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{set}");
+    let (_, usage) = json_call(&router, "GET", "/v1/orgs/acme/usage", &key, None).await;
+    assert_eq!(usage["over_allowance"], true, "{usage}");
+    assert_eq!(usage["at_limit"], false, "{usage}");
+    assert_eq!(
+        usage["limit"],
+        er_server::refusal_limit(held - 1),
+        "{usage}"
+    );
+    // The operator then sets the allowance so that what is held fills it and
+    // its buffer: the org is at its limit, so a new delivery is refused with
+    // 402 — and reads go on.
+    let full = (held * 100) / (100 + er_server::ALLOWANCE_BUFFER_PERCENT);
+    assert!(
+        er_server::refusal_limit(full) <= held,
+        "the allowance chosen must leave no buffer"
+    );
+    let (status, set) = json_call(
+        &router,
+        "PATCH",
+        "/v1/orgs/acme/allowance",
+        "op-secret",
+        Some(json!({"record_allowance": full})),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{set}");

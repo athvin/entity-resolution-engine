@@ -6634,9 +6634,61 @@ struct OrgUsage {
     allowance: Option<i64>,
     /// `allowance - records`, never negative; null when unlimited.
     remaining: Option<i64>,
-    /// True once `records >= allowance`: new deliveries are refused with 402.
+    /// True once `records > allowance`: the org is inside its soft buffer.
+    /// Deliveries are still accepted until `limit`; this is the moment to
+    /// raise the allowance, not a refusal (#1522).
+    over_allowance: bool,
+    /// Where new deliveries start to be refused: the allowance plus its
+    /// soft buffer (`ALLOWANCE_BUFFER_PERCENT`). Null when unlimited.
+    limit: Option<i64>,
+    /// True once `records >= limit`: new deliveries are refused with 402.
     at_limit: bool,
     datasets: Vec<DatasetUsage>,
+}
+
+/// The soft buffer above a record allowance, in percent: deliveries are
+/// refused only once the org holds the allowance plus this much. The pricing
+/// page promises it ("a 10% soft buffer above its record cap, then we prompt
+/// you to upgrade", `frontend/src/lib/pricing/config.ts`'s `SOFT_BUFFER_BP`),
+/// and the owner made the page the policy (#1522).
+pub const ALLOWANCE_BUFFER_PERCENT: i64 = 10;
+
+/// The record count at which new deliveries are refused: the allowance plus
+/// its soft buffer, rounded up so a small allowance still has one record of
+/// room. Saturating, so an enormous allowance cannot overflow into a refusal.
+#[must_use]
+pub fn refusal_limit(allowance: i64) -> i64 {
+    let allowance = allowance.max(0);
+    let buffer = allowance
+        .saturating_mul(ALLOWANCE_BUFFER_PERCENT)
+        .saturating_add(99)
+        / 100;
+    allowance.saturating_add(buffer)
+}
+
+#[cfg(test)]
+mod allowance_buffer_tests {
+    use super::refusal_limit;
+
+    #[test]
+    fn refusals_start_ten_percent_above_the_allowance() {
+        assert_eq!(refusal_limit(1_000_000), 1_100_000);
+        assert_eq!(refusal_limit(250_000), 275_000);
+    }
+
+    #[test]
+    fn a_small_allowance_still_has_a_record_of_room() {
+        // 10% of 5 is half a record; the buffer rounds up, never to nothing.
+        assert_eq!(refusal_limit(5), 6);
+        assert_eq!(refusal_limit(1), 2);
+    }
+
+    #[test]
+    fn a_zero_allowance_refuses_at_once_and_nothing_overflows() {
+        assert_eq!(refusal_limit(0), 0);
+        assert_eq!(refusal_limit(-3), 0);
+        assert_eq!(refusal_limit(i64::MAX), i64::MAX);
+    }
 }
 
 /// Count every dataset's connected records. A dataset whose lake cannot be
@@ -6678,12 +6730,16 @@ async fn measure_usage(
         records,
         allowance,
         remaining: allowance.map(|a| (a - records).max(0)),
-        at_limit: allowance.is_some_and(|a| records >= a),
+        over_allowance: allowance.is_some_and(|a| records > a),
+        limit: allowance.map(refusal_limit),
+        at_limit: allowance.is_some_and(|a| records >= refusal_limit(a)),
         datasets: out,
     })
 }
 
-/// The 402 a delivery gets once its org has reached its record allowance.
+/// The 402 a delivery gets once its org has used its record allowance and the
+/// soft buffer above it (`refusal_limit`). Between the allowance and the limit
+/// deliveries are accepted and `GET …/usage` reports `over_allowance`.
 /// Fails open: a count that cannot be taken never blocks a customer's data.
 async fn allowance_refusal(
     client: &tokio_postgres::Client,
@@ -6698,10 +6754,14 @@ async fn allowance_refusal(
         detail_err(
             StatusCode::PAYMENT_REQUIRED,
             format!(
-                "org '{}' holds {} connected records, its allowance of {allowance}; new \
+                "org '{}' holds {} connected records: its allowance of {allowance} and the \
+                 {ALLOWANCE_BUFFER_PERCENT}% buffer above it (to {}) are used, so new \
                  deliveries are refused until the allowance is raised. Reads, reviews and \
                  exports continue. See GET /v1/orgs/{}/usage",
-                org_row.name, usage.records, org_row.name
+                org_row.name,
+                usage.records,
+                refusal_limit(allowance),
+                org_row.name
             ),
         )
     })

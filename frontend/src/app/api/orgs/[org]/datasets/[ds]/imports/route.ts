@@ -56,6 +56,14 @@ export async function POST(
         typeof payload === "object" && payload !== null && "detail" in payload
           ? String(payload.detail)
           : "";
+      if (response.status === 402) {
+        // erserver names the total, the allowance and where refusals began.
+        throw new BffFailure(
+          402,
+          "allowance_reached",
+          detail || "your record allowance is used; new records are refused until it is raised",
+        );
+      }
       if (response.status === 413) {
         throw new BffFailure(413, "payload_too_large", detail || "file too large");
       }

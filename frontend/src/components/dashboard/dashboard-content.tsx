@@ -22,6 +22,7 @@ import {
   type RunRow,
 } from "@/lib/query/hooks";
 import { useSubmitJob } from "@/lib/query/steward";
+import { allowanceStanding, useRecordUsage, type RecordUsage } from "@/lib/query/record-usage";
 import { JobRail } from "@/components/runs/pipeline-rail";
 import { RUN_OPEN_TYPES, RunMorph } from "@/components/runs/run-morph";
 import { FirstResultsCard } from "@/components/dashboard/first-results";
@@ -349,12 +350,40 @@ interface Nudge {
   /** The state in one word, for the chip. */
   label: string;
   /** Where the nudge is acted on, under the dataset. */
-  to: "reviews" | "runs";
+  to: "reviews" | "runs" | "";
+  /** An org-level destination instead, when the fix is not the dataset's. */
+  href?: string;
   cta: string;
 }
 
-function nudges(reviewCount: number | undefined, jobs: JobRow[] | undefined): Nudge[] {
+function nudges(
+  reviewCount: number | undefined,
+  jobs: JobRow[] | undefined,
+  usage: RecordUsage | undefined,
+  org: string,
+): Nudge[] {
   const items: Nudge[] = [];
+  // The record allowance first: a refused import blocks everything after it.
+  const standing = usage ? allowanceStanding(usage) : null;
+  if (standing === "refusing") {
+    items.push({
+      text: "New records are refused: your record allowance and its buffer are used",
+      tone: "negative",
+      label: "refused",
+      href: `/${org}/settings/usage`,
+      to: "",
+      cta: "See usage",
+    });
+  } else if (standing === "over" && usage?.limit != null) {
+    items.push({
+      text: `Over your record allowance — new records are accepted up to ${usage.limit.toLocaleString("en-US")}`,
+      tone: "caution",
+      label: "over allowance",
+      href: `/${org}/settings/usage`,
+      to: "",
+      cta: "See usage",
+    });
+  }
   if (reviewCount !== undefined && reviewCount > 0) {
     items.push({
       text:
@@ -435,7 +464,8 @@ export function DashboardContent({ org }: { org: string }) {
 
   const activeJob = (jobs.data ?? []).find((job) => ACTIVE_STATES.has(job.state));
   const lastRun = runs.data?.[0];
-  const attention = nudges(reviewCount, jobs.data);
+  const recordUsage = useRecordUsage(org);
+  const attention = nudges(reviewCount, jobs.data, recordUsage.data, org);
 
   return (
     <div
@@ -472,7 +502,7 @@ export function DashboardContent({ org }: { org: string }) {
                 <StatusChip tone={item.tone}>{item.label}</StatusChip>
                 <span className="min-w-0 flex-1">{item.text}</span>
                 <Link
-                  href={`/${org}/${ds}/${item.to}`}
+                  href={item.href ?? `/${org}/${ds}/${item.to}`}
                   className="text-brand-ink font-medium underline-offset-4 hover:underline"
                 >
                   {item.cta}

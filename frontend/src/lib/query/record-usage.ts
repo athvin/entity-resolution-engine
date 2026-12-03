@@ -1,0 +1,47 @@
+import { useQuery } from "@tanstack/react-query";
+
+import { bffFetch } from "@/lib/api/client";
+import { queryKeys } from "./keys";
+
+/** One dataset's share of the org's connected records. */
+export interface DatasetRecordUsage {
+  name: string;
+  records: number;
+  /** The lake snapshot counted; null for a dataset with no lake yet. */
+  snapshot: number | null;
+}
+
+/** `GET /v1/orgs/{org}/usage` (er-server `OrgUsage`), through the BFF. */
+export interface RecordUsage {
+  unit: "records";
+  records: number;
+  /** Null is unlimited. */
+  allowance: number | null;
+  remaining: number | null;
+  /** Records above the allowance: inside the soft buffer, still accepted. */
+  over_allowance: boolean;
+  /** Where new deliveries start to be refused; null when unlimited. */
+  limit: number | null;
+  /** At or past the limit: new deliveries are refused with 402. */
+  at_limit: boolean;
+  datasets: DatasetRecordUsage[];
+}
+
+/** Where an org stands against its allowance, in one word for the UI. */
+export type AllowanceStanding = "unlimited" | "within" | "over" | "refusing";
+
+export function allowanceStanding(usage: RecordUsage): AllowanceStanding {
+  if (usage.allowance === null) return "unlimited";
+  if (usage.at_limit) return "refusing";
+  if (usage.over_allowance) return "over";
+  return "within";
+}
+
+export function useRecordUsage(org: string) {
+  return useQuery({
+    queryKey: [...queryKeys.org(org), "record-usage"],
+    queryFn: () => bffFetch<RecordUsage>(`/api/orgs/${org}/record-usage`),
+    // Counted from every dataset's lake: cheap to show, not free to compute.
+    staleTime: 60_000,
+  });
+}
