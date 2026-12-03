@@ -90,6 +90,14 @@ on:
           deliberate version change or a rollback (#658). Empty refuses a break.
         required: false
         default: ""
+      environment:
+        description: >-
+          Which environment a manual deploy targets. `dev` releases a
+          candidate to er-dev alone, so it can be measured there before
+          production. A merge always deploys both, through `images`.
+        type: choice
+        options: [both, dev, prod]
+        default: both
 
 concurrency:
   # One group for BOTH environment jobs: a merge landing while either deploy
@@ -118,7 +126,7 @@ jobs:
     # conclusion — and `cancelled` and `skipped` conclusions fall through to no
     # deploy, which is what they should mean.
     if: >-
-      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'workflow_dispatch' && inputs.environment != 'prod') ||
       (github.event.workflow_run.conclusion == 'success' &&
        github.event.workflow_run.head_branch == 'main')
     runs-on: ubuntu-latest
@@ -307,11 +315,11 @@ jobs:
   deploy-prod:
     name: deploy prod (app namespace)
     # Same trigger rule as dev: a SUCCESSFUL images run on main, or a manual
-    # dispatch. The header's queueing argument applies doubled here — a
-    # half-applied prod is the outage this file's concurrency block exists to
-    # prevent.
+    # dispatch that does not target dev alone. The header's queueing argument
+    # applies doubled here — a half-applied prod is the outage this file's
+    # concurrency block exists to prevent.
     if: >-
-      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'workflow_dispatch' && inputs.environment != 'dev') ||
       (github.event.workflow_run.conclusion == 'success' &&
        github.event.workflow_run.head_branch == 'main')
     runs-on: ubuntu-latest
