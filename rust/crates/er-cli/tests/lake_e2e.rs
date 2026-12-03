@@ -466,7 +466,7 @@ fn reconcile_through_ducklake_matches_golden() {
     }
     let (session, config, tmp) = standardized_lake("recon");
     match_model(&session);
-    er_cli::run_reconcile(
+    let report = er_cli::run_reconcile(
         &session,
         &config,
         "01RUNRECON0000000000000000",
@@ -499,6 +499,20 @@ fn reconcile_through_ducklake_matches_golden() {
     assert_eq!(
         got, want,
         "lake entity_membership partition differs from golden"
+    );
+    // The report the run page reads (#1526) describes the same partition the
+    // lake holds: no `never` assertions here, so nothing was cut.
+    assert_eq!(report.entities, got.len(), "{report:?}");
+    assert_eq!(report.records, got_rows.len(), "{report:?}");
+    assert_eq!(
+        report.multi_record_entities,
+        got.iter().filter(|members| members.len() > 1).count(),
+        "{report:?}"
+    );
+    assert_eq!(report.links_cut, 0, "{report:?}");
+    assert!(
+        report.links >= report.records - report.entities,
+        "{report:?}"
     );
 
     // Event profiles (per-entity {event_type: count}) vs events.csv.

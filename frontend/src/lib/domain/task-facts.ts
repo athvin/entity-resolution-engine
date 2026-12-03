@@ -31,6 +31,31 @@ export interface FieldBits {
   bits: number;
 }
 
+/**
+ * How one EM session settled: the largest parameter change after each step,
+ * the number its stopping rule compares with the tolerance (#1526).
+ */
+export interface ConvergenceTrace {
+  /** The session's blocking rule. */
+  rule: string;
+  changes: number[];
+}
+
+/** What `reconcile` did with the scored pairs (#1526). */
+export interface ClusteringFacts {
+  /** Records placed in an entity. */
+  records: number;
+  entities: number;
+  /** Entities holding more than one record: the duplicates found. */
+  multiRecordEntities: number | null;
+  /** Links clustered: auto-merge pairs plus always-match rules, after every cut. */
+  links: number | null;
+  /** Links removed so no never-match pair ends up in one entity. */
+  linksCut: number | null;
+  /** Never-match pairs only separable through a protected record, sent to review. */
+  neverUnsatisfiable: number | null;
+}
+
 /** What a training pass reported (`train`'s counters, `TrainReport`). */
 export interface TrainingFacts {
   labelsUsed: number | null;
@@ -45,6 +70,8 @@ export interface TrainingFacts {
   bitsPerField: FieldBits[];
   /** The measured scale is over twice, or under half, what a compiled model assumes. */
   scaleDiverges: boolean | null;
+  /** Each session's step-by-step settling, for a sparkline; empty before #1526. */
+  convergence: ConvergenceTrace[];
 }
 
 /**
@@ -62,6 +89,18 @@ export interface TaskFacts {
   deliveries?: number;
   /** `init`, `match`: models scoring together (an ensemble when above one). */
   members?: number;
+  /** `standardize`: records in the cleaned copy matching reads. */
+  cleanedRecords?: number;
+  /** `match`: this run's pairs kept with their evidence (at or above review). */
+  pairsStored?: number;
+  /** `match`: of those, the pairs at or above auto-merge. */
+  pairsAutoMerge?: number;
+  /** `reconcile`: the partition it produced and the links it cut. */
+  clustering?: ClusteringFacts;
+  /** `golden`: golden records, one per entity. */
+  goldenRecords?: number;
+  /** `assemble`: pairs left waiting in the review queue. */
+  openReviews?: number;
   /** `finish`: entity changes this run made, by kind. */
   entityChanges?: EntityChangeCount[];
   /** `drain_actions`: staged steward decisions picked up. */
@@ -117,6 +156,8 @@ export interface LedgerTask {
 /** Longest list and string a fact may carry: names, never payloads. */
 const MAX_LIST = 24;
 const MAX_TEXT = 160;
+/** Most points a convergence trace keeps: more than a sparkline can draw. */
+const MAX_POINTS = 200;
 
 function record(value: unknown): Record<string, unknown> | null {
   return typeof value === "object" && value !== null && !Array.isArray(value)
@@ -163,6 +204,37 @@ function planDoc(output: unknown, name: string): Record<string, unknown> | null 
   return record(outer.doc);
 }
 
+function convergence(value: unknown): ConvergenceTrace[] {
+  if (!Array.isArray(value)) return [];
+  return value
+    .map((entry) => {
+      const row = record(entry);
+      const rule = text(row?.rule);
+      if (rule === undefined || !Array.isArray(row?.changes)) return null;
+      const changes = row.changes
+        .map(count)
+        .filter((change): change is number => change !== undefined)
+        .slice(0, MAX_POINTS);
+      return { rule, changes };
+    })
+    .filter((trace): trace is ConvergenceTrace => trace !== null)
+    .slice(0, MAX_LIST);
+}
+
+function clustering(counters: Record<string, unknown>): ClusteringFacts | undefined {
+  const records = count(counters.records);
+  const entities = count(counters.entities);
+  if (records === undefined || entities === undefined) return undefined;
+  return {
+    records,
+    entities,
+    multiRecordEntities: count(counters.multi_record_entities) ?? null,
+    links: count(counters.links) ?? null,
+    linksCut: count(counters.links_cut) ?? null,
+    neverUnsatisfiable: count(counters.never_unsatisfiable) ?? null,
+  };
+}
+
 function training(counters: Record<string, unknown>): TrainingFacts | undefined {
   // `em_sessions` is the counter every training report carries; without it
   // this is not a training ledger row, whatever its task id.
@@ -179,6 +251,7 @@ function training(counters: Record<string, unknown>): TrainingFacts | undefined 
       .map(parseFieldBits)
       .filter((line): line is FieldBits => line !== null),
     scaleDiverges: flag(counters.assumed_scale_diverges) ?? null,
+    convergence: convergence(counters.em_convergence),
   };
 }
 
@@ -220,8 +293,22 @@ export function taskFacts(taskId: string, counters: unknown, output: unknown): T
     case "ingest":
       set("deliveries", count(c.deliveries));
       break;
+    case "standardize":
+      set("cleanedRecords", count(c.rows));
+      break;
     case "match":
       set("members", count(c.members));
+      set("pairsStored", count(c.pairs_stored));
+      set("pairsAutoMerge", count(c.pairs_auto_merge));
+      break;
+    case "reconcile":
+      set("clustering", clustering(c));
+      break;
+    case "golden":
+      set("goldenRecords", count(c.golden_records));
+      break;
+    case "assemble":
+      set("openReviews", count(c.open_reviews));
       break;
     case "finish":
       set("entityChanges", entityChanges(output));

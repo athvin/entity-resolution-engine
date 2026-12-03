@@ -2,12 +2,54 @@ import type { CSSProperties } from "react";
 import Link from "next/link";
 import { AlertTriangle, CheckCircle2 } from "lucide-react";
 
+import { Sparkline } from "@/components/insights/sparkline";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import type { TrainingFacts } from "@/lib/domain/task-facts";
+import type { ConvergenceTrace, TrainingFacts } from "@/lib/domain/task-facts";
 
 /** How many defaulted levels show before the list folds away. */
 const LEVELS_SHOWN = 4;
+
+/** `0.2`, `0.0031`, `4.2e-6`: a parameter change at a glance. */
+function change(value: number): string {
+  if (value === 0) return "0";
+  return value >= 0.001 ? String(Number(value.toPrecision(2))) : value.toExponential(1);
+}
+
+/**
+ * One EM session's settling, step by step (#1526): the largest parameter
+ * change after each step, scaled from zero like every sparkline here, so a
+ * session that settled fast reads as a cliff and one that crawled to its cap
+ * reads as a slope.
+ */
+function ConvergenceRow({ trace, index }: { trace: ConvergenceTrace; index: number }) {
+  const first = trace.changes[0];
+  const last = trace.changes.at(-1);
+  const steps = trace.changes.length;
+  const summary =
+    first !== undefined && last !== undefined
+      ? `${String(steps)} ${steps === 1 ? "step" : "steps"}, from ${change(first)} to ${change(last)}`
+      : "no steps";
+  return (
+    <li
+      className="grid grid-cols-[minmax(0,1fr)_minmax(6rem,12rem)] items-center gap-3"
+      data-testid={`training-trace-${String(index)}`}
+    >
+      <span className="min-w-0">
+        <span className="block truncate font-mono text-xs" title={trace.rule}>
+          {trace.rule}
+        </span>
+        <span className="text-muted-foreground text-xs tabular-nums">{summary}</span>
+      </span>
+      {/* The sparkline pages oldest-last, as the insights series do. */}
+      <Sparkline
+        points={[...trace.changes].reverse()}
+        label={`Largest parameter change per step for ${trace.rule}: ${summary}`}
+        testId={`training-trace-${String(index)}-line`}
+      />
+    </li>
+  );
+}
 
 /**
  * What a training pass learned, from the `train` task's own counters
@@ -71,6 +113,23 @@ export function TrainingCard({
               `It used ${training.labelsUsed.toLocaleString("en-US")} of your labels.`}
           </p>
         </div>
+
+        {training.convergence.some((trace) => trace.changes.length > 0) && (
+          <div data-testid="training-traces">
+            <h3 className="text-sm font-medium">How each session settled</h3>
+            <p className="text-muted-foreground mt-0.5 text-xs">
+              The largest change to any parameter after each step. Training stops once it falls
+              below the tolerance, or at the iteration cap.
+            </p>
+            <ol className="mt-3 flex flex-col gap-2.5">
+              {training.convergence
+                .filter((trace) => trace.changes.length > 0)
+                .map((trace, index) => (
+                  <ConvergenceRow key={trace.rule} trace={trace} index={index} />
+                ))}
+            </ol>
+          </div>
+        )}
 
         {fields.length > 0 && (
           <div>

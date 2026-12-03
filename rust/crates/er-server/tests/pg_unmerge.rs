@@ -218,13 +218,20 @@ async fn unmerge_splits_and_respects_contradictions() {
             .unwrap();
             pg::mark_action_applied(&client, &staged.id).await.unwrap();
         }
-        er_cli::run_reconcile(
+        let report = er_cli::run_reconcile(
             &session,
             &config,
             "01UNMERGERECON00000000000000",
             "2026-02-02 00:00:00",
         )
         .unwrap();
+        // The run page's "N links cut to keep 'never' pairs apart" (#1526):
+        // separating the peeled record took at least one link.
+        assert!(
+            report.links_cut >= 1,
+            "the unmerge's never-rule cut no link: {report:?}"
+        );
+        assert_eq!(report.never_unsatisfiable, 0, "{report:?}");
     }
     {
         let session = er_cli::open_lake(&cat_a, &data_a).unwrap();

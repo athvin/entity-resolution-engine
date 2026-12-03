@@ -105,6 +105,44 @@ fn head_or_unknown(session: &Session) -> i64 {
     session.latest_snapshot_version().unwrap_or(-1)
 }
 
+/// A whole-relation row count for a step's counters, through the catalog
+/// introspection the entity framework exempts (`Session::relation_row_count`).
+/// Best-effort, like every other description of a step's output: a count that
+/// cannot be taken is left out of the counters, never a failed step (#1526).
+fn row_count(session: &Session, relation: &str) -> Option<i64> {
+    session.relation_row_count(relation).ok().flatten()
+}
+
+/// A reconcile's report as its task counters: the partition it produced and the
+/// links it removed to keep `never` pairs apart (#1526). Shared by the three
+/// reconcile tasks (a run, a correction pass, a corrections apply), which all
+/// cluster the same way.
+fn reconcile_counters(report: &er_cli::ReconcileReport) -> er_dag::Counters {
+    er_dag::Counters(serde_json::json!({
+        "records": report.records,
+        "entities": report.entities,
+        "multi_record_entities": report.multi_record_entities,
+        "links": report.links,
+        "links_cut": report.links_cut,
+        "never_unsatisfiable": report.never_unsatisfiable,
+    }))
+}
+
+/// This run's active scored pairs at or above `threshold`, at the head the
+/// step just committed: the declared `match_score.auto_merge_counts`, read for
+/// this run only. `None` when it cannot be read (#1526).
+fn run_pairs_at_least(session: &Session, run_id: &str, threshold: f64) -> Option<i64> {
+    er_entities::match_score::read::auto_merge_counts(
+        session.connection(),
+        head_or_unknown(session),
+        threshold,
+    )
+    .ok()?
+    .into_iter()
+    .find(|row| row.run_id == run_id)
+    .map_or(Some(0), |row| row.n)
+}
+
 /// Opens the lake, makes the drift-guard mode decision ONCE, writes the `runs`
 /// row, seeds the lexicon, and emits the `RunPlan` every downstream task
 /// consumes (§3.5).
@@ -310,9 +348,12 @@ impl Task<Session> for Standardize {
         let inputs = inputs_from_plan(ctx, &run, &model, &plan.0);
         er_cli::stage_standardize(ctx.session, &run.config, &inputs)
             .map_err(|e| engine_error(&format!("{e:#}")))?;
+        // What the run page says under this step: how many records the cleaned
+        // copy now holds (#1526).
+        let rows = row_count(ctx.session, er_cli::std_relation(run.config.entity_type));
         Ok(Outcome::Done(
             LakeRef::new(head_or_unknown(ctx.session), 0),
-            er_dag::Counters::default(),
+            er_dag::Counters(serde_json::json!({ "rows": rows })),
         ))
     }
 }
@@ -366,6 +407,19 @@ impl Task<Session> for Match {
                 "mode": plan.0.mode,
                 "members": scoring.len(),
                 "segment": run.segment.as_ref().map(|(name, _)| name.clone()),
+                // What scoring kept: pairs at or above review_low are stored
+                // with their evidence, and those at or above auto_merge are
+                // the ones clustering joins without asking (#1526).
+                "pairs_stored": run_pairs_at_least(
+                    ctx.session,
+                    &ctx.order.run_id,
+                    run.config.thresholds.review_low,
+                ),
+                "pairs_auto_merge": run_pairs_at_least(
+                    ctx.session,
+                    &ctx.order.run_id,
+                    run.config.thresholds.auto_merge,
+                ),
             })),
         ))
     }
@@ -401,11 +455,11 @@ impl Task<Session> for Reconcile {
         let run = context(ctx, false)?;
         let model = run.model();
         let inputs = inputs_from_plan(ctx, &run, &model, &plan.0);
-        er_cli::stage_reconcile(ctx.session, &run.config, &inputs)
+        let report = er_cli::stage_reconcile(ctx.session, &run.config, &inputs)
             .map_err(|e| engine_error(&format!("{e:#}")))?;
         Ok(Outcome::Done(
             LakeRef::new(head_or_unknown(ctx.session), 0),
-            er_dag::Counters::default(),
+            reconcile_counters(&report),
         ))
     }
 }
@@ -429,9 +483,17 @@ impl Task<Session> for GenerateGolden {
         let run = context(ctx, false)?;
         er_cli::run_golden(ctx.session, &run.config, &plan.0.run_at)
             .map_err(|e| engine_error(&format!("{e:#}")))?;
+        // One golden record per entity: the count the run page reports (#1526).
+        let relation = if run.config.entity_type.is_person() {
+            "golden_records"
+        } else {
+            "acct_golden_records"
+        };
         Ok(Outcome::Done(
             LakeRef::new(head_or_unknown(ctx.session), 0),
-            er_dag::Counters::default(),
+            er_dag::Counters(serde_json::json!({
+                "golden_records": row_count(ctx.session, relation),
+            })),
         ))
     }
 }
@@ -458,9 +520,15 @@ impl Task<Session> for Assemble {
         let inputs = inputs_from_plan(ctx, &run, &model, &plan.0);
         er_cli::stage_assemble_after_golden(ctx.session, &run.config, &inputs)
             .map_err(|e| engine_error(&format!("{e:#}")))?;
+        let head = head_or_unknown(ctx.session);
+        // The review queue this step leaves open: the pairs waiting on a person
+        // (#1526). Best-effort, like every description of a finished step.
+        let open_reviews = er_entities::review::read::open_count(ctx.session.connection(), head)
+            .ok()
+            .and_then(|rows| rows.first().and_then(|row| row.n));
         Ok(Outcome::Done(
-            LakeRef::new(head_or_unknown(ctx.session), 0),
-            er_dag::Counters::default(),
+            LakeRef::new(head, 0),
+            er_dag::Counters(serde_json::json!({ "open_reviews": open_reviews })),
         ))
     }
 }
@@ -605,11 +673,11 @@ impl Task<Session> for CorrectReconcile {
         let run = context(ctx, false)?;
         let model = run.model();
         let inputs = inputs_from_plan(ctx, &run, &model, &plan.0);
-        er_cli::stage_reconcile(ctx.session, &run.config, &inputs)
+        let report = er_cli::stage_reconcile(ctx.session, &run.config, &inputs)
             .map_err(|e| engine_error(&format!("{e:#}")))?;
         Ok(Outcome::Done(
             LakeRef::new(head_or_unknown(ctx.session), 0),
-            er_dag::Counters::default(),
+            reconcile_counters(&report),
         ))
     }
 }
@@ -797,11 +865,11 @@ impl Task<Session> for CorrectionsReconcile {
         let run = context(ctx, false)?;
         let model = run.model();
         let inputs = inputs_from_plan(ctx, &run, &model, &plan.0);
-        er_cli::stage_reconcile(ctx.session, &run.config, &inputs)
+        let report = er_cli::stage_reconcile(ctx.session, &run.config, &inputs)
             .map_err(|e| engine_error(&format!("{e:#}")))?;
         Ok(Outcome::Done(
             LakeRef::new(head_or_unknown(ctx.session), 0),
-            er_dag::Counters::default(),
+            reconcile_counters(&report),
         ))
     }
 }
@@ -1697,6 +1765,20 @@ impl Task<Session> for Train {
                 // the actionable half — it points at the rule whose pair
                 // population is too small or too skewed for EM to resolve.
                 "em_not_converged": report.not_converged,
+                // How each session settled, step by step: the change the
+                // stopping rule compared against its tolerance (#1526). Rounded
+                // to 6 significant digits, which a sparkline cannot outdraw.
+                "em_convergence": report
+                    .convergence
+                    .iter()
+                    .map(|(rule, changes)| serde_json::json!({
+                        "rule": rule,
+                        "changes": changes
+                            .iter()
+                            .map(|c| (c * 1e6).round() / 1e6)
+                            .collect::<Vec<f64>>(),
+                    }))
+                    .collect::<Vec<_>>(),
                 // Provenance, for the same reason: which levels the model is
                 // scoring from a built-in default rather than from this corpus.
                 // Not an error — the default is a considered prior — but the

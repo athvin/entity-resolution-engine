@@ -45,6 +45,20 @@ pub struct EmSessionResult {
     pub converged: bool,
 }
 
+impl EmSessionResult {
+    /// The convergence metric after each EM step (`max(|Δm|, |Δu|, |Δλ|)`, the
+    /// number the stopping rule compares against its tolerance), one value per
+    /// step: what a convergence sparkline draws (#1526). Empty for a session
+    /// that never stepped.
+    #[must_use]
+    pub fn step_changes(&self) -> Vec<f64> {
+        self.iterations
+            .windows(2)
+            .map(|pair| max_abs_change(&pair[0], &pair[1]))
+            .collect()
+    }
+}
+
 /// Working per-level state during a session (resolved concrete values plus the
 /// "not observed" flag so the sentinel propagates to trained output).
 #[derive(Debug, Clone)]
@@ -616,4 +630,52 @@ fn max_abs_change(prev: &Iteration, this: &Iteration) -> f64 {
         max_change = dlambda;
     }
     max_change
+}
+
+#[cfg(test)]
+mod step_change_tests {
+    use super::*;
+
+    fn iteration(lambda: f64, m: f64, u: f64) -> Iteration {
+        let mut params = BTreeMap::new();
+        params.insert(
+            "gamma_email".to_string(),
+            vec![LevelParams { gamma: 1, m, u }],
+        );
+        Iteration { lambda, params }
+    }
+
+    fn session(iterations: Vec<Iteration>) -> EmSessionResult {
+        EmSessionResult {
+            blocking_rule: "l.email = r.email".to_string(),
+            deactivated: Vec::new(),
+            blocking_adjusted_lambda: 0.0,
+            iterations,
+            converged: true,
+        }
+    }
+
+    #[test]
+    fn one_change_per_step_the_largest_parameter_move() {
+        let changes = session(vec![
+            iteration(0.10, 0.90, 0.10),
+            iteration(0.12, 0.70, 0.11),
+            iteration(0.12, 0.69, 0.11),
+        ])
+        .step_changes();
+        assert_eq!(changes.len(), 2);
+        // Step one: m moved 0.20, the most of anything.
+        assert!((changes[0] - 0.20).abs() < 1e-12, "{changes:?}");
+        // Step two: only m moved, by 0.01.
+        assert!((changes[1] - 0.01).abs() < 1e-12, "{changes:?}");
+    }
+
+    #[test]
+    fn a_session_that_never_stepped_has_no_trace() {
+        assert_eq!(
+            session(vec![iteration(0.1, 0.9, 0.1)]).step_changes(),
+            Vec::<f64>::new()
+        );
+        assert_eq!(session(Vec::new()).step_changes(), Vec::<f64>::new());
+    }
 }
