@@ -1,3 +1,4 @@
+import { IsolationFigure } from "@/components/marketing/scene/isolation-figure";
 import {
   Bullets,
   CtaBand,
@@ -26,6 +27,7 @@ export default function SecurityPage() {
         lead="You are trusting us with customer data. This page says what we do with it, plainly, and what we cannot yet say."
         primary={{ href: "/contact", label: "Ask a security question" }}
       />
+      <IsolationFigure />
 
       <Section id="separation" title="Your data is kept apart.">
         <Bullets

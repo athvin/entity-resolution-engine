@@ -1043,3 +1043,67 @@ test.describe("the home audit", () => {
     );
   });
 });
+
+// #1525: the three content pages that had no Meridian moment. /security's
+// isolation figure and the resolution figure on /faq and /contact sit under
+// each intro, in the first screen, so each plays itself once when seen.
+test.describe("/security, /faq and /contact scenes", () => {
+  const answer = (page: Page) =>
+    page
+      .getByTestId("isolation-figure")
+      .locator(".isolate-answer")
+      .evaluate((node) => Number(getComputedStyle(node).opacity));
+
+  test("the record stays on its side, the other side hears not found, and Replay runs it again", async ({
+    page,
+  }) => {
+    await page.goto("/security");
+    const figure = page.getByTestId("isolation-figure");
+    await figure.scrollIntoViewIfNeeded();
+    await expect.poll(() => answer(page)).toBeGreaterThan(0.95);
+    await expect(figure.locator(".isolate-golden")).toContainText("Meridian Supply");
+    await expect(figure.locator(".isolate-answer")).toHaveText("Not found");
+    await page.getByTestId("security-isolation-stage-replay").click();
+    await expect.poll(() => answer(page)).toBeLessThan(0.05);
+    await expect.poll(() => answer(page)).toBeGreaterThan(0.95);
+  });
+
+  test("/faq and /contact resolve the same Meridian Supply the home story follows", async ({
+    page,
+  }) => {
+    for (const path of ["/faq", "/contact"]) {
+      await page.goto(path);
+      const figure = page.getByTestId("resolution-figure");
+      await expect(figure.locator(".resolve-golden"), path).toContainText("Meridian Supply");
+      await expect(figure.locator(".resolve-record"), path).toHaveCount(3);
+    }
+  });
+
+  test("with reduced motion each is its finished picture", async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    for (const [path, testId] of [
+      ["/security", "isolation-figure"],
+      ["/faq", "resolution-figure"],
+      ["/contact", "resolution-figure"],
+    ] as const) {
+      await page.goto(path);
+      const figure = page.getByTestId(testId);
+      await expect(figure).toBeVisible();
+      expect(
+        await figure.evaluate((node) => node.getAnimations({ subtree: true }).length),
+        path,
+      ).toBe(0);
+    }
+  });
+
+  test("isolation figure poster visual baseline @visual", async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.goto("/security");
+    await page.addStyleTag({
+      content: '[data-testid="marketing-header"] { visibility: hidden !important; }',
+    });
+    await expect(page.getByTestId("isolation-figure")).toHaveScreenshot(
+      "marketing-isolation-figure.png",
+    );
+  });
+});

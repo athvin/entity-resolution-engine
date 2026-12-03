@@ -1,0 +1,164 @@
+/* The isolation figure (isolation-figure.tsx) on /security.
+
+   Unconditioned: the finished picture, two organisations side by side with a
+   wall between them, the golden record inside one and a "Not found" answer in
+   the other. It plays itself once when first seen (about 1.9s;
+   scene-playback.tsx holds it until then): the two organisations arrive, the
+   wall draws, the record lands on its side, and the other side's question gets
+   its answer. Nothing overlaps while it moves. Transform and opacity only, a
+   handful of keyframes per element (the WebKit scroll cost, #1220). Muted text
+   moves; only `--foreground` text takes opacity (axe, motion.md Trap 3). */
+
+.isolate {
+  display: grid;
+  gap: 12px;
+  margin: 8px 0 40px;
+}
+.isolate-stage {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  gap: 20px;
+  align-items: stretch;
+  padding: 20px;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: var(--story-container-surface);
+  color: var(--foreground);
+}
+.isolate-org {
+  display: grid;
+  align-content: start;
+  gap: 12px;
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--background);
+}
+.isolate-org-name {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--brand-ink);
+}
+.isolate-other .isolate-org-name {
+  color: var(--muted-foreground);
+}
+.isolate-stores {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--muted-foreground);
+  font-size: 13px;
+}
+.isolate-stores li::before {
+  content: "";
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-right: 8px;
+  border-radius: 1px;
+  background: var(--border);
+  vertical-align: middle;
+}
+.isolate-golden {
+  width: auto;
+}
+.isolate-wall {
+  width: 2px;
+  border-radius: 1px;
+  background: var(--foreground);
+  transform-origin: top;
+}
+.isolate-request {
+  display: grid;
+  gap: 6px;
+  padding: 12px;
+  border: 1px dashed var(--border);
+  border-radius: 10px;
+}
+.isolate-ask {
+  color: var(--muted-foreground);
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+.isolate-answer {
+  color: var(--foreground);
+  font-size: 15px;
+  font-weight: 600;
+}
+.isolate-caption {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  align-items: center;
+  justify-content: space-between;
+  color: var(--muted-foreground);
+  font-size: 13px;
+  line-height: 1.6;
+}
+.isolate-caption > span {
+  flex: 1 1 22rem;
+}
+
+/* A narrow figure stacks: one organisation, the wall across, the other. */
+@media (max-width: 720px) {
+  .isolate-stage {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .isolate-wall {
+    width: auto;
+    height: 2px;
+    transform-origin: left;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .isolate-org {
+    animation: isolate-arrive 520ms var(--motion-ease-emphasized) both;
+  }
+  .isolate-org[data-index="1"] {
+    animation-delay: 160ms;
+  }
+  .isolate-wall {
+    animation: bar-grow-y var(--duration-slow) var(--motion-ease-emphasized) 640ms both;
+  }
+  .isolate-golden {
+    animation: isolate-land 560ms var(--motion-ease-emphasized) 1000ms both;
+  }
+  .isolate-ask {
+    animation: isolate-slide var(--duration-base) var(--motion-ease-emphasized) 1200ms both;
+  }
+  .isolate-answer {
+    animation: isolate-land 480ms var(--motion-ease-emphasized) 1450ms both;
+  }
+  @media (max-width: 720px) {
+    .isolate-wall {
+      animation-name: bar-grow;
+    }
+  }
+}
+
+/* A whole panel arrives by moving alone: it holds muted text. */
+@keyframes isolate-arrive {
+  from {
+    transform: translateY(10px);
+  }
+}
+
+@keyframes isolate-slide {
+  from {
+    transform: translateX(-10px);
+  }
+}
+
+/* Foreground text and the golden card only: these may take opacity. */
+@keyframes isolate-land {
+  from {
+    opacity: 0;
+    transform: scale(0.94);
+  }
+}
