@@ -35,8 +35,8 @@ export const PAGE_UPDATED: Readonly<Record<string, string>> = {
   "/solutions": "2026-12-02",
   "/integrations": "2026-12-02",
   "/security": "2026-11-20",
-  "/pricing": "2026-12-02",
-  "/faq": "2026-12-02",
+  "/pricing": "2026-12-03",
+  "/faq": "2026-12-03",
   "/resources": "2026-11-20",
   "/resources/causes-of-salesforce-duplicates": "2026-11-20",
   "/resources/preparing-for-a-bulk-merge": "2026-11-20",
@@ -44,7 +44,7 @@ export const PAGE_UPDATED: Readonly<Record<string, string>> = {
   "/blog": "2026-11-20",
   "/about": "2026-11-20",
   "/contact": "2026-11-20",
-  "/docs": "2026-12-02",
+  "/docs": "2026-12-03",
   "/docs/api": "2026-12-02",
 };
 

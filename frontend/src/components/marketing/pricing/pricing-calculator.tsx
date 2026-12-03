@@ -466,9 +466,6 @@ export function PricingCalculator() {
             <a href={CONFIG.SALES_URL}>Talk to sales</a>
           </Button>
         </div>
-        <p className="story-muted">
-          Records in free sandbox or test environments do not count toward your tier.
-        </p>
         <p className="story-muted" data-testid="pricing-bespoke">
           Need an integration built for your own system? Contact us for a project quote.
         </p>
@@ -491,7 +488,6 @@ export function PricingCalculator() {
           onboarding, which is free on prepaid terms. The number of systems, connectors or orgs
           never changes the price.
         </li>
-        <li>Records in free sandbox or test environments do not count toward your tier.</li>
         <li>Every tier includes every feature and unlimited users.</li>
         <li>Prices are in {CONFIG.currency} and subject to change.</li>
       </ul>

@@ -58,7 +58,7 @@ export const FAQ_ITEMS: readonly FaqItem[] = [
   },
   {
     q: "Do I pay more for connecting more systems?",
-    a: "No. Standard connectors are included at no extra charge, and the number of systems, connectors, orgs or users never changes the price. Records from every system you connect are added together, and that total sets your tier. Records in free sandbox or test environments do not count. Integration work built for your own system is a separate project; contact us for a quote.",
+    a: "No. Standard connectors are included at no extra charge, and the number of systems, connectors, orgs or users never changes the price. Records from every system you connect are added together, and that total sets your tier. Integration work built for your own system is a separate project; contact us for a quote.",
     link: { href: "/pricing", label: "See pricing" },
   },
   {

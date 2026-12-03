@@ -715,8 +715,8 @@ Content-Type: application/json
           <p>
             Pricing is based only on the total records you connect, added together across every
             system, in tiers set out on the pricing page. It does not depend on the number of
-            systems, connectors, orgs or users, or on how many runs you do. Records in free sandbox
-            or test environments do not count.
+            systems, connectors, orgs or users, or on how many runs you do. Every dataset in an
+            organization counts, test data included.
           </p>
           <h3>How usage is measured</h3>
           <p>
