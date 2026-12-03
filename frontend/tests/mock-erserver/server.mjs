@@ -3138,6 +3138,85 @@ const server = http.createServer((req, res) => {
       const job = (state.jobs[match[1]] ?? []).find((row) => row.id === match[2]);
       return job ? send(res, 200, job) : send(res, 404, { detail: "not found" });
     }
+    // What one run changed (`GET …/runs/{run_id}/entity-events`, #1523): a
+    // keyset page of the entity events the run emitted, by `seq`. A reconciling
+    // run that finished reports, in `finish`'s output, 3 created, 2
+    // member_added and 1 merged (`mockReport`); this serves those same six,
+    // on the org's own golden records so each links somewhere real, followed
+    // by any event a journey wrote for that run. Filtered by `event_type` and
+    // paged by `limit`/`cursor`, as the server does.
+    if (
+      (match = /^\/v1\/orgs\/([^/]+)\/datasets\/(?:[^/]+)\/runs\/([^/]+)\/entity-events$/.exec(
+        path,
+      )) &&
+      req.method === "GET"
+    ) {
+      const [, org, runId] = match;
+      const job = (state.jobs[org] ?? []).find((row) => row.id === runId || row.run_id === runId);
+      if (!job) return send(res, 404, { detail: "no such run" });
+      const ids = (state.golden[org] ?? []).map((row) => row.id);
+      const entity = (index) => ids[index % Math.max(ids.length, 1)] ?? `E-${String(1042 + index)}`;
+      const at = "2026-01-01 00:03:12";
+      const reconciles = MOCK_STAGES[job.kind]?.includes("reconcile") && job.state === "succeeded";
+      const fixture = reconciles
+        ? [
+            {
+              event_type: "created",
+              entity_id: entity(0),
+              details: { member_keys: ["crm:7", "billing:7"] },
+            },
+            { event_type: "created", entity_id: entity(1), details: { member_keys: ["crm:8"] } },
+            {
+              event_type: "created",
+              entity_id: entity(2),
+              details: { member_keys: ["erp:9", "crm:9"] },
+            },
+            {
+              event_type: "member_added",
+              entity_id: entity(3),
+              details: { member_keys: ["billing:3"] },
+            },
+            {
+              event_type: "member_added",
+              entity_id: entity(4),
+              details: { member_keys: ["erp:4"] },
+            },
+            {
+              event_type: "merged",
+              entity_id: entity(5),
+              details: { member_keys: ["crm:5"], merged_into: entity(3) },
+            },
+          ]
+        : [];
+      const written = Object.values(state.entityEvents)
+        .flat()
+        .filter((event) => event.run_id === runId);
+      const all = [...fixture, ...written].map((event, index) => ({
+        id: event.id ?? `01jmrunevent${runId.slice(-6)}${String(index).padStart(4, "0")}`,
+        seq: index + 1,
+        run_id: runId,
+        entity_id: event.entity_id ?? entity(index),
+        event_type: event.event_type,
+        details: event.details ?? {},
+        occurred_at: at,
+      }));
+      const eventType = url.searchParams.get("event_type");
+      const after = Number(url.searchParams.get("cursor") ?? "0") || 0;
+      const limit = Math.min(
+        Math.max(Number(url.searchParams.get("limit") ?? "100") || 100, 1),
+        200,
+      );
+      const matching = all.filter(
+        (event) => event.seq > after && (eventType === null || event.event_type === eventType),
+      );
+      const items = matching.slice(0, limit);
+      return send(res, 200, {
+        items,
+        next_cursor: matching.length > limit ? String(items.at(-1)?.seq ?? after) : null,
+        run_id: runId,
+        snapshot: 12,
+      });
+    }
     // The task ledger: one row per task per try (batch-orchestration-design
     // §4.2). Derived from the job rather than stored, so a mock job always has
     // a coherent ledger: the stages of its kind, with everything before the

@@ -242,3 +242,29 @@ test.describe("the run that explains itself", () => {
     );
   });
 });
+
+// #1523: the list behind the clustering station's line. The watch org's
+// finished run reports 3 created, 2 member_added and 1 merged, and its events
+// read back as sentences, each linking to the entity it changed.
+test.describe("what a run changed", () => {
+  test("lists the run's entity changes by kind, each linked to its record", async ({
+    page,
+  }, testInfo) => {
+    const org = watchOrg(testInfo.project.name);
+    await login(page, USERS.steward);
+    await page.goto(`/${org}/${DS}/runs/${WATCH_DONE_JOB}`);
+    const card = page.getByTestId("run-changes");
+    await expect(card).toBeVisible();
+    await expect(page.getByTestId("run-changes-all")).toContainText("6");
+    await expect(page.getByTestId("run-changes-created")).toContainText("New 3");
+    const list = page.getByTestId("run-changes-list");
+    await expect(list.locator("li")).toHaveCount(6);
+    await expect(list).toContainText("Created with crm:7 and billing:7");
+    await expect(list.getByRole("link").first()).toHaveAttribute("href", /\/records\//);
+
+    await page.getByTestId("run-changes-merged").click();
+    await expect(page.getByTestId("run-changes-merged")).toHaveAttribute("aria-pressed", "true");
+    await expect(list.locator("li")).toHaveCount(1);
+    await expect(list).toContainText("merged into");
+  });
+});
