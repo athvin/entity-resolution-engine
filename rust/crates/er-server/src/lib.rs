@@ -84,6 +84,7 @@ use std::sync::{Arc, Mutex};
 
 use er_config::{Config, config_hash, load_config_str};
 
+use axum::Extension;
 use axum::Json;
 use axum::Router;
 use axum::body::Body;
@@ -685,6 +686,24 @@ fn compose_actor(credential: &str, user: Option<String>) -> String {
     }
 }
 
+/// Marks a route whose handler reuses what key authentication fetched
+/// ([`KeyAuth`]). Opt-in per route, so every other route still drops the
+/// authenticating connection as soon as the key is checked (#1429).
+#[derive(Clone, Copy)]
+struct ReuseKeyAuth;
+
+/// What key authentication already fetched, for a handler on a
+/// [`ReuseKeyAuth`] route: the open Postgres connection and the key's org row.
+/// Reconnecting and re-reading the org cost a second TLS handshake and a query
+/// on every resolve (#1429).
+#[derive(Clone)]
+struct KeyAuth {
+    client: std::sync::Arc<tokio_postgres::Client>,
+    org: std::sync::Arc<pg::OrgDetail>,
+    /// How long the key took to check, connection included.
+    auth_ms: f64,
+}
+
 impl FromRequestParts<AppState> for Principal {
     type Rejection = (StatusCode, Json<Value>);
 
@@ -727,6 +746,7 @@ impl FromRequestParts<AppState> for Principal {
         let Some(dsn) = &state.dsn else {
             return Err(unauthorized("invalid credential"));
         };
+        let authenticating = std::time::Instant::now();
         let client = pg::connect(dsn).await.map_err(|e| {
             (
                 StatusCode::INTERNAL_SERVER_ERROR,
@@ -739,8 +759,8 @@ impl FromRequestParts<AppState> for Principal {
             {
                 // Principal.org carries the org NAME (the routing handle every
                 // guard compares against); keys store the org's id.
-                let org_name = match pg::get_org_by_id(&client, &org_id).await {
-                    Ok(Some(o)) => o.name,
+                let org_row = match pg::get_org_by_id(&client, &org_id).await {
+                    Ok(Some(o)) => o,
                     Ok(None) => return Err(unauthorized("invalid credential")),
                     Err(e) => {
                         return Err((
@@ -749,14 +769,21 @@ impl FromRequestParts<AppState> for Principal {
                         ));
                     }
                 };
-                Ok(Principal {
+                let principal = Principal {
                     // Role and org come from the KEY, never from the header.
                     actor: compose_actor(&format!("key:{key_id}"), forwarded_actor(parts)),
-                    org: Some(org_name),
+                    org: Some(org_row.name.clone()),
                     role: Role::parse(&role).unwrap_or(Role::Viewer),
                     trace_context: forwarded_traceparent(parts),
+                };
+                if parts.extensions.get::<ReuseKeyAuth>().is_some() {
+                    parts.extensions.insert(KeyAuth {
+                        client: std::sync::Arc::new(client),
+                        org: std::sync::Arc::new(org_row),
+                        auth_ms: authenticating.elapsed().as_secs_f64() * 1000.0,
+                    });
                 }
-                .on_request_span())
+                Ok(principal.on_request_span())
             }
             Ok(_) => Err(unauthorized("invalid credential")),
             Err(e) => Err((
@@ -8778,10 +8805,12 @@ struct ResolveIn {
 /// write nothing (#1365).
 async fn resolve_record(
     principal: Principal,
+    key_auth: Option<Extension<KeyAuth>>,
     State(state): State<AppState>,
     Path((org, ds)): Path<(String, String)>,
     Json(body): Json<ResolveIn>,
 ) -> impl IntoResponse {
+    let handling = std::time::Instant::now();
     if let Err(e) = guard(&principal, &org, Role::Viewer) {
         return e.into_response();
     }
@@ -8803,32 +8832,56 @@ async fn resolve_record(
     let Some(dsn) = &state.dsn else {
         return detail_err(StatusCode::NOT_IMPLEMENTED, "resolve requires Postgres");
     };
-    let client = match connect_pg(dsn).await {
-        Ok(c) => c,
-        Err(r) => return *r,
-    };
-    let org_row = match pg::get_org(&client, &org).await {
-        Ok(Some(o)) if o.state == "active" => o,
-        Ok(Some(o)) => {
-            return detail_err(
-                StatusCode::CONFLICT,
-                format!("org '{org}' is {}; resolve needs an active org", o.state),
-            );
+    // The key's own connection and org row when it authenticated this request
+    // (the guard has already held its org to the path's); otherwise, an
+    // operator, a connection and a read of its own.
+    let auth_ms = key_auth.as_ref().map(|Extension(k)| k.auth_ms);
+    let (client, org_row) = match key_auth {
+        Some(Extension(k)) if k.org.name == org => (k.client, k.org),
+        _ => {
+            let client = match connect_pg(dsn).await {
+                Ok(c) => c,
+                Err(r) => return *r,
+            };
+            match pg::get_org(&client, &org).await {
+                Ok(Some(o)) => (std::sync::Arc::new(client), std::sync::Arc::new(o)),
+                Ok(None) => return detail_err(StatusCode::NOT_FOUND, format!("no org '{org}'")),
+                Err(e) => return pg_err(e),
+            }
         }
-        Ok(None) => return detail_err(StatusCode::NOT_FOUND, format!("no org '{org}'")),
-        Err(e) => return pg_err(e),
     };
+    if org_row.state != "active" {
+        return detail_err(
+            StatusCode::CONFLICT,
+            format!(
+                "org '{org}' is {}; resolve needs an active org",
+                org_row.state
+            ),
+        );
+    }
     let env = match dataset_or_404(&client, &org_row, &ds).await {
         Ok(d) => d.env,
         Err(r) => return *r,
     };
+    drop(client);
+    let looked_up = handling.elapsed();
     let limit = body.limit.unwrap_or(10).clamp(1, 100);
     let source = body.source.clone();
     let record = body.record.clone();
 
-    match er_obs::spawn_blocking_in_span(move || resolve_blocking(&env, &source, &record, limit))
-        .await
-    {
+    let resolved =
+        er_obs::spawn_blocking_in_span(move || resolve_blocking(&env, &source, &record, limit))
+            .await;
+    // One event per call with where the handler's time went, beside
+    // er_cli's `resolve timings` for the resolve itself (#1429).
+    let ms = |d: std::time::Duration| d.as_secs_f64() * 1000.0;
+    tracing::info!(
+        auth_ms,
+        lookup_ms = ms(looked_up),
+        blocking_ms = ms(handling.elapsed().saturating_sub(looked_up)),
+        "resolve request timings"
+    );
+    match resolved {
         Ok(Ok(body)) => Json::<er_cli::ResolveResult>(body).into_response(),
         Ok(Err((status, msg))) => detail_err(status, msg),
         Err(e) => detail_err(
@@ -17525,7 +17578,10 @@ fn build_routes(state: AppState) -> Router {
         .route(
             "/v1/orgs/{org}/datasets/{ds}/resolve",
             post(resolve_record)
-                .layer(axum::extract::DefaultBodyLimit::max(RESOLVE_MAX_BODY_BYTES)),
+                .layer::<_, std::convert::Infallible>(axum::extract::DefaultBodyLimit::max(
+                    RESOLVE_MAX_BODY_BYTES,
+                ))
+                .layer(Extension(ReuseKeyAuth)),
         )
         .route(
             "/v1/orgs/{org}/datasets/{ds}/records/ingest",

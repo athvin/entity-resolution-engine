@@ -477,6 +477,17 @@ async fn a_tenant_configures_ingests_resolves_and_reads_back_with_its_own_key() 
     )
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    // The handler reuses the key's own connection and org row (#1429); an
+    // unknown dataset is still the scope-safe 404.
+    let (status, missing) = json_call(
+        &router,
+        "POST",
+        &base.replace("/datasets/default", "/datasets/no-such-dataset/resolve"),
+        &key,
+        Some(json!({"source": "crm", "record": {"crm_id": "x"}})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{missing}");
 
     // --- 5. A redelivery is accepted and changes nothing --------------------
     let reply = upload("billing").await;
