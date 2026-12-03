@@ -50,6 +50,9 @@ const STEPS = ["Sample", "Profile", "Map", "Identity", "Review"] as const;
 const MAX_IMPORT_BYTES = 256 * 1024 * 1024;
 
 /** The activation pipeline's phases, in order; retries re-enter at the failed one. */
+/** A run id no job has, used only to load the run page's code ahead of time. */
+const RUN_PAGE_PREFETCH = "prefetch";
+
 /** `done` is after the last step: the sample's run was accepted and the page is leaving. */
 type ActivationPhase = "draft" | "publish" | "upload" | "done";
 const ACTIVATION_PHASES: ActivationPhase[] = ["draft", "publish", "upload", "done"];
@@ -361,6 +364,15 @@ export function NewSourceWizard({ org }: { org: string }) {
   /** The activate pipeline, re-enterable at the phase a retry names. */
   async function activate(from: ActivationPhase = "draft") {
     setError(null);
+    // Load the run page's code while the requests below are in flight. The
+    // morph into it pairs only if that page renders its header in the
+    // navigation's first commit; a page whose code is not loaded yet suspends
+    // first, and no pair forms (Next, "Designing view transitions"). A watch
+    // <Link> has this done by its viewport prefetch; a pushed route does not.
+    // The page's code is the same for every run, so a placeholder id loads it
+    // before the real one exists. It raises the share of loaded runs that
+    // pair; it does not make the morph certain (see motion.md).
+    router.prefetch(`/${org}/${ds}/runs/${RUN_PAGE_PREFETCH}`);
     let version = draftVersion;
     if (from === "draft") {
       setActivation({ phase: "draft", running: true, error: null });
