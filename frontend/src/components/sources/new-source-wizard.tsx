@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useQueryClient } from "@tanstack/react-query";
@@ -157,6 +157,16 @@ export function NewSourceWizard({ org }: { org: string }) {
   const [landing, setLanding] = useState<string | null>(null);
   // Steps enter when the reader moves between them, never on first load
   // (motion.md, "Seen while watching").
+  // The activation card replaces the review step, which on a phone was read
+  // scrolled down to its button: bring the card into view, at once, so the
+  // reader sees the requests land, and so its morph into the run can pair.
+  // React leaves out a view-transition pair that is off screen, and with the
+  // card above the viewport no transition started at all (#1524).
+  const activationRef = useRef<HTMLDivElement>(null);
+  const activating = activation !== null;
+  useEffect(() => {
+    if (activating) activationRef.current?.scrollIntoView({ block: "start", behavior: "instant" });
+  }, [activating]);
   const stepSeen = useObservedChange(step);
   const stepIn = stepSeen > 0 ? "animate-rise-in" : undefined;
   useEffect(() => {
@@ -404,6 +414,9 @@ export function NewSourceWizard({ org }: { org: string }) {
     try {
       const result = await importFile.mutateAsync({ source: state.name, file: state.file });
       setActivation({ phase: "done", running: false, error: null });
+      // A watch <Link> has prefetched its run by the time it is clicked; a
+      // pushed route has not, so ask for it while the row is read.
+      router.prefetch(`/${org}/${ds}/runs/${result.job.id}`);
       // Hold the run's row before leaving, so its page renders its header in
       // the navigation's first commit: that is what pairs the morph (#1351).
       // A failed read only costs the morph, never the navigation.
@@ -436,6 +449,7 @@ export function NewSourceWizard({ org }: { org: string }) {
     ];
     return (
       <div
+        ref={activationRef}
         className="mx-auto flex w-full max-w-xl min-w-0 flex-col gap-4"
         data-testid="wizard-activate"
       >
