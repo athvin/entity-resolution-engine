@@ -20,6 +20,7 @@ import {
 import { queryKeys } from "@/lib/query/keys";
 import { useObservedChange } from "@/lib/use-motion";
 import { cn } from "@/lib/utils";
+import { isLiveTry } from "@/lib/domain/pipeline";
 import { entityChangeLine } from "@/lib/domain/run-steps";
 import { RunSteps } from "./run-steps";
 import { RunChanges } from "./run-changes";
@@ -76,7 +77,7 @@ export function JobDetail({ org, jobId }: { org: string; jobId: string }) {
   const runId = (data as { run_id?: string | null }).run_id ?? null;
   const ledger = tasks.data ?? [];
   const live = (taskId: string) =>
-    ledger.find((task) => task.task_id === taskId && task.live !== false);
+    ledger.find((task) => task.task_id === taskId && isLiveTry(task));
   const trainTask = live("train");
   const training = trainTask?.state === "succeeded" ? trainTask.facts?.training : undefined;
   const finishTask = live("finish");
