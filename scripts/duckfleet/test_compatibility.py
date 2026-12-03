@@ -1,7 +1,13 @@
 """Negative tests: a partial or lossy probe must never report compatibility."""
 import unittest
 import pyarrow as pa
-from compatibility import EXPECTED_PROBES, decision, equal
+from compatibility import EXPECTED_PROBES, decision, equal, extension_bundle
+
+BUNDLE = """\
+httpfs f71cfdb4bf /opt/duckdb/extensions/v2.0.1/linux_arm64/httpfs.duckdb_extension
+icu v2.0.1 (BUILT-IN)
+PASS: offline 2.0.1 extensions, ICU calendar/collation behavior, and repository lockdown
+"""
 
 
 class CompatibilityGate(unittest.TestCase):
@@ -33,6 +39,19 @@ class CompatibilityGate(unittest.TestCase):
             with self.subTest(schema=changed.schema):
                 with self.assertRaises(AssertionError):
                     equal(expected, changed)
+
+    def test_verified_extension_bundle_is_recorded(self):
+        self.assertEqual(extension_bundle(BUNDLE), [
+            {'extension_name': 'httpfs', 'extension_version': 'f71cfdb4bf',
+             'install_path': '/opt/duckdb/extensions/v2.0.1/linux_arm64/httpfs.duckdb_extension'},
+            {'extension_name': 'icu', 'extension_version': 'v2.0.1', 'install_path': '(BUILT-IN)'},
+        ])
+
+    def test_unverified_extension_bundle_is_refused(self):
+        for text in ('', BUNDLE.rsplit('PASS', 1)[0], 'PASS: nothing listed\n'):
+            with self.subTest(text=text):
+                with self.assertRaises(AssertionError):
+                    extension_bundle(text)
 
     def test_small_numeric_drift_is_detected(self):
         with self.assertRaises(AssertionError):

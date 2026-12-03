@@ -75,5 +75,7 @@ This resolves that defect.
 cancellation and cleanup checks pass. `local_snapshot` and `remote_snapshot` are
 both 2, and the worker has zero open sessions after close. The retained
 `duckfleet-read-evidence.json` records the upstream source and actual image.
-Compose does not establish live AWS isolation or production equivalence; the
+#1553 reran it unchanged at `d3a2ec72` with the same results. The read sends
+only generated SQL against the worker's lake, so upstream's worker-SQL lockdown
+does not touch it. Compose does not establish live AWS isolation or production equivalence; the
 rollout gates remain in #1134.

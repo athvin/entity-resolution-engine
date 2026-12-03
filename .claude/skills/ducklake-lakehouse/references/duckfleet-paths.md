@@ -40,7 +40,10 @@ fence and receipt still govern that recovery.
 ## Compatibility and rollout boundaries
 
 #1169 qualified the remote rows above against upstream `778dbe02` on DuckDB
-2.0.1 with DuckLake 1.0. It did not qualify full-pipeline remote execution,
+2.0.1 with DuckLake 1.0, and #1553 re-qualified them unchanged at `d3a2ec72`,
+the first pin with upstream's worker-SQL lockdown
+(`duckfleet-compatibility.md`, "Requalification at d3a2ec72").
+Neither qualified full-pipeline remote execution,
 production rollout, AWS bucket policy, provider economics or every nested type.
 #1134 owns customer-scoped API workflow, deployment/retention checks, measured
 thresholds, operational ownership and the go/no-go decision.

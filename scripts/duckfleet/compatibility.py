@@ -86,6 +86,23 @@ def digest(table):
     return hashlib.sha256(json.dumps(table.to_pylist(), sort_keys=True, default=str).encode()).hexdigest()
 
 
+def extension_bundle(text):
+    """Parse the pinned image's `duckfleet-server --extension-bundle` report.
+
+    Worker SQL has no filesystem access, so `duckdb_extensions()` is refused
+    remotely. The image's engine-security role lists the same pins the worker
+    re-verifies at boot, and ends with a PASS line only when they hold.
+    """
+    lines = text.strip().splitlines()
+    if not lines or not lines[-1].startswith('PASS:'):
+        raise AssertionError('extension bundle did not verify: ' + text[-200:])
+    rows = [dict(zip(('extension_name', 'extension_version', 'install_path'), line.split()))
+            for line in lines[:-1] if len(line.split()) == 3]
+    if not rows:
+        raise AssertionError('extension bundle listed no extensions')
+    return sorted(rows, key=lambda row: row['extension_name'])
+
+
 def scalar(backend, sql, params=None):
     return backend.query(sql, params).column(0)[0].as_py()
 
@@ -165,6 +182,45 @@ def lake_semantics(backend, attach):
     return {'snapshot_rows': old, 'live_rows': live, 'rollback_rows': rolled, 'read_only': True}
 
 
+def worker_lake_semantics(backend):
+    """Snapshot, commit and rollback on the worker's own PostgreSQL-metadata `lake`.
+
+    Worker SQL may not attach a catalog of its own: upstream refuses Postgres
+    attaches by configuration, which is the boundary ER's remote paths rely on.
+    A unique schema keeps the probe's table apart from anything else in `lake`.
+    """
+    catalog_version = scalar(backend, "SELECT value FROM lake.options() WHERE option_name='version'")
+    if catalog_version != '1.0':
+        raise AssertionError(f'worker lake catalog version {catalog_version}')
+    schema = 'compat_' + uuid.uuid4().hex
+    table = f'lake.{schema}.records'
+    backend.query(f'CREATE SCHEMA lake.{schema}')
+    backend.query('CREATE TEMP TABLE scratch_input AS SELECT 1::BIGINT id')
+    backend.query('BEGIN')
+    backend.query(f'CREATE TABLE {table} AS SELECT * FROM scratch_input')
+    backend.query('COMMIT')
+    version = scalar(backend, "SELECT max(snapshot_id) FROM ducklake_snapshots('lake')")
+    backend.query('BEGIN')
+    backend.query(f'INSERT INTO {table} VALUES (2)')
+    backend.query('COMMIT')
+    old = scalar(backend, f'SELECT count(*) FROM {table} AT (VERSION => {version})')
+    live = scalar(backend, f'SELECT count(*) FROM {table}')
+    backend.query('BEGIN')
+    backend.query(f'INSERT INTO {table} VALUES (3)')
+    backend.query('ROLLBACK')
+    rolled = scalar(backend, f'SELECT count(*) FROM {table}')
+    if (old, live, rolled) != (1, 2, 2):
+        raise AssertionError(f'snapshot/commit/rollback counts: {(old, live, rolled)}')
+    # Fixed disposable Compose-only credentials, never a customer DSN.
+    refusal = error_text(backend, "ATTACH 'ducklake:postgres:host=postgres dbname=lake user=duckfleet_catalog password=local-lake-catalog-password' AS compat_lake (DATA_PATH 's3://duckfleet/compat/', DUCKLAKE_VERSION '1.0')")
+    if 'disabled' not in refusal:
+        raise AssertionError('a foreign catalog attach was not refused by configuration: ' + refusal)
+    backend.query(f'DROP TABLE {table}')
+    backend.query(f'DROP SCHEMA lake.{schema}')
+    return {'catalog_version': catalog_version, 'snapshot_rows': old, 'live_rows': live,
+            'rollback_rows': rolled, 'foreign_attach': 'refused by configuration'}
+
+
 EXPECTED_PROBES = {
     'baseline_version_matches_repo', 'engine_version_alignment', 'bound_parameters_and_arrow_types',
     'bound_float_roundtrip', 'session_temp_isolation', 'golden_tolerance_parity', 'exact_scoring_parity',
@@ -184,10 +240,11 @@ def run(args):
     report = {'decision': 'no-go', 'probes': [], 'limitations': [
         'Discovery replays captured model SQL; it does not exercise the Rust task executor or generated adapter.',
         'The Python baseline uses the same released engine version; it does not prove every bundled Rust build feature.',
-        'Cross-build floating-point scoring is held to 1e-12; each backend must be byte-identical on rerun.',
+        'Cross-build scoring is compared bit-for-bit against a same-platform baseline; each backend must be byte-identical on rerun.',
         'Interactive results above 100000 rows/16MiB are explicitly refused; durable jobs carry larger results.',
         'Native 2.0.1 JSON extraction returns NULL, / by zero returns infinity, and % by zero is rejected; no compatibility bridge is enabled.',
         'pgwire nested/binary output requires an explicit VARCHAR cast; generated ER reads use scalar Arrow results.',
+        "Worker SQL cannot attach catalogs or read the filesystem, so the remote lake probe uses the worker's own lake and cannot exercise a read-only re-attach; extension versions come from the image's engine-security bundle.",
         'Synthetic disposable data only; no production isolation or performance claim.'],
         'baseline_engine': duckdb.__version__, 'python_arrow': pa.__version__,
         'duckfleet_revision': args.duckfleet_revision,
@@ -214,9 +271,9 @@ def run(args):
         return expected
     probe('baseline_version_matches_repo', baseline_version)
     try:
+        report['extensions'] = extension_bundle(args.remote_extensions.read_text())
         with Remote(args.url, os.environ['DUCKFLEET_TOKEN']) as remote:
             report['remote_engine'] = scalar(remote, 'SELECT version()')
-            report['extensions'] = remote.query('SELECT extension_name, extension_version FROM duckdb_extensions() WHERE loaded ORDER BY extension_name').to_pylist()
 
             def versions():
                 if report['remote_engine'].lstrip('v') != duckdb.__version__:
@@ -311,10 +368,7 @@ def run(args):
             probe('baseline_lake_semantics', local_lake)
 
             def remote_lake():
-                # Fixed disposable Compose-only credentials, never a customer DSN.
-                suffix = uuid.uuid4().hex
-                attach = f"ATTACH 'ducklake:postgres:host=postgres dbname=lake user=duckfleet_catalog password=local-lake-catalog-password' AS compat_lake (DATA_PATH 's3://duckfleet/compat/{suffix}/', METADATA_SCHEMA 'compat_{suffix}', DUCKLAKE_VERSION '1.0')"
-                return lake_semantics(remote, attach)
+                return worker_lake_semantics(remote)
             probe('postgres_metadata_schema_and_lake_semantics', remote_lake)
 
             def native_201():
@@ -377,6 +431,8 @@ if __name__ == '__main__':
     parser.add_argument('--url', required=True)
     parser.add_argument('--duckfleet-revision', required=True)
     parser.add_argument('--output', type=Path, required=True)
+    parser.add_argument('--remote-extensions', type=Path, required=True,
+                        help="the pinned image's engine-security --extension-bundle output")
     parser.add_argument('--disposable-compose', action='store_true', required=True,
                         help='acknowledge this target is a disposable upstream Compose stack')
     raise SystemExit(run(parser.parse_args()))

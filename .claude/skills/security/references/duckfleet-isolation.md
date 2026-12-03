@@ -151,18 +151,29 @@ revocation and fixed non-secret errors. Terraform mock tests cover disjoint
 object/list grants and the namespace recipe; the existing runner tests prove
 the complete Pod Identity trust tuple and restricted KMS use.
 
-Run `PYTHON=python3.12 bash scripts/duckfleet/run-isolation.sh` for three
-**disposable** deployments. It tests distinct catalog/artifact sentinels, foreign
-credential/read/write refusals, foreign session read/delete and query-history refusals in
-all six directions, and absence of tokens from persisted history. This local
-probe does not establish live AWS IAM or EKS NetworkPolicy behavior.
+Run `bash scripts/duckfleet/run-isolation.sh` (it needs Docker and `uv`) for three
+**disposable** deployments. It tests:
+
+- distinct catalog and lake-object sentinels;
+- refusal of any worker-SQL object write outside the lake;
+- foreign credential, read and write refusals;
+- foreign session read/delete and query-history refusals in all six directions;
+- absence of tokens from persisted history.
+
+This local probe does not establish live AWS IAM or EKS NetworkPolicy behavior.
 
 The reused upstream implementation is pinned to
-[778dbe02](https://github.com/athvin/duck-fleet/tree/778dbe023203570f55e1265a91d4ec26885b250a),
+[d3a2ec72](https://github.com/athvin/duck-fleet/tree/d3a2ec72394b7c26c41daac1954e0608a8ecbffb),
 including `scripts/provision-namespace.sh`, `infra/helm/duckfleet/templates/network.yaml`,
 `identities.yaml`, and `server/src/credentials.rs`. #1169 reran the disposable
-proof on DuckDB 2.0.1: every directional credential, write, history and session
-refusal passed, with independent sentinels and no credential in history. No
+proof on DuckDB 2.0.1 at `778dbe02`: every directional credential, write,
+history and session refusal passed, with independent sentinels and no
+credential in history. #1553 repeated it at `d3a2ec72` with the same result.
+
+From that revision, upstream's worker-SQL lockdown refuses any object write
+outside the lake. The object sentinel is therefore the sentinel table's own
+lake data file, and the harness asserts that the old
+`COPY … TO 's3://…/artifacts/…'` is refused by configuration. No
 shared-deployment multi-tenant authorization claim is made. The HTTP adapter
 (#1130) and task integration (#1132) must use the resolver before any remote
 request. Live cross-dataset object/catalog/network probes and production

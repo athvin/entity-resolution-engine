@@ -388,7 +388,7 @@ ci-speed-check:
 	bash scripts/ci/pass-gate-test.sh
 
 # Disposable upstream integration discovery; exit 1 records a no-go, not a skip.
-# Requires Docker and Python >= 3.11. PYTHON selects the interpreter.
+# Requires Docker and uv; the runners pin Python 3.12 through `uv run`.
 check-duckfleet-compat:
 	bash scripts/duckfleet/run-compatibility.sh
 
