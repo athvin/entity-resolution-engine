@@ -3217,6 +3217,24 @@ const server = http.createServer((req, res) => {
         snapshot: 12,
       });
     }
+    // Connected records against the record allowance (`GET /v1/orgs/{org}/usage`,
+    // #518, #1522), in the server's `OrgUsage` shape. Every fixture org is
+    // unlimited, so no dashboard grows an allowance nudge; the over-allowance
+    // and refusing states are exercised by stubbing the BFF route in the specs
+    // and by the component tests.
+    if ((match = /^\/v1\/orgs\/([^/]+)\/usage$/.exec(path)) && req.method === "GET") {
+      const records = 812;
+      return send(res, 200, {
+        unit: "records",
+        records,
+        allowance: null,
+        remaining: null,
+        over_allowance: false,
+        limit: null,
+        at_limit: false,
+        datasets: [{ name: "default", records, snapshot: 12 }],
+      });
+    }
     // The task ledger: one row per task per try (batch-orchestration-design
     // §4.2). Derived from the job rather than stored, so a mock job always has
     // a coherent ledger: the stages of its kind, with everything before the

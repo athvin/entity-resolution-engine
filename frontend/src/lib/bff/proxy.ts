@@ -191,6 +191,10 @@ function mapUpstreamError(status: number, detail: string): BffFailure {
     401: ["internal", 502], // our stored credential was rejected — a BFF fault, not the user's
     403: ["forbidden", 403],
     404: ["not_found", 404],
+    // The org's record allowance and its soft buffer are used. A customer
+    // state with its own remedy (raise the allowance), never a BFF fault: it
+    // used to fall through to 502 "internal" (#1522).
+    402: ["allowance_reached", 402],
     409: [conflictCode(detail), 409],
     413: ["payload_too_large", 413],
     422: ["validation", 422],

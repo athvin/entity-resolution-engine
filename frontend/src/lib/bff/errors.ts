@@ -3,6 +3,8 @@
  * switch surface; the mapping from erserver statuses lands with the proxy (M1):
  * 401→unauthorized, 403→forbidden, 404→not_found,
  * 409→org_not_active|dataset_not_active|writer_locked|conflict,
+ * 402→allowance_reached (the org's record allowance and its buffer are
+ * used; new deliveries are refused until it is raised, #1522),
  * 413→payload_too_large, 422→validation (with JSON pointer),
  * 503→lake_unavailable, and the fresh-tenant import failure surfaces as
  * training_required.
@@ -20,6 +22,7 @@ export const BFF_ERROR_CODES = [
   "writer_locked",
   "conflict",
   "payload_too_large",
+  "allowance_reached",
   "validation",
   "lake_unavailable",
   "training_required",

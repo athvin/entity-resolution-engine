@@ -4093,9 +4093,21 @@ export interface components {
              * @description The allowance; null is unlimited.
              */
             allowance?: number | null;
-            /** @description True once `records >= allowance`: new deliveries are refused with 402. */
+            /** @description True once `records >= limit`: new deliveries are refused with 402. */
             at_limit: boolean;
             datasets: components["schemas"]["DatasetUsage"][];
+            /**
+             * Format: int64
+             * @description Where new deliveries start to be refused: the allowance plus its
+             *     soft buffer (`ALLOWANCE_BUFFER_PERCENT`). Null when unlimited.
+             */
+            limit?: number | null;
+            /**
+             * @description True once `records > allowance`: the org is inside its soft buffer.
+             *     Deliveries are still accepted until `limit`; this is the moment to
+             *     raise the allowance, not a refusal (#1522).
+             */
+            over_allowance: boolean;
             /** Format: int64 */
             records: number;
             /**

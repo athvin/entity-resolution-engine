@@ -17,6 +17,7 @@ export function SettingsNav({ org }: { org: string }) {
     { href: `/${org}/${ds}/settings/models`, label: "Models" },
     { href: `/${org}/settings/webhooks`, label: "Webhooks" },
     { href: `/${org}/settings/api-keys`, label: "API keys" },
+    { href: `/${org}/settings/usage`, label: "Usage" },
     { href: `/${org}/settings/ai`, label: "AI" },
     { href: `/${org}/settings/members`, label: "Members" },
     { href: `/${org}/settings/profile`, label: "Profile" },

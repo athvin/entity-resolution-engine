@@ -20068,6 +20068,7 @@
         "required": [
           "unit",
           "records",
+          "over_allowance",
           "at_limit",
           "datasets"
         ],
@@ -20082,13 +20083,25 @@
           },
           "at_limit": {
             "type": "boolean",
-            "description": "True once `records >= allowance`: new deliveries are refused with 402."
+            "description": "True once `records >= limit`: new deliveries are refused with 402."
           },
           "datasets": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/DatasetUsage"
             }
+          },
+          "limit": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Where new deliveries start to be refused: the allowance plus its\nsoft buffer (`ALLOWANCE_BUFFER_PERCENT`). Null when unlimited."
+          },
+          "over_allowance": {
+            "type": "boolean",
+            "description": "True once `records > allowance`: the org is inside its soft buffer.\nDeliveries are still accepted until `limit`; this is the moment to\nraise the allowance, not a refusal (#1522)."
           },
           "records": {
             "type": "integer",
