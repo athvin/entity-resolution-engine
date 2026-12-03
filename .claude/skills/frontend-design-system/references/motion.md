@@ -168,6 +168,14 @@ way a "watch" link does (#1524):
   row first is the point: the run page then renders its header in the
   navigation's first commit, which is what lets the pair morph. Without it the
   page opened on a skeleton and nothing could pair.
+- **A morph's source must be on screen.** React leaves a view-transition pair
+  out when its element is outside the viewport, and when every other name
+  resolves to `none` it starts no transition at all. On a phone the review
+  step is read scrolled down to its button, so the activation card that
+  replaced it rendered above the viewport and the morph silently never ran
+  (desktop's shorter page hid this). The card now scrolls into view, instantly,
+  when activation starts. Any source that appears in place of something the
+  reader scrolled through needs the same.
 - **The config studio's publish card** follows each job the publish queued on
   its compact rail (`JobFollow`), with "watch →" opening it into its page.
 - **The dashboard's onboarding checklist** marks a step that is seen to
