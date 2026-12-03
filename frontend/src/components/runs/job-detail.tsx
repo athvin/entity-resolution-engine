@@ -22,6 +22,7 @@ import { useObservedChange } from "@/lib/use-motion";
 import { cn } from "@/lib/utils";
 import { entityChangeLine } from "@/lib/domain/run-steps";
 import { RunSteps } from "./run-steps";
+import { RunChanges } from "./run-changes";
 import { TrainingCard } from "./training-card";
 import { StateChip } from "./runs-content";
 import { TaskList } from "./task-list";
@@ -30,6 +31,14 @@ import { jobKindLabel } from "@/lib/domain/run-kinds";
 
 const ACTIVE = new Set(["queued", "dispatching", "running", "retrying", "canceling"]);
 const ROLE_RANK = { viewer: 0, steward: 1, admin: 2 } as const;
+
+/** Job kinds whose run reconciles, and so writes entity events to read back. */
+const RECONCILING_KINDS = new Set([
+  "run_all_full",
+  "run_all_incremental",
+  "correct",
+  "apply_corrections",
+]);
 
 /** Job kinds whose success means the corpus re-resolved — duplicates are fresh. */
 const RESOLVING_KINDS = new Set(["run_all_full", "run_all_incremental"]);
@@ -64,6 +73,7 @@ export function JobDetail({ org, jobId }: { org: string; jobId: string }) {
   const data = job.data;
   const run = runs.data?.find((row) => row.id === (data as { run_id?: string | null }).run_id);
   const role = effectiveRole(session.data, org);
+  const runId = (data as { run_id?: string | null }).run_id ?? null;
   const ledger = tasks.data ?? [];
   const live = (taskId: string) =>
     ledger.find((task) => task.task_id === taskId && task.live !== false);
@@ -146,6 +156,15 @@ export function JobDetail({ org, jobId }: { org: string; jobId: string }) {
       />
 
       {training && <TrainingCard training={training} org={org} ds={ds} />}
+
+      {data.state === "succeeded" && RECONCILING_KINDS.has(data.kind) && runId !== null && (
+        <RunChanges
+          org={org}
+          ds={ds}
+          runId={runId}
+          counts={finishTask?.state === "succeeded" ? finishTask.facts?.entityChanges : undefined}
+        />
+      )}
 
       {/* The ledger itself, try by try, with the steward's retry: the rail
        * above is the same rows read as a line. */}
