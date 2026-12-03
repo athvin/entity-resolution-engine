@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 
 import { Breadcrumbs, LastUpdated, PAGE_UPDATED, SHARE_IMAGE } from "@/components/marketing/seo";
 import { ApiStoryboard } from "@/components/marketing/docs/api-storyboard";
@@ -122,10 +123,12 @@ function DocsPageContent() {
             cookie is not a control-plane API credential.
           </p>
           <p>
-            Obtain your deployment’s API origin and an organization-scoped key from your
-            administrator. Public production API onboarding and a complete OpenAPI operation
-            contract are not yet established by this repository. The examples use environment
-            variables for your own configured deployment.
+            <strong>The public endpoint is not open yet.</strong> The contract is published, in
+            full, at <Link href="/docs/api">/docs/api</Link>, and an organization admin can create
+            keys under <em>Settings → API keys</em>; what is not yet available is an API origin a
+            customer can reach from outside DupeZero. Until it opens, the web application is how you
+            work with DupeZero, and the examples below use environment variables for the origin you
+            will be given.
           </p>
           <CodeExample label="Client environment">{`# Use the API origin supplied for your deployment, without a trailing slash.
 export ER_API_ORIGIN='https://your-api.example.com'
@@ -236,8 +239,9 @@ export ER_DATASET='contacts'
   -H "Authorization: Bearer $ER_API_KEY"`}</CodeExample>
           <p>
             This endpoint returns a bare JSON array, not an <code>items</code> envelope. Keep keys
-            in server-side integrations, rotate them through the operator-managed key lifecycle, and
-            use the least role your workflow needs.
+            in server-side integrations, rotate them yourself (an organization admin creates and
+            revokes keys under <em>Settings → API keys</em>), and use the least role your workflow
+            needs.
           </p>
         </section>
         <section id="configuration">
@@ -492,9 +496,9 @@ curl --fail-with-body -X POST "$ER_API_ORIGIN/v1/orgs/$ER_ORG/datasets/$ER_DATAS
             Three moments are distinct. A delivery is <strong>accepted</strong> when you hold its
             202 receipt; resolution is <strong>complete</strong> when that receipt’s job succeeds;
             and the results below are then the product — duplicate groups, golden records, lineage
-            and exports. Nothing is written back to your systems through this API: provider
-            writeback, such as merging records in Salesforce, is a separate, explicitly approved
-            integration.
+            and exports. Writing results back into your own systems is a separate step: for
+            Salesforce, merges, upserts and Lead conversions are previewed, approved and applied
+            through their own operations and journal, never as a side effect of a run.
           </p>
           <p>
             The golden-record list is an <strong>Apache Arrow IPC stream</strong>, not JSON. Read{" "}
@@ -622,10 +626,11 @@ curl --fail-with-body -X POST "$ER_API_ORIGIN/v1/orgs/$ER_ORG/datasets/$ER_DATAS
             contracts where supported.
           </p>
           <p>
-            <strong>ZoomInfo:</strong> the landing-page example shows a proposed custom integration
-            on both sides of the flow. This repository does not contain a verified ZoomInfo
-            connector. Read access, permitted write operations, field mappings, and account
-            entitlements must be established before promising a working read or write path.
+            <strong>Custom integrations:</strong> the landing-page example shows Google Sheets,
+            SFTP, Shopify, HubSpot and ZoomInfo as custom integrations, scoped and built with you.
+            None is a ready connector. Read access, permitted write operations, field mappings, and
+            account entitlements are established per customer before a read or write path is
+            promised.
           </p>
           <p>
             Webhook registration and delivery operations appear in the reference. Confirm configured
@@ -694,10 +699,10 @@ Content-Type: application/json
             replacement.
           </p>
           <p>
-            The generated OpenAPI schemas do not yet provide complete operation coverage or a
-            production compatibility guarantee. Pin your client to the deployed version and test the
-            complete workflow against that environment. No live-request console runs from this
-            public page.
+            The OpenAPI document declares every public operation and its error statuses, and a
+            release that would break the deployed contract is refused. Even so, pin your client to
+            the deployed version and test the complete workflow against that environment. No
+            live-request console runs from this public page.
           </p>
         </section>
         <section id="usage">

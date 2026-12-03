@@ -19,7 +19,9 @@ test.describe("marketing developer docs", () => {
       "schemas",
     ])
       await expect(page.locator(`#${id}`)).toBeAttached();
-    await expect(page.locator("#schemas")).toContainText("no operation definitions");
+    // The operation count is read from the public document, never typed (#1521).
+    await expect(page.locator("#schemas")).toContainText(/declares \d+ operations/);
+    await expect(page.locator("#overview")).toContainText("The public endpoint is not open yet.");
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
       true,
     );

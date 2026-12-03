@@ -33,8 +33,8 @@ const SCORED_BEATS = [
     title: "Clean the values first.",
     body: (
       <>
-        Emails lose their capitals and plus tags, phone numbers take one international format, and a
-        legal suffix you chose to ignore is dropped. The originals stay.{" "}
+        Emails lose their capitals and plus tags, US and Canadian phone numbers take one format, and
+        a legal suffix you chose to ignore is dropped. The originals stay.{" "}
         <a className="story-text-link" href="#cleanup">
           How values are cleaned
         </a>
@@ -128,7 +128,7 @@ export default function MatchingPage() {
         <Bullets
           items={[
             "Emails are lower-cased, plus tags are removed, and placeholder addresses are ignored.",
-            "Phone numbers are put in one international format.",
+            "US and Canadian phone numbers are put in one format.",
             "Names are normalised, and common nicknames are recognised, so Bob can match Robert.",
             "Addresses are split into parts, such as number and street, so they can be compared part by part.",
             "Words you choose to ignore, such as legal suffixes in company names, are dropped.",
@@ -149,7 +149,7 @@ export default function MatchingPage() {
             },
             {
               title: "Places",
-              body: "Address parts compared one by one, or two locations within a set distance.",
+              body: "Address parts compared one by one: street, city, region and postcode.",
             },
             {
               title: "Emails",

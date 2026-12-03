@@ -21,7 +21,7 @@ export const dynamic = "force-static";
 
 /** The page's lead: also the SoftwareApplication description, so the two match. */
 const LEAD =
-  "DupeZero finds the records that describe the same person or company, shows you why it thinks so, builds one trusted record from them, and sends that clean record back to the systems it came from. It is made for the people who look after CRM data: Salesforce admins and revenue operations teams.";
+  "DupeZero finds the records that describe the same person or company, shows you why it thinks so, builds one trusted record from them, and hands that clean record on: written back into Salesforce, or sent to your other systems as exports and signed webhooks. It is made for the people who look after customer and company data: CRM admins, revenue operations and the data teams behind them.";
 
 /**
  * The product overview and the step-by-step walkthrough, on one page. The old
@@ -31,7 +31,7 @@ export const metadata = pageMetadata({
   path: "/product",
   title: "Product",
   description:
-    "What DupeZero does and how it works, step by step: connect your systems, resolve the duplicates, review the close calls, and send clean records back to every system.",
+    "What DupeZero does and how it works, step by step: connect your systems, resolve the duplicates, review the close calls, and send clean records where they are needed.",
 });
 
 /** The seven steps, as the workflow scene's beats: the copy the page has always had. */
@@ -62,7 +62,7 @@ const HOW_IT_WORKS = [
   },
   {
     title: "Send clean data back",
-    body: "DupeZero writes the resolved records back to the systems they came from, so your Salesforce org and your other connected systems all hold the same clean data. You can also download golden records as CSV, or have DupeZero call your systems by webhook when runs finish and records change.",
+    body: "DupeZero writes the resolved records back into your Salesforce org, after a preview and an approval, through a journal that can undo them. Your other systems take golden records as CSV downloads, or hear by signed webhook when runs finish and records change.",
   },
 ];
 
@@ -125,7 +125,7 @@ export default function ProductPage() {
             },
             {
               title: "Integrations",
-              body: "Brings records in from your Salesforce org and other connected systems, writes the clean records back to them, and also offers CSV downloads and signed webhooks.",
+              body: "Brings records in from your Salesforce org and other connected systems, writes the clean records back into Salesforce, and sends them anywhere else as CSV downloads and signed webhooks.",
               href: "/integrations",
             },
           ]}

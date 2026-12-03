@@ -185,7 +185,7 @@ export function TenantDetail({ org }: { org: string }) {
             variant="outline"
             size="sm"
             disabled
-            title="purge (drop database + delete lake prefix) is deliberately unimplemented — roadmap"
+            title="Purging an organization runs through the operator API (with a grace period), not from this screen yet."
           >
             Purge
           </Button>

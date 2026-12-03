@@ -17,7 +17,7 @@ export const FAQ_ITEMS: readonly FaqItem[] = [
   },
   {
     q: "What happens to my data once it is deduplicated?",
-    a: "DupeZero writes the clean records back to the systems they came from, so your Salesforce org and your other connected systems all hold the same deduplicated data. Every golden record also keeps the history of how it was formed.",
+    a: "DupeZero writes them back into your Salesforce org, each merge or update previewed, approved, and recorded in a journal that can undo it. Your other systems take golden records as CSV downloads and hear about changes by signed webhook. Every golden record also keeps the history of how it was formed.",
     link: { href: "/product#how-it-works", label: "How it works" },
   },
   {

@@ -51,7 +51,9 @@ test.describe("the datasets manage screen", () => {
     await expect(page.getByTestId("datasets")).toContainText("default");
     const purge = page.getByTestId("purge-default");
     await expect(purge).toBeDisabled();
-    await expect(purge).toHaveAttribute("title", /deliberately unimplemented/);
+    // Deletion exists (with a grace period, #544) but not from this screen,
+    // and the title says so rather than calling it unbuilt (#1521).
+    await expect(purge).toHaveAttribute("title", /not available from this screen yet/);
   });
 
   test("a viewer reads the table but is offered no lifecycle controls", async ({ page }) => {

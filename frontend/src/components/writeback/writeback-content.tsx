@@ -122,7 +122,7 @@ export function WritebackContent({ org }: { org: string }) {
     >
       <PageHeader
         title="Writeback"
-        description="Changes waiting to go back to your source systems, and what was already sent."
+        description="Changes waiting to go back into Salesforce, and what was already sent."
         tabs={
           <div className="flex flex-wrap gap-1" role="tablist" aria-label="Preview status">
             {STATUSES.map((entry) => (

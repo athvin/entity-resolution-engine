@@ -52,17 +52,17 @@ there. That is intended: a price change should be a reviewed diff.
 - **Money is integer cents**: `$4,500` is `450_000`.
 - **Rates are basis points**: 1% is `100`, so 15% support is `1_500`.
 
-| To change                              | Edit                                                               |
-| -------------------------------------- | ------------------------------------------------------------------ |
-| A tier's price or record cap           | `tiers[].annualCents`, `tiers[].maxRecords`                        |
-| Monthly premium (10% of A per month)   | `MONTHLY_RATE_BP`                                                  |
-| Support add-on (15%)                   | `SUPPORT_RATE_BP`, floor `MIN_SUPPORT_FEE`                         |
-| Onboarding (10% of A, once)            | `ONBOARDING_RATE_BP`, floor `MIN_ONBOARDING_FEE`                   |
-| Multi-year upfront prices (2A, 2.4A)   | `TWO_YEAR_PRICE_BP`, `THREE_YEAR_PRICE_BP`                         |
-| Custom bands above the largest tier    | `customBands`, `CUSTOM_INCREMENT_RECORDS`, `CUSTOM_ROUND_UP_CENTS` |
-| Where estimates stop ("Contact sales") | `MAX_ESTIMATE_RECORDS`                                             |
-| Footnote figures                       | `SOFT_BUFFER_BP`                                                   |
-| Trial and sales links                  | `TRIAL_URL`, `SALES_URL` (placeholders until launch)               |
+| To change                              | Edit                                                                |
+| -------------------------------------- | ------------------------------------------------------------------- |
+| A tier's price or record cap           | `tiers[].annualCents`, `tiers[].maxRecords`                         |
+| Monthly premium (10% of A per month)   | `MONTHLY_RATE_BP`                                                   |
+| Support add-on (15%)                   | `SUPPORT_RATE_BP`, floor `MIN_SUPPORT_FEE`                          |
+| Onboarding (10% of A, once)            | `ONBOARDING_RATE_BP`, floor `MIN_ONBOARDING_FEE`                    |
+| Multi-year upfront prices (2A, 2.4A)   | `TWO_YEAR_PRICE_BP`, `THREE_YEAR_PRICE_BP`                          |
+| Custom bands above the largest tier    | `customBands`, `CUSTOM_INCREMENT_RECORDS`, `CUSTOM_ROUND_UP_CENTS`  |
+| Where estimates stop ("Contact sales") | `MAX_ESTIMATE_RECORDS`                                              |
+| Footnote figures                       | `SOFT_BUFFER_BP`                                                    |
+| Sales link                             | `SALES_URL` (the demo button uses `DEMO_PATH` from `site-links.ts`) |
 
 ## Flags
 

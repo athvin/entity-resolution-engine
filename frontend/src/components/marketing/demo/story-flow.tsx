@@ -9,7 +9,7 @@ import { Text } from "./vendor";
 import { FlowTransmission, type FlowSurface } from "./flow-transmission";
 import { VolumeControl } from "./volume-control";
 import { FlowPath, useFlowMotion } from "./flow-motion";
-import { DEMO_DATASETS, SOURCE_NAMES, packetCount } from "./story-model";
+import { CUSTOM_SOURCES, DEMO_DATASETS, SOURCE_NAMES, packetCount } from "./story-model";
 import { SourceLogo, sourceBrand } from "./source-logo";
 import { DedupeStage } from "../scene/dedupe-stage";
 import { ScrollScene } from "../scene/scroll-scene";
@@ -192,7 +192,7 @@ export function StoryFlow({
                 <SourceLogo name={name} size={18} />
                 <span>
                   {name}
-                  {name === "ZoomInfo" && <small>Proposed integration</small>}
+                  {CUSTOM_SOURCES.has(name) && <small>Custom integration</small>}
                 </span>
                 <span className="trail-toggle" aria-hidden="true">
                   {sources.includes(i) ? "−" : "+"}
@@ -402,7 +402,8 @@ export function StoryFlow({
               <span className="story-muted">that need the answer.</span>
             </h2>
             <p>
-              Clean records go back to the systems they came from, with the evidence behind them.
+              Clean records go out as exports and signed webhooks, and back into Salesforce, with
+              the evidence behind them.
             </p>
           </div>
           <TrailDiagram
@@ -427,24 +428,24 @@ export function StoryFlow({
               </div>
             </PageMorph>
             <div className="trail-destinations">
-              {["Warehouse", "APIs & files", "ZoomInfo"].map((name, i) => (
+              {["Salesforce", "Exports & webhooks", "ZoomInfo"].map((name, i) => (
                 <div data-node={`output-${String(i)}`} key={name}>
                   <Database size={18} aria-hidden="true" />
                   <strong>{name}</strong>
                   <small>
                     {i === 2
-                      ? "Proposed integration"
+                      ? "Custom integration"
                       : i === 0
-                        ? "Bring it into your analysis"
-                        : "Keep your workflows moving"}
+                        ? "Merged back, after a preview"
+                        : "CSV and signed events"}
                   </small>
                 </div>
               ))}
             </div>
           </TrailDiagram>
           <p className="trail-note">
-            Illustrative connections. ZoomInfo read and write paths require a scoped custom
-            integration. External writes are tracked separately from resolution.
+            Illustrative connections. Writing back is built for Salesforce; ZoomInfo would be a
+            scoped custom integration. External writes are tracked separately from resolution.
           </p>
           <a className="story-next trail-next" href="#audit" data-start-audit>
             <span>And if a match is wrong? / Follow an audit</span>

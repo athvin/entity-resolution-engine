@@ -127,7 +127,10 @@ export function ApiKeysView(props: ApiKeysViewProps) {
                 Shown once and never again: only a hash is stored, so nobody, including us, can show
                 it to you later. Store it now in your secret manager.
               </p>
-              <p className="text-muted-foreground text-xs">Check it works:</p>
+              <p className="text-muted-foreground text-xs" data-testid="api-keys-not-open">
+                The public API endpoint is not open yet, so this key cannot be used from outside
+                DupeZero today. Once it opens, this call checks it works:
+              </p>
               <pre className="bg-background overflow-x-auto rounded border p-2 font-mono text-xs">
                 {`curl -H "Authorization: Bearer $ER_API_KEY" \\\n  "$ER_API_ORIGIN/v1/orgs/${org}"`}
               </pre>

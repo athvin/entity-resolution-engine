@@ -16,7 +16,7 @@ export const SHARE_IMAGE = {
   url: "/opengraph-image.png",
   width: 1200,
   height: 630,
-  alt: "DupeZero — Entity resolution you can defend. Resolve. Review. Reconcile. Any source, any destination.",
+  alt: "DupeZero — Entity resolution you can defend. Resolve. Review. Reconcile. Your sources, your rules, the evidence behind every match.",
 } as const;
 
 /**
@@ -27,16 +27,16 @@ export const SHARE_IMAGE = {
  * Blog posts carry their own dates in blog-content.ts.
  */
 export const PAGE_UPDATED: Readonly<Record<string, string>> = {
-  "/": "2026-11-20",
-  "/product": "2026-11-20",
-  "/features/matching": "2026-11-20",
+  "/": "2026-12-02",
+  "/product": "2026-12-02",
+  "/features/matching": "2026-12-02",
   "/features/review": "2026-11-20",
-  "/features/golden-records": "2026-11-20",
-  "/solutions": "2026-11-20",
-  "/integrations": "2026-11-20",
+  "/features/golden-records": "2026-12-02",
+  "/solutions": "2026-12-02",
+  "/integrations": "2026-12-02",
   "/security": "2026-11-20",
-  "/pricing": "2026-11-20",
-  "/faq": "2026-11-20",
+  "/pricing": "2026-12-02",
+  "/faq": "2026-12-02",
   "/resources": "2026-11-20",
   "/resources/causes-of-salesforce-duplicates": "2026-11-20",
   "/resources/preparing-for-a-bulk-merge": "2026-11-20",
@@ -44,12 +44,12 @@ export const PAGE_UPDATED: Readonly<Record<string, string>> = {
   "/blog": "2026-11-20",
   "/about": "2026-11-20",
   "/contact": "2026-11-20",
-  "/docs": "2026-11-20",
-  "/docs/api": "2026-11-25",
+  "/docs": "2026-12-02",
+  "/docs/api": "2026-12-02",
 };
 
 /** Solution pages share one template and one date. */
-export const SOLUTION_PAGES_UPDATED = "2026-11-20";
+export const SOLUTION_PAGES_UPDATED = "2026-12-02";
 
 /** "2026-11-20" → "20 November 2026", in UTC so static HTML never shifts a day. */
 export function formatUpdated(iso: string): string {

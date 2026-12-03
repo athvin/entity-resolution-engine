@@ -9,6 +9,21 @@ export const SOURCE_NAMES = [
   "HubSpot",
   "ZoomInfo",
 ] as const;
+
+/**
+ * The sources above with no ready connector: each would be a custom
+ * integration scoped with the customer, which the owner has confirmed DupeZero
+ * builds (docs/feature-inventory.md). Labelled where they are shown, so the
+ * picker never reads as a connector list. Salesforce, S3 files and a
+ * customer's own API are what DupeZero connects to today.
+ */
+export const CUSTOM_SOURCES: ReadonlySet<string> = new Set([
+  "Google Sheets",
+  "SFTP",
+  "Shopify",
+  "HubSpot",
+  "ZoomInfo",
+]);
 export const DEMO_DATASETS = [
   { name: "Commerce", rule: "Contact + account identity", sources: [0, 1, 3, 4] },
   { name: "Operations", rule: "Reference + location identity", sources: [0, 2, 3] },
