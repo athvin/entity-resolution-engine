@@ -408,7 +408,7 @@ export function NewSourceWizard({ org }: { org: string }) {
       // the navigation's first commit: that is what pairs the morph (#1351).
       // A failed read only costs the morph, never the navigation.
       await queryClient
-        .fetchQuery({
+        .query({
           queryKey: queryKeys.job(org, ds, result.job.id),
           queryFn: () => bffFetch<JobRow>(`/api/orgs/${org}/datasets/${ds}/jobs/${result.job.id}`),
         })
