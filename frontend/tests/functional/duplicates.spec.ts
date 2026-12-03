@@ -7,6 +7,20 @@ import { recordAnimations, seenAnimations } from "./motion";
  * probability-band browse over match_scores with per-pair evidence. */
 
 test.describe("duplicates", () => {
+  // #1523. How big the groups are, from a grouped count over the whole
+  // membership: acme-dev's 512 entities, 118 of them groups holding 406 of its
+  // 800 records (the mock derives the sizes from those same metrics).
+  test("the groups tab says how big the groups are", async ({ page }) => {
+    await login(page, USERS.viewer);
+    await page.goto(`/${ORG}/${DS}/duplicates`);
+    const strip = page.getByTestId("cluster-size-strip");
+    await expect(strip.getByTestId("cluster-size-2")).toContainText("59 groups");
+    await expect(strip.getByTestId("cluster-size-10+")).toContainText("1 group");
+    await expect(strip.getByTestId("cluster-sizes-summary")).toHaveText(
+      "118 groups hold more than one record, the largest 65. 394 records matched nothing and stand alone.",
+    );
+  });
+
   test("groups tab sorts and filters by source", async ({ page }) => {
     await login(page, USERS.viewer);
     await page.goto(`/${ORG}/${DS}/duplicates`);

@@ -3384,6 +3384,109 @@ fn dup_group_stats(session: &Session, snapshot: i64) -> Result<(i64, i64), Strin
     ))
 }
 
+/// How many buckets [`Distributions::scores`] has: a hundred over `[0, 1]`,
+/// as the declared `match_score.score_histogram` buckets them. A hundredth is
+/// the step a threshold moves in, so a band count at any threshold is exact.
+pub const SCORE_BUCKETS: usize = 100;
+
+/// One bucket of the score histogram: the stored pairs scoring in
+/// `[lower, upper)` (the last bucket closes at 1.0).
+#[derive(Debug, Clone, PartialEq, serde::Serialize, utoipa::ToSchema)]
+pub struct ScoreBucket {
+    pub lower: f64,
+    pub upper: f64,
+    pub pairs: i64,
+}
+
+/// How many entities hold `size` records.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, utoipa::ToSchema)]
+pub struct ClusterSize {
+    pub size: i64,
+    pub entities: i64,
+}
+
+/// `GET …/distributions`: the shape of the resolved corpus at one snapshot
+/// (#1523): every stored pair's score, and how big the entities are.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, utoipa::ToSchema)]
+pub struct Distributions {
+    /// The lake snapshot both distributions were read at.
+    pub snapshot: i64,
+    /// All hundred buckets, lowest first, including the empty ones. Pairs
+    /// below the review threshold are never stored, so the buckets under it
+    /// are empty by construction. A pair counts once, at its highest score.
+    pub scores: Vec<ScoreBucket>,
+    /// One row per entity size that occurs, smallest first.
+    pub cluster_sizes: Vec<ClusterSize>,
+}
+
+/// Every bucket from the statement's `(bucket, pairs)` rows, empty ones
+/// included so a chart has every slot; a bucket outside `0..100` is dropped.
+fn score_buckets(rows: impl Iterator<Item = (i64, i64)>) -> Vec<ScoreBucket> {
+    let mut counts = [0_i64; SCORE_BUCKETS];
+    for (bucket, pairs) in rows {
+        if let Some(slot) = usize::try_from(bucket).ok().and_then(|b| counts.get_mut(b)) {
+            *slot += pairs;
+        }
+    }
+    counts
+        .iter()
+        .zip(0_u8..)
+        .map(|(&pairs, i)| ScoreBucket {
+            // i / 100 rather than i * 0.01, so 0.29 is 0.29 on the wire and not
+            // 0.29000000000000004.
+            lower: f64::from(i) / 100.0,
+            upper: f64::from(i + 1) / 100.0,
+            pairs,
+        })
+        .collect()
+}
+
+/// The score histogram and the cluster-size distribution at `snapshot`.
+/// A lake that has never matched or clustered reads as empty, not an error.
+///
+/// # Errors
+/// A lake read that fails for any reason other than a missing table.
+pub fn distributions(session: &Session, snapshot: i64) -> Result<Distributions, String> {
+    let scores =
+        match er_entities::match_score::read::score_histogram(session.connection(), snapshot) {
+            Ok(rows) => score_buckets(
+                rows.into_iter()
+                    .filter_map(|row| Some((row.bucket?, row.pairs?))),
+            ),
+            Err(e) => {
+                let s = e.to_string();
+                if !is_missing_table(&s, "match_scores") {
+                    return Err(s);
+                }
+                score_buckets(std::iter::empty())
+            }
+        };
+    let cluster_sizes =
+        match er_entities::entity_membership::read::cluster_sizes(session.connection(), snapshot) {
+            Ok(rows) => rows
+                .into_iter()
+                .filter_map(|row| {
+                    Some(ClusterSize {
+                        size: row.size?,
+                        entities: row.entities?,
+                    })
+                })
+                .collect(),
+            Err(e) => {
+                let s = e.to_string();
+                if !is_missing_table(&s, "entity_membership") {
+                    return Err(s);
+                }
+                Vec::new()
+            }
+        };
+    Ok(Distributions {
+        snapshot,
+        scores,
+        cluster_sizes,
+    })
+}
+
 /// `GET …/metrics`: the dashboard counters, snapshot-pinned.
 #[derive(Debug, Clone, PartialEq, serde::Serialize, utoipa::ToSchema)]
 pub struct Metrics {
@@ -4364,5 +4467,54 @@ mod pin_requested_tests {
                 requested: 7
             })
         );
+    }
+}
+
+#[cfg(test)]
+mod score_bucket_tests {
+    use super::*;
+
+    #[test]
+    fn a_hundred_buckets_every_time_with_clean_edges() {
+        let buckets = score_buckets([(0, 3), (99, 7), (99, 1)].into_iter());
+        assert_eq!(buckets.len(), 100);
+        assert_eq!(
+            buckets[0],
+            ScoreBucket {
+                lower: 0.0,
+                upper: 0.01,
+                pairs: 3
+            }
+        );
+        assert_eq!(
+            buckets[29],
+            ScoreBucket {
+                lower: 0.29,
+                upper: 0.3,
+                pairs: 0
+            }
+        );
+        assert_eq!(
+            buckets[99],
+            ScoreBucket {
+                lower: 0.99,
+                upper: 1.0,
+                pairs: 8
+            }
+        );
+    }
+
+    #[test]
+    fn a_bucket_out_of_range_is_dropped_not_misfiled() {
+        let buckets = score_buckets([(-1, 5), (100, 5), (7, 2)].into_iter());
+        assert_eq!(buckets.iter().map(|b| b.pairs).sum::<i64>(), 2);
+        assert_eq!(buckets[7].pairs, 2);
+    }
+
+    #[test]
+    fn no_rows_is_a_hundred_empty_buckets() {
+        let buckets = score_buckets(std::iter::empty());
+        assert_eq!(buckets.len(), 100);
+        assert!(buckets.iter().all(|b| b.pairs == 0));
     }
 }

@@ -2,8 +2,14 @@
 
 import { useMemo } from "react";
 
-import { BAND_LABEL, BANDS, bandCounts, bandDelta } from "@/lib/domain/bands";
+import { BAND_LABEL, BANDS, bandDelta } from "@/lib/domain/bands";
 import type { Thresholds } from "@/lib/domain/config";
+import {
+  histogramBands,
+  rebucket,
+  storedPairs,
+  type ScoreBucket,
+} from "@/lib/domain/distributions";
 import { cn } from "@/lib/utils";
 
 /** Each band's colour, the same three the review scale uses (band-scale.tsx). */
@@ -16,7 +22,11 @@ const BAND_TEXT: Record<(typeof BANDS)[number], string> = {
 const BUCKETS = 25; // 0.50 … 1.00 in 0.02 steps
 
 interface ThresholdEditorProps {
-  probabilities: number[];
+  /**
+   * Every stored pair's score in hundredth-wide buckets (`…/distributions`,
+   * #1523). A threshold moves in hundredths, so each band's count is exact.
+   */
+  histogram: readonly ScoreBucket[];
   value: Thresholds;
   /**
    * The thresholds in force: the active config's. Drawn dashed under the
@@ -27,7 +37,7 @@ interface ThresholdEditorProps {
   onChange: (next: Thresholds) => void;
   disabled: boolean;
   /**
-   * Whether `probabilities` is still being fetched.
+   * Whether `histogram` is still being fetched.
    *
    * Without it an empty array is indistinguishable from "no pairs have been
    * scored", and the counts below would state that as a fact: "0 pairs" in
@@ -39,7 +49,8 @@ interface ThresholdEditorProps {
 }
 
 /**
- * The two thresholds over a histogram of recently scored pairs (design §5.6).
+ * The two thresholds over the histogram of every stored pair (design §5.6;
+ * the whole corpus since #1523, where it was a 200-pair sample).
  * The gray band between them is shaded: that band IS the review queue.
  *
  * What a change costs is said while it is being made (design §5.6: "≈340 more
@@ -54,25 +65,18 @@ interface ThresholdEditorProps {
  * and its axis labels are HTML.
  */
 export function ThresholdEditor({
-  probabilities,
+  histogram,
   value,
   published,
   onChange,
   disabled,
   pending = false,
 }: ThresholdEditorProps) {
-  const buckets = useMemo(() => {
-    const counts = new Array<number>(BUCKETS).fill(0);
-    for (const p of probabilities) {
-      if (p < 0.5) continue;
-      const index = Math.min(BUCKETS - 1, Math.floor(((p - 0.5) / 0.5) * BUCKETS));
-      counts[index] = (counts[index] ?? 0) + 1;
-    }
-    return counts;
-  }, [probabilities]);
+  const buckets = useMemo(() => rebucket(histogram, 0.5, BUCKETS), [histogram]);
   const max = Math.max(...buckets, 1);
-  const counts = bandCounts(probabilities, value);
-  const baseline = published ? bandCounts(probabilities, published) : null;
+  const total = storedPairs(histogram);
+  const counts = histogramBands(histogram, value);
+  const baseline = published ? histogramBands(histogram, published) : null;
 
   const x = (p: number) => ((p - 0.5) / 0.5) * 100;
 
@@ -238,14 +242,14 @@ export function ThresholdEditor({
       </dl>
       <p className="text-muted-foreground text-xs" data-testid="band-estimate">
         {pending
-          ? // Deliberately does NOT contain "recently scored pairs": the visual
-            // spec waits on that phrase, so keeping it out of the loading copy
-            // turns an existing wait into a real readiness check for this panel
+          ? // Deliberately does NOT contain "stored pairs": the visual spec
+            // waits on that phrase, so keeping it out of the loading copy turns
+            // an existing wait into a real readiness check for this panel
             // instead of one that matches both states.
-            "Estimating from recent scores…"
-          : probabilities.length === 0
-            ? "No recently scored pairs yet — the counts fill in after the first run."
-            : `Counted from the ${String(probabilities.length)} recently scored pairs.${published ? " A moved threshold leaves a dashed line where it is published." : ""}`}
+            "Reading the score histogram…"
+          : total === 0
+            ? "No stored pairs yet — the counts fill in after the first run."
+            : `Counted from all ${total.toLocaleString("en-US")} stored pairs. A pair scored below the review threshold is not kept, so there is nothing to count under it.${published ? " A moved threshold leaves a dashed line where it is published." : ""}`}
       </p>
     </div>
   );

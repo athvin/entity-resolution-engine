@@ -92,8 +92,8 @@ export function bandCounts(probabilities: readonly number[], thresholds: Thresho
 /**
  * One band's count under the draft thresholds against the published ones, in
  * the studio's words (design §5.6: "≈340 more pairs would enter review"). The
- * `≈` is honest: the counts come from a sample of recently scored pairs, and the
- * next run scores its own.
+ * `≈` is honest: the counts are the pairs stored today, and the next run
+ * scores its own.
  */
 export function bandDelta(draft: number, published: number): string {
   const delta = draft - published;
@@ -122,18 +122,18 @@ export function thresholdChange(before: Thresholds, after: Thresholds): string {
 }
 
 /**
- * The same change in pairs, from the sample: "Of the 43 recently scored pairs,
- * ≈12 more come to review and ≈12 fewer join without asking." `null` for an
- * empty sample, which has nothing to say.
+ * The same change in pairs, over every stored pair: "Of the 43 stored pairs,
+ * ≈12 more come to review and ≈12 fewer join without asking." `null` when no
+ * pair is stored, which has nothing to say.
  */
-export function bandShift(sample: number, draft: BandCounts, published: BandCounts): string | null {
-  if (sample === 0) return null;
+export function bandShift(total: number, draft: BandCounts, published: BandCounts): string | null {
+  if (total === 0) return null;
   const parts = BANDS.filter((band) => draft[band] !== published[band]).map((band) => {
     const delta = draft[band] - published[band];
     const [one, many] = BAND_OUTCOME[band];
     return `≈${String(Math.abs(delta))} ${delta > 0 ? "more" : "fewer"} ${Math.abs(delta) === 1 ? one : many}`;
   });
-  const of = `${String(sample)} recently scored pair${sample === 1 ? "" : "s"}`;
+  const of = `${total.toLocaleString("en-US")} stored pair${total === 1 ? "" : "s"}`;
   const last = parts.pop();
   if (last === undefined) return `None of the ${of} changes band.`;
   return `Of the ${of}, ${parts.length > 0 ? `${parts.join(", ")} and ${last}` : last}.`;

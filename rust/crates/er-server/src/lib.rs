@@ -7322,6 +7322,45 @@ async fn org_metrics(
     .unwrap_or_else(|response| *response)
 }
 
+/// Viewer+: the shape of the resolved corpus
+/// (`GET /v1/orgs/{org}/datasets/{ds}/distributions?snapshot=N`, #1523): every
+/// stored pair's score in a hundred 0.01-wide buckets, and how many entities hold
+/// each number of records. Read at the latest snapshot, or at a run's
+/// `snapshot` to see that run's results after a newer one.
+///
+/// The full histogram, where the config studio's was drawn from a 200-pair
+/// sample: a threshold is a cut through this distribution, so the sample
+/// could not say how many pairs a move of 0.01 would carry across.
+async fn distributions(
+    principal: Principal,
+    State(state): State<AppState>,
+    Path((org, ds)): Path<(String, String)>,
+    Query(query): Query<SnapshotQuery>,
+) -> impl IntoResponse {
+    if let Err(e) = guard(&principal, &org, Role::Viewer) {
+        return e.into_response();
+    }
+    let dataset = match dataset_for_lake(&state, &org, &ds).await {
+        Ok(dataset) => dataset,
+        Err(response) => return *response,
+    };
+    with_dataset_lake(dataset, move |session, _dataset| {
+        let snapshot = match query.snapshot {
+            Some(pinned) => pinned,
+            None => match read::latest_snapshot(session) {
+                Ok(s) => s,
+                Err(e) => return detail_err(StatusCode::SERVICE_UNAVAILABLE, format!("lake: {e}")),
+            },
+        };
+        match read::distributions(session, snapshot) {
+            Ok(d) => Json::<read::Distributions>(d).into_response(),
+            Err(e) => detail_err(StatusCode::SERVICE_UNAVAILABLE, format!("lake read: {e}")),
+        }
+    })
+    .await
+    .unwrap_or_else(|response| *response)
+}
+
 /// The query parameters of `org_data_quality`.
 #[derive(Debug, Clone, Default, Deserialize)]
 struct OrgDataQualityQuery {
@@ -17615,6 +17654,10 @@ fn build_routes(state: AppState) -> Router {
             post(unmerge_entity),
         )
         .route("/v1/orgs/{org}/datasets/{ds}/metrics", get(org_metrics))
+        .route(
+            "/v1/orgs/{org}/datasets/{ds}/distributions",
+            get(distributions),
+        )
         .route(
             "/v1/orgs/{org}/datasets/{ds}/data-quality",
             get(org_data_quality),

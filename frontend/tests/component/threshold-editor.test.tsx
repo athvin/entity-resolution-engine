@@ -2,14 +2,26 @@ import { render, screen, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
 import { ThresholdEditor } from "@/components/config/threshold-editor";
+import type { ScoreBucket } from "@/lib/domain/distributions";
 
 const PUBLISHED = { review_low: 0.6, auto_merge: 0.95 };
-const SAMPLE = [0.55, 0.6, 0.62, 0.8, 0.94, 0.95, 0.96, 0.97, 0.99];
+
+/** The server's hundred buckets, holding one pair per score given. */
+function histogramOf(scores: number[]): ScoreBucket[] {
+  return Array.from({ length: 100 }, (_, i) => ({
+    lower: i / 100,
+    upper: (i + 1) / 100,
+    pairs: scores.filter((p) => Math.min(99, Math.floor(p * 100 + 1e-9)) === i).length,
+  }));
+}
+
+const HISTOGRAM = histogramOf([0.55, 0.6, 0.62, 0.8, 0.94, 0.95, 0.96, 0.97, 0.99]);
+const EMPTY = histogramOf([]);
 
 function editor(props: Partial<Parameters<typeof ThresholdEditor>[0]> = {}) {
   return render(
     <ThresholdEditor
-      probabilities={SAMPLE}
+      histogram={HISTOGRAM}
       value={PUBLISHED}
       published={PUBLISHED}
       onChange={() => undefined}
@@ -28,7 +40,7 @@ describe("ThresholdEditor", () => {
     expect(band("decide")).toHaveTextContent("you decide4 pairsas published");
     expect(band("join")).toHaveTextContent("joins4 pairsas published");
     expect(screen.getByTestId("band-estimate")).toHaveTextContent(
-      "Counted from the 9 recently scored pairs. A moved threshold leaves a dashed line where it is published.",
+      "Counted from all 9 stored pairs. A pair scored below the review threshold is not kept, so there is nothing to count under it. A moved threshold leaves a dashed line where it is published.",
     );
   });
 
@@ -49,7 +61,7 @@ describe("ThresholdEditor", () => {
 
     rerender(
       <ThresholdEditor
-        probabilities={SAMPLE}
+        histogram={HISTOGRAM}
         value={{ ...PUBLISHED, auto_merge: 0.97 }}
         published={PUBLISHED}
         onChange={() => undefined}
@@ -61,22 +73,36 @@ describe("ThresholdEditor", () => {
     expect(screen.queryByTestId("published-review_low")).toBeNull();
   });
 
-  it("claims no counts while the sample is still loading", () => {
-    editor({ probabilities: [], pending: true });
+  it("claims no counts while the histogram is still loading", () => {
+    editor({ histogram: [], pending: true });
     for (const name of ["apart", "decide", "join"] as const) {
       expect(band(name)).toHaveTextContent("—");
       expect(band(name)).not.toHaveTextContent("published");
     }
-    expect(screen.getByTestId("band-estimate")).toHaveTextContent("Estimating from recent scores…");
-    expect(screen.getByTestId("band-estimate")).not.toHaveTextContent("recently scored pairs");
+    expect(screen.getByTestId("band-estimate")).toHaveTextContent("Reading the score histogram…");
+    expect(screen.getByTestId("band-estimate")).not.toHaveTextContent("stored pairs");
   });
 
-  it("says an empty sample is empty rather than estimating from it", () => {
-    editor({ probabilities: [] });
+  it("says an empty histogram is empty rather than estimating from it", () => {
+    editor({ histogram: EMPTY });
     expect(band("decide")).toHaveTextContent("0 pairs");
     expect(screen.getByTestId("band-estimate")).toHaveTextContent(
-      "No recently scored pairs yet — the counts fill in after the first run.",
+      "No stored pairs yet — the counts fill in after the first run.",
     );
+  });
+
+  it("counts a score exactly on a threshold into the band it opens (#1523)", () => {
+    // 0.29 and 0.97 multiply to 28.999… and 96.999… in floating point; the
+    // server's nudge files them in their own buckets, and the editor's band
+    // edges agree.
+    editor({
+      histogram: histogramOf([0.29, 0.97]),
+      value: { review_low: 0.29, auto_merge: 0.97 },
+      published: null,
+    });
+    expect(band("decide")).toHaveTextContent("1 pair");
+    expect(band("join")).toHaveTextContent("1 pair");
+    expect(band("apart")).toHaveTextContent("0 pairs");
   });
 
   it("compares with nothing when the active config publishes no thresholds", () => {

@@ -515,6 +515,40 @@ fn reconcile_through_ducklake_matches_golden() {
         "{report:?}"
     );
 
+    // The distributions the app draws (#1523) describe the same partition and
+    // the same scores: every entity counted once by its size, and every
+    // active pair once in the histogram.
+    let snapshot = session.latest_snapshot_version().unwrap();
+    let sizes = er_entities::entity_membership::read::cluster_sizes(session.connection(), snapshot)
+        .unwrap();
+    let by_size: Vec<(i64, i64)> = sizes
+        .iter()
+        .map(|r| (r.size.unwrap(), r.entities.unwrap()))
+        .collect();
+    assert_eq!(
+        by_size.iter().map(|(_, n)| n).sum::<i64>(),
+        i64::try_from(got.len()).unwrap(),
+        "{by_size:?}"
+    );
+    assert_eq!(
+        by_size.iter().map(|(size, n)| size * n).sum::<i64>(),
+        i64::try_from(got_rows.len()).unwrap(),
+        "{by_size:?}"
+    );
+    let histogram =
+        er_entities::match_score::read::score_histogram(session.connection(), snapshot).unwrap();
+    assert!(
+        histogram
+            .iter()
+            .all(|r| (0..100).contains(&r.bucket.unwrap())),
+        "every bucket in [0, 99]"
+    );
+    assert_eq!(
+        histogram.iter().map(|r| r.pairs.unwrap()).sum::<i64>(),
+        i64::try_from(active_scores(&session).len()).unwrap(),
+        "one count per active pair"
+    );
+
     // Event profiles (per-entity {event_type: count}) vs events.csv.
     let mut got_events: BTreeMap<String, BTreeMap<String, usize>> = BTreeMap::new();
     for r in session

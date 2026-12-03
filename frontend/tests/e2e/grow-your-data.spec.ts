@@ -44,7 +44,7 @@ test("the studio publishes a threshold change and the tier-A rebuild succeeds", 
   await loginAs(page, "admin@acme.dev");
   await page.goto(`/${ORG}/${DS}/settings/config`);
   await expect(page.getByTestId("threshold-editor")).toBeVisible({ timeout: 30_000 });
-  await expect(page.getByTestId("band-estimate")).toContainText("recently scored pairs");
+  await expect(page.getByTestId("band-estimate")).toContainText("stored pairs");
   await snap(page, "real-config-studio");
 
   const slider = page.getByTestId("slider-auto-merge");

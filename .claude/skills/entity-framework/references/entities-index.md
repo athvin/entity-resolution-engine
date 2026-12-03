@@ -30,7 +30,7 @@ statements is read or written only through the engine's own stage SQL, not
 through a typed query function.
 
 <!-- BEGIN GENERATED: entities-index -->
-**73 entities, 366 declared statements.**
+**73 entities, 368 declared statements.**
 
 | Entity | Relation | Store | Key | Natural key | History |
 |---|---|---|---|---|---|
@@ -126,7 +126,7 @@ Declared statements per entity and operation:
 | `ddl_log` | 0 | 1 | 0 | 0 |
 | `entity_event` | 1 | 4 | 0 | 1 |
 | `entity_link` | 1 | 1 | 0 | 1 |
-| `entity_membership` | 0 | 9 | 1 | 1 |
+| `entity_membership` | 0 | 10 | 1 | 1 |
 | `fixup` | 1 | 1 | 0 | 0 |
 | `golden_lineage` | 0 | 1 | 0 | 0 |
 | `golden_override` | 1 | 0 | 0 | 1 |
@@ -138,7 +138,7 @@ Declared statements per entity and operation:
 | `lake_schema_migration` | 1 | 1 | 0 | 0 |
 | `lead_conversion` | 1 | 3 | 2 | 0 |
 | `lead_conversion_apply` | 1 | 2 | 2 | 0 |
-| `match_score` | 0 | 7 | 3 | 0 |
+| `match_score` | 0 | 8 | 3 | 0 |
 | `matching_model` | 1 | 4 | 1 | 0 |
 | `merge_apply` | 1 | 2 | 2 | 0 |
 | `merge_apply_operation` | 1 | 1 | 1 | 0 |

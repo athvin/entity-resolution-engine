@@ -23,6 +23,7 @@ import {
 import { cn } from "@/lib/utils";
 import { MatchPreviewCard } from "./match-preview-card";
 import { PreMergeReport } from "./pre-merge-report";
+import { ClusterSizeStrip } from "./cluster-size-strip";
 import { ScoreBandBrowser } from "./score-band-browser";
 import { useDatasetSlug } from "@/lib/use-dataset-slug";
 
@@ -472,6 +473,7 @@ export function DuplicatesContent({ org }: { org: string }) {
         <div className="flex flex-col gap-4">
           {isSteward && <MatchPreviewCard org={org} />}
           <PreMergeReport org={org} />
+          <ClusterSizeStrip org={org} />
           <GroupsTab org={org} />
         </div>
       ) : (

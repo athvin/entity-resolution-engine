@@ -4,6 +4,25 @@ import { DS, hydratedFill, login, ORG, triageOrg, USERS, wizardOrg } from "./hel
 import { countViewTransitions, viewTransitions } from "./motion";
 
 test.describe("config studio", () => {
+  // #1523. Where blocking rules are decided, what they cost: on demand, and
+  // read top to bottom. The estimate is the mock's (124,750 possible, 1,842
+  // compared); the last two steps are acme-dev's full histogram (309 stored,
+  // 288 at 0.95 or above).
+  test("the blocking card says what the published rules cost, as a funnel", async ({ page }) => {
+    await login(page, USERS.viewer);
+    await page.goto(`/${ORG}/${DS}/settings/config`);
+    const card = page.getByTestId("blocking-card");
+    await card.getByTestId("blocking-funnel-estimate").click();
+    await expect(card.getByTestId("blocking-funnel-possible")).toContainText("124,750");
+    await expect(card.getByTestId("blocking-funnel-compared")).toContainText("1,842");
+    await expect(card.getByTestId("blocking-funnel-compared")).toContainText("1 in 68");
+    await expect(card.getByTestId("blocking-funnel-kept")).toContainText("309");
+    await expect(card.getByTestId("blocking-funnel-kept")).toContainText("16.8% of the step above");
+    await expect(card.getByTestId("blocking-funnel-joined")).toContainText("288");
+    await expect(card.getByTestId("blocking-funnel-joined")).toContainText("at 0.95 or above");
+    await expect(card.getByTestId("blocking-funnel")).toContainText("which are the published ones");
+  });
+
   test("renders thresholds over the histogram, survivorship, and rule editors", async ({
     page,
   }) => {
@@ -11,7 +30,7 @@ test.describe("config studio", () => {
     await page.goto(`/${ORG}/${DS}/settings/config`);
     await expect(page.getByTestId("config-studio")).toContainText("active v1 · tenant acme");
     await expect(page.getByTestId("gray-band")).toBeVisible();
-    await expect(page.getByTestId("band-estimate")).toContainText("recently scored pairs");
+    await expect(page.getByTestId("band-estimate")).toContainText("stored pairs");
     await expect(page.getByTestId("chain-email")).toContainText("validated");
     // The rule editors render the config's rules — disabled for viewers, never hidden.
     const keyType = page.getByLabel("Key type of rule 1");
@@ -31,25 +50,26 @@ test.describe("config studio", () => {
   }) => {
     await login(page, USERS.admin);
     await page.goto(`/${ORG}/${DS}/settings/config`);
-    // The sample is acme-dev's 30 match scores (0.95 to 0.99, six at each
-    // step) and its 13 scored reviews (0.62 to 0.92), under 0.60 and 0.95.
+    // acme-dev's full histogram (#1523, the mock's `mockDistributions`): the
+    // 288 links holding its 118 groups together at 0.95 to 0.99 (29, 43, 58,
+    // 72 and 86 at each hundredth) and 21 close calls between 0.60 and 0.95.
     await expect(page.getByTestId("band-estimate")).toContainText(
-      "Counted from the 43 recently scored pairs. A moved threshold leaves a dashed line where it is published.",
+      "Counted from all 309 stored pairs. A pair scored below the review threshold is not kept, so there is nothing to count under it. A moved threshold leaves a dashed line where it is published.",
     );
     const apart = page.getByTestId("band-count-apart");
     const decide = page.getByTestId("band-count-decide");
     const join = page.getByTestId("band-count-join");
-    await expect(decide).toContainText("13 pairs");
-    await expect(join).toContainText("30 pairs");
+    await expect(decide).toContainText("21 pairs");
+    await expect(join).toContainText("288 pairs");
     await expect(decide).toContainText("as published");
     await expect(page.getByTestId("published-thresholds").locator("line")).toHaveCount(0);
 
     // Auto-merge up two steps: the pairs at 0.95 and 0.96 now come to review.
     await page.getByTestId("slider-auto-merge").fill("0.97");
-    await expect(decide).toContainText("25 pairs");
-    await expect(decide).toContainText("≈12 more than published");
-    await expect(join).toContainText("18 pairs");
-    await expect(join).toContainText("≈12 fewer than published");
+    await expect(decide).toContainText("93 pairs");
+    await expect(decide).toContainText("≈72 more than published");
+    await expect(join).toContainText("216 pairs");
+    await expect(join).toContainText("≈72 fewer than published");
     await expect(apart).toContainText("as published");
     // The published auto-merge stays on the chart, dashed, where it was.
     await expect(page.getByTestId("published-auto_merge")).toBeAttached();
@@ -57,7 +77,7 @@ test.describe("config studio", () => {
 
     // Back where it was published, and every band says so.
     await page.getByTestId("slider-auto-merge").fill("0.95");
-    await expect(join).toContainText("30 pairs");
+    await expect(join).toContainText("288 pairs");
     await expect(join).toContainText("as published");
   });
 
@@ -91,7 +111,7 @@ test.describe("config studio", () => {
     await expect(page.getByTestId("threshold-editor")).toBeVisible();
     // The sample the confirmation counts from. A publish made before it loads
     // restates the thresholds alone, which is right, and not what this checks.
-    await expect(page.getByTestId("band-estimate")).toContainText("recently scored pairs");
+    await expect(page.getByTestId("band-estimate")).toContainText("stored pairs");
 
     // Nothing changed yet — publish is disabled.
     await expect(page.getByTestId("publish-button")).toBeDisabled();
@@ -109,7 +129,7 @@ test.describe("config studio", () => {
     const restated = page.getByTestId("publish-thresholds");
     await expect(restated).toContainText("Review from 0.60, unchanged; auto-merge at 0.95 → 0.97.");
     await expect(restated).toContainText(
-      /(Of the \d+ recently scored pairs, ≈\d+ more come to review and ≈\d+ fewer join without asking|None of the \d+ recently scored pairs? changes band)\./,
+      /(Of the [\d,]+ stored pairs, ≈\d+ more come to review and ≈\d+ fewer join without asking|None of the [\d,]+ stored pairs? changes band)\./,
     );
 
     // Profile-derived advice, BELOW the confirmation and never instead of it.
@@ -617,7 +637,7 @@ test.describe("assistant", () => {
   test("config studio visual baseline @visual", async ({ page }) => {
     await login(page, USERS.viewer);
     await page.goto(`/${ORG}/${DS}/settings/config`);
-    await expect(page.getByTestId("band-estimate")).toContainText("recently scored pairs");
+    await expect(page.getByTestId("band-estimate")).toContainText("stored pairs");
     // Wait for version history TOO. The band estimate resolves from a different
     // query, so waiting only on it let the screenshot catch the history card
     // still empty — 62px rather than 82px — and that twenty-pixel swing was the
