@@ -333,6 +333,17 @@
     "response": { "envelope": "scalar" }
   },
   {
+    "id": "get_orgs_by_org_datasets_by_ds_distributions",
+    "method": "GET",
+    "path": "/v1/orgs/{org}/datasets/{ds}/distributions",
+    "role": "viewer",
+    "params": ["org", "ds"],
+    "body": null,
+    "needs_body": false,
+    "summary": "the shape of the resolved corpus",
+    "response": { "envelope": "scalar" }
+  },
+  {
     "id": "get_orgs_by_org_datasets_by_ds_duplicates",
     "method": "GET",
     "path": "/v1/orgs/{org}/datasets/{ds}/duplicates",

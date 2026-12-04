@@ -19,9 +19,14 @@ vi.mock("@/lib/query/config", () => ({
   }),
   useConfigVersions: () => ({ data: [], isPending: false }),
   useConfigVersion: () => ({}),
-  useScoreSample: () => ({ data: [], isPending: false }),
   useCreateDraft: () => ({ isPending: false }),
   usePublish: () => ({ isPending: false }),
+}));
+vi.mock("@/lib/query/distributions", () => ({
+  useDistributions: () => ({ data: undefined, isPending: false }),
+}));
+vi.mock("@/lib/query/blocking", () => ({
+  useBlockingEstimate: () => ({ data: undefined, isPending: false, isError: false, error: null }),
 }));
 vi.mock("@/lib/query/config-ai", () => ({
   useDraftFromProse: () => ({ isPending: false }),

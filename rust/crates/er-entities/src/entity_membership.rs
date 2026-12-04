@@ -250,6 +250,77 @@ ORDER BY record_key
         ByEntityRow::from_batches(&batches)
     }
 
+    /// One row of `cluster_sizes`: How many entities hold each number of records at a pinned snapshot (#1523): one row per size that occurs, smallest first. Size 1 is a record no other matched; the tail is where an over-eager rule shows.
+    #[derive(Debug, Clone, PartialEq, ::serde::Serialize, ::utoipa::ToSchema)]
+    pub struct ClusterSizesRow {
+        pub size: Option<i64>,
+        pub entities: Option<i64>,
+    }
+
+    impl ClusterSizesRow {
+        /// The declared result schema, the compiled-in expected shape.
+        #[must_use]
+        pub fn expected_fields() -> Vec<(&'static str, ::arrow::datatypes::DataType)> {
+            vec![
+                ("size", ::arrow::datatypes::DataType::Int64),
+                ("entities", ::arrow::datatypes::DataType::Int64),
+            ]
+        }
+
+        /// Convert Arrow batches to typed rows; any shape, type or null
+        /// violation is an `Err`, never a panic.
+        pub fn from_batches(
+            batches: &[::arrow::record_batch::RecordBatch],
+        ) -> ::duckdb::Result<Vec<Self>> {
+            let expected = Self::expected_fields();
+            let mut out = Vec::new();
+            for batch in batches {
+                crate::batch::check_columns(batch, &expected)?;
+                let c0: &::arrow::array::Int64Array = crate::batch::col(batch, 0, "size")?;
+                let c1: &::arrow::array::Int64Array = crate::batch::col(batch, 1, "entities")?;
+                for i in 0..batch.num_rows() {
+                    out.push(Self {
+                        size: crate::batch::opt_i64(c0, i),
+                        entities: crate::batch::opt_i64(c1, i),
+                    });
+                }
+            }
+            Ok(out)
+        }
+    }
+
+    /// How many entities hold each number of records at a pinned snapshot (#1523): one row per size that occurs, smallest first. Size 1 is a record no other matched; the tail is where an over-eager rule shows.
+    pub fn cluster_sizes(
+        conn: &::duckdb::Connection,
+        snapshot: i64,
+    ) -> ::duckdb::Result<Vec<ClusterSizesRow>> {
+        const SQL: &str = "SELECT size, count(*) AS entities
+FROM (
+  SELECT entity_id, count(*) AS size
+  FROM lake.main.entity_membership AT (VERSION => {snapshot})
+  GROUP BY entity_id
+) g
+GROUP BY size
+ORDER BY size
+";
+        let __span = ::er_span::sql_span(
+            ::er_span::Store::Lake,
+            "entity_membership",
+            "read",
+            "cluster_sizes",
+            "entity_membership",
+            SQL,
+        );
+        let __entered = __span.enter();
+        let sql = SQL.replace("{snapshot}", &snapshot.to_string());
+        let mut stmt = ::er_span::check(&__span, conn.prepare(&sql))?;
+        let batches =
+            ::er_span::check(&__span, stmt.query_arrow(::duckdb::params![]))?.collect::<Vec<_>>();
+        ::er_span::rows(&__span, batches.iter().map(|b| b.num_rows() as u64).sum());
+        drop(__entered);
+        ClusterSizesRow::from_batches(&batches)
+    }
+
     /// One row of `dup_group_stats`: Duplicate-group sizing at a pinned snapshot: how many entities have two or more members, and how many records they hold.
     #[derive(Debug, Clone, PartialEq, ::serde::Serialize, ::utoipa::ToSchema)]
     pub struct DupGroupStatsRow {

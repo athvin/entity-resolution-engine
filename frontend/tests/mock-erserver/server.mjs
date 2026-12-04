@@ -400,6 +400,56 @@ const MOCK_WAIT_SECONDS = { match: 48 };
 const MOCK_RUN_START = Date.parse("2026-01-01T00:00:00Z");
 
 /**
+ * The score histogram and cluster sizes for an org's metrics (#1523). The
+ * groups are mostly pairs with a thinning tail, as real corpora are: every
+ * group starts as a pair, then half of the largest groups gain a record, then
+ * half of those, until the grouped records are all placed; a lone group left
+ * at the top takes the rest. The scores sit at or above the 0.60 review floor
+ * every fixture config uses: the links that hold the groups together at 0.95
+ * and above, and a thin band of close calls between, so the threshold editor
+ * has both a cliff and a gray band to show.
+ */
+function mockDistributions(m) {
+  const sizes = new Map();
+  const singletons = m.entities - m.duplicate_groups;
+  if (singletons > 0) sizes.set(1, singletons);
+  if (m.duplicate_groups > 0) {
+    let surplus = m.records_in_duplicate_groups - 2 * m.duplicate_groups;
+    sizes.set(2, m.duplicate_groups);
+    let level = 2;
+    let eligible = m.duplicate_groups;
+    while (surplus > 0) {
+      if (eligible === 1) {
+        sizes.set(level, sizes.get(level) - 1);
+        sizes.set(level + surplus, (sizes.get(level + surplus) ?? 0) + 1);
+        break;
+      }
+      const n = Math.min(Math.max(1, Math.floor(eligible / 2)), surplus);
+      sizes.set(level, sizes.get(level) - n);
+      sizes.set(level + 1, (sizes.get(level + 1) ?? 0) + n);
+      surplus -= n;
+      eligible = n;
+      level += 1;
+    }
+  }
+  const links = Math.max(0, m.records_in_duplicate_groups - m.duplicate_groups);
+  const scores = Array.from({ length: 100 }, (_, i) => {
+    let pairs = 0;
+    if (i >= 95) pairs = Math.round((links * [10, 15, 20, 25, 30][i - 95]) / 100);
+    else if (i >= 60) pairs = (i * 7) % 5 === 0 ? 2 : (i * 3) % 4 === 0 ? 1 : 0;
+    return { lower: i / 100, upper: (i + 1) / 100, pairs };
+  });
+  return {
+    snapshot: 12,
+    scores,
+    cluster_sizes: [...sizes.entries()]
+      .filter(([, entities]) => entities > 0)
+      .sort(([a], [b]) => a - b)
+      .map(([size, entities]) => ({ size, entities })),
+  };
+}
+
+/**
  * What a finished task reports, in the server's own shapes
  * (`er-server/src/dags/tasks.rs`): `counters` as each body writes them, and
  * `output` as `er-dag` serializes it — a lake hand-off as
@@ -2697,6 +2747,20 @@ const server = http.createServer((req, res) => {
     ) {
       const metrics = state.metrics[match[1]];
       return metrics ? send(res, 200, metrics) : send(res, 503, { detail: "lake unavailable" });
+    }
+    // The shape of the resolved corpus (`GET …/distributions`, #1523), in the
+    // server's `Distributions` shape and derived from the org's own metrics so
+    // the two can never disagree: the sizes hold exactly `entities` entities,
+    // `duplicate_groups` of them with more than one record, holding
+    // `records_in_duplicate_groups` records. An org without metrics has an
+    // unreadable lake here too.
+    if (
+      (match = /^\/v1\/orgs\/([^/]+)\/datasets\/(?:[^/]+)\/distributions$/.exec(path)) &&
+      req.method === "GET"
+    ) {
+      const m = state.metrics[match[1]];
+      if (!m) return send(res, 503, { detail: "lake unavailable" });
+      return send(res, 200, mockDistributions(m));
     }
     if (
       (match = /^\/v1\/orgs\/([^/]+)\/datasets\/(?:[^/]+)\/data-quality$/.exec(path)) &&

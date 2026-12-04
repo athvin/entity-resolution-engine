@@ -24,15 +24,16 @@ import {
 } from "@/lib/domain/config";
 import type { DiffLine } from "@/lib/domain/config";
 import { CONFIG_TEMPLATES } from "@/lib/domain/config-templates";
-import { bandCounts, bandShift, thresholdChange } from "@/lib/domain/bands";
+import { bandShift, thresholdChange } from "@/lib/domain/bands";
+import { histogramBands, storedPairs } from "@/lib/domain/distributions";
 import {
   useActiveConfig,
   useConfigVersion,
   useConfigVersions,
   useCreateDraft,
   usePublish,
-  useScoreSample,
 } from "@/lib/query/config";
+import { useDistributions } from "@/lib/query/distributions";
 import { extractBlock, isExplainableBlock } from "@/lib/config-ai/blocks";
 import { useDraftFromProse, useExplainRule, useStarterConfig } from "@/lib/query/config-ai";
 import { promotableOrgs, useCompareConfigs, useImportConfig } from "@/lib/query/promote";
@@ -43,6 +44,7 @@ import { RUN_OPEN_TYPES, RunMorph } from "@/components/runs/run-morph";
 import { jobKindLabel } from "@/lib/domain/run-kinds";
 import { cn } from "@/lib/utils";
 import { BlockingEditor } from "./blocking-editor";
+import { BlockingFunnel } from "./blocking-funnel";
 import { ConfigAiPanel } from "./config-ai-panel";
 import { ComparisonEditor } from "./comparison-editor";
 import { SurvivorshipEditor } from "./survivorship-editor";
@@ -173,7 +175,7 @@ export function ConfigStudio({ org }: { org: string }) {
 function ConfigStudioForDataset({ org }: { org: string }) {
   const ds = useDatasetSlug();
   const active = useActiveConfig(org, ds);
-  const scores = useScoreSample(org, ds);
+  const distributions = useDistributions(org, ds);
   const session = useSession();
   const createDraft = useCreateDraft(org, ds);
   const publish = usePublish(org, ds);
@@ -217,7 +219,7 @@ function ConfigStudioForDataset({ org }: { org: string }) {
     advisories: string[];
     /**
      * What the publish did to the thresholds, said in the confirmation: the
-     * values, and the pairs that change band in the sample the editor counted.
+     * values, and the stored pairs that change band, as the editor counted them.
      */
     thresholds: { change: string; shift: string | null } | null;
   } | null>(null);
@@ -288,13 +290,17 @@ function ConfigStudioForDataset({ org }: { org: string }) {
     // this lands, the active config IS the draft and the comparison is gone.
     const before = view.thresholds;
     const after = edits.thresholds;
-    const sample = scores.data;
+    const histogram = distributions.data?.scores;
     const thresholdNote =
       before && after
         ? {
             change: thresholdChange(before, after),
-            shift: sample
-              ? bandShift(sample.length, bandCounts(sample, after), bandCounts(sample, before))
+            shift: histogram
+              ? bandShift(
+                  storedPairs(histogram),
+                  histogramBands(histogram, after),
+                  histogramBands(histogram, before),
+                )
               : null,
           }
         : null;
@@ -583,8 +589,8 @@ function ConfigStudioForDataset({ org }: { org: string }) {
           </CardHeader>
           <CardContent className="p-4 pt-2 lg:p-6 lg:pt-2">
             <ThresholdEditor
-              probabilities={scores.data ?? []}
-              pending={scores.isPending}
+              histogram={distributions.data?.scores ?? []}
+              pending={distributions.isPending}
               value={thresholds}
               published={view.thresholds ?? null}
               onChange={setThresholds}
@@ -635,6 +641,14 @@ function ConfigStudioForDataset({ org }: { org: string }) {
               derivedColumns={view.derivedColumns}
             />
           )}
+          <div className="mt-4 border-t pt-4">
+            <BlockingFunnel
+              org={org}
+              ds={ds}
+              histogram={distributions.data?.scores}
+              thresholds={view.thresholds ?? null}
+            />
+          </div>
         </CardContent>
       </Card>
 

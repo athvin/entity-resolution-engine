@@ -1,0 +1,8 @@
+kind: statement
+operation: read
+description: "How many entities hold each number of records at a pinned snapshot (#1523): one row per size that occurs, smallest first. Size 1 is a record no other matched; the tail is where an over-eager rule shows."
+params:
+  - { name: snapshot, type: bigint }
+returns:
+  - { name: size, type: bigint }
+  - { name: entities, type: bigint }

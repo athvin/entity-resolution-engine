@@ -124,6 +124,7 @@ const WORKFLOW: { id: string; title: string; resources: string[] }[] = [
       "entities",
       "duplicates",
       "match-scores",
+      "distributions",
       "merge-plans",
       "resolve",
       "entity-links",

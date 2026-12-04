@@ -117,19 +117,19 @@ describe("bandShift", () => {
 
   it("says so when no pair changes band", () => {
     expect(bandShift(SAMPLE.length, before, before)).toBe(
-      "None of the 9 recently scored pairs changes band.",
+      "None of the 9 stored pairs changes band.",
     );
-    expect(bandShift(1, before, before)).toBe("None of the 1 recently scored pair changes band.");
+    expect(bandShift(1, before, before)).toBe("None of the 1 stored pair changes band.");
   });
 
   it("names every band that moved, in scale order", () => {
     const after = bandCounts(SAMPLE, { ...PUBLISHED, auto_merge: 0.97 });
     expect(bandShift(SAMPLE.length, after, before)).toBe(
-      "Of the 9 recently scored pairs, ≈2 more come to review and ≈2 fewer join without asking.",
+      "Of the 9 stored pairs, ≈2 more come to review and ≈2 fewer join without asking.",
     );
     const wider = bandCounts(SAMPLE, { review_low: 0.5, auto_merge: 0.97 });
     expect(bandShift(SAMPLE.length, wider, before)).toBe(
-      "Of the 9 recently scored pairs, ≈1 fewer stays apart, ≈3 more come to review and ≈2 fewer join without asking.",
+      "Of the 9 stored pairs, ≈1 fewer stays apart, ≈3 more come to review and ≈2 fewer join without asking.",
     );
   });
 });
