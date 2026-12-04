@@ -10,8 +10,8 @@ exports, online resolve, resumable uploads, idempotent delivery, match preview
 and dataset deletion all landed after the first pass. Line ranges in the
 evidence column are from the first pass and have drifted; search by symbol.
 
-**Owner decisions, 2026-12-02 (#1519):** the docs say the public API endpoint is
-**not open yet**; writeback is claimed **for Salesforce only**, every other
+**Owner decisions, 2026-12-02 (#1519):** the docs said the public API endpoint
+was **not open yet** until it opened at `api.dupezero.com` (#1527, #1563); writeback is claimed **for Salesforce only**, every other
 system taking results by export and signed webhook; and the pricing page's 10%
 soft buffer is the policy, which the code is changing to match (#1522).
 
@@ -27,13 +27,14 @@ soft buffer is the policy, which the code is changing to match (#1522).
 
 **Two facts shape every row.**
 
-1. **The backend API is not exposed to customers.** The production load
-   balancer has one target group, the web app (`infra/terraform/envs/prod/edge.tf:199-245`);
-   the API service is cluster-internal (`infra/k8s/charts/er-platform/templates/services.yaml`).
-   Organization admins now create and revoke their own keys (Settings → API keys,
-   #1216), but there is still nowhere outside the cluster to use one: the
-   public endpoint is #1527. A capability that exists only as an API route is
-   therefore PARTIAL OR HIDDEN, however complete it is.
+1. **The backend API is exposed to customers through the web app** (#1527,
+   #1563). `https://api.dupezero.com/v1/…` is served by the web target group,
+   and `frontend/src/lib/bff/public-api.ts` forwards only operations in the
+   public OpenAPI contract, with the caller's own key, to the cluster-internal
+   er-server. Organization admins create and revoke their own keys (Settings →
+   API keys, #1216). So a capability in the public contract is VERIFIED as an
+   API capability; one whose route is operator-only, or absent from
+   `openapi.public.json`, is still PARTIAL OR HIDDEN, however complete it is.
 2. **No Salesforce capability is set up by a customer in the app.** Connections,
    extracts and delegated OAuth exist as API routes only. Writing changes back to
    Salesforce **is now built** (merge and upsert previews, approval, a durable
@@ -172,7 +173,7 @@ of them**; the brief asks me to list them instead.
 | 6   | "Our pricing direction is per-run compute… rates… not yet published"                 | Home 07 / Usage (`interactive-story.tsx:150-152`); Docs "Usage and pricing"    | Contradicts `/pricing`, which publishes per-org tiers                                                                                                                                          |
 | 7   | "Your Salesforce sandbox org is always free."                                        | `/pricing` CTA (`pricing-calculator.tsx`)                                      | No Salesforce connection is customer-reachable, so there is no sandbox to be free. Commercial term, unverifiable **Fixed 2026-11-20** (records-only rule; `docs/pricing-consistency-audit.md`) |
 | 8   | "Choose by the records you scan, per Salesforce org" and the Salesforce-only framing | `/pricing` intro and metadata (`content.ts:130-132`)                           | The product cannot reach a customer's Salesforce org yet **Fixed 2026-11-20** (records-only rule; `docs/pricing-consistency-audit.md`)                                                         |
-| 9   | Organisation API keys and a public API origin                                        | Docs "Authentication" and the curl examples                                    | Keys are staff-issued and the API is not publicly exposed. Docs do say onboarding is "not yet established"                                                                                     |
+| 9   | Organisation API keys and a public API origin                                        | Docs "Authentication" and the curl examples                                    | Keys are staff-issued and the API is not publicly exposed **Fixed 2026-12-03** (#1216, #1563)                                                                                                  |
 | 11  | "Start 14-day free trial"                                                            | `/pricing` CTA (`lib/pricing/config.ts` `TRIAL_URL: "/app"`)                   | There is no sign-up. `/app` sends a new visitor to a login page they cannot pass; accounts are created only by invitation (`FE/app/(auth)/invite`)                                             |
 | 10  | Savings calculator and its inputs                                                    | `/pricing` savings section                                                     | Illustrative by design and labelled so; it depends on the product resolving the visitor's Salesforce duplicates, which it cannot do yet                                                        |
 

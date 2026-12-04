@@ -123,15 +123,15 @@ function DocsPageContent() {
             cookie is not a control-plane API credential.
           </p>
           <p>
-            <strong>The public endpoint is not open yet.</strong> The contract is published, in
-            full, at <Link href="/docs/api">/docs/api</Link>, and an organization admin can create
-            keys under <em>Settings → API keys</em>; what is not yet available is an API origin a
-            customer can reach from outside DupeZero. Until it opens, the web application is how you
-            work with DupeZero, and the examples below use environment variables for the origin you
-            will be given.
+            <strong>
+              The API is at <code>https://api.dupezero.com</code>.
+            </strong>{" "}
+            The contract is published, in full, at <Link href="/docs/api">/docs/api</Link>, and an
+            organization admin creates keys under <em>Settings → API keys</em>. The examples below
+            read the origin, the organization, the dataset and the key from environment variables.
           </p>
-          <CodeExample label="Client environment">{`# Use the API origin supplied for your deployment, without a trailing slash.
-export ER_API_ORIGIN='https://your-api.example.com'
+          <CodeExample label="Client environment">{`# The API origin, without a trailing slash.
+export ER_API_ORIGIN='https://api.dupezero.com'
 export ER_ORG='your-org'
 export ER_DATASET='contacts'
 # Set ER_API_KEY through your secret manager or local shell.

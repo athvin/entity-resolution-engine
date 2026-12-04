@@ -27,7 +27,7 @@ export const SHARE_IMAGE = {
  * Blog posts carry their own dates in blog-content.ts.
  */
 export const PAGE_UPDATED: Readonly<Record<string, string>> = {
-  "/": "2026-12-02",
+  "/": "2026-12-03",
   "/product": "2026-12-02",
   "/features/matching": "2026-12-02",
   "/features/review": "2026-11-20",
@@ -45,7 +45,7 @@ export const PAGE_UPDATED: Readonly<Record<string, string>> = {
   "/about": "2026-11-20",
   "/contact": "2026-11-20",
   "/docs": "2026-12-03",
-  "/docs/api": "2026-12-02",
+  "/docs/api": "2026-12-03",
 };
 
 /** Solution pages share one template and one date. */

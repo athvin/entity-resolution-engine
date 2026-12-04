@@ -21,7 +21,9 @@ test.describe("marketing developer docs", () => {
       await expect(page.locator(`#${id}`)).toBeAttached();
     // The operation count is read from the public document, never typed (#1521).
     await expect(page.locator("#schemas")).toContainText(/declares \d+ operations/);
-    await expect(page.locator("#overview")).toContainText("The public endpoint is not open yet.");
+    await expect(page.locator("#overview")).toContainText(
+      "The API is at https://api.dupezero.com.",
+    );
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
       true,
     );
