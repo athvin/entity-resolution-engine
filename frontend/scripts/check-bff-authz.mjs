@@ -61,6 +61,19 @@ export const RULES = [
       "UNAUTHENTICATED_DIRS beside csp-report, which genuinely has no session.",
   },
   {
+    // The public API's door (#1527). Not a session route: the caller's API key
+    // is the credential, verified by er-server, and the guard here is the
+    // contract allowlist — only operations in openapi.public.json are
+    // forwarded, with the caller's own key and never the operator token.
+    dir: path.join("src", "app", "v1"),
+    required: "forwardPublicApi",
+    hint:
+      "Route every handler through forwardPublicApi(request) " +
+      "(src/lib/bff/public-api.ts). It refuses any operation outside the public " +
+      "contract and any request without a bearer key, and never attaches the " +
+      "operator token.",
+  },
+  {
     dir: path.join("src", "app", "api", "impersonation"),
     // EITHER guard. Starting an impersonation is a super-admin act; ENDING one
     // needs only that you are the person inside it, so a plain identity check

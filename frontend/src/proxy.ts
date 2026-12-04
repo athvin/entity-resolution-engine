@@ -26,6 +26,10 @@ const PUBLIC_PATHS = [
   // The public OpenAPI document (#867): no session, no credential, the same
   // contract /docs/api renders. See src/app/api/openapi/route.ts.
   "/api/openapi",
+  // The public API (#1527): `api.dupezero.com/v1/…`. The caller's API key is
+  // the credential and has no session; src/lib/bff/public-api.ts admits only
+  // operations in the public contract and forwards the key as sent.
+  "/v1",
   // O11's embeddable widget. Both halves are public because the signed,
   // record-scoped, expiring token in the path IS the credential — a redirect to
   // /login would break the iframe for the tenant who embedded it deliberately.

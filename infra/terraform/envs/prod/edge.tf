@@ -118,6 +118,62 @@ resource "aws_acm_certificate_validation" "edge" {
   }
 }
 
+# --- the public API hostname (#1527) ------------------------------------------
+#
+# Owner decision 2026-12-03: customers call `api.<edge_domain>`, and that
+# hostname is served by the SAME web target group as the apex. The web app's
+# `/v1/[...path]` route (frontend/src/lib/bff/public-api.ts) forwards only
+# operations in the public OpenAPI contract, with the caller's own key, to the
+# cluster-internal er-server. So er-server stays on no load balancer (§4.1) —
+# the NetworkPolicy in er-dev-namespace still admits port 3000 only — and the
+# hostname customers code against can move to a direct route later without
+# changing.
+#
+# A SECOND certificate, attached by SNI, rather than a new SAN on `edge`: a
+# SAN change replaces that certificate, and it is the one the live listener
+# presents. Adding a certificate is additive; nothing existing moves.
+
+locals {
+  api_domain = "api.${var.edge_domain}"
+}
+
+resource "aws_acm_certificate" "api" {
+  domain_name       = local.api_domain
+  validation_method = "DNS"
+
+  lifecycle {
+    create_before_destroy = true
+  }
+
+  tags = {
+    Name = "er-prod-api"
+  }
+}
+
+# Same shape, and the same must-survive rule, as `acm_validation` above.
+resource "cloudflare_dns_record" "api_acm_validation" {
+  for_each = {
+    for option in aws_acm_certificate.api.domain_validation_options :
+    option.domain_name => option
+  }
+
+  zone_id = var.cloudflare_zone_id
+  name    = trimsuffix(each.value.resource_record_name, ".")
+  type    = each.value.resource_record_type
+  content = trimsuffix(each.value.resource_record_value, ".")
+  ttl     = 60
+  proxied = false
+}
+
+resource "aws_acm_certificate_validation" "api" {
+  certificate_arn         = aws_acm_certificate.api.arn
+  validation_record_fqdns = [for record in cloudflare_dns_record.api_acm_validation : record.name]
+
+  timeouts {
+    create = "15m"
+  }
+}
+
 # --- the load balancer --------------------------------------------------------
 
 resource "aws_security_group" "alb" {
@@ -280,6 +336,91 @@ resource "aws_lb_listener_rule" "www_to_apex" {
   }
 }
 
+# The API certificate, served by SNI beside the apex one on the same listener.
+resource "aws_lb_listener_certificate" "api" {
+  listener_arn    = aws_lb_listener.https.arn
+  certificate_arn = aws_acm_certificate_validation.api.certificate_arn
+}
+
+# The API hostname serves `/v1/*` and nothing else. The web app would answer
+# other paths with marketing pages and a login redirect, which on an API
+# hostname is noise at best; a 404 in the API's own `{detail}` shape says what
+# the hostname is for. Two rules because a listener condition cannot negate:
+# the forward is evaluated first, and anything else on the host falls to the
+# 404.
+resource "aws_lb_listener_rule" "api_v1" {
+  listener_arn = aws_lb_listener.https.arn
+  priority     = 10
+
+  action {
+    type             = "forward"
+    target_group_arn = aws_lb_target_group.web.arn
+  }
+
+  condition {
+    host_header {
+      values = [local.api_domain]
+    }
+  }
+
+  condition {
+    path_pattern {
+      values = ["/v1/*"]
+    }
+  }
+}
+
+resource "aws_lb_listener_rule" "api_other" {
+  listener_arn = aws_lb_listener.https.arn
+  priority     = 11
+
+  action {
+    type = "fixed-response"
+
+    fixed_response {
+      content_type = "application/json"
+      message_body = jsonencode({ detail = "not an API path; the API is under /v1" })
+      status_code  = "404"
+    }
+  }
+
+  condition {
+    host_header {
+      values = [local.api_domain]
+    }
+  }
+}
+
+# And the reverse: `/v1/*` on the apex is not the API's address. Without this
+# the same door would answer on two hostnames, and whichever one a customer
+# found first would become a second public base URL to keep forever.
+resource "aws_lb_listener_rule" "apex_v1" {
+  listener_arn = aws_lb_listener.https.arn
+  priority     = 12
+
+  action {
+    type = "fixed-response"
+
+    fixed_response {
+      content_type = "application/json"
+      message_body = jsonencode({ detail = "the API is at https://${local.api_domain}" })
+      status_code  = "404"
+    }
+  }
+
+  condition {
+    host_header {
+      values = [var.edge_domain]
+    }
+  }
+
+  condition {
+    path_pattern {
+      values = ["/v1/*"]
+    }
+  }
+}
+
 resource "aws_lb_listener" "http_redirect" {
   load_balancer_arn = aws_lb.edge.arn
   port              = 80
@@ -335,7 +476,8 @@ resource "aws_lb_listener" "http_redirect" {
 #     fired on a legitimate request, per #921's acceptance.
 #
 # Capacity: the ACL's 1500 WCU default ceiling against 25 (IP reputation) +
-# 700 (Common) + 200 (KnownBadInputs) + 2 apiece for the rate rules = 931.
+# 700 (Common) + 200 (KnownBadInputs) + 2 apiece for the four rate rules (the
+# three paths, and the API hostname since #1527) = 933.
 
 locals {
   # One shape for all three rules; only name, path and limit vary.
@@ -370,7 +512,7 @@ resource "aws_wafv2_web_acl" "edge" {
   # apply time, invisible to `validate` and to `plan`, and it cost one failed
   # prod apply (#911) that had already created the certificate, the load
   # balancer, both listeners and both DNS records before reaching this resource.
-  description = "Rate limits on the three unauthenticated write paths - see infrastructure.md 4.1"
+  description = "Rate limits on the unauthenticated write paths and the public API host - see infrastructure.md 4.1"
 
   scope = "REGIONAL"
 
@@ -432,6 +574,53 @@ resource "aws_wafv2_web_acl" "edge" {
         # no password.
         sampled_requests_enabled = true
       }
+    }
+  }
+
+  # The public API's rate rule (#1527): every request to the API hostname,
+  # per address. 3,000 per 5 minutes is 10 a second sustained, room for a
+  # batched ingest from one NAT address, and a ceiling on anyone hammering a
+  # key-authenticated surface the application does not rate-limit itself. A
+  # separate static rule, not a `waf_rate_rules` entry: it scopes by HOST, the
+  # three above by path.
+  rule {
+    name     = "rate-api"
+    priority = 35
+
+    action {
+      block {}
+    }
+
+    statement {
+      rate_based_statement {
+        limit                 = 3000
+        aggregate_key_type    = "IP"
+        evaluation_window_sec = 300
+
+        scope_down_statement {
+          byte_match_statement {
+            search_string         = local.api_domain
+            positional_constraint = "EXACTLY"
+
+            field_to_match {
+              single_header {
+                name = "host"
+              }
+            }
+
+            text_transformation {
+              priority = 0
+              type     = "LOWERCASE"
+            }
+          }
+        }
+      }
+    }
+
+    visibility_config {
+      cloudwatch_metrics_enabled = true
+      metric_name                = "er-prod-rate-api"
+      sampled_requests_enabled   = true
     }
   }
 
@@ -562,6 +751,17 @@ resource "cloudflare_dns_record" "www" {
   comment = "Terraform (envs/prod/edge.tf) — redirected to the apex by the ALB listener rule."
 }
 
+resource "cloudflare_dns_record" "api" {
+  zone_id = var.cloudflare_zone_id
+  name    = local.api_domain
+  type    = "CNAME"
+  content = aws_lb.edge.dns_name
+  proxied = false
+  ttl     = 60
+
+  comment = "Terraform (envs/prod/edge.tf) — the public API (#1527), served by the web app's /v1 door."
+}
+
 output "edge_alb_dns_name" {
   description = "The ALB hostname. Addressable directly, which is how the edge is verified before DNS is trusted."
   value       = aws_lb.edge.dns_name
@@ -574,6 +774,11 @@ output "edge_certificate_arn" {
 output "edge_target_group_arn" {
   description = "What the chart's TargetGroupBinding joins the er-web Service to (#556)."
   value       = aws_lb_target_group.web.arn
+}
+
+output "edge_api_domain" {
+  description = "Where customers call the API (#1527): the public OpenAPI document's server."
+  value       = local.api_domain
 }
 
 output "edge_web_acl_arn" {
