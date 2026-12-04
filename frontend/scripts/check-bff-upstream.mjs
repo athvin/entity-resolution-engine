@@ -70,6 +70,8 @@ const EXPECTED_CALLERS = {
     "multipart upload: passes a FormData body through so the boundary is fetch's to set",
   [path.join("src", "app", "api", "widget", "[token]", "route.ts")]:
     "the embeddable widget: a signed record-scoped token is the credential, no acting person",
+  [path.join("src", "lib", "bff", "public-api.ts")]:
+    "the public API (#1527): the customer's own API key, as sent, for public-contract operations only",
 };
 
 function walk(dir) {

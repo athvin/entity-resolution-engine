@@ -74,6 +74,7 @@ Distinct `resource "aws_*"` blocks across `infra/terraform/`, by count:
    4  aws_eks_addon
    4  aws_kms_alias
    4  aws_kms_key
+   4  aws_lb_listener_rule
    4  aws_s3_bucket_versioning
    4  aws_security_group
    4  aws_ssoadmin_account_assignment
@@ -81,6 +82,8 @@ Distinct `resource "aws_*"` blocks across `infra/terraform/`, by count:
    3  aws_eks_access_entry
    3  aws_ssoadmin_managed_policy_attachment
    3  aws_vpc_security_group_ingress_rule
+   2  aws_acm_certificate
+   2  aws_acm_certificate_validation
    2  aws_budgets_budget
    2  aws_db_subnet_group
    2  aws_ecr_lifecycle_policy
@@ -99,8 +102,6 @@ Distinct `resource "aws_*"` blocks across `infra/terraform/`, by count:
    2  aws_sns_topic_subscription
    2  aws_ssoadmin_permission_set_inline_policy
    2  aws_subnet
-   1  aws_acm_certificate
-   1  aws_acm_certificate_validation
    1  aws_athena_workgroup
    1  aws_bcmdataexports_export
    1  aws_bedrock_foundation_model_agreement
@@ -127,7 +128,7 @@ Distinct `resource "aws_*"` blocks across `infra/terraform/`, by count:
    1  aws_iam_user_policy_attachment
    1  aws_internet_gateway
    1  aws_lb
-   1  aws_lb_listener_rule
+   1  aws_lb_listener_certificate
    1  aws_lb_target_group
    1  aws_nat_gateway
    1  aws_organizations_account
