@@ -9,6 +9,12 @@
     },
     "version": "1.0.0"
   },
+  "servers": [
+    {
+      "url": "https://api.dupezero.com",
+      "description": "Production"
+    }
+  ],
   "paths": {
     "/healthz": {
       "get": {

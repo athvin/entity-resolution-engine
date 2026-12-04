@@ -21,7 +21,7 @@ export const FAQ = {
     },
     {
       q: "Where can the resolved data go?",
-      a: "Out as CSV exports and signed webhook events, which any system can take in, and back into Salesforce, with a preview, an approval and a journal you can undo. A documented API for results is published, though its public endpoint is not open yet.",
+      a: "Out as CSV exports and signed webhook events, which any system can take in, and back into Salesforce, with a preview, an approval and a journal you can undo. A documented API for results is open at api.dupezero.com.",
     },
     {
       q: "Does a person need to approve every match?",

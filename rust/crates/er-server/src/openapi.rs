@@ -220,6 +220,12 @@ pub struct ApiDoc;
 )))]
 pub struct ResponseDoc;
 
+/// Where customers call the API (#1527, #1563): `api.dupezero.com`, served by
+/// the web app's `/v1` door and forwarded to this server. Only the PUBLIC
+/// document names it; the internal one describes the in-cluster service, whose
+/// address is the caller's own configuration.
+pub const PUBLIC_API_SERVER: &str = "https://api.dupezero.com";
+
 /// The OpenAPI document as pretty-printed JSON — the exact bytes committed to
 /// `frontend/src/lib/api/openapi.json` and pinned by the snapshot test.
 #[must_use]
@@ -227,6 +233,14 @@ pub fn openapi_json(audience: Audience) -> String {
     let mut doc = ApiDoc::openapi();
     doc.merge(ResponseDoc::openapi());
     add_operations(&mut doc, audience);
+    if audience == Audience::Public {
+        doc.servers = Some(vec![
+            utoipa::openapi::server::ServerBuilder::new()
+                .url(PUBLIC_API_SERVER)
+                .description(Some("Production"))
+                .build(),
+        ]);
+    }
     let mut json = doc
         .to_pretty_json()
         .expect("serialize the OpenAPI document");
@@ -1351,6 +1365,19 @@ mod tests {
         }
         // ApiKey.key_hash, Webhook.secret, TaskInstance.token_hash at least.
         assert!(checked >= 3, "no non-public column was checked: {checked}");
+    }
+
+    #[test]
+    fn only_the_public_document_names_where_customers_call() {
+        let public: serde_json::Value =
+            serde_json::from_str(&openapi_json(Audience::Public)).unwrap();
+        assert_eq!(public["servers"][0]["url"], PUBLIC_API_SERVER);
+        let internal: serde_json::Value =
+            serde_json::from_str(&openapi_json(Audience::Internal)).unwrap();
+        assert!(
+            internal.get("servers").is_none(),
+            "the internal document describes the in-cluster service, whose address the caller configures"
+        );
     }
 
     #[test]
