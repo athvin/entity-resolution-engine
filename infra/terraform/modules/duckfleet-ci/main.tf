@@ -68,7 +68,11 @@ resource "aws_iam_role_policy" "ci" {
           "ecr:CreateRepository", "ecr:DescribeRepositories", "ecr:ListTagsForResource", "ecr:TagResource", "ecr:UntagResource",
           "ecr:PutImageTagMutability", "ecr:PutImageScanningConfiguration", "ecr:DescribeImages", "ecr:ListImages",
           "ecr:BatchCheckLayerAvailability", "ecr:BatchGetImage", "ecr:GetDownloadUrlForLayer",
-          "ecr:InitiateLayerUpload", "ecr:UploadLayerPart", "ecr:CompleteLayerUpload", "ecr:PutImage"
+          "ecr:InitiateLayerUpload", "ecr:UploadLayerPart", "ecr:CompleteLayerUpload", "ecr:PutImage",
+          # Its repositories' lifecycle policy, so duck-fleet's Terraform can stop them
+          # growing without bound (~30 manifests a day). No DeleteLifecyclePolicy: the
+          # duck-fleet plan guard refuses deletes anyway.
+          "ecr:GetLifecyclePolicy", "ecr:PutLifecyclePolicy"
         ]
         Resource = [
           "arn:aws:ecr:us-east-2:797781631727:repository/duckfleet-dev/worker",
