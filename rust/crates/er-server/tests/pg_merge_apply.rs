@@ -313,6 +313,7 @@ async fn approved_merges_apply_through_the_journal_and_fail_closed() {
             source: "crm",
             connection_id: &conn,
             object: "Contact",
+            dataset_binding_id: None,
             delivery_sha256: "d",
             source_sha256: "s",
         },

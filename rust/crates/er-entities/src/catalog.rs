@@ -1088,6 +1088,101 @@ indexes:
 "#,
     ),
     (
+        "dataset_binding",
+        r#"kind: entity
+version: 1
+name: dataset_binding
+relation: dataset_bindings
+description: "A connection attached to one dataset in one direction (#1605). A SOURCE binding (ingress) names the config source it feeds, what to read and how often; a DESTINATION binding (egress) names which results to deliver, in what format, when, and under what path. One connection may back many datasets, and a dataset may have many of each. A source binding's cron rides on the existing `schedules` machinery: the binding owns one `extract` schedule and removing the binding removes it — there is no second scheduler."
+key: [id]
+generate:
+  stores: [postgres]
+  languages: [rust]
+columns:
+  - name: id
+    type: varchar
+    nullable: false
+    description: "UUIDv7, minted by the application."
+  - name: org_id
+    type: varchar
+    nullable: false
+    references: { relation: orgs, column: id }
+    description: "The tenant; denormalized so a scope-safe lookup is one query, and what the connection-delete check reads across datasets."
+  - name: dataset_id
+    type: varchar
+    nullable: false
+    references: { relation: datasets, column: id }
+    description: "The dataset the binding attaches to; every read filters on it."
+  - name: connection_id
+    type: varchar
+    nullable: false
+    references: { relation: connections, column: id }
+    description: "The connection the data moves through."
+  - name: direction
+    type: varchar
+    nullable: false
+    accepted_values: [ingress, egress]
+    description: "ingress — a source feeding the dataset; egress — a destination its results are delivered to."
+  - name: source
+    type: varchar
+    description: "Source bindings: the published config source this binding feeds (`sources.<name>`). NULL for a destination."
+  - name: read_spec
+    type: json
+    description: "Source bindings: what to read. Salesforce: {object, where?, mode?, exclude_converted_leads?}, validated by the extract job's own parser; S3: {key_pattern?}. NULL for a destination."
+  - name: cadence
+    type: varchar
+    description: "Source bindings: a 5-field cron, or `continuous` for object-store polling. NULL for a destination."
+  - name: schedule_id
+    type: varchar
+    references: { relation: schedules, column: id }
+    description: "The `extract` schedule a cron cadence owns; NULL when the cadence is continuous or the binding is a destination."
+  - name: result_kinds
+    type: json
+    description: "Destination bindings: which results to deliver — a non-empty subset of golden, duplicates, lineage, entity_events. NULL for a source."
+  - name: format
+    type: varchar
+    description: "Destination bindings: csv, jsonl or parquet. NULL for a source."
+  - name: delivery_trigger
+    type: varchar
+    description: "Destination bindings: `after_run`, or a 5-field cron. NULL for a source. The delivery job that acts on it is #1607."
+  - name: path_template
+    type: varchar
+    description: "Destination bindings: where under the connection's prefix each delivery lands, with {dataset}, {kind}, {run_id}, {snapshot}, {date} and {format} placeholders. NULL for a source."
+  - name: active
+    type: boolean
+    nullable: false
+    default: "true"
+    description: "Whether the binding is in force. Removal is deactivation, so a delivery's provenance can still name the binding that produced it."
+  - name: created_at
+    type: timestamp
+    nullable: false
+    default: "now()"
+    volatile: true
+    description: "When the binding was created."
+  - name: updated_at
+    type: timestamp
+    nullable: false
+    default: "now()"
+    volatile: true
+    description: "Wall-clock last-write time."
+indexes:
+  # V17: the dataset-scoped listing.
+  - name: dataset_bindings_dataset
+    columns: [dataset_id, created_at]
+  # V15: the org-scoped read.
+  - name: dataset_bindings_org
+    columns: [org_id, created_at]
+  # The connection-delete check: which bindings use this connection.
+  - name: dataset_bindings_connection
+    columns: [connection_id]
+  # One binding feeds a source: two would race two schedules into one source.
+  - name: dataset_bindings_one_per_source
+    columns: [dataset_id, source]
+    unique: true
+    where: "direction = 'ingress' AND active"
+"#,
+    ),
+    (
         "ddl_log",
         r#"kind: entity
 version: 1
@@ -4741,6 +4836,10 @@ columns:
     type: varchar
     nullable: false
     description: "The sObject API name extracted (Lead, Contact, Account, …)."
+  - name: dataset_binding_id
+    type: varchar
+    references: { relation: dataset_bindings, column: id }
+    description: "The source binding whose schedule produced the extract (#1605); NULL for an extract queued by hand or by a schedule no binding owns."
   - name: delivery_sha256
     type: varchar
     nullable: false

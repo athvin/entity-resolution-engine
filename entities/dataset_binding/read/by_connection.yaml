@@ -1,0 +1,8 @@
+kind: statement
+operation: read
+mode: full
+description: "The active bindings that use one connection, across the org's datasets — what retiring the connection, or dropping a direction from it, would break."
+params:
+  - { name: org_id, type: varchar }
+  - { name: connection_id, type: varchar }
+returns: entity

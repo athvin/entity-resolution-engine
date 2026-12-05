@@ -143,6 +143,24 @@ erDiagram
         timestamp created_at
         timestamp updated_at
     }
+    dataset_bindings {
+        varchar id PK
+        varchar org_id FK
+        varchar dataset_id FK
+        varchar connection_id FK
+        varchar direction "in {egress, ingress}"
+        varchar source
+        json read_spec
+        varchar cadence
+        varchar schedule_id FK
+        json result_kinds
+        varchar format
+        varchar delivery_trigger
+        varchar path_template
+        boolean active
+        timestamp created_at
+        timestamp updated_at
+    }
     ddl_log {
         bigint id PK
         timestamp created_at
@@ -551,6 +569,7 @@ erDiagram
         varchar source
         varchar salesforce_connection_id FK
         varchar object
+        varchar dataset_binding_id FK
         varchar delivery_sha256
         varchar source_sha256
         timestamp created_at
@@ -753,6 +772,10 @@ erDiagram
     connections }o--|| orgs : "org_id → id"
     connections }o..|| salesforce_connections : "salesforce_connection_id → id"
     datasets }o--|| orgs : "org_id → id"
+    dataset_bindings }o--|| orgs : "org_id → id"
+    dataset_bindings }o--|| datasets : "dataset_id → id"
+    dataset_bindings }o--|| connections : "connection_id → id"
+    dataset_bindings }o..|| schedules : "schedule_id → id"
     entity_links }o--|| orgs : "org_id → id"
     entity_links }o--|| datasets : "dataset_id → id"
     jobs }o--|| orgs : "org_id → id"
@@ -814,6 +837,7 @@ erDiagram
     source_delivery_provenance }o--|| orgs : "org_id → id"
     source_delivery_provenance }o--|| datasets : "dataset_id → id"
     source_delivery_provenance }o--|| salesforce_connections : "salesforce_connection_id → id"
+    source_delivery_provenance }o..|| dataset_bindings : "dataset_binding_id → id"
     staged_steward_actions }o--|| orgs : "org_id → id"
     staged_steward_actions }o--|| datasets : "dataset_id → id"
     tags }o--|| orgs : "org_id → id"
@@ -855,6 +879,7 @@ erDiagram
 | `config_versions` | A versioned config document for a tenant: its YAML, hash and publish state. |
 | `connections` | An org's connection to an external system — a credential and an endpoint, plus the directions it may carry data in — set up once and attached to any number of datasets. Provider-agnostic: what a provider adds (Salesforce's OAuth credential, S3's role to assume) is either non-secret `settings` here or a provider-detail row this one points at. A Salesforce connection SHARES its id with its `salesforce_connections` row, so every extract job, cursor, writeback policy and delegated grant that names the old id names this connection unchanged. Not history: true, for the reason salesforce_connection gives — the row is safe today, but a provider that stores a secret reference here must not have it copied into an append-only companion. |
 | `datasets` | One of a tenant's resolution domains: its own lake location, config pointer, entity type and lifecycle state. The lake env points at a DuckLake catalog of its own (a METADATA_SCHEMA inside the org's metadata database, or a file catalog locally), so two datasets never share tables. |
+| `dataset_bindings` | A connection attached to one dataset in one direction (#1605). A SOURCE binding (ingress) names the config source it feeds, what to read and how often; a DESTINATION binding (egress) names which results to deliver, in what format, when, and under what path. One connection may back many datasets, and a dataset may have many of each. A source binding's cron rides on the existing `schedules` machinery: the binding owns one `extract` schedule and removing the binding removes it — there is no second scheduler. |
 | `ddl_log` | The DDL ledger: one row per DDL command executed against the control database, captured by the er_ddl_audit event triggers (migrations, operator DDL — boot replays are suppressed). |
 | `entity_links` | A relationship between two resolved entities that is NOT a merge: a household, a corporate hierarchy, a 'these are related but distinct' note. The product has one answer to 'these two records belong together' — merge them — and that answer is wrong for a husband and wife at one address, or a subsidiary and its parent. Merging them loses the distinction and no later run can recover it; refusing to record anything loses the relationship. A link records it without collapsing either side. |
 | `fixups` | The control-plane fixup ledger: one row per named, idempotent data/constraint fixup ensure_schema has applied. Fixups are what the declarative reconciler deliberately never does — backfills, constraint swaps, natural-key changes, NOT NULL tightening — expressed as ordered Rust steps that run semantics-once between the baseline replay and the reconcile pass. |

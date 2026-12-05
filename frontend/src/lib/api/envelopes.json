@@ -17,6 +17,8 @@
   "GET /v1/orgs/{org}/datasets/{ds}/ai-adjudications": { "envelope": "record", "keys": ["items", "next_cursor"] },
   "GET /v1/orgs/{org}/datasets/{ds}/assertions": { "envelope": "page", "key": "items" },
   "GET /v1/orgs/{org}/datasets/{ds}/assertions/contradictions": { "envelope": "wrapped", "key": "contradictions" },
+  "GET /v1/orgs/{org}/datasets/{ds}/bindings": { "envelope": "bare" },
+  "GET /v1/orgs/{org}/datasets/{ds}/bindings/{binding_id}": { "envelope": "scalar" },
   "GET /v1/orgs/{org}/datasets/{ds}/blocking-estimate": { "envelope": "scalar" },
   "GET /v1/orgs/{org}/datasets/{ds}/config": { "envelope": "scalar" },
   "GET /v1/orgs/{org}/datasets/{ds}/config/versions": { "envelope": "bare" },

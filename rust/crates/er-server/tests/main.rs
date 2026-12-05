@@ -57,6 +57,7 @@ mod pg_connections_generic;
 mod pg_constraint_parity;
 mod pg_cost_roll;
 mod pg_customer_rules;
+mod pg_dataset_bindings;
 mod pg_dataset_concurrency;
 mod pg_dataset_config;
 mod pg_dataset_isolation;

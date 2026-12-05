@@ -30,7 +30,7 @@ statements is read or written only through the engine's own stage SQL, not
 through a typed query function.
 
 <!-- BEGIN GENERATED: entities-index -->
-**77 entities, 389 declared statements.**
+**78 entities, 397 declared statements.**
 
 | Entity | Relation | Store | Key | Natural key | History |
 |---|---|---|---|---|---|
@@ -48,6 +48,7 @@ through a typed query function.
 | `config_version` | `config_versions` | postgres | `id` | `dataset_id, version` | yes |
 | `connection` | `connections` | postgres | `id` | — | — |
 | `dataset` | `datasets` | postgres | `id` | `org_id, name` | yes |
+| `dataset_binding` | `dataset_bindings` | postgres | `id` | — | — |
 | `ddl_log` | `ddl_log` | postgres | `id` | — | — |
 | `entity_event` | `entity_events` | duckdb | `id` | `run_id, entity_id, event_type, details_hash` | — |
 | `entity_link` | `entity_links` | postgres | `id` | `dataset_id, parent_entity_id, child_entity_id, kind` | yes |
@@ -130,6 +131,7 @@ Declared statements per entity and operation:
 | `config_version` | 1 | 2 | 1 | 0 |
 | `connection` | 2 | 2 | 3 | 0 |
 | `dataset` | 1 | 3 | 4 | 0 |
+| `dataset_binding` | 1 | 3 | 2 | 0 |
 | `ddl_log` | 0 | 1 | 0 | 0 |
 | `entity_event` | 1 | 4 | 0 | 1 |
 | `entity_link` | 1 | 1 | 0 | 1 |
@@ -176,7 +178,7 @@ Declared statements per entity and operation:
 | `salesforce_connection` | 1 | 2 | 1 | 0 |
 | `salesforce_delegated_grant` | 1 | 2 | 1 | 0 |
 | `salesforce_oauth_state` | 1 | 0 | 1 | 0 |
-| `schedule` | 2 | 3 | 3 | 1 |
+| `schedule` | 3 | 3 | 4 | 1 |
 | `schema_migration` | 1 | 2 | 0 | 0 |
 | `scored_record` | 0 | 2 | 1 | 2 |
 | `sf_extract_cursor` | 1 | 1 | 0 | 0 |

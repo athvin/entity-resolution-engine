@@ -19,6 +19,7 @@ pub mod compute_rate;
 pub mod config_version;
 pub mod connection;
 pub mod dataset;
+pub mod dataset_binding;
 pub mod ddl_log;
 pub mod entity_event;
 pub mod entity_link;

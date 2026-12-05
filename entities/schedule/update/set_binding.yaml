@@ -1,0 +1,10 @@
+kind: statement
+operation: update
+mode: partial
+description: "Retarget the schedule a source binding owns when its cadence or read spec changes. Guarded by source = 'binding', so it can never rewrite a schedule something else created."
+params:
+  - { name: cron, type: varchar }
+  - { name: params, type: json }
+  - { name: dataset_id, type: varchar }
+  - { name: schedule_id, type: varchar }
+returns: none

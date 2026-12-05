@@ -203,6 +203,18 @@ provider-specific extraction and action boundary against the shared API product.
 > without `provider` is still accepted and answered in its original shape.
 > S3 holds no secret at all: the connection test assumes the customer's role
 > with an external id this system generates and shows.
+>
+> **A connection reaches a dataset through a binding (#1605).**
+> `dataset_bindings` attaches one connection to one dataset in one direction:
+> a *source* feeds one published, mapped config source (what to read, a cron or
+> `continuous`), a *destination* names result kinds, format, trigger and a path
+> template that must contain `{run_id}`. A Salesforce source's cron **owns one
+> `extract` schedule** (`schedules.source = 'binding'`, its params carry
+> `binding_id`), written and removed with the binding, so the cadence rides the
+> existing scheduler; the schedules API refuses to delete it independently. The
+> extract's cursor task records the binding on `source_delivery_provenance`
+> once it checks out against the delivery. S3 cadences are #1606's to act on,
+> destinations #1607's.
 
 The extraction half is shipped: the `salesforce_connection` entity and its
 `/v1/orgs/{org}/connections` CRUD (admin; the secret is never listed, echoed

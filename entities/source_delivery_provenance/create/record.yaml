@@ -11,6 +11,7 @@ params:
   - { name: source, type: varchar }
   - { name: salesforce_connection_id, type: varchar }
   - { name: object, type: varchar }
+  - { name: dataset_binding_id, type: varchar, nullable: true }
   - { name: delivery_sha256, type: varchar }
   - { name: source_sha256, type: varchar }
 returns: none
