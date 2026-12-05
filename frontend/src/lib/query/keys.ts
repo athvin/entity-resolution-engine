@@ -117,6 +117,8 @@ export const queryKeys = {
     [...ds(org, dataset), "review-recommendations"] as const,
   reviewRecommendations: (org: string, dataset: string, reviewIds: string[]) =>
     [...ds(org, dataset), "review-recommendations", reviewIds] as const,
+  /** The model's decisions on a dataset's grey band (#1613), newest first. */
+  aiDecisions: (org: string, dataset: string) => [...ds(org, dataset), "ai-decisions"] as const,
   adminOrgs: () => ["admin", "orgs"] as const,
   adminOrg: (org: string) => ["admin", "orgs", org] as const,
   adminJobs: (params?: Record<string, string>) => ["admin", "jobs", params ?? {}] as const,

@@ -137,6 +137,7 @@ const WORKFLOW: { id: string; title: string; resources: string[] }[] = [
     resources: [
       "reviews",
       "ai-review",
+      "ai-adjudications",
       "assertions",
       "merges",
       "mass-update",

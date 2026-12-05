@@ -45,6 +45,8 @@ erDiagram
         varchar resolution "in {match, no_match}"
         varchar action_id
         varchar decided_by
+        varchar overridden_by
+        timestamp overridden_at
         timestamp created_at
         timestamp updated_at
     }

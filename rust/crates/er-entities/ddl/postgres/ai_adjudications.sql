@@ -20,6 +20,8 @@ CREATE TABLE IF NOT EXISTS public.ai_adjudications (
   resolution text CHECK (resolution IN ('match', 'no_match')),
   action_id text,
   decided_by text,
+  overridden_by text,
+  overridden_at timestamptz,
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY (id),

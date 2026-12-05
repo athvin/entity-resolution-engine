@@ -48,6 +48,10 @@ pub struct AiAdjudication {
     pub action_id: Option<String>,
     /// The actor the resolution was staged as, `ai:<model>`, when one was staged.
     pub decided_by: Option<String>,
+    /// The person who undid the decision, when one did (#1655). An undone decision is never judged again: the cursor has passed it.
+    pub overridden_by: Option<String>,
+    /// When the decision was undone; null while it stands.
+    pub overridden_at: Option<::chrono::DateTime<::chrono::Utc>>,
     /// When the judgement was recorded.
     pub created_at: ::chrono::DateTime<::chrono::Utc>,
     /// When the row last changed.
@@ -89,6 +93,8 @@ impl AiAdjudication {
             "resolution",
             "action_id",
             "decided_by",
+            "overridden_by",
+            "overridden_at",
             "created_at",
             "updated_at",
         ]
@@ -131,7 +137,7 @@ VALUES
    $10, $11, $12, $13, $14, $15, $16,
    $17, $18, $19, $20, $21)
 ON CONFLICT (dataset_id, review_id) DO NOTHING
-RETURNING id, org_id, dataset_id, job_id, run_id, review_id, rec_a_key, rec_b_key, match_probability, review_created_at, outcome, verdict, confidence, reasoning, abstention, model, input_tokens, output_tokens, resolution, action_id, decided_by, created_at, updated_at
+RETURNING id, org_id, dataset_id, job_id, run_id, review_id, rec_a_key, rec_b_key, match_probability, review_created_at, outcome, verdict, confidence, reasoning, abstention, model, input_tokens, output_tokens, resolution, action_id, decided_by, overridden_by, overridden_at, created_at, updated_at
 ";
         let __span = ::er_span::sql_span(
             ::er_span::Store::Control,
@@ -198,6 +204,8 @@ RETURNING id, org_id, dataset_id, job_id, run_id, review_id, rec_a_key, rec_b_ke
                 resolution: row.get("resolution"),
                 action_id: row.get("action_id"),
                 decided_by: row.get("decided_by"),
+                overridden_by: row.get("overridden_by"),
+                overridden_at: row.get("overridden_at"),
                 created_at: row.get("created_at"),
                 updated_at: row.get("updated_at"),
             })
@@ -214,7 +222,7 @@ pub mod read {
         dataset_id: &str,
         review_id: &str,
     ) -> ::std::result::Result<Vec<super::AiAdjudication>, ::tokio_postgres::Error> {
-        const SQL: &str = "SELECT id, org_id, dataset_id, job_id, run_id, review_id, rec_a_key, rec_b_key, match_probability, review_created_at, outcome, verdict, confidence, reasoning, abstention, model, input_tokens, output_tokens, resolution, action_id, decided_by, created_at, updated_at
+        const SQL: &str = "SELECT id, org_id, dataset_id, job_id, run_id, review_id, rec_a_key, rec_b_key, match_probability, review_created_at, outcome, verdict, confidence, reasoning, abstention, model, input_tokens, output_tokens, resolution, action_id, decided_by, overridden_by, overridden_at, created_at, updated_at
 FROM public.ai_adjudications
 WHERE org_id = $1 AND dataset_id = $2 AND review_id = $3
 ";
@@ -258,6 +266,8 @@ WHERE org_id = $1 AND dataset_id = $2 AND review_id = $3
                 resolution: row.get("resolution"),
                 action_id: row.get("action_id"),
                 decided_by: row.get("decided_by"),
+                overridden_by: row.get("overridden_by"),
+                overridden_at: row.get("overridden_at"),
                 created_at: row.get("created_at"),
                 updated_at: row.get("updated_at"),
             })
@@ -270,7 +280,7 @@ WHERE org_id = $1 AND dataset_id = $2 AND review_id = $3
         org_id: &str,
         dataset_id: &str,
     ) -> ::std::result::Result<Vec<super::AiAdjudication>, ::tokio_postgres::Error> {
-        const SQL: &str = "SELECT id, org_id, dataset_id, job_id, run_id, review_id, rec_a_key, rec_b_key, match_probability, review_created_at, outcome, verdict, confidence, reasoning, abstention, model, input_tokens, output_tokens, resolution, action_id, decided_by, created_at, updated_at
+        const SQL: &str = "SELECT id, org_id, dataset_id, job_id, run_id, review_id, rec_a_key, rec_b_key, match_probability, review_created_at, outcome, verdict, confidence, reasoning, abstention, model, input_tokens, output_tokens, resolution, action_id, decided_by, overridden_by, overridden_at, created_at, updated_at
 FROM public.ai_adjudications
 WHERE org_id = $1 AND dataset_id = $2
 ORDER BY review_created_at DESC, review_id DESC
@@ -313,6 +323,150 @@ LIMIT 1
                 resolution: row.get("resolution"),
                 action_id: row.get("action_id"),
                 decided_by: row.get("decided_by"),
+                overridden_by: row.get("overridden_by"),
+                overridden_at: row.get("overridden_at"),
+                created_at: row.get("created_at"),
+                updated_at: row.get("updated_at"),
+            })
+            .collect())
+    }
+
+    /// One keyset page of a dataset's AI judgements, newest first (#1655): every decision with its reasoning for the review screen's "Decided by AI", or the judgements of a given set of reviews (chr(31)-joined ids) so the queue can show what the model said about the pairs it left. Partial because the id list is split with Postgres `string_to_array`, which the analyser cannot plan.
+    pub async fn page(
+        client: &impl ::tokio_postgres::GenericClient,
+        org_id: &str,
+        dataset_id: &str,
+        outcome: Option<&str>,
+        review_ids: Option<&str>,
+        before_id: Option<&str>,
+        limit: i64,
+    ) -> ::std::result::Result<Vec<super::AiAdjudication>, ::tokio_postgres::Error> {
+        const SQL: &str = "SELECT id, org_id, dataset_id, job_id, run_id, review_id, rec_a_key, rec_b_key, match_probability, review_created_at, outcome, verdict, confidence, reasoning, abstention, model, input_tokens, output_tokens, resolution, action_id, decided_by, overridden_by, overridden_at, created_at, updated_at
+FROM public.ai_adjudications
+WHERE org_id = $1 AND dataset_id = $2
+  AND ($3::text IS NULL OR outcome = $3)
+  AND ($4::text IS NULL OR review_id = ANY(string_to_array($4, chr(31))))
+  AND ($5::text IS NULL OR id < $5)
+ORDER BY id DESC
+LIMIT $6
+";
+        let __span = ::er_span::sql_span(
+            ::er_span::Store::Control,
+            "ai_adjudication",
+            "read",
+            "page",
+            "ai_adjudications",
+            SQL,
+        );
+        let __result = ::er_span::instrument(
+            &__span,
+            client.query(
+                SQL,
+                &[
+                    &org_id,
+                    &dataset_id,
+                    &outcome,
+                    &review_ids,
+                    &before_id,
+                    &limit,
+                ],
+            ),
+        )
+        .await;
+        let __entered = __span.enter();
+        let rows = ::er_span::check(&__span, __result)?;
+        ::er_span::rows(&__span, rows.len() as u64);
+        Ok(rows
+            .iter()
+            .map(|row| super::AiAdjudication {
+                id: row.get("id"),
+                org_id: row.get("org_id"),
+                dataset_id: row.get("dataset_id"),
+                job_id: row.get("job_id"),
+                run_id: row.get("run_id"),
+                review_id: row.get("review_id"),
+                rec_a_key: row.get("rec_a_key"),
+                rec_b_key: row.get("rec_b_key"),
+                match_probability: row.get("match_probability"),
+                review_created_at: row.get("review_created_at"),
+                outcome: row.get("outcome"),
+                verdict: row.get("verdict"),
+                confidence: row.get("confidence"),
+                reasoning: row.get("reasoning"),
+                abstention: row.get("abstention"),
+                model: row.get("model"),
+                input_tokens: row.get("input_tokens"),
+                output_tokens: row.get("output_tokens"),
+                resolution: row.get("resolution"),
+                action_id: row.get("action_id"),
+                decided_by: row.get("decided_by"),
+                overridden_by: row.get("overridden_by"),
+                overridden_at: row.get("overridden_at"),
+                created_at: row.get("created_at"),
+                updated_at: row.get("updated_at"),
+            })
+            .collect())
+    }
+}
+
+pub mod update {
+    //! @generated query functions for this entity + operation.
+    /// Record that a person undid a model's decision (#1655). Only a standing decision can be undone, once: zero rows means there was no decision on this review, or it was already undone.
+    pub async fn mark_overridden(
+        client: &impl ::tokio_postgres::GenericClient,
+        overridden_by: &str,
+        org_id: &str,
+        dataset_id: &str,
+        review_id: &str,
+    ) -> ::std::result::Result<Vec<super::AiAdjudication>, ::tokio_postgres::Error> {
+        const SQL: &str = "UPDATE public.ai_adjudications
+SET overridden_by = $1, overridden_at = now(), updated_at = now()
+WHERE org_id = $2 AND dataset_id = $3 AND review_id = $4
+  AND outcome = 'decided' AND overridden_at IS NULL
+RETURNING id, org_id, dataset_id, job_id, run_id, review_id, rec_a_key, rec_b_key, match_probability, review_created_at, outcome, verdict, confidence, reasoning, abstention, model, input_tokens, output_tokens, resolution, action_id, decided_by, overridden_by, overridden_at, created_at, updated_at
+";
+        let __span = ::er_span::sql_span(
+            ::er_span::Store::Control,
+            "ai_adjudication",
+            "update",
+            "mark_overridden",
+            "ai_adjudications",
+            SQL,
+        );
+        let __result = ::er_span::instrument(
+            &__span,
+            client.query(SQL, &[&overridden_by, &org_id, &dataset_id, &review_id]),
+        )
+        .await;
+        let __entered = __span.enter();
+        let rows = ::er_span::check(&__span, __result)?;
+        ::er_span::rows(&__span, rows.len() as u64);
+        Ok(rows
+            .iter()
+            .map(|row| super::AiAdjudication {
+                id: row.get("id"),
+                org_id: row.get("org_id"),
+                dataset_id: row.get("dataset_id"),
+                job_id: row.get("job_id"),
+                run_id: row.get("run_id"),
+                review_id: row.get("review_id"),
+                rec_a_key: row.get("rec_a_key"),
+                rec_b_key: row.get("rec_b_key"),
+                match_probability: row.get("match_probability"),
+                review_created_at: row.get("review_created_at"),
+                outcome: row.get("outcome"),
+                verdict: row.get("verdict"),
+                confidence: row.get("confidence"),
+                reasoning: row.get("reasoning"),
+                abstention: row.get("abstention"),
+                model: row.get("model"),
+                input_tokens: row.get("input_tokens"),
+                output_tokens: row.get("output_tokens"),
+                resolution: row.get("resolution"),
+                action_id: row.get("action_id"),
+                decided_by: row.get("decided_by"),
+                overridden_by: row.get("overridden_by"),
+                overridden_at: row.get("overridden_at"),
                 created_at: row.get("created_at"),
                 updated_at: row.get("updated_at"),
             })

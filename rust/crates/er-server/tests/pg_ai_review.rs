@@ -18,7 +18,9 @@
 //!     never re-sends the first;
 //!   * **every call is metered**, the refusal included;
 //!   * **the label a decision implies is `llm`**, which training excludes;
-//!   * the after-run hook queues one review per run, and none with AI off.
+//!   * the after-run hook queues one review per run, and none with AI off;
+//!   * **undoing a decision puts the pair back in the queue** and retracts the
+//!     rule it wrote, records who undid it, and the pair is never judged again.
 //!
 //! Its own file because it creates org `acme` and owns its database. Gated on
 //! both `ER_TEST_PG_DSN` and `DEDUPE_E2E_DUCKLAKE=1`.
@@ -574,6 +576,97 @@ async fn ai_review_decides_confident_pairs_within_policy_and_never_without_the_s
         mock_state.lock().unwrap().calls,
         pairs.len(),
         "a judged pair is never sent again, whatever came of it"
+    );
+
+    // ---- phase 5: a person undoes the decision (#1655) ----------------------
+    let undo = |review: String| {
+        let app = app.clone();
+        async move {
+            app.oneshot(op(
+                "POST",
+                &format!("/v1/orgs/acme/datasets/default/reviews/{review}/undo-ai"),
+                Body::empty(),
+            ))
+            .await
+            .unwrap()
+        }
+    };
+    // Only a decision can be undone: a pair the model left is nobody's to undo.
+    let left_review = judged(&client, &ds, "left").await[0].0.clone();
+    assert_eq!(undo(left_review).await.status(), StatusCode::NOT_FOUND);
+
+    let resp = undo(decided_review.clone()).await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let staged = json_body(resp).await;
+    assert_eq!(
+        staged["action_ids"].as_array().map(Vec::len),
+        Some(2),
+        "{staged}"
+    );
+    let apply_job = staged["apply_job"].as_str().unwrap().to_string();
+    // Undone once: a second press is told so rather than staging it twice.
+    assert_eq!(
+        undo(decided_review.clone()).await.status(),
+        StatusCode::CONFLICT
+    );
+    assert_eq!(
+        harness.run_queued(&client, &org_id, &apply_job).await,
+        "succeeded"
+    );
+
+    // The pair is back in the queue, and the rule the decision wrote is
+    // retracted — so the reconcile that pass ran no longer forces the merge.
+    assert_eq!(review_status(decided_review.clone()).await, "open");
+    let resp = app
+        .clone()
+        .oneshot(op(
+            "GET",
+            "/v1/orgs/acme/datasets/default/assertions?include_retracted=true",
+            Body::empty(),
+        ))
+        .await
+        .unwrap();
+    let assertions = json_body(resp).await["items"].as_array().unwrap().clone();
+    let decision_rule = row.action_id.clone().unwrap();
+    let rule = assertions
+        .iter()
+        .find(|a| a["id"] == decision_rule.as_str() || a["assertion_id"] == decision_rule.as_str())
+        .unwrap_or_else(|| panic!("the decision's assertion is listed: {assertions:?}"));
+    assert_eq!(rule["active"], false, "{rule}");
+
+    // The override is recorded on the judgement and in the audit log.
+    let after =
+        er_entities::ai_adjudication::read::by_review(&client, &org_id, &ds, &decided_review)
+            .await
+            .unwrap()
+            .into_iter()
+            .next()
+            .unwrap();
+    assert!(
+        after.overridden_by.is_some() && after.overridden_at.is_some(),
+        "{after:?}"
+    );
+    let overrides = client
+        .query(
+            "SELECT detail FROM public.audit_log WHERE org = 'acme' AND action = 'ai.override'",
+            &[],
+        )
+        .await
+        .unwrap();
+    assert_eq!(overrides.len(), 1);
+    let detail: serde_json::Value = overrides[0].get(0);
+    assert_eq!(detail["review_id"], decided_review.as_str());
+    assert_eq!(detail["undid"], "match");
+    assert_eq!(detail["model"], MODEL);
+
+    // And the AI never decides that pair again.
+    harness
+        .run_kind(&client, &org_id, &ds, er_server::ai_review::KIND)
+        .await;
+    assert_eq!(
+        mock_state.lock().unwrap().calls,
+        pairs.len(),
+        "an undone pair is not sent again"
     );
 
     let _ = std::fs::remove_dir_all(&tmp);
