@@ -66,8 +66,9 @@ try {
       parallelism: 1,
     });
     const [row] = await sql`
-      INSERT INTO erweb.users (id, email, password_hash, display_name, is_super_admin)
-      VALUES (${randomUUID()}, ${user.email}, ${passwordHash}, ${user.name}, ${user.superAdmin})
+      INSERT INTO erweb.users (id, email, password_hash, display_name, is_super_admin, super_admin_source)
+      VALUES (${randomUUID()}, ${user.email}, ${passwordHash}, ${user.name}, ${user.superAdmin},
+              ${user.superAdmin ? "manual" : null})
       ON CONFLICT (email) DO UPDATE
         SET display_name = EXCLUDED.display_name, password_hash = EXCLUDED.password_hash
       RETURNING id`;

@@ -23,12 +23,13 @@ export async function POST(request: Request): Promise<NextResponse> {
       .where(eq(schema.users.email, parsed.data.email.toLowerCase()))
       .limit(1);
     const user = rows[0];
-    if (
-      user === undefined ||
-      user.disabledAt !== null ||
-      !(await verifyPassword(user.passwordHash, parsed.data.password))
-    ) {
-      // One message for every failure mode: login errors do not explain themselves.
+    // Verified unconditionally — against a decoy when there is no user or no
+    // password (a Google-only account) — so every failure mode costs the same
+    // argon2 verification and none of them can be told apart by timing.
+    const passwordMatches = await verifyPassword(user?.passwordHash, parsed.data.password);
+    if (user === undefined || user.disabledAt !== null || !passwordMatches) {
+      // One message for every failure mode: login errors do not explain
+      // themselves, and in particular never say "this account uses Google".
       throw new BffFailure(401, "unauthorized", "invalid email or password");
     }
     const token = await createSession(user.id);

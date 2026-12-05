@@ -944,6 +944,16 @@ erDiagram
         text trace_id
         text user_id
     }
+    identities {
+        timestamptz created_at
+        text email_at_link
+        text hd_at_link
+        text id PK
+        timestamptz last_login_at
+        text provider
+        text subject
+        text user_id FK
+    }
     invites {
         timestamptz accepted_at
         timestamptz created_at
@@ -1058,7 +1068,10 @@ erDiagram
         text id PK
         boolean is_super_admin
         text password_hash
+        super_admin_source super_admin_source "in {google_domain, manual}"
+        timestamptz terms_accepted_at
     }
+    identities }o--|| users : "user_id → id, on delete cascade"
     org_members }o--|| users : "user_id → id, on delete cascade"
     password_resets }o--|| users : "user_id → id, on delete cascade"
     sessions }o--|| users : "user_id → id, on delete cascade"

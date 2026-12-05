@@ -1,6 +1,6 @@
 import "server-only";
 import { createHash, randomBytes } from "node:crypto";
-import { and, eq, isNull, sql } from "drizzle-orm";
+import { and, eq, isNotNull, isNull, sql } from "drizzle-orm";
 import { ulid } from "ulidx";
 
 import { db, schema } from "@/lib/db";
@@ -293,10 +293,19 @@ export async function createPasswordReset(
   const rows = await database
     .select({ id: schema.users.id })
     .from(schema.users)
-    .where(and(eq(schema.users.email, email.trim().toLowerCase()), isNull(schema.users.disabledAt)))
+    .where(
+      and(
+        eq(schema.users.email, email.trim().toLowerCase()),
+        isNull(schema.users.disabledAt),
+        // A Google-only account has no password to reset (#1398): no token is
+        // minted, and the caller's answer is the same 202 as for an unknown
+        // address, so the request cannot reveal which kind of account it is.
+        isNotNull(schema.users.passwordHash),
+      ),
+    )
     .limit(1);
   const user = rows[0];
-  if (!user) return null; // the caller still answers 200 — no account enumeration
+  if (!user) return null; // the caller still answers 202 — no account enumeration
   const token = newToken();
   await database.insert(schema.passwordResets).values({
     id: ulid().toLowerCase(),

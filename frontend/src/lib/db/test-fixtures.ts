@@ -130,7 +130,12 @@ export const TRIAGE_ORGS = [
 export async function installTestFixtures(db: Db): Promise<void> {
   const passwordHash = await hashPassword(TEST_PASSWORD);
   const users = [
-    { email: TEST_USERS.superAdmin, displayName: "Root Operator", isSuperAdmin: true },
+    {
+      email: TEST_USERS.superAdmin,
+      displayName: "Root Operator",
+      isSuperAdmin: true,
+      superAdminSource: "manual" as const,
+    },
     { email: TEST_USERS.admin, displayName: "Ada Admin", isSuperAdmin: false },
     { email: TEST_USERS.steward, displayName: "Sam Steward", isSuperAdmin: false },
     { email: TEST_USERS.viewer, displayName: "Vic Viewer", isSuperAdmin: false },
