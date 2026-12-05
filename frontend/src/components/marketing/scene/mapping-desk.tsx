@@ -1,7 +1,8 @@
 "use client";
 
-import { Sparkles } from "lucide-react";
+import { CircleAlert, FileText, Sparkles } from "lucide-react";
 import {
+  Fragment,
   useCallback,
   useEffect,
   useReducer,
@@ -14,20 +15,22 @@ import {
 
 import { Button } from "@/components/ui/button";
 import {
-  ACCOUNTS_FOLDED,
   ATTRIBUTES,
-  COLUMNS,
   DATASET,
   DESK_START,
-  FILE,
+  FILES,
   RECORD_ID,
-  ROWS,
-  aiQueue,
+  SHOWN_ROWS,
+  accountsOf,
+  analysisSteps,
   attributeLabel,
   attributeOf,
   canAsk,
   foldSlot,
+  grainChecks,
+  grainWarning,
   keptColumns,
+  otherFile,
   playScript,
   plural,
   ready,
@@ -35,21 +38,27 @@ import {
   recordIdLine,
   reduceDesk,
   shapesOf,
+  shownRows,
   statusOf,
   unmappedAttributes,
   type Column,
   type DeskAction,
+  type FileKey,
   type Target,
 } from "./mapping-model";
 import "./mapping-desk.css";
 
 /** How long each scripted step holds before the next, so it can be read. */
-function holdFor(action: DeskAction): number {
+function holdFor(action: DeskAction, previous: DeskAction | undefined): number {
   switch (action.type) {
     case "reset":
       return 0;
+    case "file":
+      // The grain warning is the longest thing on the desk: give it time.
+      return previous?.type === "file" ? 5200 : 600;
     case "ask":
-      return 500;
+      return 1200;
+    case "suggestKey":
     case "suggest":
       return 420;
     case "answered":
@@ -63,7 +72,7 @@ function holdFor(action: DeskAction): number {
   }
 }
 
-/** Between AI's suggestions landing when the visitor asks. */
+/** Between the analysis' suggestions landing when the visitor asks. */
 const ARRIVAL = 380;
 
 function reducedMotion(): boolean {
@@ -76,14 +85,42 @@ function reducedMotion(): boolean {
 
 const ROW_PITCH = 50;
 
+/** The product's sentence, with its backticked names set as code. */
+function Message({ text }: { text: string }) {
+  return (
+    <>
+      {text
+        .split("`")
+        .map((part, index) =>
+          index % 2 === 1 ? (
+            <code key={index}>{part}</code>
+          ) : (
+            <Fragment key={index}>{part}</Fragment>
+          ),
+        )}
+    </>
+  );
+}
+
+type Drag = {
+  kind: "column" | "file";
+  value: string;
+  x: number;
+  y: number;
+  ghost: HTMLElement | null;
+  over: Element | null;
+};
+
 /**
- * The mapping desk for /features/matching: a messy file's columns on one
- * side, the Accounts dataset's attributes on the other. The visitor drags a
- * column onto an attribute (mouse or pen), or selects one and then the other
- * (touch and keyboard), or asks AI, whose suggestions fly in one at a time,
- * each with its reason. Two columns sent to one attribute are caught, and a
- * record id that repeats is caught by the product's own check. Once it is
- * all mapped, the rows fold into the accounts they are, and the count drops.
+ * The mapping desk for /features/matching: a file's columns on one side, the
+ * Accounts dataset's attributes on the other. The visitor drags a column onto
+ * an attribute (mouse or pen), or selects one and then the other (touch and
+ * keyboard), or asks AI, whose analysis proposes the record id and fills the
+ * mapping one suggestion at a time, each with its reason. Two columns sent to
+ * one attribute are caught, a record id that repeats is caught by the
+ * product's own check, and a contacts file dropped on the desk is caught by
+ * the grain check, which names the column that repeats and the person columns.
+ * Once it is all mapped, the rows fold into the accounts they are.
  *
  * Every fact is in mapping-model.ts; this only draws and times it. The
  * status line is a polite live region that says each change in words, and
@@ -94,18 +131,15 @@ const ROW_PITCH = 50;
 export function MappingDesk() {
   const [state, dispatch] = useReducer(reduceDesk, DESK_START);
   const [playing, setPlaying] = useState(false);
-  const [shown, setShown] = useState<number>(ROWS.length);
+  const file = FILES[state.file];
+  const rows = shownRows(state.file);
+  const accounts = accountsOf(state.file);
+  const [shown, setShown] = useState<number>(file.rows.length);
   const root = useRef<HTMLDivElement>(null);
   const flights = useRef<HTMLDivElement>(null);
   const playTimers = useRef<number[]>([]);
   const aiTimers = useRef<number[]>([]);
-  const drag = useRef<{
-    column: Column;
-    x: number;
-    y: number;
-    ghost: HTMLElement | null;
-    over: Element | null;
-  } | null>(null);
+  const drag = useRef<Drag | null>(null);
   const dragged = useRef(false);
 
   const clear = (timers: { current: number[] }) => {
@@ -121,20 +155,20 @@ export function MappingDesk() {
     [],
   );
 
-  /** A copy of the column flies from its chip to its place: the change, shown. */
-  const fly = useCallback((column: Column, target: Target) => {
+  /** A copy flies from where it is to where it lands: the change, shown. */
+  const flyBetween = useCallback((label: string, fromSelector: string, toSelector: string) => {
     const desk = root.current;
     const layer = flights.current;
     if (!desk || !layer || reducedMotion()) return;
-    const chip = desk.querySelector(`[data-column="${CSS.escape(column)}"]`);
-    const slot = desk.querySelector(`[data-target="${target}"] .map-slot-value`);
+    const chip = desk.querySelector(fromSelector);
+    const slot = desk.querySelector(toSelector);
     if (!chip || !slot) return;
     const base = desk.getBoundingClientRect();
     const from = chip.getBoundingClientRect();
     const to = slot.getBoundingClientRect();
     const ghost = document.createElement("span");
     ghost.className = "map-ghost";
-    ghost.textContent = column;
+    ghost.textContent = label;
     ghost.style.left = `${String(from.left - base.left)}px`;
     ghost.style.top = `${String(from.top - base.top)}px`;
     layer.appendChild(ghost);
@@ -153,16 +187,30 @@ export function MappingDesk() {
     void flight.finished.then(land, land);
   }, []);
 
-  /** Dispatch, with the flight a placement or a suggestion earns. */
+  const fly = useCallback(
+    (column: Column, target: Target) => {
+      flyBetween(
+        column,
+        `[data-column="${CSS.escape(column)}"]`,
+        `[data-target="${target}"] .map-slot-value`,
+      );
+    },
+    [flyBetween],
+  );
+
+  /** Dispatch, with the flight a placement, a suggestion or a dropped file earns. */
   const act = useCallback(
     (action: DeskAction, withFlight = true) => {
       if (withFlight && action.type === "place") fly(action.column, action.target);
       if (withFlight && action.type === "suggest")
         fly(action.suggestion.column, action.suggestion.attribute);
-      if (action.type === "reset") clear(aiTimers);
+      if (withFlight && action.type === "suggestKey") fly(action.key.column, RECORD_ID);
+      if (withFlight && action.type === "file")
+        flyBetween(FILES[action.file].name, `[data-file="${action.file}"]`, "#map-file-title");
+      if (action.type === "reset" || action.type === "file") clear(aiTimers);
       dispatch(action);
     },
-    [fly],
+    [fly, flyBetween],
   );
 
   const stop = useCallback(() => {
@@ -178,31 +226,23 @@ export function MappingDesk() {
 
   const ask = () => {
     stop();
-    const asked = reduceDesk(state, { type: "ask" });
-    if (asked === state) return;
-    act({ type: "ask" });
+    if (!canAsk(state)) return;
     clear(aiTimers);
-    const queue = aiQueue(asked);
+    const [first, ...rest] = analysisSteps(state);
+    if (!first) return;
+    act(first);
     // Under reduced motion they land together: nothing flies, so a stagger is only a wait.
     const gap = reducedMotion() ? 0 : ARRIVAL;
-    queue.forEach((suggestion, index) => {
+    rest.forEach((action, index) => {
       aiTimers.current.push(
         window.setTimeout(
           () => {
-            act({ type: "suggest", suggestion });
+            act(action);
           },
           gap * (index + 1),
         ),
       );
     });
-    aiTimers.current.push(
-      window.setTimeout(
-        () => {
-          act({ type: "answered" });
-        },
-        gap * (queue.length + 1),
-      ),
-    );
   };
 
   const play = () => {
@@ -212,7 +252,7 @@ export function MappingDesk() {
     let at = 0;
     const script = playScript();
     script.forEach((action, index) => {
-      at += holdFor(action);
+      at += holdFor(action, script[index - 1]);
       playTimers.current.push(
         window.setTimeout(() => {
           act(action);
@@ -233,31 +273,41 @@ export function MappingDesk() {
   }, [conflictKey, playing]);
 
   // The count drops from rows to accounts as they fold.
+  const total = file.rows.length;
+  const groups = accounts.length;
   useEffect(() => {
     if (!state.folded) {
-      setShown(ROWS.length);
+      setShown(total);
       return;
     }
     if (reducedMotion()) {
-      setShown(ACCOUNTS_FOLDED.length);
+      setShown(groups);
       return;
     }
-    let value = ROWS.length;
-    const timer = window.setInterval(() => {
-      value -= 1;
-      setShown(value);
-      if (value <= ACCOUNTS_FOLDED.length) window.clearInterval(timer);
-    }, 140);
+    let value = total;
+    // About a second however many rows there are.
+    const timer = window.setInterval(
+      () => {
+        value -= 1;
+        setShown(value);
+        if (value <= groups) window.clearInterval(timer);
+      },
+      Math.max(45, Math.round(1100 / Math.max(1, total - groups))),
+    );
     return () => {
       window.clearInterval(timer);
     };
-  }, [state.folded]);
+  }, [state.folded, total, groups]);
 
   /* Pointer drag, for a mouse or a pen. A finger scrolls the page instead, and
-     taps a column and then its place. */
-  const onPointerDown = (event: PointerEvent<HTMLButtonElement>, column: Column) => {
+     taps a column and then its place, or taps the file to drop it. */
+  const onPointerDown = (
+    event: PointerEvent<HTMLButtonElement>,
+    kind: Drag["kind"],
+    value: string,
+  ) => {
     if (event.pointerType === "touch" || event.button !== 0) return;
-    drag.current = { column, x: event.clientX, y: event.clientY, ghost: null, over: null };
+    drag.current = { kind, value, x: event.clientX, y: event.clientY, ghost: null, over: null };
     dragged.current = false;
     // Captured at once, so a fast move that leaves the chip still reports here.
     try {
@@ -277,14 +327,16 @@ export function MappingDesk() {
       const ghost = document.createElement("span");
       ghost.className = "map-ghost";
       ghost.dataset.dragging = "true";
-      ghost.textContent = current.column;
+      ghost.textContent =
+        current.kind === "file" ? FILES[current.value as FileKey].name : current.value;
       layer.appendChild(ghost);
       current.ghost = ghost;
-      desk.dataset.dragging = current.column;
+      desk.dataset.dragging = current.kind;
     }
     const base = desk.getBoundingClientRect();
     current.ghost.style.transform = `translate(${String(event.clientX - base.left + 8)}px, ${String(event.clientY - base.top + 8)}px)`;
-    const over = document.elementFromPoint(event.clientX, event.clientY)?.closest("[data-target]");
+    const under = document.elementFromPoint(event.clientX, event.clientY);
+    const over = under?.closest(current.kind === "file" ? "[data-file-drop]" : "[data-target]");
     if (over !== current.over) {
       current.over?.removeAttribute("data-over");
       over?.setAttribute("data-over", "true");
@@ -302,17 +354,30 @@ export function MappingDesk() {
     current.ghost.remove();
     current.over?.removeAttribute("data-over");
     if (root.current) delete root.current.dataset.dragging;
-    const target = current.over?.getAttribute("data-target") as Target | null | undefined;
-    if (commit && target) visitor({ type: "place", column: current.column, target }, false);
+    if (!commit || !current.over) return;
+    if (current.kind === "file") {
+      visitor({ type: "file", file: current.value as FileKey }, false);
+      return;
+    }
+    const target = current.over.getAttribute("data-target") as Target | null;
+    if (target) visitor({ type: "place", column: current.value, target }, false);
+  };
+
+  /** The click that ends a drag is not a pick. */
+  const afterDrag = () => {
+    if (!dragged.current) return false;
+    dragged.current = false;
+    return true;
   };
 
   const onChip = (column: Column) => {
-    // The click that ends a drag is not a pick.
-    if (dragged.current) {
-      dragged.current = false;
-      return;
-    }
+    if (afterDrag()) return;
     visitor({ type: "pick", column: state.picked === column ? null : column });
+  };
+
+  const onFile = (next: FileKey) => {
+    if (afterDrag()) return;
+    visitor({ type: "file", file: next });
   };
 
   const onSlot = (target: Target) => {
@@ -335,14 +400,18 @@ export function MappingDesk() {
   };
 
   const unsure = state.ai === "answered" ? new Set(unmappedAttributes(state)) : new Set<string>();
-  const idFinding = state.recordId ? recordIdFinding(state.recordId) : null;
+  const idFinding = state.recordId ? recordIdFinding(state.recordId, state.file) : null;
   const kept = keptColumns(state);
+  const grain = grainWarning(state);
+  const other = FILES[otherFile(state.file)];
+  const asking = state.ai === "asking";
 
   return (
     <div
       ref={root}
       className="map-desk"
       data-testid="mapping-desk"
+      data-file={state.file}
       data-folded={state.folded}
       data-picked={state.picked ?? undefined}
       onKeyDown={onKeyDown}
@@ -358,23 +427,24 @@ export function MappingDesk() {
         </span>
       </header>
 
-      <div className="map-board">
+      <div className="map-board" data-file-drop>
         <section className="map-file" aria-labelledby="map-file-title">
           <h3 id="map-file-title" className="map-panel-title">
-            {FILE.name}
+            {file.name}
             <span>
-              {FILE.via} · {plural(COLUMNS.length, "column")} · {plural(ROWS.length, "row")}
+              {file.via} · {plural(file.columns.length, "column")} ·{" "}
+              {plural(file.rows.length, "row")}
             </span>
           </h3>
-          <ul className="map-columns" aria-label={`Columns in ${FILE.name}`}>
-            {COLUMNS.map((column) => {
+          <ul className="map-columns" aria-label={`Columns in ${file.name}`}>
+            {file.columns.map((column) => {
               const feeds = attributeOf(state, column);
               const names = column === state.recordId;
               const where = [feeds && attributeLabel(feeds), names && "Record id"]
                 .filter(Boolean)
                 .join(" · ");
               return (
-                <li key={column}>
+                <li key={`${file.key}:${column}`}>
                   <button
                     type="button"
                     className="map-chip"
@@ -383,7 +453,7 @@ export function MappingDesk() {
                     aria-pressed={state.picked === column}
                     aria-label={`${column}${where ? `, goes to ${where}` : ", not mapped"}`}
                     onPointerDown={(event) => {
-                      onPointerDown(event, column);
+                      onPointerDown(event, "column", column);
                     }}
                     onPointerMove={onPointerMove}
                     onPointerUp={() => {
@@ -419,6 +489,7 @@ export function MappingDesk() {
               data-key
               data-filled={state.recordId !== null}
               data-blocked={idFinding !== null}
+              data-ai={state.recordIdReason !== null}
             >
               <button
                 type="button"
@@ -437,7 +508,9 @@ export function MappingDesk() {
                 </span>
                 <span className="map-slot-note" id="map-note-record-id">
                   {state.recordId
-                    ? `${idFinding ? "Caught. " : ""}${recordIdLine(state.recordId)}`
+                    ? state.recordIdReason
+                      ? `From the statistics: ${state.recordIdReason}`
+                      : `${idFinding ? "Caught. " : ""}${recordIdLine(state.recordId, state.file)}`
                     : "Names one row; it must not repeat."}
                 </span>
               </button>
@@ -514,11 +587,77 @@ export function MappingDesk() {
         </section>
       </div>
 
+      {/* The grain check, and the other file to drop. One button, whose words
+          change with the file on the desk, so the keyboard stays where it was. */}
+      <section
+        className="map-grain"
+        aria-labelledby="map-grain-title"
+        data-testid="mapping-grain"
+        data-warned={grain !== null}
+      >
+        <h3 id="map-grain-title" className="map-panel-title">
+          Grain check
+          <span>Is each row one {DATASET.noun}?</span>
+        </h3>
+        <div className="map-grain-verdict">
+          {grain ? (
+            <p className="map-grain-flag" data-testid="mapping-grain-warning">
+              <CircleAlert className="map-grain-glyph" aria-hidden="true" />
+              <span>
+                <strong>Warning, not a block.</strong> <Message text={grain.message} />
+              </span>
+            </p>
+          ) : (
+            <div className="map-grain-clear">
+              <p>
+                <strong>{file.name}: no warning.</strong>
+              </p>
+              <ul>
+                {grainChecks(state).map((line) => (
+                  <li key={line}>
+                    <Message text={line} />
+                  </li>
+                ))}
+              </ul>
+              <p className="map-grain-why">
+                Why it checks: a contacts export here runs without an error, and merges colleagues
+                into their company.
+              </p>
+            </div>
+          )}
+        </div>
+        <button
+          type="button"
+          className="map-file-card"
+          data-file={other.key}
+          data-testid="mapping-other-file"
+          onPointerDown={(event) => {
+            onPointerDown(event, "file", other.key);
+          }}
+          onPointerMove={onPointerMove}
+          onPointerUp={() => {
+            endDrag(true);
+          }}
+          onPointerCancel={() => {
+            endDrag(false);
+          }}
+          onClick={() => {
+            onFile(other.key);
+          }}
+        >
+          <FileText aria-hidden="true" className="map-file-card-glyph" />
+          <span className="map-file-card-name">{other.name}</span>
+          <span className="map-file-card-hint">
+            {other.people ? `Drop it on ${DATASET.name}` : "Use it instead"}
+          </span>
+        </button>
+      </section>
+
       <div className="map-controls">
         <div className="map-actions">
           <Button onClick={ask} disabled={!canAsk(state) || playing} data-testid="mapping-ask-ai">
             <Sparkles aria-hidden="true" />
-            {state.ai === "asking" ? "Suggesting…" : "Suggest with AI"}
+            {asking ? "Analysing…" : "Analyse with AI"}
           </Button>
           <Button variant="outline" onClick={playing ? stop : play}>
             {playing ? "Stop" : "Play it for me"}
@@ -533,8 +672,9 @@ export function MappingDesk() {
           </Button>
         </div>
         <p className="map-ai-privacy">
-          AI is sent column names and value shapes ({shapesOf("Web")[0]}, {shapesOf("Ph#")[0]}),
-          never a value, and only when AI is on for your organisation.
+          The record id and the grain check come from the file&apos;s statistics, with or without
+          AI. The model is sent column names, fill rates and value shapes ({shapesOf("Web")[0]},{" "}
+          {shapesOf("Ph#")[0]}), never a value, and only when AI is on for your organisation.
         </p>
         <p className="map-status" role="status" data-testid="mapping-status">
           {statusOf(state)}
@@ -568,12 +708,14 @@ export function MappingDesk() {
           <h3 id="map-fold-title" className="map-panel-title">
             Rows into accounts
             <span>
-              {FILE.name} into {DATASET.name}
+              {file.name} into {DATASET.name}
+              {file.rows.length > SHOWN_ROWS &&
+                ` · the first ${String(SHOWN_ROWS)} of ${String(file.rows.length)} rows`}
             </span>
           </h3>
           <p className="map-count" aria-hidden="true">
             <strong>{shown}</strong>
-            <span>{state.folded && shown === ACCOUNTS_FOLDED.length ? "accounts" : "rows"}</span>
+            <span>{state.folded && shown === groups ? "accounts" : "rows"}</span>
           </p>
           <Button
             onClick={() => {
@@ -590,28 +732,34 @@ export function MappingDesk() {
           style={
             {
               "--pitch": `${String(ROW_PITCH)}px`,
-              "--rows": ROWS.length,
-              "--groups": ACCOUNTS_FOLDED.length,
+              "--rows": SHOWN_ROWS,
+              "--groups": new Set(rows.map((row) => row.entity)).size,
             } as CSSProperties
           }
         >
-          <ol className="map-rows" aria-label={`Rows in ${FILE.name}`}>
-            {ROWS.map((row, index) => {
-              const { group, member } = foldSlot(index);
-              const account = ACCOUNTS_FOLDED[group];
+          <ol className="map-rows" aria-label={`Rows in ${file.name}`} key={file.key}>
+            {rows.map((row, index) => {
+              const { group, member } = foldSlot(index, state.file);
+              const account = accounts.find((candidate) => candidate.entity === row.entity);
+              const view = file.view(row);
               return (
                 <li
-                  key={row.cells["Acct ID"]}
+                  key={view.id}
                   className="map-row"
                   data-lead={member === 0}
                   style={{ "--row": index, "--group": group, "--member": member } as CSSProperties}
                 >
-                  <span className="map-row-id">{row.cells["Acct ID"]}</span>
-                  <span className="map-row-name">{row.cells["Acct Name"]}</span>
-                  <span className="map-row-city">{row.cells.Locality}</span>
+                  <span className="map-row-id">{view.id}</span>
+                  <span className="map-row-name">{view.name}</span>
+                  <span className="map-row-city">{view.aside}</span>
                   {member === 0 && account && (
                     <span className="map-row-account" data-testid="mapping-account">
-                      {account.entity} · {plural(account.rows.length, "row")}
+                      {account.entity} ·{" "}
+                      {plural(
+                        account.rows.length,
+                        file.people ? "person" : "row",
+                        file.people ? "people" : "rows",
+                      )}
                     </span>
                   )}
                 </li>
@@ -621,13 +769,24 @@ export function MappingDesk() {
           {/* Hidden (visibility, so out of the tab order and the tree) until
               the rows have folded and left its space empty. */}
           <div className="map-payoff" data-testid="mapping-payoff">
-            <p>
-              <strong>
-                {plural(ROWS.length, "row")} → {plural(ACCOUNTS_FOLDED.length, "account")}.
-              </strong>{" "}
-              {kept.length > 0 &&
-                `${kept.join(" and ")} ${kept.length === 1 ? "is" : "are"} not mapped: kept with each record, not dropped.`}
-            </p>
+            {file.people ? (
+              <p>
+                <strong>
+                  {plural(file.rows.length, "person", "people")} →{" "}
+                  {plural(accounts.length, "account")}.
+                </strong>{" "}
+                Each person merged into the company they work at: what the grain check warned about.
+                An accounts export, or a person dataset, keeps them apart.
+              </p>
+            ) : (
+              <p>
+                <strong>
+                  {plural(file.rows.length, "row")} → {plural(accounts.length, "account")}.
+                </strong>{" "}
+                {kept.length > 0 &&
+                  `${kept.join(" and ")} ${kept.length === 1 ? "is" : "are"} not mapped: kept with each record, not dropped.`}
+              </p>
+            )}
             <a className="story-text-link" href="#scored">
               How each pair is decided
             </a>

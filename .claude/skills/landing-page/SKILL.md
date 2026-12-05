@@ -377,11 +377,11 @@ scroll position cannot wait for a decision.
   auditing finds it, and `marketing-audit-model.test.ts` holds the status copy
   to that.
 
-Two desks run the product's own code. /features/matching's mapping desk uses
-the account attributes, `shapeOf` and the wizard's `checkIntegrity`; AI mapping
-has a reason and **no confidence figure** (the product returns none). Drag is
-mouse and pen only (a finger scrolls). /features/golden-records' rule desk ranks
-as `er-golden` does, over an account's keys: Meridian has a domain, no email.
+Two desks run the product's own code, and a unit test holds each to it: the
+mapping desk on /features/matching and the rule desk on /features/golden-records.
+What each runs, where it mirrors Rust and how that mirror is pinned, and the
+claims it may make are in [references/feature-desks.md](references/feature-desks.md).
+Drag is mouse and pen only (a finger scrolls). Meridian has a domain, no email.
 
 /features/review's policy desk (`scene/review-policy-model.ts`) runs a
 dataset's `review.ai` policy over the home audit's three pairs (`GREY_PAIRS`)
