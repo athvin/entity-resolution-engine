@@ -284,7 +284,7 @@ export function AuditStory({ onRunning }: { onRunning: (running: boolean) => voi
         <h2>
           Merge, or keep separate.
           <br />
-          <span className="story-muted">Let AI decide the sure ones, and undo any of it.</span>
+          <span className="story-muted">Let AI decide the sure ones. Undo any.</span>
         </h2>
         <p>
           The close pairs in the gray zone wait for a call. Make each one yourself, or let AI decide
