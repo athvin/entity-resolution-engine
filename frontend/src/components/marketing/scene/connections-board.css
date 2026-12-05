@@ -411,7 +411,8 @@
   .conn-dock[data-filled]::after {
     display: none;
   }
-  .conn-dock[data-filled] {
+  /* As specific as the side rules above, and later, so it wins. */
+  .conn-dock[data-side][data-filled] {
     border-color: var(--border);
     border-style: dashed;
   }
