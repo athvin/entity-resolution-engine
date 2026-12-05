@@ -795,6 +795,9 @@ pub struct OrgDetail {
     pub s3_ingest_prefix: Option<String>,
     /// The record allowance (#518); `None` is unlimited.
     pub record_allowance: Option<i64>,
+    /// The plan (#1619): `Some("free")` holds the allowance exactly, with no
+    /// soft buffer; `None` is an operator-set allowance, or none.
+    pub plan: Option<String>,
 }
 
 impl From<er_entities::org::Org> for OrgDetail {
@@ -809,11 +812,14 @@ impl From<er_entities::org::Org> for OrgDetail {
             s3_ingest_bucket: o.s3_ingest_bucket,
             s3_ingest_prefix: o.s3_ingest_prefix,
             record_allowance: o.record_allowance,
+            plan: o.plan,
         }
     }
 }
 
-/// Set or clear an org's record allowance. `true` iff the org exists.
+/// Set or clear an org's record allowance and, with it, its plan: the free
+/// plan with its allowance, or an operator allowance with no plan. One
+/// statement, so the two never disagree. `true` iff the org exists.
 ///
 /// # Errors
 /// Propagates the update error.
@@ -821,8 +827,9 @@ pub async fn set_record_allowance(
     client: &Client,
     org: &str,
     allowance: Option<i64>,
+    plan: Option<&str>,
 ) -> Result<bool, PgError> {
-    er_entities::org::update::set_record_allowance(client, allowance, org).await?;
+    er_entities::org::update::set_record_allowance(client, allowance, plan, org).await?;
     Ok(get_org(client, org).await?.is_some())
 }
 

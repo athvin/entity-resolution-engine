@@ -28,6 +28,8 @@ pub struct Org {
     pub max_concurrent_jobs: Option<i64>,
     /// The org's record allowance: the most connected records (standardized source records, summed over its datasets) it may hold before new deliveries are refused with 402. NULL is unlimited. The commercial unit is connected records (#518); the operator sets it per pilot.
     pub record_allowance: Option<i64>,
+    /// The org's plan. `free` is the free plan (#1619): an allowance of 200 connected records held exactly, with no soft buffer above it. NULL is no plan: an operator-set allowance, which keeps the buffer, or none. Set with the allowance in one statement, so an operator setting an allowance takes the org off the free plan.
+    pub plan: Option<String>,
     /// When the tenant was created.
     pub created_at: ::chrono::DateTime<::chrono::Utc>,
     /// Wall-clock last-write time (database default; advanced by mutations once the entity migrates).
@@ -60,6 +62,8 @@ pub struct OrgWire {
     pub max_concurrent_jobs: Option<i64>,
     /// The org's record allowance: the most connected records (standardized source records, summed over its datasets) it may hold before new deliveries are refused with 402. NULL is unlimited. The commercial unit is connected records (#518); the operator sets it per pilot.
     pub record_allowance: Option<i64>,
+    /// The org's plan. `free` is the free plan (#1619): an allowance of 200 connected records held exactly, with no soft buffer above it. NULL is no plan: an operator-set allowance, which keeps the buffer, or none. Set with the allowance in one statement, so an operator setting an allowance takes the org off the free plan.
+    pub plan: Option<String>,
     /// When the tenant was created.
     pub created_at: ::chrono::DateTime<::chrono::Utc>,
     /// Wall-clock last-write time (database default; advanced by mutations once the entity migrates).
@@ -80,6 +84,7 @@ impl From<&Org> for OrgWire {
             state: row.state.clone(),
             max_concurrent_jobs: row.max_concurrent_jobs,
             record_allowance: row.record_allowance,
+            plan: row.plan.clone(),
             created_at: row.created_at,
             updated_at: row.updated_at,
         }
@@ -111,6 +116,7 @@ impl Org {
             "state",
             "max_concurrent_jobs",
             "record_allowance",
+            "plan",
             "created_at",
             "updated_at",
         ]
@@ -217,6 +223,7 @@ pub mod read {
   state,
   max_concurrent_jobs,
   record_allowance,
+  plan,
   created_at,
   updated_at
 FROM public.orgs
@@ -248,6 +255,7 @@ WHERE id = $1
                 state: row.get("state"),
                 max_concurrent_jobs: row.get("max_concurrent_jobs"),
                 record_allowance: row.get("record_allowance"),
+                plan: row.get("plan"),
                 created_at: row.get("created_at"),
                 updated_at: row.get("updated_at"),
             })
@@ -271,6 +279,7 @@ WHERE id = $1
   state,
   max_concurrent_jobs,
   record_allowance,
+  plan,
   created_at,
   updated_at
 FROM public.orgs
@@ -302,6 +311,7 @@ WHERE name = $1
                 state: row.get("state"),
                 max_concurrent_jobs: row.get("max_concurrent_jobs"),
                 record_allowance: row.get("record_allowance"),
+                plan: row.get("plan"),
                 created_at: row.get("created_at"),
                 updated_at: row.get("updated_at"),
             })
@@ -324,6 +334,7 @@ WHERE name = $1
   state,
   max_concurrent_jobs,
   record_allowance,
+  plan,
   created_at,
   updated_at
 FROM public.orgs
@@ -355,6 +366,7 @@ ORDER BY name
                 state: row.get("state"),
                 max_concurrent_jobs: row.get("max_concurrent_jobs"),
                 record_allowance: row.get("record_allowance"),
+                plan: row.get("plan"),
                 created_at: row.get("created_at"),
                 updated_at: row.get("updated_at"),
             })
@@ -410,6 +422,7 @@ ORDER BY name
                 state: row.get("state"),
                 max_concurrent_jobs: row.get("max_concurrent_jobs"),
                 record_allowance: row.get("record_allowance"),
+                plan: row.get("plan"),
                 created_at: row.get("created_at"),
                 updated_at: row.get("updated_at"),
             })
@@ -469,14 +482,14 @@ pub mod update {
         Ok(__n)
     }
 
-    /// Set or clear (NULL) an org's record allowance — the operator's pilot entitlement.
+    /// Set an org's record allowance and plan together: the free plan with its allowance, or an operator-set allowance (or none, NULL) with no plan.
     pub async fn set_record_allowance(
         client: &impl ::tokio_postgres::GenericClient,
         record_allowance: Option<i64>,
+        plan: Option<&str>,
         name: &str,
     ) -> ::std::result::Result<u64, ::tokio_postgres::Error> {
-        const SQL: &str =
-            "UPDATE public.orgs SET record_allowance = $1, updated_at = now() WHERE name = $2
+        const SQL: &str = "UPDATE public.orgs SET record_allowance = $1, plan = $2, updated_at = now() WHERE name = $3
 ";
         let __span = ::er_span::sql_span(
             ::er_span::Store::Control,
@@ -486,8 +499,11 @@ pub mod update {
             "orgs",
             SQL,
         );
-        let __result =
-            ::er_span::instrument(&__span, client.execute(SQL, &[&record_allowance, &name])).await;
+        let __result = ::er_span::instrument(
+            &__span,
+            client.execute(SQL, &[&record_allowance, &plan, &name]),
+        )
+        .await;
         let __entered = __span.enter();
         let __n = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, __n);

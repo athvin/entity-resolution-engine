@@ -399,3 +399,44 @@ async fn email_with_a_backend_is_accepted() {
         );
     }
 }
+
+/// The allowance route's body is checked before any store is consulted, so a
+/// malformed plan request is the caller's 422 everywhere (#1651). The free
+/// plan's allowance is the plan's own; it cannot be sent beside it.
+#[tokio::test]
+async fn an_allowance_request_naming_a_bad_plan_is_422() {
+    for (body, needle) in [
+        (
+            serde_json::json!({ "plan": "free", "record_allowance": 500 }),
+            "not both",
+        ),
+        (serde_json::json!({ "plan": "gold" }), "plan must be 'free'"),
+        (
+            serde_json::json!({ "record_allowance": -1 }),
+            "zero or more",
+        ),
+    ] {
+        let resp = test_app()
+            .oneshot(op_request(
+                "PATCH",
+                "/v1/orgs/acme/allowance",
+                Body::from(body.to_string()),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+        let detail = json_body(resp).await["detail"].as_str().unwrap().to_owned();
+        assert!(detail.contains(needle), "{body}: {detail}");
+    }
+    // A well-formed free-plan request passes the checks and reaches the store,
+    // which the in-memory backend does not have.
+    let resp = test_app()
+        .oneshot(op_request(
+            "PATCH",
+            "/v1/orgs/acme/allowance",
+            Body::from(serde_json::json!({ "plan": "free" }).to_string()),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::NOT_IMPLEMENTED);
+}

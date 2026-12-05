@@ -345,6 +345,7 @@ erDiagram
         varchar state "in {active, provisioning, purging, suspended}"
         bigint max_concurrent_jobs
         bigint record_allowance
+        varchar plan "in {free}"
         timestamp created_at
         timestamp updated_at
     }

@@ -1050,6 +1050,60 @@ async fn a_tenant_configures_ingests_resolves_and_reads_back_with_its_own_key() 
     .await;
     assert_eq!(status, StatusCode::ACCEPTED, "{accepted}");
 
+    // The free plan (#1651), the call self-serve provisioning makes (#1402):
+    // 200 records held exactly, so its limit IS its allowance, no buffer.
+    let (status, set) = json_call(
+        &router,
+        "PATCH",
+        "/v1/orgs/acme/allowance",
+        "op-secret",
+        Some(json!({"plan": "free"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{set}");
+    assert_eq!(set["plan"], "free", "{set}");
+    assert_eq!(set["record_allowance"], er_server::FREE_PLAN_RECORDS, "{set}");
+    let (_, usage) = json_call(&router, "GET", "/v1/orgs/acme/usage", &key, None).await;
+    assert_eq!(usage["plan"], "free", "{usage}");
+    assert_eq!(usage["allowance"], er_server::FREE_PLAN_RECORDS, "{usage}");
+    assert_eq!(
+        usage["limit"],
+        er_server::FREE_PLAN_RECORDS,
+        "the free plan has no buffer: {usage}"
+    );
+    let records = usage["records"].as_i64().unwrap();
+    assert!(records < er_server::FREE_PLAN_RECORDS, "the fixture fits the plan");
+    assert_eq!(
+        usage["remaining"],
+        er_server::FREE_PLAN_RECORDS - records,
+        "{usage}"
+    );
+    assert_eq!(usage["at_limit"], false, "{usage}");
+    // An operator lifts it through the same route: an operator allowance
+    // takes the org off the free plan, and its buffer applies again.
+    let (status, set) = json_call(
+        &router,
+        "PATCH",
+        "/v1/orgs/acme/allowance",
+        "op-secret",
+        Some(json!({"record_allowance": 1_000})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{set}");
+    assert!(set["plan"].is_null(), "{set}");
+    let (_, usage) = json_call(&router, "GET", "/v1/orgs/acme/usage", &key, None).await;
+    assert!(usage["plan"].is_null(), "{usage}");
+    assert_eq!(usage["limit"], er_server::refusal_limit(1_000), "{usage}");
+    let (status, _) = json_call(
+        &router,
+        "PATCH",
+        "/v1/orgs/acme/allowance",
+        "op-secret",
+        Some(json!({"record_allowance": null})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
     // --- 6. Another tenant's key sees nothing of this one --------------------
     let (status, other) = json_call(
         &router,
