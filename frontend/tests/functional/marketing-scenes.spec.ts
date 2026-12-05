@@ -700,11 +700,20 @@ test.describe("/features/review", () => {
 
     // Nothing below the desk moved while the visitor worked it.
     expect(await deskHeight(page)).toBe(height);
+  });
 
-    // A decided, undone and person-decided queue has no serious violation.
-    await desk(page)
-      .getByLabel(/AI is on for your organisation/)
-      .check();
+  // The worked desk, not only the poster the axe sweep sees: a pair decided
+  // by AI, one undone, one decided by the person.
+  test("the worked policy desk has no serious axe violations", async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.goto("/features/review");
+    await desk(page).locator('label[for="policy-mode-decide"]').click();
+    await desk(page).getByRole("slider").fill("87");
+    await pair(page, "meridian").getByRole("button", { name: "Undo" }).click();
+    await pair(page, "fennick").getByRole("button", { name: "Keep separate" }).click();
+    await expect(now(page, "wrenfield")).toHaveText("Decided by AI: different entities");
+    await expect(now(page, "meridian")).toHaveText("Undone: back with a person for good");
+    await expect(now(page, "fennick")).toHaveText("You kept them separate");
     const result = await new AxeBuilder({ page })
       .include('[data-testid="policy-desk"]')
       .withTags(["wcag2a", "wcag2aa"])
