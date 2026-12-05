@@ -31,7 +31,7 @@ const ENTRANCE = { call: 1400, audit: 1500 } as const;
 const SETTLE = 700;
 /** How long "Play it for me" lets a viewer see a choice before it makes it. */
 const PRESS_AFTER = 900;
-/** How much of the stage must be on screen for the film to start: ScenePlayback's rule. */
+/** How much of the window must be on screen for the film to start: ScenePlayback's rule. */
 const SEEN = 0.4;
 const STATUSES = allStatuses();
 
@@ -100,7 +100,7 @@ function segmentFor(state: AuditState, autopilotFrom: AuditScene | null): Segmen
  *
  * One clock (`.story-audit-clock`, a WAAPI animation) times each moment, so
  * pausing, scrolling away and switching tabs all hold the same thing the
- * stage's CSS holds. It starts once 40% of the stage is on screen, waits at
+ * stage's CSS holds. It starts once 40% of its window is on screen, waits at
  * each decision, and holds its end as the poster. Under reduced motion it
  * never starts on its own; the poster is the whole story, and stepping
  * through it changes state without movement.
@@ -216,9 +216,11 @@ export function AuditStory({ onRunning }: { onRunning: (running: boolean) => voi
     };
   }, []);
 
-  // Seen (40% of the stage) starts it, once, unless reduced motion is on.
+  // Seen (40% of the window) starts it, once, unless reduced motion is on.
+  // The window, not the whole stage: on a phone the history stacks under it,
+  // and a target taller than 2.5 screens can never be 40% seen.
   useEffect(() => {
-    const node = stage.current;
+    const node = stage.current?.querySelector(".audit-window") ?? stage.current;
     if (!node || started || reduced || !ready || typeof IntersectionObserver === "undefined")
       return;
     const observer = new IntersectionObserver(

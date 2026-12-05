@@ -599,6 +599,13 @@
   gap: 6px 12px;
   align-items: center;
 }
+.audit-accept-slot {
+  display: block;
+  height: 44px;
+}
+.audit-assist .audit-accept {
+  height: 44px;
+}
 .audit-assist strong {
   font-weight: 500;
 }
@@ -641,12 +648,13 @@
   padding: 0;
   list-style: none;
 }
-/* The take-back sits on the row's right, and the row keeps room for it
-   whether or not it is there, so its text wraps the same way in every state. */
+/* A slot's first line keeps the take-back's height and room beside it,
+   whether or not the button is there, so every state wraps the same way. The
+   longest thing a slot can say sits invisibly in the same cell. */
 .audit-ledger-rules li {
   position: relative;
   display: grid;
-  padding: 8px 100px 8px 12px;
+  padding: 0 4px 8px 12px;
   border: 1px dashed var(--border);
   border-radius: 10px;
   font-size: 12px;
@@ -659,8 +667,13 @@
 .audit-ledger-rules li > span {
   display: grid;
   grid-area: 1 / 1;
-  gap: 2px;
-  align-content: center;
+  align-content: start;
+}
+.audit-slot-head {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  padding-right: 96px;
 }
 .audit-slot-ghost {
   visibility: hidden;
@@ -670,11 +683,11 @@
 }
 .audit-ledger-rules .audit-takeback {
   position: absolute;
-  top: 50%;
+  top: 0;
   right: 4px;
+  height: 44px;
   padding-inline: 8px;
   font-size: 12px;
-  translate: 0 -50%;
 }
 
 [data-active="true"] .audit-queue-head {
@@ -1220,15 +1233,23 @@
   .audit-zone-callout {
     font-size: 10.5px;
   }
+  /* A phone's queue: the count and the switch share a row, a record is one
+     line, and the rule list drops to one line and a credit per pair, so the
+     two calls sit on the first screen (iPhone 15: 659px), clear of the
+     floating next-chapter button. */
   .audit-queue-head {
-    display: grid;
+    flex-wrap: nowrap;
     gap: 8px;
   }
-  .audit-mode {
-    display: grid;
+  .audit-queue strong {
+    display: none;
+  }
+  .audit-queue-count {
+    white-space: nowrap;
   }
   .audit-mode-option {
-    min-height: 44px;
+    min-height: 40px;
+    padding: 0 10px;
   }
   .audit-queue-grid {
     grid-template-columns: minmax(0, 1fr);
@@ -1244,18 +1265,24 @@
   .audit-stack-card {
     transform: translateY(calc(var(--depth) * 8px)) scale(calc(1 - var(--depth) * 0.04));
   }
-  /* On a phone a record is its source, entity and name; the line above says
-     what differs between the two. */
+  /* A record is its source and name; the line above says what differs. */
   .audit-pair-records li {
-    grid-template-columns: minmax(0, 1fr) auto;
-    gap: 2px 8px;
+    grid-template-columns: 80px minmax(0, 1fr);
+    gap: 8px;
     padding: 6px 10px;
   }
   .audit-pair-records strong {
-    grid-column: 1 / -1;
-    grid-row: 2;
+    font-size: 13.5px;
   }
-  .audit-pair-detail {
+  .audit-pair-detail,
+  .audit-pair-entity {
+    display: none;
+  }
+  .audit-why > p {
+    padding: 6px 10px;
+    font-size: 12px;
+  }
+  .audit-confident {
     display: none;
   }
   .audit-calls .audit-call-button {
@@ -1279,11 +1306,28 @@
     gap: 6px;
   }
   .audit-ledger-rules li {
-    padding: 6px 52px 6px 12px;
+    padding: 5px 52px 5px 12px;
+  }
+  .audit-ledger-rules li > span {
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 0 8px;
+    align-items: baseline;
+  }
+  .audit-slot-head {
+    min-height: 0;
+    padding-right: 0;
+  }
+  .audit-ledger-rules small {
+    grid-column: 1 / -1;
+  }
+  .audit-slot-link {
+    display: none;
   }
   .audit-ledger-rules .audit-takeback {
+    top: 50%;
     width: 44px;
     padding: 0;
+    translate: 0 -50%;
   }
   .audit-ledger-rules .audit-takeback span {
     display: none;

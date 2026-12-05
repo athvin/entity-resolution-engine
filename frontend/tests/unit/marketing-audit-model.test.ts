@@ -57,8 +57,7 @@ const call = (pair: PairId, made: Call): AuditAction => ({ type: "decide", pair,
 const takeBack = (pair: PairId): AuditAction => ({ type: "takeBack", pair });
 const play = (...actions: AuditAction[]) => actions.reduce(reduceAudit, AUDIT_START);
 /** Every moment a run of actions passes through, in order. */
-const frames = (actions: AuditAction[]) =>
-  actions.map((_, i) => play(...actions.slice(0, i + 1)));
+const frames = (actions: AuditAction[]) => actions.map((_, i) => play(...actions.slice(0, i + 1)));
 
 /** The visitor deciding all three by hand, with Meridian's pair going `meridian`. */
 const byHand = (meridian: Call): AuditAction[] => [
@@ -226,7 +225,9 @@ describe("the home audit", () => {
       const entries = historyAt(state).slice(0, state.calls.length);
       expect(entries.every((entry) => entry.who === "You")).toBe(true);
     }
-    expect(historyAt(overridden)[0]?.what).toContain("overriding the AI recommendation");
+    expect(historyAt(overridden)[0]?.what).toBe(
+      "kept Meridian Supply separate, against the AI recommendation. Never-match rule written.",
+    );
   });
 
   it("takes a call back: the rule goes, the pair returns to the top, the count is restored", () => {

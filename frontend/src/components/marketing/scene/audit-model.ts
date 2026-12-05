@@ -361,9 +361,11 @@ export function reduceAudit(state: AuditState, action: AuditAction): AuditState 
     case "acceptConfident": {
       const accepted = confidentPending(state);
       if (state.scene !== "call" || accepted.length === 0) return state;
-      const made = accepted.map(
-        (pair): Made => ({ pair: pair.id, call: pair.ai.verdict as Call, ai: "accepted" }),
-      );
+      const made = accepted.map((pair): Made => ({
+        pair: pair.id,
+        call: pair.ai.verdict as Call,
+        ai: "accepted",
+      }));
       return settle({ ...state, calls: [...state.calls, ...made] });
     }
     case "takeBack":
@@ -383,9 +385,11 @@ export function reduceAudit(state: AuditState, action: AuditAction): AuditState 
 
 /** Every call made, plus the usual one on each pair still waiting. */
 export function withUsualCalls(state: AuditState): readonly Made[] {
-  const filled = pendingPairs(state).map(
-    (pair): Made => ({ pair: pair.id, call: pair.usual, ai: stance(state.mode, pair, pair.usual) }),
-  );
+  const filled = pendingPairs(state).map((pair): Made => ({
+    pair: pair.id,
+    call: pair.usual,
+    ai: stance(state.mode, pair, pair.usual),
+  }));
   return [...state.calls, ...filled];
 }
 
@@ -470,7 +474,8 @@ export function ruleKind(call: Call): Rule["kind"] {
 export function rulesAt(state: AuditState): Rule[] {
   const rules: Rule[] = [];
   const call = meridianCall(state);
-  if (call) rules.push({ kind: ruleKind(call), a: "salesforce", b: "api", why: "your review call" });
+  if (call)
+    rules.push({ kind: ruleKind(call), a: "salesforce", b: "api", why: "your review call" });
   if (state.scene === "unmerged" || state.scene === "holds") {
     rules.push({ kind: "never", a: "ltd", b: "salesforce", why: "your unmerge" });
   }
@@ -487,15 +492,12 @@ export function creditFor(made: Made): string {
 /** The sentence a call leaves in the history, after "You". */
 export function callEntry(made: Made): string {
   const pair = pairOf(made.pair);
-  const action =
-    made.call === "merge"
-      ? `merged ${pair.name} (${pair.link})`
-      : `kept ${pair.name} (${pair.link}) separate`;
+  const action = made.call === "merge" ? `merged ${pair.name}` : `kept ${pair.name} separate`;
   const how =
     made.ai === "accepted"
-      ? ", accepting the AI recommendation"
+      ? ", as AI recommended"
       : made.ai === "overridden"
-        ? ", overriding the AI recommendation"
+        ? ", against the AI recommendation"
         : "";
   const rule = made.call === "merge" ? "Always-match" : "Never-match";
   return `${action}${how}. ${rule} rule written.`;
@@ -627,17 +629,21 @@ export function allStatuses(): string[] {
   for (const mode of ["you", "ai"] as const) {
     // Each pair on top of the queue, in each mode.
     for (const [index] of GREY_PAIRS.entries()) {
-      const calls = GREY_PAIRS.slice(0, index).map(
-        (pair): Made => ({ pair: pair.id, call: pair.usual, ai: null }),
-      );
+      const calls = GREY_PAIRS.slice(0, index).map((pair): Made => ({
+        pair: pair.id,
+        call: pair.usual,
+        ai: null,
+      }));
       states.push({ scene: "call", mode, calls, ticked: false });
     }
   }
   // The queue cleared with every number of merges.
   for (let merges = 0; merges <= GREY_PAIRS.length; merges += 1) {
-    const calls = GREY_PAIRS.map(
-      (pair, index): Made => ({ pair: pair.id, call: index < merges ? "merge" : "apart", ai: null }),
-    );
+    const calls = GREY_PAIRS.map((pair, index): Made => ({
+      pair: pair.id,
+      call: index < merges ? "merge" : "apart",
+      ai: null,
+    }));
     states.push({ scene: "called", mode: "you", calls, ticked: false });
   }
   const done = withUsualCalls(AUDIT_START);

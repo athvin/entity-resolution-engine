@@ -37,7 +37,7 @@ describe("the home audit", () => {
     expect(html).toContain('data-still="true"');
     expect(html).toContain("Kept apart by your never-match rule");
     expect(html).toContain("unmerged Meridian Supply Ltd");
-    expect(html).toContain("accepting the AI recommendation");
+    expect(html).toContain("merged Meridian Supply, as AI recommended");
     expect(html).not.toContain("<button");
     expect(html).not.toContain('type="checkbox"');
   });
@@ -66,8 +66,8 @@ describe("the home audit", () => {
     expect(audit()).toHaveAttribute("data-scene", "called");
     expect(status()).toHaveTextContent("Queue clear: 3 rules written");
     const history = screen.getByRole("complementary", { name: "History" });
-    expect(history).toHaveTextContent("merged Meridian Supply (Salesforce ↔ API)");
-    expect(history).toHaveTextContent("kept Wrenfield (Pediatrics ↔ Dental) separate");
+    expect(history).toHaveTextContent("merged Meridian Supply. Always-match rule written.");
+    expect(history).toHaveTextContent("kept Wrenfield separate. Never-match rule written.");
   });
 
   it("lets AI recommend, and leaves every call to the person", () => {
@@ -104,7 +104,7 @@ describe("the home audit", () => {
       .getByRole("complementary", { name: "History" })
       .querySelector<HTMLElement>("ol:not(.audit-history-ghost)");
     expect(record && within(record).getAllByText("You")).toHaveLength(3);
-    expect(record).toHaveTextContent("accepting the AI recommendation");
+    expect(record).toHaveTextContent("kept Wrenfield separate, as AI recommended");
   });
 
   it("overrides a recommendation, and takes any call back", () => {

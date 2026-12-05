@@ -311,17 +311,35 @@ Home's `#audit` chapter (06) is a film the visitor takes part in, not a scrub.
 `scene/audit-model.ts` holds every fact on it. It is click-driven because a
 scroll position cannot wait for a decision.
 
-- **How it plays.** It starts at 40% seen and plays each moment on one WAAPI
-  clock (`.story-audit-clock`); pausing, an off-screen section and a hidden tab
-  all hold that clock.
-- **Its two decisions:**
-  - A pair in the review band: Match leaves an always-match rule and Not a
-    match a never-match rule, as `resolve_review` does.
+- **How it plays.** It starts once 40% of its window is seen and plays each
+  moment on one WAAPI clock (`.story-audit-clock`); pausing, an off-screen
+  section and a hidden tab all hold that clock. The window, not the stage: on
+  a phone the history stacks under it, and a target taller than 2.5 screens
+  can never be 40% seen. The queue's first draft grew the stage to 1,486px on
+  the iPhone 15 profile, and the film never started there.
+- **Its two kinds of decision:**
+  - The review queue (step 2) is the chapter's centre: three pairs in the
+    review band, stacked, and two large controls under the stack decide the
+    one on top. Merge leaves an always-match rule and Keep separate a
+    never-match rule, as `resolve_review` does; each call fills that pair's
+    slot in the rule list beside the stack and changes the entity count, and
+    each slot carries Take back (rules can be deleted). Focus moves to Merge
+    after a take-back or an accept, so the keyboard is never stranded.
   - A member that joined above auto-join and does not belong: select it and
     unmerge, which writes one never-match rule against a kept member, as
     `unmerge_entity` does.
-- **Controls.** "Play it for me" makes the usual choices, and the step rail
-  jumps, filling in any decision it skips.
+- **You decide, or Let AI help.** The switch puts an illustrative
+  recommendation (verdict, "% sure", one-line reason) on each pair, as the
+  product's adjudicator returns one. The visitor accepts it, accepts every
+  confident one in one click, or overrides it; the pair the AI is not sure
+  about stays with them. Today the AI only recommends, so turning it on and
+  time passing write nothing: only a press does, and every call is credited to
+  "You". `marketing-audit-model.test.ts` fails on copy where the AI decides,
+  merges or acts, and on a reducer that lets it. When #1613 ships "AI decides
+  within your policy", change the copy and those tests together.
+- **Controls.** "Play it for me" makes the usual choices (AI on, the confident
+  recommendations accepted, the unsure pair kept separate, then the unmerge),
+  and the step rail jumps, filling in any call it skips.
 - **Layout.** Its four shots share one grid cell, so the window never changes
   height as it cuts; TrailBridges measures the stage. Inactive shots are
   `inert` and `aria-hidden`.
@@ -329,12 +347,14 @@ scroll position cannot wait for a decision.
   and the baseline all show it. The film swaps the poster for its first frame
   only once the stage is within a screen of the viewport, never at hydration.
 - **Its height never changes.** Every shot draws one structure in every state,
-  and the status line and the history reserve their longest content.
+  and the status line, the history and each rule slot reserve their longest
+  content. A control that exists in only one mode still has its slot in both:
+  the Accept button's row grew the phone window 24px when AI was turned on.
 - **Nothing in its flow is swapped at hydration.** When React replaces an
   in-flow element (a `<span>` becoming a `<button>`), WebKit moves a reader
   parked at the foot of the page, even though the page height is unchanged.
-  So the rail lays a button over its words, and the selectable row is a
-  `<label>` from the server render on.
+  So the rail and the AI switch lay a button over their words, and the
+  selectable row is a `<label>` from the server render on.
 - **Honesty.** Never claim the product flagged the record by itself: the person
   auditing finds it, and `marketing-audit-model.test.ts` holds the status copy
   to that.

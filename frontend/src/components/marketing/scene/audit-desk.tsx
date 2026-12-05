@@ -176,7 +176,19 @@ function ZoneShot({ active }: { active: boolean }) {
 /** The rule a call writes, as its row in the queue's list names it. */
 const RULE_KIND = { merge: "= Always match", apart: "⊘ Never match" } as const;
 /** The longest credit a row can carry, held invisibly so every row keeps one height. */
-const LONGEST_CREDIT = "AI recommended · you accepted";
+const LONGEST_CREDIT = (["accepted", "overridden", null] as const)
+  .map((ai) => creditFor({ pair: "meridian", call: "merge", ai }))
+  .reduce((a, b) => (b.length > a.length ? b : a));
+
+/** A slot's pair: its company, then which two records (dropped on a phone). */
+function SlotPair({ pair }: { pair: GreyPair }) {
+  return (
+    <span className="audit-slot-pair">
+      {pair.name}
+      <span className="audit-slot-link"> · {pair.link}</span>
+    </span>
+  );
+}
 
 /** Whether the AI's recommendation on the top pair is this call. */
 function recommends(state: AuditState, pair: GreyPair | undefined, call: Call): boolean {
@@ -242,7 +254,7 @@ function CallShot({
       <div className="audit-queue-head">
         <p className="audit-queue">
           <strong>Review queue</strong>
-          <span>
+          <span className="audit-queue-count">
             {pending.length} of {GREY_PAIRS.length} waiting
           </span>
         </p>
@@ -278,9 +290,7 @@ function CallShot({
             <div className="audit-clear" aria-hidden={pending.length > 0}>
               <Check aria-hidden="true" />
               <strong>Queue clear</strong>
-              <span>
-                {state.calls.length} rules written. Any call can still be taken back.
-              </span>
+              <span>{state.calls.length} rules written. Any call can still be taken back.</span>
             </div>
             {GREY_PAIRS.map((pair, index) => {
               const depth = pending.indexOf(pair);
@@ -346,29 +356,33 @@ function CallShot({
           </div>
           <div className="audit-assist" data-mode={state.mode}>
             <p data-for="you" aria-hidden={state.mode !== "you"}>
-              Want a second opinion? <strong>{MODE_LABEL.ai}</strong> puts a recommendation on each
-              pair. You still make the call.
+              <strong>{MODE_LABEL.ai}</strong> puts a recommendation on each pair. You still decide.
             </p>
+            {/* The button's slot is in the server render and in both modes, so
+                hydrating or turning AI on never changes the row's height. */}
             <div data-for="ai" aria-hidden={state.mode !== "ai"}>
-              {ready && state.mode === "ai" && (
-                <Button
-                  variant="outline"
-                  className="audit-accept"
-                  data-press-target="accept"
-                  aria-disabled={confident.length === 0 || undefined}
-                  onClick={() => {
-                    if (confident.length === 0) return;
-                    onAccept();
-                    refocus();
-                  }}
-                >
-                  <CheckCheck aria-hidden="true" />
-                  {confident.length > 0
-                    ? `Accept ${String(confident.length)} confident`
-                    : "None confident left"}
-                </Button>
-              )}
-              <span>
+              <span className="audit-accept-slot">
+                {ready && (
+                  <Button
+                    variant="outline"
+                    className="audit-accept"
+                    data-press-target="accept"
+                    aria-disabled={confident.length === 0 || undefined}
+                    aria-describedby="audit-confident"
+                    onClick={() => {
+                      if (confident.length === 0) return;
+                      onAccept();
+                      refocus();
+                    }}
+                  >
+                    <CheckCheck aria-hidden="true" />
+                    {confident.length > 0
+                      ? `Accept ${String(confident.length)} confident`
+                      : "None confident left"}
+                  </Button>
+                )}
+              </span>
+              <span id="audit-confident" className="audit-confident">
                 Confident is {percent(AI_CONFIDENT)} sure or more. The rest stay with you.
               </span>
             </div>
@@ -390,24 +404,22 @@ function CallShot({
                 return (
                   <li key={pair.id} data-slot={pair.id} data-made={made?.call}>
                     <span className="audit-slot-ghost" aria-hidden="true">
-                      <span>{RULE_KIND.apart}</span>
-                      <span>
-                        {pair.name} · {pair.link}
-                      </span>
+                      <span className="audit-slot-head">{RULE_KIND.apart}</span>
+                      <SlotPair pair={pair} />
                       <small>{LONGEST_CREDIT}</small>
                     </span>
                     {made ? (
                       <span className="audit-slot-rule">
-                        <span className="audit-rule-kind">{RULE_KIND[made.call]}</span>
-                        <span>
-                          {pair.name} · {pair.link}
+                        <span className="audit-slot-head audit-rule-kind">
+                          {RULE_KIND[made.call]}
                         </span>
+                        <SlotPair pair={pair} />
                         <small>{creditFor(made)}</small>
                       </span>
                     ) : (
                       <span className="audit-slot-empty">
-                        <span>{pair.name}</span>
-                        <small>Waiting for a call</small>
+                        <span className="audit-slot-head">Waiting for a call</span>
+                        <SlotPair pair={pair} />
                       </span>
                     )}
                     {ready && made && (
