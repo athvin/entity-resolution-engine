@@ -21403,8 +21403,9 @@ mod response_shape_tests {
     };
     use super::{ContradictionItem, ContradictionList};
     use super::{
-        Deleted, KeyIssued, KeyRevoked, ScheduleCreated, ScheduleItem, ScheduleToggled,
-        WebhookCreated, WebhookEventCatalog, WebhookEventItem, WebhookItem, webhook,
+        Deleted, KeyIssued, KeyRevoked, SCHEDULABLE_KINDS, SCHEDULE_PARAM_KEYS, ScheduleCreated,
+        ScheduleItem, ScheduleToggled, WebhookCreated, WebhookEventCatalog, WebhookEventItem,
+        WebhookItem, schedule_params_view, webhook,
     };
     use super::{
         DeliveryAccepted, EntityLinkDeleted, RecordsByKey, StagedRecords, StagedRecordsApplied,
