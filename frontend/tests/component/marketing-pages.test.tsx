@@ -179,6 +179,22 @@ describe("navigation", () => {
     }
   });
 
+  it("says 'written back' only about Salesforce, including inside the scenes (#1620)", () => {
+    // The page-level check above reads the whole body, so a scene row such as
+    // "Other systems — written back" passed it as long as the copy elsewhere
+    // named Salesforce. Judge each claim by the smallest block that makes it.
+    for (const Page of [ProductPage, IntegrationsPage, GoldenPage, FaqPage]) {
+      const { container, unmount } = render(<Page />);
+      const claims = Array.from(
+        container.querySelectorAll("li, p, dd, td, figcaption, h2, h3, h4"),
+      ).filter((el) => /\bwrit(?:ten|es?) back\b/i.test(el.textContent));
+      for (const el of claims) {
+        expect(el.textContent, `${Page.name}: "${el.textContent}"`).toMatch(/Salesforce|your org/i);
+      }
+      unmount();
+    }
+  });
+
   it("puts the step-by-step walkthrough on the Product page", () => {
     render(<ProductPage />);
     expect(document.getElementById("how-it-works")).not.toBeNull();
