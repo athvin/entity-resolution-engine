@@ -329,20 +329,28 @@ impl Skipped {
     /// One sentence for the person reading the proposal.
     #[must_use]
     pub fn detail(self) -> String {
+        self.detail_for("the source's statistics and column names")
+    }
+
+    /// The same sentence for any proposal, naming what it came from instead.
+    #[must_use]
+    pub fn detail_for(self, alone: &str) -> String {
         match self {
-            Self::Off => "AI is switched off for this organization, so this proposal comes from \
-                          the source's statistics and column names alone."
-                .to_string(),
-            Self::NoKey => "No model key reaches the server on this deployment, so this proposal \
-                            comes from the source's statistics and column names alone."
-                .to_string(),
-            Self::Abstained(why) => format!(
-                "The model gave no usable answer ({why}), so this proposal comes from the \
-                 source's statistics and column names alone."
+            Self::Off => format!(
+                "AI is switched off for this organization, so this proposal comes from {alone} \
+                 alone."
             ),
-            Self::Failed => "The model could not be reached, so this proposal comes from the \
-                             source's statistics and column names alone."
-                .to_string(),
+            Self::NoKey => format!(
+                "No model key reaches the server on this deployment, so this proposal comes from \
+                 {alone} alone."
+            ),
+            Self::Abstained(why) => format!(
+                "The model gave no usable answer ({why}), so this proposal comes from {alone} \
+                 alone."
+            ),
+            Self::Failed => format!(
+                "The model could not be reached, so this proposal comes from {alone} alone."
+            ),
         }
     }
 }

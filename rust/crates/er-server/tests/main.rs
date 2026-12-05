@@ -132,6 +132,7 @@ mod pg_sf_delegated_auth;
 mod pg_source_analysis;
 mod pg_source_ranks;
 mod pg_steward;
+mod pg_survivorship_suggest;
 mod pg_tags;
 mod pg_task_instances;
 mod pg_train;

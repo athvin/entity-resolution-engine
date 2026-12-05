@@ -2150,6 +2150,22 @@
     "response": null
   },
   {
+    "id": "post_orgs_by_org_datasets_by_ds_survivorship_suggest",
+    "method": "POST",
+    "path": "/v1/orgs/{org}/datasets/{ds}/survivorship/suggest",
+    "role": "steward",
+    "params": ["org", "ds"],
+    "body": {
+      "type": "object",
+      "properties": { "yaml": { "type": "string" } },
+      "required": [],
+      "additionalProperties": false
+    },
+    "needs_body": false,
+    "summary": "suggest survivorship rules and a source trust order from each source's field quality",
+    "response": null
+  },
+  {
     "id": "post_orgs_by_org_datasets_by_ds_suspend",
     "method": "POST",
     "path": "/v1/orgs/{org}/datasets/{ds}/suspend",
