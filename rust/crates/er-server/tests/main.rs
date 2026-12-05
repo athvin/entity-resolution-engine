@@ -114,6 +114,7 @@ mod pg_profile;
 mod pg_protect_master;
 mod pg_provision;
 mod pg_publish;
+mod pg_publish_atomic;
 mod pg_publish_per_dataset;
 mod pg_purge;
 mod pg_readiness_reads;
