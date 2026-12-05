@@ -4,7 +4,7 @@ import type { ColumnProfileRow, ProfileFindingRow, ProfilePresent } from "@/lib/
  * What the model may see about a profiled corpus, and the reason the shape is
  * built here rather than passed through.
  *
- * `redactProfile` (`src/lib/schema-ai/redact.ts`) exists because the browser
+ * `shapeOf` (`src/lib/schema-ai/redact.ts`) exists because the browser
  * profile's `samples` field holds real cell values, and sending it as-is would
  * ship customer data to answer a question about column names. The server
  * profile has the same hazard at corpus scale and in **five** places, not one:

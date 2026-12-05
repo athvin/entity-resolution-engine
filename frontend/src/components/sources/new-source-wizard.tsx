@@ -35,8 +35,9 @@ import {
 import { useActiveConfig, useCreateDraft, useOrgEntityType, usePublish } from "@/lib/query/config";
 import { checkIntegrity, hasBlocker } from "@/lib/domain/integrity";
 import { IntegrityPanel } from "./integrity-panel";
-import { useSuggestMapping } from "@/lib/query/schema-ai";
-import { redactProfile } from "@/lib/schema-ai/redact";
+import { useSourceAnalysis, type SourceAnalysis } from "@/lib/query/source-analysis";
+import { sampleOf } from "@/lib/source-analysis/sample";
+import { AnalysisNotes, AnalysisSource, sure } from "./source-analysis";
 import { useImportFile, useSources } from "@/lib/query/steward";
 import { RUN_OPEN_TYPES, RunMorph } from "@/components/runs/run-morph";
 import { Working } from "@/components/ui/working";
@@ -148,11 +149,19 @@ export function NewSourceWizard({ org }: { org: string }) {
   const [rankTouched, setRankTouched] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [draftVersion, setDraftVersion] = useState<number | null>(null);
-  // V8: the model's answers land in `state.mapping` like any other
-  // suggestion; these two only carry what it SAID and why.
-  const suggest = useSuggestMapping(org, ds);
+  // #1614: the analysis' answers land in `state` like any other suggestion;
+  // these only carry what it SAID and why. Its key and change-time picks
+  // replace the name heuristic's only until a person chooses one themselves.
+  const analyse = useSourceAnalysis(org, ds);
+  const [analysis, setAnalysis] = useState<SourceAnalysis | null>(null);
   const [aiNote, setAiNote] = useState<string | null>(null);
   const [aiReasons, setAiReasons] = useState<Record<string, string>>({});
+  const [identityReasons, setIdentityReasons] = useState<{
+    key?: string | undefined;
+    updated?: string | undefined;
+  }>({});
+  const [idTouched, setIdTouched] = useState(false);
+  const [updatedTouched, setUpdatedTouched] = useState(false);
   const [activation, setActivation] = useState<Activation | null>(null);
   // The sample's run, once its upload is accepted. The activation card is
   // renamed after it and the page navigates with the `run-open` type, so the
@@ -236,49 +245,69 @@ export function NewSourceWizard({ org }: { org: string }) {
   }, [nextFreeRank, rankTouched]);
 
   /**
-   * Fill the unmapped attributes from the model (V8).
+   * Analyse the sample (#1614): its record key, change time, the attributes
+   * the name table left unmapped, whether its rows fit the dataset's grain,
+   * and cleanup.
    *
-   * Only the REDACTED profile is sent — `redactProfile` turns each sample into
-   * a shape — and only the attributes the heuristic left blank are asked about.
-   * Every answer lands in the same `state.mapping` the selects read, so it is a
-   * suggestion the person confirms exactly like the regex one.
+   * Only statistics and value SHAPES are sent — `sampleOf` carries no value,
+   * and er-server re-shapes the shapes before a model sees them. Every answer
+   * lands where the person's own choice would, as a suggestion they confirm;
+   * nothing they already chose is overwritten.
    */
-  function askForMapping() {
+  function analyseSample() {
     setAiNote(null);
-    const taken = Object.entries(state.mapping).filter(([, column]) => Boolean(column));
-    suggest.mutate(
+    analyse.mutate(
+      { sample: sampleOf(state.header, state.sampledRows) },
       {
-        ...redactProfile(state.columns, state.rowCount, entityType),
-        taken_columns: taken.map(([, column]) => column),
-        taken_attributes: taken.map(([attribute]) => attribute),
-      },
-      {
-        onSuccess: ({ mappings }) => {
-          if (mappings.length === 0) {
-            // Distinguished from a failure: the prompt ASKS for omission over a
-            // guess, so "nothing confident to add" is a real answer.
-            setAiNote("nothing it was confident about — map the rest yourself");
-            return;
-          }
+        onSuccess: (result) => {
+          setAnalysis(result);
+          const fresh = result.mappings.filter(
+            (suggestion) =>
+              (canonical as readonly string[]).includes(suggestion.attribute) &&
+              !state.mapping[suggestion.attribute as CanonicalAttribute],
+          );
+          const key = result.record_key[0];
+          const updated = result.updated_at[0];
           setState((current) => {
             const mapping = { ...current.mapping };
-            for (const suggestion of mappings) {
-              // Never overwrite: a person may have mapped something while the
-              // request was in flight, and their choice outranks the model's.
-              if (!mapping[suggestion.attribute]) mapping[suggestion.attribute] = suggestion.column;
+            for (const suggestion of fresh) {
+              const attribute = suggestion.attribute as CanonicalAttribute;
+              // A person may have mapped this while the request was in flight,
+              // and their choice outranks the analysis'.
+              if (!mapping[attribute]) mapping[attribute] = suggestion.column;
             }
-            return { ...current, mapping };
+            return {
+              ...current,
+              mapping,
+              idColumn: key && !idTouched ? key.column : current.idColumn,
+              updatedAtColumn:
+                updated && !updatedTouched ? updated.column : current.updatedAtColumn,
+            };
           });
           setAiReasons((current) => {
             const next = { ...current };
-            for (const suggestion of mappings) next[suggestion.attribute] = suggestion.reason;
+            for (const suggestion of fresh) next[suggestion.attribute] = suggestion.reason;
             return next;
           });
-          setAiNote(`filled ${String(mappings.length)} — check each before continuing`);
+          setIdentityReasons({
+            ...(key && !idTouched ? { key: `${key.reason} (${sure(key.confidence)})` } : {}),
+            ...(updated && !updatedTouched
+              ? { updated: `${updated.reason} (${sure(updated.confidence)})` }
+              : {}),
+          });
+          if (result.ai_status !== "answered") {
+            setAiNote(result.ai_detail ?? "the statistics alone suggested these");
+          } else if (fresh.length === 0 && !key && !updated) {
+            // Distinguished from a failure: the analysis prefers omission to a
+            // guess, so "nothing confident to add" is a real answer.
+            setAiNote("nothing it was confident about — map the rest yourself");
+          } else {
+            setAiNote(`filled ${String(fresh.length)} — check each before continuing`);
+          }
         },
         onError: (error) => {
           setAiNote(
-            error instanceof BffRequestError ? error.message : "could not suggest a mapping",
+            error instanceof BffRequestError ? error.message : "could not analyse the sample",
           );
         },
       },
@@ -749,32 +778,30 @@ export function NewSourceWizard({ org }: { org: string }) {
             </CardDescription>
           </CardHeader>
           <CardContent className="flex flex-col gap-3 p-4 pt-2">
-            {/* V8. Offered only when something is actually unmapped — on a file
-                whose headers the regex table already understood, a model call
-                would spend a tenant's tokens to re-derive `email -> email`. */}
-            {canonical.some((attribute) => !state.mapping[attribute]) && (
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                <Button
-                  variant="outline"
-                  size="sm"
-                  disabled={suggest.isPending}
-                  onClick={askForMapping}
-                  data-testid="wizard-ai-map"
-                >
-                  <Sparkles className="size-3.5" aria-hidden />
-                  {suggest.isPending ? "Looking…" : "Suggest the rest"}
-                </Button>
-                <span className="text-muted-foreground text-xs" data-testid="wizard-ai-privacy">
-                  Sends column names and value <em>shapes</em> (<code>aaa@aaa.aaa</code>) — never
-                  your data.
+            {/* #1614. Offered on every file, not only one with gaps: besides
+                the mapping it proposes the record key and change time and
+                checks the rows against the dataset's grain. */}
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={analyse.isPending}
+                onClick={analyseSample}
+                data-testid="wizard-ai-map"
+              >
+                <Sparkles className="size-3.5" aria-hidden />
+                {analyse.isPending ? "Analysing…" : "Suggest from the sample"}
+              </Button>
+              <span className="text-muted-foreground text-xs" data-testid="wizard-ai-privacy">
+                Sends column names, fill rates and value <em>shapes</em> (<code>aaa@aaa.aaa</code>)
+                — never your data.
+              </span>
+              {aiNote !== null && (
+                <span className="text-muted-foreground text-xs" data-testid="wizard-ai-note">
+                  {aiNote}
                 </span>
-                {aiNote !== null && (
-                  <span className="text-muted-foreground text-xs" data-testid="wizard-ai-note">
-                    {aiNote}
-                  </span>
-                )}
-              </div>
-            )}
+              )}
+            </div>
             <div className="grid gap-3 sm:grid-cols-2">
               {canonical.map((attribute) => (
                 <label key={attribute} className="flex flex-col gap-1 text-sm">
@@ -805,12 +832,18 @@ export function NewSourceWizard({ org }: { org: string }) {
                       className="text-muted-foreground text-xs"
                       data-testid={`why-${attribute}`}
                     >
-                      AI: {aiReasons[attribute]}
+                      Suggested: {aiReasons[attribute]}
                     </span>
                   )}
                 </label>
               ))}
             </div>
+            {analysis && (
+              <div className="flex flex-col gap-3" data-testid="wizard-analysis">
+                <AnalysisSource analysis={analysis} />
+                <AnalysisNotes analysis={analysis} />
+              </div>
+            )}
           </CardContent>
         </Card>
       )}
@@ -857,6 +890,8 @@ export function NewSourceWizard({ org }: { org: string }) {
                 value={state.idColumn}
                 data-testid="wizard-id-column"
                 onChange={(event) => {
+                  setIdTouched(true);
+                  setIdentityReasons((current) => ({ ...current, key: undefined }));
                   setState((current) => ({ ...current, idColumn: event.target.value }));
                 }}
                 className="border-input bg-background h-9 rounded-md border px-2 text-sm"
@@ -868,6 +903,11 @@ export function NewSourceWizard({ org }: { org: string }) {
                   </option>
                 ))}
               </select>
+              {identityReasons.key !== undefined && (
+                <span className="text-muted-foreground text-xs" data-testid="why-id-column">
+                  Suggested: {identityReasons.key}
+                </span>
+              )}
             </label>
             <label className="flex flex-col gap-1 text-sm">
               <span className="font-medium">Updated-at column</span>
@@ -875,6 +915,8 @@ export function NewSourceWizard({ org }: { org: string }) {
                 value={state.updatedAtColumn}
                 data-testid="wizard-updated-column"
                 onChange={(event) => {
+                  setUpdatedTouched(true);
+                  setIdentityReasons((current) => ({ ...current, updated: undefined }));
                   setState((current) => ({ ...current, updatedAtColumn: event.target.value }));
                 }}
                 className="border-input bg-background h-9 rounded-md border px-2 text-sm"
@@ -886,6 +928,11 @@ export function NewSourceWizard({ org }: { org: string }) {
                   </option>
                 ))}
               </select>
+              {identityReasons.updated !== undefined && (
+                <span className="text-muted-foreground text-xs" data-testid="why-updated-column">
+                  Suggested: {identityReasons.updated}
+                </span>
+              )}
             </label>
             <label className="flex flex-col gap-1 text-sm">
               <span className="font-medium">Survivorship priority rank</span>

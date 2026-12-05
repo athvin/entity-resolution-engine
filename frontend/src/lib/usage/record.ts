@@ -25,6 +25,11 @@ import { db, schema } from "@/lib/db";
  * its event catalog: "the catalog had to be made true, not just written". A
  * kind nobody emits is a line on a usage panel that always reads zero, which a
  * reader interprets as "I am not using this" rather than "nothing records it".
+ *
+ * `ai_schema_map` left with the web app's mapping assistant (#1614): source
+ * analysis calls the model from er-server, which meters it there
+ * (`ai_usage_records`, purpose `source_analysis`). Rows already written under
+ * the old kind keep their label in `usageLabel`.
  */
 export const USAGE_KINDS = [
   "ai_assistant",
@@ -32,7 +37,6 @@ export const USAGE_KINDS = [
   "ai_adjudicate",
   "ai_config_author",
   "ai_config_explain",
-  "ai_schema_map",
   "ai_profile_narrative",
 ] as const;
 export type UsageKind = (typeof USAGE_KINDS)[number];
@@ -44,7 +48,6 @@ export const UNIT_FOR: Record<UsageKind, string> = {
   ai_adjudicate: "tokens",
   ai_config_author: "tokens",
   ai_config_explain: "tokens",
-  ai_schema_map: "tokens",
   ai_profile_narrative: "tokens",
 };
 

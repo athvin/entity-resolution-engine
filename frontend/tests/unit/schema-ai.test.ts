@@ -1,23 +1,20 @@
 /**
- * AI-assisted schema mapping (V8), the deterministic parts.
+ * Value shapes, and the sample statistics built from them (#1614).
  *
- * **Redaction is the security property of this whole feature.**
+ * **Redaction is the security property of the source analysis.**
  * `csv-profile.ts` states that the sample file never leaves the machine, and
- * V8 is the first thing that sends anything derived from it anywhere. If a
- * real value escapes in a `shapes` array, a feature that answers a question
- * about column NAMES has quietly shipped customer records to a third party —
- * and nothing in the UI would show it.
+ * the analysis is the one thing that sends anything derived from it anywhere.
+ * If a real value escapes in a `shapes` array, a feature that answers a
+ * question about column NAMES has quietly shipped customer records to a third
+ * party — and nothing in the UI would show it.
  *
- * So most of this file is one question asked many ways: can a value be read
- * back out of what we send? The rest guards `parseMappings`, where a
- * hallucinated column would be written into a source config and fail at ingest
- * time, far from the wizard that caused it.
+ * So this file is one question asked many ways: can a value be read back out
+ * of what we send?
  */
 import { describe, expect, it } from "vitest";
 
-import type { ColumnProfile } from "@/lib/domain/csv-profile";
-import { mappingSystemPrompt, mappingUserContent, parseMappings } from "@/lib/schema-ai/propose";
-import { redactProfile, shapeOf, type SchemaProfile } from "@/lib/schema-ai/redact";
+import { shapeOf } from "@/lib/schema-ai/redact";
+import { sampleOf } from "@/lib/source-analysis/sample";
 
 describe("shapes carry structure, never content", () => {
   it("collapses letters and digits", () => {
@@ -64,218 +61,71 @@ describe("shapes carry structure, never content", () => {
     expect(shapeOf("")).toBe("");
     expect(shapeOf("   ")).toBe("");
   });
+
+  it("treats every letter as a letter, not only ASCII", () => {
+    // `José` passed through character by character would carry the name.
+    expect(shapeOf("José Núñez")).toBe("a a");
+    expect(shapeOf("Zoë@例え.jp")).toBe("a@a.a");
+  });
 });
 
-describe("the redacted profile", () => {
-  const columns: ColumnProfile[] = [
-    { name: "email_address", fillRate: 0.98, samples: ["jane.doe@acme.com", "bob@globex.io"] },
-    { name: "fnm", fillRate: 1, samples: ["Jane", "Bob"] },
-    { name: "notes", fillRate: 0.02, samples: ["called 2026-01-04 re: renewal"] },
+describe("the sample statistics", () => {
+  const header = ["rec_no", "fnm", "eml", "joined", " notes "];
+  const rows = [
+    ["1", "Ada", "ada@example.com", "2024-01-02", "  likes math "],
+    ["2", "Grace", "grace@example.com", "2024-02-03", ""],
+    ["3", "Ada", "ada.l@example.com", "2024-03-04", "pioneer"],
+    ["4", "Alan", "", "2024-04-05", ""],
   ];
+  const sample = sampleOf(header, rows);
+  const sent = JSON.stringify(sample);
 
-  it("carries no sample value anywhere in what is sent", () => {
-    // THE assertion. Serialized and searched, so a future field that forwards a
-    // value is caught even if nobody updates this test deliberately.
-    const sent = JSON.stringify(redactProfile(columns, 400, "person"));
-    for (const secret of ["jane.doe", "acme.com", "globex", "Jane", "Bob", "renewal"]) {
-      expect(sent, secret).not.toContain(secret);
+  it("carries no cell value anywhere in what is sent", () => {
+    for (const value of [
+      "Ada",
+      "Grace",
+      "Alan",
+      "ada@example.com",
+      "grace",
+      "likes math",
+      "pioneer",
+      "2024-01-02",
+    ]) {
+      expect(sent, value).not.toContain(value);
     }
   });
 
-  it("keeps the column NAME, which is the question being asked", () => {
-    const sent = JSON.stringify(redactProfile(columns, 400, "person"));
-    expect(sent).toContain("email_address");
-    expect(sent).toContain("fnm");
+  it("keeps the column NAMES, which are the question", () => {
+    expect(sample.columns.map((c) => c.name)).toEqual(["rec_no", "fnm", "eml", "joined", "notes"]);
+    expect(sample.row_count).toBe(4);
   });
 
-  it("rounds the fill rate, so it is not a row count in disguise", () => {
-    const profile = redactProfile([{ name: "x", fillRate: 7 / 13, samples: [] }], 13, "person");
-    expect(profile.columns[0]?.fill_rate).toBe(0.54);
+  it("measures fill, distinctness and types over the sample", () => {
+    const [id, given, email, joined, notes] = sample.columns;
+    expect(id?.fill_rate).toBe(1);
+    expect(id?.distinct_ratio).toBe(1);
+    expect(id?.parses_as_integer).toBe(1);
+    expect(given?.distinct_ratio).toBe(0.75);
+    expect(email?.fill_rate).toBe(0.75);
+    expect(email?.shapes).toEqual(["a@a.a", "a.a@a.a"]);
+    expect(joined?.parses_as_date).toBe(1);
+    expect(notes?.padded_share).toBe(0.5);
   });
 
-  it("reports how many distinct values were seen, not what they were", () => {
-    const profile = redactProfile(columns, 400, "person");
-    expect(profile.columns[0]?.distinct_in_sample).toBe(2);
+  it("orders shapes by frequency and caps them", () => {
+    const many = sampleOf(
+      ["code"],
+      ["A1", "B2", "C-3", "D_4", "E.5", "F/6", "G7"].map((value) => [value]),
+    );
+    expect(many.columns[0]?.shapes[0]).toBe("a9");
+    expect(many.columns[0]?.shapes.length).toBeLessThanOrEqual(4);
   });
 
-  it("caps shapes per column and columns per profile", () => {
-    const many: ColumnProfile[] = Array.from({ length: 200 }, (_, i) => ({
-      name: `col_${String(i)}`,
-      fillRate: 1,
-      samples: ["a", "bb", "ccc", "dddd"],
-    }));
-    const profile = redactProfile(many, 10, "person");
-    expect(profile.columns.length).toBe(80);
-    expect(profile.columns[0]?.shapes.length).toBeLessThanOrEqual(2);
-  });
-
-  it("drops empty shapes rather than sending blanks", () => {
-    const profile = redactProfile([{ name: "x", fillRate: 0, samples: ["", "  "] }], 5, "person");
-    expect(profile.columns[0]?.shapes).toEqual([]);
-  });
-
-  it("carries the entity type, since it decides the attribute vocabulary", () => {
-    expect(redactProfile(columns, 400, "account").entity_type).toBe("account");
-  });
-});
-
-describe("validating the model's proposal", () => {
-  const profile: SchemaProfile = {
-    entity_type: "person",
-    row_count: 100,
-    columns: [
-      { name: "fnm", fill_rate: 1, distinct_in_sample: 2, shapes: ["a"] },
-      { name: "eml", fill_rate: 1, distinct_in_sample: 2, shapes: ["a@a.a"] },
-      { name: "city", fill_rate: 1, distinct_in_sample: 2, shapes: ["a"] },
-    ],
-  };
-  const attributes = ["given_name", "email", "addr_city"] as const;
-
-  const reply = (mappings: unknown) => JSON.stringify({ mappings });
-
-  it("accepts a well-formed proposal", () => {
-    const out = parseMappings(
-      reply([{ attribute: "email", column: "eml", reason: "email-shaped values" }]),
-      profile,
-      attributes,
-      [],
+  it("caps the columns at er-server's bound", () => {
+    const wide = sampleOf(
+      Array.from({ length: 100 }, (_, i) => `c${String(i)}`),
       [],
     );
-    expect(out).toEqual([{ attribute: "email", column: "eml", reason: "email-shaped values" }]);
-  });
-
-  it("drops a column that is not in the file", () => {
-    // A hallucinated name would be written into the source config and fail at
-    // INGEST, far from the wizard that caused it.
-    const out = parseMappings(
-      reply([{ attribute: "email", column: "email_address", reason: "" }]),
-      profile,
-      attributes,
-      [],
-      [],
-    );
-    expect(out).toEqual([]);
-  });
-
-  it("drops an attribute outside the entity type's vocabulary", () => {
-    // Re-checked here rather than trusted to the schema, the same rule the
-    // enrich allowlist follows.
-    const out = parseMappings(
-      reply([{ attribute: "company_name", column: "fnm", reason: "" }]),
-      profile,
-      attributes,
-      [],
-      [],
-    );
-    expect(out).toEqual([]);
-  });
-
-  it("never re-proposes a column the heuristic already claimed", () => {
-    // The wizard would otherwise silently overwrite a mapping the person had
-    // already confirmed.
-    const out = parseMappings(
-      reply([{ attribute: "email", column: "eml", reason: "" }]),
-      profile,
-      attributes,
-      ["eml"],
-      [],
-    );
-    expect(out).toEqual([]);
-  });
-
-  it("never re-proposes an attribute already assigned", () => {
-    const out = parseMappings(
-      reply([{ attribute: "email", column: "eml", reason: "" }]),
-      profile,
-      attributes,
-      [],
-      ["email"],
-    );
-    expect(out).toEqual([]);
-  });
-
-  it("refuses to map two attributes onto one column", () => {
-    const out = parseMappings(
-      reply([
-        { attribute: "given_name", column: "fnm", reason: "" },
-        { attribute: "addr_city", column: "fnm", reason: "" },
-      ]),
-      profile,
-      attributes,
-      [],
-      [],
-    );
-    expect(out).toHaveLength(1);
-    expect(out[0]?.attribute).toBe("given_name");
-  });
-
-  it("refuses two columns for one attribute", () => {
-    const out = parseMappings(
-      reply([
-        { attribute: "given_name", column: "fnm", reason: "" },
-        { attribute: "given_name", column: "city", reason: "" },
-      ]),
-      profile,
-      attributes,
-      [],
-      [],
-    );
-    expect(out).toHaveLength(1);
-    expect(out[0]?.column).toBe("fnm");
-  });
-
-  it("returns an empty list rather than throwing on junk", () => {
-    // "No suggestions" is a NORMAL outcome — a file whose columns are already
-    // mapped, or a model that declined every uncertain one.
-    for (const text of ["", "not json", "{}", '{"mappings":"nope"}', "[]"]) {
-      expect(parseMappings(text, profile, attributes, [], []), text).toEqual([]);
-    }
-  });
-
-  it("bounds the reason", () => {
-    const out = parseMappings(
-      reply([{ attribute: "email", column: "eml", reason: "x".repeat(900) }]),
-      profile,
-      attributes,
-      [],
-      [],
-    );
-    expect(out[0]?.reason.length).toBe(200);
-  });
-});
-
-describe("the mapping prompt", () => {
-  it("explains the shape encoding, or the model reads `aaa@aaa.aaa` as a value", () => {
-    const prompt = mappingSystemPrompt(["email"]);
-    expect(prompt).toContain("letters shown as `a`");
-    expect(prompt).toContain("You never see real values");
-  });
-
-  it("frames column names as untrusted data", () => {
-    expect(mappingSystemPrompt(["email"])).toContain("untrusted DATA");
-  });
-
-  it("asks for omission over a guess, and says why", () => {
-    // The reason is load-bearing: a wrong mapping resolves a tenant's records
-    // wrongly for as long as the source exists.
-    const prompt = mappingSystemPrompt(["email"]);
-    expect(prompt).toContain("OMIT anything you are not confident about");
-    expect(prompt).toContain("silent and");
-  });
-
-  it("names only the attributes still unassigned", () => {
-    const prompt = mappingSystemPrompt(["email", "phone"]);
-    expect(prompt).toContain("email, phone");
-    expect(prompt).not.toContain("given_name");
-  });
-
-  it("tells the model which columns are already spoken for", () => {
-    const profile: SchemaProfile = { entity_type: "person", row_count: 10, columns: [] };
-    expect(mappingUserContent(profile, ["eml", "fnm"])).toContain("must not be reused: eml, fnm");
-  });
-
-  it("says nothing about taken columns when there are none", () => {
-    const profile: SchemaProfile = { entity_type: "person", row_count: 10, columns: [] };
-    expect(mappingUserContent(profile, [])).not.toContain("must not be reused");
+    expect(wide.columns).toHaveLength(80);
   });
 });
