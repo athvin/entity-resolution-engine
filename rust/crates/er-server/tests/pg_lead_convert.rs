@@ -220,6 +220,7 @@ async fn approved_lead_conversions_apply_once_and_never_blind() {
                 source,
                 connection_id: &conn,
                 object,
+                dataset_binding_id: None,
                 delivery_sha256: "d",
                 source_sha256: "s",
             },

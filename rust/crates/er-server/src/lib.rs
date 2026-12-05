@@ -32,6 +32,7 @@
 
 pub mod ai_review;
 pub mod api_check;
+pub mod bindings;
 pub mod config_check;
 pub mod connections;
 pub mod cost_aws;
@@ -14204,6 +14205,26 @@ async fn delete_schedule(
         Ok(row) => row,
         Err(r) => return *r,
     };
+    // A binding's schedule goes with its binding (#1605): deleting it here
+    // would leave the binding pointing at nothing — and the foreign key
+    // refuses it anyway, as an opaque 500.
+    match pg::list_schedules(&client, &d.id).await {
+        Ok(rows)
+            if rows
+                .iter()
+                .any(|s| s.id == schedule_id && s.source == "binding") =>
+        {
+            return detail_err(
+                StatusCode::CONFLICT,
+                format!(
+                    "schedule {schedule_id} belongs to a dataset binding; change the binding's \
+                     cadence or remove the binding instead"
+                ),
+            );
+        }
+        Ok(_) => {}
+        Err(e) => return pg_err(e),
+    }
     // History images record the acting principal (er.actor).
     let _ = pg::set_actor(&client, &principal.actor).await;
     match pg::delete_schedule(&client, &d.id, &schedule_id).await {
@@ -16128,7 +16149,30 @@ async fn patch_connection(
     let directions = match &body.directions {
         None => row.directions.clone(),
         Some(requested) => match connections::directions(provider, Some(requested)) {
-            Ok(d) => json!(d),
+            Ok(d) => {
+                // A direction a binding uses cannot be dropped from under it.
+                let bound = match er_entities::dataset_binding::read::by_connection(
+                    &client,
+                    &org_row.id,
+                    &connection_id,
+                )
+                .await
+                {
+                    Ok(b) => b,
+                    Err(e) => return pg_err(e),
+                };
+                if let Some(b) = bound.iter().find(|b| !d.contains(&b.direction)) {
+                    return detail_err(
+                        StatusCode::CONFLICT,
+                        format!(
+                            "binding {} uses this connection for {}; remove it before dropping \
+                             that direction",
+                            b.id, b.direction
+                        ),
+                    );
+                }
+                json!(d)
+            }
             Err(msg) => return detail_err(StatusCode::UNPROCESSABLE_ENTITY, msg),
         },
     };
@@ -16332,6 +16376,827 @@ async fn delete_connection(
             None,
             "connection.delete",
             &json!({ "connection_id": connection_id }),
+        )
+        .await;
+    }
+    Json(Deleted { deleted }).into_response()
+}
+
+/// `POST /v1/orgs/{org}/datasets/{ds}/bindings`.
+///
+/// A source (`direction: ingress`) names `source`, `read` and `cadence`; a
+/// destination (`direction: egress`) names `result_kinds`, `format`,
+/// `trigger` and optionally `path_template`. A field of the other direction
+/// is refused, so a body that mixes them fails loudly.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BindingIn {
+    /// The connection the data moves through (`GET /v1/orgs/{org}/connections`).
+    connection_id: String,
+    /// `ingress` (a source feeding the dataset) or `egress` (a destination).
+    direction: String,
+    /// Source: the published config source this binding feeds.
+    #[serde(default)]
+    source: Option<String>,
+    /// Source: what to read. Salesforce: `object`, and optionally `where`,
+    /// `mode`, `exclude_converted_leads`. S3: optionally `key_pattern`
+    /// (default `{source}/*.csv`).
+    #[serde(default)]
+    read: Option<Value>,
+    /// Source: a 5-field cron, or `continuous` (object storage only).
+    #[serde(default)]
+    cadence: Option<String>,
+    /// Destination: any of `golden`, `duplicates`, `lineage`, `entity_events`.
+    #[serde(default)]
+    result_kinds: Option<Vec<String>>,
+    /// Destination: `csv`, `jsonl` or `parquet`.
+    #[serde(default)]
+    format: Option<String>,
+    /// Destination: `after_run`, or a 5-field cron.
+    #[serde(default)]
+    trigger: Option<String>,
+    /// Destination: the key under the connection's prefix; must contain
+    /// `{run_id}`. Default `{dataset}/{run_id}/{kind}.{format}`.
+    #[serde(default)]
+    path_template: Option<String>,
+}
+
+/// `PATCH /v1/orgs/{org}/datasets/{ds}/bindings/{binding_id}`: the fields
+/// that may change. The connection, direction and source are the binding's
+/// identity; a different one is a new binding.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BindingPatchIn {
+    /// Source: a replacement read spec, validated whole.
+    #[serde(default)]
+    read: Option<Value>,
+    /// Source: a new cadence.
+    #[serde(default)]
+    cadence: Option<String>,
+    /// Destination: new result kinds.
+    #[serde(default)]
+    result_kinds: Option<Vec<String>>,
+    /// Destination: a new format.
+    #[serde(default)]
+    format: Option<String>,
+    /// Destination: a new trigger.
+    #[serde(default)]
+    trigger: Option<String>,
+    /// Destination: a new path template.
+    #[serde(default)]
+    path_template: Option<String>,
+}
+
+/// One binding of a dataset.
+#[derive(Debug, PartialEq, Serialize, utoipa::ToSchema)]
+struct BindingItem {
+    id: String,
+    /// The dataset, by name.
+    dataset: String,
+    connection_id: String,
+    /// The connection's provider: `s3` or `salesforce`.
+    provider: String,
+    /// `ingress` or `egress`.
+    direction: String,
+    /// Source: the config source fed.
+    source: Option<String>,
+    /// Source: what is read.
+    read: Option<Value>,
+    /// Source: the cron, or `continuous`.
+    cadence: Option<String>,
+    /// Source: the `extract` schedule a cron cadence owns.
+    schedule_id: Option<String>,
+    /// Destination: the result kinds delivered.
+    result_kinds: Option<Vec<String>>,
+    /// Destination: the file format.
+    format: Option<String>,
+    /// Destination: `after_run` or a cron.
+    trigger: Option<String>,
+    /// Destination: the key template under the connection's prefix.
+    path_template: Option<String>,
+    created_at: chrono::DateTime<chrono::Utc>,
+}
+
+impl BindingItem {
+    fn from_row(
+        row: &er_entities::dataset_binding::DatasetBinding,
+        dataset: &str,
+        provider: &str,
+    ) -> Self {
+        Self {
+            id: row.id.clone(),
+            dataset: dataset.to_string(),
+            connection_id: row.connection_id.clone(),
+            provider: provider.to_string(),
+            direction: row.direction.clone(),
+            source: row.source.clone(),
+            read: row.read_spec.clone(),
+            cadence: row.cadence.clone(),
+            schedule_id: row.schedule_id.clone(),
+            result_kinds: row
+                .result_kinds
+                .as_ref()
+                .and_then(Value::as_array)
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|k| k.as_str().map(str::to_string))
+                        .collect()
+                }),
+            format: row.format.clone(),
+            trigger: row.delivery_trigger.clone(),
+            path_template: row.path_template.clone(),
+            created_at: row.created_at,
+        }
+    }
+}
+
+/// A binding validated against its dataset's published config and its
+/// connection, ready to write.
+struct ValidBinding {
+    source: Option<String>,
+    read_spec: Option<Value>,
+    cadence: Option<String>,
+    /// For a Salesforce source on a cron: the `extract` schedule's params.
+    extract_params: Option<Value>,
+    result_kinds: Option<Value>,
+    format: Option<String>,
+    trigger: Option<String>,
+    path_template: Option<String>,
+}
+
+/// The fields of a binding, whichever request carried them.
+struct BindingFields<'a> {
+    source: Option<&'a str>,
+    read: Option<&'a Value>,
+    cadence: Option<&'a str>,
+    result_kinds: Option<&'a [String]>,
+    format: Option<&'a str>,
+    trigger: Option<&'a str>,
+    path_template: Option<&'a str>,
+}
+
+/// Validate a binding's fields for `direction` on `connection`, against the
+/// dataset's published `config`. Every refusal is a 422 naming what is wrong.
+fn validate_binding(
+    binding_id: &str,
+    direction: &str,
+    connection: &er_entities::connection::Connection,
+    config: &er_config::Config,
+    f: &BindingFields<'_>,
+) -> Result<ValidBinding, String> {
+    let provider = connections::Provider::parse(&connection.provider)?;
+    let carries = connection
+        .directions
+        .as_array()
+        .is_some_and(|d| d.iter().any(|x| x.as_str() == Some(direction)));
+    if !carries {
+        return Err(format!(
+            "connection '{}' does not carry {direction}; its directions are {}",
+            connection.name, connection.directions
+        ));
+    }
+    match direction {
+        "ingress" => {
+            for (field, set) in [
+                ("result_kinds", f.result_kinds.is_some()),
+                ("format", f.format.is_some()),
+                ("trigger", f.trigger.is_some()),
+                ("path_template", f.path_template.is_some()),
+            ] {
+                if set {
+                    return Err(format!(
+                        "{field} is a destination field; a source takes source, read and cadence"
+                    ));
+                }
+            }
+            let Some(source) = f.source.map(str::trim).filter(|s| !s.is_empty()) else {
+                return Err("source is required for an ingress binding".to_string());
+            };
+            match config.sources.get(source) {
+                None => {
+                    let known: Vec<&str> = config.sources.keys().map(String::as_str).collect();
+                    return Err(format!(
+                        "source '{source}' is not in the dataset's published config (it declares {})",
+                        if known.is_empty() {
+                            "no sources".to_string()
+                        } else {
+                            known.join(", ")
+                        }
+                    ));
+                }
+                Some(spec) if spec.columns.is_empty() => {
+                    return Err(format!(
+                        "source '{source}' maps no columns in the published config; map it before binding it"
+                    ));
+                }
+                Some(_) => {}
+            }
+            let Some(cadence) = f.cadence else {
+                return Err(
+                    "cadence is required for an ingress binding: a cron, or continuous".to_string(),
+                );
+            };
+            let cadence = bindings::cadence(provider, cadence)?;
+            let (read_spec, extract_params) = match provider {
+                connections::Provider::Salesforce => {
+                    let (spec, params) =
+                        bindings::salesforce_read_spec(f.read, &connection.id, source, binding_id)?;
+                    (spec, Some(params))
+                }
+                connections::Provider::S3 => (bindings::s3_read_spec(f.read, source)?, None),
+            };
+            Ok(ValidBinding {
+                source: Some(source.to_string()),
+                read_spec: Some(read_spec),
+                extract_params: (cadence != bindings::CONTINUOUS)
+                    .then_some(extract_params)
+                    .flatten(),
+                cadence: Some(cadence),
+                result_kinds: None,
+                format: None,
+                trigger: None,
+                path_template: None,
+            })
+        }
+        "egress" => {
+            for (field, set) in [
+                ("source", f.source.is_some()),
+                ("read", f.read.is_some()),
+                ("cadence", f.cadence.is_some()),
+            ] {
+                if set {
+                    return Err(format!(
+                        "{field} is a source field; a destination takes result_kinds, format, trigger and path_template"
+                    ));
+                }
+            }
+            if provider != connections::Provider::S3 {
+                return Err(format!(
+                    "a {} connection cannot be a file destination; Salesforce writeback is \
+                     configured through writeback policies",
+                    provider.as_str()
+                ));
+            }
+            let kinds = bindings::result_kinds(f.result_kinds.unwrap_or_default())?;
+            let Some(format) = f.format else {
+                return Err(
+                    "format is required for an egress binding: csv, jsonl or parquet".to_string(),
+                );
+            };
+            let format = bindings::format(format)?;
+            let Some(trigger) = f.trigger else {
+                return Err(
+                    "trigger is required for an egress binding: after_run, or a cron".to_string(),
+                );
+            };
+            let trigger = bindings::trigger(trigger)?;
+            let template = bindings::path_template(
+                f.path_template.unwrap_or(bindings::DEFAULT_PATH_TEMPLATE),
+                &kinds,
+            )?;
+            Ok(ValidBinding {
+                source: None,
+                read_spec: None,
+                cadence: None,
+                extract_params: None,
+                result_kinds: Some(json!(kinds)),
+                format: Some(format),
+                trigger: Some(trigger),
+                path_template: Some(template),
+            })
+        }
+        other => Err(format!("direction {other:?} is neither ingress nor egress")),
+    }
+}
+
+/// Admin+: attach a connection to a dataset
+/// (`POST /v1/orgs/{org}/datasets/{ds}/bindings`).
+///
+/// Validated before anything is saved: the connection is this org's (another
+/// org's id is a 404) and carries the direction; a source is in the dataset's
+/// published config and maps columns; a Salesforce read spec parses the way
+/// its extract jobs will. A source on a cron owns one `extract` schedule,
+/// written in the same transaction — the cadence rides on the existing
+/// scheduler, never a second one.
+async fn create_binding(
+    principal: Principal,
+    State(state): State<AppState>,
+    Path((org, ds)): Path<(String, String)>,
+    Json(body): Json<BindingIn>,
+) -> impl IntoResponse {
+    if let Err(e) = guard(&principal, &org, Role::Admin) {
+        return e.into_response();
+    }
+    let Some(dsn) = &state.dsn else {
+        return detail_err(StatusCode::NOT_IMPLEMENTED, "bindings require Postgres");
+    };
+    let mut client = match connect_pg(dsn).await {
+        Ok(c) => c,
+        Err(r) => return *r,
+    };
+    let org_row = match org_or_404(&client, &org).await {
+        Ok(r) => r,
+        Err(r) => return *r,
+    };
+    let d = match dataset_or_404(&client, &org_row, &ds).await {
+        Ok(row) => row,
+        Err(r) => return *r,
+    };
+    if let Err(r) = refuse_unless_active_dataset(&org_row, &d, "bind a connection") {
+        return *r;
+    }
+    let connection = match pg::get_connection(&client, &org_row.id, &body.connection_id).await {
+        Ok(Some(c)) => c,
+        Ok(None) => {
+            return detail_err(
+                StatusCode::NOT_FOUND,
+                format!("no connection '{}' in org '{org}'", body.connection_id),
+            );
+        }
+        Err(e) => return pg_err(e),
+    };
+    let config = match dataset_active_config(&client, &d).await {
+        Ok(c) => c,
+        Err(r) => return *r,
+    };
+    let binding_id = er_ids::new_v7();
+    let valid = match validate_binding(
+        &binding_id,
+        &body.direction,
+        &connection,
+        &config,
+        &BindingFields {
+            source: body.source.as_deref(),
+            read: body.read.as_ref(),
+            cadence: body.cadence.as_deref(),
+            result_kinds: body.result_kinds.as_deref(),
+            format: body.format.as_deref(),
+            trigger: body.trigger.as_deref(),
+            path_template: body.path_template.as_deref(),
+        },
+    ) {
+        Ok(v) => v,
+        Err(msg) => return detail_err(StatusCode::UNPROCESSABLE_ENTITY, msg),
+    };
+    let _ = pg::set_actor(&client, &principal.actor).await;
+    let tx = match client.transaction().await {
+        Ok(tx) => tx,
+        Err(e) => return pg_err(e),
+    };
+    let schedule_id = match (&valid.extract_params, &valid.cadence) {
+        (Some(params), Some(cron)) => {
+            let id = er_ids::new_v7();
+            if let Err(e) = er_entities::schedule::create::for_binding(
+                &tx,
+                &id,
+                &org_row.id,
+                &d.id,
+                "extract",
+                params,
+                cron,
+            )
+            .await
+            {
+                return pg_err(e);
+            }
+            Some(id)
+        }
+        _ => None,
+    };
+    let created = er_entities::dataset_binding::create::create(
+        &tx,
+        &binding_id,
+        &org_row.id,
+        &d.id,
+        &connection.id,
+        &body.direction,
+        valid.source.as_deref(),
+        valid.read_spec.as_ref(),
+        valid.cadence.as_deref(),
+        schedule_id.as_deref(),
+        valid.result_kinds.as_ref(),
+        valid.format.as_deref(),
+        valid.trigger.as_deref(),
+        valid.path_template.as_deref(),
+    )
+    .await;
+    match created {
+        Ok(_) => {}
+        Err(e) if e.code() == Some(&tokio_postgres::error::SqlState::UNIQUE_VIOLATION) => {
+            return detail_err(
+                StatusCode::CONFLICT,
+                format!(
+                    "source '{}' already has a binding; one binding feeds a source",
+                    valid.source.as_deref().unwrap_or_default()
+                ),
+            );
+        }
+        Err(e) => return pg_err(e),
+    }
+    if let Err(e) = tx.commit().await {
+        return pg_err(e);
+    }
+    let _ = pg::audit(
+        &client,
+        &principal.actor,
+        Some(&org),
+        Some(&d.name),
+        "binding.create",
+        &json!({
+            "binding_id": binding_id,
+            "connection_id": connection.id,
+            "direction": body.direction,
+            "source": valid.source,
+            "schedule_id": schedule_id,
+        }),
+    )
+    .await;
+    match er_entities::dataset_binding::read::by_id(&client, &d.id, &binding_id).await {
+        Ok(rows) => match rows.first() {
+            Some(row) => (
+                StatusCode::CREATED,
+                Json::<BindingItem>(BindingItem::from_row(row, &d.name, &connection.provider)),
+            )
+                .into_response(),
+            None => detail_err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "the binding was not read back",
+            ),
+        },
+        Err(e) => pg_err(e),
+    }
+}
+
+/// The provider of each of the org's connections, for listing bindings.
+async fn connection_providers(
+    client: &tokio_postgres::Client,
+    org_id: &str,
+) -> Result<std::collections::HashMap<String, String>, tokio_postgres::Error> {
+    Ok(pg::list_connections(client, org_id)
+        .await?
+        .into_iter()
+        .map(|c| (c.id, c.provider))
+        .collect())
+}
+
+/// Viewer+: a dataset's bindings (`GET /v1/orgs/{org}/datasets/{ds}/bindings`),
+/// sources and destinations, oldest first.
+async fn bindings_index(
+    principal: Principal,
+    State(state): State<AppState>,
+    Path((org, ds)): Path<(String, String)>,
+) -> impl IntoResponse {
+    if let Err(e) = guard(&principal, &org, Role::Viewer) {
+        return e.into_response();
+    }
+    let Some(dsn) = &state.dsn else {
+        return detail_err(StatusCode::NOT_IMPLEMENTED, "bindings require Postgres");
+    };
+    let client = match connect_pg(dsn).await {
+        Ok(c) => c,
+        Err(r) => return *r,
+    };
+    let org_row = match org_or_404(&client, &org).await {
+        Ok(r) => r,
+        Err(r) => return *r,
+    };
+    let d = match dataset_or_404(&client, &org_row, &ds).await {
+        Ok(row) => row,
+        Err(r) => return *r,
+    };
+    let providers = match connection_providers(&client, &org_row.id).await {
+        Ok(p) => p,
+        Err(e) => return pg_err(e),
+    };
+    match er_entities::dataset_binding::read::list_for_dataset(&client, &d.id).await {
+        Ok(rows) => Json::<Vec<BindingItem>>(
+            rows.iter()
+                .map(|r| {
+                    let provider = providers.get(&r.connection_id).map_or("", String::as_str);
+                    BindingItem::from_row(r, &d.name, provider)
+                })
+                .collect(),
+        )
+        .into_response(),
+        Err(e) => pg_err(e),
+    }
+}
+
+/// One binding of this dataset, or the 404 an absent, removed or other
+/// dataset's binding gets.
+async fn binding_or_404(
+    client: &tokio_postgres::Client,
+    d: &pg::DatasetDetail,
+    binding_id: &str,
+) -> Result<er_entities::dataset_binding::DatasetBinding, Box<axum::response::Response>> {
+    match er_entities::dataset_binding::read::by_id(client, &d.id, binding_id).await {
+        Ok(rows) => rows.into_iter().next().ok_or_else(|| {
+            Box::new(detail_err(
+                StatusCode::NOT_FOUND,
+                format!("no binding '{binding_id}' on dataset '{}'", d.name),
+            ))
+        }),
+        Err(e) => Err(Box::new(pg_err(e))),
+    }
+}
+
+/// Viewer+: one binding (`GET /v1/orgs/{org}/datasets/{ds}/bindings/{binding_id}`).
+async fn binding_detail(
+    principal: Principal,
+    State(state): State<AppState>,
+    Path((org, ds, binding_id)): Path<(String, String, String)>,
+) -> impl IntoResponse {
+    if let Err(e) = guard(&principal, &org, Role::Viewer) {
+        return e.into_response();
+    }
+    let Some(dsn) = &state.dsn else {
+        return detail_err(StatusCode::NOT_IMPLEMENTED, "bindings require Postgres");
+    };
+    let client = match connect_pg(dsn).await {
+        Ok(c) => c,
+        Err(r) => return *r,
+    };
+    let org_row = match org_or_404(&client, &org).await {
+        Ok(r) => r,
+        Err(r) => return *r,
+    };
+    let d = match dataset_or_404(&client, &org_row, &ds).await {
+        Ok(row) => row,
+        Err(r) => return *r,
+    };
+    let row = match binding_or_404(&client, &d, &binding_id).await {
+        Ok(r) => r,
+        Err(r) => return *r,
+    };
+    let provider = match pg::get_connection(&client, &org_row.id, &row.connection_id).await {
+        Ok(c) => c.map(|c| c.provider).unwrap_or_default(),
+        Err(e) => return pg_err(e),
+    };
+    Json::<BindingItem>(BindingItem::from_row(&row, &d.name, &provider)).into_response()
+}
+
+/// Admin+: change a binding's read spec, cadence or delivery settings
+/// (`PATCH /v1/orgs/{org}/datasets/{ds}/bindings/{binding_id}`), validated
+/// whole. A cadence change retargets the schedule the binding owns: moving to
+/// a cron creates it, moving off one removes it.
+async fn patch_binding(
+    principal: Principal,
+    State(state): State<AppState>,
+    Path((org, ds, binding_id)): Path<(String, String, String)>,
+    Json(body): Json<BindingPatchIn>,
+) -> impl IntoResponse {
+    if let Err(e) = guard(&principal, &org, Role::Admin) {
+        return e.into_response();
+    }
+    let Some(dsn) = &state.dsn else {
+        return detail_err(StatusCode::NOT_IMPLEMENTED, "bindings require Postgres");
+    };
+    let mut client = match connect_pg(dsn).await {
+        Ok(c) => c,
+        Err(r) => return *r,
+    };
+    let org_row = match org_or_404(&client, &org).await {
+        Ok(r) => r,
+        Err(r) => return *r,
+    };
+    let d = match dataset_or_404(&client, &org_row, &ds).await {
+        Ok(row) => row,
+        Err(r) => return *r,
+    };
+    let row = match binding_or_404(&client, &d, &binding_id).await {
+        Ok(r) => r,
+        Err(r) => return *r,
+    };
+    let connection = match pg::get_connection(&client, &org_row.id, &row.connection_id).await {
+        Ok(Some(c)) => c,
+        Ok(None) => {
+            return detail_err(
+                StatusCode::CONFLICT,
+                "the binding's connection has been retired; remove the binding",
+            );
+        }
+        Err(e) => return pg_err(e),
+    };
+    let config = match dataset_active_config(&client, &d).await {
+        Ok(c) => c,
+        Err(r) => return *r,
+    };
+    let current_kinds: Option<Vec<String>> = row
+        .result_kinds
+        .as_ref()
+        .and_then(Value::as_array)
+        .map(|a| {
+            a.iter()
+                .filter_map(|k| k.as_str().map(str::to_string))
+                .collect()
+        });
+    let is_source = row.direction == "ingress";
+    // The merged view: what the patch names, else what is stored. Fields of
+    // the other direction pass through as `None` so they are refused only
+    // when the PATCH itself names them.
+    let fields = BindingFields {
+        source: row.source.as_deref(),
+        read: body.read.as_ref().or(row.read_spec.as_ref()),
+        cadence: body.cadence.as_deref().or(row.cadence.as_deref()),
+        result_kinds: body.result_kinds.as_deref().or(current_kinds.as_deref()),
+        format: body.format.as_deref().or(row.format.as_deref()),
+        trigger: body.trigger.as_deref().or(row.delivery_trigger.as_deref()),
+        path_template: body
+            .path_template
+            .as_deref()
+            .or(row.path_template.as_deref()),
+    };
+    let fields = if is_source {
+        BindingFields {
+            result_kinds: body.result_kinds.as_deref(),
+            format: body.format.as_deref(),
+            trigger: body.trigger.as_deref(),
+            path_template: body.path_template.as_deref(),
+            ..fields
+        }
+    } else {
+        BindingFields {
+            read: body.read.as_ref(),
+            cadence: body.cadence.as_deref(),
+            ..fields
+        }
+    };
+    let valid = match validate_binding(&binding_id, &row.direction, &connection, &config, &fields) {
+        Ok(v) => v,
+        Err(msg) => return detail_err(StatusCode::UNPROCESSABLE_ENTITY, msg),
+    };
+    let _ = pg::set_actor(&client, &principal.actor).await;
+    let tx = match client.transaction().await {
+        Ok(tx) => tx,
+        Err(e) => return pg_err(e),
+    };
+    // Reconcile the owned schedule with the new cadence.
+    let schedule_id = match (&row.schedule_id, &valid.extract_params, &valid.cadence) {
+        (Some(id), Some(params), Some(cron)) => {
+            if let Err(e) =
+                er_entities::schedule::update::set_binding(&tx, cron, params, &d.id, id).await
+            {
+                return pg_err(e);
+            }
+            Some(id.clone())
+        }
+        (None, Some(params), Some(cron)) => {
+            let id = er_ids::new_v7();
+            if let Err(e) = er_entities::schedule::create::for_binding(
+                &tx,
+                &id,
+                &org_row.id,
+                &d.id,
+                "extract",
+                params,
+                cron,
+            )
+            .await
+            {
+                return pg_err(e);
+            }
+            Some(id)
+        }
+        (Some(id), _, _) => {
+            // Off a cron: the binding stops owning a schedule. Cleared on the
+            // binding first, because the binding references it.
+            if let Err(e) = er_entities::dataset_binding::update::patch(
+                &tx,
+                valid.read_spec.as_ref(),
+                valid.cadence.as_deref(),
+                None,
+                valid.result_kinds.as_ref(),
+                valid.format.as_deref(),
+                valid.trigger.as_deref(),
+                valid.path_template.as_deref(),
+                &d.id,
+                &binding_id,
+            )
+            .await
+            {
+                return pg_err(e);
+            }
+            if let Err(e) = er_entities::schedule::delete::delete(&tx, &d.id, id).await {
+                return pg_err(e);
+            }
+            None
+        }
+        (None, _, _) => None,
+    };
+    if let Err(e) = er_entities::dataset_binding::update::patch(
+        &tx,
+        valid.read_spec.as_ref(),
+        valid.cadence.as_deref(),
+        schedule_id.as_deref(),
+        valid.result_kinds.as_ref(),
+        valid.format.as_deref(),
+        valid.trigger.as_deref(),
+        valid.path_template.as_deref(),
+        &d.id,
+        &binding_id,
+    )
+    .await
+    {
+        return pg_err(e);
+    }
+    if let Err(e) = tx.commit().await {
+        return pg_err(e);
+    }
+    let _ = pg::audit(
+        &client,
+        &principal.actor,
+        Some(&org),
+        Some(&d.name),
+        "binding.update",
+        &json!({ "binding_id": binding_id, "schedule_id": schedule_id }),
+    )
+    .await;
+    match binding_or_404(&client, &d, &binding_id).await {
+        Ok(r) => Json::<BindingItem>(BindingItem::from_row(&r, &d.name, &connection.provider))
+            .into_response(),
+        Err(r) => *r,
+    }
+}
+
+/// Admin+: remove a binding
+/// (`DELETE /v1/orgs/{org}/datasets/{ds}/bindings/{binding_id}`), and the
+/// schedule it owned, in one transaction. Soft for the binding — a delivery's
+/// provenance names it — and idempotent: a second call reports
+/// `deleted: false`.
+async fn delete_binding(
+    principal: Principal,
+    State(state): State<AppState>,
+    Path((org, ds, binding_id)): Path<(String, String, String)>,
+) -> impl IntoResponse {
+    if let Err(e) = guard(&principal, &org, Role::Admin) {
+        return e.into_response();
+    }
+    let Some(dsn) = &state.dsn else {
+        return detail_err(StatusCode::NOT_IMPLEMENTED, "bindings require Postgres");
+    };
+    let mut client = match connect_pg(dsn).await {
+        Ok(c) => c,
+        Err(r) => return *r,
+    };
+    let org_row = match org_or_404(&client, &org).await {
+        Ok(r) => r,
+        Err(r) => return *r,
+    };
+    let d = match dataset_or_404(&client, &org_row, &ds).await {
+        Ok(row) => row,
+        Err(r) => return *r,
+    };
+    let row = match er_entities::dataset_binding::read::by_id(&client, &d.id, &binding_id).await {
+        Ok(rows) => rows.into_iter().next(),
+        Err(e) => return pg_err(e),
+    };
+    let Some(row) = row else {
+        return Json(Deleted { deleted: false }).into_response();
+    };
+    let _ = pg::set_actor(&client, &principal.actor).await;
+    let tx = match client.transaction().await {
+        Ok(tx) => tx,
+        Err(e) => return pg_err(e),
+    };
+    if let Some(schedule_id) = &row.schedule_id {
+        // Detach first (the binding references the schedule), then remove the
+        // schedule, so the cadence stops with the binding.
+        if let Err(e) = er_entities::dataset_binding::update::patch(
+            &tx,
+            row.read_spec.as_ref(),
+            row.cadence.as_deref(),
+            None,
+            row.result_kinds.as_ref(),
+            row.format.as_deref(),
+            row.delivery_trigger.as_deref(),
+            row.path_template.as_deref(),
+            &d.id,
+            &binding_id,
+        )
+        .await
+        {
+            return pg_err(e);
+        }
+        if let Err(e) = er_entities::schedule::delete::delete(&tx, &d.id, schedule_id).await {
+            return pg_err(e);
+        }
+    }
+    let deleted =
+        match er_entities::dataset_binding::update::deactivate(&tx, &d.id, &binding_id).await {
+            Ok(n) => n == 1,
+            Err(e) => return pg_err(e),
+        };
+    if let Err(e) = tx.commit().await {
+        return pg_err(e);
+    }
+    if deleted {
+        let _ = pg::audit(
+            &client,
+            &principal.actor,
+            Some(&org),
+            Some(&d.name),
+            "binding.delete",
+            &json!({ "binding_id": binding_id, "schedule_id": row.schedule_id }),
         )
         .await;
     }
@@ -19873,6 +20738,16 @@ fn build_routes(state: AppState) -> Router {
             get(connection_detail)
                 .patch(patch_connection)
                 .delete(delete_connection),
+        )
+        .route(
+            "/v1/orgs/{org}/datasets/{ds}/bindings",
+            get(bindings_index).post(create_binding),
+        )
+        .route(
+            "/v1/orgs/{org}/datasets/{ds}/bindings/{binding_id}",
+            get(binding_detail)
+                .patch(patch_binding)
+                .delete(delete_binding),
         )
         .route(
             "/v1/orgs/{org}/datasets/{ds}/extract",

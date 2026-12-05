@@ -49,6 +49,7 @@ async fn provenance_is_idempotent_refuses_conflicts_and_flags_reused_sources() {
         source: "crm",
         connection_id: &connections[conn],
         object: "Contact",
+        dataset_binding_id: None,
         delivery_sha256: "d1",
         source_sha256: "s1",
     };

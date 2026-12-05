@@ -22,6 +22,8 @@ pub struct SourceDeliveryProvenance {
     pub salesforce_connection_id: String,
     /// The sObject API name extracted (Lead, Contact, Account, …).
     pub object: String,
+    /// The source binding whose schedule produced the extract (#1605); NULL for an extract queued by hand or by a schedule no binding owns.
+    pub dataset_binding_id: Option<String>,
     /// The delivery's content digest, from its pin, so a provenance row can be checked against the bytes it describes.
     pub delivery_sha256: String,
     /// The source mapping's digest the delivery was pinned under.
@@ -54,6 +56,7 @@ impl SourceDeliveryProvenance {
             "source",
             "salesforce_connection_id",
             "object",
+            "dataset_binding_id",
             "delivery_sha256",
             "source_sha256",
             "created_at",
@@ -75,15 +78,16 @@ pub mod create {
         source: &str,
         salesforce_connection_id: &str,
         object: &str,
+        dataset_binding_id: Option<&str>,
         delivery_sha256: &str,
         source_sha256: &str,
     ) -> ::std::result::Result<u64, ::tokio_postgres::Error> {
         const SQL: &str = "INSERT INTO public.source_delivery_provenance
   (id, org_id, dataset_id, run_id, delivery_id, source, salesforce_connection_id, object,
-   delivery_sha256, source_sha256)
+   dataset_binding_id, delivery_sha256, source_sha256)
 VALUES
   ($1, $2, $3, $4, $5, $6, $7, $8,
-   $9, $10)
+   $9, $10, $11)
 ON CONFLICT DO NOTHING
 ";
         let __span = ::er_span::sql_span(
@@ -107,6 +111,7 @@ ON CONFLICT DO NOTHING
                     &source,
                     &salesforce_connection_id,
                     &object,
+                    &dataset_binding_id,
                     &delivery_sha256,
                     &source_sha256,
                 ],
@@ -130,7 +135,7 @@ pub mod read {
         run_ids: &str,
     ) -> ::std::result::Result<Vec<super::SourceDeliveryProvenance>, ::tokio_postgres::Error> {
         const SQL: &str = "SELECT id, org_id, dataset_id, run_id, delivery_id, source, salesforce_connection_id, object,
-       delivery_sha256, source_sha256, created_at, updated_at
+       dataset_binding_id, delivery_sha256, source_sha256, created_at, updated_at
 FROM public.source_delivery_provenance
 WHERE org_id = $1 AND dataset_id = $2 AND (chr(31) || $3 || chr(31)) LIKE ('%' || chr(31) || run_id || chr(31) || '%')
 ORDER BY run_id
@@ -162,6 +167,7 @@ ORDER BY run_id
                 source: row.get("source"),
                 salesforce_connection_id: row.get("salesforce_connection_id"),
                 object: row.get("object"),
+                dataset_binding_id: row.get("dataset_binding_id"),
                 delivery_sha256: row.get("delivery_sha256"),
                 source_sha256: row.get("source_sha256"),
                 created_at: row.get("created_at"),
@@ -220,7 +226,7 @@ ORDER BY source
         dataset_id: &str,
     ) -> ::std::result::Result<Vec<super::SourceDeliveryProvenance>, ::tokio_postgres::Error> {
         const SQL: &str = "SELECT id, org_id, dataset_id, run_id, delivery_id, source, salesforce_connection_id, object,
-       delivery_sha256, source_sha256, created_at, updated_at
+       dataset_binding_id, delivery_sha256, source_sha256, created_at, updated_at
 FROM public.source_delivery_provenance
 WHERE org_id = $1 AND dataset_id = $2
 ORDER BY run_id
@@ -250,6 +256,7 @@ LIMIT 100000
                 source: row.get("source"),
                 salesforce_connection_id: row.get("salesforce_connection_id"),
                 object: row.get("object"),
+                dataset_binding_id: row.get("dataset_binding_id"),
                 delivery_sha256: row.get("delivery_sha256"),
                 source_sha256: row.get("source_sha256"),
                 created_at: row.get("created_at"),

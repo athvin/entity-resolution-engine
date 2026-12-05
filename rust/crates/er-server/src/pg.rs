@@ -2255,6 +2255,7 @@ pub async fn adopt_salesforce_connections(
 }
 
 /// What would break if `connection_id` were retired, one sentence each: the
+/// dataset bindings that use it (#1605) and any other
 /// extract schedules that pull through it, in whichever of the org's datasets
 /// they live. Empty means nothing uses it.
 ///
@@ -2265,9 +2266,16 @@ pub async fn connection_usages(
     org_id: &str,
     connection_id: &str,
 ) -> Result<Vec<String>, PgError> {
-    let schedules =
-        er_entities::schedule::read::by_connection(client, org_id, connection_id).await?;
-    if schedules.is_empty() {
+    let bindings =
+        er_entities::dataset_binding::read::by_connection(client, org_id, connection_id).await?;
+    // A binding's own schedule is reported once, as its binding.
+    let schedules: Vec<_> =
+        er_entities::schedule::read::by_connection(client, org_id, connection_id)
+            .await?
+            .into_iter()
+            .filter(|s| s.source != "binding")
+            .collect();
+    if schedules.is_empty() && bindings.is_empty() {
         return Ok(Vec::new());
     }
     let names: std::collections::HashMap<String, String> = list_datasets(client, org_id)
@@ -2275,17 +2283,29 @@ pub async fn connection_usages(
         .into_iter()
         .map(|d| (d.id, d.name))
         .collect();
-    Ok(schedules
+    let dataset_name = |id: &str| names.get(id).map_or_else(|| id.to_string(), Clone::clone);
+    Ok(bindings
         .iter()
-        .map(|s| {
-            let dataset = names
-                .get(&s.dataset_id)
-                .map_or(s.dataset_id.as_str(), String::as_str);
+        .map(|b| {
+            let role = if b.direction == "ingress" {
+                "source"
+            } else {
+                "destination"
+            };
             format!(
-                "extract schedule {} on dataset '{dataset}' ({})",
-                s.id, s.cron
+                "{role} binding {} on dataset '{}'",
+                b.id,
+                dataset_name(&b.dataset_id)
             )
         })
+        .chain(schedules.iter().map(|s| {
+            format!(
+                "extract schedule {} on dataset '{}' ({})",
+                s.id,
+                dataset_name(&s.dataset_id),
+                s.cron
+            )
+        }))
         .collect())
 }
 
@@ -2709,6 +2729,9 @@ pub struct DeliveryProvenance<'a> {
     pub source: &'a str,
     pub connection_id: &'a str,
     pub object: &'a str,
+    /// The source binding whose schedule queued the extract (#1605), when
+    /// one did and it checks out against this delivery.
+    pub dataset_binding_id: Option<&'a str>,
     pub delivery_sha256: &'a str,
     pub source_sha256: &'a str,
 }
@@ -2744,6 +2767,7 @@ pub async fn record_provenance(
         p.source,
         p.connection_id,
         p.object,
+        p.dataset_binding_id,
         p.delivery_sha256,
         p.source_sha256,
     )

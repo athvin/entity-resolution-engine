@@ -1,0 +1,19 @@
+kind: statement
+operation: create
+mode: partial
+description: "Attach a connection to a dataset. A source binding with a cron is written in the same transaction as the extract schedule it owns."
+params:
+  - { name: binding_id, type: varchar }
+  - { name: org_id, type: varchar }
+  - { name: dataset_id, type: varchar }
+  - { name: connection_id, type: varchar }
+  - { name: direction, type: varchar }
+  - { name: source, type: varchar, nullable: true }
+  - { name: read_spec, type: json, nullable: true }
+  - { name: cadence, type: varchar, nullable: true }
+  - { name: schedule_id, type: varchar, nullable: true }
+  - { name: result_kinds, type: json, nullable: true }
+  - { name: format, type: varchar, nullable: true }
+  - { name: delivery_trigger, type: varchar, nullable: true }
+  - { name: path_template, type: varchar, nullable: true }
+returns: none

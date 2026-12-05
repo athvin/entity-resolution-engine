@@ -66,6 +66,17 @@
     "response": null
   },
   {
+    "id": "delete_orgs_by_org_datasets_by_ds_bindings_by_binding_id",
+    "method": "DELETE",
+    "path": "/v1/orgs/{org}/datasets/{ds}/bindings/{binding_id}",
+    "role": "admin",
+    "params": ["org", "ds", "binding_id"],
+    "body": null,
+    "needs_body": false,
+    "summary": "remove a binding",
+    "response": null
+  },
+  {
     "id": "delete_orgs_by_org_datasets_by_ds_entity_links_by_link_id",
     "method": "DELETE",
     "path": "/v1/orgs/{org}/datasets/{ds}/entity-links/{link_id}",
@@ -309,6 +320,28 @@
     "needs_body": false,
     "summary": "the unsatisfiable rule sets",
     "response": { "envelope": "wrapped", "key": "contradictions" }
+  },
+  {
+    "id": "get_orgs_by_org_datasets_by_ds_bindings",
+    "method": "GET",
+    "path": "/v1/orgs/{org}/datasets/{ds}/bindings",
+    "role": "viewer",
+    "params": ["org", "ds"],
+    "body": null,
+    "needs_body": false,
+    "summary": "a dataset's bindings",
+    "response": { "envelope": "bare" }
+  },
+  {
+    "id": "get_orgs_by_org_datasets_by_ds_bindings_by_binding_id",
+    "method": "GET",
+    "path": "/v1/orgs/{org}/datasets/{ds}/bindings/{binding_id}",
+    "role": "viewer",
+    "params": ["org", "ds", "binding_id"],
+    "body": null,
+    "needs_body": false,
+    "summary": "one binding",
+    "response": { "envelope": "scalar" }
   },
   {
     "id": "get_orgs_by_org_datasets_by_ds_blocking_estimate",
@@ -1034,6 +1067,29 @@
     "response": null
   },
   {
+    "id": "patch_orgs_by_org_datasets_by_ds_bindings_by_binding_id",
+    "method": "PATCH",
+    "path": "/v1/orgs/{org}/datasets/{ds}/bindings/{binding_id}",
+    "role": "admin",
+    "params": ["org", "ds", "binding_id"],
+    "body": {
+      "type": "object",
+      "properties": {
+        "read": {},
+        "cadence": { "type": "string" },
+        "result_kinds": { "type": "array", "items": { "type": "string" } },
+        "format": { "type": "string" },
+        "trigger": { "type": "string" },
+        "path_template": { "type": "string" }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "needs_body": false,
+    "summary": "change a binding's read spec, cadence or delivery settings",
+    "response": null
+  },
+  {
     "id": "patch_orgs_by_org_datasets_by_ds_schedules_by_schedule_id",
     "method": "PATCH",
     "path": "/v1/orgs/{org}/datasets/{ds}/schedules/{schedule_id}",
@@ -1247,6 +1303,32 @@
     },
     "needs_body": false,
     "summary": "stage an always/never assertion on a pair",
+    "response": null
+  },
+  {
+    "id": "post_orgs_by_org_datasets_by_ds_bindings",
+    "method": "POST",
+    "path": "/v1/orgs/{org}/datasets/{ds}/bindings",
+    "role": "admin",
+    "params": ["org", "ds"],
+    "body": {
+      "type": "object",
+      "properties": {
+        "connection_id": { "type": "string" },
+        "direction": { "type": "string" },
+        "source": { "type": "string" },
+        "read": {},
+        "cadence": { "type": "string" },
+        "result_kinds": { "type": "array", "items": { "type": "string" } },
+        "format": { "type": "string" },
+        "trigger": { "type": "string" },
+        "path_template": { "type": "string" }
+      },
+      "required": ["connection_id", "direction"],
+      "additionalProperties": false
+    },
+    "needs_body": false,
+    "summary": "attach a connection to a dataset",
     "response": null
   },
   {

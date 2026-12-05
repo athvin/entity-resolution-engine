@@ -204,6 +204,7 @@ pub struct ApiDoc;
     crate::SalesforceConnectionItem,
     crate::ConnectionItem,
     crate::ConnectionTested,
+    crate::BindingItem,
     crate::read::ImportReceipt,
     crate::EmailAccepted,
     crate::read::ProfileFinding,

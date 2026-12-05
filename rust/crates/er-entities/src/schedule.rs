@@ -182,6 +182,42 @@ WHERE NOT EXISTS (
         ::er_span::rows(&__span, __n);
         Ok(__n)
     }
+
+    /// The schedule a source binding's cron owns (#1605): the same `schedules` row the dispatcher's tick already fires, marked `source = 'binding'` so the schedules API can refuse to remove it out from under its binding. There is no second scheduler.
+    pub async fn for_binding(
+        client: &impl ::tokio_postgres::GenericClient,
+        schedule_id: &str,
+        org_id: &str,
+        dataset_id: &str,
+        kind: &str,
+        params: &::serde_json::Value,
+        cron: &str,
+    ) -> ::std::result::Result<u64, ::tokio_postgres::Error> {
+        const SQL: &str =
+            "INSERT INTO public.schedules (id, org_id, dataset_id, kind, params, cron, source)
+VALUES ($1, $2, $3, $4, $5, $6, 'binding')
+";
+        let __span = ::er_span::sql_span(
+            ::er_span::Store::Control,
+            "schedule",
+            "create",
+            "for_binding",
+            "schedules",
+            SQL,
+        );
+        let __result = ::er_span::instrument(
+            &__span,
+            client.execute(
+                SQL,
+                &[&schedule_id, &org_id, &dataset_id, &kind, &params, &cron],
+            ),
+        )
+        .await;
+        let __entered = __span.enter();
+        let __n = ::er_span::check(&__span, __result)?;
+        ::er_span::rows(&__span, __n);
+        Ok(__n)
+    }
 }
 
 pub mod delete {
@@ -385,6 +421,37 @@ WHERE id = $1
             SQL,
         );
         let __result = ::er_span::instrument(&__span, client.execute(SQL, &[&schedule_id])).await;
+        let __entered = __span.enter();
+        let __n = ::er_span::check(&__span, __result)?;
+        ::er_span::rows(&__span, __n);
+        Ok(__n)
+    }
+
+    /// Retarget the schedule a source binding owns when its cadence or read spec changes. Guarded by source = 'binding', so it can never rewrite a schedule something else created.
+    pub async fn set_binding(
+        client: &impl ::tokio_postgres::GenericClient,
+        cron: &str,
+        params: &::serde_json::Value,
+        dataset_id: &str,
+        schedule_id: &str,
+    ) -> ::std::result::Result<u64, ::tokio_postgres::Error> {
+        const SQL: &str = "UPDATE public.schedules
+SET cron = $1, params = $2, updated_at = now()
+WHERE dataset_id = $3 AND id = $4 AND source = 'binding'
+";
+        let __span = ::er_span::sql_span(
+            ::er_span::Store::Control,
+            "schedule",
+            "update",
+            "set_binding",
+            "schedules",
+            SQL,
+        );
+        let __result = ::er_span::instrument(
+            &__span,
+            client.execute(SQL, &[&cron, &params, &dataset_id, &schedule_id]),
+        )
+        .await;
         let __entered = __span.enter();
         let __n = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, __n);

@@ -1,0 +1,15 @@
+kind: statement
+operation: update
+mode: partial
+description: "Replace a binding's mutable fields after the handler re-validated the whole result. The connection, direction and source are its identity and never change; a different one is a new binding."
+params:
+  - { name: read_spec, type: json, nullable: true }
+  - { name: cadence, type: varchar, nullable: true }
+  - { name: schedule_id, type: varchar, nullable: true }
+  - { name: result_kinds, type: json, nullable: true }
+  - { name: format, type: varchar, nullable: true }
+  - { name: delivery_trigger, type: varchar, nullable: true }
+  - { name: path_template, type: varchar, nullable: true }
+  - { name: dataset_id, type: varchar }
+  - { name: binding_id, type: varchar }
+returns: none

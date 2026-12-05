@@ -233,6 +233,7 @@ async fn approved_upserts_apply_once_and_extraction_converges() {
             source: "sfdc",
             connection_id: &conn,
             object: "Contact",
+            dataset_binding_id: None,
             delivery_sha256: "d",
             source_sha256: "s",
         },

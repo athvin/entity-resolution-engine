@@ -214,6 +214,7 @@ C002,Priya,Raghavan,priya.raghavan@example.com,(415) 555-0132,88 Harbor Street #
             source: "crm",
             connection_id: &conn,
             object: "Contact",
+            dataset_binding_id: None,
             delivery_sha256: "d",
             source_sha256: "s",
         },

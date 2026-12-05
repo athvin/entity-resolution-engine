@@ -107,6 +107,29 @@ impl ControlTask<PgClient> for AdvanceSfCursor {
             )
         })?;
 
+        // The binding whose schedule queued this extract (#1605), recorded on
+        // the provenance so a run and its delivery say which binding produced
+        // them. Taken from the job's params only when it checks out — a live
+        // source binding of THIS dataset, through the same connection, for
+        // the same source — so a hand-queued extract cannot claim one.
+        let binding_id = match ctx
+            .order
+            .params
+            .get("binding_id")
+            .and_then(serde_json::Value::as_str)
+        {
+            None => None,
+            Some(id) => er_entities::dataset_binding::read::by_id(ctx.client, &dataset_id, id)
+                .await
+                .ok()
+                .and_then(|rows| rows.into_iter().next())
+                .filter(|b| {
+                    b.direction == "ingress"
+                        && b.connection_id == report.connection_id
+                        && b.source.as_deref() == Some(report.source.as_str())
+                })
+                .map(|b| b.id),
+        };
         // Provenance (#1296) is NOT best-effort: it is what may later let a
         // landed record acquire a Salesforce identity for writeback. Written
         // after the idempotent enqueue (the run id is the job id) and before
@@ -123,6 +146,7 @@ impl ControlTask<PgClient> for AdvanceSfCursor {
                 source: &report.source,
                 connection_id: &report.connection_id,
                 object: &report.object,
+                dataset_binding_id: binding_id.as_deref(),
                 delivery_sha256: &pin.sha256,
                 source_sha256: &pin.source_sha256,
             },
