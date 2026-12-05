@@ -419,6 +419,23 @@ export interface paths {
         patch: operations["patch_orgs_by_org_datasets_by_ds"];
         trace?: never;
     };
+    "/v1/orgs/{org}/datasets/{ds}/ai-adjudications": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** what the model said about this dataset's grey band */
+        get: operations["get_orgs_by_org_datasets_by_ds_ai_adjudications"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/orgs/{org}/datasets/{ds}/ai-review": {
         parameters: {
             query?: never;
@@ -1782,6 +1799,23 @@ export interface paths {
         put?: never;
         /** stage a review resolution */
         post: operations["post_orgs_by_org_datasets_by_ds_reviews_by_review_id_resolve"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/orgs/{org}/datasets/{ds}/reviews/{review_id}/undo-ai": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** undo a decision a model made on a review */
+        post: operations["post_orgs_by_org_datasets_by_ds_reviews_by_review_id_undo_ai"];
         delete?: never;
         options?: never;
         head?: never;
@@ -7367,6 +7401,49 @@ export interface operations {
             };
         };
     };
+    get_orgs_by_org_datasets_by_ds_ai_adjudications: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                ds: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            401: components["responses"]["Error401"];
+            403: components["responses"]["Error403"];
+            404: components["responses"]["Error404"];
+            422: components["responses"]["Error422"];
+            500: components["responses"]["Error500"];
+            501: components["responses"]["Error501"];
+            /** @description Successful response. Payload types are described only at envelope granularity. */
+            "2XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items?: unknown;
+                        next_cursor?: unknown;
+                    };
+                };
+            };
+            /** @description Application error. Request-extractor or infrastructure rejections may use a different body. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        detail: string;
+                    };
+                };
+            };
+        };
+    };
     post_orgs_by_org_datasets_by_ds_ai_review: {
         parameters: {
             query?: never;
@@ -11474,6 +11551,47 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Staged"];
+                };
+            };
+            /** @description Application error. Request-extractor or infrastructure rejections may use a different body. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        detail: string;
+                    };
+                };
+            };
+        };
+    };
+    post_orgs_by_org_datasets_by_ds_reviews_by_review_id_undo_ai: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                ds: string;
+                review_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            401: components["responses"]["Error401"];
+            403: components["responses"]["Error403"];
+            404: components["responses"]["Error404"];
+            409: components["responses"]["Error409"];
+            500: components["responses"]["Error500"];
+            501: components["responses"]["Error501"];
+            /** @description Successful response. */
+            "2XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StagedBatchApplied"];
                 };
             };
             /** @description Application error. Request-extractor or infrastructure rejections may use a different body. */

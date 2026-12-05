@@ -728,6 +728,60 @@ export function initialState() {
     // The org AI switch (`GET`/`PUT /v1/orgs/{org}/ai-settings`, #1613): empty
     // means every org inherits, as a real org that never chose does.
     aiSettings: {},
+    // The model's judgements under a dataset's review policy
+    // (`GET …/ai-adjudications`, #1613): two DECISIONS per org, one standing
+    // and one already undone, on pairs that are not in the inbox — so the
+    // queue's counts and baselines are untouched and the "Decided by AI" tab
+    // has both states to show. No `left` judgements: those would put an AI
+    // answer beside an inbox pair every other spec asserts on.
+    aiAdjudications: Object.fromEntries(
+      ["acme-dev", "mutable-dev", "mutable-ios", "mutable-android"].map((org) => [
+        org,
+        [
+          {
+            id: "01jmaiadj0000000000000002",
+            review_id: "01jmaidec00002",
+            rec_a_key: "crm:C-0902",
+            rec_b_key: "billing:B-0902",
+            match_probability: 0.81,
+            outcome: "decided",
+            verdict: "match",
+            confidence: 0.96,
+            reasoning: "The email addresses are identical and the birth dates agree.",
+            abstention: null,
+            model: "claude-opus-5-5",
+            resolution: "match",
+            decided_by: "ai:claude-opus-5-5",
+            overridden_by: null,
+            overridden_at: null,
+            run_id: "01jm0000000000000000000002",
+            job_id: "01jmaijob00002",
+            created_at: "2026-12-04T03:05:00+00:00",
+          },
+          {
+            id: "01jmaiadj0000000000000001",
+            review_id: "01jmaidec00001",
+            rec_a_key: "crm:C-0901",
+            rec_b_key: "webforms:W-0901",
+            match_probability: 0.74,
+            outcome: "decided",
+            verdict: "no_match",
+            confidence: 0.93,
+            reasoning:
+              "Different birth dates and a different street; the shared surname is common.",
+            abstention: null,
+            model: "claude-opus-5-5",
+            resolution: "no_match",
+            decided_by: "ai:claude-opus-5-5",
+            overridden_by: "user:steward@acme.dev",
+            overridden_at: "2026-12-04T09:12:00+00:00",
+            run_id: "01jm0000000000000000000001",
+            job_id: "01jmaijob00001",
+            created_at: "2026-12-03T03:05:00+00:00",
+          },
+        ],
+      ]),
+    ),
     mergePreviews: seedMergePreviews(),
     mergeApplies: Object.fromEntries(
       ["acme-dev", "mutable-dev", "mutable-ios", "mutable-android"].map((org) => [
@@ -3409,6 +3463,44 @@ const server = http.createServer((req, res) => {
         updated_at: new Date().toISOString(),
       };
       return send(res, 200, state.aiSettings[match[1]]);
+    }
+    // The model's judgements (#1613), in the server's `AiAdjudicationPage`
+    // shape: narrowed by `outcome` and by repeated `review_id`, newest first.
+    if (
+      (match = /^\/v1\/orgs\/([^/]+)\/datasets\/(?:[^/]+)\/ai-adjudications$/.exec(path)) &&
+      req.method === "GET"
+    ) {
+      const outcome = url.searchParams.get("outcome");
+      const ids = url.searchParams.getAll("review_id");
+      const items = (state.aiAdjudications[match[1]] ?? []).filter(
+        (item) =>
+          (outcome === null || item.outcome === outcome) &&
+          (ids.length === 0 || ids.includes(item.review_id)),
+      );
+      return send(res, 200, { items, next_cursor: null });
+    }
+    // Undo one AI decision (#1613): stage the retraction and the reopen, record
+    // who undid it. 404 with no standing decision, 409 when already undone.
+    if (
+      (match = /^\/v1\/orgs\/([^/]+)\/datasets\/(?:[^/]+)\/reviews\/([^/:]+)\/undo-ai$/.exec(
+        path,
+      )) &&
+      req.method === "POST"
+    ) {
+      const item = (state.aiAdjudications[match[1]] ?? []).find(
+        (candidate) => candidate.review_id === match[2] && candidate.outcome === "decided",
+      );
+      if (!item) return send(res, 404, { detail: "the model made no decision on this review" });
+      if (item.overridden_at !== null) {
+        return send(res, 409, { detail: "the model's decision was already undone" });
+      }
+      item.overridden_by = "user:steward@acme.dev";
+      item.overridden_at = new Date().toISOString();
+      return send(res, 200, {
+        status: "staged",
+        action_ids: [`act-retract-${item.review_id}`, `act-reopen-${item.review_id}`],
+        apply_job: `job-undo-${item.review_id}`,
+      });
     }
     // Connected records against the record allowance (`GET /v1/orgs/{org}/usage`,
     // #518, #1522), in the server's `OrgUsage` shape. Every fixture org is

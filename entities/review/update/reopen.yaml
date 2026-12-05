@@ -1,0 +1,8 @@
+kind: statement
+operation: update
+mode: partial
+description: "Put a resolved review back in the queue (#1655): what undoing a model's decision does, with the assertion it wrote retracted beside it. Status `open`, no resolution time — exactly the state the run left it in."
+params:
+  - { name: reopened_at, type: varchar }
+  - { name: review_id, type: varchar }
+returns: none

@@ -730,6 +730,34 @@ WHERE status = 'open' AND match_probability IS NULL
 
 pub mod update {
     //! @generated query functions for this entity + operation.
+    /// Put a resolved review back in the queue (#1655): what undoing a model's decision does, with the assertion it wrote retracted beside it. Status `open`, no resolution time — exactly the state the run left it in.
+    pub fn reopen(
+        conn: &::duckdb::Connection,
+        reopened_at: &str,
+        review_id: &str,
+    ) -> ::duckdb::Result<usize> {
+        const SQL: &str = "UPDATE lake.main.review_queue SET status = 'open', resolved_at = NULL,
+    updated_at = $1::timestamp
+WHERE id = $2
+";
+        let __span = ::er_span::sql_span(
+            ::er_span::Store::Lake,
+            "review",
+            "update",
+            "reopen",
+            "review_queue",
+            SQL,
+        );
+        let __entered = __span.enter();
+        let __n = ::er_span::check(
+            &__span,
+            conn.execute(SQL, ::duckdb::params![reopened_at, review_id]),
+        )?;
+        ::er_span::rows(&__span, __n as u64);
+        drop(__entered);
+        Ok(__n)
+    }
+
     /// Record a steward's resolution on a review item.
     pub fn resolve(
         conn: &::duckdb::Connection,

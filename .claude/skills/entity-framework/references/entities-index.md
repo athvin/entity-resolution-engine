@@ -30,7 +30,7 @@ statements is read or written only through the engine's own stage SQL, not
 through a typed query function.
 
 <!-- BEGIN GENERATED: entities-index -->
-**77 entities, 385 declared statements.**
+**77 entities, 388 declared statements.**
 
 | Entity | Relation | Store | Key | Natural key | History |
 |---|---|---|---|---|---|
@@ -119,7 +119,7 @@ Declared statements per entity and operation:
 | `acct_golden_lineage` | 0 | 1 | 0 | 0 |
 | `acct_golden_record` | 0 | 5 | 0 | 0 |
 | `acct_int_std_record` | 0 | 5 | 0 | 0 |
-| `ai_adjudication` | 1 | 2 | 0 | 0 |
+| `ai_adjudication` | 1 | 3 | 1 | 0 |
 | `ai_usage_record` | 1 | 0 | 0 | 0 |
 | `api_key` | 1 | 2 | 2 | 0 |
 | `assertion` | 2 | 4 | 1 | 0 |
@@ -168,7 +168,7 @@ Declared statements per entity and operation:
 | `record_verification` | 1 | 1 | 1 | 1 |
 | `remote_attempt` | 1 | 3 | 4 | 0 |
 | `resolved_entity` | 0 | 2 | 1 | 0 |
-| `review` | 0 | 7 | 3 | 0 |
+| `review` | 0 | 7 | 4 | 0 |
 | `run` | 1 | 5 | 2 | 1 |
 | `run_cost` | 1 | 1 | 0 | 0 |
 | `run_stage` | 1 | 1 | 1 | 0 |

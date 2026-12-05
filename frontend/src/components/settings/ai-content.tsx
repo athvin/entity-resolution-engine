@@ -161,6 +161,17 @@ export function AiSettingsView({
               ? `Stored ${formatStamp(settings.key_set_at)}. Encrypted at rest and never returned — type a new one to replace it.`
               : "Encrypted at rest and never returned once saved. A tenant key always talks to the public Anthropic API, whatever endpoint this deployment uses."}
           </p>
+          {settings.key_set ? (
+            // #1613: unattended work — a dataset's review policy deciding
+            // pairs after a run — runs on the deployment's key only until the
+            // control plane can hold a tenant's. Said here, where the choice
+            // is made, rather than discovered as a review that never ran.
+            <p className="text-muted-foreground text-xs" data-testid="ai-key-unattended">
+              While your own key is set, dataset review policies do not run after a run: unattended
+              AI review uses this deployment&apos;s key only, for now. The pairs stay in the queue
+              for a person.
+            </p>
+          ) : null}
           {settings.key_set && canEdit ? (
             <label className="flex items-center gap-2 text-xs">
               <input
