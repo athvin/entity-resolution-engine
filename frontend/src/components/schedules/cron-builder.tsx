@@ -3,7 +3,7 @@
 import { useState } from "react";
 
 import { Input } from "@/components/ui/input";
-import { cronPresets, formatFire, nextFires, WEEKDAYS } from "@/lib/domain/cron";
+import { cronPresets, describeCron, formatFire, nextFires, WEEKDAYS } from "@/lib/domain/cron";
 import { cn } from "@/lib/utils";
 
 const PRESETS = [
@@ -56,6 +56,7 @@ export function CronBuilder({
   }
 
   const fires = nextFires(value, new Date(), 3);
+  const words = describeCron(value);
 
   const timeInputs = (
     <span className="inline-flex items-center gap-1">
@@ -203,6 +204,11 @@ export function CronBuilder({
         </code>
       </div>
 
+      {words && (
+        <p className="text-sm font-medium" data-testid="cron-words">
+          Runs {words}
+        </p>
+      )}
       <p className="text-muted-foreground text-xs" data-testid="cron-preview">
         {fires.length > 0
           ? `runs next: ${fires.map(formatFire).join(" · ")}`

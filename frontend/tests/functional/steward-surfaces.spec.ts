@@ -162,6 +162,120 @@ test.describe("schedules", () => {
     await expect(page.getByTestId("cron-preview")).toContainText("not a valid 5-field cron");
   });
 
+  test("each schedule says when it runs in words, beside its cron", async ({ page }) => {
+    await login(page, USERS.viewer);
+    await page.goto(`/${ORG}/${DS}/runs/schedules`);
+    const row = page.getByTestId("schedule-run_all_incremental");
+    await expect(row).toContainText("Incremental run");
+    await expect(page.getByTestId("schedule-words-run_all_incremental")).toHaveText(
+      "every day at 06:00 UTC",
+    );
+    await expect(page.getByTestId("schedule-words-correct")).toHaveText(
+      "every Sunday at 03:00 UTC",
+    );
+  });
+
+  test("an admin schedules a Salesforce pull, then pauses and deletes it", async ({
+    page,
+    isMobile,
+  }) => {
+    test.skip(isMobile, "state-mutating flow runs once, on the desktop project");
+    await login(page, USERS.admin);
+    await page.goto(`/${ORG_MUTABLE}/${DS}/runs/schedules`);
+    await page.getByTestId("schedule-kind").selectOption("extract");
+    await expect(page.getByTestId("schedule-kind-hint")).toContainText("Salesforce object");
+
+    // Both of the org's connections are offered: a connection is org-wide,
+    // so any dataset can pull through it.
+    const connection = page.getByTestId("schedule-connection");
+    await expect(connection.locator("option")).toHaveText([
+      "Acme production · acme.my.salesforce.com",
+      "Acme sandbox · acme--uat.sandbox.my.salesforce.com",
+    ]);
+    await connection.selectOption({ label: "Acme sandbox · acme--uat.sandbox.my.salesforce.com" });
+    await expect(page.getByTestId("schedule-source")).toHaveValue("crm");
+
+    // A missing object is named before anything reaches the server.
+    await page.getByTestId("schedule-create").click();
+    await expect(page.getByTestId("new-schedule").getByRole("alert")).toHaveText(
+      "name the Salesforce object to pull",
+    );
+
+    await page.getByTestId("schedule-object").fill("Contact");
+    await page.getByLabel("Hour (UTC)").fill("2");
+    await expect(page.getByTestId("cron-words")).toHaveText("Runs every day at 02:00 UTC");
+
+    // The params are the ones the server's extract parser reads, and nothing else.
+    const sent = page.waitForRequest(
+      (request) => request.method() === "POST" && request.url().endsWith("/schedules"),
+    );
+    await page.getByTestId("schedule-create").click();
+    expect((await sent).postDataJSON()).toEqual({
+      kind: "extract",
+      cron: "0 2 * * *",
+      params: {
+        connection_id: "01jmconn000000000000000003",
+        object: "Contact",
+        source: "crm",
+        mode: "incremental",
+      },
+    });
+
+    const row = page.getByTestId("schedule-extract");
+    await expect(row).toContainText("Salesforce pull");
+    await expect(page.getByTestId("schedule-words-extract")).toHaveText("every day at 02:00 UTC");
+    await expect(row).toContainText("0 2 * * *");
+
+    const toggle = page.getByTestId("schedule-toggle-extract");
+    await expect(toggle).toHaveAttribute("aria-checked", "true");
+    await toggle.click();
+    await expect(toggle).toHaveAttribute("aria-checked", "false");
+
+    await row.getByRole("button", { name: "Delete the Salesforce pull schedule" }).click();
+    await expect(page.getByTestId("schedule-extract")).toHaveCount(0);
+  });
+
+  test("an admin schedules a profile, then pauses and deletes it", async ({ page, isMobile }) => {
+    test.skip(isMobile, "state-mutating flow runs once, on the desktop project");
+    await login(page, USERS.admin);
+    await page.goto(`/${ORG_MUTABLE}/${DS}/runs/schedules`);
+    await page.getByTestId("schedule-kind").selectOption("profile");
+    await expect(page.getByTestId("schedule-kind-hint")).toContainText("drifting");
+    await expect(page.getByTestId("schedule-pull-fields")).toHaveCount(0);
+    await page.getByTestId("cron-preset-weekly").click();
+    await page.getByLabel("Day of week").selectOption("1");
+    await expect(page.getByTestId("cron-words")).toHaveText("Runs every Monday at 06:00 UTC");
+
+    // No params: the server's default profile is the useful scheduled one.
+    const sent = page.waitForRequest(
+      (request) => request.method() === "POST" && request.url().endsWith("/schedules"),
+    );
+    await page.getByTestId("schedule-create").click();
+    expect((await sent).postDataJSON()).toEqual({ kind: "profile", cron: "0 6 * * 1" });
+
+    const row = page.getByTestId("schedule-profile");
+    await expect(row).toContainText("Data profile");
+    await expect(page.getByTestId("schedule-words-profile")).toHaveText(
+      "every Monday at 06:00 UTC",
+    );
+    const toggle = page.getByTestId("schedule-toggle-profile");
+    await toggle.click();
+    await expect(toggle).toHaveAttribute("aria-checked", "false");
+    await row.getByRole("button", { name: "Delete the Data profile schedule" }).click();
+    await expect(page.getByTestId("schedule-profile")).toHaveCount(0);
+  });
+
+  test("with no Salesforce connection, a pull says how to register one", async ({ page }) => {
+    await login(page, USERS.admin);
+    // A read-only org with no connection registered.
+    await page.goto(`/orgs-dev/${DS}/runs/schedules`);
+    await page.getByTestId("schedule-kind").selectOption("extract");
+    await expect(page.getByTestId("schedule-no-connection")).toContainText(
+      "POST /v1/orgs/orgs-dev/connections",
+    );
+    await expect(page.getByTestId("schedule-create")).toBeDisabled();
+  });
+
   test("stewards see schedules but cannot edit", async ({ page }) => {
     await login(page, USERS.steward);
     await page.goto(`/${ORG}/${DS}/runs/schedules`);

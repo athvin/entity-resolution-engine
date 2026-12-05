@@ -53,6 +53,14 @@ export const queryKeys = {
   insightSources: (org: string, dataset: string) =>
     [...ds(org, dataset), "insights", "sources"] as const,
   webhooks: (org: string) => ["org", org, "webhooks"] as const,
+  // A connection is an org fact — one Salesforce org can feed several
+  // datasets — so the key is org-rooted, like the webhooks beside it.
+  connections: (org: string) => ["org", org, "connections"] as const,
+  // Dataset-rooted: a schedule and a config source belong to one dataset, and
+  // the Schedules screen's pull picker offers these sources by name — a cache
+  // hit from the dataset viewed before would offer another dataset's.
+  schedules: (org: string, dataset: string) => [...ds(org, dataset), "schedules"] as const,
+  sources: (org: string, dataset: string) => [...ds(org, dataset), "sources"] as const,
   apiKeys: (org: string) => ["org", org, "api-keys"] as const,
   webhookEvents: (org: string) => ["org", org, "webhook-events"] as const,
   // The filtered key nests under the unfiltered one so invalidating the

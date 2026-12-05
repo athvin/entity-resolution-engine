@@ -125,7 +125,7 @@ export function usePublish(org: string, ds: string) {
     onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: configKey(org, ds) });
       void queryClient.invalidateQueries({ queryKey: queryKeys.jobs(org, ds) });
-      void queryClient.invalidateQueries({ queryKey: [...queryKeys.org(org), "sources"] });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.sources(org, ds) });
     },
   });
 }

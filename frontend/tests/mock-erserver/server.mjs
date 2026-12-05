@@ -1367,6 +1367,41 @@ export function initialState() {
       "mutable-dev": [],
       "merge-dev": [],
     },
+    // Salesforce connections, as `SalesforceConnectionItem` rows: never the
+    // client id or secret, which er-server does not list. Org-scoped — one
+    // connection feeds any dataset — and only the orgs the Schedules specs
+    // read are seeded; every other org has none, which is a state the pull
+    // picker has to render too.
+    connections: {
+      "acme-dev": [
+        {
+          id: "01jmconn000000000000000001",
+          name: "Acme production",
+          instance_url: "https://acme.my.salesforce.com",
+          auth_kind: "client_credentials",
+          api_version: "v62.0",
+          active: true,
+        },
+      ],
+      "mutable-dev": [
+        {
+          id: "01jmconn000000000000000002",
+          name: "Acme production",
+          instance_url: "https://acme.my.salesforce.com",
+          auth_kind: "client_credentials",
+          api_version: "v62.0",
+          active: true,
+        },
+        {
+          id: "01jmconn000000000000000003",
+          name: "Acme sandbox",
+          instance_url: "https://acme--uat.sandbox.my.salesforce.com",
+          auth_kind: "client_credentials",
+          api_version: "v62.0",
+          active: true,
+        },
+      ],
+    },
     // Subscriptions and the delivery log. `events` is an array of catalogued
     // names, exactly as the webhook entity's jsonb column stores it.
     // API keys per org, as `ApiKeyWire` rows: no `key_hash`, no plaintext.
@@ -1941,6 +1976,19 @@ const SOURCE_HASH = (() => {
 })();
 
 let state = initialState();
+/** Mints schedule ids; never reset, so an id is never reused. */
+let scheduleSeq = 0;
+/** `SCHEDULABLE_KINDS` in rust/crates/er-server/src/lib.rs. */
+const SCHEDULABLE_KINDS = [
+  "run_all_full",
+  "run_all_incremental",
+  "correct",
+  "train",
+  "lake_maintain",
+  "apply_approved",
+  "profile",
+  "extract",
+];
 
 /** The one 1–100 projection, exactly as er-server ships it: the display
  * integer is the floor of 100·p, absent when there is no score. Both sides
@@ -4762,6 +4810,14 @@ const server = http.createServer((req, res) => {
       (state.jobs[org] ??= []).unshift(job);
       return send(res, 202, { delivery_id: `mockdelivery-${source}`, job });
     }
+    // A bare array, like `/webhooks` (`envelopes.json`: `bare`).
+    if ((match = /^\/v1\/orgs\/([^/]+)\/connections$/.exec(path)) && req.method === "GET") {
+      return send(
+        res,
+        200,
+        (state.connections[match[1]] ?? []).filter((c) => c.active),
+      );
+    }
     if (
       (match = /^\/v1\/orgs\/([^/]+)\/datasets\/(?:[^/]+)\/schedules$/.exec(path)) &&
       req.method === "GET"
@@ -4773,8 +4829,28 @@ const server = http.createServer((req, res) => {
       req.method === "POST"
     ) {
       const body = await readBody(req);
+      // The server's two refusals, in its words: a kind it will not schedule,
+      // and a pull whose params the extract parser rejects (a bare `{}` would
+      // enqueue a job that fails at planning on every tick).
+      if (!SCHEDULABLE_KINDS.includes(body.kind)) {
+        return send(res, 422, { detail: `kind '${String(body.kind)}' is not schedulable` });
+      }
+      if (body.kind === "extract") {
+        for (const key of ["connection_id", "object", "source"]) {
+          const value = body.params?.[key];
+          if (typeof value !== "string" || value.trim() === "") {
+            return send(res, 422, {
+              detail: `param: ${key} is required and must be a non-empty string`,
+            });
+          }
+        }
+      }
+      // A counter, not the list length: two specs creating and deleting in
+      // one org would otherwise mint the same id twice and delete each
+      // other's rows.
+      scheduleSeq += 1;
       const schedule = {
-        id: `01jmschednew${String((state.schedules[match[1]] ?? []).length)}`,
+        id: `01jmschednew${String(scheduleSeq).padStart(14, "0")}`,
         kind: String(body.kind ?? ""),
         cron: String(body.cron ?? ""),
         enabled: true,
