@@ -20,6 +20,6 @@ export const CHAPTERS = [
   { id: "dedupe-reconcile", label: "Reconcile" },
   { id: "egress", label: "Egress" },
   { id: "audit", label: "Keep the last word" },
-  { id: "usage", label: "A workload like yours" },
+  { id: "usage", label: "What it costs" },
   { id: "questions", label: "Built to be explained" },
 ] as const;

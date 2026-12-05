@@ -7,6 +7,7 @@ import { TrailBridges } from "./demo/trail-bridges";
 import { StoryFlow } from "./demo/story-flow";
 import { UsageStream } from "./demo/usage-stream";
 import { AuditStory } from "./demo/audit-story";
+import { PriceCrescendo } from "./demo/price-crescendo";
 import { SourceLogo, sourceBrand } from "./demo/source-logo";
 import {
   CUSTOM_SOURCES,
@@ -123,18 +124,21 @@ export function InteractiveStory() {
       <AuditStory onRunning={setAuditing} />
       <section id="usage" className="story-section story-usage" data-testid="marketing-usage">
         <div className="story-section-heading">
-          <p className="story-eyebrow">07 / A workload that looks like yours</p>
+          <p className="story-eyebrow">07 / What it costs</p>
           <h2>
-            Start with your data.
+            Your records set the price.
             <br />
-            <span className="story-muted">See what flows.</span>
+            <span className="story-muted">Nothing else does.</span>
           </h2>
-          <p>Choose your sources. Set the volume. Explore the shape of a run.</p>
+          <p>
+            Choose the sources and the records across them. The estimate is the pricing page&rsquo;s
+            own for the same count.
+          </p>
         </div>
         <div className="story-usage-summary">
           <div>
             <strong>{volumeLabel(volume)}</strong>
-            <span>records per run</span>
+            <span>records across your sources</span>
           </div>
           <div>
             <strong>{sources.length}</strong>
@@ -152,19 +156,17 @@ export function InteractiveStory() {
           volume={volume}
           volumePosition={volumePosition}
         />
+        <PriceCrescendo records={volume} sources={sources.length} />
         <div className="story-pricing-note">
           <h3>Pricing follows your records.</h3>
           <p>
             Pricing is based on the total records you connect, added together across every system,
-            never on the number of systems, connectors or users. This illustration shows the shape
-            of a run, not a price; the pricing page has the tiers.
+            never on the number of systems, connectors or users. The estimate is the yearly price
+            without the support add-on; the pricing page has every term.
           </p>
-          <p>
-            Adding a source redistributes the selected total. Animation density is illustrative, not
-            a throughput or capacity benchmark.
-          </p>
+          <p>Animation density is illustrative, not a throughput or capacity benchmark.</p>
           <Link href="/docs#usage" className="story-text-link">
-            Read the usage details →
+            Read how usage is measured →
           </Link>
         </div>
         <a href="#questions" className="story-next">

@@ -1,6 +1,8 @@
 "use client";
 
 import type { CSSProperties } from "react";
+import { formatCompactRecords } from "@/lib/pricing/calculator";
+import { PRICING_CONFIG } from "@/lib/pricing/config";
 import { volumeAtPosition, volumeLabel } from "./story-model";
 
 export function VolumeControl({
@@ -20,7 +22,7 @@ export function VolumeControl({
   return (
     <div className={`story-volume-control ${className}`}>
       <label htmlFor={id}>
-        Records per run <output htmlFor={id}>{volume}</output>
+        Records across your sources <output htmlFor={id}>{volume}</output>
       </label>
       <input
         id={id}
@@ -31,14 +33,14 @@ export function VolumeControl({
         value={position}
         disabled={disabled}
         style={{ "--range-fill": `${String(position)}%` } as CSSProperties}
-        aria-valuetext={`${volume} records per run`}
+        aria-valuetext={`${volume} records across your sources`}
         onChange={(event) => {
           onChange(Number(event.target.value));
         }}
       />
       <div className="story-range-labels">
-        <span>1 thousand</span>
-        <span>10 million</span>
+        <span>{formatCompactRecords(PRICING_CONFIG.SLIDER_MIN_RECORDS)}</span>
+        <span>{formatCompactRecords(PRICING_CONFIG.SLIDER_MAX_RECORDS)}</span>
       </div>
     </div>
   );

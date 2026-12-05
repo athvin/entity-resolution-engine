@@ -173,6 +173,15 @@ test.describe("marketing", () => {
     });
   }
 
+  test("landing usage visual baseline @visual", async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.goto("/");
+    await page.addStyleTag({
+      content: '[data-testid="marketing-header"] { visibility: hidden; }',
+    });
+    await expect(page.getByTestId("marketing-usage")).toHaveScreenshot("marketing-usage.png");
+  });
+
   test("landing closing cta visual baseline @visual", async ({ page }) => {
     await page.goto("/");
     await expect(page.getByTestId("marketing-cta")).toBeVisible();

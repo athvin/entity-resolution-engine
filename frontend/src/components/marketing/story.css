@@ -1724,3 +1724,123 @@ html:has(.marketing-story) {
     animation-play-state: paused;
   }
 }
+/* Home 07's price (demo/price-crescendo.tsx). Unconditioned: the settled
+   picture — the marker at the total on the tier ruler, the estimate beside it.
+   Played once when first seen (scene-playback.tsx): the marker travels from
+   the ruler's start, then the estimate rises in. Transform and opacity only,
+   two keyframes per element (#1220); all text is --foreground. */
+.story-price {
+  display: grid;
+  gap: 14px;
+  margin: 28px 0 0;
+}
+.story-price-stage {
+  display: grid;
+  gap: 22px;
+  padding: 22px 24px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--story-container-surface);
+  color: var(--foreground);
+}
+.story-price-ruler {
+  position: relative;
+  container-type: inline-size;
+}
+.story-price-ruler ol {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  margin: 0;
+  padding: 10px 0 0;
+  border-top: 2px solid var(--border);
+  list-style: none;
+  font-size: 12px;
+}
+.story-price-ruler li {
+  padding-left: 8px;
+  border-left: 1px solid var(--border);
+}
+.story-price-ruler li[data-on="true"] {
+  font-weight: 600;
+}
+.story-price-marker {
+  position: absolute;
+  top: -7px;
+  left: 0;
+  width: 2px;
+  height: 14px;
+  border-radius: 1px;
+  background: var(--brand);
+  transform: translateX(calc(var(--p) * 100cqw));
+  transition: transform 500ms var(--ease-emphasized, ease-out);
+}
+.story-price-figures {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+  margin: 0;
+}
+.story-price-figures dt {
+  font-size: 12px;
+  color: var(--foreground);
+}
+.story-price-figures dd {
+  margin: 6px 0 0;
+  font-size: 22px;
+  font-weight: 500;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+}
+.story-price-estimate dd {
+  font-size: 30px;
+  font-weight: 600;
+}
+.story-price-estimate small {
+  display: block;
+  margin-top: 4px;
+  font-size: 12px;
+  font-weight: 400;
+  letter-spacing: 0;
+}
+.story-price figcaption {
+  display: grid;
+  gap: 10px;
+  font-size: 13px;
+  line-height: 1.7;
+}
+.story-price-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 20px;
+}
+@media (max-width: 640px) {
+  .story-price-stage {
+    padding: 16px;
+  }
+  .story-price-figures {
+    grid-template-columns: 1fr 1fr;
+  }
+  .story-price-estimate {
+    grid-column: 1 / -1;
+  }
+}
+@keyframes story-price-settle {
+  from {
+    transform: translateX(0);
+  }
+}
+@keyframes story-price-rise {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .story-price-marker {
+    animation: story-price-settle 1100ms 400ms var(--ease-emphasized, ease-out) backwards;
+  }
+  .story-price-estimate {
+    animation: story-price-rise 500ms 1400ms ease-out backwards;
+  }
+}

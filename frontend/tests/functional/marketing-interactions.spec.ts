@@ -89,7 +89,7 @@ test.describe("interactive marketing", () => {
     );
     await page.locator("#flow-volume").fill("100");
     await expect(page.locator("#usage-volume")).toHaveValue("100");
-    await expect(page.getByTestId("marketing-usage")).toContainText("10,000,000");
+    await expect(page.getByTestId("marketing-usage")).toContainText("25,000,000");
     await page.locator("#usage-dataset").selectOption("1");
     await expect(page.locator("#flow-dataset")).toHaveValue("1");
     await expect(page.getByTestId("usage-flow")).toContainText("Customers");
@@ -118,16 +118,14 @@ test.describe("interactive marketing", () => {
     await expect(page.getByRole("dialog")).toContainText("nora.ellison@mail.example");
   });
 
-  test("volume scrubs continuously on a quadratic scale with keyboard control", async ({
-    page,
-  }) => {
+  test("volume scrubs /pricing's record scale with keyboard control", async ({ page }) => {
     await page.goto("/#flow");
     // Wait for hydration before touching a CONTROLLED input. `#flow-volume` is
     // React-owned (`interactive-story.tsx` holds volumePosition in useState), so
     // a fill() that lands before hydration sets the DOM value and is then
     // silently reverted when React mounts and re-renders from its own default —
     // the input reads back DEFAULT_VOLUME_POSITION and the assertion below sees
-    // "100,000 records per run" instead of the filled value.
+    // "100,000 records across your sources" instead of the filled value.
     //
     // This is the only test in this file that interacted immediately after
     // goto(); every other one clicks something and asserts a state change first,
@@ -141,21 +139,60 @@ test.describe("interactive marketing", () => {
     const flow = page.getByTestId("marketing-flow");
     await expect(flow.getByRole("button", { name: "Inspect a record" })).toBeEnabled();
     const slider = page.locator("#flow-volume");
+    // The pricing unit on /pricing's own log scale: 10K at the start, 25M at
+    // the end, 500,000 (their geometric mean) half way.
     await slider.fill("50");
-    await expect(slider).toHaveAttribute("aria-valuetext", "2,500,750 records per run");
+    await expect(slider).toHaveAttribute("aria-valuetext", "500,000 records across your sources");
     await expect(page.locator("#usage-volume")).toHaveValue("50");
     await slider.fill("50.25");
-    await expect(slider).toHaveAttribute("aria-valuetext", "2,525,810 records per run");
+    await expect(slider).toHaveAttribute("aria-valuetext", "510,000 records across your sources");
     await slider.focus();
     await page.keyboard.press("ArrowRight");
     expect(Number(await slider.inputValue())).toBeGreaterThan(50.25);
     await page.keyboard.press("Home");
-    await expect(slider).toHaveAttribute("aria-valuetext", "1,000 records per run");
+    await expect(slider).toHaveAttribute("aria-valuetext", "10,000 records across your sources");
     await page.keyboard.press("End");
-    await expect(slider).toHaveAttribute("aria-valuetext", "10,000,000 records per run");
+    await expect(slider).toHaveAttribute(
+      "aria-valuetext",
+      "25,000,000 records across your sources",
+    );
     await page.locator("#usage-volume").fill("25");
     await expect(slider).toHaveValue("25");
-    await expect(slider).toHaveAttribute("aria-valuetext", "625,938 records per run");
+    await expect(slider).toHaveAttribute("aria-valuetext", "70,700 records across your sources");
+  });
+
+  test("the workload ends in a price, and /pricing opens on the same count", async ({ page }) => {
+    await page.goto("/#usage");
+    await expect(
+      page.getByTestId("marketing-flow").getByRole("button", { name: "Inspect a record" }),
+    ).toBeEnabled();
+    const usage = page.getByTestId("marketing-usage");
+    const tier = page.getByTestId("usage-tier");
+    // The sr-only copy: the rolling layers hold the old value while they roll.
+    const estimate = page.getByTestId("usage-estimate").locator(".sr-only");
+    await expect(tier).toHaveText("Standard");
+    await expect(estimate).toHaveText("$1,875");
+    // A source moves nothing on the price: only the record count does.
+    await usage.getByRole("button", { name: /Shopify/ }).click();
+    await expect(usage.getByRole("button", { name: /Shopify/ })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    await expect(estimate).toHaveText("$1,875");
+    // Above the largest tier there is no list price.
+    await page.locator("#usage-volume").fill("90");
+    await expect(page.getByTestId("usage-estimate")).toHaveText("Talk to us");
+    await expect(tier).toHaveText("Above 2,500,000");
+    // 1,090,000 records: Enterprise.
+    await page.locator("#usage-volume").fill("60");
+    await expect(tier).toHaveText("Enterprise");
+    await expect(estimate).toHaveText("$7,500");
+    await page.getByTestId("usage-pricing-link").click();
+    await expect(page).toHaveURL(/\/pricing\?records=1090000#calculator$/);
+    await expect(page.getByTestId("pricing-records")).toHaveValue("1,090,000");
+    await expect(page.getByTestId("pricing-tier")).toHaveText("Enterprise");
+    await expect(page.getByTestId("pricing-selected")).toContainText("$7,500");
+    await expect(page.getByTestId("pricing-calculator")).toBeInViewport();
   });
 
   test("the marketing site is always dark and offers no theme control", async ({ page }) => {
