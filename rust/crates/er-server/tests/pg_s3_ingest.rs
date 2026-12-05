@@ -195,7 +195,7 @@ async fn s3_ingest_columns_sweep_and_cursor() {
     );
 
     // A second source is a second row, not a replacement: the natural key is
-    // (org, source), and collapsing it to (org) would mean one source's drop
+    // (dataset, source), and collapsing it to (dataset) would mean one source's drop
     // marked every other source as read.
     er_entities::s3_ingest_cursor::create::advance(
         &client,
