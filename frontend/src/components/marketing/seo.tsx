@@ -31,7 +31,7 @@ export const PAGE_UPDATED: Readonly<Record<string, string>> = {
   "/product": "2026-12-02",
   "/features/matching": "2026-12-05",
   "/features/review": "2026-11-20",
-  "/features/golden-records": "2026-12-02",
+  "/features/golden-records": "2026-12-05",
   "/solutions": "2026-12-02",
   "/integrations": "2026-12-02",
   "/security": "2026-11-20",
