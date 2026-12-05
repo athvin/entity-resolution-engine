@@ -33,6 +33,14 @@ erserver:
     backend: ""
     from: ""
 
+# The app's absolute origin (#1397). Prod has no Ingress, so the chart cannot
+# derive it: the public edge (envs/prod/edge.tf) serves dupezero.com through the
+# TargetGroupBinding below. Invite and reset links become absolute, and the
+# Google sign-in redirect URI is built from it — it must match the one
+# registered on the prod OAuth client byte for byte, so no trailing slash.
+web:
+  publicBaseUrl: https://dupezero.com
+
 # The edge lives here but its ARN does not — see the header. The deploy passes
 # `--set edge.targetGroupArn=…`; without it this renders no TargetGroupBinding
 # and the target group stays empty (the edge at 503) rather than guessing one.

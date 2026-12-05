@@ -82,6 +82,21 @@ er.dupezero.com/color: {{ . }}
 {{- .Values.ingress.host | default (printf "%s.dev.%s" (include "er-platform.developer" .) .Values.ingress.domain) -}}
 {{- end }}
 
+{{/* The app's own absolute origin, ERWEB_PUBLIC_BASE_URL (#1397). An explicit
+     `web.publicBaseUrl` wins — prod sets it, because prod has no Ingress and
+     its origin is the edge's, not anything derivable here. Otherwise the
+     Ingress host when there is one, else EMPTY, and the template renders no
+     variable at all: invite links stay relative and Google sign-in stays off,
+     because an OIDC redirect URI must match a registered one exactly and must
+     never be guessed from a request's Host header. */}}
+{{- define "er-platform.publicBaseUrl" -}}
+{{- if .Values.web.publicBaseUrl -}}
+{{- .Values.web.publicBaseUrl | trimSuffix "/" -}}
+{{- else if .Values.ingress.enabled -}}
+https://{{ include "er-platform.host" . }}
+{{- end -}}
+{{- end }}
+
 {{/* Env shared by er-api and er-dispatcher: everything non-secret the two
      erserver processes read (settings.py); secrets arrive via envFrom from
      the ExternalSecret-projected er-erserver-env. */}}
