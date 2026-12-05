@@ -6,7 +6,9 @@
 //! publish to any second dataset overwrote the default dataset's config file,
 //! classified its tier against the default's document and repointed the org;
 //! `GET …/config` read the same org pointer, so every dataset was served the
-//! default's config. Phase 3 pins both.
+//! default's config. Phase 3 pins both. Phase 1 and phase 4 pin #1671: an
+//! auto-provisioned dataset's starter is published on that dataset, and a
+//! store the bug already wrote heals at boot.
 //!
 //! ONE test with sequential phases (the file-level rule `pg_serial.rs` checks).
 //!   ER_TEST_PG_DSN='host=localhost port=5432 user=er password=er dbname=er' \
@@ -81,6 +83,26 @@ async fn draft_and_publish(
     (version, published)
 }
 
+/// The auto-provisioned `web` dataset's starter, version 1.
+async fn web_starter(router: &axum::Router, key: &str) -> Value {
+    let (status, versions) = call(
+        router,
+        "GET",
+        "/v1/orgs/acme/datasets/web/config/versions",
+        key,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{versions}");
+    versions
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|v| v["version"] == 1)
+        .cloned()
+        .unwrap_or_else(|| panic!("web has a starter v1: {versions}"))
+}
+
 #[tokio::test]
 async fn a_tenant_admin_configures_its_own_dataset() {
     let Some(db) = common::fresh_db("dataset_config").await else {
@@ -152,6 +174,13 @@ async fn a_tenant_admin_configures_its_own_dataset() {
     let (status, web) = call(&router, "GET", "/v1/orgs/acme/datasets/web", &admin, None).await;
     assert_eq!(status, StatusCode::OK, "{web}");
     assert_eq!(web["display_name"], "Web leads");
+    // #1671: the starter is published on THIS dataset. Creation passed the
+    // org id where the dataset id belonged, so the publish matched no row and
+    // the dataset's active config stayed a draft with no `published_at`.
+    let starter = web_starter(&router, &admin).await;
+    assert_eq!(starter["state"], "published", "{starter}");
+    assert_eq!(starter["tier"], "C", "{starter}");
+    assert!(starter["published_at"].is_string(), "{starter}");
     // Operator-managed paths stay operator power.
     let (status, refused) = call(
         &router,
@@ -567,6 +596,63 @@ async fn a_tenant_admin_configures_its_own_dataset() {
         validated["changed_blocks"],
         json!(["thresholds"]),
         "{validated}"
+    );
+
+    // --- 4. A store the bug already wrote (#1671) heals at boot -------------
+    // Put web's starter back the way the bug left it, and forget that the
+    // backfill ran, as on a store that predates it.
+    let web_id: String = client
+        .query_one(
+            "SELECT d.id FROM public.datasets d JOIN public.orgs o ON o.id = d.org_id \
+             WHERE o.name = 'acme' AND d.name = 'web'",
+            &[],
+        )
+        .await
+        .unwrap()
+        .get(0);
+    client
+        .execute(
+            "UPDATE public.config_versions SET state = 'draft', tier = NULL, published_at = NULL \
+             WHERE dataset_id = $1 AND version = 1",
+            &[&web_id],
+        )
+        .await
+        .unwrap();
+    client
+        .execute(
+            "DELETE FROM public.fixups WHERE name = '0010_publish_active_starter_configs'",
+            &[],
+        )
+        .await
+        .unwrap();
+    assert_eq!(web_starter(&router, &admin).await["state"], "draft");
+    pg::ensure_schema(&mut client).await.unwrap();
+    let healed = web_starter(&router, &admin).await;
+    assert_eq!(healed["state"], "published", "{healed}");
+    assert_eq!(healed["tier"], "C", "{healed}");
+    assert_eq!(
+        healed["published_at"], healed["created_at"],
+        "published as of when the dataset began pointing at it: {healed}"
+    );
+    // A real draft is left alone: web's v2 (drafted in phase 1, never
+    // published because the dataset was still provisioning) is not active.
+    let (_, versions) = call(
+        &router,
+        "GET",
+        "/v1/orgs/acme/datasets/web/config/versions",
+        &admin,
+        None,
+    )
+    .await;
+    let v2 = versions
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|v| v["version"] == 2)
+        .unwrap_or_else(|| panic!("web has a v2 draft: {versions}"));
+    assert_eq!(
+        v2["state"], "draft",
+        "an inactive draft stays a draft: {v2}"
     );
 
     let _ = std::fs::remove_dir_all(&root);

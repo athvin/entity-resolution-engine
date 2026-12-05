@@ -161,6 +161,17 @@ const FIXUPS: &[(&str, Phase, Kind)] = &[
         // never runs it again. Safe for 0008's reason.
         Kind::Safe,
     ),
+    (
+        "0010_publish_active_starter_configs",
+        Phase::AfterReconcile,
+        // Marks published the starter configs that auto-provisioning made
+        // ACTIVE but never published (#1671): it passed the org id where the
+        // dataset id belonged, so the publish matched no row. Safe: data-only,
+        // and it only makes a version's state agree with the dataset that
+        // already points at it. Every release reads the pointer, not the
+        // state, to choose a config, so no running code changes course.
+        Kind::Safe,
+    ),
 ];
 
 /// May a contract fixup run, given the catalog versions this store has recorded?
@@ -276,6 +287,7 @@ async fn run_fixup(tx: &tokio_postgres::Transaction<'_>, name: &str) -> Result<(
         "0008_ai_usage_purposes" | "0009_ai_usage_purposes_survivorship" => {
             resync_accepted_values(tx, "ai_usage_records", "purpose").await
         }
+        "0010_publish_active_starter_configs" => publish_active_starter_configs(tx).await,
         // Reaching this is a FIXUPS entry without a body — a bug in this
         // module, not in any database.
         other => unreachable!("fixup {other} is listed but has no body"),
@@ -599,6 +611,36 @@ async fn dataset_id_required(tx: &tokio_postgres::Transaction<'_>) -> Result<(),
     for (relation, columns) in SUPERSEDED_ORG_UNIQUES {
         drop_unique_on(tx, relation, columns).await?;
     }
+    Ok(())
+}
+
+/// 0010: the starter configs auto-provisioning activated but never published
+/// (#1671) become what they always were in effect: published, tier `C`, as of
+/// when they were created, which is when the dataset began pointing at them.
+///
+/// The match is narrow on purpose. A version that is the dataset's ACTIVE one
+/// yet still `draft` with no `published_at` has exactly one origin: every
+/// other path that moves the pointer publishes the version in the same call
+/// (`pg::publish_config_version`). Any other draft is a real draft and is left
+/// alone.
+async fn publish_active_starter_configs(
+    tx: &tokio_postgres::Transaction<'_>,
+) -> Result<(), SchemaError> {
+    let fixed = tx
+        .execute(
+            "UPDATE public.config_versions cv
+             SET state = 'published', tier = coalesce(cv.tier, 'C'),
+                 published_at = cv.created_at, updated_at = now()
+             FROM public.datasets d
+             WHERE d.id = cv.dataset_id AND d.active_config_version = cv.version
+               AND cv.state = 'draft' AND cv.published_at IS NULL",
+            &[],
+        )
+        .await?;
+    tracing::info!(
+        er.rows = fixed,
+        "active starter configs that were never published are now published"
+    );
     Ok(())
 }
 
