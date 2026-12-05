@@ -630,7 +630,7 @@ async fn ai_review_decides_confident_pairs_within_policy_and_never_without_the_s
     let decision_rule = row.action_id.clone().unwrap();
     let rule = assertions
         .iter()
-        .find(|a| a["assertion_id"] == decision_rule.as_str())
+        .find(|a| a["id"] == decision_rule.as_str() || a["assertion_id"] == decision_rule.as_str())
         .unwrap_or_else(|| panic!("the decision's assertion is listed: {assertions:?}"));
     assert_eq!(rule["active"], false, "{rule}");
 
