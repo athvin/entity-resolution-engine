@@ -301,6 +301,9 @@ const DATASET_SCOPED: &[(&str, bool)] = &[
     ("upsert_applies", true),
     ("lead_conversions", true),
     ("lead_conversion_applies", true),
+    // Shipped after the re-key (#1613), listed for the same aged-store reason.
+    ("ai_adjudications", true),
+    ("ai_usage_records", true),
     ("jobs", false),
     ("task_instances", false),
 ];

@@ -65,11 +65,22 @@ async fn json_body(resp: axum::response::Response) -> serde_json::Value {
     serde_json::from_slice(&bytes).unwrap()
 }
 
-/// The same corpus `pg_apply_corrections_dag.rs` resolves, so the review queue
-/// holds real grey-band pairs.
+/// The fixture config with its grey band widened down to `review_low: 0.001`.
+/// At the fixture's own 0.60 the corpus raises ONE grey-band pair, and the
+/// policy needs several to show what it decides and what it leaves.
+fn wide_band_yaml() -> String {
+    assert!(
+        TEST_YAML.contains("review_low: 0.60"),
+        "the fixture's review_low moved; retarget this test's band"
+    );
+    TEST_YAML.replace("review_low: 0.60", "review_low: 0.001")
+}
+
+/// The same corpus `pg_apply_corrections_dag.rs` resolves, run under the wide
+/// band, so the review queue holds real grey-band pairs.
 fn populate_lake(catalog: &str, data_path: &str) {
     let session = er_cli::open_lake(catalog, data_path).unwrap();
-    let config = er_config::load_config_str(TEST_YAML).unwrap();
+    let config = er_config::load_config_str(&wide_band_yaml()).unwrap();
     let lexicon: Vec<(String, String)> = NICKNAMES
         .lines()
         .skip(1)
@@ -174,7 +185,8 @@ async fn start_mock(state: Arc<Mutex<Mock>>) -> String {
 
 fn policy_yaml(cap: u32) -> String {
     format!(
-        "{TEST_YAML}\nreview:\n  ai:\n    mode: decide\n    min_confidence: 0.9\n    max_decisions_per_run: {cap}\n"
+        "{}\nreview:\n  ai:\n    mode: decide\n    min_confidence: 0.9\n    max_decisions_per_run: {cap}\n",
+        wide_band_yaml()
     )
 }
 
@@ -261,23 +273,38 @@ async fn ai_review_decides_confident_pairs_within_policy_and_never_without_the_s
     let org_id = pg::org_id_by_name(&client, "acme").await.unwrap().unwrap();
     let ds = common::default_dataset(&client, "acme").await;
 
-    // The queue the run raised: every open grey-band pair, lowest score first.
-    let resp = app
-        .clone()
-        .oneshot(op(
-            "GET",
-            "/v1/orgs/acme/datasets/default/reviews?reason=gray_band&status=open&limit=500",
-            Body::empty(),
-        ))
-        .await
-        .unwrap();
-    let pairs: Vec<String> = json_body(resp).await["items"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter(|r| r["rec_a_key"].is_string() && r["rec_b_key"].is_string())
-        .map(|r| r["id"].as_str().unwrap().to_string())
-        .collect();
+    // The queue the run raised: every open grey-band pair, page by page.
+    let mut pairs: Vec<String> = Vec::new();
+    let mut cursor = String::new();
+    loop {
+        let uri = format!(
+            "/v1/orgs/acme/datasets/default/reviews?reason=gray_band&status=open&limit=200{}",
+            if cursor.is_empty() {
+                String::new()
+            } else {
+                format!("&cursor={cursor}")
+            }
+        );
+        let page = json_body(
+            app.clone()
+                .oneshot(op("GET", &uri, Body::empty()))
+                .await
+                .unwrap(),
+        )
+        .await;
+        pairs.extend(
+            page["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|r| r["rec_a_key"].is_string() && r["rec_b_key"].is_string())
+                .map(|r| r["id"].as_str().unwrap().to_string()),
+        );
+        match page["next_cursor"].as_str() {
+            Some(next) => cursor = next.to_string(),
+            None => break,
+        }
+    }
     assert!(
         pairs.len() >= 3,
         "the fixture corpus must raise at least three grey-band pairs: {pairs:?}"
@@ -397,7 +424,7 @@ async fn ai_review_decides_confident_pairs_within_policy_and_never_without_the_s
     assert_eq!(decided[0].2.as_deref(), Some("match"));
 
     // ---- phase 3: the rest, resuming from the cursor ------------------------
-    std::fs::write(&config_path, policy_yaml(200)).unwrap();
+    std::fs::write(&config_path, policy_yaml(2_000)).unwrap();
     harness
         .run_kind(&client, &org_id, &ds, er_server::ai_review::KIND)
         .await;

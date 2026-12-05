@@ -352,15 +352,19 @@ impl ControlTask<PgClient> for SettleAiReview {
             "halted": receipt.halted,
             "stopped": adjudicated.stopped,
         });
-        let _ = crate::pg::audit(
-            client,
-            &actor(&plan.model),
-            Some(&org_name),
-            Some(&dataset_name),
-            "ai.review",
-            &summary,
-        )
-        .await;
+        // One summary row per review that judged anything; a run with nothing
+        // new in its grey band leaves no trace in the audit log.
+        if !adjudicated.judged.is_empty() {
+            let _ = crate::pg::audit(
+                client,
+                &actor(&plan.model),
+                Some(&org_name),
+                Some(&dataset_name),
+                "ai.review",
+                &summary,
+            )
+            .await;
+        }
         Ok(Outcome::Done(Plan(receipt), er_dag::Counters(summary)))
     }
 }
