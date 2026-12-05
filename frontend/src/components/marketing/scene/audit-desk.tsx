@@ -403,10 +403,17 @@ function CallShot({
                 const made = callOn(state, pair.id);
                 return (
                   <li key={pair.id} data-slot={pair.id} data-made={made?.call}>
+                    {/* Both shapes a slot can take, at their longest, held
+                        invisibly in its cell with the same type as the real
+                        ones: the slot is as tall as either will ever be. */}
                     <span className="audit-slot-ghost" aria-hidden="true">
-                      <span className="audit-slot-head">{RULE_KIND.apart}</span>
+                      <span className="audit-slot-head audit-rule-kind">{RULE_KIND.apart}</span>
                       <SlotPair pair={pair} />
                       <small>{LONGEST_CREDIT}</small>
+                    </span>
+                    <span className="audit-slot-ghost" aria-hidden="true">
+                      <span className="audit-slot-head">Waiting for a call</span>
+                      <SlotPair pair={pair} />
                     </span>
                     {made ? (
                       <span className="audit-slot-rule">

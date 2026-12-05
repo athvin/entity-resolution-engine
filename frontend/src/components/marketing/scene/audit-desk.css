@@ -1311,7 +1311,7 @@
   .audit-ledger-rules li > span {
     grid-template-columns: auto minmax(0, 1fr);
     gap: 0 8px;
-    align-items: baseline;
+    align-items: center;
   }
   .audit-slot-head {
     min-height: 0;
