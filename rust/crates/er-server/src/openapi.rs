@@ -144,6 +144,7 @@ pub struct ApiDoc;
     crate::ConfigVersionItem,
     crate::ConfigDraftCreated,
     crate::ConfigValidation,
+    crate::SourceFinding,
     crate::ConfigPublished,
     crate::LexiconPair,
     crate::Lexicon,

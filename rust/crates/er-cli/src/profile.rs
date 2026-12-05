@@ -145,6 +145,8 @@ pub struct FindingOut {
     pub severity: &'static str,
     pub column_name: String,
     pub message: String,
+    /// Whether this finding refuses a config at validation and publish.
+    pub blocks: bool,
 }
 
 /// Everything one profile needs to know, grouped — the `PipelineInputs` idiom,
@@ -180,6 +182,19 @@ pub struct ProfileInputs<'a> {
     /// would recompute the same answer for every redelivery of an unchanged
     /// file.
     pub ingest_batch_id: Option<&'a str>,
+    /// For a `raw` profile, the source's mapping and the dataset's entity type,
+    /// so the source-grain rules (P013–P017) can judge its latest delivery
+    /// against them. `None` skips them — a caller with no published config has
+    /// no record key to check — and they never run on another subject, whose
+    /// rows are not one source's delivery.
+    pub grain: Option<SourceGrain<'a>>,
+}
+
+/// What a raw profile needs to check a source against its dataset's grain.
+#[derive(Clone, Copy)]
+pub struct SourceGrain<'a> {
+    pub entity_type: er_config::EntityType,
+    pub spec: &'a er_config::SourceSpec,
 }
 
 /// Profile one corpus stage, record it, and return what was found.
@@ -197,6 +212,7 @@ pub fn run_profile(session: &Session, inputs: &ProfileInputs<'_>) -> Result<Prof
         account,
         captured_at,
         ingest_batch_id,
+        grain,
     } = inputs;
     let started = std::time::Instant::now();
     for relation in [
@@ -257,7 +273,10 @@ pub fn run_profile(session: &Session, inputs: &ProfileInputs<'_>) -> Result<Prof
     // one; `None` means this is the first, which the rules read as "no answer"
     // rather than "nothing changed".
     let previous = previous_profile(session, snapshot, subject.as_str(), &source_system)?;
-    let found = er_profile::findings_against(&paired, &candidates, previous.as_ref());
+    let mut found = er_profile::findings_against(&paired, &candidates, previous.as_ref());
+    if let (Subject::Raw, Some(grain)) = (subject, grain) {
+        found.extend(grain_findings(session, snapshot, &source_system, grain));
+    }
 
     let row_count = shapes.first().map_or(0, |s| s.row_count);
     let duration_ms = i64::try_from(started.elapsed().as_millis()).unwrap_or(i64::MAX);
@@ -326,9 +345,35 @@ pub fn run_profile(session: &Session, inputs: &ProfileInputs<'_>) -> Result<Prof
                 severity: f.severity.as_str(),
                 column_name: f.column_name.clone(),
                 message: f.message.clone(),
+                blocks: f.blocks,
             })
             .collect(),
     })
+}
+
+/// The source-grain findings for a raw profile, best-effort.
+///
+/// Best-effort because they are a second read over the same delivery, and a
+/// profile that measured every column but could not count the record key has
+/// still described the corpus: failing it would throw the shapes away to
+/// report the absence of one more finding. Logged, so "no grain findings" and
+/// "the grain read failed" stay distinguishable to an operator.
+fn grain_findings(
+    session: &Session,
+    snapshot: i64,
+    source: &str,
+    grain: SourceGrain<'_>,
+) -> Vec<Finding> {
+    let shape = crate::grain::grain_of(grain.entity_type);
+    match crate::grain::measure_delivery(session, snapshot, source, grain.spec, shape) {
+        Ok(delivery) => {
+            crate::grain::source_findings(shape, source, grain.spec, &[], delivery.as_ref())
+        }
+        Err(e) => {
+            eprintln!("profile: measuring source {source:?} against its grain failed: {e:#}");
+            Vec::new()
+        }
+    }
 }
 
 /// The tier at which candidate blocking keys are measured.
@@ -651,6 +696,13 @@ fn write_profile(
     let id_lit = profile_run_id.replace('\'', "''");
 
     write_column_profiles(session, &id_lit, &at, shapes, tops)?;
+    // The run is keyed on the corpus digest, so a re-profile of unchanged rows
+    // lands on the SAME run, and the findings MERGE only adds or updates.
+    // Clearing the run first is what keeps a finding the new pass no longer
+    // makes — the config's record key changed, a drift settled — from staying
+    // attached to the run as if it still held.
+    er_entities::profile_finding::delete::for_run(session.connection(), &profile_run_id)
+        .context("clearing the run's previous findings")?;
     write_findings(session, &id_lit, &at, found)?;
     write_candidate_keys(session, &id_lit, &at, candidates)?;
     Ok(profile_run_id)

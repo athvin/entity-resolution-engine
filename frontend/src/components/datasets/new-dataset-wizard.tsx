@@ -11,6 +11,7 @@ import { Label } from "@/components/ui/label";
 import { PageHeader } from "@/components/ui/page-header";
 import { BffRequestError } from "@/lib/api/client";
 import { ProvisionMark, useProvisionWatched } from "@/components/shell/provision-mark";
+import { goldenRecordLabel } from "@/lib/domain/grain";
 import { useCreateDataset, useDataset, type EntityType } from "@/lib/query/datasets";
 import { cn } from "@/lib/utils";
 
@@ -53,6 +54,11 @@ function Provisioning({ org, name }: { org: string; name: string }) {
             {name}
             <ProvisionMark state={state} watched={watched} />
           </CardTitle>
+          {dataset.data && (
+            <p className="text-muted-foreground text-xs" data-testid="dataset-grain">
+              {goldenRecordLabel(dataset.data.entity_type)}
+            </p>
+          )}
           {/* Muted text moves rather than fades (Trap 3). */}
           <CardDescription key={state} className={cn(watched && "motion-safe:animate-rise-in")}>
             {state === "provisioning"
@@ -192,12 +198,23 @@ export function NewDatasetWizard({ org }: { org: string }) {
                 <span>
                   <span className="block text-sm font-medium">{option.label}</span>
                   <span className="text-muted-foreground block text-xs">{option.blurb}</span>
+                  {/* The grain, said where it is chosen (#1612): what one
+                      golden record will be, and so what every source must
+                      deliver one row of. */}
+                  <span
+                    className="text-brand-ink mt-1 block font-mono text-[11px]"
+                    data-testid={`grain-${option.value}`}
+                  >
+                    {goldenRecordLabel(option.value)}
+                  </span>
                 </span>
               </label>
             ))}
           </div>
           <p className="text-muted-foreground text-xs">
-            Fixed at creation: the published config and every model must agree with it.
+            This is the dataset&apos;s grain, fixed at creation. Every source is checked against it
+            — one row per entity, a record key that names one row — and the published config and
+            every model must agree with it.
           </p>
         </fieldset>
         {error && (

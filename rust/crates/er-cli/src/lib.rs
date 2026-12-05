@@ -22,6 +22,7 @@ mod dictionary;
 mod pair_budget;
 pub use dictionary::{parse_dictionary_csv, read_dictionary_file};
 pub mod golden_task;
+pub mod grain;
 pub mod profile;
 pub mod related;
 
@@ -5311,6 +5312,15 @@ fn auto_profile_delivery(
         account: !config.entity_type.is_person(),
         captured_at: ingested_at,
         ingest_batch_id: Some(&batch_id),
+        // The delivery just landed under this config, so its key and mapping
+        // are the ones to check it against (#1612).
+        grain: config
+            .sources
+            .get(source)
+            .map(|spec| crate::profile::SourceGrain {
+                entity_type: config.entity_type,
+                spec,
+            }),
     };
     if let Err(e) = crate::profile::run_profile(session, &inputs) {
         eprintln!("run {run_id}: profiling the {source} delivery failed: {e:#}");
@@ -5367,6 +5377,7 @@ fn auto_profile_standardized(session: &Session, config: &Config, run_id: &str, r
         // Not a delivery: this describes the whole standardized corpus, which
         // every source contributed to.
         ingest_batch_id: None,
+        grain: None,
     };
     if let Err(e) = crate::profile::run_profile(session, &inputs) {
         eprintln!("run {run_id}: profiling the standardized corpus failed: {e:#}");

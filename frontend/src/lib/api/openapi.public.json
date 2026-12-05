@@ -2973,6 +2973,9 @@
           "501": {
             "$ref": "#/components/responses/Error501"
           },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          },
           "default": {
             "description": "Application error. Request-extractor or infrastructure rejections may use a different body.",
             "content": {
@@ -16384,7 +16387,8 @@
         "required": [
           "valid",
           "problems",
-          "changed_blocks"
+          "changed_blocks",
+          "findings"
         ],
         "properties": {
           "changed_blocks": {
@@ -16400,6 +16404,13 @@
               "null"
             ],
             "description": "The canonical document's hash, the value a run records as the config\nit executed under; null when the YAML does not load."
+          },
+          "findings": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SourceFinding"
+            },
+            "description": "Each source checked against the dataset's grain — its record key, its\nmapping and how many rows its latest delivery carries per entity\n(#1612). A `blocking` finding is also listed in `problems` and makes the\ndocument invalid; the rest are advisory."
           },
           "problems": {
             "type": "array",
@@ -21103,6 +21114,48 @@
           "scored_at": {
             "type": "string",
             "description": "Naive lake text (`YYYY-MM-DD HH:MM:SS[.ffffff]`), not RFC 3339."
+          }
+        }
+      },
+      "SourceFinding": {
+        "type": "object",
+        "description": "One source checked against its dataset's grain (`config/validate`, #1612).\n\nThe codes are the profile-findings registry's (P013–P017), the same ones a\nraw profile of the source stores, so a finding seen at validation and the\none on the source's profile are the same rule saying the same thing.",
+        "required": [
+          "source",
+          "code",
+          "severity",
+          "blocking",
+          "column_name",
+          "message",
+          "detail"
+        ],
+        "properties": {
+          "blocking": {
+            "type": "boolean",
+            "description": "True when the finding makes the document invalid: publish refuses it."
+          },
+          "code": {
+            "type": "string",
+            "description": "The registry code, e.g. `P013`."
+          },
+          "column_name": {
+            "type": "string",
+            "description": "The delivered column, or the attribute, it is about."
+          },
+          "detail": {
+            "description": "The measurements behind the message: counts and column names, never\na delivered value."
+          },
+          "message": {
+            "type": "string",
+            "description": "One sentence carrying its numbers and its remedy."
+          },
+          "severity": {
+            "type": "string",
+            "description": "`error`, `warning` or `info`."
+          },
+          "source": {
+            "type": "string",
+            "description": "The config source it is about."
           }
         }
       },

@@ -3,7 +3,7 @@
 > **Generated** from the registry in `rust/crates/er-profile/src/rules/`.
 > Do not hand-edit — `er-profile`'s own test byte-compares this file.
 
-A profile describes a corpus; a finding says what about it is worth acting on. Nothing here refuses or gates a dataset — whether a 70%-empty column is a defect or simply how that source works is the data owner's call, so every rule reports and none blocks.
+A profile describes a corpus; a finding says what about it is worth acting on. Almost nothing here refuses a dataset — whether a 70%-empty column is a defect or simply how that source works is the data owner's call, so a rule reports rather than blocks. The exception is a source whose record key would lose rows (a repeated or blank key): those rules are marked **blocks**, and `config/validate` and publish refuse the config until the key is fixed.
 
 ## Contents
 
@@ -21,6 +21,11 @@ A profile describes a corpus; a finding says what about it is worth acting on. N
 | P010 | info | the most selective usable blocking key is named with its cost |
 | P011 | warning | a column's fill rate dropped enough to cost real matching reach |
 | P012 | warning | a column appeared or disappeared since the previous profile |
+| P013 | error, blocks | a source's record key is unique within a delivery |
+| P014 | error, blocks | a source's record key column is delivered and populated on every row |
+| P015 | warning | a source delivers about one row per entity of the dataset's grain |
+| P016 | error, blocks | a source maps each canonical attribute from exactly one column |
+| P017 | warning | every column a source mapping names is in the source's latest delivery |
 
 ## P001 — a profiled column holds at least one value
 
@@ -141,3 +146,53 @@ What this does NOT fire on is the obvious guess, and the distinction was measure
 **Quiet on:** (Nothing to report: the delivery carried the same columns as the one before it.)
 
 **Fires on:** `phone_e164` was in the previous profile and is absent from this one — any comparison or blocking rule naming it now has nothing to read.
+
+## P013 — a source's record key is unique within a delivery
+
+*error, blocks*
+
+A record's identity is `source:id`, where the id comes from the column the source mapping names as `record_id_column`. When two rows of one delivery carry the same id they are the same record as far as every later stage is concerned: standardization keeps one version and the other row is gone — no error at ingest, no gap in a count anyone reads, just fewer records than were sent. That is why this rule blocks a publish rather than advising: everything downstream of a lost row is computed without it. The check is scoped to the source's LATEST delivery because the same key arriving again in a later delivery is an update, which is correct. The finding counts the repeated keys and the rows they cover and never lists the keys themselves — a record key is often an email or a customer number, and the count is all the remedy needs.
+
+**Quiet on:** `AccountId` keys source `crm`: 1000 rows in its latest delivery, 1000 distinct keys.
+
+**Fires on:** `Email` keys source `contacts`, but 37 key values each appear on more than one row (84 of 1000 rows). Rows that share a key collapse into one record and the others are lost without an error.
+
+## P014 — a source's record key column is delivered and populated on every row
+
+*error, blocks*
+
+Ingest refuses a delivery with a row it cannot key, so a record-key column that the export does not carry, or leaves blank on some rows, fails every run against that source — minutes after the person who chose the column has moved on, in a job receipt rather than where the choice was made. The rule reads the latest delivery against the column the config names, which is what makes it useful before a publish: a draft that switches `record_id_column` to a column the data does not support is refused at validation instead of at the next import. Blank is counted apart from absent because the remedies differ — a misspelled column name is fixed in the mapping, a sparsely filled one in the source system.
+
+**Quiet on:** `AccountId` keys source `crm` and is populated on all 1000 rows of its latest delivery.
+
+**Fires on:** `CustomerNo` keys source `erp`, but it is blank on 12 of 1000 rows — a row without a key cannot be ingested or addressed.
+
+## P015 — a source delivers about one row per entity of the dataset's grain
+
+*warning*
+
+An account dataset ends in one golden record per account. Feed it a contacts export and every company arrives as many rows, so what the engine merges are colleagues, and the golden record is a blend of five people's phone numbers attached to one company. Nothing fails — the run is green and the merge rate looks excellent — which is why it has to be said before the run. The signal is the column that identifies one entity at the grain (domain or company name for an account, email for a person) repeating in the latest delivery: three rows per value on its own, or one and a half when the delivery also carries columns shaped like a finer grain (a first name, a job title) in an account dataset. It warns rather than blocks because heavy duplication of the right grain looks the same from the counts — resolving duplicates is the product — and a gate that refused a genuinely messy accounts file would be a gate people learn to route around. The finding names the repeating column and the corroborating ones, so the reader can tell which case they are in.
+
+**Quiet on:** Source `crm` in an account dataset: `Website` (domain) carries 980 distinct values over 1000 rows — 1.02 rows per account.
+
+**Fires on:** Source `contacts` in an account dataset: `Company` (company_name) repeats 8.3 rows per value (1000 rows, 120 distinct) and the delivery carries person columns `FirstName`, `LastName`, `Title` — one row per contact, not one per account.
+
+## P016 — a source maps each canonical attribute from exactly one column
+
+*error, blocks*
+
+A source mapping is a YAML map from canonical attribute to delivered column, and a YAML map that names a key twice does not fail to parse: the loader keeps the last entry and drops the rest without a word. So a mapping written as `email: Email` and, further down, `email: WorkEmail` matches on the work address alone, and the author — who wrote both lines — has no way to find out. The parsed config cannot see this, because by then the first line is gone; the rule reads the document text, which is why it runs at validation and publish and never in a profile. It blocks because the document says two things and the engine does one of them; the fix is to choose, or to clean the second column into the first with a transform.
+
+**Quiet on:** Source `crm` maps `email: Email` once.
+
+**Fires on:** Source `crm` maps `email` twice, to `Email` and then `WorkEmail` — YAML keeps the last, so `Email` is silently ignored.
+
+## P017 — every column a source mapping names is in the source's latest delivery
+
+*warning*
+
+A mapping that names a column the export does not carry is not an error anywhere in the pipeline: ingest stores what arrived, standardization reads the missing column as empty, and the attribute is blank for every record from that source. The standardized profile eventually reports an empty column, one mapping away from the cause and with no source named. This rule says it at the source, against the latest delivery, naming the attribute and the column — almost always a spelling or a header that changed upstream. It warns rather than blocks because a source can legitimately stop sending a field, and the profile's own drift rules already say when it did.
+
+**Quiet on:** Source `crm` maps `phone: Phone` and its latest delivery has a `Phone` column.
+
+**Fires on:** Source `crm` maps `phone` to `Phone_Nbr`, but its latest delivery has no such column — `phone` will be empty for every row from this source.

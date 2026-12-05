@@ -4,4 +4,5 @@
 //! `dedupe-core/tests/main.rs`, which explains the same arrangement at length.
 
 mod fixtures;
+mod grain;
 mod reference_doc;

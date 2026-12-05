@@ -2972,6 +2972,13 @@ export interface components {
              *     it executed under; null when the YAML does not load.
              */
             config_hash?: string | null;
+            /**
+             * @description Each source checked against the dataset's grain — its record key, its
+             *     mapping and how many rows its latest delivery carries per entity
+             *     (#1612). A `blocking` finding is also listed in `problems` and makes the
+             *     document invalid; the rest are advisory.
+             */
+            findings: components["schemas"]["SourceFinding"][];
             /** @description Every reason publish would refuse it, each naming what to change. */
             problems: string[];
             /**
@@ -4955,6 +4962,32 @@ export interface components {
             run_id: string;
             /** @description Naive lake text (`YYYY-MM-DD HH:MM:SS[.ffffff]`), not RFC 3339. */
             scored_at: string;
+        };
+        /**
+         * @description One source checked against its dataset's grain (`config/validate`, #1612).
+         *
+         *     The codes are the profile-findings registry's (P013–P017), the same ones a
+         *     raw profile of the source stores, so a finding seen at validation and the
+         *     one on the source's profile are the same rule saying the same thing.
+         */
+        SourceFinding: {
+            /** @description True when the finding makes the document invalid: publish refuses it. */
+            blocking: boolean;
+            /** @description The registry code, e.g. `P013`. */
+            code: string;
+            /** @description The delivered column, or the attribute, it is about. */
+            column_name: string;
+            /**
+             * @description The measurements behind the message: counts and column names, never
+             *     a delivered value.
+             */
+            detail: unknown;
+            /** @description One sentence carrying its numbers and its remedy. */
+            message: string;
+            /** @description `error`, `warning` or `info`. */
+            severity: string;
+            /** @description The config source it is about. */
+            source: string;
         };
         /** @description One source's share of a run's duplication. */
         SourceInsight: {
@@ -7786,6 +7819,7 @@ export interface operations {
             404: components["responses"]["Error404"];
             500: components["responses"]["Error500"];
             501: components["responses"]["Error501"];
+            503: components["responses"]["Error503"];
             /** @description Successful response. */
             "2XX": {
                 headers: {

@@ -262,6 +262,49 @@ async fn a_tenant_admin_configures_its_own_dataset() {
             "{needle}: {problems:?}"
         );
     }
+    // #1612: every answer carries the per-source grain findings, and a valid
+    // document has none that block.
+    assert!(
+        ok["findings"]
+            .as_array()
+            .is_some_and(|f| f.iter().all(|f| f["blocking"] == false)),
+        "{ok}"
+    );
+    // A mapping that names an attribute twice still parses — the map keeps
+    // the last column — so it is refused from the document text, coded and
+    // counted as a blocking finding, and listed among the problems too.
+    let doubled = YAML.replacen(
+        "      email:        email_address\n",
+        "      email:        email_address\n      email:        work_email\n",
+        1,
+    );
+    let twice = validate(doubled.clone()).await;
+    assert_eq!(twice["valid"], false, "{twice}");
+    let p016: Vec<&Value> = twice["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|f| f["code"] == "P016")
+        .collect();
+    assert_eq!(p016.len(), 1, "{twice}");
+    assert_eq!(p016[0]["blocking"], true, "{twice}");
+    assert_eq!(p016[0]["source"], "crm", "{twice}");
+    assert_eq!(p016[0]["column_name"], "email", "{twice}");
+    assert!(
+        p016[0]["message"]
+            .as_str()
+            .unwrap()
+            .contains("so `email_address` is silently ignored"),
+        "{twice}"
+    );
+    assert!(
+        twice["problems"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|p| p.as_str().unwrap().contains("(P016)")),
+        "{twice}"
+    );
     let unparsable = validate("sources: [".to_owned()).await;
     assert_eq!(unparsable["valid"], false, "{unparsable}");
     assert!(unparsable["config_hash"].is_null(), "{unparsable}");
@@ -325,6 +368,29 @@ async fn a_tenant_admin_configures_its_own_dataset() {
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{refused}");
     assert!(
         refused["detail"].as_str().unwrap().contains("givn_name"),
+        "{refused}"
+    );
+    // And the coded grain refusal, the same way (#1612).
+    let (status, created) = call(
+        &router,
+        "POST",
+        &format!("{base}/config/versions"),
+        &admin,
+        Some(json!({ "yaml": doubled })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    let (status, refused) = call(
+        &router,
+        "POST",
+        &format!("{base}/config/versions/{}/publish", created["version"]),
+        &admin,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{refused}");
+    assert!(
+        refused["detail"].as_str().unwrap().contains("(P016)"),
         "{refused}"
     );
 
