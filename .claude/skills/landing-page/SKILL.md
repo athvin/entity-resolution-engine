@@ -337,22 +337,23 @@ scroll position cannot wait for a decision.
     never-match rule, as `resolve_review` does; each call fills that pair's
     slot in the rule list beside the stack and changes the entity count, and
     each slot carries Take back (rules can be deleted). Focus moves to Merge
-    after a take-back or an accept, so the keyboard is never stranded.
+    after a take-back or an undo, so the keyboard is never stranded.
   - A member that joined above auto-join and does not belong: select it and
     unmerge, which writes one never-match rule against a kept member, as
     `unmerge_entity` does.
-- **You decide, or Let AI help.** The switch puts an illustrative
-  recommendation (verdict, "% sure", one-line reason) on each pair, as the
-  product's adjudicator returns one. The visitor accepts it, accepts every
-  confident one in one click, or overrides it; the pair the AI is not sure
-  about stays with them. Today the AI only recommends, so turning it on and
-  time passing write nothing: only a press does, and every call is credited to
-  "You". `marketing-audit-model.test.ts` fails on copy where the AI decides,
-  merges or acts, and on a reducer that lets it. When #1613 ships "AI decides
-  within your policy", change the copy and those tests together.
-- **Controls.** "Play it for me" makes the usual choices (AI on, the confident
-  recommendations accepted, the unsure pair kept separate, then the unmerge),
-  and the step rail jumps, filling in any call it skips.
+- **You decide, or Let AI decide.** The switch is the dataset's review policy
+  (#1613): off by default, or AI deciding at a floor the film shows (85%; the
+  product's default is 90%, and /features/review lets a visitor move it). On,
+  it decides the pairs answered at or over the floor, as `disposition` does:
+  each slot says "Decided by AI" with its confidence, the history line carries
+  a short reason, and Undo hands the pair back for good. The pair AI is not
+  sure about stays with the visitor. AI decisions are derived from the switch,
+  never stored, so turning it off hands them back and time decides nothing.
+  `marketing-audit-model.test.ts` lets copy say the AI acted only while the
+  policy is on, and only about a pair it decided.
+- **Controls.** "Play it for me" makes the usual choices (AI deciding, so the
+  two sure pairs are decided; the unsure pair kept separate; then the
+  unmerge), and the step rail jumps, filling in any call it skips.
 - **Layout.** Its four shots share one grid cell, so the window never changes
   height as it cuts; TrailBridges measures the stage. Inactive shots are
   `inert` and `aria-hidden`.
@@ -362,7 +363,8 @@ scroll position cannot wait for a decision.
 - **Its height never changes.** Every shot draws one structure in every state,
   and the status line, the history and each rule slot reserve their longest
   content. A control that exists in only one mode still has its slot in both:
-  the Accept button's row grew the phone window 24px when AI was turned on.
+  the old Accept button's row grew the phone window 24px when AI was turned
+  on, and the policy's floor now holds that slot in both modes.
 - **Nothing in its flow is swapped at hydration.** When React replaces an
   in-flow element (a `<span>` becoming a `<button>`), WebKit moves a reader
   parked at the foot of the page, even though the page height is unchanged.

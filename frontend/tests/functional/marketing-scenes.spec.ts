@@ -1410,10 +1410,10 @@ test.describe("the home audit", () => {
     await expect(audit.getByText(/Kept apart by your never-match rule, as E-2077/)).toBeVisible();
   });
 
-  // Every decision from the keyboard alone: turning AI on, accepting the
-  // confident recommendations, deciding the pair it left, and taking a call
-  // back. Focus follows the work, so nothing strands the keyboard.
-  test("AI recommends, the person decides, and every call works from the keyboard", async ({
+  // Every decision from the keyboard alone: letting AI decide within the
+  // policy, deciding the pair it left, and undoing one of its decisions.
+  // Focus follows the work, so nothing strands the keyboard.
+  test("AI decides within the policy, the person decides the rest, all from the keyboard", async ({
     page,
   }) => {
     await page.goto("/");
@@ -1423,37 +1423,28 @@ test.describe("the home audit", () => {
     await page.keyboard.press("Enter");
     await expect(audit).toHaveAttribute("data-scene", "call");
 
-    const ai = audit.getByRole("button", { name: "Let AI help" });
+    const ai = audit.getByRole("button", { name: "Let AI decide" });
     await ai.focus();
     await page.keyboard.press("Space");
     await expect(ai).toHaveAttribute("aria-pressed", "true");
-    // Turning AI on writes nothing; it recommends.
-    await expect(entities(page)).toHaveText("6");
+    // The policy decides the two pairs it is sure about, and says so.
+    await expect(entities(page)).toHaveText("5");
     await expect(audit.getByRole("status")).toContainText(
-      "AI recommends merging Meridian Supply, 91% sure",
+      "AI decided 2 pairs at 85% sure or more, each marked as its own and undoable.",
     );
+    await expect(callGroup(page)).toHaveAccessibleName("Your call on Fennick & Rowe");
 
     const merge = audit.getByRole("button", { name: "Merge", exact: true });
     const keep = audit.getByRole("button", { name: "Keep separate" });
-    const accept = audit.getByRole("button", { name: "Accept 2 confident" });
     await page.keyboard.press("Tab");
     await expect(merge).toBeFocused();
-    await page.keyboard.press("Tab");
-    await expect(keep).toBeFocused();
-    await page.keyboard.press("Tab");
-    await expect(accept).toBeFocused();
-    await page.keyboard.press("Enter");
-    await expect(entities(page)).toHaveText("5");
-    await expect(audit.getByRole("status")).toContainText("AI is not sure about Fennick & Rowe");
-    await expect(merge).toBeFocused();
-
     await page.keyboard.press("Tab");
     await expect(keep).toBeFocused();
     await page.keyboard.press("Enter");
     await expect(audit).toHaveAttribute("data-scene", "called");
 
-    const takeBack = audit.getByRole("button", { name: "Take back the call on Meridian Supply" });
-    await takeBack.focus();
+    const undo = audit.getByRole("button", { name: "Undo the AI's decision on Meridian Supply" });
+    await undo.focus();
     await page.keyboard.press("Enter");
     await expect(audit).toHaveAttribute("data-scene", "call");
     await expect(entities(page)).toHaveText("6");
@@ -1462,8 +1453,8 @@ test.describe("the home audit", () => {
     await expect(audit).toHaveAttribute("data-scene", "called");
     await expect(entities(page)).toHaveText("5");
     const history = audit.getByRole("complementary", { name: "History" });
-    await expect(history).toContainText("merged Meridian Supply, as AI recommended");
-    await expect(history).toContainText("kept Fennick & Rowe separate. Never-match rule written.");
+    await expect(history).toContainText("merged Meridian Supply, after undoing the AI's decision");
+    await expect(history).toContainText("kept Fennick & Rowe separate, which AI left to you");
   });
 
   test("the window never changes height as the film cuts or the queue is decided", async ({
@@ -1486,17 +1477,17 @@ test.describe("the home audit", () => {
       await expect(audit).toHaveAttribute("data-step", String(step - 1));
       heights.push(await height());
     }
-    // And through every state of the queue: AI on, accepted, cleared, taken back.
+    // And through every state of the queue: AI deciding, cleared, undone, off again.
     await audit.getByRole("button", { name: "Step 2: Your calls" }).click();
     heights.push(await height());
-    await audit.getByRole("button", { name: "Let AI help" }).click();
-    heights.push(await height());
-    await audit.getByRole("button", { name: "Accept 2 confident" }).click();
+    await audit.getByRole("button", { name: "Let AI decide" }).click();
     heights.push(await height());
     await audit.getByRole("button", { name: "Keep separate" }).click();
     await expect(audit).toHaveAttribute("data-scene", "called");
     heights.push(await height());
-    await audit.getByRole("button", { name: "Take back the call on Wrenfield" }).click();
+    await audit.getByRole("button", { name: "Undo the AI's decision on Wrenfield" }).click();
+    heights.push(await height());
+    await audit.getByRole("button", { name: "You decide" }).click();
     heights.push(await height());
     expect(Math.max(...heights) - Math.min(...heights)).toBeLessThan(1);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(

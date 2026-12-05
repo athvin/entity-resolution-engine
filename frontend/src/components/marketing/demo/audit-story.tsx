@@ -9,7 +9,6 @@ import { AuditDesk, type AuditPress } from "../scene/audit-desk";
 import {
   AUDIT_POSTER,
   allStatuses,
-  confidentPending,
   pendingPairs,
   reduceAudit,
   statusAt,
@@ -27,7 +26,7 @@ import {
 const PLAY = { zone: 3200, called: 3600, unmerged: 2200, holds: 2000 } as const;
 /** How long the two waiting moments take to arrive (audit-desk.css times their entrances). */
 const ENTRANCE = { call: 1400, audit: 1500 } as const;
-/** How long a change in the queue takes to settle: recommendations arriving, a card leaving. */
+/** How long a change in the queue takes to settle: the AI's decisions landing, a card leaving. */
 const SETTLE = 700;
 /** How long "Play it for me" lets a viewer see a choice before it makes it. */
 const PRESS_AFTER = 900;
@@ -40,10 +39,11 @@ type Segment = { duration: number; action: AuditAction | null; press: AuditPress
 /**
  * What the current moment does with time: play for a while and move on, or
  * wait for the visitor. With "Play it for me" on, the two waits become short
- * plays that make the usual choices, one press at a time: turn AI on, accept
- * the confident recommendations, keep the pair it is not sure about separate,
- * then select and unmerge. A wait it arrived at mid-film first lets the
- * moment finish arriving. Time alone never makes a call.
+ * plays that make the usual choices, one press at a time: let AI decide
+ * within the policy (it decides the two pairs it is sure about), keep the pair
+ * it is not sure about separate, then select and unmerge. A wait it arrived at
+ * mid-film first lets the moment finish arriving. Time alone never makes a
+ * call, and the AI decides nothing until the switch is turned on.
  */
 function segmentFor(state: AuditState, autopilotFrom: AuditScene | null): Segment | null {
   const arrival = (scene: "call" | "audit") => (autopilotFrom === scene ? 0 : ENTRANCE[scene]);
@@ -57,12 +57,6 @@ function segmentFor(state: AuditState, autopilotFrom: AuditScene | null): Segmen
           duration: arrival("call") + PRESS_AFTER,
           action: { type: "mode", mode: "ai" },
           press: "ai",
-        };
-      if (confidentPending(state).length > 0)
-        return {
-          duration: SETTLE + PRESS_AFTER,
-          action: { type: "acceptConfident" },
-          press: "accept",
         };
       const [top] = pendingPairs(state);
       if (!top) return null;
@@ -92,11 +86,12 @@ function segmentFor(state: AuditState, autopilotFrom: AuditScene | null): Segmen
 
 /**
  * Home section 06: how a person keeps the last word on what merges. A short
- * film about Meridian Supply with two kinds of decision the visitor makes:
- * the review queue's close pairs in the gray zone between the thresholds
- * (merge or keep separate, alone or with AI recommendations to accept or
- * override, and any call taken back), and a record that joined by itself and
- * does not belong. The stage is AuditDesk; this owns the time.
+ * film about Meridian Supply with two kinds of decision: the review queue's
+ * close pairs in the gray zone between the thresholds (merge or keep
+ * separate, by the visitor, or by AI within the dataset's policy once the
+ * visitor lets it, each AI decision attributed and undoable, and any call
+ * taken back), and a record that joined by itself and does not belong. The
+ * stage is AuditDesk; this owns the time.
  *
  * One clock (`.story-audit-clock`, a WAAPI animation) times each moment, so
  * pausing, scrolling away and switching tabs all hold the same thing the
@@ -289,12 +284,12 @@ export function AuditStory({ onRunning }: { onRunning: (running: boolean) => voi
         <h2>
           Merge, or keep separate.
           <br />
-          <span className="story-muted">Let AI help, and take any call back.</span>
+          <span className="story-muted">Let AI decide the sure ones, and undo any of it.</span>
         </h2>
         <p>
-          The close pairs in the gray zone wait for a call. Make each one yourself, or let AI
-          recommend and accept the confident ones in one click. Every call writes a rule, any of
-          them can be taken back, and a record that joined by mistake can be unmerged.
+          The close pairs in the gray zone wait for a call. Make each one yourself, or let AI decide
+          the ones it is sure about, within your dataset&apos;s policy. Every call writes a rule,
+          any of them can be taken back, and a record that joined by mistake can be unmerged.
         </p>
       </div>
       <div
@@ -318,8 +313,8 @@ export function AuditStory({ onRunning }: { onRunning: (running: boolean) => voi
           onDecide={(pair, call) => {
             act({ type: "decide", pair, call });
           }}
-          onAccept={() => {
-            act({ type: "acceptConfident" });
+          onUndo={(pair) => {
+            act({ type: "undo", pair });
           }}
           onTakeBack={(pair) => {
             act({ type: "takeBack", pair });
@@ -390,10 +385,11 @@ export function AuditStory({ onRunning }: { onRunning: (running: boolean) => voi
         </div>
       </div>
       <p className="story-caption">
-        Illustrative records and recommendations. Each call is kept as an always-match or
-        never-match rule. AI recommendations are off until your organization turns them on, and they
-        only recommend: a person accepts or overrides each one. A correction changes the grouping;
-        it does not retrain the matching model.
+        Illustrative records and AI answers. Each call is kept as an always-match or never-match
+        rule. AI decides only where a dataset&apos;s policy lets it: off by default, stopped when
+        your organization turns AI off, and every decision marked as the AI&apos;s, with its
+        reasons, and undoable. It runs on DupeZero&apos;s AI key, so ask us to switch it on. A
+        correction changes the grouping; it does not retrain the matching model.
       </p>
       <a href="#usage" className="story-next">
         Next / See what it costs <span aria-hidden="true">↓</span>
