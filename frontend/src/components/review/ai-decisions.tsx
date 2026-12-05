@@ -48,7 +48,12 @@ export function AiDecisionRow({ decision, canUndo, busy, failure, onUndo }: AiDe
   const { glyph: Glyph, words } = resolutionOf(decision);
   const undone = decision.overridden_at !== null;
   return (
-    <Card className={cn(undone && "opacity-60")} data-testid={`ai-decision-${decision.review_id}`}>
+    // Undone is said in words below and drawn as a dashed edge — never by
+    // fading the card, which takes its text under the contrast floor.
+    <Card
+      className={cn(undone && "border-dashed")}
+      data-testid={`ai-decision-${decision.review_id}`}
+    >
       <CardContent className="flex flex-col gap-2 p-3">
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
           <Sparkles className="size-3.5 shrink-0" aria-hidden />
