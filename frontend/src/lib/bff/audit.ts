@@ -55,3 +55,26 @@ export async function writeAudit(
     console.info(JSON.stringify({ event: "er.audit.impersonation", action }));
   }
 }
+
+/**
+ * An audit row for a sign-in attempt that never became a session (#1399):
+ * a failed Google sign-in. `user_id` is NOT NULL, so the actor is the account
+ * when one is known (a disabled account, a link attempt) and the literal
+ * `anonymous` otherwise. The detail carries a reason code only — never a token,
+ * a code, or an email address.
+ */
+export async function writeAnonymousAudit(
+  action: string,
+  detail: Record<string, unknown>,
+  userId: string | null = null,
+): Promise<void> {
+  const database = await db();
+  await database.insert(schema.audit).values({
+    id: ulid().toLowerCase(),
+    userId: userId ?? "anonymous",
+    actingRole: "anonymous",
+    action,
+    detail,
+    traceId: traceIdOf(currentRequestContext()?.traceparent),
+  });
+}

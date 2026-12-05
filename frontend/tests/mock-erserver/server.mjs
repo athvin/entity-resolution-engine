@@ -15,6 +15,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { encodeAccountGolden, encodePersonGolden } from "./arrow.mjs";
+import { handleOidc } from "./oidc.mjs";
 import { parse as parseYaml } from "yaml";
 
 const PORT = Number(process.env.MOCK_ERSERVER_PORT ?? 8010);
@@ -2278,6 +2279,9 @@ const server = http.createServer((req, res) => {
     // that has nothing to do with the code under test. The real handler reports
     // its backing store, so this does too.
     if (path === "/readyz") return send(res, 200, { ready: true, store: "mock", reason: null });
+
+    // ---- the mock Google (ERWEB_OIDC_GOOGLE_ISSUER points here, #1399) ------
+    if (path.startsWith("/oidc/") && (await handleOidc(req, res, url, PORT))) return;
 
     // ---- scripted Anthropic endpoint (ANTHROPIC_BASE_URL points here) ------
     // Turn 1 (no tool_result yet): a get_metrics tool_use. Turn 2: the answer.

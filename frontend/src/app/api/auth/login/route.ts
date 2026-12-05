@@ -3,6 +3,7 @@ import { NextResponse } from "next/server";
 import { ulid } from "ulidx";
 import { z } from "zod";
 
+import { landingPath } from "@/lib/auth/landing";
 import { verifyPassword } from "@/lib/auth/password";
 import { createSession, SESSION_COOKIE, sessionCookieOptions } from "@/lib/auth/session";
 import { BffFailure, respond } from "@/lib/bff/proxy";
@@ -38,27 +39,10 @@ export async function POST(request: Request): Promise<NextResponse> {
       userId: user.id,
       actingRole: user.isSuperAdmin ? "super_admin" : "user",
       action: "auth.login",
-      detail: {},
+      detail: { method: "password" },
     });
 
-    // Default landing: the first membership; super admins fall back to the
-    // first registered workspace, or the admin console on a fresh install.
-    const memberships = await database
-      .select({ org: schema.orgMembers.org })
-      .from(schema.orgMembers)
-      .where(eq(schema.orgMembers.userId, user.id))
-      .orderBy(schema.orgMembers.org)
-      .limit(1);
-    let target = memberships[0] ? `/${memberships[0].org}` : null;
-    if (!target && user.isSuperAdmin) {
-      const registered = await database.select().from(schema.orgsRegistry).limit(1);
-      target = registered[0] ? `/${registered[0].org}` : "/admin";
-    }
-
-    const response = NextResponse.json({
-      ok: true,
-      redirect: target ?? "/login?error=no-workspace",
-    });
+    const response = NextResponse.json({ ok: true, redirect: await landingPath(user) });
     response.cookies.set(SESSION_COOKIE, token, sessionCookieOptions());
     return response;
   });

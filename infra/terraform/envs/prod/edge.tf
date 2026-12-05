@@ -445,7 +445,9 @@ resource "aws_lb_listener" "http_redirect" {
 # non-negotiable rules are rate-based." The frontend exposes unauthenticated
 # paths, and three of them accept unauthenticated WRITES with no in-app rate
 # limiting anywhere — `/api/auth/login`, `/api/auth/password-reset` (which also
-# sends email) and `/api/invites`. Those three get rules.
+# sends email) and `/api/invites`. Those three get rules, and so does Google
+# sign-in's `/api/auth/sso/*` (#1399): unauthenticated by definition, and each
+# callback makes outbound calls to Google on the request's behalf.
 #
 # The thresholds differ on purpose, by what abuse costs:
 #   - login            — credential stuffing; generous enough for an office
@@ -456,6 +458,8 @@ resource "aws_lb_listener" "http_redirect" {
 #                        request is to retry.
 #   - invites          — sends email too, but only plausibly in bursts by a real
 #                        admin onboarding a team.
+#   - sso              — the login rule's twin: a sign-in is two requests here
+#                        (start, callback), so the same budget per address.
 #
 # Managed rule groups (#921), in two grades:
 #
@@ -476,11 +480,11 @@ resource "aws_lb_listener" "http_redirect" {
 #     fired on a legitimate request, per #921's acceptance.
 #
 # Capacity: the ACL's 1500 WCU default ceiling against 25 (IP reputation) +
-# 700 (Common) + 200 (KnownBadInputs) + 2 apiece for the four rate rules (the
-# three paths, and the API hostname since #1527) = 933.
+# 700 (Common) + 200 (KnownBadInputs) + 2 apiece for the five rate rules (the
+# four paths, and the API hostname since #1527) = 935.
 
 locals {
-  # One shape for all three rules; only name, path and limit vary.
+  # One shape for every path rule; only name, path and limit vary.
   waf_rate_rules = {
     login = {
       priority = 10
@@ -496,6 +500,11 @@ locals {
       priority = 30
       path     = "/api/invites"
       limit    = 50
+    }
+    sso = {
+      priority = 15
+      path     = "/api/auth/sso/"
+      limit    = 100
     }
   }
 }

@@ -14,6 +14,8 @@ const ds = (org: string, dataset: string) => ["org", org, "ds", dataset] as cons
 
 export const queryKeys = {
   session: () => ["session"] as const,
+  /** Your own sign-in methods (#1399): user-scoped, so no org in the key. */
+  identities: () => ["identities"] as const,
   org: (org: string) => ["org", org] as const,
   /** The dataset-rooted prefix itself — for prefix invalidations across every
    * surface of one dataset (a merge changes goldens AND entities). */
