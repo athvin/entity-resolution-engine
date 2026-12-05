@@ -57,7 +57,7 @@ export default function ReviewPage() {
             },
             {
               title: "Ask for a second opinion",
-              body: "If your organisation turns on AI features, ask an AI model for a recommendation with its reasons. It only suggests; a person still decides.",
+              body: "If your organisation turns on AI features, ask an AI model for a recommendation with its reasons. A dataset can also let AI decide the pairs it is sure about, at a confidence you set; each decision is marked as the AI's and can be undone.",
             },
           ]}
         />

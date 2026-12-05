@@ -64,7 +64,7 @@ export default function SecurityPage() {
           items={[
             "Admins can see an audit log of actions in their organisation, kept for at least 400 days.",
             "Every golden record keeps the history of how it was formed and changed.",
-            "AI features are off unless your organisation turns them on, and an AI recommendation never acts by itself.",
+            "AI features are off unless your organisation turns them on. AI decides a review pair only where a dataset's review policy allows it, and every such decision is logged under the AI's name with its reasons and can be undone.",
           ]}
         />
       </Section>
