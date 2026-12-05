@@ -17900,8 +17900,7 @@ async fn undo_ai_decision(
         json!({ "type": "retract_assertion", "assertion_id": assertion_id }),
         json!({ "type": "reopen_review", "review_id": review_id }),
     ] {
-        match pg::stage_action(&client, &org_row.id, Some(&d.id), &action, &principal.actor).await
-        {
+        match pg::stage_action(&client, &org_row.id, Some(&d.id), &action, &principal.actor).await {
             Ok(id) => action_ids.push(id),
             Err(e) => return pg_err(e),
         }
