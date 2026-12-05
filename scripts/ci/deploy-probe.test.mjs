@@ -142,3 +142,22 @@ test("a flip mark proves the crossing even when both colours ran one web build",
   const failed = summarize({ ...oneBuild, marks, tally: { doc: { ok: 1, fail: 1 } }, failures: [{ t: "2026-12-05T00:01:40Z", check: "doc" }] });
   assert.equal(failed.failures[0].phase, "retire");
 });
+
+test("runs as main through a symlink, as a ConfigMap mounts it", async () => {
+  // A ConfigMap volume exposes each key as a symlink into `..data/`. Node
+  // resolves the symlink for import.meta.url, so a main-check comparing it
+  // with argv[1] was false in the cluster and the probe exited 0 having done
+  // nothing at all — the one failure mode that reads as a pass.
+  const { mkdtempSync, mkdirSync, copyFileSync, symlinkSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join: j } = await import("node:path");
+  const { spawnSync } = await import("node:child_process");
+  const dir = mkdtempSync(j(tmpdir(), "probe-cm-"));
+  mkdirSync(j(dir, "..data"));
+  copyFileSync(new URL("./deploy-probe.mjs", import.meta.url), j(dir, "..data", "deploy-probe.mjs"));
+  symlinkSync(j("..data", "deploy-probe.mjs"), j(dir, "deploy-probe.mjs"));
+  const verdict = JSON.stringify(summarize({ ...base, tally: { doc: { ok: 1, fail: 1 } }, failures: [{ check: "doc" }] }));
+  const r = spawnSync(process.execPath, [j(dir, "deploy-probe.mjs"), "report", verdict], { encoding: "utf8", env: { ...process.env, GITHUB_STEP_SUMMARY: "" } });
+  assert.match(r.stdout, /Deploy probe: fail/, `stdout=${r.stdout} stderr=${r.stderr}`);
+  assert.equal(r.status, 1);
+});
