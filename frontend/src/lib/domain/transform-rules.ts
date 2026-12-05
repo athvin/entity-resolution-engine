@@ -200,3 +200,24 @@ export function suggestedRules(
   }
   return out;
 }
+
+/**
+ * A source analysis' cleanup proposals (#1614) for one attribute, as builder
+ * suggestions (#1698). Each proposal is already the config's own rule shape
+ * (`{"op": "trim"}`, `{"op": "strip", "chars": "()-"}`), so it goes into the
+ * draft exactly as the builder's own form would write it — and, like every
+ * suggestion, only when a person presses it.
+ */
+export function analysisSuggestions(
+  cleanup: readonly { attribute: string; rule: TransformRule; reason: string }[],
+  attribute: string,
+): RuleSuggestion[] {
+  return cleanup
+    .filter((item) => item.attribute === attribute)
+    .map((item, index) => ({
+      id: `analysis-${String(index)}`,
+      label: `Suggested: ${describeRule(item.rule)}`,
+      reason: item.reason,
+      rules: [item.rule],
+    }));
+}

@@ -94,8 +94,32 @@ describe("a source analysis", () => {
     render(<AnalysisNotes analysis={analysis()} />);
     const cleanup = screen.getByTestId("analysis-cleanup");
     expect(cleanup).toHaveTextContent('strip "()- "');
-    expect(cleanup).toHaveTextContent("transforms");
+    expect(cleanup).toHaveTextContent("transform builder");
     expect(ruleText({ op: "trim" })).toBe("trim");
+  });
+
+  it("links each cleanup rule to the transform builder for a delivered source", () => {
+    render(
+      <AnalysisNotes
+        analysis={analysis()}
+        builderHref={(attribute) =>
+          `/acme/default/settings/config?transform_attribute=${attribute}`
+        }
+      />,
+    );
+    expect(screen.getByTestId("analysis-cleanup-try-phone")).toHaveAttribute(
+      "href",
+      "/acme/default/settings/config?transform_attribute=phone",
+    );
+    expect(screen.getByTestId("analysis-cleanup")).toHaveTextContent("before you add it");
+  });
+
+  it("says cleanup in words only for a sample, which is not a source yet", () => {
+    render(<AnalysisNotes analysis={analysis({ source: null })} />);
+    expect(screen.queryByTestId("analysis-cleanup-try-phone")).toBeNull();
+    expect(screen.getByTestId("analysis-cleanup")).toHaveTextContent(
+      "Once this source has delivered",
+    );
   });
 
   it("shows nothing for a source that fits and needs no cleanup", () => {

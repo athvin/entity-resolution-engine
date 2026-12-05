@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   BUILDER_OPS,
+  analysisSuggestions,
   describeRule,
   ruleFromForm,
   suggestedRules,
@@ -92,5 +93,29 @@ describe("transform rules", () => {
     const suggested = suggestedRules([], "Phone", "phone");
     expect(suggested).toHaveLength(1);
     expect(suggested[0]?.rules).toEqual([{ op: "strip", chars: "()-. " }]);
+  });
+});
+
+describe("a source analysis' cleanup in the builder (#1698)", () => {
+  const cleanup = [
+    { attribute: "phone", rule: { op: "strip", chars: "()- " }, reason: "Punctuation varies." },
+    { attribute: "domain", rule: { op: "lower" }, reason: "Letter case varies." },
+    { attribute: "phone", rule: { op: "trim" }, reason: "Values are padded." },
+  ];
+
+  it("offers the proposals for the field on screen, each as the rule it is", () => {
+    const offered = analysisSuggestions(cleanup, "phone");
+    expect(offered.map((s) => s.rules)).toEqual([
+      [{ op: "strip", chars: "()- " }],
+      [{ op: "trim" }],
+    ]);
+    expect(offered[0]?.label).toBe(`Suggested: ${describeRule({ op: "strip", chars: "()- " })}`);
+    expect(offered[0]?.reason).toBe("Punctuation varies.");
+    expect(new Set(offered.map((s) => s.id)).size).toBe(2);
+  });
+
+  it("offers nothing for a field the analysis proposed nothing for", () => {
+    expect(analysisSuggestions(cleanup, "email")).toEqual([]);
+    expect(analysisSuggestions([], "phone")).toEqual([]);
   });
 });

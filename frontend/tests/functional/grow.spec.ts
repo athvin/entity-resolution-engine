@@ -302,6 +302,31 @@ test.describe("config studio", () => {
     await expect(page.getByTestId("publish-button")).toContainText("tier A");
   });
 
+  // #1698: a source's analysis proposes cleanup; "try it" opens the transform
+  // builder on that source and field with the proposal offered, and pressing
+  // it puts the rule in the draft — nothing publishes here.
+  test("a source analysis' cleanup opens in the transform builder as a draft rule", async ({
+    page,
+    isMobile,
+  }, testInfo) => {
+    test.skip(isMobile, "identical control; keep the matrix lean");
+    const org = wizardOrg(testInfo.project.name);
+    await login(page, USERS.admin);
+    await page.goto(`/${org}/${DS}/sources`);
+    await page.getByTestId("source-crm-analyse").click();
+    await page.getByTestId("analysis-cleanup-try-email").click();
+    await page.waitForURL(/transform_source=crm&transform_attribute=email/);
+
+    const builder = page.getByTestId("transform-builder");
+    await expect(builder.getByTestId("transform-source")).toHaveValue("crm");
+    await expect(builder.getByTestId("transform-attribute")).toHaveValue("email");
+    const offered = builder.getByTestId("transform-suggestion-analysis-0");
+    await expect(offered).toContainText("lower-case");
+    await offered.click();
+    await expect(builder.getByTestId("transform-rule-0")).toContainText("lower-case");
+    await expect(page.getByTestId("publish-button")).toContainText("tier C");
+  });
+
   // #1615: a cleanup rule is written against real raw values and its effect is
   // seen before publishing. The per-project wizard org's config maps crm's
   // email, so the builder has a column to sample; nothing here publishes.
