@@ -28,7 +28,8 @@ export const SHARE_IMAGE = {
  */
 export const PAGE_UPDATED: Readonly<Record<string, string>> = {
   "/": "2026-12-03",
-  "/product": "2026-12-02",
+  "/product": "2026-12-05",
+  "/features/data-prep": "2026-12-05",
   "/features/matching": "2026-12-05",
   "/features/review": "2026-12-05",
   "/features/golden-records": "2026-12-05",

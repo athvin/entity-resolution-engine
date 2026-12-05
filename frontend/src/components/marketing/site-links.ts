@@ -66,6 +66,7 @@ export const RESOURCE_GROUPS: readonly LinkGroup[] = [
 export const PRODUCT_GROUPS: readonly LinkGroup[] = [
   {
     links: [
+      { href: "/features/data-prep", label: "Data Prep" },
       { href: "/features/matching", label: "Matching" },
       { href: "/features/review", label: "Review" },
       { href: "/features/golden-records", label: "Golden Records" },
@@ -87,6 +88,7 @@ export const FOOTER_COLUMNS: readonly FooterColumn[] = [
     heading: "Product",
     links: [
       { href: "/product", label: "Overview" },
+      { href: "/features/data-prep", label: "Data prep" },
       { href: "/features/matching", label: "Matching" },
       { href: "/features/review", label: "Review" },
       { href: "/features/golden-records", label: "Golden records" },

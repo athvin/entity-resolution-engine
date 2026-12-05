@@ -10,6 +10,7 @@ import BlogPostPage, {
 import BlogPage, { metadata as blogMeta } from "@/app/(marketing)/blog/page";
 import ContactPage, { metadata as contactMeta } from "@/app/(marketing)/contact/page";
 import FaqPage, { metadata as faqMeta } from "@/app/(marketing)/faq/page";
+import DataPrepPage, { metadata as dataPrepMeta } from "@/app/(marketing)/features/data-prep/page";
 import GoldenPage, { metadata as goldenMeta } from "@/app/(marketing)/features/golden-records/page";
 import MatchingPage, { metadata as matchingMeta } from "@/app/(marketing)/features/matching/page";
 import ReviewPage, { metadata as reviewMeta } from "@/app/(marketing)/features/review/page";
@@ -57,6 +58,7 @@ vi.mock("next/navigation", () => ({
 
 const PAGES: [string, () => React.ReactElement, Metadata][] = [
   ["/product", ProductPage, productMeta],
+  ["/features/data-prep", DataPrepPage, dataPrepMeta],
   ["/features/matching", MatchingPage, matchingMeta],
   ["/features/review", ReviewPage, reviewMeta],
   ["/features/golden-records", GoldenPage, goldenMeta],
@@ -190,6 +192,7 @@ describe("navigation", () => {
     const fetched = router.prefetch.mock.calls.map(([href]) => href as string);
     expect(fetched).toEqual([
       "/product",
+      "/features/data-prep",
       "/features/matching",
       "/features/review",
       "/features/golden-records",
@@ -228,7 +231,7 @@ describe("navigation", () => {
     expect(document.body).not.toHaveTextContent(/works from CSV|does not connect/i);
   });
 
-  it("lists Overview, Matching, Review, Golden Records and Integrations under Product", () => {
+  it("lists Overview, Data Prep, Matching, Review, Golden Records and Integrations under Product", () => {
     pathname.current = "/features/review";
     render(<MarketingNav />);
     const button = screen.getByTestId("marketing-nav-product");
@@ -241,6 +244,7 @@ describe("navigation", () => {
         .map((l) => [l.textContent, l.getAttribute("href")]),
     ).toEqual([
       ["Overview", "/product"],
+      ["Data Prep", "/features/data-prep"],
       ["Matching", "/features/matching"],
       ["Review", "/features/review"],
       ["Golden Records", "/features/golden-records"],
