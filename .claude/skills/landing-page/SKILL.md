@@ -372,10 +372,11 @@ scroll position cannot wait for a decision.
   auditing finds it, and `marketing-audit-model.test.ts` holds the status copy
   to that.
 
-/features/matching's mapping desk (`scene/mapping-model.ts`) runs the product's
-own code (account attributes, `shapeOf`, the wizard's `checkIntegrity`). AI
-mapping suggestions carry a reason and **no confidence figure**: the product
-returns none. Drag is mouse and pen only; a finger scrolls, and taps twice.
+Two desks run the product's own code. /features/matching's mapping desk uses
+the account attributes, `shapeOf` and the wizard's `checkIntegrity`; AI mapping
+has a reason and **no confidence figure** (the product returns none). Drag is
+mouse and pen only (a finger scrolls). /features/golden-records' rule desk ranks
+as `er-golden` does, over an account's keys: Meridian has a domain, no email.
 
 The hero's scene is the self-playing exception, and on phones it sits after the
 foot: the iPhone 15 profile shows 659px, and anything above the foot pushed

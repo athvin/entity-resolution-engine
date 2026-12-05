@@ -24,6 +24,8 @@ export type MeridianValues = {
   email: string;
   phone: string;
   address: string;
+  /** The company's website, which an account record's `domain` holds. */
+  domain: string;
 };
 
 export type MeridianSource = {
@@ -51,6 +53,7 @@ export const MERIDIAN_SOURCES = [
       email: "orders@meridiansupply.example",
       phone: "(415) 555-0142",
       address: "18 Mercer St.",
+      domain: "meridiansupply.example",
     },
     clean: {
       name: "meridian supply",
@@ -58,6 +61,7 @@ export const MERIDIAN_SOURCES = [
       email: "orders@meridiansupply.example",
       phone: "+1 415 555 0142",
       address: "18 · mercer st",
+      domain: "meridiansupply.example",
     },
     updated: "2026-09-01",
   },
@@ -70,6 +74,7 @@ export const MERIDIAN_SOURCES = [
       email: "Orders+web@MeridianSupply.example",
       phone: "415.555.0142",
       address: "18 Mercer Street, Suite 400",
+      domain: "www.MeridianSupply.example",
     },
     clean: {
       name: "meridian supply",
@@ -77,6 +82,7 @@ export const MERIDIAN_SOURCES = [
       email: "orders@meridiansupply.example",
       phone: "+1 415 555 0142",
       address: "18 · mercer st · suite 400",
+      domain: "meridiansupply.example",
     },
     updated: "2026-10-14",
   },
@@ -89,6 +95,7 @@ export const MERIDIAN_SOURCES = [
       email: "accounts@meridiansupply.example",
       phone: "+1 415 555 0199",
       address: "18 MERCER ST",
+      domain: "meridian-supply.example",
     },
     clean: {
       name: "meridian supply",
@@ -96,6 +103,7 @@ export const MERIDIAN_SOURCES = [
       email: "accounts@meridiansupply.example",
       phone: "+1 415 555 0199",
       address: "18 · mercer st",
+      domain: "meridian-supply.example",
     },
     updated: "2026-11-02",
   },
@@ -207,6 +215,7 @@ export const MERIDIAN_LTD = {
     email: "orders@meridiansupply.example",
     phone: "+44 20 7946 0142",
     address: "2 Wharf Lane, London",
+    domain: "meridiansupply.example",
   },
 } as const satisfies Pick<MeridianSource, "label" | "raw">;
 
