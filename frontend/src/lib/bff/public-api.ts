@@ -95,6 +95,34 @@ function problem(status: number, detail: string): Response {
 
 const BEARER = /^Bearer \S+$/;
 
+/**
+ * The public operations that spend a model call on the caller's behalf
+ * (#1618). er-server holds no bring-your-own key: an org that brought one has
+ * it sealed in this app, and these operations are handed it for the request
+ * (`x-er-ai-key`), exactly as the app's own screens hand it over. An org on the
+ * deployment's key is unaffected — er-server ignores the header for it.
+ */
+export const AI_OPERATIONS: ReadonlySet<string> = new Set([
+  "/v1/orgs/{org}/datasets/{ds}/source-analysis",
+  "/v1/orgs/{org}/datasets/{ds}/survivorship/suggest",
+  "/v1/orgs/{org}/datasets/{ds}/reviews/{review_id}/recommend",
+]);
+
+/** The org's own key for an AI operation, or nothing. A lookup that fails is
+ * nothing too: er-server then answers with its documented "no key" refusal,
+ * which is the truth, rather than this door answering 500. */
+async function ownKeyFor(pathname: string): Promise<string | undefined> {
+  const org = decodeURIComponent(pathname.split("/")[3] ?? "");
+  if (org === "") return undefined;
+  try {
+    const { sealedOrgKey } = await import("@/lib/ai/config");
+    return (await sealedOrgKey(org)) ?? undefined;
+  } catch (error) {
+    console.error("public-api: the org's own model key could not be read", error);
+    return undefined;
+  }
+}
+
 /** er-server's answer to a credential it does not accept, word for word. */
 const INVALID_CREDENTIAL = "invalid credential";
 
@@ -125,6 +153,7 @@ export async function forwardPublicApi(request: Request): Promise<Response> {
 
   // The proxy already established a validated trace context; carry it, so an
   // API call is one trace from the edge to the SQL it runs.
+  const aiKey = AI_OPERATIONS.has(operation.template) ? await ownKeyFor(url.pathname) : undefined;
   const context = resolveTraceparent(request.headers.get(TRACEPARENT_HEADER));
   return withRequestContext(context, async () => {
     let upstream: Response;
@@ -137,6 +166,7 @@ export async function forwardPublicApi(request: Request): Promise<Response> {
         body: method === "GET" || method === "DELETE" ? undefined : (request.body ?? undefined),
         contentType: request.headers.get("content-type") ?? undefined,
         idempotencyKey: request.headers.get("idempotency-key") ?? undefined,
+        aiKey,
       });
     } catch (error) {
       console.error("public-api: upstream unreachable", error);

@@ -44,7 +44,7 @@ export const PAGE_UPDATED: Readonly<Record<string, string>> = {
   "/blog": "2026-11-20",
   "/about": "2026-11-20",
   "/contact": "2026-11-20",
-  "/docs": "2026-12-03",
+  "/docs": "2026-12-05",
   "/docs/api": "2026-12-03",
 };
 

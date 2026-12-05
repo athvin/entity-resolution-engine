@@ -780,6 +780,73 @@ mod tests {
         assert_eq!(rows.as_array().map(Vec::len), Some(2), "{rows}");
     }
 
+    /// Every AI operation is in the PUBLIC contract (#1618), callable with a
+    /// tenant key under the role the app uses, with its refusals declared — so
+    /// a customer whose organization switched AI off reads, in the contract,
+    /// the status they will get, and never meets an undocumented 500.
+    #[test]
+    fn the_ai_operations_are_public_with_their_refusals_declared() {
+        let doc: serde_json::Value = serde_json::from_str(&openapi_json(Audience::Public)).unwrap();
+        let ds = "/v1/orgs/{org}/datasets/{ds}";
+        let expected: [(&str, String, &str, &[&str]); 6] = [
+            (
+                "post",
+                format!("{ds}/reviews/{{review_id}}/recommend"),
+                "steward",
+                &["401", "403", "404", "409", "422", "502", "503"],
+            ),
+            (
+                "post",
+                format!("{ds}/ai-review"),
+                "admin",
+                &["401", "403", "404", "409"],
+            ),
+            (
+                "get",
+                format!("{ds}/ai-adjudications"),
+                "viewer",
+                &["401", "403", "404"],
+            ),
+            (
+                "post",
+                format!("{ds}/reviews/{{review_id}}/undo-ai"),
+                "steward",
+                &["401", "403", "404", "409"],
+            ),
+            (
+                "post",
+                format!("{ds}/source-analysis"),
+                "steward",
+                &["401", "403", "404", "409", "422"],
+            ),
+            (
+                "post",
+                format!("{ds}/survivorship/suggest"),
+                "steward",
+                &["401", "403", "404", "409", "422"],
+            ),
+        ];
+        for (method, path, role, statuses) in expected {
+            let operation = &doc["paths"][&path][method];
+            assert!(
+                operation.is_object(),
+                "{method} {path} is not in the public contract"
+            );
+            assert_eq!(
+                operation["security"],
+                serde_json::json!([{ "bearerAuth": [role] }]),
+                "{method} {path}"
+            );
+            for status in statuses {
+                assert!(
+                    operation["responses"].get(*status).is_some(),
+                    "{method} {path} does not declare {status}: {}",
+                    operation["responses"]
+                );
+            }
+        }
+    }
+
     /// The row components ARROW_ROWS names are, field for field, the Arrow
     /// schema the read streams: the same set of column names. This is what
     /// keeps the table from becoming a hand-written description.
