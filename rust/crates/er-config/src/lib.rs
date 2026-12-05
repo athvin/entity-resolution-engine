@@ -875,6 +875,130 @@ pub struct SurvivorshipGroup {
     pub controlling: Option<String>,
 }
 
+/// What happens to a run's review queue after the run (#1613).
+///
+/// A block of its own rather than a field of [`Thresholds`]: the thresholds
+/// decide which pairs reach the queue, this decides who may answer them. Today
+/// it holds only the AI policy; the block is where the next queue policy goes.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReviewPolicy {
+    #[serde(default)]
+    pub ai: AiReviewPolicy,
+}
+
+impl ReviewPolicy {
+    /// Whether nothing differs from the default, for `skip_serializing_if`.
+    #[must_use]
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+/// Whether a model may answer the dataset's grey-zone pairs, and how far.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AiReviewMode {
+    /// No model sees the queue unattended. The default, and what every config
+    /// written before the policy existed means.
+    #[default]
+    Off,
+    /// The model's recommendation is recorded on each pair; a person decides.
+    Recommend,
+    /// A `match` or `no_match` at or above `min_confidence` is resolved, as a
+    /// steward's resolution would be, under the model's name. Everything else
+    /// stays in the queue with the recommendation attached.
+    Decide,
+}
+
+impl AiReviewMode {
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::Recommend => "recommend",
+            Self::Decide => "decide",
+        }
+    }
+}
+
+/// The confidence `decide` acts at when the document names none.
+pub const DEFAULT_AI_MIN_CONFIDENCE: f64 = 0.9;
+
+/// How many pairs one run may send to the model when the document names no
+/// cap. A cost guard first: every pair is one paid call.
+pub const DEFAULT_AI_MAX_DECISIONS_PER_RUN: u32 = 200;
+
+/// The largest per-run cap a document may set. One run's pairs are judged by
+/// one task attempt; past this the attempt's runtime, not the bill, is the
+/// constraint, and the remainder is simply picked up by the next run.
+pub const MAX_AI_DECISIONS_PER_RUN: u32 = 2_000;
+
+fn default_ai_min_confidence() -> f64 {
+    DEFAULT_AI_MIN_CONFIDENCE
+}
+
+fn default_ai_max_decisions_per_run() -> u32 {
+    DEFAULT_AI_MAX_DECISIONS_PER_RUN
+}
+
+/// `review.ai`: the dataset's policy for unattended AI review (#1613).
+///
+/// The org's AI switch outranks it: with AI off for the org, `decide` does
+/// nothing. The policy only narrows what the switch allows.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AiReviewPolicy {
+    #[serde(default)]
+    pub mode: AiReviewMode,
+    /// The model's own confidence (0–1) a `decide` verdict must reach to be
+    /// acted on. Not the matcher's probability: the pair is in the grey band
+    /// precisely because that one is undecided.
+    #[serde(default = "default_ai_min_confidence")]
+    pub min_confidence: f64,
+    /// How many pairs one run sends to the model. Every pair is one call, so
+    /// this caps the run's cost and its decisions both; the pairs past it stay
+    /// in the queue and the next run starts where this one stopped.
+    #[serde(default = "default_ai_max_decisions_per_run")]
+    pub max_decisions_per_run: u32,
+}
+
+impl Default for AiReviewPolicy {
+    fn default() -> Self {
+        Self {
+            mode: AiReviewMode::Off,
+            min_confidence: DEFAULT_AI_MIN_CONFIDENCE,
+            max_decisions_per_run: DEFAULT_AI_MAX_DECISIONS_PER_RUN,
+        }
+    }
+}
+
+impl AiReviewPolicy {
+    /// Whether a run's queue is sent to the model at all.
+    #[must_use]
+    pub fn is_active(&self) -> bool {
+        self.mode != AiReviewMode::Off
+    }
+
+    /// Why the policy is not usable, or `None` when it is.
+    fn invalid(&self) -> Option<String> {
+        if !(0.0..=1.0).contains(&self.min_confidence) {
+            return Some(format!(
+                "review.ai.min_confidence must be between 0 and 1, not {}",
+                self.min_confidence
+            ));
+        }
+        if !(1..=MAX_AI_DECISIONS_PER_RUN).contains(&self.max_decisions_per_run) {
+            return Some(format!(
+                "review.ai.max_decisions_per_run must be between 1 and {MAX_AI_DECISIONS_PER_RUN}, \
+                 not {}",
+                self.max_decisions_per_run
+            ));
+        }
+        None
+    }
+}
+
 /// Which tag gates an automated merge (O5c).
 ///
 /// Empty means no scheduled job ever merges on a tenant's behalf, and that is
@@ -994,6 +1118,19 @@ pub struct Config {
     /// unchanged — the rule V1, E3 and E11a each followed.
     #[serde(default, skip_serializing_if = "Approval::is_empty")]
     pub approval: Approval,
+    /// What may answer the review queue after a run (#1613). Skipped when
+    /// default, so a config without the block reads back without it.
+    ///
+    /// **Not part of `config_hash`**, unlike every other block, and that is a
+    /// decision rather than an oversight: [`canonical_document`] removes it.
+    /// `config_hash` is the run fingerprint's identity of *what a run
+    /// computes*, and a change to it promotes the next incremental run to a
+    /// full rebuild. This block acts on a run's output after the run and
+    /// changes nothing the run computes, so hashing it would make switching
+    /// the policy on cost a rebuild that produces the same corpus. It is still
+    /// versioned: the published YAML carries it like any other block.
+    #[serde(default, skip_serializing_if = "ReviewPolicy::is_default")]
+    pub review: ReviewPolicy,
     pub tenant: String,
     pub thresholds: Thresholds,
     /// The matching ensemble: an ordered list of registry model names, each
@@ -1088,6 +1225,8 @@ pub enum ConfigError {
     InvalidSurvivorshipGroupToken(String),
     #[error("invalid replacement dictionary: {0}")]
     InvalidReplacementDictionary(String),
+    #[error("{0}")]
+    InvalidReviewPolicy(String),
 }
 
 impl ConfigError {
@@ -1139,6 +1278,9 @@ pub fn load_config_str(yaml: &str) -> Result<Config, ConfigError> {
     if let Some(field) = nonfinite_number_field(&config) {
         return Err(ConfigError::NonFiniteNumber(field));
     }
+    if let Some(reason) = config.review.ai.invalid() {
+        return Err(ConfigError::InvalidReviewPolicy(reason));
+    }
     Ok(normalize(config))
 }
 
@@ -1151,6 +1293,7 @@ fn nonfinite_number_field(config: &Config) -> Option<String> {
 
     check(config.thresholds.auto_merge, "thresholds.auto_merge")
         .or_else(|| check(config.thresholds.review_low, "thresholds.review_low"))
+        .or_else(|| check(config.review.ai.min_confidence, "review.ai.min_confidence"))
         .or_else(|| {
             check_optional(
                 config.thresholds.full_agreement_bits,
@@ -1226,7 +1369,11 @@ pub fn canonical_document(config: &Config) -> String {
         nonfinite_number_field(config).is_none(),
         "config contains a nonfinite numeric field"
     );
-    let value = serde_json::to_value(config).expect("Config serialises to JSON");
+    let mut value = serde_json::to_value(config).expect("Config serialises to JSON");
+    // The review policy is versioned but not hashed; see `Config::review`.
+    if let Some(document) = value.as_object_mut() {
+        document.remove("review");
+    }
     serde_json::to_string(&value).expect("JSON value serialises")
 }
 

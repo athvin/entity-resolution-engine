@@ -45,6 +45,7 @@ pub mod merge_restore_step;
 pub mod metric_snapshot;
 pub mod metric_snapshot_source;
 pub mod org;
+pub mod org_ai_setting;
 pub mod pair_label;
 pub mod profile_finding;
 pub mod profile_run;

@@ -190,6 +190,17 @@
     }
   },
   {
+    "id": "get_orgs_by_org_ai_settings",
+    "method": "GET",
+    "path": "/v1/orgs/{org}/ai-settings",
+    "role": "viewer",
+    "params": ["org"],
+    "body": null,
+    "needs_body": false,
+    "summary": "the org's AI switch",
+    "response": { "envelope": "scalar" }
+  },
+  {
     "id": "get_orgs_by_org_api_keys",
     "method": "GET",
     "path": "/v1/orgs/{org}/api-keys",
@@ -2082,6 +2093,26 @@
     },
     "needs_body": false,
     "summary": "register an outbound webhook",
+    "response": null
+  },
+  {
+    "id": "put_orgs_by_org_ai_settings",
+    "method": "PUT",
+    "path": "/v1/orgs/{org}/ai-settings",
+    "role": "admin",
+    "params": ["org"],
+    "body": {
+      "type": "object",
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "model": { "type": "string" },
+        "own_key": { "type": "boolean" }
+      },
+      "required": ["enabled"],
+      "additionalProperties": false
+    },
+    "needs_body": false,
+    "summary": "set the org's AI switch",
     "response": null
   },
   {

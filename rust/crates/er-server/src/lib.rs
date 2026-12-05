@@ -6858,6 +6858,146 @@ async fn set_allowance(
     }
 }
 
+/// `GET`/`PUT /v1/orgs/{org}/ai-settings`: the org's AI switch.
+#[derive(Serialize, utoipa::ToSchema)]
+struct AiSettingsOut {
+    /// Whether any AI path may run for the org, interactive or unattended. Off
+    /// outranks every dataset's review policy. When `configured` is false this
+    /// is the inherited default.
+    enabled: bool,
+    /// The model id the org chose; null inherits the deployment's default.
+    model: Option<String>,
+    /// Whether the org brought its own model key. The key itself is held by
+    /// the web app and never crosses this API; unattended work runs only on
+    /// the deployment's key, so an org with its own is not run unattended.
+    own_key: bool,
+    /// Whether the org has ever chosen, as opposed to inheriting.
+    configured: bool,
+    /// Who last changed the settings; null while inherited.
+    updated_by: Option<String>,
+    /// When the settings last changed (RFC 3339); null while inherited.
+    updated_at: Option<String>,
+}
+
+impl From<pg::AiSettings> for AiSettingsOut {
+    fn from(s: pg::AiSettings) -> Self {
+        Self {
+            enabled: s.enabled,
+            model: s.model,
+            own_key: s.own_key,
+            configured: s.configured,
+            updated_by: s.updated_by,
+            updated_at: s.updated_at.map(|at| at.to_rfc3339()),
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AiSettingsIn {
+    /// Whether any AI path may run for the org.
+    enabled: bool,
+    /// A model id, or null for the deployment's default.
+    #[serde(default)]
+    model: Option<String>,
+    /// Whether the org brought its own model key (held by the web app).
+    #[serde(default)]
+    own_key: bool,
+}
+
+/// The longest model id accepted. No allowlist: a wrong id is a loud failure
+/// on the first call, and an allowlist would refuse a newly released model.
+const AI_MODEL_MAX_LEN: usize = 200;
+
+/// Viewer+: the org's AI switch (`GET /v1/orgs/{org}/ai-settings`) — the one
+/// row every AI path reads (#1613). An org that has never chosen inherits the
+/// deployment default, reported with `configured: false`.
+async fn get_ai_settings(
+    principal: Principal,
+    State(state): State<AppState>,
+    Path(org): Path<String>,
+) -> impl IntoResponse {
+    if let Err(e) = guard(&principal, &org, Role::Viewer) {
+        return e.into_response();
+    }
+    let Some(dsn) = &state.dsn else {
+        return detail_err(StatusCode::NOT_IMPLEMENTED, "AI settings require Postgres");
+    };
+    let client = match connect_pg(dsn).await {
+        Ok(c) => c,
+        Err(r) => return *r,
+    };
+    let org_row = match org_or_404(&client, &org).await {
+        Ok(r) => r,
+        Err(r) => return *r,
+    };
+    match pg::ai_settings(&client, &org_row.id).await {
+        Ok(settings) => Json(AiSettingsOut::from(settings)).into_response(),
+        Err(e) => pg_err(e),
+    }
+}
+
+/// Admin+: set the org's AI switch (`PUT /v1/orgs/{org}/ai-settings`). The
+/// whole choice is replaced; turning AI off stops every AI path for the org,
+/// including a dataset whose review policy says `decide`.
+async fn set_ai_settings(
+    principal: Principal,
+    State(state): State<AppState>,
+    Path(org): Path<String>,
+    Json(body): Json<AiSettingsIn>,
+) -> impl IntoResponse {
+    if let Err(e) = guard(&principal, &org, Role::Admin) {
+        return e.into_response();
+    }
+    let model = body.model.as_deref().map(str::trim);
+    if model.is_some_and(|m| m.is_empty() || m.len() > AI_MODEL_MAX_LEN) {
+        return detail_err(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            format!("model must be 1 to {AI_MODEL_MAX_LEN} characters, or null for the default"),
+        );
+    }
+    let Some(dsn) = &state.dsn else {
+        return detail_err(StatusCode::NOT_IMPLEMENTED, "AI settings require Postgres");
+    };
+    let client = match connect_pg(dsn).await {
+        Ok(c) => c,
+        Err(r) => return *r,
+    };
+    let org_row = match org_or_404(&client, &org).await {
+        Ok(r) => r,
+        Err(r) => return *r,
+    };
+    let _ = pg::set_actor(&client, &principal.actor).await;
+    match pg::put_ai_settings(
+        &client,
+        &org_row.id,
+        body.enabled,
+        model,
+        body.own_key,
+        &principal.actor,
+    )
+    .await
+    {
+        Ok(settings) => {
+            let _ = pg::audit(
+                &client,
+                &principal.actor,
+                Some(&org),
+                None,
+                "org.ai_settings",
+                &json!({
+                    "enabled": settings.enabled,
+                    "model": settings.model,
+                    "own_key": settings.own_key,
+                }),
+            )
+            .await;
+            Json(AiSettingsOut::from(settings)).into_response()
+        }
+        Err(e) => pg_err(e),
+    }
+}
+
 /// Run the complete lake session lifecycle off the async executor. Only owned
 /// results cross back; opening, querying and dropping a session all happen in
 /// the bounded blocking closure. Authorization and dataset lookup precede this.
@@ -17591,6 +17731,10 @@ fn build_routes(state: AppState) -> Router {
         // Python's `{org}:suspend` / `{org}:resume` actions become sub-paths
         // (matchit forbids a param+literal in one segment, as with job cancel).
         .route("/v1/orgs/{org}/usage", get(org_usage))
+        .route(
+            "/v1/orgs/{org}/ai-settings",
+            get(get_ai_settings).put(set_ai_settings),
+        )
         .route(
             "/v1/orgs/{org}/allowance",
             axum::routing::patch(set_allowance),

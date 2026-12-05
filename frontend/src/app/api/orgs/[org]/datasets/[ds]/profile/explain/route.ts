@@ -67,7 +67,7 @@ export async function POST(
       throw new BffFailure(409, "conflict", "nothing has profiled this corpus yet");
     }
 
-    const ai = await resolveAiConfig(org, "assistant");
+    const ai = await resolveAiConfig(access, "assistant");
     if (!ai.ok) {
       throw new BffFailure(503, "internal", `the profile narrative is unavailable: ${ai.reason}`);
     }

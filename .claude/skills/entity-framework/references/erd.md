@@ -331,6 +331,16 @@ erDiagram
         timestamp created_at
         timestamp updated_at
     }
+    org_ai_settings {
+        varchar id PK
+        varchar org_id FK, UK
+        boolean enabled
+        varchar model
+        boolean own_key
+        varchar updated_by
+        timestamp created_at
+        timestamp updated_at
+    }
     pair_labels {
         varchar id PK
         varchar org_id FK
@@ -717,6 +727,7 @@ erDiagram
     merge_restore_steps }o--|| orgs : "org_id → id"
     merge_restore_steps }o--|| datasets : "dataset_id → id"
     merge_restore_steps }o--|| merge_restores : "merge_restore_id → id"
+    org_ai_settings }o--|| orgs : "org_id → id"
     pair_labels }o--|| orgs : "org_id → id"
     pair_labels }o--|| datasets : "dataset_id → id"
     remote_attempts }o--|| orgs : "org_id → id"
@@ -792,6 +803,7 @@ erDiagram
 | `merge_restores` | The undo of one applied merge (#996): never-match assertions so resolution does not re-propose it, victims undeleted from the Salesforce Recycle Bin (recreated from the apply's preimage when the bin no longer has them), and the master's fields reverted where Salesforce still holds the values the apply wrote. At most one per apply; a repeated undo returns it. Records reparented by the merge are NOT moved back. |
 | `merge_restore_steps` | One compensation of an undo (#996), written IN FLIGHT before its provider call and settled after, so a retry after a partial restore resumes rather than repeats. A recreated victim's step carries the old→new identity mapping. |
 | `orgs` | A tenant: its config pointer, lake env, lifecycle state and active config version. |
+| `org_ai_settings` | An org's AI switch and model choice (#1613): the one row every AI path reads, interactive or unattended. `enabled: false` stops all of them, including a dataset whose review policy says `decide`. No row means the deployment's default. A bring-your-own key is not stored here — the web app still seals it — so this row only records that the org has one. |
 | `pair_labels` | A human (or model) verdict on one candidate pair — the training signal the engine has always been able to learn from and never had. One row per (org, pair): a re-label corrects the previous verdict rather than stacking another. |
 | `remote_attempts` | Write-ahead remote execution identity and dataset fence; unresolved attempts survive task termination and dispatcher restarts. No SQL, parameters, profiles or credentials are stored. |
 | `run_costs` | What one runner attempt cost (#667). allocated_usd is (wait + run) hours × the class's rate — available as soon as the attempt finishes; billed_usd is the attempt's share of its instance's CUR cost, which arrives 24–48h late and is revised, hence billed_as_of. Wait is part of the cost: a node was provisioned for that attempt. An entity rather than a view because task_instances.live goes NULL on archive, and the retried attempts are exactly what the failure-spend share needs. |

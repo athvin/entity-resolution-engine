@@ -30,7 +30,7 @@ statements is read or written only through the engine's own stage SQL, not
 through a typed query function.
 
 <!-- BEGIN GENERATED: entities-index -->
-**73 entities, 368 declared statements.**
+**74 entities, 370 declared statements.**
 
 | Entity | Relation | Store | Key | Natural key | History |
 |---|---|---|---|---|---|
@@ -73,6 +73,7 @@ through a typed query function.
 | `metric_snapshot` | `metric_snapshots` | duckdb | `id` | `run_id` | — |
 | `metric_snapshot_source` | `metric_snapshot_sources` | duckdb | `id` | `run_id, source_system` | — |
 | `org` | `orgs` | postgres | `id` | `name` | yes |
+| `org_ai_setting` | `org_ai_settings` | postgres | `id` | `org_id` | — |
 | `pair_label` | `pair_labels` | postgres | `id` | `dataset_id, rec_a_key, rec_b_key` | — |
 | `profile_finding` | `profile_findings` | duckdb | `id` | `profile_run_id, code, column_name` | — |
 | `profile_run` | `profile_runs` | duckdb | `id` | `subject, source_system, corpus_digest, tier` | — |
@@ -151,6 +152,7 @@ Declared statements per entity and operation:
 | `metric_snapshot` | 1 | 1 | 0 | 0 |
 | `metric_snapshot_source` | 1 | 1 | 0 | 0 |
 | `org` | 2 | 4 | 4 | 0 |
+| `org_ai_setting` | 1 | 1 | 0 | 0 |
 | `pair_label` | 1 | 2 | 0 | 0 |
 | `profile_finding` | 1 | 1 | 0 | 0 |
 | `profile_run` | 1 | 2 | 0 | 0 |

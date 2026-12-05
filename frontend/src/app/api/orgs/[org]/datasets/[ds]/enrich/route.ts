@@ -44,7 +44,7 @@ export async function POST(
     // Per-org (V5), same resolver as the assistant. `enrich` rather than
     // `assistant` so a deployment keeps its separate default model for this
     // surface; a tenant-level override applies to both.
-    const ai = await resolveAiConfig(org, "enrich");
+    const ai = await resolveAiConfig(access, "enrich");
     if (!ai.ok) {
       throw new BffFailure(503, "internal", `enrichment is unavailable: ${ai.reason}`);
     }

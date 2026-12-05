@@ -725,6 +725,9 @@ function seedMergePreviews() {
 
 export function initialState() {
   const state = {
+    // The org AI switch (`GET`/`PUT /v1/orgs/{org}/ai-settings`, #1613): empty
+    // means every org inherits, as a real org that never chose does.
+    aiSettings: {},
     mergePreviews: seedMergePreviews(),
     mergeApplies: Object.fromEntries(
       ["acme-dev", "mutable-dev", "mutable-ios", "mutable-android"].map((org) => [
@@ -3373,6 +3376,39 @@ const server = http.createServer((req, res) => {
         run_id: runId,
         snapshot: 12,
       });
+    }
+    // The org's AI switch (#1613), in the server's `AiSettingsOut` shape. An
+    // org that never chose inherits — on, no model, `configured: false` — and
+    // a PUT replaces the whole choice, as the real handler does.
+    if ((match = /^\/v1\/orgs\/([^/]+)\/ai-settings$/.exec(path)) && req.method === "GET") {
+      return send(
+        res,
+        200,
+        state.aiSettings[match[1]] ?? {
+          enabled: true,
+          model: null,
+          own_key: false,
+          configured: false,
+          updated_by: null,
+          updated_at: null,
+        },
+      );
+    }
+    if ((match = /^\/v1\/orgs\/([^/]+)\/ai-settings$/.exec(path)) && req.method === "PUT") {
+      const body = await readBody(req);
+      if (typeof body.enabled !== "boolean") {
+        return send(res, 422, { detail: "enabled is required" });
+      }
+      const model = typeof body.model === "string" ? body.model.trim() : null;
+      state.aiSettings[match[1]] = {
+        enabled: body.enabled,
+        model: model === "" ? null : model,
+        own_key: body.own_key === true,
+        configured: true,
+        updated_by: "user:mock",
+        updated_at: new Date().toISOString(),
+      };
+      return send(res, 200, state.aiSettings[match[1]]);
     }
     // Connected records against the record allowance (`GET /v1/orgs/{org}/usage`,
     // #518, #1522), in the server's `OrgUsage` shape. Every fixture org is

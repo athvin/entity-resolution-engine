@@ -1,0 +1,12 @@
+kind: statement
+operation: create
+mode: partial
+description: "Write an org's AI settings: the first write inserts, every later one replaces the choice and keeps the row's identity."
+params:
+  - { name: id, type: varchar }
+  - { name: org_id, type: varchar }
+  - { name: enabled, type: boolean }
+  - { name: model, type: varchar, nullable: true }
+  - { name: own_key, type: boolean }
+  - { name: updated_by, type: varchar }
+returns: entity

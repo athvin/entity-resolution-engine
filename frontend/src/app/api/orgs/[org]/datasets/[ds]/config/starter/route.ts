@@ -33,7 +33,7 @@ export async function POST(
     const { org, ds } = await params;
     const access = await requireDatasetAccess(org, ds, "admin");
 
-    const ai = await resolveAiConfig(org, "assistant");
+    const ai = await resolveAiConfig(access, "assistant");
     if (!ai.ok) {
       throw new BffFailure(503, "internal", `starter configs are unavailable: ${ai.reason}`);
     }
