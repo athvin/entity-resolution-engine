@@ -37,6 +37,16 @@ vi.mock("@/lib/query/config-ai", () => ({
 vi.mock("@/lib/query/survivorship-preview", () => ({
   useSurvivorshipPreview: () => ({ data: undefined, isFetching: false, error: null }),
 }));
+// The builder's source analysis (#1698) is a mutation nobody asks for here.
+vi.mock("@/lib/query/source-analysis", () => ({
+  useSourceAnalysis: () => ({
+    data: undefined,
+    isPending: false,
+    isError: false,
+    error: null,
+    mutate: () => undefined,
+  }),
+}));
 // The transform builder (#1615) reads its own queries, answered elsewhere.
 vi.mock("@/lib/query/transform-preview", () => ({
   useTransformPreview: () => ({ data: undefined, isFetching: false, error: null }),
