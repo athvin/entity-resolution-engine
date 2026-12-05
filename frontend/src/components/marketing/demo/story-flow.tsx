@@ -395,7 +395,12 @@ export function StoryFlow({
               beats (so the measured wires and bridges keep their ports), and
               the close-up beside them pins and scrubs with the reader's scroll.
               See scene/scroll-scene.tsx and scene/dedupe-stage.tsx. */}
-          <ScrollScene name="dedupe" beats={4} stage={<DedupeStage />} className="trail-scene">
+          <ScrollScene
+            name="dedupe"
+            beats={4}
+            stage={<DedupeStage example={active.scene} />}
+            className="trail-scene"
+          >
             <TrailDiagram
               name="dedupe"
               paused={paused || inspect}
