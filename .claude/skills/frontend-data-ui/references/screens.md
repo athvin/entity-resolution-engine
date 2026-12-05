@@ -97,6 +97,7 @@ false the moment a screen renders different markup below `lg`.
 - `/docs`
 - `/docs/api`
 - `/faq`
+- `/features/data-prep`
 - `/features/golden-records`
 - `/features/matching`
 - `/features/review`

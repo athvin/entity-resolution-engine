@@ -880,6 +880,178 @@ test.describe("/features/golden-records", () => {
   });
 });
 
+test.describe("/features/data-prep", () => {
+  // #1629: a column's profile and findings, rules from the profile, the
+  // visitor and AI, and every sample value through each rule and the stage.
+  const desk = (page: Page) => page.getByTestId("prep-desk");
+  const status = (page: Page) => page.getByTestId("prep-status");
+  const field = (page: Page, key: string) => desk(page).locator(`label[for="prep-field-${key}"]`);
+  // The standardized value on the row whose value as delivered is `raw`.
+  const standardized = (page: Page, raw: string) =>
+    desk(page)
+      .getByTestId("prep-table")
+      .locator("tbody tr")
+      .filter({
+        has: page.locator("td.prep-raw", {
+          hasText: new RegExp(`^${raw.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`),
+        }),
+      })
+      .getByTestId("prep-standardized");
+  const deskHeight = (page: Page) =>
+    desk(page).evaluate((node) => node.getBoundingClientRect().height);
+
+  test("a finding's rule, a rule of your own and AI's each change what is compared", async ({
+    page,
+  }) => {
+    await page.goto("/features/data-prep");
+    await desk(page).scrollIntoViewIfNeeded();
+    const height = await deskHeight(page);
+    await expect(status(page)).toHaveText(
+      "Company, mapped from Account Name. No rules on Company yet, so each value is standardized as delivered: the 10 read 8 ways.",
+    );
+    await expect(desk(page).locator('[data-code="P004"]').first()).toContainText("Not provided");
+    await expect(standardized(page, "Not provided")).toHaveText("not provided");
+
+    // The profile's P004 offers its rule: the placeholder stops being a name.
+    await desk(page).getByRole("button", { name: "Blank the placeholder values" }).click();
+    await expect(standardized(page, "Not provided")).toHaveText("—");
+    await expect(standardized(page, "Not provided")).toHaveAttribute("data-moved", "true");
+    await expect(status(page)).toContainText("1 now standardizes to blank: no longer a name.");
+    await expect(
+      desk(page).getByRole("button", { name: "Blank the placeholder values" }),
+    ).toBeDisabled();
+
+    // A rule of the visitor's own: the add form opens on the extension rule.
+    await field(page, "phone").click();
+    await expect(standardized(page, "(415) 555-0142 ext. 12")).toHaveText("—");
+    await desk(page).getByRole("button", { name: "Add", exact: true }).click();
+    await expect(standardized(page, "(415) 555-0142 ext. 12")).toHaveText("+14155550142");
+    await expect(standardized(page, "206-555-0118 x31")).toHaveText("+12065550118");
+    await expect(status(page)).toContainText(
+      "2 that standardized to blank now read as phone numbers.",
+    );
+    await expect(page.getByTestId("prep-api")).toContainText('"attribute": "phone"');
+    await expect(page.getByTestId("prep-api")).toContainText("op: regex_replace");
+
+    // AI is sent shapes, never values, and proposes one rule for the street.
+    await field(page, "addr_street").click();
+    const ai = page.getByTestId("prep-ai");
+    await expect(ai.locator('.prep-cell[data-shown="true"]').first()).toContainText('"9 a a."');
+    await expect(ai.locator('.prep-cell[data-shown="true"]').first()).not.toContainText("Mercer");
+    await page.getByTestId("prep-ask").click();
+    await expect(ai.getByRole("button", { name: "Add to Street" })).toBeVisible();
+    await ai.getByRole("button", { name: "Add to Street" }).click();
+    await expect(standardized(page, "18 Mercer St.")).toHaveText("18 mercer st");
+    await expect(status(page)).toContainText("Standardized, the 10 read 6 ways instead of 8.");
+
+    // Nothing below the desk moved while the visitor worked it.
+    expect(await deskHeight(page)).toBe(height);
+  });
+
+  test("works from the keyboard: a field by arrows, a rule added, moved and removed", async ({
+    page,
+  }) => {
+    await page.goto("/features/data-prep");
+    await desk(page).getByRole("radio", { name: "Company" }).focus();
+    await page.keyboard.press("ArrowRight");
+    await page.keyboard.press("ArrowRight");
+    await expect(desk(page).getByRole("radio", { name: "Street" })).toBeChecked();
+    // The street's form opens on "Avenue" → "Ave".
+    await desk(page).getByRole("button", { name: "Add", exact: true }).focus();
+    await page.keyboard.press("Enter");
+    await expect(standardized(page, "400 Alder Avenue, Suite 2")).toHaveText(
+      "400 alder ave, suite 2",
+    );
+    await desk(page).getByRole("combobox").selectOption("strip");
+    await desk(page).getByRole("button", { name: "Add", exact: true }).focus();
+    await page.keyboard.press("Enter");
+    const rules = desk(page).getByRole("list", { name: "Cleanup rules for Street" });
+    await expect(rules.locator(".prep-rule-text")).toHaveText(["“Avenue” → “Ave”", "remove “.”"]);
+
+    // Moving a rule keeps the keyboard on it.
+    await rules.getByRole("button", { name: "Move rule 2, remove “.”, earlier" }).focus();
+    await page.keyboard.press("Enter");
+    await expect(rules.locator(".prep-rule-text")).toHaveText(["remove “.”", "“Avenue” → “Ave”"]);
+    await expect(
+      rules.getByRole("button", { name: "Move rule 1, remove “.”, later" }),
+    ).toBeFocused();
+
+    // Removing one hands the keyboard to the next.
+    await rules.getByRole("button", { name: "Remove rule 1, remove “.”" }).focus();
+    await page.keyboard.press("Enter");
+    await expect(rules.locator(".prep-rule-text")).toHaveText(["“Avenue” → “Ave”"]);
+    await expect(
+      rules.getByRole("button", { name: "Remove rule 1, “Avenue” → “Ave”" }),
+    ).toBeFocused();
+
+    // A pattern RE2 would refuse is caught at the form, in words.
+    await desk(page).getByRole("combobox").selectOption("regex_replace");
+    await desk(page).getByRole("textbox", { name: "Pattern" }).fill("(?=Suite)");
+    await desk(page).getByRole("button", { name: "Add", exact: true }).click();
+    await expect(desk(page).getByRole("alert")).toContainText("look-around");
+  });
+
+  test("plays the usual path for the visitor", async ({ page }) => {
+    await page.goto("/features/data-prep");
+    await desk(page).scrollIntoViewIfNeeded();
+    await page.getByTestId("prep-play").click();
+    await expect(page.getByTestId("prep-play")).toHaveText("Stop");
+    await expect(status(page)).toHaveText(
+      "Added a rule to Street: Replace text. 2 rules on Street change 3 of the 10 values. Standardized, the 10 read 5 ways instead of 8.",
+      { timeout: 20_000 },
+    );
+    await expect(page.getByTestId("prep-play")).toHaveText("Play it for me");
+    await expect(desk(page).getByRole("radio", { name: "Street" })).toBeChecked();
+  });
+
+  test("with reduced motion, Play lands on the payoff at once", async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.goto("/features/data-prep");
+    await page.getByTestId("prep-play").click();
+    await expect(status(page)).toContainText("the 10 read 5 ways instead of 8");
+    await expect(standardized(page, "400 Alder Avenue, Suite 2")).toHaveText(
+      "400 alder ave, suite 2",
+    );
+  });
+
+  // The worked desk, not only the poster the axe sweep sees.
+  test("the worked prep desk has no serious axe violations", async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.goto("/features/data-prep");
+    await page.getByTestId("prep-play").click();
+    await expect(status(page)).toContainText("the 10 read 5 ways instead of 8");
+    const result = await new AxeBuilder({ page })
+      .include('[data-testid="prep-desk"]')
+      .withTags(["wcag2a", "wcag2aa"])
+      .analyze();
+    expect(
+      result.violations.filter((v) => v.impact === "serious" || v.impact === "critical"),
+    ).toEqual([]);
+  });
+
+  // The poster: the file as delivered, as no JavaScript and the sweep see it.
+  test("prep desk visual baseline @visual", async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.goto("/features/data-prep");
+    await page.addStyleTag({
+      content: '[data-testid="marketing-header"] { visibility: hidden; }',
+    });
+    await expect(desk(page)).toHaveScreenshot("marketing-prep-desk.png");
+  });
+
+  // The usual path played: three fields cleaned, the street on screen.
+  test("prep desk worked visual baseline @visual", async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.goto("/features/data-prep");
+    await page.addStyleTag({
+      content: '[data-testid="marketing-header"] { visibility: hidden; }',
+    });
+    await page.getByTestId("prep-play").click();
+    await expect(status(page)).toContainText("the 10 read 5 ways instead of 8");
+    await expect(desk(page)).toHaveScreenshot("marketing-prep-desk-worked.png");
+  });
+});
+
 test.describe("/product", () => {
   const scrubTo = (page: Page, progress: number) =>
     page.evaluate((p) => {

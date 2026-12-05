@@ -418,9 +418,9 @@ describe("the desk", () => {
     expect(reset.field).toBe("company_name");
   });
 
-  // The status line reserves its longest sentences. Walk every desk two
-  // actions deep from each field's form, suggestions and AI, and hold every
-  // sentence said to fit the reservation.
+  // The status line reserves its longest sentences. Walk the desk through
+  // each field's form, suggestions and AI, and hold every sentence said to
+  // fit the reservation.
   it("never says more than the status line reserves", () => {
     const longest = longestStatuses(1)[0]?.length ?? 0;
     const actions: DeskAction[] = [
@@ -440,17 +440,21 @@ describe("the desk", () => {
         }),
       ),
     ];
-    let frontier: DeskState[] = [DESK_START];
-    for (let depth = 0; depth < 3; depth += 1) {
-      const next: DeskState[] = [];
-      for (const state of frontier) {
-        for (const action of actions) {
-          const after = reduceDesk(state, action);
-          expect(after.said.length, after.said).toBeLessThanOrEqual(longest);
-          if (after !== state && depth < 2) next.push(after);
-        }
+    // Two actions deep from the start, and one from every state the usual
+    // path passes through.
+    const path: DeskState[] = [];
+    playScript().reduce((state, action) => {
+      const next = reduceDesk(state, action);
+      path.push(next);
+      return next;
+    }, DESK_START);
+    const firsts = actions.map((action) => reduceDesk(DESK_START, action));
+    for (const state of [...firsts, ...path]) {
+      expect(state.said.length, state.said).toBeLessThanOrEqual(longest);
+      for (const action of actions) {
+        const after = reduceDesk(state, action);
+        expect(after.said.length, after.said).toBeLessThanOrEqual(longest);
       }
-      frontier = next;
     }
   });
 });

@@ -25,6 +25,7 @@ import {
   DATASET,
   DESK_START,
   FIELDS,
+  FORM_ERRORS,
   FORM_START,
   MAX_RULES,
   PREVIEW_CALL,
@@ -60,6 +61,9 @@ import "./prep-desk.css";
 type Dispatch = (action: DeskAction) => void;
 
 const STATUS_GHOSTS = longestStatuses();
+const SUMMARY_GHOSTS = FIELDS.map((field) => previewSummary(previewOf(field.key, [])));
+const FULL_NOTE = `This desk holds ${String(MAX_RULES)} rules per field: remove one to add another.`;
+const NOTE_GHOSTS = [FULL_NOTE, ...FORM_ERRORS];
 const GLYPH = { error: CircleX, warning: CircleAlert, info: Info } as const;
 const SEVERITIES: ProfileFindingRow["severity"][] = ["error", "warning", "info"];
 
@@ -286,11 +290,15 @@ function AddRule({ field, full, onAdd }: { field: FieldKey; full: boolean; onAdd
         <Plus aria-hidden="true" />
         Add
       </Button>
-      <p className="prep-add-note" role={error === null ? undefined : "alert"}>
-        {error ??
-          (full
-            ? `This desk holds ${String(MAX_RULES)} rules per field: remove one to add another.`
-            : " ")}
+      {/* The longest things it can say are held under what it says now, so
+          an error never grows the form. */}
+      <p className="prep-add-note">
+        {NOTE_GHOSTS.map((ghost) => (
+          <span key={ghost} className="prep-ghost" aria-hidden="true">
+            {ghost}
+          </span>
+        ))}
+        <span role={error === null ? undefined : "alert"}>{error ?? (full ? FULL_NOTE : "")}</span>
       </p>
     </form>
   );
@@ -326,7 +334,7 @@ function RuleList({ state, dispatch }: { state: DeskState; dispatch: Dispatch })
             <button
               type="button"
               data-act="up"
-              aria-label={`Apply ${describeRule(rule)} earlier`}
+              aria-label={`Move rule ${String(index + 1)}, ${describeRule(rule)}, earlier`}
               disabled={index === 0}
               onClick={() => {
                 flushSync(() => {
@@ -340,7 +348,7 @@ function RuleList({ state, dispatch }: { state: DeskState; dispatch: Dispatch })
             <button
               type="button"
               data-act="down"
-              aria-label={`Apply ${describeRule(rule)} later`}
+              aria-label={`Move rule ${String(index + 1)}, ${describeRule(rule)}, later`}
               disabled={index === rules.length - 1}
               onClick={() => {
                 flushSync(() => {
@@ -354,7 +362,7 @@ function RuleList({ state, dispatch }: { state: DeskState; dispatch: Dispatch })
             <button
               type="button"
               data-act="remove"
-              aria-label={`Remove ${describeRule(rule)}`}
+              aria-label={`Remove rule ${String(index + 1)}, ${describeRule(rule)}`}
               onClick={() => {
                 flushSync(() => {
                   dispatch({ type: "remove", index });
@@ -400,8 +408,17 @@ function PreviewTable({ state }: { state: DeskState }) {
   const standardized = field.standardized;
   return (
     <>
-      <p className="prep-summary" id="prep-summary" data-testid="prep-summary">
-        {previewSummary(preview)}
+      {/* Each field's sentence is held under the one on show, so the table
+          never moves when the field changes. */}
+      <p className="prep-summary">
+        {SUMMARY_GHOSTS.map((ghost) => (
+          <span key={ghost} className="prep-ghost" aria-hidden="true">
+            {ghost}
+          </span>
+        ))}
+        <span id="prep-summary" data-testid="prep-summary">
+          {previewSummary(preview)}
+        </span>
       </p>
       {/* Scrolls sideways when the rules outgrow it, so it takes focus and a
           name (axe: scrollable-region-focusable). */}
@@ -521,7 +538,7 @@ function AskAi({
         Suggest cleanup with AI
         <span>Analysing a source proposes rules. Nothing is applied until you add one.</span>
       </h3>
-      <p className="prep-label">What the model is sent for {fieldOf(state.field).column}</p>
+      <p className="prep-label">What the model is sent</p>
       <div className="prep-stack">
         {FIELDS.map((field) => (
           <div

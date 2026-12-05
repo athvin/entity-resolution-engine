@@ -387,6 +387,15 @@ the floor, resolves a pair; "not sure" never does, and an Undo is for good. It
 opens on Off, the product's default, and says "Decided by AI" only of a pair
 the policy resolved; `marketing-review-policy-model.test.ts` holds both.
 
+/features/data-prep's prep desk (`scene/prep-model.ts`, #1629) runs the
+transform builder's own operations, add-form checks and `suggestedRules` over
+a partner's CSV, and ports the delivery profile, the P001–P008 column rules,
+`apply_sql`, the account staging SQL and what source analysis sends AI;
+`marketing-prep-model.test.ts` pins figures from a DuckDB run of that SQL.
+AI proposes only `trim`, `lower`, `upper` or `strip`, and runs on the org's
+own key or ours once we switch it on. Its table pins the value as delivered
+left and the standardized one right, so the rule steps scroll between them.
+
 The hero's scene is the self-playing exception, and on phones it sits after the
 foot: the iPhone 15 profile shows 659px, and anything above the foot pushed
 "Explore the flow" below it. `scene-playback.tsx` holds a scene that is off

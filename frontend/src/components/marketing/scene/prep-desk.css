@@ -391,14 +391,17 @@
   font-family: var(--font-mono);
 }
 .prep-add-note {
+  display: grid;
   grid-column: 1 / -1;
-  min-height: 1.45em;
   margin: 0;
   color: var(--muted-foreground);
   font-size: 12px;
   line-height: 1.45;
 }
-.prep-add-note[role="alert"] {
+.prep-add-note > span {
+  grid-area: 1 / 1;
+}
+.prep-add-note [role="alert"] {
   color: var(--foreground);
   font-weight: 600;
 }
@@ -406,9 +409,13 @@
 /* ── Before and after ────────────────────────────────────────────────── */
 
 .prep-summary {
+  display: grid;
   margin: 0;
   color: var(--muted-foreground);
   font-size: 12px;
+}
+.prep-summary > span {
+  grid-area: 1 / 1;
 }
 .prep-table-scroll,
 .prep-code-scroll {

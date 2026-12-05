@@ -462,6 +462,12 @@ export const SEVERITY_HEADING: Record<Severity, string> = {
 /** The most rules the desk holds on one field: four slots, always drawn. */
 export const MAX_RULES = 4;
 
+const LOOKAROUND = "Pattern uses a look-around or a back-reference, which the engine refuses";
+const NOT_A_PATTERN = "Pattern is not a regular expression";
+
+/** The add form's longest errors, so its note can hold their room. */
+export const FORM_ERRORS: readonly string[] = [LOOKAROUND, "From character must be a whole number"];
+
 /** A pattern the engine's regular-expression library (RE2) would refuse. */
 const NOT_RE2 = /\(\?<?[=!]|\\[1-9]/;
 
@@ -479,12 +485,12 @@ export function buildRule(
   if (built.rule.op === "regex_replace") {
     const pattern = String(built.rule.pattern);
     if (NOT_RE2.test(pattern)) {
-      return { error: "Pattern uses a look-around or a back-reference, which the engine refuses" };
+      return { error: LOOKAROUND };
     }
     try {
       new RegExp(pattern, "g");
     } catch {
-      return { error: "Pattern is not a regular expression" };
+      return { error: NOT_A_PATTERN };
     }
   }
   return built;
