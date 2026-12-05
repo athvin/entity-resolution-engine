@@ -1,6 +1,13 @@
 import { sliderToRecords } from "@/lib/pricing/calculator";
 import { PRICING_CONFIG } from "@/lib/pricing/config";
 
+import {
+  KESTREL_EXAMPLE,
+  MERIDIAN_EXAMPLE,
+  NORA_EXAMPLE,
+  type SceneExample,
+} from "../scene/examples";
+
 /** Fictional presentation data, never customer configuration or a capacity claim. */
 export const SOURCE_NAMES = [
   "Google Sheets",
@@ -42,8 +49,9 @@ export const GRAIN_LABEL: Record<DatasetGrain, string> = {
 /**
  * Three datasets a buyer would set up. Accounts comes first because the page
  * opens on it: its golden record is Meridian Supply (scene/meridian.ts), the
- * company the hero and the dedupe close-up follow. Each `example` is the
- * fictional record its golden card and inspect dialog show.
+ * company the hero follows. Each `scene` is the fictional record the dedupe
+ * close-up follows for that dataset (scene/examples.ts); `example` is what its
+ * golden card and inspect dialog show, named from the same record.
  */
 export const DEMO_DATASETS = [
   {
@@ -52,9 +60,10 @@ export const DEMO_DATASETS = [
     grainLine: "One golden record per account",
     // Salesforce, S3 files, Custom API, HubSpot.
     sources: [1, 3, 5, 6],
+    scene: MERIDIAN_EXAMPLE,
     example: {
-      golden: "Meridian Supply",
-      entity: "E-1042",
+      golden: MERIDIAN_EXAMPLE.name,
+      entity: MERIDIAN_EXAMPLE.entity,
       before: "Meridian Supply / MERIDIAN SUPPLY",
       identifier: "ACCT-042",
     },
@@ -65,10 +74,11 @@ export const DEMO_DATASETS = [
     grainLine: "One golden record per customer",
     // Google Sheets, Salesforce, Shopify, HubSpot.
     sources: [0, 1, 4, 6],
+    scene: NORA_EXAMPLE,
     example: {
-      golden: "Nora Ellison",
-      entity: "E-3108",
-      before: "Nora Ellison / N. ELLISON",
+      golden: NORA_EXAMPLE.name,
+      entity: NORA_EXAMPLE.entity,
+      before: "Nora Ellison / NORA ELLISON",
       identifier: "nora.ellison@mail.example",
     },
   },
@@ -79,11 +89,12 @@ export const DEMO_DATASETS = [
     // Google Sheets, SFTP, S3 files, Custom API.
     sources: [0, 2, 3, 5],
     // The manufacturing page's supplier (pages/solutions-content.ts), the same entity.
+    scene: KESTREL_EXAMPLE,
     example: {
-      golden: "Kestrel Fasteners",
-      entity: "E-2742",
+      golden: KESTREL_EXAMPLE.name,
+      entity: KESTREL_EXAMPLE.entity,
       before: "Kestrel Fasteners / KESTREL FASTENERS LTD",
-      identifier: "VND-318",
+      identifier: "kestrel.example",
     },
   },
 ] as const satisfies readonly {
@@ -91,6 +102,7 @@ export const DEMO_DATASETS = [
   grain: DatasetGrain;
   grainLine: string;
   sources: readonly number[];
+  scene: SceneExample;
   example: { golden: string; entity: string; before: string; identifier: string };
 }[];
 /**
