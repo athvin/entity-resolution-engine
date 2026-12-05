@@ -48,6 +48,10 @@ const envSchema = z.object({
    * it off the button is not rendered and both SSO routes answer 404, whether
    * or not a client is configured. `googleSsoEnabled()` reads it. */
   ERWEB_GOOGLE_SSO_ENABLED: flag(),
+  /** Self-serve workspaces for founders (#1400, #1402). Off by default: a
+   * Google account with no invite and no account is told to ask an admin
+   * instead of being offered /welcome. */
+  ERWEB_SELF_SERVE_SIGNUP_ENABLED: flag(),
   /** TEST SEAM: the issuer to discover instead of Google's — the mock IdP in
    * `tests/mock-erserver/oidc.mjs`. Never set in a deployment; honoured only as
    * https, or as plain http on a loopback host (`googleIssuer()`). */

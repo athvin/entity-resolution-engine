@@ -238,6 +238,11 @@ export function MembersList({ org }: { org: string }) {
                 </Button>
               </div>
             )}
+            {lastInvite?.google && (
+              <p className="text-muted-foreground text-xs" data-testid="invite-google-hint">
+                They can also sign in with Google at dupezero.com using this email — no link needed.
+              </p>
+            )}
             {error && (
               <p className="text-negative text-sm" role="alert" data-testid="members-error">
                 {error}

@@ -18,6 +18,7 @@ delete process.env.ERWEB_TEST_FIXTURES;
 const { db, schema } = await import("@/lib/db");
 const signin = await import("@/lib/auth/google-signin");
 const identities = await import("@/lib/auth/identities");
+const { firstSignIn } = await import("@/lib/auth/first-signin");
 
 const ORIGIN = "https://dupezero.com";
 const pending = {
@@ -146,19 +147,17 @@ describe("signing in with Google", () => {
 
   it("never signs a password account in because a Google account claims its email", async () => {
     // a@x.com has a password and no identity. A Google account saying it is
-    // a@x.com is routed onward, and no session for that user is created.
-    let routed = false;
+    // a@x.com goes to the REAL first-sign-in router, which refuses it, and no
+    // session for that user is created.
     const result = await signin.signInWithGoogle(
       claims("sub-stranger", "a@x.com"),
       pending,
       ORIGIN,
-      () => {
-        routed = true;
-        return signin.noFirstSignIn();
-      },
+      firstSignIn,
     );
-    expect(routed).toBe(true);
-    expect(result).toEqual({ target: "/login?error=sso_no_access" });
+    expect(result).toMatchObject({ target: "/login?error=sso_password_account" });
+    expect(result.sessionToken).toBeUndefined();
+    expect(result.pendingIdentity).toBeUndefined();
     expect(await sessionsOf("u-password")).toEqual([]);
   });
 });

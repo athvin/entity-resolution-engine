@@ -1,7 +1,9 @@
 import type { NextRequest, NextResponse } from "next/server";
 
 import { completeGoogleSignIn, googleSsoEnabled, SSO_COOKIE } from "@/lib/auth/google-sso";
-import { linkGoogle, noFirstSignIn, signInWithGoogle } from "@/lib/auth/google-signin";
+import { firstSignIn } from "@/lib/auth/first-signin";
+import { linkGoogle, signInWithGoogle } from "@/lib/auth/google-signin";
+import { PENDING_IDENTITY_COOKIE, pendingIdentityCookieOptions } from "@/lib/auth/pending-identity";
 import { SESSION_COOKIE, identityFromCookies, sessionCookieOptions } from "@/lib/auth/session";
 import {
   appOrigin,
@@ -33,6 +35,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
 
   let target: string;
   let sessionToken: string | undefined;
+  let pendingIdentity: string | undefined;
   if (!outcome.ok) {
     await writeAnonymousAudit(
       "auth.sso.failed",
@@ -48,16 +51,23 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
       origin,
     ));
   } else {
-    ({ target, sessionToken } = await signInWithGoogle(
+    ({ target, sessionToken, pendingIdentity } = await signInWithGoogle(
       outcome.claims,
       outcome.pending,
       origin,
-      noFirstSignIn,
+      firstSignIn,
     ));
   }
 
   const response = redirectWithinApp(target);
   clearAttemptCookie(response);
   if (sessionToken) response.cookies.set(SESSION_COOKIE, sessionToken, sessionCookieOptions());
+  // Always replaced: a held identity from an earlier attempt must not outlive
+  // this one and be read by /join or /welcome as if it were the new account.
+  response.cookies.set(
+    PENDING_IDENTITY_COOKIE,
+    pendingIdentity ?? "",
+    pendingIdentityCookieOptions(pendingIdentity ? undefined : 0),
+  );
   return response;
 }

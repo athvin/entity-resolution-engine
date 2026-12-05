@@ -1,7 +1,7 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
 
-import { DS, login, ORG, USERS } from "./helpers";
+import { chooseGoogleAccount, DS, login, ORG, USERS, type ChosenAccount } from "./helpers";
 
 /**
  * The M5 accessibility gate: zero serious/critical axe violations on every
@@ -26,6 +26,12 @@ const SCREENS: {
    * message and report the actual screen clean without ever seeing it.
    */
   user?: string | undefined;
+  /**
+   * Arrive through Google sign-in as this mock-IdP account first (#1400): the
+   * screens the first-sign-in router sends people to exist only with the
+   * pending identity the callback writes. Implies no fixture login.
+   */
+  google?: ChosenAccount | undefined;
 }[] = [
   {
     // The public landing page. Listed first because it is the only screen a
@@ -441,6 +447,37 @@ const SCREENS: {
     },
   },
   {
+    // The first-sign-in router's member destination (#1400), with a live
+    // fixture invite waiting for this address (test-fixtures.ts).
+    name: "join",
+    path: "/join",
+    anonymous: true,
+    google: { sub: "a11y-join", email: "a11y-join@acme.dev", name: "Jo Inn" },
+    ready: async (page) => {
+      await expect(page.getByTestId("join-submit")).toBeVisible();
+    },
+  },
+  {
+    // The same page when the only invite has expired (the fixture's lapsed@).
+    name: "join-expired",
+    path: "/join",
+    anonymous: true,
+    google: { sub: "a11y-lapsed", email: "lapsed@acme.dev" },
+    ready: async (page) => {
+      await expect(page.getByTestId("join-summary")).toContainText("expired");
+    },
+  },
+  {
+    // The founder destination (#1400); its form and scene come later (#1402, #1403).
+    name: "welcome",
+    path: "/welcome",
+    anonymous: true,
+    google: { sub: "a11y-founder", email: "a11y-founder@new.test" },
+    ready: async (page) => {
+      await expect(page.getByTestId("welcome-card")).toBeVisible();
+    },
+  },
+  {
     // The admin surface (#767). `/admin` itself is redirect-only (it
     // `redirect()`s to tenants) and so is `/{org}` (a client-side dispatcher
     // that `router.replace`s to a dataset) — both legitimately unswept per
@@ -563,6 +600,10 @@ test.describe("accessibility", () => {
       // the flag, not a change here. (This comment described the pre-flag
       // behaviour for long enough that the frontend-testing skill copied it.)
       if (!screen.anonymous) await login(page, screen.user ?? USERS.steward);
+      if (screen.google) {
+        await chooseGoogleAccount(page.context(), screen.google);
+        await page.goto("/api/auth/sso/google/start");
+      }
       await page.goto(screen.path);
       await screen.ready(page);
       const results = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa"]).analyze();

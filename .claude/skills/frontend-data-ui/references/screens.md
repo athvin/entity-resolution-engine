@@ -102,6 +102,7 @@ false the moment a screen renders different markup below `lg`.
 - `/features/review`
 - `/firstdone-dev/[ds]/dashboard`
 - `/integrations`
+- `/join`
 - `/legal/privacy`
 - `/login`
 - `/pricing`
@@ -113,6 +114,7 @@ false the moment a screen renders different markup below `lg`.
 - `/solutions`
 - `/solutions/industries/healthcare-and-life-sciences`
 - `/solutions/roles/salesforce-admins`
+- `/welcome`
 
 ### Routes NOT in the axe gate
 

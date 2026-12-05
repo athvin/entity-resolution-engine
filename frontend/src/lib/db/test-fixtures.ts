@@ -165,6 +165,30 @@ export async function installTestFixtures(db: Db): Promise<void> {
     ]),
   ]);
 
+  // An invite that has already expired (#1400): the first-sign-in router's
+  // "your invite expired" page needs one, and an invite can only be created
+  // live. Nobody can accept it, so every device project can read it at once.
+  await db.insert(schema.invites).values({
+    id: "fixture-expired-invite",
+    org: TEST_ORG,
+    email: "lapsed@acme.dev",
+    role: "viewer",
+    tokenHash: "fixture-expired-invite-has-no-usable-token",
+    invitedBy: TEST_USERS.admin,
+    expiresAt: new Date("2026-01-01T00:00:00Z"),
+  });
+  // A live invite nobody accepts: the accessibility sweep signs in through
+  // Google as this address to reach /join's member view, and never presses Join.
+  await db.insert(schema.invites).values({
+    id: "fixture-a11y-invite",
+    org: TEST_ORG,
+    email: "a11y-join@acme.dev",
+    role: "viewer",
+    tokenHash: "fixture-a11y-invite-has-no-usable-token",
+    invitedBy: TEST_USERS.admin,
+    expiresAt: new Date("2099-01-01T00:00:00Z"),
+  });
+
   const key = Buffer.from(env().ERWEB_CREDENTIAL_KEY, "base64");
   await db.insert(schema.orgCredentials).values(
     [TEST_ORG, ...TRIAGE_ORGS].flatMap((org) =>

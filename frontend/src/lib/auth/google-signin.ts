@@ -33,6 +33,8 @@ export interface SignInResult {
   readonly target: string;
   /** Set only when a session was created. */
   readonly sessionToken?: string;
+  /** The sealed pending identity, when the first-sign-in router holds one. */
+  readonly pendingIdentity?: string;
 }
 
 async function failed(
@@ -76,7 +78,10 @@ export async function signInWithGoogle(
     action: "auth.login",
     detail: { method: "google" },
   });
-  const target = safeNextPath(pending.next, origin) ?? (await landingPath(user));
+  // Arrived from an invite link: back to that invite, now signed in, where
+  // accepting it adds the membership and nothing else (#1400 step 5).
+  const fromInvite = pending.invite ? `/invite/${pending.invite}` : null;
+  const target = safeNextPath(pending.next, origin) ?? fromInvite ?? (await landingPath(user));
   return { target, sessionToken };
 }
 
@@ -130,13 +135,4 @@ export async function linkGoogle(
     await writeAudit(identity, "auth.identity.link", { provider: "google" });
   }
   return { target: withQuery(back, "google", "linked", origin) };
-}
-
-/**
- * The first-sign-in router's stand-in until #1400: a Google account linked to
- * nobody gets no session and is told to ask for an invite. #1400 replaces this
- * with the router that sends members to /join and founders to /welcome.
- */
-export async function noFirstSignIn(): Promise<SignInResult> {
-  return failed("no_account", "sso_no_access");
 }

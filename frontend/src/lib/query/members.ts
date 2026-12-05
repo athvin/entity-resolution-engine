@@ -39,6 +39,8 @@ export interface InviteResult {
   /** Always returned so an admin can hand the link over directly. */
   link: string;
   emailed: boolean;
+  /** True where the invitee can sign in with Google instead of using the link. */
+  google?: boolean;
 }
 
 export function useInviteMember(org: string) {
