@@ -1148,7 +1148,8 @@ async fn a_tenant_configures_ingests_resolves_and_reads_back_with_its_own_key() 
     let template = crm_csv.lines().nth(1).unwrap().split_once(',').unwrap().1;
     let mut over_file = crm_csv.trim_end().to_owned();
     for i in 0..=headroom {
-        over_file.push_str(&format!("\nFILE{i:04},{template}"));
+        use std::fmt::Write as _;
+        let _ = write!(over_file, "\nFILE{i:04},{template}");
     }
     over_file.push('\n');
     let (ct, file_body) = multipart("crm.csv", &over_file);
