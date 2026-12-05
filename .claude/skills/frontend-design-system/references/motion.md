@@ -163,8 +163,9 @@ way a "watch" link does (#1524):
 
 - **The source wizard's activation** marks each of its three requests as it is
   seen to land (`mark-in`; the house's working dots while one is in flight),
-  then holds the sample run's row in the query cache and navigates with the
-  `run-open` type, its card renamed after the run (`RunMorph`). Holding the
+  then holds the sample run's row in the query cache, marks the run as
+  opening (`openRun`) and navigates, its card renamed after the run
+  (`RunMorph`). Holding the
   row first is the point: the run page then renders its header in the
   navigation's first commit, which is what lets the pair morph. Without it the
   page opened on a skeleton and nothing could pair.
@@ -179,8 +180,10 @@ way a "watch" link does (#1524):
 - **A pushed morph is best-effort; do not gate a journey on it.** Even with the
   row held, the run page's code prefetched at activation start and the card in
   view, the wizard's morph paired in about three runs of four under three
-  parallel Playwright projects, for reasons not pinned down (deferring the push
-  a frame made no difference). So `grow.spec.ts` gates on landing and on the
+  parallel Playwright projects. A cause that fits was pinned down in #1645
+  (the run-open type claimed by an unrelated commit while the push suspends,
+  below), and the wizard now marks the run instead; its own rate has not been
+  re-measured, so the annotation stays. So `grow.spec.ts` gates on landing and on the
   card being in view, and records the morph as an annotation. When you do
   assert a morph, count view transitions (`countViewTransitions`) rather than
   sampling animation names: CI's Linux WebKit stalls frames and the recorder
@@ -307,22 +310,44 @@ onto the primitive is #1378.
 Every Next navigation is a React transition, so a `<ViewTransition>` with any
 default class animates **every** navigation into or out of it, ⌘K included.
 In the app, one therefore always carries `default="none"`, and animates only
-for a `transitionTypes` tag that the specific link sets. The reduced-motion
+when the specific link asks it to: the run morph below shows how, and why a
+`transitionTypes` tag is not reliable for it. The reduced-motion
 clamp for the `::view-transition-*` pseudo-elements, which the base-layer clamp
 cannot reach, and `::view-transition { pointer-events: none }` live in
 `globals.css`, so they hold on app routes as well as marketing ones.
 
-**The worked example: the run morph** (`runs/run-morph.tsx`, #1351).
+**The worked example: the run morph** (`runs/run-morph.tsx`, #1351, #1645).
 
-- **What morphs.** An active run's dashboard strip, its runs-page card and a
-  receipt's rail each open into the run page's header. Only their "watch"
-  links carry `transitionTypes={RUN_OPEN_TYPES}`.
-- **Both ends.** Both ends sit in `RunMorph`, which has one name per run,
-  `share={{ "run-open": "run-morph", default: "none" }}` and `default="none"`.
+- **What morphs.** An active run's dashboard strip, its runs-page card, a
+  receipt's rail and the config studio's publish card each open into the run
+  page's header, and so does the source wizard's hand-off. Their "watch" links
+  carry `runOpenLink(jobId)` (an `onNavigate` that calls `openRun`); the
+  wizard calls `openRun` before its `router.push`.
+- **Both ends.** Both ends sit in `RunMorph`, which has one name per run and
+  `default="none"`. Each reads the run being opened and shares `run-morph`
+  only while it is that run's; the header (`page`) clears the mark once it has
+  mounted, and a source that unmounts first clears it too.
 - **What does not.** The back button, the sidebar, a jobs-table row and ⌘K
-  carry no type. Even with the same name on both pages, the pair resolves to
+  mark nothing. Even with the same name on both pages, the pair resolves to
   `none`, and React then starts no transition at all; the guard counts zero.
-  That was the plan's open question, settled on Chromium and WebKit.
+- **Why a mark and not a transition type.** It used to be a `run-open`
+  transition type, and that lost the morph on a phone: 3 runs in 60 of
+  `run-morph.spec.ts` alone, about one in six under parallel projects
+  (#1645). React queues transition types on the root, and the first
+  transition-lane commit claims them all, whatever it was for. When the run
+  page is not cached yet the navigation suspends; if its render is pinged and
+  suspends again, the `useDeferredValue` in Next's layout router spawns a
+  deferred lane that can commit on its own first. That commit changes
+  nothing, and it takes the type with it, so the navigation commits typeless
+  and the pair resolves to `none`. On a phone the strip is prefetched only
+  once it scrolls into view, so a tap right after scrolling hit it; on a
+  desktop the strip is on screen from the start, and its page is cached long
+  before the click. Measured with React's DevTools hook and an accessor on the
+  root's lanes: every failing run had that lone deferred-lane commit between
+  the click and the navigation, and no passing run did. With the mark, the
+  same commit still lands in about one run in seven, and the morph survives
+  it every time (60 of 60, and 40 of 40 instrumented). **Do not choose a
+  view-transition class by type for a navigation that can suspend.**
 - **What makes it pair.** The destination must render its end in the
   navigation's first commit, or there is nothing to pair with. `useJob` is
   seeded from the jobs list the link sat on, so the header is there at once

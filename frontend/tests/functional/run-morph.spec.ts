@@ -16,9 +16,12 @@ async function startRun(page: Page, org: string): Promise<string> {
 }
 
 // #1351. A "watch" link opens an active run into its page: the dashboard's
-// strip, the runs page's card and a receipt carry a `run-open` transition type
-// and share a name with the run page's header, so that navigation morphs. Every
-// other way in carries no type, and the same named pair stays still.
+// strip, the runs page's card and a receipt mark the run they open
+// (`runOpenLink`) and share a name with the run page's header, so that
+// navigation morphs. Every other way in marks nothing, and the same named pair
+// stays still. On a phone the strip's page is not prefetched until it scrolls
+// into view, so its navigation suspends: that is the case #1645 found losing
+// the morph when it rode on a transition type, and it must count one here.
 test.describe("an active run opens into its page", () => {
   test("its strip and its card morph into the run page's header; nothing else does", async ({
     page,
@@ -29,7 +32,7 @@ test.describe("an active run opens into its page", () => {
     await login(page, USERS.steward);
     await startRun(page, org);
 
-    // The dashboard strip, a typed link: one transition, the morph.
+    // The dashboard strip, a watch link: one transition, the morph.
     await page.goto(`/${org}/${DS}/dashboard`);
     const stripLink = page.getByTestId("active-job-strip-link");
     await expect(page.getByTestId("active-job-strip")).toBeVisible();

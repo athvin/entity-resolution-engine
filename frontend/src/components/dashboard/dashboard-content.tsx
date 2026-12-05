@@ -31,7 +31,7 @@ import {
   type RecordUsage,
 } from "@/lib/query/record-usage";
 import { JobRail } from "@/components/runs/pipeline-rail";
-import { RUN_OPEN_TYPES, RunMorph } from "@/components/runs/run-morph";
+import { RunMorph, runOpenLink } from "@/components/runs/run-morph";
 import { FirstResultsCard } from "@/components/dashboard/first-results";
 import { isFirstResults } from "@/lib/domain/first-results";
 import { queryKeys } from "@/lib/query/keys";
@@ -577,11 +577,11 @@ export function DashboardContent({ org }: { org: string }) {
         //
         // It moves without fading: it carries muted text (Trap 3).
         //
-        // A typed link into the run's page, whose header it opens into (#1351).
+        // A watch link into the run's page, whose header it opens into (#1351).
         <Link
           key={activeJob.id}
           href={`/${org}/${ds}/runs/${activeJob.id}`}
-          transitionTypes={RUN_OPEN_TYPES}
+          {...runOpenLink(activeJob.id)}
           data-testid="active-job-strip-link"
         >
           <RunMorph jobId={activeJob.id}>
