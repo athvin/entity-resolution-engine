@@ -300,6 +300,7 @@ test.describe("config studio", () => {
     await page.getByTestId("trust-down-crm").click();
     await expect(trust.locator("li").first()).toContainText("billing");
     await expect(page.getByTestId("publish-button")).toContainText("tier A");
+  });
 
   // #1615: a cleanup rule is written against real raw values and its effect is
   // seen before publishing. The per-project wizard org's config maps crm's

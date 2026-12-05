@@ -5437,6 +5437,8 @@ const server = http.createServer((req, res) => {
         changed_entities: changed > 0 ? 1 : 0,
         changed_fields: changed,
         entities: [{ entity_id: "ent_mock_chen", members: 3, changed: changed > 0, fields }],
+      });
+    }
     // #1615: the transform preview. Three delivered values of whatever column
     // the draft maps the attribute from, run through the draft's own rules by
     // a small interpreter of the plain operations — enough for a spec to watch
