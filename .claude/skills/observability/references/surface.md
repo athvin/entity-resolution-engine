@@ -109,6 +109,7 @@ be grouped, filtered by target, or joined to a trace.
 - `er-server/src/remote_attempts.rs`
 - `er-server/src/satoken.rs`
 - `er-server/src/shutdown.rs`
+- `er-server/src/source_analysis.rs`
 - `er-server/src/telemetry.rs`
 - `er-span/src/lib.rs`
 

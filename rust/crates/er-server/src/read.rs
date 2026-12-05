@@ -4141,6 +4141,68 @@ pub fn profile(
     })))
 }
 
+/// A delivered source's latest raw profile, as a source analysis reads it
+/// (#1614): the run, every column's statistics, and the findings already on it.
+#[derive(Debug, Clone)]
+pub struct RawSourceProfile {
+    pub profile_run_id: String,
+    pub row_count: i64,
+    pub columns: Vec<er_entities::column_profile::read::ForRunRow>,
+    pub findings: Vec<ProfileFinding>,
+}
+
+/// The latest tier-1 raw profile of `source`: every delivery writes one, for
+/// every adapter, so this is what "analyse any source" reads. `None` when the
+/// source has never been delivered (or nothing has been profiled at all).
+///
+/// The columns come back WITH their values: the caller reduces them to shapes
+/// and never forwards one. That is why this is not [`profile`], whose whole
+/// job is deciding who may see the values.
+///
+/// # Errors
+/// Propagates the lake read.
+pub fn latest_raw_profile(
+    session: &Session,
+    snapshot: i64,
+    source: &str,
+) -> Result<Option<RawSourceProfile>, String> {
+    let runs = match er_entities::profile_run::read::latest(
+        session.connection(),
+        snapshot,
+        "raw",
+        source,
+        1,
+    ) {
+        Ok(rows) => rows,
+        Err(e) if is_missing_relation(&e.to_string()) => return Ok(None),
+        Err(e) => return Err(e.to_string()),
+    };
+    let Some(run) = runs.into_iter().next() else {
+        return Ok(None);
+    };
+    let columns =
+        er_entities::column_profile::read::for_run(session.connection(), snapshot, &run.id)
+            .map_err(|e| e.to_string())?;
+    let findings =
+        er_entities::profile_finding::read::for_run(session.connection(), snapshot, &run.id)
+            .map_err(|e| e.to_string())?
+            .into_iter()
+            .map(|f| ProfileFinding {
+                code: f.code,
+                severity: f.severity,
+                column_name: (!f.column_name.is_empty()).then_some(f.column_name),
+                message: f.message,
+                detail: f.detail,
+            })
+            .collect();
+    Ok(Some(RawSourceProfile {
+        profile_run_id: run.id,
+        row_count: run.row_count,
+        columns,
+        findings,
+    }))
+}
+
 /// Fields of a `column_profile` row that echo a value **as stored**, and so
 /// carry whatever the corpus carries — a real address, a real name, one
 /// person's salary.
