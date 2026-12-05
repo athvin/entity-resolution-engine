@@ -5,13 +5,18 @@ import { AlertTriangle, CircleSlash } from "lucide-react";
 
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
+import { PRICING_CONFIG } from "@/lib/pricing/config";
 import {
   allowanceStanding,
+  onFreePlan,
   useRecordUsage,
   type AllowanceStanding,
   type RecordUsage,
 } from "@/lib/query/record-usage";
 import { cn } from "@/lib/utils";
+
+/** There is no billing yet, so upgrading is a conversation with sales. */
+const UPGRADE_ADDRESS = PRICING_CONFIG.SALES_URL.replace(/^mailto:/, "");
 
 function count(value: number): string {
   return value.toLocaleString("en-US");
@@ -19,6 +24,12 @@ function count(value: number): string {
 
 /** What the standing means, in a sentence, with the figures it rests on. */
 export function standingSentence(usage: RecordUsage, standing: AllowanceStanding): string {
+  // The free plan has no buffer, so it is never "over": within, or refusing.
+  if (onFreePlan(usage)) {
+    return standing === "refusing"
+      ? `All ${count(usage.allowance ?? 0)} records on the free plan are used. New records are refused; reads, reviews and exports carry on.`
+      : `${count(usage.remaining ?? 0)} records left on the free plan.`;
+  }
   switch (standing) {
     case "unlimited":
       return "No record allowance is set for this organization, so new records are never refused.";
@@ -36,8 +47,10 @@ export function standingSentence(usage: RecordUsage, standing: AllowanceStanding
  *
  * The bar is the allowance; the region past its end is the soft buffer the
  * pricing page promises (10%), drawn to scale in the same track so "over the
- * allowance, not refused yet" is visible rather than explained. State colour
- * rides on a glyph and a sentence, never alone (frontend-design-system §3.3).
+ * allowance, not refused yet" is visible rather than explained. The free
+ * plan has no buffer (#1619): its track ends at the allowance, and the card
+ * names the plan and how to upgrade. State colour rides on a glyph and a
+ * sentence, never alone (frontend-design-system §3.3).
  */
 export function RecordUsageCard({ org }: { org: string }) {
   const usage = useRecordUsage(org);
@@ -67,6 +80,7 @@ export function RecordUsageCard({ org }: { org: string }) {
 
 export function RecordUsageBody({ usage }: { usage: RecordUsage }) {
   const standing = allowanceStanding(usage);
+  const free = onFreePlan(usage);
   // The track spans the refusal limit; the allowance sits at its share of it.
   const span = usage.limit ?? usage.allowance ?? usage.records;
   const share = (n: number) => (span > 0 ? Math.min(100, (n / span) * 100) : 0);
@@ -78,6 +92,11 @@ export function RecordUsageBody({ usage }: { usage: RecordUsage }) {
           {usage.allowance === null ? "records" : `of ${count(usage.allowance)} allowed`}
         </span>
       </p>
+      {free && (
+        <p className="font-medium" data-testid="record-usage-plan">
+          Free plan — {count(usage.allowance ?? 0)} records
+        </p>
+      )}
       {usage.allowance !== null && (
         <div aria-hidden="true" className="flex flex-col gap-1">
           <span className="bg-muted relative block h-2 rounded-full">
@@ -101,7 +120,9 @@ export function RecordUsageBody({ usage }: { usage: RecordUsage }) {
           <span className="text-muted-foreground flex justify-between text-xs tabular-nums">
             <span>0</span>
             <span>
-              allowance {count(usage.allowance)} · buffer to {count(usage.limit ?? 0)}
+              {free
+                ? `limit ${count(usage.allowance)}`
+                : `allowance ${count(usage.allowance)} · buffer to ${count(usage.limit ?? 0)}`}
             </span>
           </span>
         </div>
@@ -119,6 +140,18 @@ export function RecordUsageBody({ usage }: { usage: RecordUsage }) {
         ) : null}
         <span>{standingSentence(usage, standing)}</span>
       </p>
+      {free && (
+        <p className="text-muted-foreground" data-testid="record-usage-upgrade">
+          Need more than {count(usage.allowance ?? 0)} records? Contact{" "}
+          <a
+            href={PRICING_CONFIG.SALES_URL}
+            className="text-brand-ink font-medium underline-offset-4 hover:underline"
+          >
+            {UPGRADE_ADDRESS}
+          </a>{" "}
+          to upgrade.
+        </p>
+      )}
       {usage.datasets.length > 1 && (
         <ul className="text-muted-foreground flex flex-col gap-0.5 text-xs tabular-nums">
           {usage.datasets.map((dataset) => (

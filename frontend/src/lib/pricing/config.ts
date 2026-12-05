@@ -106,6 +106,15 @@ export const PRICING_CONFIG = {
   SOFT_BUFFER_BP: 1_000,
 
   /**
+   * The free plan (#1619): records a workspace on it may hold, with no soft
+   * buffer — the next delivery is refused. er-server enforces it as
+   * `FREE_PLAN_RECORDS` (rust/crates/er-server/src/lib.rs), and
+   * tests/unit/free-plan.test.ts holds the two equal. Not on the pricing page
+   * yet (#1632).
+   */
+  FREE_PLAN_RECORDS: 200,
+
+  /**
    * Comparison against a competitor's list price. Do not enable without legal
    * review of comparative-pricing claims.
    */

@@ -6631,16 +6631,21 @@ struct OrgUsage {
     /// Always `records`: connected records, summed over every dataset.
     unit: &'static str,
     records: i64,
+    /// The org's plan: `free` (#1619), or null for an operator-set
+    /// allowance or none.
+    plan: Option<String>,
     /// The allowance; null is unlimited.
     allowance: Option<i64>,
     /// `allowance - records`, never negative; null when unlimited.
     remaining: Option<i64>,
     /// True once `records > allowance`: the org is inside its soft buffer.
     /// Deliveries are still accepted until `limit`; this is the moment to
-    /// raise the allowance, not a refusal (#1522).
+    /// raise the allowance, not a refusal (#1522). The free plan has no
+    /// buffer, so there it is never true without `at_limit`.
     over_allowance: bool,
     /// Where new deliveries start to be refused: the allowance plus its
-    /// soft buffer (`ALLOWANCE_BUFFER_PERCENT`). Null when unlimited.
+    /// soft buffer (`ALLOWANCE_BUFFER_PERCENT`), or the allowance itself on
+    /// the free plan. Null when unlimited.
     limit: Option<i64>,
     /// True once `records >= limit`: new deliveries are refused with 402.
     at_limit: bool,
@@ -6667,9 +6672,102 @@ pub fn refusal_limit(allowance: i64) -> i64 {
     allowance.saturating_add(buffer)
 }
 
+/// The free plan (#1619): what a self-serve workspace starts on, as
+/// `orgs.plan` spells it. NULL there is no plan — an operator-set allowance,
+/// or none.
+pub const FREE_PLAN: &str = "free";
+
+/// The free plan's allowance, in connected records ("we will do a data set
+/// for up to 200 records for free"). It is held exactly: the free plan has no
+/// soft buffer, so an org holding this many has its next delivery refused.
+/// `frontend/src/lib/pricing/config.ts`'s `FREE_PLAN_RECORDS` is the same
+/// figure for the pricing page, and a frontend unit test holds them equal.
+pub const FREE_PLAN_RECORDS: i64 = 200;
+
+/// Where a free workspace asks for more. There is no billing, so upgrading is
+/// a conversation: the pricing page's `SALES_URL`.
+const UPGRADE_CONTACT: &str = "sales@dupezero.com";
+
+/// The record count at which an org's new deliveries are refused, by plan:
+/// the allowance itself on the free plan, the allowance plus its soft buffer
+/// (`refusal_limit`) on any other.
+#[must_use]
+pub fn plan_refusal_limit(plan: Option<&str>, allowance: i64) -> i64 {
+    if plan == Some(FREE_PLAN) {
+        allowance.max(0)
+    } else {
+        refusal_limit(allowance)
+    }
+}
+
+/// The 402 `detail` for an org at its limit, in its plan's words: the free
+/// plan names itself and how to upgrade; any other allowance names its buffer.
+fn allowance_refusal_detail(org: &str, plan: Option<&str>, records: i64, allowance: i64) -> String {
+    if plan == Some(FREE_PLAN) {
+        format!(
+            "Free plan — {allowance} records: org '{org}' holds {records} connected records, \
+             all the free plan includes, so new deliveries are refused. Reads, reviews and \
+             exports continue. To upgrade, contact {UPGRADE_CONTACT}. See GET /v1/orgs/{org}/usage"
+        )
+    } else {
+        format!(
+            "org '{org}' holds {records} connected records: its allowance of {allowance} and the \
+             {ALLOWANCE_BUFFER_PERCENT}% buffer above it (to {}) are used, so new deliveries \
+             are refused until the allowance is raised. Reads, reviews and exports continue. \
+             See GET /v1/orgs/{org}/usage",
+            refusal_limit(allowance)
+        )
+    }
+}
+
 #[cfg(test)]
 mod allowance_buffer_tests {
-    use super::refusal_limit;
+    use super::{
+        FREE_PLAN, FREE_PLAN_RECORDS, allowance_refusal_detail, plan_refusal_limit, refusal_limit,
+    };
+
+    #[test]
+    fn the_free_plan_refuses_at_its_allowance_with_no_buffer() {
+        let free = Some(FREE_PLAN);
+        assert_eq!(plan_refusal_limit(free, FREE_PLAN_RECORDS), 200);
+        // Holding 199 there is room for one more; holding 200, the next is refused.
+        assert!(199 < plan_refusal_limit(free, FREE_PLAN_RECORDS));
+        assert!(200 >= plan_refusal_limit(free, FREE_PLAN_RECORDS));
+        assert_eq!(plan_refusal_limit(free, -1), 0);
+    }
+
+    #[test]
+    fn any_other_allowance_keeps_its_buffer() {
+        assert_eq!(plan_refusal_limit(None, 200), 220);
+        assert_eq!(
+            plan_refusal_limit(None, 1_000_000),
+            refusal_limit(1_000_000)
+        );
+    }
+
+    #[test]
+    fn the_free_plans_refusal_names_the_plan_and_how_to_upgrade() {
+        let detail = allowance_refusal_detail("acme", Some(FREE_PLAN), 200, 200);
+        assert!(detail.starts_with("Free plan — 200 records: "), "{detail}");
+        assert!(detail.contains("holds 200 connected records"), "{detail}");
+        assert!(
+            detail.contains("Reads, reviews and exports continue"),
+            "{detail}"
+        );
+        assert!(detail.contains("contact sales@dupezero.com"), "{detail}");
+        assert!(!detail.contains("buffer"), "{detail}");
+    }
+
+    #[test]
+    fn an_operator_allowances_refusal_names_its_buffer() {
+        let detail = allowance_refusal_detail("acme", None, 1_100, 1_000);
+        assert!(
+            detail.contains("allowance of 1000 and the 10% buffer"),
+            "{detail}"
+        );
+        assert!(detail.contains("(to 1100)"), "{detail}");
+        assert!(!detail.contains("Free plan"), "{detail}");
+    }
 
     #[test]
     fn refusals_start_ten_percent_above_the_allowance() {
@@ -6726,21 +6824,25 @@ async fn measure_usage(
     }
     let records = out.iter().map(|d| d.records).sum::<i64>();
     let allowance = org_row.record_allowance;
+    let plan = org_row.plan.as_deref();
+    let limit = allowance.map(|a| plan_refusal_limit(plan, a));
     Ok(OrgUsage {
         unit: "records",
         records,
+        plan: org_row.plan.clone(),
         allowance,
         remaining: allowance.map(|a| (a - records).max(0)),
         over_allowance: allowance.is_some_and(|a| records > a),
-        limit: allowance.map(refusal_limit),
-        at_limit: allowance.is_some_and(|a| records >= refusal_limit(a)),
+        limit,
+        at_limit: limit.is_some_and(|l| records >= l),
         datasets: out,
     })
 }
 
-/// The 402 a delivery gets once its org has used its record allowance and the
-/// soft buffer above it (`refusal_limit`). Between the allowance and the limit
-/// deliveries are accepted and `GET …/usage` reports `over_allowance`.
+/// The 402 a delivery gets once its org has reached its refusal limit
+/// (`plan_refusal_limit`): on the free plan, its allowance; otherwise the
+/// allowance and the soft buffer above it, between which deliveries are still
+/// accepted and `GET …/usage` reports `over_allowance`.
 /// Fails open: a count that cannot be taken never blocks a customer's data.
 async fn allowance_refusal(
     client: &tokio_postgres::Client,
@@ -6754,15 +6856,11 @@ async fn allowance_refusal(
     usage.at_limit.then(|| {
         detail_err(
             StatusCode::PAYMENT_REQUIRED,
-            format!(
-                "org '{}' holds {} connected records: its allowance of {allowance} and the \
-                 {ALLOWANCE_BUFFER_PERCENT}% buffer above it (to {}) are used, so new \
-                 deliveries are refused until the allowance is raised. Reads, reviews and \
-                 exports continue. See GET /v1/orgs/{}/usage",
-                org_row.name,
+            allowance_refusal_detail(
+                &org_row.name,
+                org_row.plan.as_deref(),
                 usage.records,
-                refusal_limit(allowance),
-                org_row.name
+                allowance,
             ),
         )
     })
@@ -6801,8 +6899,13 @@ async fn org_usage(
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct AllowanceIn {
-    /// Connected records the org may hold; null removes the limit.
+    /// Connected records the org may hold; null removes the limit. Setting it
+    /// takes the org off the free plan, which is how an operator lifts one.
     record_allowance: Option<i64>,
+    /// `free` puts the org on the free plan (#1619): an allowance of 200
+    /// connected records with no soft buffer. Send it alone; omit it to set
+    /// `record_allowance` instead.
+    plan: Option<String>,
 }
 
 /// `PATCH /v1/orgs/{org}/allowance`: the allowance now in force.
@@ -6810,10 +6913,16 @@ struct AllowanceIn {
 struct AllowanceSet {
     name: String,
     record_allowance: Option<i64>,
+    /// `free`, or null for an operator-set allowance (or none).
+    plan: Option<String>,
 }
 
-/// Operator: set or clear an org's record allowance
-/// (`PATCH /v1/orgs/{org}/allowance`) — the pilot entitlement (#518).
+/// Operator: set or clear an org's record allowance, or put it on the free
+/// plan (`PATCH /v1/orgs/{org}/allowance`) — the pilot entitlement (#518).
+/// `{"plan": "free"}` is the free plan's 200 records with no buffer, the call
+/// self-serve provisioning makes (#1402); `{"record_allowance": n}` (or null
+/// for unlimited) is an operator allowance with its 10% buffer, and takes the
+/// org off the free plan.
 async fn set_allowance(
     principal: Principal,
     State(state): State<AppState>,
@@ -6829,6 +6938,27 @@ async fn set_allowance(
             "record_allowance must be zero or more, or null for unlimited",
         );
     }
+    let (record_allowance, plan) = match body.plan.as_deref() {
+        None => (body.record_allowance, None),
+        Some(FREE_PLAN) if body.record_allowance.is_none() => {
+            (Some(FREE_PLAN_RECORDS), Some(FREE_PLAN))
+        }
+        Some(FREE_PLAN) => {
+            return detail_err(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                format!(
+                    "the free plan's allowance is {FREE_PLAN_RECORDS} records: send plan or \
+                     record_allowance, not both"
+                ),
+            );
+        }
+        Some(_) => {
+            return detail_err(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "plan must be 'free', or omitted to set record_allowance",
+            );
+        }
+    };
     let Some(dsn) = &state.dsn else {
         return detail_err(StatusCode::NOT_IMPLEMENTED, "allowances require Postgres");
     };
@@ -6837,7 +6967,7 @@ async fn set_allowance(
         Err(r) => return *r,
     };
     let _ = pg::set_actor(&client, &principal.actor).await;
-    match pg::set_record_allowance(&client, &org, body.record_allowance).await {
+    match pg::set_record_allowance(&client, &org, record_allowance, plan).await {
         Ok(true) => {
             let _ = pg::audit(
                 &client,
@@ -6845,12 +6975,13 @@ async fn set_allowance(
                 Some(&org),
                 None,
                 "org.allowance",
-                &json!({ "record_allowance": body.record_allowance }),
+                &json!({ "record_allowance": record_allowance, "plan": plan }),
             )
             .await;
             Json(AllowanceSet {
                 name: org,
-                record_allowance: body.record_allowance,
+                record_allowance,
+                plan: plan.map(str::to_owned),
             })
             .into_response()
         }
