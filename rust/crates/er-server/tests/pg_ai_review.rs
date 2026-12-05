@@ -65,15 +65,20 @@ async fn json_body(resp: axum::response::Response) -> serde_json::Value {
     serde_json::from_slice(&bytes).unwrap()
 }
 
-/// The fixture config with its grey band widened down to `review_low: 0.001`.
-/// At the fixture's own 0.60 the corpus raises ONE grey-band pair, and the
+/// The fixture config with every scored pair made a question: `review_low`
+/// down to 0.001 and `auto_merge` above any probability (1.5), so nothing
+/// auto-merges and every pair the matcher scored lands in the grey band. At
+/// the fixture's own thresholds (0.60 / 0.95) the corpus's scores are bimodal
+/// and it raises ONE grey-band pair — and even at 0.001 only one — while the
 /// policy needs several to show what it decides and what it leaves.
 fn wide_band_yaml() -> String {
     assert!(
-        TEST_YAML.contains("review_low: 0.60"),
-        "the fixture's review_low moved; retarget this test's band"
+        TEST_YAML.contains("review_low: 0.60") && TEST_YAML.contains("auto_merge: 0.95"),
+        "the fixture's thresholds moved; retarget this test's band"
     );
-    TEST_YAML.replace("review_low: 0.60", "review_low: 0.001")
+    TEST_YAML
+        .replace("review_low: 0.60", "review_low: 0.001")
+        .replace("auto_merge: 0.95", "auto_merge: 1.5")
 }
 
 /// The same corpus `pg_apply_corrections_dag.rs` resolves, run under the wide
