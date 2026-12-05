@@ -2038,6 +2038,17 @@
     "response": null
   },
   {
+    "id": "post_orgs_by_org_datasets_by_ds_reviews_by_review_id_recommend",
+    "method": "POST",
+    "path": "/v1/orgs/{org}/datasets/{ds}/reviews/{review_id}/recommend",
+    "role": "steward",
+    "params": ["org", "ds", "review_id"],
+    "body": null,
+    "needs_body": false,
+    "summary": "ask the model about one review pair",
+    "response": null
+  },
+  {
     "id": "post_orgs_by_org_datasets_by_ds_reviews_by_review_id_resolve",
     "method": "POST",
     "path": "/v1/orgs/{org}/datasets/{ds}/reviews/{review_id}/resolve",
