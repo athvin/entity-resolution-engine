@@ -506,8 +506,9 @@
   font-family: var(--font-mono);
   font-size: 11px;
 }
-/* The two readings of a pair share one cell: what its score means with AI off,
-   the recommendation with it on. The pair AI is not sure about is dashed. */
+/* The readings of a pair share one cell: what its score means with AI off,
+   the AI's answer with it on, and (held invisibly) the longer wording an
+   undone answer takes. The pair AI is not sure about is dashed. */
 .audit-why {
   display: grid;
 }
@@ -555,8 +556,7 @@
   font-size: 17px;
   font-weight: 600;
 }
-/* The two calls: large, side by side, under the pair they decide. With AI
-   helping, the one it recommends is filled. */
+/* The two calls: large, side by side, under the pair they decide. */
 .audit-calls {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -565,17 +565,14 @@
 }
 .audit-calls .audit-call-button {
   min-height: 52px;
-  font-size: 15px;
-}
-.audit-calls .audit-call-button:not([data-recommended]) {
   border-color: var(--foreground);
+  font-size: 15px;
 }
 .audit-calls .audit-call-button svg {
   width: 18px;
   height: 18px;
 }
-.audit-calls .audit-call-button[aria-disabled="true"],
-.audit-assist .audit-accept[aria-disabled="true"] {
+.audit-calls .audit-call-button[aria-disabled="true"] {
   cursor: default;
   opacity: 0.5;
 }
@@ -599,12 +596,22 @@
   gap: 6px 12px;
   align-items: center;
 }
-.audit-accept-slot {
-  display: block;
+/* The policy's floor, in the slot the old control had, at its height: a
+   setting read out, so dashed rather than drawn as a button. */
+.audit-floor {
+  display: inline-flex;
+  gap: 8px;
+  align-items: center;
   height: 44px;
+  padding: 0 14px;
+  border: 1px dashed var(--foreground);
+  border-radius: 8px;
+  font-weight: 500;
+  white-space: nowrap;
 }
-.audit-assist .audit-accept {
-  height: 44px;
+.audit-floor svg {
+  width: 16px;
+  height: 16px;
 }
 .audit-assist strong {
   font-weight: 500;
@@ -704,7 +711,7 @@
   animation: audit-rise var(--duration-base) var(--audit-ease) 800ms both;
 }
 /* Each call writes its rule where the visitor can see it land, and the count
-   it changed arrives with it. Turning AI on brings the recommendations in. */
+   it changed arrives with it. Turning AI on brings its answers in. */
 .audit-slot-rule {
   animation: lift-in var(--duration-slow) var(--audit-ease) 120ms both;
 }
@@ -1135,7 +1142,6 @@
 
 /* "Play it for me" presses the control it is about to use, at the end of its moment. */
 .audit-desk[data-press="ai"] [data-press-target="ai"],
-.audit-desk[data-press="accept"] [data-press-target="accept"],
 .audit-desk[data-press="merge"] [data-press-target="merge"],
 .audit-desk[data-press="apart"] [data-press-target="apart"],
 .audit-desk[data-press="tick"] [data-press-target="tick"],

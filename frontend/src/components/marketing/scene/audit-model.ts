@@ -7,11 +7,16 @@
  * - **A review decision becomes a rule.** "Merge" leaves an always-match rule
  *   on the pair, and "Keep separate" a never-match rule (the steward drain in
  *   er-cli, `resolve_review`; the queue resolves one pair at a time or in bulk).
- * - **AI recommends; a person decides.** With AI on, each pair can carry a
- *   recommendation with the model's confidence and its reason
- *   (`src/lib/adjudicate/propose.ts`: match, no match, or not sure). Nothing is
- *   written until the person accepts or overrides it. "AI decides within your
- *   policy" is #1613 and is not claimed here.
+ * - **AI decides only within the dataset's policy** (#1613). "Let AI decide"
+ *   is a dataset's `review.ai.mode: decide` at a floor the film shows: the
+ *   model answers each pair (match, no match, or not sure) with its
+ *   confidence and reason, and only a match or no-match at or above the floor
+ *   is resolved (er-server `ai_review.rs` `disposition`). That decision is the
+ *   same rule a person's call writes, credited to the AI ("Decided by AI"), and
+ *   an Undo puts the pair back with the person for good
+ *   (`components/review/ai-decisions.tsx`). "Not sure" is never a decision.
+ *   Off ("You decide") is the default, and nothing is decided by AI without
+ *   the visitor turning it on: time alone writes nothing.
  * - **A call can be taken back.** A rule can be deleted
  *   (`assertions/[assertionId]`), and the pair goes back to review.
  * - **Unmerge writes one never-match rule per record split off**, against a
@@ -38,24 +43,31 @@ import { formatProbability, matchProbability } from "./score";
  * `audit`); the rest play for a set time and move on.
  */
 export type AuditScene = "zone" | "call" | "called" | "audit" | "unmerged" | "holds";
-/** The two calls a person can make on a pair in the review band. */
+/** The two calls that can be made on a pair in the review band. */
 export type Call = "merge" | "apart";
-/** Who makes the call: the person alone, or the person with AI recommendations. */
+/** The dataset's review policy: off (the person decides) or AI deciding within it. */
 export type Mode = "you" | "ai";
 export type PairId = "meridian" | "wrenfield" | "fennick";
 
 /**
- * One call made on a pair, always by the person. `ai` says how it relates to
- * the recommendation on screen when it was made: accepted, overridden, or none
- * (AI off, or not sure enough to recommend).
+ * One call made on a pair: by the AI, within the policy, or by the person.
+ * For a person's call, `ai` says what the AI had done with the pair: left it
+ * to them (not sure, or under the floor), had its decision undone by them, or
+ * nothing (AI off).
  */
-export type Made = { pair: PairId; call: Call; ai: "accepted" | "overridden" | null };
+export type Made =
+  | { pair: PairId; call: Call; by: "ai" }
+  | { pair: PairId; call: Call; by: "you"; ai: "left" | "undone" | null };
+/** A person's call, as the state keeps it. */
+export type MadeByYou = Extract<Made, { by: "you" }>;
 
 export type AuditState = {
   scene: AuditScene;
   mode: Mode;
-  /** The calls made on the review queue, in the order they were made. */
-  calls: readonly Made[];
+  /** The person's calls on the review queue, in the order they were made. */
+  calls: readonly MadeByYou[];
+  /** Pairs whose AI decision the person undid: the AI never decides them again. */
+  undone: readonly PairId[];
   /** Whether Meridian Supply Ltd's row is selected on E-1042's record view. */
   ticked: boolean;
 };
@@ -64,7 +76,7 @@ export type AuditAction =
   | { type: "advance" }
   | { type: "mode"; mode: Mode }
   | { type: "decide"; pair: PairId; call: Call }
-  | { type: "acceptConfident" }
+  | { type: "undo"; pair: PairId }
   | { type: "takeBack"; pair: PairId }
   | { type: "tick"; ticked: boolean }
   | { type: "unmerge" }
@@ -91,8 +103,8 @@ export function stepOf(scene: AuditScene): number {
   return STEP_OF[scene];
 }
 
-/** The switch's two positions. AI helps; it is never said to decide. */
-export const MODE_LABEL: Record<Mode, string> = { you: "You decide", ai: "Let AI help" };
+/** The switch's two positions: the policy off, or AI deciding within it. */
+export const MODE_LABEL: Record<Mode, string> = { you: "You decide", ai: "Let AI decide" };
 export const CALL_LABEL: Record<Call, string> = { merge: "Merge", apart: "Keep separate" };
 
 const probability = (pair: readonly { weight: number }[]) =>
@@ -132,13 +144,15 @@ export const RULE_LABEL: Record<RecordKey, string> = {
   ltd: MERIDIAN_LTD.raw.name,
 };
 
-/** The model's answer on one pair, as `propose.ts` shapes it. */
-export type Recommendation = {
+/** The model's answer on one pair, as `er-ai`'s adjudicator shapes it. */
+export type AiAnswer = {
   verdict: Call | "unsure";
   /** The model's own confidence, 0–1. Distinct from the matcher's score. */
   confidence: number;
   /** The one line shown beside the verdict. */
   reason: string;
+  /** The reason cut to a clause, for the history line a decision leaves. */
+  brief: string;
 };
 
 export type ReviewRecord = { source: string; name: string; detail: string; entity: string };
@@ -155,8 +169,8 @@ export type GreyPair = {
   records: readonly [ReviewRecord, ReviewRecord];
   /** What agreed and what did not, in one line. */
   evidence: string;
-  /** An illustrative recommendation, as the product's adjudicator returns one. */
-  ai: Recommendation;
+  /** An illustrative answer, as the product's adjudicator returns one. */
+  ai: AiAnswer;
   /** The call the poster and "Play it for me" make. */
   usual: Call;
 };
@@ -164,9 +178,9 @@ export type GreyPair = {
 /**
  * The review queue: the three pairs the first step drops in the band, one of
  * them Meridian's. Fictional, like every record on the site, and they carry
- * no contact details. The recommendations cover the three answers the
- * product's adjudicator can give: one confident merge, one confident "keep
- * separate", and one it is not sure about, which stays with the person.
+ * no contact details. The answers cover the three the product's adjudicator
+ * can give: one confident merge, one confident "keep separate", and one it is
+ * not sure about, which stays with the person.
  */
 export const GREY_PAIRS: readonly GreyPair[] = [
   {
@@ -194,6 +208,7 @@ export const GREY_PAIRS: readonly GreyPair[] = [
       verdict: "merge",
       confidence: 0.91,
       reason: "Same company: the name and street agree, and a second line explains the phone.",
+      brief: "the name and street agree",
     },
     usual: "merge",
   },
@@ -222,6 +237,7 @@ export const GREY_PAIRS: readonly GreyPair[] = [
       verdict: "apart",
       confidence: 0.87,
       reason: "Two practices in one building: they share a front desk, not a business.",
+      brief: "two practices in one building",
     },
     usual: "apart",
   },
@@ -245,6 +261,7 @@ export const GREY_PAIRS: readonly GreyPair[] = [
       verdict: "unsure",
       confidence: 0.55,
       reason: "One firm that moved, or two that share a name: nothing here settles it.",
+      brief: "nothing here settles it",
     },
     usual: "apart",
   },
@@ -254,10 +271,11 @@ export const GREY_PAIRS: readonly GreyPair[] = [
 export const QUEUE_RECORDS = GREY_PAIRS.length * 2;
 
 /**
- * At or above this, a recommendation counts as confident and "Accept the
- * confident ones" includes it. An illustrative setting, shown on screen.
+ * The policy's floor (`review.ai.min_confidence`): at or above it, AI decides
+ * a match or no-match. An illustrative setting, shown on screen; the
+ * product's default is 0.9, and /features/review lets a visitor move it.
  */
-export const AI_CONFIDENT = 0.8;
+export const AI_FLOOR = 0.85;
 
 export function pairOf(id: PairId): GreyPair {
   const pair = GREY_PAIRS.find((candidate) => candidate.id === id);
@@ -265,17 +283,40 @@ export function pairOf(id: PairId): GreyPair {
   return pair;
 }
 
+/** Whether the policy lets AI decide this pair: never "not sure", never under the floor. */
 export function isConfident(pair: GreyPair): boolean {
-  return pair.ai.verdict !== "unsure" && pair.ai.confidence >= AI_CONFIDENT;
+  return pair.ai.verdict !== "unsure" && pair.ai.confidence >= AI_FLOOR;
 }
 
 export function percent(confidence: number): string {
   return `${(confidence * 100).toFixed(0)}%`;
 }
 
+/**
+ * The decisions the policy makes after the run: with AI deciding, every pair
+ * the person has not called, whose answer clears the floor, and whose
+ * decision the person has not undone. Derived, never stored, so turning the
+ * policy off takes them away and turning it on is the only thing that makes
+ * them.
+ */
+export function aiCalls(state: AuditState): Made[] {
+  if (state.mode !== "ai") return [];
+  return GREY_PAIRS.filter(
+    (pair) =>
+      isConfident(pair) &&
+      !state.undone.includes(pair.id) &&
+      !state.calls.some((made) => made.pair === pair.id),
+  ).map((pair): Made => ({ pair: pair.id, call: pair.ai.verdict as Call, by: "ai" }));
+}
+
+/** Every call on the queue: the policy's after the run, then the person's in order. */
+export function allCalls(state: AuditState): Made[] {
+  return [...aiCalls(state), ...state.calls];
+}
+
 /** The call made on a pair, if one has been. */
 export function callOn(state: AuditState, id: PairId): Made | undefined {
-  return state.calls.find((made) => made.pair === id);
+  return allCalls(state).find((made) => made.pair === id);
 }
 
 /** The pairs still waiting for a call, in queue order. The first is on top. */
@@ -283,43 +324,42 @@ export function pendingPairs(state: AuditState): GreyPair[] {
   return GREY_PAIRS.filter((pair) => !callOn(state, pair.id));
 }
 
-/** The waiting pairs "Accept the confident ones" would accept. */
-export function confidentPending(state: AuditState): GreyPair[] {
-  return state.mode === "ai" ? pendingPairs(state).filter(isConfident) : [];
-}
-
-/** How a call relates to the recommendation the person could see. */
-function stance(mode: Mode, pair: GreyPair, call: Call): Made["ai"] {
-  if (mode !== "ai" || !isConfident(pair)) return null;
-  return pair.ai.verdict === call ? "accepted" : "overridden";
+/** What the AI had done with a pair when the person called it. */
+function stance(state: AuditState, pair: GreyPair): MadeByYou["ai"] {
+  if (state.mode !== "ai") return null;
+  return state.undone.includes(pair.id) ? "undone" : "left";
 }
 
 /** The entities the queue's records sit in: each merge makes two into one. */
 export function entityCount(state: AuditState): number {
-  return QUEUE_RECORDS - state.calls.filter((made) => made.call === "merge").length;
+  return QUEUE_RECORDS - allCalls(state).filter((made) => made.call === "merge").length;
 }
 
 /** The choice "Play it for me" makes on Meridian's pair, and a jump fills in. */
 export const USUAL_DECISION: Call = pairOf("meridian").usual;
 
-export const AUDIT_START: AuditState = { scene: "zone", mode: "you", calls: [], ticked: false };
+export const AUDIT_START: AuditState = {
+  scene: "zone",
+  mode: "you",
+  calls: [],
+  undone: [],
+  ticked: false,
+};
 
 /**
- * The poster: the end of the usual path, which is "Play it for me": AI on, the
- * two confident recommendations accepted, the pair AI was not sure about kept
- * separate by the person, and the record that joined by mistake unmerged.
- * Reduced motion, the page without JavaScript and the visual baseline all show
- * it, because it tells the whole story on its own: two corrected entities, the
- * rules, and the history.
+ * The poster: the end of the usual path, which is "Play it for me": AI
+ * deciding within the policy, so it decides the two pairs it is sure about;
+ * the pair it is not sure about kept separate by the person; and the record
+ * that joined by mistake unmerged. Reduced motion, the page without
+ * JavaScript and the visual baseline all show it, because it tells the whole
+ * story on its own: two corrected entities, the rules, who made each one, and
+ * the history.
  */
 export const AUDIT_POSTER: AuditState = {
   scene: "holds",
   mode: "ai",
-  calls: [
-    { pair: "meridian", call: "merge", ai: "accepted" },
-    { pair: "wrenfield", call: "apart", ai: "accepted" },
-    { pair: "fennick", call: "apart", ai: null },
-  ],
+  calls: [{ pair: "fennick", call: "apart", by: "you", ai: "left" }],
+  undone: [],
   ticked: true,
 };
 
@@ -345,31 +385,27 @@ export function reduceAudit(state: AuditState, action: AuditAction): AuditState 
       if (state.scene === "unmerged") return { ...state, scene: "holds" };
       return state;
     case "mode":
-      // Turning AI on shows recommendations. It writes nothing.
+      // The visitor sets the policy. Turning AI on is what lets it decide the
+      // pairs it is sure about; turning it off hands them back.
       return deciding(state.scene) && state.mode !== action.mode
-        ? { ...state, mode: action.mode }
+        ? settle({ ...state, mode: action.mode })
         : state;
     case "decide": {
       if (state.scene !== "call" || callOn(state, action.pair)) return state;
-      const made: Made = {
+      const made: MadeByYou = {
         pair: action.pair,
         call: action.call,
-        ai: stance(state.mode, pairOf(action.pair), action.call),
+        by: "you",
+        ai: stance(state, pairOf(action.pair)),
       };
       return settle({ ...state, calls: [...state.calls, made] });
     }
-    case "acceptConfident": {
-      const accepted = confidentPending(state);
-      if (state.scene !== "call" || accepted.length === 0) return state;
-      const made = accepted.map((pair): Made => ({
-        pair: pair.id,
-        call: pair.ai.verdict as Call,
-        ai: "accepted",
-      }));
-      return settle({ ...state, calls: [...state.calls, ...made] });
-    }
+    case "undo":
+      // Only a decision the AI made can be undone, and it stays undone.
+      if (!deciding(state.scene) || callOn(state, action.pair)?.by !== "ai") return state;
+      return settle({ ...state, undone: [...state.undone, action.pair] });
     case "takeBack":
-      if (!deciding(state.scene) || !callOn(state, action.pair)) return state;
+      if (!deciding(state.scene) || callOn(state, action.pair)?.by !== "you") return state;
       return settle({
         ...state,
         calls: state.calls.filter((made) => made.pair !== action.pair),
@@ -383,12 +419,13 @@ export function reduceAudit(state: AuditState, action: AuditAction): AuditState 
   }
 }
 
-/** Every call made, plus the usual one on each pair still waiting. */
-export function withUsualCalls(state: AuditState): readonly Made[] {
-  const filled = pendingPairs(state).map((pair): Made => ({
+/** The person's calls, plus the usual one on each pair still waiting. */
+export function withUsualCalls(state: AuditState): readonly MadeByYou[] {
+  const filled = pendingPairs(state).map((pair): MadeByYou => ({
     pair: pair.id,
     call: pair.usual,
-    ai: stance(state.mode, pair, pair.usual),
+    by: "you",
+    ai: stance(state, pair),
   }));
   return [...state.calls, ...filled];
 }
@@ -396,10 +433,12 @@ export function withUsualCalls(state: AuditState): readonly Made[] {
 /** The start of a step. Jumping ahead fills in the calls it skipped. */
 function jumpTo(state: AuditState, step: number): AuditState {
   if (step <= 0) return AUDIT_START;
-  if (step === 1) return { scene: "call", mode: state.mode, calls: [], ticked: false };
+  const { mode } = state;
+  if (step === 1) return { scene: "call", mode, calls: [], undone: [], ticked: false };
   const calls = withUsualCalls(state);
-  if (step === 2) return { scene: "audit", mode: state.mode, calls, ticked: false };
-  return { scene: "holds", mode: state.mode, calls, ticked: true };
+  const { undone } = state;
+  if (step === 2) return { scene: "audit", mode, calls, undone, ticked: false };
+  return { scene: "holds", mode, calls, undone, ticked: true };
 }
 
 /** The call on Meridian's pair, which the record view and the next run follow. */
@@ -473,42 +512,55 @@ export function ruleKind(call: Call): Rule["kind"] {
  */
 export function rulesAt(state: AuditState): Rule[] {
   const rules: Rule[] = [];
-  const call = meridianCall(state);
-  if (call)
-    rules.push({ kind: ruleKind(call), a: "salesforce", b: "api", why: "your review call" });
+  const made = callOn(state, "meridian");
+  if (made)
+    rules.push({
+      kind: ruleKind(made.call),
+      a: "salesforce",
+      b: "api",
+      why: made.by === "ai" ? "decided by AI" : "your review call",
+    });
   if (state.scene === "unmerged" || state.scene === "holds") {
     rules.push({ kind: "never", a: "ltd", b: "salesforce", why: "your unmerge" });
   }
   return rules;
 }
 
-/** Who a call's rule is credited to, in the queue's rule list. Always the person. */
+/** Who a call's rule is credited to, in the queue's rule list. */
 export function creditFor(made: Made): string {
-  if (made.ai === "accepted") return "AI recommended · you accepted";
-  if (made.ai === "overridden") return "You overrode the AI";
+  if (made.by === "ai") return `Decided by AI · ${percent(pairOf(made.pair).ai.confidence)} sure`;
+  if (made.ai === "left") return "Your call · AI left it to you";
+  if (made.ai === "undone") return "Your call · AI's undone";
   return "Your call";
 }
 
-/** The sentence a call leaves in the history, after "You". */
+/** Who a call's history entry names. */
+export function callWho(made: Made): string {
+  return made.by === "ai" ? "AI" : "You";
+}
+
+/** The sentence a call leaves in the history, after its "AI" or "You". */
 export function callEntry(made: Made): string {
   const pair = pairOf(made.pair);
   const action = made.call === "merge" ? `merged ${pair.name}` : `kept ${pair.name} separate`;
   const how =
-    made.ai === "accepted"
-      ? ", as AI recommended"
-      : made.ai === "overridden"
-        ? ", against the AI recommendation"
-        : "";
+    made.by === "ai"
+      ? ` (${percent(pair.ai.confidence)} sure: ${pair.ai.brief})`
+      : made.ai === "left"
+        ? ", which AI left to you"
+        : made.ai === "undone"
+          ? ", after undoing the AI's decision"
+          : "";
   const rule = made.call === "merge" ? "Always-match" : "Never-match";
   return `${action}${how}. ${rule} rule written.`;
 }
 
 export type HistoryEntry = { who: string; what: string };
 
-/** The audit trail the film builds, oldest first. Every call is the person's. */
+/** The audit trail the film builds, oldest first: the policy's calls after the run, then the person's. */
 export function historyAt(state: AuditState): HistoryEntry[] {
-  const entries: HistoryEntry[] = state.calls.map((made) => ({
-    who: "You",
+  const entries: HistoryEntry[] = allCalls(state).map((made) => ({
+    who: callWho(made),
     what: callEntry(made),
   }));
   if (state.scene === "audit" || state.scene === "unmerged" || state.scene === "holds") {
@@ -538,15 +590,22 @@ export function historyAt(state: AuditState): HistoryEntry[] {
  */
 export function longestHistory(): HistoryEntry[] {
   const longest = GREY_PAIRS.map((pair) => {
-    const options: Made[] = (["merge", "apart"] as const).flatMap((call) =>
-      (["accepted", "overridden", null] as const).map((ai) => ({ pair: pair.id, call, ai })),
-    );
+    const options: Made[] = (["merge", "apart"] as const).flatMap((call) => [
+      { pair: pair.id, call, by: "ai" as const },
+      ...(["left", "undone", null] as const).map((ai): Made => ({
+        pair: pair.id,
+        call,
+        by: "you",
+        ai,
+      })),
+    ]);
     const sentences = options.map(callEntry);
     return sentences.reduce((a, b) => (b.length > a.length ? b : a));
   });
   return [
     ...longest.map((what) => ({ who: "You", what })),
-    ...historyAt({ ...AUDIT_POSTER, calls: [] }),
+    // Everything after the queue: no calls, and no policy to make any.
+    ...historyAt({ ...AUDIT_POSTER, mode: "you", calls: [] }),
   ];
 }
 
@@ -581,11 +640,14 @@ export function explainScore(pair: GreyPair): string {
 }
 export const CLOSE_EXPLAINED = explainScore(pairOf("meridian"));
 
-/** What the AI says about a pair, in one line before its reason. */
-export function recommendationHeadline(pair: GreyPair): string {
+/** What the AI said about a pair, in one line before its reason. */
+export function answerHeadline(pair: GreyPair, undone = false): string {
   if (pair.ai.verdict === "unsure")
     return `AI is not sure (${percent(pair.ai.confidence)}) · left for you`;
-  return `AI recommends: ${CALL_LABEL[pair.ai.verdict]} · ${percent(pair.ai.confidence)} sure`;
+  const answer = `${CALL_LABEL[pair.ai.verdict]} · ${percent(pair.ai.confidence)} sure`;
+  if (undone) return `You undid AI's ${answer}`;
+  if (!isConfident(pair)) return `AI says ${answer} · under the floor, left for you`;
+  return `AI decides: ${answer}`;
 }
 
 /** What the status line says at each moment, for sight and for screen readers. */
@@ -598,9 +660,18 @@ export function statusAt(state: AuditState): string {
       if (!top) return clearStatus(state);
       if (state.mode === "you")
         return `Your call on ${top.name}. ${explainScore(top)} Merge the pair, or keep it separate.`;
-      if (!isConfident(top))
-        return `AI is not sure about ${top.name} (${percent(top.ai.confidence)}), so it is left for you. Merge the pair, or keep it separate.`;
-      return `AI recommends ${top.ai.verdict === "merge" ? "merging" : "keeping"} ${top.name}${top.ai.verdict === "apart" ? " separate" : ""}, ${percent(top.ai.confidence)} sure. Accept it in one click, or override it: the call is yours.`;
+      if (state.undone.includes(top.id))
+        return `You undid the AI's decision on ${top.name}. It is back with you, and AI will not decide it again. Merge the pair, or keep it separate.`;
+      const decided = aiCalls(state).length;
+      const lead =
+        decided === 0
+          ? `AI decided no pairs at ${percent(AI_FLOOR)} sure or more.`
+          : `AI decided ${decided === 1 ? "1 pair" : `${String(decided)} pairs`} at ${percent(AI_FLOOR)} sure or more, each marked as its own and undoable.`;
+      const why =
+        top.ai.verdict === "unsure"
+          ? `It is not sure about ${top.name} (${percent(top.ai.confidence)}), so that call is yours.`
+          : `${top.name} is under the floor, so that call is yours.`;
+      return `${lead} ${why}`;
     }
     case "called":
       return clearStatus(state);
@@ -617,7 +688,11 @@ export function statusAt(state: AuditState): string {
 
 function clearStatus(state: AuditState): string {
   const count = entityCount(state);
-  return `Queue clear: ${String(state.calls.length)} rules written, and these ${String(QUEUE_RECORDS)} records are now ${String(count)} entities. Any call can still be taken back.`;
+  const byAi = aiCalls(state).length;
+  const written = `${String(allCalls(state).length)} rules written${byAi > 0 ? ` (${String(byAi)} by AI)` : ""}`;
+  const back =
+    byAi > 0 ? "Any call can be taken back or undone." : "Any call can still be taken back.";
+  return `Queue clear: ${written}, and these ${String(QUEUE_RECORDS)} records are now ${String(count)} entities. ${back}`;
 }
 
 /**
@@ -626,31 +701,35 @@ function clearStatus(state: AuditState): string {
  */
 export function allStatuses(): string[] {
   const states: AuditState[] = [AUDIT_START];
+  // The queue in every reachable shape: each mode, each set of undone AI
+  // decisions, and each pair called by the person either way or not at all.
+  const choices = [null, "merge", "apart"] as const;
+  const undoable = GREY_PAIRS.filter(isConfident).map((pair) => pair.id);
+  const undoneSets = undoable.reduce<PairId[][]>(
+    (sets, id) => [...sets, ...sets.map((set) => [...set, id])],
+    [[]],
+  );
   for (const mode of ["you", "ai"] as const) {
-    // Each pair on top of the queue, in each mode.
-    for (const [index] of GREY_PAIRS.entries()) {
-      const calls = GREY_PAIRS.slice(0, index).map((pair): Made => ({
-        pair: pair.id,
-        call: pair.usual,
-        ai: null,
-      }));
-      states.push({ scene: "call", mode, calls, ticked: false });
+    for (const undone of undoneSets) {
+      for (let code = 0; code < choices.length ** GREY_PAIRS.length; code += 1) {
+        const calls: MadeByYou[] = [];
+        GREY_PAIRS.forEach((pair, index) => {
+          const call = choices[Math.floor(code / choices.length ** index) % choices.length];
+          if (!call) return;
+          const ai = mode === "ai" ? (undone.includes(pair.id) ? "undone" : "left") : null;
+          calls.push({ pair: pair.id, call, by: "you", ai });
+        });
+        const base: AuditState = { scene: "call", mode, calls, undone, ticked: false };
+        states.push(settle(base));
+      }
     }
   }
-  // The queue cleared with every number of merges.
-  for (let merges = 0; merges <= GREY_PAIRS.length; merges += 1) {
-    const calls = GREY_PAIRS.map((pair, index): Made => ({
-      pair: pair.id,
-      call: index < merges ? "merge" : "apart",
-      ai: null,
-    }));
-    states.push({ scene: "called", mode: "you", calls, ticked: false });
-  }
   const done = withUsualCalls(AUDIT_START);
+  const after = { mode: "you", calls: done, undone: [] } as const;
   states.push(
-    { scene: "audit", mode: "you", calls: done, ticked: false },
-    { scene: "audit", mode: "you", calls: done, ticked: true },
-    { scene: "unmerged", mode: "you", calls: done, ticked: true },
+    { scene: "audit", ...after, ticked: false },
+    { scene: "audit", ...after, ticked: true },
+    { scene: "unmerged", ...after, ticked: true },
     AUDIT_POSTER,
   );
   return [...new Set(states.map(statusAt))];

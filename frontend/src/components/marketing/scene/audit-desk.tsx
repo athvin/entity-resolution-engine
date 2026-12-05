@@ -6,7 +6,7 @@ import { Check, CheckCheck, CircleSlash, Merge, Split, Undo2 } from "lucide-reac
 import { Button } from "@/components/ui/button";
 
 import {
-  AI_CONFIDENT,
+  AI_FLOOR,
   AUDIT_STEPS,
   CALL_LABEL,
   CLOSE_PROBABILITY,
@@ -19,19 +19,18 @@ import {
   WRONG_SCORE,
   ZONE_PAIRS,
   ZONE_WIDTHS,
+  allCalls,
+  answerHeadline,
   callOn,
-  confidentPending,
   creditFor,
   entitiesAt,
   entityCount,
   explainScore,
   historyAt,
-  isConfident,
   longestHistory,
   nextRunAt,
   pendingPairs,
   percent,
-  recommendationHeadline,
   rulesAt,
   stepOf,
   withUsualCalls,
@@ -58,7 +57,7 @@ const FULL_HISTORY = longestHistory();
 const UNMERGE_RULE: Rule = { kind: "never", a: "ltd", b: "salesforce", why: "your unmerge" };
 
 /** Which in-stage control "Play it for me" is about to press. */
-export type AuditPress = "ai" | "accept" | Call | "tick" | "unmerge" | null;
+export type AuditPress = "ai" | Call | "tick" | "unmerge" | null;
 
 const { review, autoJoin } = MERIDIAN_THRESHOLDS;
 
@@ -156,8 +155,8 @@ function ZoneShot({ active }: { active: boolean }) {
           <div>
             <dt>You decide</dt>
             <dd>
-              {review.toFixed(2)} to {autoJoin.toFixed(2)}: the pair waits for your call. AI can
-              recommend one.
+              {review.toFixed(2)} to {autoJoin.toFixed(2)}: the pair waits for your call, or for
+              AI&apos;s within your policy.
             </dd>
           </div>
           <div>
@@ -176,9 +175,12 @@ function ZoneShot({ active }: { active: boolean }) {
 /** The rule a call writes, as its row in the queue's list names it. */
 const RULE_KIND = { merge: "= Always match", apart: "⊘ Never match" } as const;
 /** The longest credit a row can carry, held invisibly so every row keeps one height. */
-const LONGEST_CREDIT = (["accepted", "overridden", null] as const)
-  .map((ai) => creditFor({ pair: "meridian", call: "merge", ai }))
-  .reduce((a, b) => (b.length > a.length ? b : a));
+const LONGEST_CREDIT = [
+  creditFor({ pair: "meridian", call: "merge", by: "ai" }),
+  ...(["left", "undone", null] as const).map((ai) =>
+    creditFor({ pair: "meridian", call: "merge", by: "you", ai }),
+  ),
+].reduce((a, b) => (b.length > a.length ? b : a));
 
 /** A slot's pair: its company, then which two records (dropped on a phone). */
 function SlotPair({ pair }: { pair: GreyPair }) {
@@ -190,17 +192,14 @@ function SlotPair({ pair }: { pair: GreyPair }) {
   );
 }
 
-/** Whether the AI's recommendation on the top pair is this call. */
-function recommends(state: AuditState, pair: GreyPair | undefined, call: Call): boolean {
-  return state.mode === "ai" && pair !== undefined && isConfident(pair) && pair.ai.verdict === call;
-}
-
 /**
  * Step 2: the review queue. The pairs wait in a stack, the two large controls
  * under it decide the pair on top, and every call writes its rule into the
- * list beside it, where it can be taken back. With AI helping, each pair
- * carries a recommendation the person accepts or overrides; the pair the AI
- * is not sure about stays with them. Nothing is written without a press.
+ * list beside it, where it can be taken back. With "Let AI decide" on, the
+ * policy decides the pairs AI is sure enough about after the run: each leaves
+ * the stack, and its slot says "Decided by AI" with an Undo that hands it back
+ * for good. The pair AI is not sure about stays with the person. Nothing is
+ * decided without the visitor's press: turning the policy on is one.
  */
 function CallShot({
   active,
@@ -208,7 +207,7 @@ function CallShot({
   ready,
   onMode,
   onDecide,
-  onAccept,
+  onUndo,
   onTakeBack,
 }: {
   active: boolean;
@@ -216,16 +215,15 @@ function CallShot({
   ready: boolean;
   onMode: (mode: Mode) => void;
   onDecide: (pair: PairId, call: Call) => void;
-  onAccept: () => void;
+  onUndo: (pair: PairId) => void;
   onTakeBack: (pair: PairId) => void;
 }) {
   const controls = useRef<HTMLDivElement>(null);
   const pending = pendingPairs(state);
   const [top] = pending;
-  const confident = confidentPending(state);
   const count = entityCount(state);
   // A control that disappears takes the keyboard's place with it, so after a
-  // take-back or an accept the focus goes to the call the visitor makes next.
+  // take-back or an undo the focus goes to the call the visitor makes next.
   const refocus = () => {
     requestAnimationFrame(() => {
       controls.current?.querySelector<HTMLButtonElement>('[data-call="merge"]')?.focus();
@@ -234,10 +232,9 @@ function CallShot({
   const callButton = (call: Call) => (
     <Button
       size="lg"
-      variant={recommends(state, top, call) ? "default" : "outline"}
+      variant="outline"
       className="audit-call-button"
       data-call={call}
-      data-recommended={recommends(state, top, call) || undefined}
       data-press-target={call}
       aria-disabled={top ? undefined : true}
       aria-describedby={top ? `audit-why-${top.id}` : undefined}
@@ -290,7 +287,7 @@ function CallShot({
             <div className="audit-clear" aria-hidden={pending.length > 0}>
               <Check aria-hidden="true" />
               <strong>Queue clear</strong>
-              <span>{state.calls.length} rules written. Any call can still be taken back.</span>
+              <span>{allCalls(state).length} rules written. Any of them can be taken back.</span>
             </div>
             {GREY_PAIRS.map((pair, index) => {
               const depth = pending.indexOf(pair);
@@ -332,7 +329,13 @@ function CallShot({
                         data-verdict={pair.ai.verdict}
                         aria-hidden={state.mode !== "ai"}
                       >
-                        <strong>{recommendationHeadline(pair)}</strong>
+                        <strong>{answerHeadline(pair, state.undone.includes(pair.id))}</strong>
+                        <span>{pair.ai.reason}</span>
+                      </p>
+                      {/* The longer wording an undone answer takes, held
+                          invisibly so undoing never grows the card. */}
+                      <p data-for="ghost" aria-hidden="true">
+                        <strong>{answerHeadline(pair, true)}</strong>
                         <span>{pair.ai.reason}</span>
                       </p>
                     </div>
@@ -356,34 +359,19 @@ function CallShot({
           </div>
           <div className="audit-assist" data-mode={state.mode}>
             <p data-for="you" aria-hidden={state.mode !== "you"}>
-              <strong>{MODE_LABEL.ai}</strong> puts a recommendation on each pair. You still decide.
+              <strong>{MODE_LABEL.ai}</strong> hands AI the pairs it is sure of, within your policy.
+              Off by default.
             </p>
-            {/* The button's slot is in the server render and in both modes, so
-                hydrating or turning AI on never changes the row's height. */}
+            {/* The policy's floor sits where the old control's slot was, in
+                the server render and in both modes, so turning AI on never
+                changes the row's height. */}
             <div data-for="ai" aria-hidden={state.mode !== "ai"}>
-              <span className="audit-accept-slot">
-                {ready && (
-                  <Button
-                    variant="outline"
-                    className="audit-accept"
-                    data-press-target="accept"
-                    aria-disabled={confident.length === 0 || undefined}
-                    aria-describedby="audit-confident"
-                    onClick={() => {
-                      if (confident.length === 0) return;
-                      onAccept();
-                      refocus();
-                    }}
-                  >
-                    <CheckCheck aria-hidden="true" />
-                    {confident.length > 0
-                      ? `Accept ${String(confident.length)} confident`
-                      : "None confident left"}
-                  </Button>
-                )}
+              <span className="audit-floor">
+                <CheckCheck aria-hidden="true" />
+                Decides at {percent(AI_FLOOR)} sure or more
               </span>
-              <span id="audit-confident" className="audit-confident">
-                Confident is {percent(AI_CONFIDENT)} sure or more. The rest stay with you.
+              <span className="audit-confident">
+                Under that, or not sure, the pair is yours. Every decision can be undone.
               </span>
             </div>
           </div>
@@ -433,14 +421,19 @@ function CallShot({
                       <Button
                         variant="ghost"
                         className="audit-takeback"
-                        aria-label={`Take back the call on ${pair.name}`}
+                        aria-label={
+                          made.by === "ai"
+                            ? `Undo the AI's decision on ${pair.name}`
+                            : `Take back the call on ${pair.name}`
+                        }
                         onClick={() => {
-                          onTakeBack(pair.id);
+                          if (made.by === "ai") onUndo(pair.id);
+                          else onTakeBack(pair.id);
                           refocus();
                         }}
                       >
                         <Undo2 aria-hidden="true" />
-                        <span>Take back</span>
+                        <span>{made.by === "ai" ? "Undo" : "Take back"}</span>
                       </Button>
                     )}
                   </li>
@@ -674,7 +667,7 @@ export function AuditDesk({
   segment,
   onMode,
   onDecide,
-  onAccept,
+  onUndo,
   onTakeBack,
   onTick,
   onUnmerge,
@@ -688,7 +681,7 @@ export function AuditDesk({
   segment: number;
   onMode: (mode: Mode) => void;
   onDecide: (pair: PairId, call: Call) => void;
-  onAccept: () => void;
+  onUndo: (pair: PairId) => void;
   onTakeBack: (pair: PairId) => void;
   onTick: (ticked: boolean) => void;
   onUnmerge: () => void;
@@ -765,7 +758,7 @@ export function AuditDesk({
               ready={ready}
               onMode={onMode}
               onDecide={onDecide}
-              onAccept={onAccept}
+              onUndo={onUndo}
               onTakeBack={onTakeBack}
             />
             <AuditShot

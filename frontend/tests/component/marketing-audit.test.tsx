@@ -37,7 +37,8 @@ describe("the home audit", () => {
     expect(html).toContain('data-still="true"');
     expect(html).toContain("Kept apart by your never-match rule");
     expect(html).toContain("unmerged Meridian Supply Ltd");
-    expect(html).toContain("merged Meridian Supply, as AI recommended");
+    expect(html).toContain("merged Meridian Supply (91% sure: the name and street agree)");
+    expect(html).toContain("Decided by AI · 91% sure");
     expect(html).not.toContain("<button");
     expect(html).not.toContain('type="checkbox"');
   });
@@ -70,56 +71,61 @@ describe("the home audit", () => {
     expect(history).toHaveTextContent("kept Wrenfield separate. Never-match rule written.");
   });
 
-  it("lets AI recommend, and leaves every call to the person", () => {
+  it("lets AI decide the sure pairs within the policy, credits them, and undoes them for good", () => {
     toQueue();
-    fireEvent.click(screen.getByRole("button", { name: "Let AI help" }));
-    expect(screen.getByRole("button", { name: "Let AI help" })).toHaveAttribute(
-      "aria-pressed",
-      "true",
-    );
-    // Turning AI on writes nothing.
-    expect(entities()).toHaveTextContent("6");
-    expect(rules().filter((row) => row.dataset.made)).toHaveLength(0);
-    expect(status()).toHaveTextContent("AI recommends merging Meridian Supply, 91% sure");
-    expect(status()).toHaveTextContent("the call is yours");
-    expect(merge()).toHaveAccessibleDescription(/AI recommends: Merge · 91% sure/);
-
-    fireEvent.click(screen.getByRole("button", { name: "Accept 2 confident" }));
+    const aiDecide = () => screen.getByRole("button", { name: "Let AI decide" });
+    fireEvent.click(aiDecide());
+    expect(aiDecide()).toHaveAttribute("aria-pressed", "true");
+    // The policy decides the two pairs AI is sure about, credited to it.
     expect(entities()).toHaveTextContent("5");
-    expect(rules()[0]).toHaveTextContent("AI recommended · you accepted");
-    expect(rules()[1]).toHaveTextContent("AI recommended · you accepted");
+    expect(rules()[0]).toHaveTextContent("Decided by AI · 91% sure");
+    expect(rules()[1]).toHaveTextContent("Decided by AI · 87% sure");
+    expect(status()).toHaveTextContent("AI decided 2 pairs at 85% sure or more");
     // The pair the AI is not sure about stays in the queue for the person.
     expect(audit()).toHaveAttribute("data-scene", "call");
     expect(calls()).toHaveAccessibleName("Your call on Fennick & Rowe");
-    expect(status()).toHaveTextContent("AI is not sure about Fennick & Rowe (55%)");
-    expect(screen.getByRole("button", { name: "None confident left" })).toHaveAttribute(
-      "aria-disabled",
-      "true",
+    expect(screen.getByText("Decides at 85% sure or more")).toBeInTheDocument();
+
+    // Undo hands the pair back for good.
+    fireEvent.click(
+      screen.getByRole("button", { name: "Undo the AI's decision on Meridian Supply" }),
     );
+    expect(entities()).toHaveTextContent("6");
+    expect(calls()).toHaveAccessibleName("Your call on Meridian Supply");
+    expect(status()).toHaveTextContent("You undid the AI's decision on Meridian Supply");
+    fireEvent.click(keep());
+    expect(rules()[0]).toHaveTextContent("Your call · AI's undone");
     fireEvent.click(keep());
     expect(audit()).toHaveAttribute("data-scene", "called");
-    // Every call in the record is the person's (the invisible list beside it
-    // only reserves the card's height).
+    expect(rules()[2]).toHaveTextContent("Your call · AI left it to you");
+    // The record credits each call to whoever made it (the invisible list
+    // beside it only reserves the card's height).
     const record = screen
       .getByRole("complementary", { name: "History" })
       .querySelector<HTMLElement>("ol:not(.audit-history-ghost)");
-    expect(record && within(record).getAllByText("You")).toHaveLength(3);
-    expect(record).toHaveTextContent("kept Wrenfield separate, as AI recommended");
+    expect(record && within(record).getAllByText("AI")).toHaveLength(1);
+    expect(record && within(record).getAllByText("You")).toHaveLength(2);
+    expect(record).toHaveTextContent("kept Wrenfield separate (87% sure");
+    expect(record).toHaveTextContent("kept Fennick & Rowe separate, which AI left to you");
   });
 
-  it("overrides a recommendation, and takes any call back", () => {
+  it("takes a person's call back, and turning AI off hands its decisions back", () => {
     toQueue();
-    fireEvent.click(screen.getByRole("button", { name: "Let AI help" }));
     fireEvent.click(keep());
-    expect(rules()[0]).toHaveTextContent("You overrode the AI");
-    expect(entities()).toHaveTextContent("6");
+    expect(rules()[0]).toHaveTextContent("Your call");
+    fireEvent.click(screen.getByRole("button", { name: "Let AI decide" }));
+    // A person's call stands: the policy decides only what is still open.
+    expect(rules()[0]).toHaveTextContent("⊘ Never match");
+    expect(rules()[0]).not.toHaveTextContent("Decided by AI");
+    expect(rules()[1]).toHaveTextContent("Decided by AI · 87% sure");
 
     fireEvent.click(screen.getByRole("button", { name: "Take back the call on Meridian Supply" }));
+    expect(rules()[0]).toHaveTextContent("Decided by AI · 91% sure");
+    fireEvent.click(screen.getByRole("button", { name: "You decide" }));
     expect(rules()[0]).toHaveTextContent("Waiting for a call");
+    expect(rules()[1]).toHaveTextContent("Waiting for a call");
     expect(calls()).toHaveAccessibleName("Your call on Meridian Supply");
-    fireEvent.click(merge());
-    expect(entities()).toHaveTextContent("5");
-    expect(rules()[0]).toHaveTextContent("AI recommended · you accepted");
+    expect(entities()).toHaveTextContent("6");
   });
 
   it("takes the usual calls through the unmerge to the next run", () => {
