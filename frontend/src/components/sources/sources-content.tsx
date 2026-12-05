@@ -6,6 +6,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Database, Loader2, Upload } from "lucide-react";
 
 import { AutoIngestPanel } from "@/components/sources/auto-ingest-panel";
+import { SourceAnalysisPanel } from "@/components/sources/source-analysis";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -228,6 +229,9 @@ function SourceCard({ org, name, isSteward }: { org: string; name: string; isSte
             )}
           </div>
         )}
+        {/* #1614: what the latest delivery says the key, change time and
+            mapping should be, and whether its rows fit the dataset's grain. */}
+        {isSteward && <SourceAnalysisPanel org={org} ds={ds} source={name} />}
       </CardContent>
     </Card>
   );

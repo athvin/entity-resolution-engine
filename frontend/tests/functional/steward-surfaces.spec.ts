@@ -94,11 +94,32 @@ test.describe("sources & imports", () => {
     await expect(page.getByTestId("source-crm-status")).toContainText("queued — job");
   });
 
+  /**
+   * #1614. A delivered source — any adapter — is analysed from its latest raw
+   * profile on er-server. What comes back is a proposal shown beside the
+   * source: the key, the change time and the mapping, with where each came
+   * from. Nothing is applied; the source's config is where it changes.
+   */
+  test("a steward analyses a delivered source, and nothing is applied", async ({ page }) => {
+    await login(page, USERS.steward);
+    await page.goto(`/${ORG_MUTABLE}/${DS}/sources`);
+    const [request] = await Promise.all([
+      page.waitForRequest((r) => r.url().includes("/sources/analysis")),
+      page.getByTestId("source-crm-analyse").click(),
+    ]);
+    expect(request.postDataJSON()).toEqual({ source: "crm" });
+    const proposal = page.getByTestId("source-crm-analysis").getByTestId("analysis-proposal");
+    await expect(proposal).toContainText("crm_id");
+    await expect(proposal).toContainText("last_modified");
+    await expect(proposal.getByTestId("analysis-source")).toContainText("never your data");
+  });
+
   test("viewers get a read-only sources page", async ({ page }) => {
     await login(page, USERS.viewer);
     await page.goto(`/${ORG}/${DS}/sources`);
     await expect(page.getByTestId("source-crm")).toContainText("importing needs the steward role");
     await expect(page.getByTestId("source-crm-upload")).toHaveCount(0);
+    await expect(page.getByTestId("source-crm-analyse")).toHaveCount(0);
   });
 
   test("sources visual baseline @visual", async ({ page }) => {

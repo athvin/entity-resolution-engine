@@ -2266,38 +2266,6 @@ const server = http.createServer((req, res) => {
       // payload, finds no `verdict`, and the route 502s. The system prompt is
       // the discriminator: it is the one part of the request that names the
       // task, and both callers set it from their own pure module.
-      // V8 schema mapping: structured output, discriminated like the others.
-      // Answers with the two attributes the regex table misses on the fixture
-      // header (`fnm`, `eml`), so the spec proves the model FILLS GAPS rather
-      // than re-deriving what the heuristic already got.
-      if (body.stream !== true && String(body.system ?? "").includes("You map a source file")) {
-        const asked = String(body.messages?.[0]?.content ?? "");
-        const mappings = [];
-        if (asked.includes('"fnm"')) {
-          mappings.push({
-            attribute: "given_name",
-            column: "fnm",
-            reason: "short single-token values under a name-like header",
-          });
-        }
-        if (asked.includes('"eml"')) {
-          mappings.push({
-            attribute: "email",
-            column: "eml",
-            reason: "values are email-shaped (aaa@aaa.aaa)",
-          });
-        }
-        return send(res, 200, {
-          id: "msg_mock_mapping",
-          type: "message",
-          role: "assistant",
-          model: String(body.model ?? "mock"),
-          content: [{ type: "text", text: JSON.stringify({ mappings }) }],
-          stop_reason: "end_turn",
-          stop_sequence: null,
-          usage: { input_tokens: 150, output_tokens: 60 },
-        });
-      }
       // V8b starter: the three matching blocks only, keyed on attributes the
       // prompt listed — so the route's "unknown attribute" refusal is exercised
       // by what it does NOT return as much as by what it does.
@@ -3464,6 +3432,123 @@ const server = http.createServer((req, res) => {
       };
       return send(res, 200, state.aiSettings[match[1]]);
     }
+    // ---- source analysis (#1614) ------------------------------------------
+    // er-server's proposal for a source's key, change time, mapping and grain,
+    // scripted from what the request carries — statistics and shapes, the
+    // only things the real route sends a model. For a sample: the column whose
+    // values are unique and code-shaped is the key, a date-parsing column
+    // named like a change time is the change time, `fnm` and the email-shaped
+    // column fill the gaps the name table leaves (the V8 fixture), and person
+    // columns in an account dataset raise the grain warning. A delivered
+    // source answers from a fixed profile.
+    if (
+      req.method === "POST" &&
+      (match = /^\/v1\/orgs\/([^/]+)\/datasets\/([^/]+)\/source-analysis$/.exec(path))
+    ) {
+      const [, org, ds] = match;
+      const body = await readBody(req);
+      const account = ds === "accounts" || isAccountOrg(org);
+      const columns = Array.isArray(body.sample?.columns) ? body.sample.columns : [];
+      if (typeof body.source !== "string" && columns.length === 0) {
+        return send(res, 422, {
+          detail:
+            "name exactly one of `source` (a delivered source) or `sample` (statistics measured elsewhere)",
+        });
+      }
+      const choice = (column, confidence, reason) => ({
+        column,
+        confidence,
+        reason,
+        basis: "model",
+      });
+      const keyColumn = columns.find(
+        (c) =>
+          c.distinct_ratio === 1 &&
+          c.fill_rate === 1 &&
+          (c.shapes ?? []).some((x) => x.includes("9")),
+      );
+      const changeColumn = columns.find(
+        (c) => (c.parses_as_date ?? 0) >= 0.9 && /updated|modified|last_?mod|changed/i.test(c.name),
+      );
+      const mappings = [];
+      if (columns.some((c) => c.name === "fnm")) {
+        mappings.push({
+          attribute: "given_name",
+          column: "fnm",
+          confidence: 0.86,
+          reason: "short single-token values under a name-like header",
+          basis: "model",
+        });
+      }
+      const email = columns.find((c) => (c.shapes ?? []).some((x) => x.includes("@")));
+      if (email && !account) {
+        mappings.push({
+          attribute: "email",
+          column: email.name,
+          confidence: 0.93,
+          reason: "values are email-shaped (aaa@aaa.aaa)",
+          basis: "model",
+        });
+      }
+      const people = columns
+        .map((c) => c.name)
+        .filter((name) => /^(first_?name|last_?name|title|job_?title)$/i.test(name));
+      const delivered = typeof body.source === "string";
+      return send(res, 200, {
+        source: delivered ? body.source : null,
+        entity_type: account ? "account" : "person",
+        profile_run_id: delivered ? "01JMOCKPROFILERUN000000001" : null,
+        row_count: delivered ? 1200 : Number(body.sample?.row_count ?? 0),
+        ai_status: "answered",
+        ai_detail: null,
+        model: "claude-opus-5-5",
+        record_key: delivered
+          ? [choice("crm_id", 0.97, "Every row has a value and 100% of them are distinct.")]
+          : keyColumn
+            ? [choice(keyColumn.name, 0.9, "Every row has a value and 100% of them are distinct.")]
+            : [],
+        updated_at: delivered
+          ? [choice("last_modified", 0.85, "100% of its values parse as a date or time.")]
+          : changeColumn
+            ? [
+                choice(
+                  changeColumn.name,
+                  0.85,
+                  "Its values parse as dates, and the name reads like a change time.",
+                ),
+              ]
+            : [],
+        mappings: delivered
+          ? [
+              {
+                attribute: "email",
+                column: "email",
+                confidence: 0.8,
+                reason: "The column name matches the attribute.",
+                basis: "profile",
+              },
+            ]
+          : mappings,
+        cleanup: email
+          ? [{ attribute: "email", rule: { op: "lower" }, reason: "Letter case varies." }]
+          : [],
+        grain:
+          account && people.length > 0
+            ? [
+                {
+                  code: "finer_grain",
+                  message:
+                    "This dataset resolves to one golden record per account, but this source carries person columns: it may hold one row per contact.",
+                  evidence: people,
+                  confidence: 0.8,
+                  basis: "profile",
+                },
+              ]
+            : [],
+        findings: [],
+      });
+    }
+
     // The model's judgements (#1613), in the server's `AiAdjudicationPage`
     // shape: narrowed by `outcome` and by repeated `review_id`, newest first.
     if (

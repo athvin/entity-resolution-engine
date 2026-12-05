@@ -95,6 +95,13 @@ export interface UpstreamCall {
    * written from the httpOnly cookie.
    */
   actingUser?: string | undefined;
+  /**
+   * An org's OWN model key, sent as `x-er-ai-key` for the one request that
+   * needs it (#1614). er-server holds no bring-your-own key: the web app seals
+   * it, and an AI route on er-server spends it only when handed it like this.
+   * Set only by a route that resolved the org's AI config itself.
+   */
+  aiKey?: string | undefined;
 }
 
 /** Build and send an erserver request. Returns the raw `Response`, OK or not. */
@@ -124,6 +131,7 @@ export async function upstreamFetch(call: UpstreamCall): Promise<Response> {
   if (call.json !== undefined) headers["content-type"] = "application/json";
   else if (call.contentType !== undefined) headers["content-type"] = call.contentType;
   if (call.idempotencyKey !== undefined) headers["idempotency-key"] = call.idempotencyKey;
+  if (call.aiKey !== undefined) headers["x-er-ai-key"] = call.aiKey;
 
   const body: BodyInit | null =
     call.json !== undefined ? JSON.stringify(call.json) : (call.body ?? null);

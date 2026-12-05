@@ -386,7 +386,7 @@ test.describe("new-source wizard", () => {
     await expect(page.getByTestId("wizard-ai-privacy")).toContainText("never");
 
     const [request] = await Promise.all([
-      page.waitForRequest((r) => r.url().includes("/sources/suggest-mapping")),
+      page.waitForRequest((r) => r.url().includes("/sources/analysis")),
       page.getByTestId("wizard-ai-map").click(),
     ]);
 
@@ -405,6 +405,8 @@ test.describe("new-source wizard", () => {
     await expect(page.getByTestId("map-email")).toHaveValue("eml");
     await expect(page.getByTestId("why-email")).toContainText("email-shaped");
     await expect(page.getByTestId("wizard-ai-note")).toContainText("check each");
+    // The analysis says where it came from, and that it saw no data.
+    await expect(page.getByTestId("wizard-analysis")).toContainText("never your data");
   });
 
   test("activate & run publishes, uploads the sample, and lands on the run", async ({

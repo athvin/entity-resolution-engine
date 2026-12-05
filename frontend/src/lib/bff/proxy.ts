@@ -211,6 +211,8 @@ export interface ForwardOptions {
   searchParams?: URLSearchParams;
   body?: unknown;
   idempotencyKey?: string;
+  /** An org's own model key for an er-server AI route (`UpstreamCall.aiKey`). */
+  aiKey?: string | undefined;
 }
 
 /** Call erserver as the effective identity; returns the raw `Response` once the
@@ -239,6 +241,7 @@ async function rawFetch(
       json: options.body,
       idempotencyKey: options.idempotencyKey,
       actingUser: access.identity.user.email,
+      aiKey: options.aiKey,
     });
   } catch {
     throw new BffFailure(502, "internal", "the control plane is unreachable");
