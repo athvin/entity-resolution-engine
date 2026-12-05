@@ -236,10 +236,10 @@ async fn every_delivery_path_counts_what_is_in_flight_against_the_allowance() {
     )
     .await
     .unwrap();
-    let sf_delivery = er_ids::new_v7();
+    let extract_delivery = er_ids::new_v7();
     let extracted = crm_csv("F", 60);
     std::fs::write(
-        std::path::Path::new(&drop_root).join(format!(".crm.{sf_delivery}.csv.part")),
+        std::path::Path::new(&drop_root).join(format!(".crm.{extract_delivery}.csv.part")),
         &extracted,
     )
     .unwrap();
@@ -247,7 +247,7 @@ async fn every_delivery_path_counts_what_is_in_flight_against_the_allowance() {
         std::path::Path::new(&drop_root),
         &dataset.id,
         "crm",
-        &sf_delivery,
+        &extract_delivery,
         spec,
     )
     .unwrap();
@@ -264,7 +264,7 @@ async fn every_delivery_path_counts_what_is_in_flight_against_the_allowance() {
         connection_id: connection,
         source: "crm".into(),
         object: "Contact".into(),
-        delivery_id: sf_delivery,
+        delivery_id: extract_delivery,
         mode: "incremental".into(),
         rows: 60,
         bytes: i64::try_from(extracted.len()).unwrap(),

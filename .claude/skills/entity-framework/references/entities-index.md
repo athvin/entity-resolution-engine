@@ -30,7 +30,7 @@ statements is read or written only through the engine's own stage SQL, not
 through a typed query function.
 
 <!-- BEGIN GENERATED: entities-index -->
-**78 entities, 401 declared statements.**
+**78 entities, 402 declared statements.**
 
 | Entity | Relation | Store | Key | Natural key | History |
 |---|---|---|---|---|---|
@@ -143,7 +143,7 @@ Declared statements per entity and operation:
 | `golden_record_override` | 1 | 0 | 0 | 1 |
 | `ingest_batch` | 1 | 2 | 1 | 1 |
 | `int_std_record` | 0 | 6 | 0 | 0 |
-| `job` | 3 | 5 | 10 | 0 |
+| `job` | 3 | 6 | 10 | 0 |
 | `lake_schema_migration` | 1 | 1 | 0 | 0 |
 | `lead_conversion` | 1 | 3 | 2 | 0 |
 | `lead_conversion_apply` | 1 | 2 | 2 | 0 |

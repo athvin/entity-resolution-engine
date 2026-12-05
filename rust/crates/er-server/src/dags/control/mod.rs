@@ -88,6 +88,28 @@ impl ControlTask<PgClient> for AdvanceSfCursor {
                 "extract report delivery scope does not match the job",
             )));
         }
+        // The org's record allowance, the check every delivery path shares
+        // (#1687): an extract that would take the org past its limit, counting
+        // what is still in flight, queues no run. The job fails with the
+        // plan's own reason — where an extract reports — and the watermark
+        // stays put, so the same rows are pulled again once the allowance
+        // allows them. The published delivery is discarded: nothing will
+        // read it.
+        if let Some(root) = ctx.order.drop_root.as_deref() {
+            let root = std::path::Path::new(root);
+            if let Some(detail) = crate::published_delivery_refusal(
+                ctx.client,
+                &ctx.order.org_id,
+                &dataset_id,
+                pin,
+                root,
+            )
+            .await
+            {
+                let _ = crate::delivery::discard(root, &report.delivery_id);
+                return Err(TaskError::Failed(er_errors::ErError::precondition(detail)));
+            }
+        }
         let idem = format!("extract:{}", report.delivery_id);
         let job = crate::pg::enqueue(
             ctx.client,

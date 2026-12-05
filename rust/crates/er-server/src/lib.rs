@@ -7327,28 +7327,36 @@ fn allowance_refusal_detail(org: &str, plan: Option<&str>, records: i64, allowan
 }
 
 /// The 402 `detail` for a delivery that would take its org PAST its limit
-/// (#1667): what is held, what the delivery would add, and the plan's limit.
+/// (#1667): what is held, what deliveries accepted but not yet run will add
+/// (#1687), what this one would add, and the plan's limit.
 fn delivery_refusal_detail(
     org: &str,
     plan: Option<&str>,
     held: i64,
+    pending: i64,
     adding: i64,
     allowance: i64,
 ) -> String {
+    let in_flight = if pending > 0 {
+        format!(", deliveries accepted but not yet run will add {pending},")
+    } else {
+        String::new()
+    };
     if plan == Some(FREE_PLAN) {
         format!(
-            "Free plan — {allowance} records: org '{org}' holds {held} connected records and \
-             this delivery would add {adding} more, past the {allowance} the free plan \
-             includes, so it is refused and nothing is queued. Reads, reviews and exports \
-             continue. To upgrade, contact {UPGRADE_CONTACT}. See GET /v1/orgs/{org}/usage"
+            "Free plan — {allowance} records: org '{org}' holds {held} connected \
+             records{in_flight} and this delivery would add {adding} more, past the \
+             {allowance} the free plan includes, so it is refused and nothing is queued. \
+             Reads, reviews and exports continue. To upgrade, contact {UPGRADE_CONTACT}. \
+             See GET /v1/orgs/{org}/usage"
         )
     } else {
         format!(
-            "org '{org}' holds {held} connected records and this delivery would add {adding} \
-             more, past its allowance of {allowance} and the {ALLOWANCE_BUFFER_PERCENT}% \
-             buffer above it (to {}), so it is refused and nothing is queued. Send fewer \
-             records, or raise the allowance. Reads, reviews and exports continue. \
-             See GET /v1/orgs/{org}/usage",
+            "org '{org}' holds {held} connected records{in_flight} and this delivery would \
+             add {adding} more, past its allowance of {allowance} and the \
+             {ALLOWANCE_BUFFER_PERCENT}% buffer above it (to {}), so it is refused and \
+             nothing is queued. Send fewer records, or raise the allowance. Reads, reviews \
+             and exports continue. See GET /v1/orgs/{org}/usage",
             refusal_limit(allowance)
         )
     }
@@ -7478,7 +7486,7 @@ mod allowance_buffer_tests {
 
     #[test]
     fn a_delivery_past_the_free_plan_is_refused_in_the_plans_words() {
-        let detail = delivery_refusal_detail("acme", Some(FREE_PLAN), 46, 155, 200);
+        let detail = delivery_refusal_detail("acme", Some(FREE_PLAN), 46, 0, 155, 200);
         assert!(detail.starts_with("Free plan — 200 records: "), "{detail}");
         assert!(detail.contains("holds 46 connected records"), "{detail}");
         assert!(detail.contains("would add 155 more"), "{detail}");
@@ -7489,10 +7497,23 @@ mod allowance_buffer_tests {
 
     #[test]
     fn a_delivery_past_an_operator_allowance_names_the_buffer() {
-        let detail = delivery_refusal_detail("acme", None, 900, 300, 1_000);
+        let detail = delivery_refusal_detail("acme", None, 900, 0, 300, 1_000);
         assert!(detail.contains("would add 300 more"), "{detail}");
         assert!(detail.contains("10% buffer above it (to 1100)"), "{detail}");
         assert!(!detail.contains("Free plan"), "{detail}");
+        assert!(!detail.contains("not yet run"), "{detail}");
+    }
+
+    #[test]
+    fn deliveries_still_in_flight_are_named_in_the_refusal() {
+        let detail = delivery_refusal_detail("acme", Some(FREE_PLAN), 0, 150, 60, 200);
+        assert!(
+            detail.contains(
+                "holds 0 connected records, deliveries accepted but not yet run will add 150, \
+                 and this delivery would add 60 more"
+            ),
+            "{detail}"
+        );
     }
 
     #[test]
@@ -7637,18 +7658,8 @@ async fn allowance_refusal(
 
 /// The 402 for a staged delivery that would take its org PAST its refusal
 /// limit (#1667), checked once the delivery's bytes are known and before
-/// anything is published or queued. Without it the limit was checked only
-/// against what the org already held, so one large delivery — a free
-/// workspace's first, say — landed in full however far past the limit it went.
-///
-/// A delivery is judged by what it would ADD: its distinct record ids, less
-/// those the dataset already holds, because a re-delivered record is one
-/// record. The same rule holds for every plan; only the limit differs (the
-/// free plan's is its allowance, any other's the allowance plus its buffer).
-/// It is refused whole, never partly accepted, because a delivery is one
-/// immutable file consumed by one run. Fails open, as `allowance_refusal`
-/// does: bytes that cannot be counted, or a lake that cannot be read, never
-/// block a customer's data — the run reports a malformed file itself.
+/// anything is published or queued: the HTTP face of [`allowance_verdict`],
+/// which every delivery path shares.
 async fn staged_delivery_refusal(
     client: &tokio_postgres::Client,
     org_row: &pg::OrgDetail,
@@ -7657,6 +7668,175 @@ async fn staged_delivery_refusal(
     spec: &er_config::SourceSpec,
     staged: &str,
 ) -> Option<axum::response::Response> {
+    let detail = allowance_verdict(
+        client,
+        org_row,
+        d,
+        source,
+        &spec.record_id_column,
+        std::path::Path::new(staged),
+    )
+    .await?;
+    Some(detail_err(StatusCode::PAYMENT_REQUIRED, detail))
+}
+
+/// Why an org at its refusal limit takes nothing more, before any bytes are
+/// fetched: the S3 poller asks this before downloading an object, so a full
+/// workspace costs no transfer per poll. `None` when there is room, no
+/// allowance, or usage cannot be measured.
+pub(crate) async fn at_limit_detail(
+    client: &tokio_postgres::Client,
+    org_row: &pg::OrgDetail,
+) -> Option<String> {
+    let allowance = org_row.record_allowance?;
+    let usage = measure_usage(client, org_row).await.ok()?;
+    usage.at_limit.then(|| {
+        allowance_refusal_detail(
+            &org_row.name,
+            org_row.plan.as_deref(),
+            usage.records,
+            allowance,
+        )
+    })
+}
+
+/// A delivery accepted but not yet landed (#1687): its run is queued or
+/// running, and the lake may not hold its records yet.
+struct PendingDelivery {
+    dataset: pg::DatasetDetail,
+    source: String,
+    record_id_column: String,
+    path: std::path::PathBuf,
+}
+
+/// Every delivery of the org whose ingest run is queued or running, located
+/// on disk with the record-id column its source declares. A delivery that
+/// cannot be located — no drop root, no published config, a pin that does not
+/// parse — is passed over: the allowance fails open, never shut.
+async fn pending_deliveries(
+    client: &tokio_postgres::Client,
+    org_row: &pg::OrgDetail,
+) -> Vec<PendingDelivery> {
+    let rows = match er_entities::job::read::inflight_deliveries(client, &org_row.id).await {
+        Ok(rows) => rows,
+        Err(e) => {
+            tracing::warn!(er.org = %org_row.name, error = %e, "in-flight deliveries could not be listed; they are not counted");
+            return Vec::new();
+        }
+    };
+    let mut datasets: std::collections::HashMap<
+        String,
+        Option<(pg::DatasetDetail, er_config::Config)>,
+    > = std::collections::HashMap::new();
+    let mut out = Vec::new();
+    for row in rows {
+        let Some(dataset_id) = row.dataset_id else {
+            continue;
+        };
+        let Some(pin) = row
+            .params
+            .get("delivery")
+            .and_then(|p| serde_json::from_value::<delivery::DeliveryPin>(p.clone()).ok())
+        else {
+            continue;
+        };
+        if !datasets.contains_key(&dataset_id) {
+            let resolved = match pg::get_dataset_by_id(client, &dataset_id).await {
+                Ok(Some(d)) => dataset_active_config(client, &d).await.ok().map(|c| (d, c)),
+                _ => None,
+            };
+            datasets.insert(dataset_id.clone(), resolved);
+        }
+        let Some(Some((dataset, config))) = datasets.get(&dataset_id) else {
+            continue;
+        };
+        let (Some(root), Some(spec)) = (
+            dataset.drop_root.as_deref(),
+            config.sources.get(&pin.source),
+        ) else {
+            continue;
+        };
+        let Some(path) = pin.published_csv(std::path::Path::new(root)) else {
+            continue;
+        };
+        out.push(PendingDelivery {
+            dataset: dataset.clone(),
+            source: pin.source.clone(),
+            record_id_column: spec.record_id_column.clone(),
+            path,
+        });
+    }
+    out
+}
+
+/// How many of `keys` a dataset holds as connected records. A lake that cannot
+/// be opened or read holds none of them, as `measure_usage` counts it.
+async fn held_keys(d: &pg::DatasetDetail, keys: &BTreeSet<String>) -> i64 {
+    if keys.is_empty() {
+        return 0;
+    }
+    let joined = keys.iter().cloned().collect::<Vec<_>>().join("\u{1f}");
+    let account = d.entity_type == "account";
+    match with_dataset_lake(d.clone(), move |session, _| {
+        read::held_record_keys(session, account, &joined)
+    })
+    .await
+    {
+        Ok(Ok(n)) => n,
+        Ok(Err(e)) => {
+            tracing::warn!(er.dataset = %d.name, error = %e, "held records could not be counted; none are assumed held");
+            0
+        }
+        Err(_) => 0,
+    }
+}
+
+/// A delivery file's record keys (`source:record_id`), read off the async
+/// executor. `None` when it is not the source's CSV.
+async fn delivered_keys(
+    path: std::path::PathBuf,
+    source: String,
+    record_id_column: String,
+) -> Option<BTreeSet<String>> {
+    er_obs::spawn_blocking_in_span(move || {
+        staged_record_ids(&path, &record_id_column).map(|ids| {
+            ids.iter()
+                .filter_map(|id| er_ids::record_key(&source, id).ok())
+                .collect()
+        })
+    })
+    .await
+    .ok()
+    .flatten()
+}
+
+/// Whether a delivery may land under its org's record allowance — the one
+/// check every delivery path shares (#1667, #1687): the JSON push, a file
+/// import, an upload's completion, the S3 poller and the Salesforce extract.
+/// Returns the refusal's `detail`, or `None` to accept.
+///
+/// A delivery is judged by what it would ADD: its distinct record keys, less
+/// those the dataset already holds, because a re-delivered record is one
+/// record. Deliveries accepted but not yet landed count too, the same way and
+/// as one set per dataset, so two sent before the first run finishes cannot
+/// both fit, while re-sending records still in flight adds nothing. The rule is
+/// the same for every plan; only the limit differs (the free plan's is its
+/// allowance, any other's the allowance plus its buffer). A delivery is refused
+/// whole, never partly accepted, because it is one immutable file consumed by
+/// one run.
+///
+/// Rows bound what the files can add, so the key lookups run only when that
+/// bound passes the limit. Fails open — usage that cannot be measured, or a
+/// file that is not the source's CSV, never blocks a customer's data; the run
+/// reports a malformed file itself.
+pub(crate) async fn allowance_verdict(
+    client: &tokio_postgres::Client,
+    org_row: &pg::OrgDetail,
+    d: &pg::DatasetDetail,
+    source: &str,
+    record_id_column: &str,
+    staged: &std::path::Path,
+) -> Option<String> {
     let allowance = org_row.record_allowance?;
     let plan = org_row.plan.as_deref();
     let Ok(usage) = measure_usage(client, org_row).await else {
@@ -7664,18 +7844,26 @@ async fn staged_delivery_refusal(
         return None;
     };
     if usage.at_limit {
-        return Some(detail_err(
-            StatusCode::PAYMENT_REQUIRED,
-            allowance_refusal_detail(&org_row.name, plan, usage.records, allowance),
+        return Some(allowance_refusal_detail(
+            &org_row.name,
+            plan,
+            usage.records,
+            allowance,
         ));
     }
     let limit = plan_refusal_limit(plan, allowance);
-    // Its rows bound what it can add; only past the limit is it worth asking
-    // which of its records the dataset already holds.
-    let path = std::path::PathBuf::from(staged);
-    let rows = er_obs::spawn_blocking_in_span({
-        let path = path.clone();
-        move || staged_rows(&path)
+    let pending = pending_deliveries(client, org_row).await;
+
+    // The bound: every row of this delivery and of those in flight.
+    let staged_path = staged.to_path_buf();
+    let pending_paths: Vec<std::path::PathBuf> = pending.iter().map(|p| p.path.clone()).collect();
+    let rows = er_obs::spawn_blocking_in_span(move || {
+        let own = staged_rows(&staged_path)?;
+        let in_flight = pending_paths
+            .iter()
+            .filter_map(|p| staged_rows(p))
+            .fold(0_i64, i64::saturating_add);
+        Some(own.saturating_add(in_flight))
     })
     .await
     .ok()
@@ -7683,37 +7871,83 @@ async fn staged_delivery_refusal(
     if !passes_limit(usage.records, rows, limit) {
         return None;
     }
-    let column = spec.record_id_column.clone();
-    let ids = er_obs::spawn_blocking_in_span(move || staged_record_ids(&path, &column))
-        .await
-        .ok()
-        .flatten()?;
-    let delivered = i64::try_from(ids.len()).unwrap_or(i64::MAX);
-    let keys = ids
-        .iter()
-        .filter_map(|id| er_ids::record_key(source, id).ok())
-        .collect::<Vec<_>>()
-        .join("\u{1f}");
-    let account = d.entity_type == "account";
-    let held = match with_dataset_lake(d.clone(), move |session, _| {
-        read::held_record_keys(session, account, &keys)
-    })
-    .await
-    {
-        Ok(Ok(n)) => n,
-        Ok(Err(e)) => {
-            tracing::warn!(er.org = %org_row.name, error = %e, "a delivery's held records could not be counted; it is accepted");
-            return None;
+
+    // The count: per dataset, the keys in flight and, for the target, these.
+    let own = delivered_keys(
+        staged.to_path_buf(),
+        source.to_owned(),
+        record_id_column.to_owned(),
+    )
+    .await?;
+    let mut by_dataset: std::collections::BTreeMap<String, (pg::DatasetDetail, BTreeSet<String>)> =
+        std::collections::BTreeMap::new();
+    by_dataset.insert(d.id.clone(), (d.clone(), BTreeSet::new()));
+    for p in pending {
+        let Some(keys) = delivered_keys(p.path, p.source, p.record_id_column).await else {
+            continue;
+        };
+        by_dataset
+            .entry(p.dataset.id.clone())
+            .or_insert_with(|| (p.dataset.clone(), BTreeSet::new()))
+            .1
+            .extend(keys);
+    }
+    let mut in_flight: i64 = 0;
+    let mut with_this: i64 = 0;
+    for (id, (dataset, keys)) in &by_dataset {
+        let pending_new = len_i64(keys) - held_keys(dataset, keys).await;
+        in_flight = in_flight.saturating_add(pending_new.max(0));
+        if *id == d.id {
+            let all: BTreeSet<String> = keys.union(&own).cloned().collect();
+            let all_new = len_i64(&all) - held_keys(dataset, &all).await;
+            with_this = with_this.saturating_add(all_new.max(0));
+        } else {
+            with_this = with_this.saturating_add(pending_new.max(0));
         }
-        Err(_) => return None,
-    };
-    let adding = delivered.saturating_sub(held).max(0);
-    passes_limit(usage.records, adding, limit).then(|| {
-        detail_err(
-            StatusCode::PAYMENT_REQUIRED,
-            delivery_refusal_detail(&org_row.name, plan, usage.records, adding, allowance),
+    }
+    let adding = with_this.saturating_sub(in_flight).max(0);
+    passes_limit(usage.records, in_flight.saturating_add(adding), limit).then(|| {
+        delivery_refusal_detail(
+            &org_row.name,
+            plan,
+            usage.records,
+            in_flight,
+            adding,
+            allowance,
         )
     })
+}
+
+fn len_i64<T>(set: &BTreeSet<T>) -> i64 {
+    i64::try_from(set.len()).unwrap_or(i64::MAX)
+}
+
+/// The Salesforce extract's allowance check (#1687): its pod published the
+/// delivery under the order's drop root, and the control half asks this before
+/// queueing the run that would land it. `None` to accept — no allowance, or
+/// nothing it needs (the org, the dataset, its published config) can be read.
+pub(crate) async fn published_delivery_refusal(
+    client: &tokio_postgres::Client,
+    org_id: &str,
+    dataset_id: &str,
+    pin: &delivery::DeliveryPin,
+    drop_root: &std::path::Path,
+) -> Option<String> {
+    let org_row = pg::get_org_by_id(client, org_id).await.ok()??;
+    org_row.record_allowance?;
+    let d = pg::get_dataset_by_id(client, dataset_id).await.ok()??;
+    let config = dataset_active_config(client, &d).await.ok()?;
+    let spec = config.sources.get(&pin.source)?;
+    let path = pin.published_csv(drop_root)?;
+    allowance_verdict(
+        client,
+        &org_row,
+        &d,
+        &pin.source,
+        &spec.record_id_column,
+        &path,
+    )
+    .await
 }
 
 /// Viewer+: the org's usage against its allowance (`GET /v1/orgs/{org}/usage`).

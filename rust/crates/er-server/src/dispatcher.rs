@@ -376,6 +376,12 @@ async fn poll_binding(
                 return Ok(false);
             }
         };
+    // An org already at its limit takes nothing more: say so without paying
+    // for the download, every poll, until the allowance moves (#1687).
+    if let Some(detail) = crate::at_limit_detail(client, &org_row).await {
+        tracing::warn!(er.org = %org.name, er.source = %source, er.object_key = %drop.key, reason = %detail, "s3 ingress did not land an object: the record allowance is used");
+        return Ok(false);
+    }
     let delivery_id = er_ids::new_v7();
     let Some(part) = crate::s3_ingest::staging_path(Path::new(&drop_root), source, &delivery_id)
     else {
@@ -465,9 +471,26 @@ pub enum S3Landing {
     NotPublished(u16),
 }
 
-/// Land one downloaded S3 object: the same publication an upload gets. The
-/// caller advances the cursor only on [`S3Landing::Landed`].
+/// Land one downloaded S3 object: the org's record allowance first (#1687) —
+/// the check every delivery path shares, so an object that would take the org
+/// past its limit, counting what is still in flight, lands nothing — then the
+/// same publication an upload gets. The caller advances the cursor only on
+/// [`S3Landing::Landed`]; a refused object stays new to the poller, so it
+/// lands by itself once the allowance allows it.
 pub async fn land_s3_object(client: &tokio_postgres::Client, object: &S3Object<'_>) -> S3Landing {
+    if let Some(detail) = crate::allowance_verdict(
+        client,
+        object.org,
+        object.dataset,
+        object.source,
+        &object.spec.record_id_column,
+        object.part,
+    )
+    .await
+    {
+        let _ = tokio::fs::remove_file(object.part).await;
+        return S3Landing::Refused(detail);
+    }
     let response = crate::finish_delivery(
         client,
         S3_ACTOR,
