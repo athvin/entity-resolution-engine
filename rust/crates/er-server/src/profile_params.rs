@@ -113,6 +113,32 @@ impl ProfileRequest {
         account: bool,
         captured_at: &str,
     ) -> Result<ProfileReport, String> {
+        self.run_with_config(session, account, captured_at, None)
+    }
+
+    /// As [`Self::run`], judging a `raw` profile's source against the dataset's
+    /// published config — its record key, mapping and grain (P013–P017).
+    ///
+    /// The config is optional because a dataset may not have published one yet,
+    /// and the shapes are worth having regardless; with none, or with a source
+    /// the config does not name, the grain rules simply do not run.
+    ///
+    /// # Errors
+    /// As [`Self::run`].
+    pub fn run_with_config(
+        &self,
+        session: &Session,
+        account: bool,
+        captured_at: &str,
+        config: Option<&er_config::Config>,
+    ) -> Result<ProfileReport, String> {
+        let grain = config.and_then(|config| {
+            let spec = config.sources.get(self.source.as_deref()?)?;
+            Some(er_cli::profile::SourceGrain {
+                entity_type: config.entity_type,
+                spec,
+            })
+        });
         er_cli::profile::run_profile(
             session,
             &er_cli::profile::ProfileInputs {
@@ -126,6 +152,7 @@ impl ProfileRequest {
                 // stands, not one landing — the auto-profile on the ingest
                 // stage is the only caller that can name a delivery.
                 ingest_batch_id: None,
+                grain,
             },
         )
         .map_err(|e| format!("{e:#}"))

@@ -2597,6 +2597,7 @@ dependencies = [
  "er-k8s",
  "er-obs",
  "er-pg-tls",
+ "er-profile",
  "er-reconcile",
  "er-schema",
  "er-span",

@@ -132,6 +132,31 @@ WHEN NOT MATCHED THEN INSERT
     }
 }
 
+pub mod delete {
+    //! @generated query functions for this entity + operation.
+    /// Clear one profile run's findings before its fresh set is written. A run is keyed on its corpus digest, so re-profiling unchanged rows lands on the same run — and the MERGE alone would only ever add or update, leaving a finding the new pass no longer makes (a record key that has since been changed in the config, a drift that has settled) attached to the run as if it still held.
+    pub fn for_run(conn: &::duckdb::Connection, profile_run_id: &str) -> ::duckdb::Result<usize> {
+        const SQL: &str = "DELETE FROM lake.main.profile_findings WHERE profile_run_id = $1
+";
+        let __span = ::er_span::sql_span(
+            ::er_span::Store::Lake,
+            "profile_finding",
+            "delete",
+            "for_run",
+            "profile_findings",
+            SQL,
+        );
+        let __entered = __span.enter();
+        let __n = ::er_span::check(
+            &__span,
+            conn.execute(SQL, ::duckdb::params![profile_run_id]),
+        )?;
+        ::er_span::rows(&__span, __n as u64);
+        drop(__entered);
+        Ok(__n)
+    }
+}
+
 pub mod read {
     //! @generated query functions for this entity + operation.
     /// One row of `for_run`: One profile run's findings, ordered by code then column. Code order rather than severity order because the codes are stable and a severity reclassification would otherwise reshuffle a list a reader has learned the shape of; the caller sorts by severity for display if it wants to.

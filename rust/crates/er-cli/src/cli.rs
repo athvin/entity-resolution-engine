@@ -527,6 +527,15 @@ pub fn run() -> Result<()> {
                     // delivery, even for the raw subject: they are asking about
                     // whatever is landed now, which may be many batches.
                     ingest_batch_id: None,
+                    grain: source.as_deref().and_then(|name| {
+                        config
+                            .sources
+                            .get(name)
+                            .map(|spec| crate::profile::SourceGrain {
+                                entity_type: config.entity_type,
+                                spec,
+                            })
+                    }),
                 },
             )?;
             println!("{}", serde_json::to_string_pretty(&report)?);

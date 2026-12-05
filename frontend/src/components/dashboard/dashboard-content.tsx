@@ -11,6 +11,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { PageHeader } from "@/components/ui/page-header";
 import { StatusChip, type StatusTone } from "@/components/ui/status-chip";
 import { attributeLabel } from "@/lib/domain/attributes";
+import { goldenRecordLabel } from "@/lib/domain/grain";
 import { BffRequestError } from "@/lib/api/client";
 import {
   useDataQuality,
@@ -22,6 +23,7 @@ import {
   type RunRow,
 } from "@/lib/query/hooks";
 import { useSubmitJob } from "@/lib/query/steward";
+import { useDataset } from "@/lib/query/datasets";
 import { allowanceStanding, useRecordUsage, type RecordUsage } from "@/lib/query/record-usage";
 import { JobRail } from "@/components/runs/pipeline-rail";
 import { RUN_OPEN_TYPES, RunMorph } from "@/components/runs/run-morph";
@@ -413,6 +415,7 @@ function nudges(
 
 export function DashboardContent({ org }: { org: string }) {
   const ds = useDatasetSlug();
+  const dataset = useDataset(org, ds);
   const metrics = useMetrics(org, ds);
   const runs = useRuns(org, ds);
   const jobs = useJobs(org, ds);
@@ -473,6 +476,13 @@ export function DashboardContent({ org }: { org: string }) {
       data-testid="dashboard"
     >
       <PageHeader
+        // The dataset's grain is the one fact about it that frames every
+        // number below: these are counts of accounts, or of people (#1612).
+        eyebrow={
+          dataset.data && (
+            <span data-testid="dataset-grain">{goldenRecordLabel(dataset.data.entity_type)}</span>
+          )
+        }
         title="Dashboard"
         description="What your data looks like after the last update, and what needs you."
         actions={
