@@ -19,6 +19,8 @@ export interface S3IngestCursor {
   size_bytes: number;
   /** The delivery this object became, tying the cursor to the audit row and the run it enqueued. */
   delivery_id: string;
+  /** The source binding this cursor polls for (#1606); NULL only for a cursor written before bindings, which the next binding-driven poll adopts. */
+  dataset_binding_id: string | null;
   /** When this source was first auto-ingested. */
   created_at: string;
   /** When it was last auto-ingested. */

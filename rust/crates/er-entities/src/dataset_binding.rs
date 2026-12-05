@@ -32,6 +32,8 @@ pub struct DatasetBinding {
     pub delivery_trigger: Option<String>,
     /// Destination bindings: where under the connection's prefix each delivery lands, with {dataset}, {kind}, {run_id}, {snapshot}, {date} and {format} placeholders. NULL for a source.
     pub path_template: Option<String>,
+    /// Source bindings on object storage: when the poller last listed the source (#1606). A cron cadence polls once in each minute its cron matches, and this is how a second tick in the same minute knows it already has.
+    pub last_polled_at: Option<::chrono::DateTime<::chrono::Utc>>,
     /// Whether the binding is in force. Removal is deactivation, so a delivery's provenance can still name the binding that produced it.
     pub active: bool,
     /// When the binding was created.
@@ -67,6 +69,7 @@ impl DatasetBinding {
             "format",
             "delivery_trigger",
             "path_template",
+            "last_polled_at",
             "active",
             "created_at",
             "updated_at",
@@ -159,6 +162,7 @@ pub mod read {
   format,
   delivery_trigger,
   path_template,
+  last_polled_at,
   active,
   created_at,
   updated_at
@@ -195,6 +199,7 @@ ORDER BY created_at, id
                 format: row.get("format"),
                 delivery_trigger: row.get("delivery_trigger"),
                 path_template: row.get("path_template"),
+                last_polled_at: row.get("last_polled_at"),
                 active: row.get("active"),
                 created_at: row.get("created_at"),
                 updated_at: row.get("updated_at"),
@@ -222,6 +227,7 @@ ORDER BY created_at, id
   format,
   delivery_trigger,
   path_template,
+  last_polled_at,
   active,
   created_at,
   updated_at
@@ -257,6 +263,7 @@ WHERE dataset_id = $1 AND id = $2 AND active
                 format: row.get("format"),
                 delivery_trigger: row.get("delivery_trigger"),
                 path_template: row.get("path_template"),
+                last_polled_at: row.get("last_polled_at"),
                 active: row.get("active"),
                 created_at: row.get("created_at"),
                 updated_at: row.get("updated_at"),
@@ -283,6 +290,7 @@ WHERE dataset_id = $1 AND id = $2 AND active
   format,
   delivery_trigger,
   path_template,
+  last_polled_at,
   active,
   created_at,
   updated_at
@@ -318,11 +326,75 @@ ORDER BY created_at, id
                 format: row.get("format"),
                 delivery_trigger: row.get("delivery_trigger"),
                 path_template: row.get("path_template"),
+                last_polled_at: row.get("last_polled_at"),
                 active: row.get("active"),
                 created_at: row.get("created_at"),
                 updated_at: row.get("updated_at"),
             })
             .collect())
+    }
+
+    /// Every live S3 source binding with its connection's settings: the dispatcher's S3 ingress sweep (#1606). Cross-org by design — the sweep is the system's, and each row carries the org and dataset its delivery lands in.
+    #[derive(Debug, Clone, PartialEq, ::serde::Serialize)]
+    pub struct S3SourcesRow {
+        pub binding_id: String,
+        pub org_id: String,
+        pub dataset_id: String,
+        pub source: Option<String>,
+        pub read_spec: Option<::serde_json::Value>,
+        pub cadence: Option<String>,
+        pub last_polled_at: Option<::chrono::DateTime<::chrono::Utc>>,
+        pub connection_id: String,
+        pub settings: ::serde_json::Value,
+    }
+
+    pub async fn s3_sources(
+        client: &impl ::tokio_postgres::GenericClient,
+    ) -> ::std::result::Result<Vec<S3SourcesRow>, ::tokio_postgres::Error> {
+        const SQL: &str = "SELECT
+  b.id AS binding_id,
+  b.org_id,
+  b.dataset_id,
+  b.source,
+  b.read_spec,
+  b.cadence,
+  b.last_polled_at,
+  c.id AS connection_id,
+  c.settings
+FROM public.dataset_bindings AS b
+JOIN public.connections AS c ON c.id = b.connection_id
+WHERE b.active AND c.active AND b.direction = 'ingress' AND c.provider = 's3'
+ORDER BY b.org_id, b.dataset_id, b.source
+";
+        let __span = ::er_span::sql_span(
+            ::er_span::Store::Control,
+            "dataset_binding",
+            "read",
+            "s3_sources",
+            "dataset_bindings",
+            SQL,
+        );
+        let __result = ::er_span::instrument(&__span, client.query(SQL, &[])).await;
+        let __entered = __span.enter();
+        let rows = ::er_span::check(&__span, __result)?;
+        ::er_span::rows(&__span, rows.len() as u64);
+        let decoded = rows
+            .iter()
+            .map(|row| {
+                Ok(S3SourcesRow {
+                    binding_id: row.try_get("binding_id")?,
+                    org_id: row.try_get("org_id")?,
+                    dataset_id: row.try_get("dataset_id")?,
+                    source: row.try_get("source")?,
+                    read_spec: row.try_get("read_spec")?,
+                    cadence: row.try_get("cadence")?,
+                    last_polled_at: row.try_get("last_polled_at")?,
+                    connection_id: row.try_get("connection_id")?,
+                    settings: row.try_get("settings")?,
+                })
+            })
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 }
 
@@ -348,6 +420,30 @@ WHERE dataset_id = $1 AND id = $2 AND active
         );
         let __result =
             ::er_span::instrument(&__span, client.execute(SQL, &[&dataset_id, &binding_id])).await;
+        let __entered = __span.enter();
+        let __n = ::er_span::check(&__span, __result)?;
+        ::er_span::rows(&__span, __n);
+        Ok(__n)
+    }
+
+    /// Stamp a source binding as polled now (#1606), so a cron cadence lists its source once per matching minute however many dispatcher ticks fall inside it.
+    pub async fn mark_polled(
+        client: &impl ::tokio_postgres::GenericClient,
+        binding_id: &str,
+    ) -> ::std::result::Result<u64, ::tokio_postgres::Error> {
+        const SQL: &str = "UPDATE public.dataset_bindings
+SET last_polled_at = now(), updated_at = now()
+WHERE id = $1 AND active
+";
+        let __span = ::er_span::sql_span(
+            ::er_span::Store::Control,
+            "dataset_binding",
+            "update",
+            "mark_polled",
+            "dataset_bindings",
+            SQL,
+        );
+        let __result = ::er_span::instrument(&__span, client.execute(SQL, &[&binding_id])).await;
         let __entered = __span.enter();
         let __n = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, __n);

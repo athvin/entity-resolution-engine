@@ -11,4 +11,5 @@ params:
   - { name: etag, type: varchar, nullable: true }
   - { name: size_bytes, type: bigint }
   - { name: delivery_id, type: varchar }
+  - { name: dataset_binding_id, type: varchar, nullable: true }
 returns: entity

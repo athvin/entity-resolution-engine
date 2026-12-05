@@ -12,6 +12,7 @@ CREATE TABLE IF NOT EXISTS public.dataset_bindings (
   format text,
   delivery_trigger text,
   path_template text,
+  last_polled_at timestamptz,
   active boolean NOT NULL DEFAULT true,
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now(),

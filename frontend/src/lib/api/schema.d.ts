@@ -4977,6 +4977,8 @@ export interface components {
              * @description When this source was first auto-ingested.
              */
             created_at: string;
+            /** @description The source binding this cursor polls for (#1606); NULL only for a cursor written before bindings, which the next binding-driven poll adopts. */
+            dataset_binding_id?: string | null;
             /** @description The dataset the polled source lands in. */
             dataset_id: string;
             /** @description The delivery this object became, tying the cursor to the audit row and the run it enqueued. */

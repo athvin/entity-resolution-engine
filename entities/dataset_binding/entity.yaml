@@ -57,6 +57,9 @@ columns:
   - name: path_template
     type: varchar
     description: "Destination bindings: where under the connection's prefix each delivery lands, with {dataset}, {kind}, {run_id}, {snapshot}, {date} and {format} placeholders. NULL for a source."
+  - name: last_polled_at
+    type: timestamp
+    description: "Source bindings on object storage: when the poller last listed the source (#1606). A cron cadence polls once in each minute its cron matches, and this is how a second tick in the same minute knows it already has."
   - name: active
     type: boolean
     nullable: false

@@ -43,6 +43,10 @@ columns:
     type: varchar
     nullable: false
     description: "The delivery this object became, tying the cursor to the audit row and the run it enqueued."
+  - name: dataset_binding_id
+    type: varchar
+    references: { relation: dataset_bindings, column: id }
+    description: "The source binding this cursor polls for (#1606); NULL only for a cursor written before bindings, which the next binding-driven poll adopts."
   - name: created_at
     type: timestamp
     nullable: false

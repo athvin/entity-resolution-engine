@@ -23689,6 +23689,13 @@
             "format": "date-time",
             "description": "When this source was first auto-ingested."
           },
+          "dataset_binding_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The source binding this cursor polls for (#1606); NULL only for a cursor written before bindings, which the next binding-driven poll adopts."
+          },
           "dataset_id": {
             "type": "string",
             "description": "The dataset the polled source lands in."

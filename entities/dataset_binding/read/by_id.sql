@@ -12,6 +12,7 @@ SELECT
   format,
   delivery_trigger,
   path_template,
+  last_polled_at,
   active,
   created_at,
   updated_at

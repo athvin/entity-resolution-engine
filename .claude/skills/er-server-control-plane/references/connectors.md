@@ -215,6 +215,18 @@ provider-specific extraction and action boundary against the shared API product.
 > extract's cursor task records the binding on `source_delivery_provenance`
 > once it checks out against the delivery. S3 cadences are #1606's to act on,
 > destinations #1607's.
+>
+> **S3 ingress is binding-driven (#1606).** The dispatcher's S3 tick sweeps live
+> S3 source bindings (`dataset_binding/read/s3_sources`), polls those due —
+> `continuous` every tick, a cron when a matching minute has passed since
+> `last_polled_at` — and lists `<connection prefix>/<key-pattern dir>/<source>/`
+> with a client per connection: the customer's role assumed with its external
+> id, or this system's own identity for an operator-generated connection
+> (`"identity": "host"`, which no API caller can create or edit). A refused
+> listing is recorded as the connection's last test outcome, never as a failed
+> run. The org-level operator columns are converged every tick onto a generated
+> `s3-ingest` connection and one `continuous` binding per mapped source; the
+> cursor, keyed by (dataset, source), carries over and now records the binding.
 
 The extraction half is shipped: the `salesforce_connection` entity and its
 `/v1/orgs/{org}/connections` CRUD (admin; the secret is never listed, echoed
