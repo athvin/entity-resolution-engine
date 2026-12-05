@@ -1098,6 +1098,70 @@ async fn a_tenant_configures_ingests_resolves_and_reads_back_with_its_own_key() 
         "{usage}"
     );
     assert_eq!(usage["at_limit"], false, "{usage}");
+    // The plan's 200 holds for one large delivery too (#1667): a delivery is
+    // judged by what it would ADD, not only by what is already held. Re-sending
+    // every crm record the org holds adds none of them, so those plus exactly
+    // the headroom in new records land on 200 and are accepted; one more new
+    // record and the whole delivery is refused, with nothing queued.
+    let held_crm: Vec<Value> = csv_records(&fixture("base_10/base/crm.csv"))
+        .into_iter()
+        .map(|mut r| {
+            r.as_object_mut().unwrap().remove("persona_id");
+            r
+        })
+        .collect();
+    let with_new = |n: i64| -> Vec<Value> {
+        let mut out = held_crm.clone();
+        out.extend((0..n).map(|i| {
+            let mut r = held_crm[0].clone();
+            r["crm_id"] = json!(format!("FREE{i:04}"));
+            r
+        }));
+        out
+    };
+    let headroom = er_server::FREE_PLAN_RECORDS - records;
+    let queued_uri = format!("{base}/jobs?state=queued");
+    let (status, jobs) = json_call(&router, "GET", &queued_uri, &key, None).await;
+    assert_eq!(status, StatusCode::OK, "{jobs}");
+    let queued_before = jobs["jobs"].as_array().unwrap().len();
+    let (status, over) = json_call(
+        &router,
+        "POST",
+        &format!("{base}/records/ingest"),
+        &key,
+        Some(json!({"source": "crm", "records": with_new(headroom + 1)})),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::PAYMENT_REQUIRED,
+        "a delivery that would pass 200 is refused whole: {over}"
+    );
+    let detail = over["detail"].as_str().unwrap();
+    assert!(detail.starts_with("Free plan — 200 records: "), "{over}");
+    assert!(
+        detail.contains(&format!("would add {} more", headroom + 1)),
+        "the re-sent records are not counted as new: {over}"
+    );
+    let (_, jobs) = json_call(&router, "GET", &queued_uri, &key, None).await;
+    assert_eq!(
+        jobs["jobs"].as_array().unwrap().len(),
+        queued_before,
+        "a refused delivery queues nothing: {jobs}"
+    );
+    let (status, fits) = json_call(
+        &router,
+        "POST",
+        &format!("{base}/records/ingest"),
+        &key,
+        Some(json!({"source": "crm", "records": with_new(headroom)})),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::ACCEPTED,
+        "a delivery landing exactly on 200 is accepted: {fits}"
+    );
     // An operator lifts it through the same route: an operator allowance
     // takes the org off the free plan, and its buffer applies again.
     let (status, set) = json_call(
