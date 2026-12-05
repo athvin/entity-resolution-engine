@@ -534,9 +534,13 @@ curl --fail-with-body -X POST "$ER_API_ORIGIN/v1/orgs/$ER_ORG/datasets/$ER_DATAS
           <h2>Review, correct, reconcile</h2>
           <p>
             Use match evidence to understand a proposed grouping before deciding. Review policy
-            determines which matches can proceed automatically and which need a person. AI-assisted
-            review is a recommendation workflow; it does not remove the need to understand the
-            configured approval policy.
+            determines which matches can proceed automatically and which need a person. A
+            dataset&apos;s <code>review.ai</code> policy is off by default; set to{" "}
+            <code>recommend</code>, AI adds a recommendation to each pair, and set to{" "}
+            <code>decide</code>, it resolves the pairs it answers at or above{" "}
+            <code>min_confidence</code>, at most <code>max_decisions_per_run</code> per run, and
+            leaves the rest for a person. Every AI decision is logged under the AI&apos;s name with
+            its reasons and can be undone, and turning AI off for the organization stops it.
           </p>
           <p>
             Assertions record that records must match or must remain separate. Unmerge splits
