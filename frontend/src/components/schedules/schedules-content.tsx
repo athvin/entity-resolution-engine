@@ -13,7 +13,7 @@ import { PageHeader } from "@/components/ui/page-header";
 import { BffRequestError } from "@/lib/api/client";
 import { describeCron } from "@/lib/domain/cron";
 import { jobKindLabel } from "@/lib/domain/run-kinds";
-import { SCHEDULE_KINDS, scheduleParams } from "@/lib/domain/schedule-kinds";
+import { SCHEDULE_KINDS, describeSchedule, scheduleParams } from "@/lib/domain/schedule-kinds";
 import { useConnections } from "@/lib/query/connections";
 import { effectiveRole, useSession } from "@/lib/query/hooks";
 import {
@@ -60,8 +60,11 @@ export function SchedulesContent({ org }: { org: string }) {
   const [cron, setCron] = useState("0 6 * * *");
   const [kind, setKind] = useState<string>(SCHEDULE_KINDS[0]?.kind ?? "run_all_incremental");
   const isPull = kind === "extract";
-  // The pull's pickers load only once a pull is being composed.
-  const connections = useConnections(org, isAdmin && isPull);
+  // A listed pull is described by its connection's NAME, so the connections
+  // load for any reader once one is on the screen; otherwise only once an
+  // admin starts composing a pull.
+  const listsPull = (schedules.data ?? []).some((schedule) => schedule.kind === "extract");
+  const connections = useConnections(org, (isAdmin && isPull) || listsPull);
   const sources = useSources(org, ds, isAdmin && isPull);
   const connectionRows = connections.data ?? [];
   const sourceRows = sources.data?.sources ?? [];
@@ -106,6 +109,11 @@ export function SchedulesContent({ org }: { org: string }) {
                     const system = schedule.source !== "api";
                     const label = jobKindLabel(schedule.kind);
                     const words = describeCron(schedule.cron);
+                    const what = describeSchedule(
+                      schedule.kind,
+                      schedule.params,
+                      connections.data ?? null,
+                    );
                     return (
                       <tr
                         key={schedule.id}
@@ -117,6 +125,14 @@ export function SchedulesContent({ org }: { org: string }) {
                             <CalendarClock className="text-muted-foreground mt-0.5 size-4 shrink-0" />
                             <span className="flex flex-col">
                               <span className="font-medium">{label}</span>
+                              {what && (
+                                <span
+                                  className="text-sm"
+                                  data-testid={`schedule-what-${schedule.id}`}
+                                >
+                                  {what}
+                                </span>
+                              )}
                               {/* The raw kind stays one step away, never removed. */}
                               <span className="text-muted-foreground font-mono text-xs">
                                 {schedule.kind}

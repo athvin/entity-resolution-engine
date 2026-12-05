@@ -14531,6 +14531,14 @@ struct ScheduleItem {
     /// `api` or `config`: a config-owned schedule is changed by publishing.
     source: String,
     last_enqueued_at: Option<String>,
+    /// What each job this schedule enqueues runs with: for a Salesforce pull
+    /// (`extract`) the connection, object, source and mode; for a `profile`
+    /// its subject. Limited to the keys the kind's job reads, so a key nothing
+    /// reads is never echoed back. Never a credential: a pull names its
+    /// connection by `connection_id`, and the connection's secret stays on the
+    /// connection.
+    #[schema(value_type = Object)]
+    params: Value,
 }
 
 impl From<&pg::ScheduleRow> for ScheduleItem {
@@ -14542,8 +14550,76 @@ impl From<&pg::ScheduleRow> for ScheduleItem {
             enabled: s.enabled,
             source: s.source.clone(),
             last_enqueued_at: s.last_enqueued_at.clone(),
+            params: schedule_params_view(&s.kind, &s.params),
         }
     }
+}
+
+/// The params keys each schedulable kind's job reads, and so the only keys
+/// the schedules list serves (#1648).
+///
+/// An allowlist rather than the stored document, because the stored document
+/// is free JSON for every kind but `extract` (validated by its executor's
+/// parser at create time) and the list is Viewer+: anything an admin stored
+/// under a key no job reads would otherwise reach every viewer of the dataset.
+/// No key here carries a credential. A pull names its connection by id; the
+/// connection's secret lives on the connection row and is never in params.
+/// A key an executor starts reading and this table does not name is simply not
+/// shown, which is the safe direction for the two to drift apart in.
+///
+/// - `extract`: what `ExtractRequest::from_params` reads.
+/// - `profile`: what `ProfileRequest::from_params` reads.
+/// - the run kinds: the two keys `RunContext::resolve` reads that a schedule
+///   can mean (the delivery pin is an upload's, never a schedule's).
+/// - `lake_maintain`, `apply_approved`: none.
+const SCHEDULE_PARAM_KEYS: [(&str, &[&str]); 8] = [
+    (
+        "extract",
+        &[
+            "connection_id",
+            "object",
+            "source",
+            "mode",
+            "where",
+            "exclude_converted_leads",
+        ],
+    ),
+    (
+        "profile",
+        &[
+            "subject",
+            "source",
+            "tier",
+            "sample",
+            "sample_seed",
+            "exact_distinct",
+        ],
+    ),
+    ("run_all_full", &["skip_ingest", "segment"]),
+    ("run_all_incremental", &["skip_ingest", "segment"]),
+    ("correct", &["skip_ingest", "segment"]),
+    ("train", &["skip_ingest", "segment"]),
+    ("lake_maintain", &[]),
+    ("apply_approved", &[]),
+];
+
+/// A schedule's stored params, projected to the keys [`SCHEDULE_PARAM_KEYS`]
+/// names for its kind. Always an object: a kind it does not name (a row older
+/// than a kind's retirement) and a non-object document both answer `{}`.
+fn schedule_params_view(kind: &str, params: &Value) -> Value {
+    let keys = SCHEDULE_PARAM_KEYS
+        .iter()
+        .find(|(k, _)| *k == kind)
+        .map_or(&[][..], |(_, keys)| *keys);
+    let mut view = serde_json::Map::new();
+    if let Some(stored) = params.as_object() {
+        for key in keys {
+            if let Some(value) = stored.get(*key) {
+                view.insert((*key).to_string(), value.clone());
+            }
+        }
+    }
+    Value::Object(view)
 }
 
 /// `POST …/schedules`: the schedule just created.
@@ -21597,8 +21673,9 @@ mod response_shape_tests {
     };
     use super::{ContradictionItem, ContradictionList};
     use super::{
-        Deleted, KeyIssued, KeyRevoked, ScheduleCreated, ScheduleItem, ScheduleToggled,
-        WebhookCreated, WebhookEventCatalog, WebhookEventItem, WebhookItem, webhook,
+        Deleted, KeyIssued, KeyRevoked, SCHEDULABLE_KINDS, SCHEDULE_PARAM_KEYS, ScheduleCreated,
+        ScheduleItem, ScheduleToggled, WebhookCreated, WebhookEventCatalog, WebhookEventItem,
+        WebhookItem, schedule_params_view, webhook,
     };
     use super::{
         DeliveryAccepted, EntityLinkDeleted, RecordsByKey, StagedRecords, StagedRecordsApplied,
@@ -22184,6 +22261,54 @@ mod response_shape_tests {
         );
     }
 
+    /// #1648: the schedules list serves a schedule's params through an
+    /// allowlist per kind. Every schedulable kind must have a row, so adding a
+    /// kind is a decision about what its params may show, not a silent `{}`.
+    #[test]
+    fn every_schedulable_kind_declares_which_params_it_serves() {
+        let declared: Vec<&str> = SCHEDULE_PARAM_KEYS.iter().map(|(k, _)| *k).collect();
+        let mut sorted_declared = declared.clone();
+        sorted_declared.sort_unstable();
+        let mut schedulable = SCHEDULABLE_KINDS.to_vec();
+        schedulable.sort_unstable();
+        assert_eq!(sorted_declared, schedulable);
+        // No served key may be credential-shaped. `connection_id` is the
+        // one id-of-a-secret-holder, and it is the point of the field.
+        for (kind, keys) in SCHEDULE_PARAM_KEYS {
+            for key in keys {
+                let lower = key.to_ascii_lowercase();
+                for needle in ["secret", "token", "password", "credential", "api_key"] {
+                    assert!(!lower.contains(needle), "{kind} serves `{key}`");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn schedule_params_keep_only_what_the_kind_reads() {
+        let stored = json!({
+            "subject": "golden", "tier": 2, "access_token": "x", "note": "y",
+        });
+        assert_eq!(
+            json!({ "subject": "golden", "tier": 2 }),
+            schedule_params_view("profile", &stored)
+        );
+        // A kind that reads nothing serves nothing, whatever was stored.
+        assert_eq!(json!({}), schedule_params_view("lake_maintain", &stored));
+        // An unknown kind and a non-object document both answer `{}`.
+        assert_eq!(json!({}), schedule_params_view("retired_kind", &stored));
+        assert_eq!(json!({}), schedule_params_view("extract", &json!("oops")));
+        // A pull keeps every key its parser reads, including the optional ones.
+        let pull = json!({
+            "connection_id": "c", "object": "Lead", "source": "crm", "mode": "full",
+            "where": "Industry = 'Retail'", "exclude_converted_leads": false,
+            "password": "hunter2",
+        });
+        let mut expected = pull.clone();
+        expected.as_object_mut().unwrap().remove("password");
+        assert_eq!(expected, schedule_params_view("extract", &pull));
+    }
+
     #[test]
     fn keys_schedules_and_webhooks_keep_their_keys() {
         assert_eq!(
@@ -22204,16 +22329,24 @@ mod response_shape_tests {
         );
         let row = super::pg::ScheduleRow {
             id: "s1".into(),
-            kind: "run_all".into(),
+            kind: "extract".into(),
             cron: "0 * * * *".into(),
             enabled: true,
             source: "api".into(),
             last_enqueued_at: None,
+            params: json!({
+                "connection_id": "c1", "object": "Account", "source": "crm",
+                "mode": "incremental", "client_secret": "never-served",
+            }),
         };
         assert_eq!(
             json!({
                 "id": row.id, "kind": row.kind, "cron": row.cron, "enabled": row.enabled,
                 "source": row.source, "last_enqueued_at": row.last_enqueued_at,
+                "params": {
+                    "connection_id": "c1", "object": "Account", "source": "crm",
+                    "mode": "incremental",
+                },
             }),
             value(&ScheduleItem::from(&row))
         );

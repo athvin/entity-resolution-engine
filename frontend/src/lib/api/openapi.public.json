@@ -22073,7 +22073,8 @@
           "kind",
           "cron",
           "enabled",
-          "source"
+          "source",
+          "params"
         ],
         "properties": {
           "cron": {
@@ -22094,6 +22095,10 @@
               "string",
               "null"
             ]
+          },
+          "params": {
+            "type": "object",
+            "description": "What each job this schedule enqueues runs with: for a Salesforce pull\n(`extract`) the connection, object, source and mode; for a `profile`\nits subject. Limited to the keys the kind's job reads, so a key nothing\nreads is never echoed back. Never a credential: a pull names its\nconnection by `connection_id`, and the connection's secret stays on the\nconnection."
           },
           "source": {
             "type": "string",

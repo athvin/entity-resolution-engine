@@ -196,7 +196,7 @@ test.describe("schedules", () => {
     );
   });
 
-  test("an admin schedules a Salesforce pull, then pauses and deletes it", async ({
+  test("an admin schedules two Salesforce pulls that each say what they pull, then pauses and deletes them", async ({
     page,
     isMobile,
   }) => {
@@ -246,13 +246,38 @@ test.describe("schedules", () => {
     await expect(row).toContainText("Salesforce pull");
     await expect(page.getByTestId("schedule-words-extract")).toHaveText("every day at 02:00 UTC");
     await expect(row).toContainText("0 2 * * *");
+    // The row says what it pulls (#1648): the connection by its NAME, not its id.
+    await expect(row).toContainText("Contact from Acme sandbox into crm");
 
-    const toggle = page.getByTestId("schedule-toggle-extract");
+    // A second pull on the same dataset, the same cron, a different object
+    // and connection. Before #1648 the two rendered as identical
+    // "Salesforce pull" rows; now each says what it pulls.
+    await connection.selectOption({ label: "Acme production · acme.my.salesforce.com" });
+    await page.getByTestId("schedule-object").fill("Account");
+    await page.getByTestId("schedule-mode").selectOption("full");
+    await page.getByTestId("schedule-create").click();
+    const pulls = page.getByTestId("schedule-extract");
+    await expect(pulls).toHaveCount(2);
+    const contact = pulls.filter({ hasText: "Contact from Acme sandbox into crm" });
+    const account = pulls.filter({
+      hasText: "Account from Acme production into crm, every record each time",
+    });
+    await expect(contact).toHaveCount(1);
+    await expect(account).toHaveCount(1);
+
+    const toggle = contact.getByTestId("schedule-toggle-extract");
     await expect(toggle).toHaveAttribute("aria-checked", "true");
     await toggle.click();
     await expect(toggle).toHaveAttribute("aria-checked", "false");
+    await expect(account.getByTestId("schedule-toggle-extract")).toHaveAttribute(
+      "aria-checked",
+      "true",
+    );
 
-    await row.getByRole("button", { name: "Delete the Salesforce pull schedule" }).click();
+    for (const pull of [contact, account]) {
+      await pull.getByRole("button", { name: "Delete the Salesforce pull schedule" }).click();
+      await expect(pull).toHaveCount(0);
+    }
     await expect(page.getByTestId("schedule-extract")).toHaveCount(0);
   });
 

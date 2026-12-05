@@ -5029,6 +5029,15 @@ export interface components {
             /** @description The job kind it enqueues. */
             kind: string;
             last_enqueued_at?: string | null;
+            /**
+             * @description What each job this schedule enqueues runs with: for a Salesforce pull
+             *     (`extract`) the connection, object, source and mode; for a `profile`
+             *     its subject. Limited to the keys the kind's job reads, so a key nothing
+             *     reads is never echoed back. Never a credential: a pull names its
+             *     connection by `connection_id`, and the connection's secret stays on the
+             *     connection.
+             */
+            params: Record<string, never>;
             /** @description `api` or `config`: a config-owned schedule is changed by publishing. */
             source: string;
         };

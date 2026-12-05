@@ -74,3 +74,62 @@ export function scheduleParams(name: string, fields: PullFields): ScheduleParams
   }
   return { ok: true, params: { connection_id, object, source, mode: fields.mode } };
 }
+
+/** A connection as the Schedules screen needs it: its id and its name. */
+export interface NamedConnection {
+  readonly id: string;
+  readonly name: string;
+}
+
+function text(params: Readonly<Record<string, unknown>>, key: string): string | null {
+  const value = params[key];
+  return typeof value === "string" && value.trim() !== "" ? value.trim() : null;
+}
+
+/**
+ * What a schedule runs with, in words, or `null` when there is nothing to say
+ * beyond its kind (#1648).
+ *
+ * A Salesforce pull's params are its whole meaning, so two pulls on one
+ * dataset differ only here: "Account from Acme production into crm". The
+ * connection is named from the org's connection list. Until that list has
+ * loaded, the line leaves the connection out rather than printing an id, and a
+ * connection the list no longer carries is called unlisted rather than
+ * guessed at.
+ *
+ * A profile says its subject only when it is not the default, standardized
+ * records, which is what a schedule with no params profiles.
+ *
+ * The params are er-server's projection (`schedule_params_view`): only the
+ * keys the kind's job reads, never a credential.
+ */
+export function describeSchedule(
+  kind: string,
+  params: Readonly<Record<string, unknown>> | null | undefined,
+  connections: readonly NamedConnection[] | null,
+): string | null {
+  const p = params ?? {};
+  if (kind === "extract") {
+    const object = text(p, "object");
+    const source = text(p, "source");
+    if (object === null || source === null) return null;
+    const connectionId = text(p, "connection_id");
+    let from = "";
+    if (connections !== null && connectionId !== null) {
+      const named = connections.find((connection) => connection.id === connectionId);
+      from = named ? ` from ${named.name}` : " from an unlisted connection";
+    }
+    const full = text(p, "mode") === "full" ? ", every record each time" : "";
+    return `${object}${from} into ${source}${full}`;
+  }
+  if (kind === "profile") {
+    const subject = text(p, "subject");
+    if (subject === "golden") return "Golden records";
+    if (subject === "raw") {
+      const source = text(p, "source");
+      return source ? `Raw ${source} deliveries` : "Raw deliveries";
+    }
+    return null;
+  }
+  return null;
+}

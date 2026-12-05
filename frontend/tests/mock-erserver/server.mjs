@@ -1411,6 +1411,7 @@ export function initialState() {
           enabled: true,
           source: "api",
           last_enqueued_at: "2026-09-24T06:00:00Z",
+          params: {},
         },
         {
           id: "01jmsched00000000000000002",
@@ -1419,6 +1420,7 @@ export function initialState() {
           enabled: true,
           source: "config:correction_pass",
           last_enqueued_at: null,
+          params: {},
         },
       ],
       "mutable-dev": [],
@@ -2033,6 +2035,31 @@ const SOURCE_HASH = (() => {
 })();
 
 let state = initialState();
+/**
+ * The params keys each schedulable kind's job reads — er-server's
+ * `SCHEDULE_PARAM_KEYS` — and so the only ones the schedules list serves.
+ */
+const SCHEDULE_PARAM_KEYS = {
+  extract: ["connection_id", "object", "source", "mode", "where", "exclude_converted_leads"],
+  profile: ["subject", "source", "tier", "sample", "sample_seed", "exact_distinct"],
+  run_all_full: ["skip_ingest", "segment"],
+  run_all_incremental: ["skip_ingest", "segment"],
+  correct: ["skip_ingest", "segment"],
+  train: ["skip_ingest", "segment"],
+  lake_maintain: [],
+  apply_approved: [],
+};
+
+/** A schedule's stored params, projected to what its kind's job reads. */
+function scheduleParamsView(kind, params) {
+  const view = {};
+  if (params === null || typeof params !== "object" || Array.isArray(params)) return view;
+  for (const key of SCHEDULE_PARAM_KEYS[kind] ?? []) {
+    if (key in params) view[key] = params[key];
+  }
+  return view;
+}
+
 /** Mints schedule ids; never reset, so an id is never reused. */
 let scheduleSeq = 0;
 /** `SCHEDULABLE_KINDS` in rust/crates/er-server/src/lib.rs. */
@@ -5070,6 +5097,10 @@ const server = http.createServer((req, res) => {
         enabled: true,
         source: "api",
         last_enqueued_at: null,
+        // The list serves the params through the kind's allowlist, as
+        // er-server's `schedule_params_view` does (#1648): only the keys the
+        // kind's job reads, so a stray key is never echoed back.
+        params: scheduleParamsView(String(body.kind ?? ""), body.params),
       };
       (state.schedules[match[1]] ??= []).push(schedule);
       // `ScheduleCreated` is the id, the kind and the cron, not the row (#1354).

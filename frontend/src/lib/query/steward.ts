@@ -13,6 +13,12 @@ export interface ScheduleRow {
   enabled: boolean;
   source: string;
   last_enqueued_at: string | null;
+  /**
+   * What the schedule's job runs with — a pull's connection, object, source
+   * and mode; a profile's subject. er-server serves only the keys the kind's
+   * job reads, never a credential (#1648).
+   */
+  params: Record<string, unknown>;
 }
 
 export interface SourceInfo {
