@@ -351,8 +351,14 @@ fn an_unusable_review_policy_is_refused() {
     for (block, needle) in [
         ("    min_confidence: 1.5\n", "review.ai.min_confidence"),
         ("    min_confidence: -0.1\n", "review.ai.min_confidence"),
-        ("    max_decisions_per_run: 0\n", "review.ai.max_decisions_per_run"),
-        ("    max_decisions_per_run: 100000\n", "review.ai.max_decisions_per_run"),
+        (
+            "    max_decisions_per_run: 0\n",
+            "review.ai.max_decisions_per_run",
+        ),
+        (
+            "    max_decisions_per_run: 100000\n",
+            "review.ai.max_decisions_per_run",
+        ),
         ("    min_confidence: .nan\n", "review.ai.min_confidence"),
     ] {
         let yaml = format!(

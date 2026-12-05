@@ -148,6 +148,7 @@ them behind `RUST_LOG`. **Do not convert them:**
 These binaries never call `er_obs::init`, so a `tracing` event
 would go nowhere. `eprintln!` is the only channel they have:
 
+- `er-api-spec/src/tests.rs` — installs no subscriber
 - `er-server/src/bin/er-openapi-check.rs` — installs no subscriber
 
 **Mid-conversion — both idioms in one file.** Expected and not a

@@ -99,9 +99,14 @@ async fn the_org_ai_switch_is_one_row_every_ai_path_reads() {
         let app = app.clone();
         let bearer = bearer.to_string();
         async move {
-            app.oneshot(req("GET", "/v1/orgs/acme/ai-settings", &bearer, Body::empty()))
-                .await
-                .unwrap()
+            app.oneshot(req(
+                "GET",
+                "/v1/orgs/acme/ai-settings",
+                &bearer,
+                Body::empty(),
+            ))
+            .await
+            .unwrap()
         }
     };
     let put = |bearer: &str, body: serde_json::Value| {
@@ -131,10 +136,19 @@ async fn the_org_ai_switch_is_one_row_every_ai_path_reads() {
 
     // ---- phase 2: the role ladder -----------------------------------------
     let off = serde_json::json!({ "enabled": false, "model": null, "own_key": false });
-    assert_eq!(put(&viewer, off.clone()).await.status(), StatusCode::FORBIDDEN);
-    assert_eq!(put(&steward, off.clone()).await.status(), StatusCode::FORBIDDEN);
+    assert_eq!(
+        put(&viewer, off.clone()).await.status(),
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        put(&steward, off.clone()).await.status(),
+        StatusCode::FORBIDDEN
+    );
     // Another org's admin learns nothing about this one.
-    assert_eq!(put(&other_admin, off.clone()).await.status(), StatusCode::NOT_FOUND);
+    assert_eq!(
+        put(&other_admin, off.clone()).await.status(),
+        StatusCode::NOT_FOUND
+    );
     assert_eq!(get(&other_admin).await.status(), StatusCode::NOT_FOUND);
 
     // ---- phase 3: an admin's write replaces the choice and is audited -----
@@ -146,10 +160,16 @@ async fn the_org_ai_switch_is_one_row_every_ai_path_reads() {
     assert_eq!(resp.status(), StatusCode::OK);
     let chosen = json_body(resp).await;
     assert_eq!(chosen["enabled"], true, "{chosen}");
-    assert_eq!(chosen["model"], "claude-opus-5-5", "the id is trimmed: {chosen}");
+    assert_eq!(
+        chosen["model"], "claude-opus-5-5",
+        "the id is trimmed: {chosen}"
+    );
     assert_eq!(chosen["own_key"], true, "{chosen}");
     assert_eq!(chosen["configured"], true, "{chosen}");
-    assert!(chosen["updated_by"].as_str().is_some_and(|a| !a.is_empty()), "{chosen}");
+    assert!(
+        chosen["updated_by"].as_str().is_some_and(|a| !a.is_empty()),
+        "{chosen}"
+    );
     assert!(chosen["updated_at"].as_str().is_some(), "{chosen}");
 
     // A second write REPLACES: model back to the default, own key gone, off.

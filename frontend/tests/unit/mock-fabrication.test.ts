@@ -93,6 +93,8 @@ const EXPLAINED: Record<string, string> = {
     "UpsertPreviewView composes the upsert_apply row's detail (er-server/src/lib.rs)",
   "merge_auto_approval.connection_id":
     "AutoApprovalView renames salesforce_connection_id (er-server/src/lib.rs)",
+  "org_ai_setting.configured":
+    "AiSettingsOut composes whether an org_ai_settings row exists at all — false is the inherited default (er-server/src/lib.rs)",
   // These are the mock's ORG detail rows. The dataset entity mirrors the org's
   // routing/lifecycle columns by design (datasets program), so best-match
   // attribution ties and lands on `dataset` — the attribution limit this
