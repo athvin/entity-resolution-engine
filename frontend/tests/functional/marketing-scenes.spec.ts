@@ -631,66 +631,87 @@ test.describe("/features/review", () => {
 });
 
 test.describe("/features/golden-records", () => {
-  const scrubTo = (page: Page, progress: number) =>
-    page.evaluate((p) => {
-      const track = document.querySelector('[data-scene="survivorship"]');
-      if (!track) throw new Error("no survivorship scene");
-      const box = track.getBoundingClientRect();
-      const top = box.top + window.scrollY;
-      const start = top - 64;
-      const end = top + box.height - window.innerHeight;
-      window.scrollTo({ top: Math.round(start + (end - start) * p), behavior: "instant" });
-    }, progress);
-  const opacity = (page: Page, selector: string) =>
-    page
-      .locator(`[data-scene="survivorship"] ${selector}`)
-      .first()
-      .evaluate((node) => Number(getComputedStyle(node).opacity));
+  const golden = (page: Page, field: string) =>
+    page.getByTestId("rules-desk").locator(`.rules-golden [data-field="${field}"] dd`);
+  const status = (page: Page) => page.getByTestId("rules-status");
+  const deskHeight = (page: Page) =>
+    page.getByTestId("rules-desk").evaluate((node) => node.getBoundingClientRect().height);
 
-  // The golden record fills one field per beat: empty at the start, the email
-  // (the first rule) a quarter of the way in, everything at the end.
-  test("fills the golden record one field per beat", async ({ page }) => {
+  // #1630: the visitor sets a rule per field and the record rebuilds from
+  // meridian.ts; the API panel writes the same choice as configuration.
+  test("a rule per field rebuilds the record, and the API call follows", async ({ page }) => {
     await page.goto("/features/golden-records");
-    await scrubTo(page, 0);
-    await expect.poll(() => opacity(page, ".surv-sources")).toBeGreaterThan(0.95);
-    expect(await opacity(page, '.surv-slot[data-step="1"] .surv-slot-value')).toBeLessThan(0.05);
+    const desk = page.getByTestId("rules-desk");
+    await desk.scrollIntoViewIfNeeded();
+    const height = await deskHeight(page);
+    await expect(golden(page, "Phone")).toContainText("+1 415 555 0142");
 
-    await scrubTo(page, 0.25);
-    await expect.poll(() => opacity(page, '.surv-candidates[data-step="1"]')).toBeGreaterThan(0.95);
-    await expect
-      .poll(() => opacity(page, '.surv-slot[data-step="1"] .surv-slot-value'))
-      .toBeGreaterThan(0.95);
-    expect(await opacity(page, '.surv-slot[data-step="4"] .surv-slot-value')).toBeLessThan(0.05);
-
-    await scrubTo(page, 1);
-    await expect
-      .poll(() => opacity(page, '.surv-slot[data-step="4"] .surv-slot-value'))
-      .toBeGreaterThan(0.95);
-    expect(await opacity(page, ".surv-sources")).toBeLessThan(0.05);
+    await desk.getByRole("group", { name: "Phone" }).getByText("Most recent").click();
+    await expect(golden(page, "Phone")).toContainText("+1 415 555 0199");
+    await expect(golden(page, "Phone")).toContainText("from API · the most recent value");
+    await expect(status(page)).toHaveText(
+      "Phone: the most recent value. Phone is now +1 415 555 0199, from API.",
+    );
+    const api = page.getByTestId("rules-api");
+    await expect(api).toContainText("phone_e164: [recency, source_priority]");
+    await expect(api.locator('[data-changed="true"]')).toHaveText([
+      "phone_e164: [recency, source_priority]",
+    ]);
+    // Nothing below the desk moved while the visitor worked it.
+    expect(await deskHeight(page)).toBe(height);
   });
 
-  test("with reduced motion it is a static storyboard", async ({ page }) => {
-    await page.emulateMedia({ reducedMotion: "reduce" });
+  test("the trust order moves from the keyboard, and a tie falls to it", async ({ page }) => {
     await page.goto("/features/golden-records");
-    const scene = page.locator('[data-scene="survivorship"]');
-    for (const moment of ["sources", "email", "phone", "name", "address"])
-      await expect(scene.locator(`[data-moment="${moment}"]`)).toBeVisible();
-    expect(
-      await page
-        .getByTestId("scene-survivorship-stage")
-        .evaluate((stage) => stage.getAnimations({ subtree: true }).length),
-    ).toBe(0);
+    const desk = page.getByTestId("rules-desk");
+    const up = desk.getByRole("button", { name: "Trust API more" });
+    await up.focus();
+    await page.keyboard.press("Enter");
+    await page.keyboard.press("Enter");
+    await expect(desk.locator(".rules-source").first()).toContainText("API");
+    // Name follows the source trusted most: now the API's spelling.
+    await expect(golden(page, "Name")).toContainText("Meridian Supply Co");
+    const lines = page.getByTestId("rules-api").locator(".rules-api-line");
+    await expect(lines.nth(4)).toHaveText(/^\s*api:$/);
+    await expect(lines.nth(5)).toHaveText(/priority_rank: 1$/);
+
+    // Every source holds the same name once cleaned, so trust decides.
+    await desk.getByRole("group", { name: "Name" }).getByText("Most common").click();
+    await expect(golden(page, "Name")).toContainText("the most common value, tie to trust");
+
+    // The trace explains the visitor's own choices.
+    const trace = page.getByTestId("marketing-provenance");
+    await trace.getByRole("button", { name: "Name" }).click();
+    await expect(trace).toContainText(
+      "All three hold the same name once cleaned, so the tie goes to the source you trust most: API.",
+    );
+
+    await desk.getByRole("button", { name: "Back to the page's rules" }).click();
+    await expect(golden(page, "Name")).toContainText("from Salesforce");
+    await expect(desk.locator(".rules-source").first()).toContainText("Salesforce");
   });
 
-  test("survivorship scene poster visual baseline @visual", async ({ page }) => {
+  test("drags a source up the trust order", async ({ page, isMobile }) => {
+    test.skip(isMobile, "a finger scrolls the page; on a phone the arrows reorder");
+    await page.goto("/features/golden-records");
+    const desk = page.getByTestId("rules-desk");
+    await desk.scrollIntoViewIfNeeded();
+    await desk
+      .locator('[data-source="api"] .rules-source-name')
+      .dragTo(desk.locator('[data-source="salesforce"]'), { targetPosition: { x: 60, y: 4 } });
+    await expect(desk.locator(".rules-source").first()).toContainText("API");
+    await expect(golden(page, "Name")).toContainText("Meridian Supply Co");
+  });
+
+  // The poster: the page's own rules, what reduced motion, no JavaScript and
+  // the axe sweep all see.
+  test("rule desk visual baseline @visual", async ({ page }) => {
     await page.emulateMedia({ reducedMotion: "reduce" });
     await page.goto("/features/golden-records");
     await page.addStyleTag({
       content: '[data-testid="marketing-header"] { visibility: hidden; }',
     });
-    await expect(page.getByTestId("scene-survivorship")).toHaveScreenshot(
-      "marketing-survivorship-scene.png",
-    );
+    await expect(page.getByTestId("rules-desk")).toHaveScreenshot("marketing-rules-desk.png");
   });
 
   // The trace explorer names every source holding a value: two for the phone.
