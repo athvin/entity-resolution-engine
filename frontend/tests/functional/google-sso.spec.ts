@@ -107,7 +107,9 @@ test.describe("Sign in with Google", () => {
     await page.goto("/login");
     await page.getByTestId("login-google").click();
     await expect(page).toHaveURL(/\/login\?error=sso_password_account$/);
-    await expect(page.getByTestId("login-error")).toContainText("this email has a password account");
+    await expect(page.getByTestId("login-error")).toContainText(
+      "this email has a password account",
+    );
     expect(await hasSession(context)).toBe(false);
     expect((await page.request.get("/api/auth/session")).status()).toBe(401);
   });
