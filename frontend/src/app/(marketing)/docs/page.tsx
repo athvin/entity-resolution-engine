@@ -36,6 +36,7 @@ const CONTENTS: [string, string][] = [
   ["jobs", "Run & monitor"],
   ["results", "Retrieve results"],
   ["corrections", "Review & correct"],
+  ["ai", "AI through the API"],
   ["integrations", "Integrations"],
   ["errors", "Errors & retries"],
   ["usage", "Usage & pricing"],
@@ -623,6 +624,77 @@ curl --fail-with-body -X POST "$ER_API_ORIGIN/v1/orgs/$ER_ORG/datasets/$ER_DATAS
             correction preserves the decision history and changes reconciliation; it does not
             retrain the probability model. Conflicting assertions require resolution, not silent
             precedence. The contradiction inspection operation exposes those conflicts.
+          </p>
+        </section>
+        <section id="ai">
+          <h2>AI through the API</h2>
+          <p>
+            Every AI feature in the app is an operation here, with your key. They all follow three
+            rules. The model sees what the operation names: statistics and value shapes, never your
+            values, except where a pair&apos;s own fields are the question. Nothing is applied: a
+            suggestion is something you accept, and a decision is something you can undo. If your
+            organization has switched AI off, each operation says so in a documented way instead of
+            failing.
+          </p>
+          <table>
+            <thead>
+              <tr>
+                <th>Question</th>
+                <th>Operation</th>
+                <th>With AI off</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>Does this pair describe one entity?</td>
+                <td>
+                  <code>POST …/reviews/{"{id}"}/recommend</code> (steward): a verdict, a confidence
+                  and the reason, or an <code>abstention</code>
+                </td>
+                <td>
+                  <code>409</code> with the reason
+                </td>
+              </tr>
+              <tr>
+                <td>Let AI decide the uncertain pairs</td>
+                <td>
+                  <code>review.ai</code> in the dataset config, then <code>POST …/ai-review</code>{" "}
+                  (admin) or the next run; <code>GET …/ai-adjudications</code> lists what it
+                  decided, and <code>POST …/reviews/{"{id}"}/undo-ai</code> takes one back
+                </td>
+                <td>
+                  <code>409</code>; nothing runs
+                </td>
+              </tr>
+              <tr>
+                <td>Which column is the key, and what maps where?</td>
+                <td>
+                  <code>POST …/source-analysis</code> (steward) with a delivered <code>source</code>{" "}
+                  or a <code>sample</code> of column statistics
+                </td>
+                <td>
+                  <code>200</code> from the statistics alone, <code>ai_status: off</code>
+                </td>
+              </tr>
+              <tr>
+                <td>Which value should win each golden field?</td>
+                <td>
+                  <code>POST …/survivorship/suggest</code> (steward); apply what you accept to a
+                  draft and send it to <code>POST …/survivorship/preview</code>
+                </td>
+                <td>
+                  <code>200</code> from the statistics alone, <code>ai_status: off</code>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+          <CodeExample label="Ask about one pair">{`curl --fail-with-body -X POST \
+  "$ER_API_ORIGIN/v1/orgs/$ER_ORG/datasets/$ER_DATASET/reviews/$ER_REVIEW_ID/recommend" \
+  -H "Authorization: Bearer $ER_API_KEY"`}</CodeExample>
+          <p>
+            Each call is metered against your organization. If your organization uses its own model
+            key, calls through <code>api.dupezero.com</code> use it. Without any key, the operations
+            that need one answer <code>503</code> and say why.
           </p>
         </section>
         <section id="integrations">

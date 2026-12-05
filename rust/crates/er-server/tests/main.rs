@@ -41,6 +41,7 @@ mod merge_plans_events;
 mod mock_contract;
 mod multicall;
 mod no_second_executor;
+mod pg_ai_public_api;
 mod pg_ai_review;
 mod pg_ai_settings;
 mod pg_apply_corrections_dag;

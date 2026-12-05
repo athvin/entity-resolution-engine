@@ -165,6 +165,19 @@ function asSettings(row: StoredRow): AiSettingsRow | null {
     : { enabled: row.enabled, model: row.model, hasKey: row.ciphertext !== null };
 }
 
+/**
+ * An organization's own model key, opened, or null when it has none (or it
+ * will not open). For the public API's AI operations (#1618): a caller there
+ * has an API key, not a session, so there is no `EffectiveOrgAccess` to
+ * resolve through — and none is needed, because er-server decides whether to
+ * use the key (only for an org it records as bringing its own) after its own
+ * auth has matched the caller to the org. A key handed over for a request the
+ * server then refuses is never spent and never echoed.
+ */
+export async function sealedOrgKey(org: string): Promise<string | null> {
+  return decrypt(org, await readRow(org));
+}
+
 /** The effective configuration for one call, or why there isn't one. */
 export async function resolveAiConfig(
   access: EffectiveOrgAccess,

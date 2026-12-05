@@ -19496,6 +19496,245 @@ async fn resolve_review(
     }
 }
 
+/// `POST …/reviews/{review_id}/recommend`: the model's answer about one pair,
+/// never applied.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+struct ReviewRecommendationOut {
+    review_id: String,
+    rec_a_key: String,
+    rec_b_key: String,
+    /// The matcher's probability the model was shown.
+    match_probability: Option<f64>,
+    /// `match`, `no_match` or `skip`; null when the model abstained.
+    verdict: Option<String>,
+    /// 0–1, the model's own confidence; null when it abstained.
+    confidence: Option<f64>,
+    /// Why, in the model's words; null when it abstained.
+    reasoning: Option<String>,
+    /// Null, or why there is no verdict: `refused`, `truncated` or `unusable`.
+    /// An abstention is never a verdict.
+    abstention: Option<String>,
+    /// The model asked.
+    model: String,
+}
+
+/// Steward+: ask the model about one review pair
+/// (`POST /v1/orgs/{org}/datasets/{ds}/reviews/{review_id}/recommend`, #1618).
+///
+/// The two records' mapped attributes and the matcher's probability go to the
+/// model; the answer — `match`, `no_match` or `skip`, a confidence and a reason
+/// — comes back and is **never applied**: resolving the pair is still
+/// `POST …/reviews/bulk-resolve`, by a person or the dataset's `review.ai`
+/// policy. Metered as `review_adjudicate`, one row per request.
+///
+/// 409 when the organization has AI switched off; 503 when no model key
+/// reaches the server (an org on its own key sends it through the web app);
+/// 404 for no such review; 422 for a review that names no record pair; 502
+/// when the model could not be reached.
+async fn recommend_review(
+    principal: Principal,
+    State(state): State<AppState>,
+    Path((org, ds, review_id)): Path<(String, String, String)>,
+    headers: axum::http::HeaderMap,
+) -> impl IntoResponse {
+    if let Err(e) = guard(&principal, &org, Role::Steward) {
+        return e.into_response();
+    }
+    let Some(dsn) = &state.dsn else {
+        return detail_err(
+            StatusCode::NOT_IMPLEMENTED,
+            "recommendations require Postgres",
+        );
+    };
+    let client = match connect_pg(dsn).await {
+        Ok(c) => c,
+        Err(r) => return *r,
+    };
+    let org_row = match org_or_404(&client, &org).await {
+        Ok(r) => r,
+        Err(r) => return *r,
+    };
+    let d = match dataset_or_404(&client, &org_row, &ds).await {
+        Ok(row) => row,
+        Err(r) => return *r,
+    };
+    if let Err(r) = refuse_unless_active_dataset(&org_row, &d, "recommendations") {
+        return *r;
+    }
+    let settings = match pg::ai_settings(&client, &org_row.id).await {
+        Ok(s) => s,
+        Err(e) => return pg_err(e),
+    };
+    if !settings.enabled {
+        return detail_err(
+            StatusCode::CONFLICT,
+            "AI is switched off for this organization; an admin turns it on in the org's AI \
+             settings",
+        );
+    }
+    let Some(deployment) = request_deployment(&state, &settings, &headers) else {
+        return detail_err(
+            StatusCode::SERVICE_UNAVAILABLE,
+            if settings.own_key {
+                "this organization uses its own model key, which reaches the server only \
+                 through the web app; call this operation through the public API endpoint"
+            } else {
+                "no model key reaches the server on this deployment"
+            },
+        );
+    };
+    let account = d.entity_type == "account";
+    let wanted = review_id.clone();
+    let read = with_dataset_lake(d.clone(), move |session, _dataset| {
+        let snapshot = match read::page_start(session, None) {
+            Ok((snap, _)) => snap,
+            Err(read::PageStartError::BadCursor) => {
+                return Err(Box::new(detail_err(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    "invalid cursor",
+                )));
+            }
+            Err(read::PageStartError::Lake(e)) => {
+                return Err(Box::new(detail_err(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    format!("lake: {e}"),
+                )));
+            }
+        };
+        let review = match read::review_get(session, snapshot, &wanted) {
+            Ok(Some(review)) => review,
+            Ok(None) => {
+                return Err(Box::new(detail_err(
+                    StatusCode::NOT_FOUND,
+                    format!("no review '{wanted}'"),
+                )));
+            }
+            Err(e) => {
+                return Err(Box::new(detail_err(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    format!("lake read: {e}"),
+                )));
+            }
+        };
+        let (Some(rec_a), Some(rec_b)) = (review.rec_a_key, review.rec_b_key) else {
+            return Err(Box::new(detail_err(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                format!("review '{wanted}' names an entity, not a record pair"),
+            )));
+        };
+        let keys = vec![rec_a.clone(), rec_b.clone()];
+        let records = match read::records_by_key(session, snapshot, &keys, account) {
+            Ok(items) => items,
+            Err(e) => {
+                return Err(Box::new(detail_err(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    format!("lake read: {e}"),
+                )));
+            }
+        };
+        let attributes_of = |key: &str| {
+            records
+                .iter()
+                .find(|item| item.get("record_key").and_then(Value::as_str) == Some(key))
+                .and_then(|item| item.get("attributes"))
+                .and_then(Value::as_object)
+                .cloned()
+                .unwrap_or_default()
+        };
+        Ok((
+            rec_a.clone(),
+            rec_b.clone(),
+            review.match_probability,
+            attributes_of(&rec_a),
+            attributes_of(&rec_b),
+        ))
+    })
+    .await;
+    let (rec_a, rec_b, probability, a, b) = match read {
+        Ok(Ok(pair)) => pair,
+        Ok(Err(response)) | Err(response) => return *response,
+    };
+    let model = settings
+        .model
+        .clone()
+        .unwrap_or_else(|| er_ai::anthropic::DEFAULT_MODEL.to_string());
+    let ai = match ai_review::client(&deployment, &model) {
+        Ok(c) => c,
+        Err(e) => {
+            tracing::warn!(error = %e, "building the model client failed");
+            return detail_err(StatusCode::BAD_GATEWAY, "the model could not be reached");
+        }
+    };
+    let outcome = match er_ai::adjudicate::adjudicate(&ai, &a, &b, probability).await {
+        Ok(outcome) => outcome,
+        Err(e) => {
+            tracing::warn!(error = %errfmt::chain(&e), "the recommendation call failed");
+            return detail_err(StatusCode::BAD_GATEWAY, "the model could not be reached");
+        }
+    };
+    let (out, usage, abstained) = match outcome {
+        er_ai::adjudicate::Outcome::Recommended {
+            recommendation,
+            model: answered_by,
+            usage,
+        } => (
+            ReviewRecommendationOut {
+                review_id: review_id.clone(),
+                rec_a_key: rec_a,
+                rec_b_key: rec_b,
+                match_probability: probability,
+                verdict: Some(recommendation.verdict.as_str().to_string()),
+                confidence: Some(recommendation.confidence),
+                reasoning: Some(recommendation.reasoning),
+                abstention: None,
+                model: answered_by,
+            },
+            usage,
+            false,
+        ),
+        er_ai::adjudicate::Outcome::Abstained { why, usage } => (
+            ReviewRecommendationOut {
+                review_id: review_id.clone(),
+                rec_a_key: rec_a,
+                rec_b_key: rec_b,
+                match_probability: probability,
+                verdict: None,
+                confidence: None,
+                reasoning: None,
+                abstention: Some(
+                    match why {
+                        er_ai::adjudicate::Abstention::Refused { .. } => "refused",
+                        er_ai::adjudicate::Abstention::Truncated => "truncated",
+                        er_ai::adjudicate::Abstention::Unusable => "unusable",
+                    }
+                    .to_string(),
+                ),
+                model: model.clone(),
+            },
+            usage,
+            true,
+        ),
+    };
+    if let Err(e) = er_entities::ai_usage_record::create::record(
+        &client,
+        &er_ids::new_v7(),
+        &org_row.id,
+        &d.id,
+        &source_analysis::request_id(),
+        ai_review::PURPOSE,
+        &out.model,
+        1,
+        i64::from(abstained),
+        i64::try_from(usage.input_tokens).unwrap_or(i64::MAX),
+        i64::try_from(usage.output_tokens).unwrap_or(i64::MAX),
+    )
+    .await
+    {
+        tracing::warn!(error = %e, "metering a recommendation failed");
+    }
+    (StatusCode::OK, Json(out)).into_response()
+}
+
 /// Admin+: judge the dataset's grey band now
 /// (`POST /v1/orgs/{org}/datasets/{ds}/ai-review`), rather than after the next
 /// run (#1613). Queues one `ai_review` job; the dataset's published
@@ -21577,6 +21816,10 @@ fn build_routes(state: AppState) -> Router {
         .route(
             "/v1/orgs/{org}/datasets/{ds}/reviews/{review_id}/undo-ai",
             post(undo_ai_decision),
+        )
+        .route(
+            "/v1/orgs/{org}/datasets/{ds}/reviews/{review_id}/recommend",
+            post(recommend_review),
         )
         .route(
             "/v1/orgs/{org}/datasets/{ds}/source-analysis",

@@ -15,6 +15,7 @@ dataset's policy"). Reached from [`../SKILL.md`](../SKILL.md).
 - What #1613 built
 - What #1614 built
 - What #1617 built
+- What #1618 built
 - What the prototype proves
 
 ## The question
@@ -232,6 +233,27 @@ The second interactive AI operation, the same pattern as source analysis.
 - **Metered** as `survivorship_suggest` (fixup `0009`, the same
   `resync_accepted_values`). The AI switch and the own-key handling are
   `request_deployment`, shared with source analysis.
+
+## What #1618 built
+
+Every AI feature is now a public operation, through the same auth lattice:
+
+| Operation | Role | AI off | No key |
+|---|---|---|---|
+| `POST …/reviews/{review_id}/recommend` | steward | 409 | 503 |
+| `POST …/ai-review` | admin | 409 | 409 (own key) or a failed job |
+| `GET …/ai-adjudications`, `POST …/reviews/{id}/undo-ai` | viewer, steward | — | — |
+| `POST …/source-analysis` | steward | 200, `ai_status: off` | 200, `ai_status: no_key` |
+| `POST …/survivorship/suggest` | steward | 200, `ai_status: off` | 200, `ai_status: no_key` |
+
+- **The recommendation** is `er_ai::adjudicate` on one pair, inside the
+  request. It is never applied or stored, and is metered as
+  `review_adjudicate` under `job_id = request:<v7>`.
+- **An own-key org through `api.dupezero.com`**: the public pass-through
+  (`public-api.ts`, `AI_OPERATIONS`) opens the org's sealed key and sends it
+  as `x-er-ai-key` on those operations only. er-server uses it only for an org
+  it records as `own_key`, and only after its auth has matched the caller to
+  the org, so a key sent for a request the server refuses is never spent.
 
 ## What the prototype proves
 
