@@ -58,9 +58,7 @@ describe("the mapping desk's dataset and file", () => {
   });
 
   it("maps onto the account type's own attributes, in the product's words", () => {
-    expect(ATTRIBUTES.map((attribute) => attribute.key)).toEqual([
-      ...ACCOUNT_CANONICAL_ATTRIBUTES,
-    ]);
+    expect(ATTRIBUTES.map((attribute) => attribute.key)).toEqual([...ACCOUNT_CANONICAL_ATTRIBUTES]);
     expect(ATTRIBUTES.map((attribute) => attribute.label)).toEqual([
       "Company",
       "Domain",
@@ -129,7 +127,11 @@ describe("mapping by hand", () => {
 
   it("catches a second column sent to a taken attribute, and replaces nothing until asked", () => {
     const first = run([{ type: "place", column: "Acct Name", target: "company_name" }]);
-    const caught = reduceDesk(first, { type: "place", column: DECOY.column, target: "company_name" });
+    const caught = reduceDesk(first, {
+      type: "place",
+      column: DECOY.column,
+      target: "company_name",
+    });
     expect(caught.mapping.company_name).toBe("Acct Name");
     expect(caught.conflict).toEqual({ attribute: "company_name", column: "DBA" });
     expect(statusOf(caught)).toBe(

@@ -183,13 +183,15 @@ export function MappingDesk() {
     act({ type: "ask" });
     clear(aiTimers);
     const queue = aiQueue(asked);
+    // Under reduced motion they land together: nothing flies, so a stagger is only a wait.
+    const gap = reducedMotion() ? 0 : ARRIVAL;
     queue.forEach((suggestion, index) => {
       aiTimers.current.push(
         window.setTimeout(
           () => {
             act({ type: "suggest", suggestion });
           },
-          ARRIVAL * (index + 1),
+          gap * (index + 1),
         ),
       );
     });
@@ -198,7 +200,7 @@ export function MappingDesk() {
         () => {
           act({ type: "answered" });
         },
-        ARRIVAL * (queue.length + 1),
+        gap * (queue.length + 1),
       ),
     );
   };
@@ -294,7 +296,9 @@ export function MappingDesk() {
     const current = drag.current;
     drag.current = null;
     if (!current?.ghost) return;
-    dragged.current = true;
+    // A release is followed by a click on the chip, which must not pick it up;
+    // a cancelled drag is not, so it must not swallow the next real click.
+    dragged.current = commit;
     current.ghost.remove();
     current.over?.removeAttribute("data-over");
     if (root.current) delete root.current.dataset.dragging;

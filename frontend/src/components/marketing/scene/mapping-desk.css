@@ -273,6 +273,16 @@
   color: var(--foreground);
   font-weight: 500;
 }
+/* A phone's slot is half as wide: three lines for the note. */
+@media (max-width: 600px) {
+  .map-slot-drop {
+    height: 111px;
+  }
+  .map-slot-note {
+    height: 45px;
+    -webkit-line-clamp: 3;
+  }
+}
 .map-slot-clear {
   position: absolute;
   top: 0;
@@ -454,9 +464,13 @@
   opacity: 1;
   transition-delay: 700ms;
 }
-/* The account's badge takes the city's place on the folded stack. */
+/* The account's badge takes the city's place on the folded stack, and the
+   name gives it room. */
 .map-desk[data-folded="true"] .map-row-city {
   visibility: hidden;
+}
+.map-desk[data-folded="true"] .map-row[data-lead="true"] {
+  padding-right: 132px;
 }
 @media (max-width: 600px) {
   .map-row {

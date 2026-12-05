@@ -563,8 +563,12 @@ test.describe("/features/matching", () => {
       await expect(page.getByRole("button", { name: "Play it for me" })).toBeVisible();
     });
 
-    // What a reader sees first: the empty desk, the file and its rows.
+    // What a reader sees first: the empty desk, the file and its rows. The
+    // desk is about two screens tall on a phone, and WebKit's two-shot
+    // stability check on it took 22s of the 30s budget in the pinned image,
+    // so both baselines get the slow budget; neither waits on anything else.
     test("mapping desk visual baseline @visual", async ({ page }) => {
+      test.slow();
       await page.emulateMedia({ reducedMotion: "reduce" });
       await page.goto("/features/matching");
       await page.addStyleTag({
@@ -576,6 +580,7 @@ test.describe("/features/matching", () => {
     // The payoff, reached the way a reader reaches it. Reduced motion: no
     // flights, and the count is already 4.
     test("mapping desk folded visual baseline @visual", async ({ page }) => {
+      test.slow();
       await page.emulateMedia({ reducedMotion: "reduce" });
       await page.goto("/features/matching");
       await page.addStyleTag({

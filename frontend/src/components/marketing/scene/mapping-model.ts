@@ -305,7 +305,7 @@ export const AI_ANSWER: readonly Suggestion[] = [
   {
     attribute: "company_name",
     column: "Acct Name",
-    reason: "Acct is short for account; filled on every row.",
+    reason: "Acct means account, and every row has one.",
   },
   {
     attribute: "domain",
@@ -315,11 +315,11 @@ export const AI_ANSWER: readonly Suggestion[] = [
   {
     attribute: "phone",
     column: "Ph#",
-    reason: `Shaped ${shapesOf("Ph#").join(" and ")}; # means number.`,
+    reason: `Shaped ${shapesOf("Ph#").join(" and ")}: phone numbers.`,
   },
   { attribute: "addr_street", column: "Addr1", reason: "A number, then words: a street line." },
   { attribute: "addr_city", column: "Locality", reason: "Locality means the town or city." },
-  { attribute: "addr_postal", column: "Post Cd", reason: "Digits only, and Cd is short for code." },
+  { attribute: "addr_postal", column: "Post Cd", reason: "Digits only; Cd is short for code." },
 ];
 
 /** The column the person maps that AI left: the one a scripted run maps by hand. */
