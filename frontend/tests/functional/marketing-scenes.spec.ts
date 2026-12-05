@@ -77,6 +77,89 @@ test.describe("marketing scenes and cuts", () => {
   });
 });
 
+// #1621: a reader who went from home to Product › Overview saw the old page
+// for about half a second. Measured on a production build: the click commits
+// in ~70 ms once the page is prefetched, and then the cut itself held the old
+// page's picture for 150 ms and the new one back for another 150 ms before a
+// 380 ms rise. These hold the three parts of the fix: pages are fetched on
+// intent, the menu shuts on the click, and the old picture is gone on commit.
+test.describe("a navigation from the header is clean (#1621)", () => {
+  test.skip(({ isMobile }) => isMobile, "the header's dropdowns are the desktop nav");
+
+  test("pointing at a dropdown fetches the pages it lists, before it opens", async ({ page }) => {
+    await page.goto("/pricing");
+    const prefetched = page.waitForRequest(
+      (request) =>
+        new URL(request.url()).pathname.startsWith("/solutions/") &&
+        request.headers()["next-router-prefetch"] !== undefined,
+      { timeout: 5_000 },
+    );
+    await page.getByTestId("marketing-nav-solutions").hover();
+    await prefetched;
+    await expect(page.getByTestId("marketing-nav-solutions-panel")).toBeHidden();
+  });
+
+  test("the menu shuts on the click, not when the next page arrives", async ({ page }) => {
+    await page.goto("/pricing");
+    // Hold the destination's payload back, the way a slow network would, so
+    // the moment between the click and the commit is long enough to look at.
+    await page.route(/\/integrations\?_rsc=/, async (route) => {
+      await new Promise((resolve) => setTimeout(resolve, 1_500));
+      await route.continue();
+    });
+    await page.getByTestId("marketing-nav-product").click();
+    const panel = page.getByTestId("marketing-nav-product-panel");
+    await expect(panel).toBeVisible();
+    await panel.getByRole("link", { name: "Integrations" }).click();
+    await expect(panel).toBeHidden({ timeout: 300 });
+    await expect(page).toHaveURL(/\/integrations$/);
+  });
+
+  test("the old page's picture is gone as soon as the new page commits", async ({ page }) => {
+    await page.goto("/pricing");
+    await page.getByTestId("marketing-nav-product").click();
+    // Every cut animation that runs, with its timing, sampled per frame by name
+    // (a view-transition pseudo-element must never be reached into).
+    await page.evaluate(() => {
+      const seen: Record<string, { duration: number; delay: number }> = {};
+      (window as unknown as { __cut: typeof seen }).__cut = seen;
+      const tick = () => {
+        for (const animation of document.getAnimations()) {
+          if (!(animation instanceof CSSAnimation)) continue;
+          if (!animation.animationName.startsWith("marketing-cut")) continue;
+          const timing = animation.effect?.getTiming();
+          seen[animation.animationName] = {
+            duration: Number(timing?.duration ?? 0),
+            delay: timing?.delay ?? 0,
+          };
+        }
+        requestAnimationFrame(tick);
+      };
+      requestAnimationFrame(tick);
+    });
+    await page
+      .getByTestId("marketing-nav-product-panel")
+      .getByRole("link", { name: "Overview" })
+      .click();
+    await expect(page.getByTestId("page-product")).toBeVisible();
+    await page.waitForTimeout(600);
+    const cut = await page.evaluate(
+      () =>
+        (window as unknown as { __cut: Record<string, { duration: number; delay: number }> }).__cut,
+    );
+    // A pushed transition is best-effort under load (#1551): when the browser
+    // skipped it there is nothing to hold, so say so rather than fail.
+    if (!("marketing-cut-in" in cut)) {
+      test.info().annotations.push({ type: "skipped-transition", description: "no cut ran" });
+      return;
+    }
+    expect(cut["marketing-cut-out"], "the old picture must not fade out over time").toBeUndefined();
+    const cutIn = cut["marketing-cut-in"];
+    expect(cutIn.delay, "the new page must not wait").toBe(0);
+    expect(cutIn.duration).toBeLessThanOrEqual(240);
+  });
+});
+
 test.describe("the card that opens into its page", () => {
   // Every animation name that starts during the next navigation, recorded by
   // the shared instrument (./motion) the app's motion guard also uses.

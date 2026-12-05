@@ -3,9 +3,10 @@ import { ViewTransition, type ReactNode } from "react";
 import "./cut.css";
 
 /**
- * The cut between two marketing pages: the page being left fades out where
- * the reader was looking, and the page arriving rises in a beat later, while
- * the header and footer stay put (they sit outside every page's boundary).
+ * The cut between two marketing pages: the page being left is gone as the new
+ * one commits, and the page arriving rises in at once, while the header and
+ * footer stay put (they sit outside every page's boundary). See cut.css for
+ * why the old picture is hidden rather than faded (#1621).
  *
  * React 19.3's `<ViewTransition>` with no Next configuration: a navigation is
  * a transition, so the page whose boundary unmounts plays `exit` and the page

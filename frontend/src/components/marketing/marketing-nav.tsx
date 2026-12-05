@@ -2,7 +2,7 @@
 
 import { ChevronDown, Menu, X } from "lucide-react";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useId, useRef, useState } from "react";
 
 import { HEADER_LINKS, isCurrent, type NavItem } from "./site-links";
@@ -26,6 +26,13 @@ import { cn } from "@/lib/utils";
  * The current page is marked by weight and an underline and announced with
  * `aria-current="page"`. A dropdown's button takes the same weight when the
  * current page is inside it.
+ *
+ * Two things keep a navigation clean (#1621). A dropdown's pages are fetched
+ * when the reader points at or focuses its button, before the panel opens: a
+ * `<Link>` in a `hidden` panel is never in the viewport, so Next's own
+ * prefetch only started on open and raced the click. And every link shuts the
+ * menus as the navigation starts, rather than when the next page commits, so
+ * an open panel never sits over the page being left.
  */
 
 const linkClass = (current: boolean, mobile: boolean) =>
@@ -44,6 +51,7 @@ function NavLink({
   pathname,
   mobile,
   exact = false,
+  onNavigate,
 }: {
   href: string;
   label: string;
@@ -51,11 +59,14 @@ function NavLink({
   mobile: boolean;
   /** Current only on this exact path, not on pages beneath it. */
   exact?: boolean;
+  /** Runs as a client-side navigation starts (not for new-tab clicks). */
+  onNavigate: () => void;
 }) {
   const current = exact ? pathname === href : isCurrent(href, pathname);
   return (
     <Link
       href={href}
+      onNavigate={onNavigate}
       aria-current={current ? "page" : undefined}
       data-testid={testId(mobile ? "menu" : "nav", label)}
       className={linkClass(current, mobile)}
@@ -73,6 +84,8 @@ function Dropdown({
   open,
   onToggle,
   buttonRef,
+  onIntent,
+  onNavigate,
 }: {
   item: NavItem;
   pathname: string;
@@ -80,6 +93,9 @@ function Dropdown({
   open: boolean;
   onToggle: () => void;
   buttonRef: (el: HTMLButtonElement | null) => void;
+  /** The reader is heading for this dropdown: fetch its pages now. */
+  onIntent: () => void;
+  onNavigate: () => void;
 }) {
   const panelId = useId();
   const columns = item.groups?.length ?? 0;
@@ -95,6 +111,8 @@ function Dropdown({
         aria-expanded={open}
         aria-controls={panelId}
         onClick={onToggle}
+        onPointerEnter={onIntent}
+        onFocus={onIntent}
         className={cn(
           linkClass(inside, mobile),
           "focus-visible:ring-ring gap-1 rounded-md focus-visible:ring-2 focus-visible:outline-none",
@@ -126,6 +144,7 @@ function Dropdown({
           pathname={pathname}
           mobile={mobile}
           exact
+          onNavigate={onNavigate}
         />
         <div className={cn("grid gap-4", !mobile && columns > 1 && "mt-2 grid-cols-2")}>
           {item.groups?.map((group, i) => (
@@ -138,7 +157,13 @@ function Dropdown({
               <ul>
                 {group.links.map((l) => (
                   <li key={l.href}>
-                    <NavLink href={l.href} label={l.label} pathname={pathname} mobile={mobile} />
+                    <NavLink
+                      href={l.href}
+                      label={l.label}
+                      pathname={pathname}
+                      mobile={mobile}
+                      onNavigate={onNavigate}
+                    />
                   </li>
                 ))}
               </ul>
@@ -150,8 +175,26 @@ function Dropdown({
   );
 }
 
+/** Every page a dropdown lists, its overview first, without fragments. */
+function dropdownHrefs(item: NavItem): string[] {
+  const hrefs = [item.href, ...(item.groups ?? []).flatMap((g) => g.links.map((l) => l.href))];
+  return [...new Set(hrefs.map((href) => href.split("#")[0] ?? href))];
+}
+
 export function MarketingNav() {
   const pathname = usePathname();
+  const router = useRouter();
+  /** Dropdowns whose pages have been asked for, so intent prefetches once. */
+  const prefetched = useRef(new Set<string>());
+  const prefetchDropdown = (item: NavItem) => {
+    if (prefetched.current.has(item.href)) return;
+    prefetched.current.add(item.href);
+    for (const href of dropdownHrefs(item)) router.prefetch(href);
+  };
+  const closeAll = () => {
+    setMenuOpen(false);
+    setDropdown(null);
+  };
   const [menuOpen, setMenuOpen] = useState(false);
   /** The open dropdown's href, in whichever nav is showing. */
   const [dropdown, setDropdown] = useState<string | null>(null);
@@ -217,6 +260,10 @@ export function MarketingNav() {
                 toggle(item.href);
               }}
               buttonRef={registerButton(`false:${item.href}`)}
+              onIntent={() => {
+                prefetchDropdown(item);
+              }}
+              onNavigate={closeAll}
             />
           ) : (
             <NavLink
@@ -225,6 +272,7 @@ export function MarketingNav() {
               label={item.label}
               pathname={pathname}
               mobile={false}
+              onNavigate={closeAll}
             />
           ),
         )}
@@ -265,18 +313,34 @@ export function MarketingNav() {
                     toggle(item.href);
                   }}
                   buttonRef={registerButton(`true:${item.href}`)}
+                  onIntent={() => {
+                    prefetchDropdown(item);
+                  }}
+                  onNavigate={closeAll}
                 />
               ) : (
-                <NavLink href={item.href} label={item.label} pathname={pathname} mobile />
+                <NavLink
+                  href={item.href}
+                  label={item.label}
+                  pathname={pathname}
+                  mobile
+                  onNavigate={closeAll}
+                />
               )}
             </li>
           ))}
           <li>
-            <NavLink href="/" label="Home" pathname={pathname} mobile />
+            <NavLink href="/" label="Home" pathname={pathname} mobile onNavigate={closeAll} />
           </li>
           {/* The header's Login button is hidden below sm; it lives here instead. */}
           <li className="sm:hidden">
-            <NavLink href={PORTAL_ENTRY_PATH} label="Login" pathname={pathname} mobile />
+            <NavLink
+              href={PORTAL_ENTRY_PATH}
+              label="Login"
+              pathname={pathname}
+              mobile
+              onNavigate={closeAll}
+            />
           </li>
         </ul>
       </nav>

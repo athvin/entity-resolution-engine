@@ -4,7 +4,10 @@ import { describe, expect, it, vi } from "vitest";
 import PricingPage from "@/app/(marketing)/pricing/page";
 import { MarketingNav } from "@/components/marketing/marketing-nav";
 
-vi.mock("next/navigation", () => ({ usePathname: () => "/pricing" }));
+vi.mock("next/navigation", () => ({
+  usePathname: () => "/pricing",
+  useRouter: () => ({ prefetch: () => undefined }),
+}));
 
 /**
  * The /pricing route renders, and the main navigation leads to it.

@@ -377,6 +377,16 @@ other sessions edit. The layout cannot host it: a layout persists across navigat
 and never enters or exits. The global clamp matches `*`, which does not reach
 `::view-transition-*`, so `cut.css` zeroes those under reduced motion itself.
 
+**The old page is hidden on commit, never faded** (#1621). A 150 ms fade-out
+plus a 150 ms hold before the new page's rise left the page a reader had left
+on screen for about half a second. `animation: none` alone is not enough: it
+also removes the UA's fade, so the old picture would stay fully opaque until
+the transition ends; it takes `opacity: 0`. The header nav fetches a dropdown's
+pages on pointer or focus intent (a `<Link>` in a `hidden` panel is never in
+the viewport, so Next's own prefetch started only on open), and every nav link
+shuts the menus in `onNavigate` rather than on the next `pathname`.
+`marketing-scenes.spec.ts` holds all three.
+
 **The card a reader clicks opens into the page it leads to.** `PageMorph` in
 `cut.tsx` is a shared-element `<ViewTransition>` with one name per destination
 (`morphName(path)`). Today it runs from `/product`'s "What DupeZero does" grid

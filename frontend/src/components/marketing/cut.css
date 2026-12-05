@@ -1,28 +1,27 @@
 /* The cut between marketing pages (cut.tsx).
 
-   The old page leaves fast and the new one arrives gently: an exit has to get
-   out of the way, and an arrival has to be registered. The new page waits
-   until the old one has gone, so the change reads as one cut rather than two
-   pages blending. The snapshots are images, not text, so no muted copy is ever
-   taken through partial opacity in the DOM. */
+   The old page is gone the moment the new one commits, and the new one rises
+   in at once. An exit has to get out of the way, and an arrival has to be
+   registered — but the old page's picture held for a 150 ms fade, and the new
+   page waited out another 150 ms before a 380 ms rise, so a reader saw the
+   page they had left for about half a second after clicking (#1621). Hiding
+   the old picture outright, rather than fading it, keeps the change one cut
+   rather than two pages blending. The snapshots are images, not text, so no
+   muted copy is ever taken through partial opacity in the DOM. */
 
 /* `::view-transition { pointer-events: none }` and the reduced-motion clamp
    for every `::view-transition-*` pseudo-element live in globals.css, because
    app routes never load this file and need both. */
 
+/* `animation: none` alone would leave the picture at full opacity for the
+   whole transition (it replaces the UA's fade too), so it is hidden outright. */
 ::view-transition-old(.marketing-cut) {
-  animation: marketing-cut-out var(--duration-fast) ease-in both;
+  animation: none;
+  opacity: 0;
 }
 
 ::view-transition-new(.marketing-cut) {
-  animation: marketing-cut-in var(--duration-slow) var(--motion-ease-emphasized)
-    var(--duration-fast) both;
-}
-
-@keyframes marketing-cut-out {
-  to {
-    opacity: 0;
-  }
+  animation: marketing-cut-in var(--duration-base) var(--motion-ease-emphasized) both;
 }
 
 @keyframes marketing-cut-in {
