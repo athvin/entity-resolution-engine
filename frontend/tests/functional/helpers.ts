@@ -158,6 +158,32 @@ export function webhookOrg(projectName: string): string {
   return org;
 }
 
+/** The Connections page's own org per project (#1608): registering, testing
+ * and retiring a connection each mutate the org's list. */
+export function connectionsOrg(projectName: string): string {
+  const byProject: Record<string, string> = {
+    "desktop-chromium": "connections-dev",
+    "mobile-safari": "connections-ios",
+    "mobile-chrome": "connections-android",
+  };
+  const org = byProject[projectName];
+  if (!org) throw new Error(`no connections org for project ${projectName}`);
+  return org;
+}
+
+/** The Pipeline's own org per project (#1608): two mapped sources and three
+ * connections, and every binding an admin attaches mutates the pipeline. */
+export function pipelineOrg(projectName: string): string {
+  const byProject: Record<string, string> = {
+    "desktop-chromium": "pipeline-dev",
+    "mobile-safari": "pipeline-ios",
+    "mobile-chrome": "pipeline-android",
+  };
+  const org = byProject[projectName];
+  if (!org) throw new Error(`no pipeline org for project ${projectName}`);
+  return org;
+}
+
 /** Sign in through the real BFF; page.request shares the page's cookie jar. */
 export async function login(page: Page, email: string): Promise<void> {
   const response = await page.request.post("/api/auth/login", {

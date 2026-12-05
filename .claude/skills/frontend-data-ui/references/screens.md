@@ -63,6 +63,7 @@ false the moment a screen renders different markup below `lg`.
 - `/[org]/[ds]/duplicates`
 - `/[org]/[ds]/insights`
 - `/[org]/[ds]/labeling`
+- `/[org]/[ds]/pipeline`
 - `/[org]/[ds]/profile`
 - `/[org]/[ds]/records`
 - `/[org]/[ds]/records/01jm0e000000`
@@ -79,6 +80,7 @@ false the moment a screen renders different markup below `lg`.
 - `/[org]/settings/ai`
 - `/[org]/settings/api-keys`
 - `/[org]/settings/audit`
+- `/[org]/settings/connections`
 - `/[org]/settings/members`
 - `/[org]/settings/profile`
 - `/[org]/settings/usage`

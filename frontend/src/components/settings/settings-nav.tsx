@@ -15,6 +15,7 @@ export function SettingsNav({ org }: { org: string }) {
   const tabs = [
     { href: `/${org}/${ds}/settings/config`, label: "Config studio" },
     { href: `/${org}/${ds}/settings/models`, label: "Models" },
+    { href: `/${org}/settings/connections`, label: "Connections" },
     { href: `/${org}/settings/webhooks`, label: "Webhooks" },
     { href: `/${org}/settings/api-keys`, label: "API keys" },
     { href: `/${org}/settings/usage`, label: "Usage" },

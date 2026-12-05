@@ -1,19 +1,59 @@
 "use client";
 
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { bffFetch } from "@/lib/api/client";
-import type { components } from "@/lib/api/schema";
+import type { Connection, ConnectionBody, ConnectionTested } from "@/lib/domain/connections";
 import { queryKeys } from "./keys";
 
-/** One Salesforce connection as er-server lists it: never its credentials. */
-export type ConnectionRow = components["schemas"]["SalesforceConnectionItem"];
+/** One connection as er-server lists it, every provider: never its credentials. */
+export type ConnectionRow = Connection;
 
-/** The org's active Salesforce connections. Org-scoped, like the connection. */
+/** The org's active connections. Org-scoped, like the connection. */
 export function useConnections(org: string, enabled = true) {
   return useQuery({
     queryKey: queryKeys.connections(org),
     queryFn: () => bffFetch<ConnectionRow[]>(`/api/orgs/${org}/connections`),
     enabled,
+  });
+}
+
+function path(org: string, connectionId: string): string {
+  return `/api/orgs/${org}/connections/${encodeURIComponent(connectionId)}`;
+}
+
+export function useCreateConnection(org: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (body: ConnectionBody) =>
+      bffFetch<ConnectionRow>(`/api/orgs/${org}/connections`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+      }),
+    onSettled: () => void queryClient.invalidateQueries({ queryKey: queryKeys.connections(org) }),
+  });
+}
+
+/**
+ * Test a connection. The outcome is recorded on the connection as its health,
+ * so the list is read again rather than patched by hand: the row then says
+ * what er-server stored, timestamp included.
+ */
+export function useTestConnection(org: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (connectionId: string) =>
+      bffFetch<ConnectionTested>(`${path(org, connectionId)}/test`, { method: "POST" }),
+    onSettled: () => void queryClient.invalidateQueries({ queryKey: queryKeys.connections(org) }),
+  });
+}
+
+export function useDeleteConnection(org: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (connectionId: string) =>
+      bffFetch<{ deleted: boolean }>(path(org, connectionId), { method: "DELETE" }),
+    onSettled: () => void queryClient.invalidateQueries({ queryKey: queryKeys.connections(org) }),
   });
 }

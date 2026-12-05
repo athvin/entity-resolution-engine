@@ -12,6 +12,7 @@ import {
   Database,
   GitMerge,
   Users,
+  Workflow,
   type LucideIcon,
 } from "lucide-react";
 
@@ -71,6 +72,17 @@ export const NAV_ITEMS: NavItem[] = [
     label: "Reviews",
     icon: Inbox,
     path: (org, ds) => `/${org}/${ds}/reviews`,
+    enabled: true,
+  },
+  {
+    // First in Data: the whole of where this dataset's records come from and
+    // where its results go (#1608). Sources, Runs and Writeback below are
+    // each one part of it, in more detail.
+    id: "pipeline",
+    group: "data",
+    label: "Pipeline",
+    icon: Workflow,
+    path: (org, ds) => `/${org}/${ds}/pipeline`,
     enabled: true,
   },
   {

@@ -396,6 +396,41 @@ const SCREENS: {
     },
   },
   {
+    // Listed in the change that adds it (#1608). As an admin, so the sweep
+    // reads the add form's provider choice, directions and settings fields
+    // as well as the list with its badges and health.
+    name: "connections",
+    path: `/${ORG}/settings/connections`,
+    user: USERS.admin,
+    ready: async (page) => {
+      await expect(page.getByTestId("connection-new")).toBeVisible();
+      await expect(page.getByTestId("connection-health").first()).toBeVisible();
+    },
+  },
+  {
+    // Listed in the change that adds it (#1608): the steward's read-only
+    // pipeline — every lane, the run and the destinations.
+    name: "pipeline",
+    path: `/${ORG}/${DS}/pipeline`,
+    ready: async (page) => {
+      await expect(page.getByTestId("pipeline-source-crm")).toContainText("Last landed");
+      await expect(page.getByTestId("pipeline-destinations")).toContainText("Signed webhook");
+    },
+  },
+  {
+    // The admin's inline pull form, opened on the unbound source: the
+    // connection picker with its disabled S3 option, the object and mode
+    // fields and the schedule builder (#1608).
+    name: "pipeline-add-pull",
+    path: `/${ORG}/${DS}/pipeline`,
+    user: USERS.admin,
+    ready: async (page) => {
+      const billing = page.getByTestId("pipeline-source-billing");
+      await billing.getByTestId("pipeline-source-add").click();
+      await expect(billing.getByTestId("cron-builder")).toBeVisible();
+    },
+  },
+  {
     // Same rule as the models page above: listed in the change that adds it.
     // This one has the most form controls of any settings screen — a checkbox
     // per catalogued event and two filter selects — so it is the one most

@@ -11,6 +11,7 @@ import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
 import { PageHeader } from "@/components/ui/page-header";
 import { BffRequestError } from "@/lib/api/client";
+import { carries, connectionLabel, hostOf } from "@/lib/domain/connections";
 import { describeCron } from "@/lib/domain/cron";
 import { jobKindLabel } from "@/lib/domain/run-kinds";
 import { SCHEDULE_KINDS, describeSchedule, scheduleParams } from "@/lib/domain/schedule-kinds";
@@ -36,16 +37,9 @@ const SALESFORCE_OBJECTS = ["Account", "Contact", "Lead"] as const;
 function originLabel(source: string): string {
   if (source === "config:correction_pass") return "config (correction pass)";
   if (source === "system:lake_maintain") return "system (weekly maintenance)";
+  // A source binding's cadence (#1605): changed or removed on the Pipeline.
+  if (source === "binding") return "pipeline";
   return source === "api" ? "manual" : source;
-}
-
-/** The host of a connection's instance URL, which is what tells two orgs apart. */
-function instanceHost(url: string): string {
-  try {
-    return new URL(url).host;
-  } catch {
-    return url;
-  }
 }
 
 export function SchedulesContent({ org }: { org: string }) {
@@ -66,7 +60,11 @@ export function SchedulesContent({ org }: { org: string }) {
   const listsPull = (schedules.data ?? []).some((schedule) => schedule.kind === "extract");
   const connections = useConnections(org, (isAdmin && isPull) || listsPull);
   const sources = useSources(org, ds, isAdmin && isPull);
-  const connectionRows = connections.data ?? [];
+  // The list carries every provider since #1604; a pull reads Salesforce, and
+  // only through a connection allowed to carry data in.
+  const connectionRows = (connections.data ?? []).filter(
+    (connection) => connection.provider === "salesforce" && carries(connection, "ingress"),
+  );
   const sourceRows = sources.data?.sources ?? [];
   const pullBlocked =
     isPull &&
@@ -303,11 +301,14 @@ export function SchedulesContent({ org }: { org: string }) {
                           "Connections could not be loaded — reload to try again."
                         ) : (
                           <>
-                            No Salesforce connection yet — register one through the API (
-                            <code className="font-mono text-xs">
-                              POST /v1/orgs/{org}/connections
-                            </code>
-                            ), and it appears here.
+                            No Salesforce connection yet —{" "}
+                            <Link
+                              href={`/${org}/settings/connections`}
+                              className="text-brand-ink underline"
+                            >
+                              add one under Connections
+                            </Link>
+                            , and it appears here.
                           </>
                         )}
                       </p>
@@ -320,7 +321,7 @@ export function SchedulesContent({ org }: { org: string }) {
                       >
                         {connectionRows.map((connection) => (
                           <option key={connection.id} value={connection.id}>
-                            {connection.name} · {instanceHost(connection.instance_url)}
+                            {connectionLabel(connection)} · {hostOf(connection.instance_url ?? "")}
                           </option>
                         ))}
                       </select>

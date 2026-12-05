@@ -62,6 +62,12 @@ export const queryKeys = {
   // the Schedules screen's pull picker offers these sources by name — a cache
   // hit from the dataset viewed before would offer another dataset's.
   schedules: (org: string, dataset: string) => [...ds(org, dataset), "schedules"] as const,
+  // Dataset-rooted: a binding attaches an org's connection to ONE dataset, so
+  // a cache hit from the dataset viewed before would draw its pipeline here.
+  bindings: (org: string, dataset: string) => [...ds(org, dataset), "bindings"] as const,
+  // One source's newest delivery receipt — the Pipeline's "last landed" line.
+  sourceReceipt: (org: string, dataset: string, source: string) =>
+    [...ds(org, dataset), "receipts", "source", source] as const,
   sources: (org: string, dataset: string) => [...ds(org, dataset), "sources"] as const,
   apiKeys: (org: string) => ["org", org, "api-keys"] as const,
   webhookEvents: (org: string) => ["org", org, "webhook-events"] as const,
