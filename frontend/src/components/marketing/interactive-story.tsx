@@ -94,6 +94,10 @@ export function InteractiveStory() {
         revision={`${String(dataset)}-${sources.join(",")}`}
         paused={paused}
         count={sources.length ? count : 0}
+        sources={sources.flatMap((i) => {
+          const name = SOURCE_NAMES[i];
+          return name ? [name] : [];
+        })}
       />
       <StoryFlow
         dataset={dataset}
