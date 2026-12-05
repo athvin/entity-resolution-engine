@@ -33,6 +33,10 @@ vi.mock("@/lib/query/config-ai", () => ({
   useExplainRule: () => ({ isPending: false }),
   useStarterConfig: () => ({ isPending: false }),
 }));
+// The survivorship preview (#1616) is its own query, answered elsewhere.
+vi.mock("@/lib/query/survivorship-preview", () => ({
+  useSurvivorshipPreview: () => ({ data: undefined, isFetching: false, error: null }),
+}));
 vi.mock("@/lib/query/promote", () => ({
   promotableOrgs: () => [],
   useCompareConfigs: () => ({ isPending: false }),

@@ -394,6 +394,66 @@ async fn a_tenant_admin_configures_its_own_dataset() {
         "{refused}"
     );
 
+    // #1616: the survivorship preview is steward+, refuses a chain the golden
+    // stage would refuse before it opens the lake, and stores nothing.
+    let preview = format!("{base}/survivorship/preview");
+    let (status, _) = call(
+        &router,
+        "POST",
+        &preview,
+        &viewer,
+        Some(json!({ "yaml": YAML })),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::FORBIDDEN,
+        "a viewer cannot enumerate golden values"
+    );
+    let (status, refused) = call(
+        &router,
+        "POST",
+        &preview,
+        &admin,
+        Some(json!({
+            "yaml": YAML.replace(
+                "given_name:  [source_priority, frequency, completeness]",
+                "given_name:  [loudest, completeness]"
+            )
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{refused}");
+    assert!(
+        refused["detail"].as_str().unwrap().contains("loudest"),
+        "{refused}"
+    );
+    let (status, refused) = call(
+        &router,
+        "POST",
+        &preview,
+        &admin,
+        Some(json!({ "yaml": format!("entity_type: account\n{YAML}") })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{refused}");
+    assert!(
+        refused["detail"]
+            .as_str()
+            .unwrap()
+            .contains("entity type is fixed"),
+        "{refused}"
+    );
+    let (status, _) = call(
+        &router,
+        "POST",
+        "/v1/orgs/acme/datasets/missing/survivorship/preview",
+        &admin,
+        Some(json!({ "yaml": YAML })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
     // --- 3. The publish lands on THIS dataset -------------------------------
     let default_before = std::fs::read_to_string(&default_path).unwrap();
     let edited = YAML.replace("auto_merge: 0.95", "auto_merge: 0.97");

@@ -89,6 +89,7 @@ const WORKFLOW: { id: string; title: string; resources: string[] }[] = [
     title: "Configuration",
     resources: [
       "config",
+      "survivorship",
       "lexicon",
       "ignore-words",
       "models",

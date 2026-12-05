@@ -267,6 +267,40 @@ test.describe("config studio", () => {
     const chain = page.getByTestId("chain-email");
     await expect(chain.getByTestId("pill-email-validated")).toBeVisible();
   });
+
+  // #1616: the sample sits beside the rules and follows every edit — a rule
+  // added, a source moved — before anything is published. acme read-only, as
+  // above: nothing here publishes.
+  test("the survivorship preview follows a rule edit and a source-trust move", async ({
+    page,
+    isMobile,
+  }) => {
+    test.skip(isMobile, "identical control; keep the matrix lean");
+    await login(page, USERS.admin);
+    await page.goto(`/${ORG}/${DS}/settings/config`);
+    const pane = page.getByTestId("survivorship-preview-pane");
+    await expect(pane.getByTestId("survivorship-preview-summary")).toContainText(
+      "change no golden value",
+    );
+    const givenName = pane.getByTestId("preview-field-ent_mock_chen-given_name");
+    await expect(givenName).toHaveAttribute("data-changed", "false");
+
+    await page.getByTestId("add-rule-given_name").selectOption("longest");
+    await expect(givenName).toHaveAttribute("data-changed", "true");
+    await expect(givenName).toContainText("Robert");
+    await expect(givenName).toContainText("changes");
+    await expect(pane.getByTestId("survivorship-preview-summary")).toContainText(
+      "change 1 field in 1 of 1",
+    );
+
+    // Source trust: most trusted first, and a move re-ranks without
+    // renumbering — the publish label stays tier A, a re-assembly.
+    const trust = page.getByTestId("source-trust-editor");
+    await expect(trust.locator("li").first()).toContainText("crm");
+    await page.getByTestId("trust-down-crm").click();
+    await expect(trust.locator("li").first()).toContainText("billing");
+    await expect(page.getByTestId("publish-button")).toContainText("tier A");
+  });
 });
 
 /** Walk Sample → Profile → Map → Identity and stop on the Review step. */

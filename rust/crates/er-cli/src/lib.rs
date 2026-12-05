@@ -25,6 +25,7 @@ pub mod golden_task;
 pub mod grain;
 pub mod profile;
 pub mod related;
+pub mod survivorship_preview;
 
 use std::path::Path;
 

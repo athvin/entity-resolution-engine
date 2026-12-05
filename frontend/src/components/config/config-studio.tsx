@@ -11,6 +11,7 @@ import { PageHeader } from "@/components/ui/page-header";
 import { BffRequestError } from "@/lib/api/client";
 import {
   applyEdits,
+  changedRanks,
   diffLines,
   parseConfig,
   TIER_COST_COPY,
@@ -47,7 +48,10 @@ import { BlockingEditor } from "./blocking-editor";
 import { BlockingFunnel } from "./blocking-funnel";
 import { ConfigAiPanel } from "./config-ai-panel";
 import { ComparisonEditor } from "./comparison-editor";
+import { SourceTrustEditor } from "./source-trust-editor";
 import { SurvivorshipEditor } from "./survivorship-editor";
+import { SurvivorshipPreviewPanel } from "./survivorship-preview";
+import { useSurvivorshipPreview } from "@/lib/query/survivorship-preview";
 import { ReplacementDictionariesEditor } from "./replacement-dictionaries-editor";
 import { ThresholdEditor } from "./threshold-editor";
 import { useDatasetSlug } from "@/lib/use-dataset-slug";
@@ -179,7 +183,11 @@ function ConfigStudioForDataset({ org }: { org: string }) {
   const session = useSession();
   const createDraft = useCreateDraft(org, ds);
   const publish = usePublish(org, ds);
-  const isAdmin = effectiveRole(session.data, org) === "admin";
+  const role = effectiveRole(session.data, org);
+  const isAdmin = role === "admin";
+  // The preview answers with golden values for sampled entities, so the
+  // server serves it to stewards and admins only (#1616).
+  const canPreview = role === "admin" || role === "steward";
 
   const [thresholds, setThresholds] = useState<Thresholds | null>(null);
   const [survivorship, setSurvivorship] = useState<Record<string, string[]> | null>(null);
@@ -188,6 +196,7 @@ function ConfigStudioForDataset({ org }: { org: string }) {
   const [replacementDictionaries, setReplacementDictionaries] =
     useState<ReplacementDictionaries | null>(null);
   const [transforms, setTransforms] = useState<ConfigTransforms | null>(null);
+  const [sourceRanks, setSourceRanks] = useState<Record<string, number> | null>(null);
   const [blockingErrorIndex, setBlockingErrorIndex] = useState<number | null>(null);
   const [publishError, setPublishError] = useState<string | null>(null);
   // V7's panel state. Kept here rather than inside the panel so the panel stays
@@ -234,8 +243,25 @@ function ConfigStudioForDataset({ org }: { org: string }) {
       setComparisons(view.comparisons);
       setReplacementDictionaries(view.replacementDictionaries);
       setTransforms(view.transforms);
+      setSourceRanks(view.sourceRanks);
     }
   }, [active.data, survivorship]);
+
+  // The survivorship preview's draft: the published document with ONLY the
+  // rules and the source trust edited, so the sample beside the editor answers
+  // "what do these edits do to golden records" and nothing else (#1616).
+  // Computed before the early returns below, because the hook must be.
+  const previewYaml = (() => {
+    if (!active.data || survivorship === null || !canPreview) return null;
+    const published = parseConfig(active.data.yaml);
+    const moved = sourceRanks ? changedRanks(published.sourceRanks, sourceRanks) : {};
+    const rulesChanged = JSON.stringify(published.survivorship) !== JSON.stringify(survivorship);
+    return applyEdits(active.data.yaml, {
+      ...(rulesChanged ? { survivorship } : {}),
+      ...(Object.keys(moved).length > 0 ? { sourcePriority: moved } : {}),
+    });
+  })();
+  const survivorshipPreview = useSurvivorshipPreview(org, ds, previewYaml);
 
   if (active.error instanceof BffRequestError && active.error.status === 404) {
     return (
@@ -276,6 +302,9 @@ function ConfigStudioForDataset({ org }: { org: string }) {
       ? { replacementDictionaries }
       : {}),
     ...(transforms && changed(view.transforms, transforms) ? { transforms } : {}),
+    ...(sourceRanks && Object.keys(changedRanks(view.sourceRanks, sourceRanks)).length > 0
+      ? { sourcePriority: changedRanks(view.sourceRanks, sourceRanks) }
+      : {}),
   };
   const tier = tierForEdits(edits);
   const dirty = tier !== null;
@@ -616,14 +645,41 @@ function ConfigStudioForDataset({ org }: { org: string }) {
         <CardHeader className="p-4 pb-1 lg:p-6 lg:pb-2">
           <SectionTitle>Survivorship — which value wins each golden field</SectionTitle>
         </CardHeader>
-        <CardContent className="p-4 pt-2 lg:p-6 lg:pt-2">
-          <SurvivorshipEditor
-            chains={survivorship}
-            onChange={(attribute, chain) => {
-              setSurvivorship((current) => ({ ...(current ?? {}), [attribute]: chain }));
-            }}
-            disabled={!isAdmin}
-          />
+        <CardContent className="grid gap-6 p-4 pt-2 lg:grid-cols-2 lg:p-6 lg:pt-2">
+          <div className="flex min-w-0 flex-col gap-4">
+            <SurvivorshipEditor
+              chains={survivorship}
+              onChange={(attribute, chain) => {
+                setSurvivorship((current) => ({ ...(current ?? {}), [attribute]: chain }));
+              }}
+              disabled={!isAdmin}
+            />
+            {sourceRanks && (
+              <SourceTrustEditor
+                ranks={sourceRanks}
+                onChange={setSourceRanks}
+                disabled={!isAdmin}
+              />
+            )}
+          </div>
+          {canPreview && (
+            <div className="flex min-w-0 flex-col gap-2" data-testid="survivorship-preview-pane">
+              <span className="text-muted-foreground text-[11px] tracking-wide uppercase">
+                Your golden records under these rules
+              </span>
+              <SurvivorshipPreviewPanel
+                preview={survivorshipPreview.data}
+                pending={survivorshipPreview.isFetching}
+                failure={
+                  survivorshipPreview.error instanceof BffRequestError
+                    ? survivorshipPreview.error.message
+                    : survivorshipPreview.error
+                      ? "the preview could not be computed"
+                      : null
+                }
+              />
+            </div>
+          )}
         </CardContent>
       </Card>
 

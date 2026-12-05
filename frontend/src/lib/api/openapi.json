@@ -14619,6 +14619,123 @@
         ]
       }
     },
+    "/v1/orgs/{org}/datasets/{ds}/survivorship/preview": {
+      "post": {
+        "summary": "preview a draft's golden-record rules against real golden records",
+        "operationId": "post_orgs_by_org_datasets_by_ds_survivorship_preview",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "ds",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "yaml"
+                ],
+                "properties": {
+                  "entity_ids": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "sample": {
+                    "anyOf": [
+                      {
+                        "type": "integer"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "yaml": {
+                    "type": "string"
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "2XX": {
+            "description": "Successful response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SurvivorshipPreview"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "501": {
+            "$ref": "#/components/responses/Error501"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          },
+          "default": {
+            "description": "Application error. Request-extractor or infrastructure rejections may use a different body.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "detail"
+                  ],
+                  "properties": {
+                    "detail": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": [
+              "steward"
+            ]
+          }
+        ]
+      }
+    },
     "/v1/orgs/{org}/datasets/{ds}/suspend": {
       "post": {
         "summary": "suspend an active dataset",
@@ -23957,6 +24074,141 @@
             "type": "string",
             "format": "date-time",
             "description": "Wall-clock last-write time (database default; advanced by mutations once the entity migrates)."
+          }
+        }
+      },
+      "SurvivorshipPreview": {
+        "type": "object",
+        "description": "`POST …/survivorship/preview`: what a draft's golden-record rules would do\nto real golden records (#1616).",
+        "required": [
+          "snapshot",
+          "sampled",
+          "changed_entities",
+          "changed_fields",
+          "entities"
+        ],
+        "properties": {
+          "changed_entities": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Of those, the entities whose golden record changes."
+          },
+          "changed_fields": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Golden fields that change across the sample."
+          },
+          "entities": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SurvivorshipPreviewEntity"
+            }
+          },
+          "sampled": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Entities assembled."
+          },
+          "snapshot": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The lake snapshot both assemblies read."
+          }
+        }
+      },
+      "SurvivorshipPreviewEntity": {
+        "type": "object",
+        "description": "One previewed entity.",
+        "required": [
+          "entity_id",
+          "members",
+          "changed",
+          "fields"
+        ],
+        "properties": {
+          "changed": {
+            "type": "boolean",
+            "description": "Whether any of its golden values changes."
+          },
+          "entity_id": {
+            "type": "string",
+            "description": "The resolved entity."
+          },
+          "fields": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SurvivorshipPreviewField"
+            }
+          },
+          "members": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The member records the rules chose among."
+          }
+        }
+      },
+      "SurvivorshipPreviewField": {
+        "type": "object",
+        "description": "One golden field of one previewed entity, under the active config and the\ndraft.",
+        "required": [
+          "column",
+          "attribute",
+          "changed"
+        ],
+        "properties": {
+          "attribute": {
+            "type": "string",
+            "description": "The survivorship token that decides it under the draft (`address`\ndecides every address column at once)."
+          },
+          "changed": {
+            "type": "boolean",
+            "description": "Whether the golden value changes."
+          },
+          "column": {
+            "type": "string",
+            "description": "The golden-record column."
+          },
+          "current_rule": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The rule that decided the active value (`tiebreak_deterministic` when\nevery rule tied)."
+          },
+          "current_source": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The source system of the member record that supplied the active value."
+          },
+          "current_value": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The golden value under the active config."
+          },
+          "proposed_rule": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The rule that would decide the draft's."
+          },
+          "proposed_source": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The source system of the member record that would supply the draft's."
+          },
+          "proposed_value": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The golden value under the draft."
           }
         }
       },

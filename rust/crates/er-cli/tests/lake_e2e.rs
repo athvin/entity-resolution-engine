@@ -705,6 +705,120 @@ fn golden_through_ducklake_matches_golden() {
     let _ = std::fs::remove_dir_all(&tmp);
 }
 
+/// #1616 acceptance: the survivorship preview agrees with the golden stage for
+/// the same entities. base_10 is resolved and assembled under its config; a
+/// draft reverses the sources' trust and ranks given names by length; the
+/// preview's "current" side must equal the golden records the stage wrote, and
+/// its "proposed" side must equal what the stage writes once it runs under the
+/// draft — values, winning sources and deciding rules alike.
+#[test]
+fn the_survivorship_preview_agrees_with_the_golden_stage() {
+    if !enabled() {
+        eprintln!("skipping DuckLake e2e (set DEDUPE_E2E_DUCKLAKE=1 to run)");
+        return;
+    }
+    let (session, config, tmp) = standardized_lake("survivorship_preview");
+    match_model(&session);
+    er_cli::run_reconcile(
+        &session,
+        &config,
+        "01RUNSPREVIEW0000000000000",
+        "2026-01-03 00:00:00",
+    )
+    .unwrap();
+    er_cli::run_golden(&session, &config, "2026-01-03 00:00:00").unwrap();
+
+    let mut draft = config.clone();
+    let names: Vec<String> = draft.sources.keys().cloned().collect();
+    let count = i64::try_from(names.len()).unwrap();
+    for (i, name) in names.iter().enumerate() {
+        draft.sources.get_mut(name).unwrap().priority_rank = count - i64::try_from(i).unwrap();
+    }
+    draft.survivorship.insert(
+        "given_name".to_string(),
+        vec!["longest".to_string(), "record_key ASC".to_string()],
+    );
+
+    let snapshot = session.latest_snapshot_version().unwrap();
+    let preview = er_cli::survivorship_preview::preview_survivorship(
+        &session,
+        snapshot,
+        &config,
+        &draft,
+        &[],
+        50,
+    )
+    .unwrap();
+    assert!(
+        !preview.entities.is_empty(),
+        "base_10 has multi-record entities to preview"
+    );
+    assert!(
+        preview.entities.iter().all(|e| e.members > 1),
+        "a sample is spent only on entities with a choice to make"
+    );
+    assert!(
+        preview
+            .entities
+            .iter()
+            .any(er_cli::survivorship_preview::PreviewEntity::changed),
+        "reversing the source trust moves at least one golden value"
+    );
+
+    let golden = |entity: &str, column: &str| -> Option<String> {
+        let rows = session
+            .query_strings(&format!(
+                "select cast({column} as varchar) from {gr} where id = '{entity}'",
+                gr = er_cli::GOLDEN_RECORDS,
+            ))
+            .unwrap();
+        rows.first()
+            .and_then(|r| r.first())
+            .filter(|v| v.as_str() != "NULL")
+            .cloned()
+    };
+    let decided = |entity: &str, attribute: &str| -> (Option<String>, Option<String>) {
+        let rows = session
+            .query_strings(&format!(
+                "select source_system, rule from {gl} \
+                 where entity_id = '{entity}' and attribute = '{attribute}'",
+                gl = er_cli::GOLDEN_LINEAGE,
+            ))
+            .unwrap();
+        rows.first()
+            .map_or((None, None), |r| (Some(r[0].clone()), Some(r[1].clone())))
+    };
+
+    for entity in &preview.entities {
+        for field in &entity.fields {
+            assert_eq!(
+                field.current_value,
+                golden(&entity.entity_id, &field.column),
+                "current {} of {} is what the golden stage wrote",
+                field.column,
+                entity.entity_id
+            );
+        }
+    }
+    // The stage, under the draft.
+    er_cli::run_golden(&session, &draft, "2026-01-04 00:00:00").unwrap();
+    for entity in &preview.entities {
+        for field in &entity.fields {
+            assert_eq!(
+                field.proposed_value,
+                golden(&entity.entity_id, &field.column),
+                "proposed {} of {} is what the golden stage writes under the draft",
+                field.column,
+                entity.entity_id
+            );
+            let (source, rule) = decided(&entity.entity_id, &field.attribute);
+            assert_eq!(field.proposed_source, source, "{field:?}");
+            assert_eq!(field.proposed_rule, rule, "{field:?}");
+        }
+    }
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+
 /// PR 1.6b through the lake: a `combined_list` (Bucket B) survivorship chain
 /// SYNTHESIZES an attribute's golden value by unioning every member's distinct
 /// value, rather than electing one record's. Exercises the records-assembly

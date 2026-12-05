@@ -1997,6 +1997,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/orgs/{org}/datasets/{ds}/survivorship/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** preview a draft's golden-record rules against real golden records */
+        post: operations["post_orgs_by_org_datasets_by_ds_survivorship_preview"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/orgs/{org}/datasets/{ds}/suspend": {
         parameters: {
             query?: never;
@@ -5201,6 +5218,76 @@ export interface components {
              * @description Wall-clock last-write time (database default; advanced by mutations once the entity migrates).
              */
             updated_at: string;
+        };
+        /**
+         * @description `POST …/survivorship/preview`: what a draft's golden-record rules would do
+         *     to real golden records (#1616).
+         */
+        SurvivorshipPreview: {
+            /**
+             * Format: int64
+             * @description Of those, the entities whose golden record changes.
+             */
+            changed_entities: number;
+            /**
+             * Format: int64
+             * @description Golden fields that change across the sample.
+             */
+            changed_fields: number;
+            entities: components["schemas"]["SurvivorshipPreviewEntity"][];
+            /**
+             * Format: int64
+             * @description Entities assembled.
+             */
+            sampled: number;
+            /**
+             * Format: int64
+             * @description The lake snapshot both assemblies read.
+             */
+            snapshot: number;
+        };
+        /** @description One previewed entity. */
+        SurvivorshipPreviewEntity: {
+            /** @description Whether any of its golden values changes. */
+            changed: boolean;
+            /** @description The resolved entity. */
+            entity_id: string;
+            fields: components["schemas"]["SurvivorshipPreviewField"][];
+            /**
+             * Format: int64
+             * @description The member records the rules chose among.
+             */
+            members: number;
+        };
+        /**
+         * @description One golden field of one previewed entity, under the active config and the
+         *     draft.
+         */
+        SurvivorshipPreviewField: {
+            /**
+             * @description The survivorship token that decides it under the draft (`address`
+             *     decides every address column at once).
+             */
+            attribute: string;
+            /** @description Whether the golden value changes. */
+            changed: boolean;
+            /** @description The golden-record column. */
+            column: string;
+            /**
+             * @description The rule that decided the active value (`tiebreak_deterministic` when
+             *     every rule tied).
+             */
+            current_rule?: string | null;
+            /** @description The source system of the member record that supplied the active value. */
+            current_source?: string | null;
+            /** @description The golden value under the active config. */
+            current_value?: string | null;
+            /** @description The rule that would decide the draft's. */
+            proposed_rule?: string | null;
+            /** @description The source system of the member record that would supply the draft's. */
+            proposed_source?: string | null;
+            /** @description The golden value under the draft. */
+            proposed_value?: string | null;
         };
         /** @description A tenant's own label for entities and review groups: the vocabulary a steward sorts work by. */
         Tag: {
@@ -12401,6 +12488,55 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["StagedCount"];
+                };
+            };
+            /** @description Application error. Request-extractor or infrastructure rejections may use a different body. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        detail: string;
+                    };
+                };
+            };
+        };
+    };
+    post_orgs_by_org_datasets_by_ds_survivorship_preview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                ds: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    entity_ids?: string[];
+                    sample?: number | null;
+                    yaml: string;
+                };
+            };
+        };
+        responses: {
+            401: components["responses"]["Error401"];
+            403: components["responses"]["Error403"];
+            404: components["responses"]["Error404"];
+            422: components["responses"]["Error422"];
+            500: components["responses"]["Error500"];
+            501: components["responses"]["Error501"];
+            503: components["responses"]["Error503"];
+            /** @description Successful response. */
+            "2XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SurvivorshipPreview"];
                 };
             };
             /** @description Application error. Request-extractor or infrastructure rejections may use a different body. */

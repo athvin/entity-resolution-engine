@@ -39,6 +39,10 @@ export interface ConfigView {
   replacementDictionaries: ReplacementDictionaries;
   transforms: ConfigTransforms;
   sources: string[];
+  /** Each source's `priority_rank` — the trust order `source_priority`
+   *  survivorship reads, lowest first (#1616). A source with no readable rank
+   *  is left out rather than guessed. */
+  sourceRanks: Record<string, number>;
   /** Columns borrowed from a related record (E11a), by the names a blocking
    *  expr or comparison would use. Real columns by the time the engine scores,
    *  so the editor must treat them as such — otherwise declaring a feature and
@@ -246,6 +250,13 @@ export function parseConfig(yamlText: string): ConfigView {
 
   const sources =
     typeof root.sources === "object" && root.sources !== null ? Object.keys(root.sources) : [];
+  const sourceRanks: Record<string, number> = {};
+  if (typeof root.sources === "object" && root.sources !== null) {
+    for (const [name, spec] of Object.entries(root.sources as Record<string, unknown>)) {
+      const rank = (spec as { priority_rank?: unknown } | null)?.priority_rank;
+      if (typeof rank === "number") sourceRanks[name] = rank;
+    }
+  }
 
   // E11a: `features.related[].prefix` + each borrowed attribute, which is the
   // naming rule the server's `RelatedFeature::column_for` uses. Derived rather
@@ -274,6 +285,7 @@ export function parseConfig(yamlText: string): ConfigView {
     replacementDictionaries: readReplacementDictionaries(root.replacement_dictionaries),
     transforms: readTransforms(root.transforms),
     sources,
+    sourceRanks,
     derivedColumns,
   };
 }
@@ -317,6 +329,8 @@ export interface StudioEdits {
   comparisons?: Record<string, ComparisonSpec>;
   replacementDictionaries?: ReplacementDictionaries;
   transforms?: ConfigTransforms;
+  /** Source -> new `priority_rank`; only the sources whose rank moved. */
+  sourcePriority?: Record<string, number>;
 }
 
 /** Apply the studio's edits onto the document, byte-preserving everything else.
@@ -362,7 +376,56 @@ export function applyEdits(yamlText: string, edits: StudioEdits): string {
     if (Object.keys(edits.transforms).length === 0) doc.delete("transforms");
     else doc.setIn(["transforms"], doc.createNode(edits.transforms));
   }
+  if (edits.sourcePriority) {
+    for (const [name, rank] of Object.entries(edits.sourcePriority)) {
+      // Only a source the document already declares: a rank for a source that
+      // is not there would create a half-written `sources.<name>` block.
+      if (doc.getIn(["sources", name]) !== undefined) {
+        doc.setIn(["sources", name, "priority_rank"], rank);
+      }
+    }
+  }
   return doc.toString();
+}
+
+/** Sources in trust order — lowest `priority_rank` first, the one
+ * `source_priority` survivorship prefers — name as the tie-break. */
+export function trustOrder(ranks: Record<string, number>): string[] {
+  return Object.keys(ranks).sort((a, b) => (ranks[a] ?? 0) - (ranks[b] ?? 0) || a.localeCompare(b));
+}
+
+/**
+ * Move one source a place up (more trusted) or down in the trust order.
+ *
+ * The document's own rank VALUES are kept and only reassigned, so a config
+ * ranked 10/20/30 stays 10/20/30 after a reorder: the edit is the order, and
+ * rewriting every rank would show as a change to sources nobody moved.
+ */
+export function moveSourceTrust(
+  ranks: Record<string, number>,
+  source: string,
+  delta: -1 | 1,
+): Record<string, number> {
+  const order = trustOrder(ranks);
+  const from = order.indexOf(source);
+  const to = from + delta;
+  if (from < 0 || to < 0 || to >= order.length) return ranks;
+  const values = order.map((name) => ranks[name] ?? 0);
+  const [moved] = order.splice(from, 1);
+  if (moved === undefined) return ranks;
+  order.splice(to, 0, moved);
+  return Object.fromEntries(order.map((name, i) => [name, values[i] ?? 0]));
+}
+
+/** The sources whose rank differs from the published one — the only ones an
+ * edit should write. */
+export function changedRanks(
+  published: Record<string, number>,
+  edited: Record<string, number>,
+): Record<string, number> {
+  return Object.fromEntries(
+    Object.entries(edited).filter(([name, rank]) => published[name] !== rank),
+  );
 }
 
 /** Append a new `sources.<name>` block (the wizard's commit step). */
@@ -384,7 +447,9 @@ export function tierForEdits(edits: StudioEdits): "A" | "B" | "C" | null {
   if (edits.replacementDictionaries || edits.transforms) return "C";
   if (edits.comparisons && Object.keys(edits.comparisons).length > 0) return "C";
   if (edits.blocking) return "B";
-  if (edits.thresholds || edits.survivorship) return "A";
+  // A source-trust reorder only re-elects golden values, so the server
+  // classifies a `sources` change confined to `priority_rank` as tier A.
+  if (edits.thresholds || edits.survivorship || edits.sourcePriority) return "A";
   return null;
 }
 
