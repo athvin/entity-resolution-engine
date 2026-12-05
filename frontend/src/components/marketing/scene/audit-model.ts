@@ -665,7 +665,7 @@ export function statusAt(state: AuditState): string {
       const decided = aiCalls(state).length;
       const lead =
         decided === 0
-          ? `AI decided no pairs at ${percent(AI_FLOOR)} or more.`
+          ? `AI decided no pairs at ${percent(AI_FLOOR)} sure or more.`
           : `AI decided ${decided === 1 ? "1 pair" : `${String(decided)} pairs`} at ${percent(AI_FLOOR)} sure or more, each marked as its own and undoable.`;
       const why =
         top.ai.verdict === "unsure"

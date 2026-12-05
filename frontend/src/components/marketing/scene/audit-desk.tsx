@@ -359,8 +359,8 @@ function CallShot({
           </div>
           <div className="audit-assist" data-mode={state.mode}>
             <p data-for="you" aria-hidden={state.mode !== "you"}>
-              <strong>{MODE_LABEL.ai}</strong> lets AI decide the pairs it is sure of, within your
-              policy. Off by default.
+              <strong>{MODE_LABEL.ai}</strong> hands AI the pairs it is sure of, within your policy.
+              Off by default.
             </p>
             {/* The policy's floor sits where the old control's slot was, in
                 the server render and in both modes, so turning AI on never
