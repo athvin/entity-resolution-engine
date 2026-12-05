@@ -5466,6 +5466,7 @@ fn profile_persists_a_corpus_stage_and_caches_it() {
             account: false,
             captured_at: "2026-01-03 00:00:00",
             ingest_batch_id: None,
+            grain: None,
         },
     )
     .unwrap();
@@ -5513,6 +5514,7 @@ fn profile_persists_a_corpus_stage_and_caches_it() {
             account: false,
             captured_at: "2026-01-04 00:00:00",
             ingest_batch_id: None,
+            grain: None,
         },
     )
     .unwrap();
@@ -5542,6 +5544,7 @@ fn profile_persists_a_corpus_stage_and_caches_it() {
             account: false,
             captured_at: "2026-01-05 00:00:00",
             ingest_batch_id: None,
+            grain: None,
         },
     )
     .unwrap();
@@ -5572,6 +5575,7 @@ fn profile_reads_the_delivered_payload_before_any_mapping() {
             account: false,
             captured_at: "2026-01-03 00:00:00",
             ingest_batch_id: None,
+            grain: None,
         },
     )
     .unwrap();
@@ -5606,10 +5610,123 @@ fn profile_reads_the_delivered_payload_before_any_mapping() {
             account: false,
             captured_at: "2026-01-03 00:00:00",
             ingest_batch_id: None,
+            grain: None,
         },
     )
     .unwrap();
     assert_eq!(lake_count(&session, "profile_runs"), 2);
+}
+
+/// #1612: a raw profile judges the source's LATEST delivery against the record
+/// key its mapping names. A key repeating inside one delivery is a blocking
+/// finding, with the keys counted and never listed; and re-profiling the same
+/// rows under a different key clears the finding instead of leaving it
+/// attached to the run.
+#[test]
+fn a_raw_profile_checks_the_latest_delivery_against_the_record_key() {
+    if !enabled() {
+        return;
+    }
+    let (session, config, _tmp) = standardized_lake("profile_grain");
+    let base = std::fs::read_to_string(repo_fixture("base_10/base/crm.csv")).unwrap();
+    let rows: Vec<&str> = base.lines().filter(|l| !l.is_empty()).collect();
+    // Two keys delivered twice in one file, with different content so both
+    // rows land.
+    let again_1 = rows[1].replace("robert.chen@", "bob.chen@");
+    let again_2 = rows[2].replace("priya.raghavan@", "p.raghavan@");
+    assert_ne!(again_1, rows[1], "fixture shape");
+    assert_ne!(again_2, rows[2], "fixture shape");
+    let delivered = rows.len() - 1 + 2;
+    let csv = format!("{}\n{again_1}\n{again_2}\n", rows.join("\n"));
+    er_cli::run_ingest(
+        &session,
+        &config,
+        "crm",
+        &csv,
+        "02BATCH00000000000000REPEAT",
+        "2026-01-02 00:00:00",
+        false,
+    )
+    .unwrap();
+
+    let profile = |spec: &er_config::SourceSpec| {
+        er_cli::profile::run_profile(
+            &session,
+            &er_cli::profile::ProfileInputs {
+                subject: er_cli::profile::Subject::Raw,
+                source: Some("crm"),
+                tier: 1,
+                options: &dedupe_core::profile::ProfileOptions {
+                    exact_distinct: true,
+                    sample: None,
+                },
+                account: false,
+                captured_at: "2026-01-03 00:00:00",
+                ingest_batch_id: None,
+                grain: Some(er_cli::profile::SourceGrain {
+                    entity_type: config.entity_type,
+                    spec,
+                }),
+            },
+        )
+        .unwrap()
+    };
+    let spec = config.sources["crm"].clone();
+    let report = profile(&spec);
+    let repeated: Vec<_> = report
+        .findings
+        .iter()
+        .filter(|f| f.code == "P013")
+        .collect();
+    assert_eq!(repeated.len(), 1, "{:?}", report.findings);
+    let f = repeated[0];
+    assert!(f.blocks, "a repeated key loses rows, so it blocks");
+    assert_eq!(f.column_name, "crm_id");
+    assert!(f.message.contains("2 key values"), "{}", f.message);
+    assert!(
+        f.message.contains(&format!("4 of {delivered} rows")),
+        "only the LATEST delivery is judged: {}",
+        f.message
+    );
+    for key in ["C001", "C002"] {
+        assert!(
+            !f.message.contains(key),
+            "keys are counted, never listed: {}",
+            f.message
+        );
+    }
+    assert_eq!(
+        lake_count_where(&session, "profile_findings", "code = 'P013'"),
+        1,
+        "the finding is stored with the profile"
+    );
+    let detail = session
+        .query_strings(
+            "select cast(detail as varchar) from lake.main.profile_findings where code = 'P013'",
+        )
+        .unwrap();
+    for key in ["C001", "C002"] {
+        assert!(!detail[0][0].contains(key), "nor stored: {}", detail[0][0]);
+    }
+
+    // The same rows keyed by email, which is unique in that delivery: the run
+    // is the same (same corpus digest), and its P013 is gone, not left behind.
+    let mut by_email = spec.clone();
+    by_email.record_id_column = "email_address".to_string();
+    let again = profile(&by_email);
+    assert_eq!(
+        again.profile_run_id, report.profile_run_id,
+        "same rows, same run"
+    );
+    assert!(
+        again.findings.iter().all(|f| f.code != "P013"),
+        "{:?}",
+        again.findings
+    );
+    assert_eq!(
+        lake_count_where(&session, "profile_findings", "code = 'P013'"),
+        0
+    );
 }
 
 /// Profiling the GOLDEN subject — the post-resolution corpus.
@@ -5672,6 +5789,7 @@ fn profile_reads_the_resolved_corpus_not_only_the_standardized_one() {
             account: false,
             captured_at: "2026-01-04 00:00:00",
             ingest_batch_id: None,
+            grain: None,
         },
     )
     .unwrap();
@@ -5724,6 +5842,7 @@ fn profile_reads_the_resolved_corpus_not_only_the_standardized_one() {
             account: false,
             captured_at: "2026-01-05 00:00:00",
             ingest_batch_id: None,
+            grain: None,
         },
     )
     .unwrap();
@@ -5758,6 +5877,7 @@ fn profile_findings_name_the_columns_they_are_about() {
             account: false,
             captured_at: "2026-01-03 00:00:00",
             ingest_batch_id: None,
+            grain: None,
         },
     )
     .unwrap();
@@ -5810,6 +5930,7 @@ fn tier_two_measures_candidate_blocking_keys() {
             account: false,
             captured_at: "2026-01-03 00:00:00",
             ingest_batch_id: None,
+            grain: None,
         },
     )
     .unwrap();
@@ -5832,6 +5953,7 @@ fn tier_two_measures_candidate_blocking_keys() {
             account: false,
             captured_at: "2026-01-04 00:00:00",
             ingest_batch_id: None,
+            grain: None,
         },
     )
     .unwrap();
@@ -5892,6 +6014,7 @@ fn tier_two_measures_candidate_blocking_keys() {
             account: false,
             captured_at: "2026-01-05 00:00:00",
             ingest_batch_id: None,
+            grain: None,
         },
     )
     .unwrap();

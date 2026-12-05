@@ -3925,6 +3925,21 @@ pub struct ProfileFinding {
     pub column_name: Option<String>,
     pub message: String,
     pub detail: Option<Value>,
+    /// Whether a finding of this code refuses a config at `config/validate`
+    /// and publish today: a source record key that repeats or is blank, or a
+    /// mapping that names an attribute twice (P013, P014, P016). Every other
+    /// finding is advisory.
+    pub blocking: bool,
+}
+
+/// Whether a finding code refuses a config, from the registry rather than the
+/// stored row: the question is what validation does NOW, so a code reclassified
+/// since the profile ran answers with its current behaviour.
+#[must_use]
+pub fn finding_blocks(code: &str) -> bool {
+    er_profile::rule_infos()
+        .iter()
+        .any(|info| info.blocks && info.code.0 == code)
 }
 
 /// One measured candidate blocking key, cheapest first.
@@ -4103,6 +4118,7 @@ pub fn profile(
                 column_name: (!f.column_name.is_empty()).then(|| f.column_name.clone()),
                 message: f.message.clone(),
                 detail: f.detail.clone(),
+                blocking: finding_blocks(&f.code),
             })
             .collect(),
         // Cheapest key first, as the statement ordered them. `key_columns` is

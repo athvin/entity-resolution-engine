@@ -36,6 +36,7 @@ impl ColumnRule for TextHoldsAConsistentType {
             conforming: P006_GOOD,
             violating: P006_BAD,
             severity: Severity::Info,
+            blocks: false,
         }
     }
 

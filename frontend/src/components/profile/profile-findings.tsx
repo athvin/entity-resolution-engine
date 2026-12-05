@@ -40,6 +40,12 @@ const ORDER: Severity[] = ["error", "warning", "info"];
 /**
  * The deterministic findings for one profile (P0xx).
  *
+ * A handful of findings DO refuse something — a source record key that repeats
+ * or is blank, a mapping that names an attribute twice (P013, P014, P016) stop
+ * a config at validation and publish (#1612). Those say so in words beside the
+ * code, because "will hurt matching" undersells a finding that will stop the
+ * next publish, and the glyph alone cannot tell the two apart.
+ *
  * Findings are the primary output of this screen, not a footnote — the single
  * best decision in ydata-profiling is that its Alerts section comes before the
  * per-variable detail, because "what is wrong with this" is the question and
@@ -87,6 +93,14 @@ export function ProfileFindings({ findings }: { findings: ProfileFindingRow[] })
                   <span className="text-muted-foreground font-mono text-[10px]">
                     {finding.code}
                   </span>{" "}
+                  {finding.blocking === true && (
+                    <span
+                      className="text-negative mr-1 font-mono text-[10px] tracking-wide uppercase"
+                      data-testid={`finding-${finding.code}-blocks`}
+                    >
+                      blocks publishing
+                    </span>
+                  )}
                   {finding.message}
                 </span>
               </div>

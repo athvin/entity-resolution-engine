@@ -82,6 +82,10 @@ export interface ProfileFindingRow {
   column_name: string | null;
   message: string;
   detail: unknown;
+  /** True when this finding refuses a config at validation and publish (a
+   * repeated or blank source record key, an attribute mapped twice). Optional
+   * because an older backend does not send it. */
+  blocking?: boolean;
 }
 
 /**

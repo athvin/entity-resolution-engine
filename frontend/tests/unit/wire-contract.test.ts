@@ -192,7 +192,12 @@ const PAIRS = {
    */
   columnProfile: true satisfies NoUndeclaredFields<ColumnProfileRow, ColumnProfile>,
 
-  profileFinding: true satisfies NoUndeclaredFields<ProfileFindingRow, ProfileFinding>,
+  /**
+   * `blocking` is computed by `read::profile` from the findings registry at
+   * read time (`read::finding_blocks`), not stored on the row: it says what
+   * validation does NOW with a finding of that code (#1612).
+   */
+  profileFinding: true satisfies NoUndeclaredFields<ProfileFindingRow, ProfileFinding, "blocking">,
   candidateKey: true satisfies NoUndeclaredFields<CandidateKeyRow, CandidateKey>,
 
   /**

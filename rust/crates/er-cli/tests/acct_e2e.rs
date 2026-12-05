@@ -1196,6 +1196,7 @@ fn acct_incremental_match_correction_and_profile_run_on_the_account_lake() {
                 account: true,
                 captured_at: "2026-03-04 00:00:00",
                 ingest_batch_id: None,
+                grain: None,
             },
         )
         .unwrap();
@@ -1359,4 +1360,106 @@ fn phone_tf_widens_the_account_scale_window() {
         no_tf.contains(&fused),
         "without TF, 56 bits fuses the switchboard: {no_tf:?}"
     );
+}
+
+/// #1612 acceptance: a contacts file mapped into an account dataset raises a
+/// grain warning that names the column evidence — the repeating company column
+/// and the person-shaped columns beside it.
+#[test]
+fn acct_a_contacts_file_raises_a_grain_warning_naming_its_evidence() {
+    if !enabled() {
+        eprintln!("skipping Account DuckLake e2e (set DEDUPE_E2E_DUCKLAKE=1 to run)");
+        return;
+    }
+    let tmp = std::env::temp_dir().join(format!("er_cli_acct_grain_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    std::fs::create_dir_all(tmp.join("data")).unwrap();
+    let catalog = tmp.join("catalog.ducklake").to_string_lossy().into_owned();
+    let data_path = tmp.join("data").to_string_lossy().into_owned();
+    let session = er_cli::open_lake(&catalog, &data_path).unwrap();
+    let config =
+        load_config_str(&std::fs::read_to_string(repo_fixture("acct_base/config.yaml")).unwrap())
+            .unwrap();
+    let spec = config.sources["crm"].clone();
+
+    // Five companies, eight contacts each: one row per PERSON, mapped as if it
+    // were one row per account.
+    let mut csv = format!(
+        "{},first_name,last_name,title,{},{},{},{},{},{},{},{}\n",
+        spec.record_id_column,
+        spec.columns["company_name"],
+        spec.columns["domain"],
+        spec.columns["phone"],
+        spec.columns["addr_street"],
+        spec.columns["addr_city"],
+        spec.columns["addr_region"],
+        spec.columns["addr_postal"],
+        spec.updated_at_column,
+    );
+    for company in 0..5 {
+        for person in 0..8 {
+            use std::fmt::Write as _;
+            let _ = writeln!(
+                csv,
+                "K{company}{person},First{person},Last{company}{person},Buyer,Company {company},\
+                 company{company}.example,555-010{company},{company} Main St,Springfield,IL,\
+                 6270{company},2024-01-0{} 00:00:00",
+                person % 9 + 1
+            );
+        }
+    }
+    er_cli::run_ingest(
+        &session,
+        &config,
+        "crm",
+        &csv,
+        "01BATCH000000000000CONTACTS",
+        "2026-01-01 00:00:00",
+        false,
+    )
+    .unwrap();
+    let report = er_cli::profile::run_profile(
+        &session,
+        &er_cli::profile::ProfileInputs {
+            subject: er_cli::profile::Subject::Raw,
+            source: Some("crm"),
+            tier: 1,
+            options: &dedupe_core::profile::ProfileOptions {
+                exact_distinct: true,
+                sample: None,
+            },
+            account: true,
+            captured_at: "2026-01-02 00:00:00",
+            ingest_batch_id: None,
+            grain: Some(er_cli::profile::SourceGrain {
+                entity_type: config.entity_type,
+                spec: &spec,
+            }),
+        },
+    )
+    .unwrap();
+    let grain: Vec<_> = report
+        .findings
+        .iter()
+        .filter(|f| f.code == "P015")
+        .collect();
+    assert_eq!(grain.len(), 1, "{:?}", report.findings);
+    let f = grain[0];
+    assert_eq!(f.severity, "warning");
+    assert!(!f.blocks, "a grain mismatch advises");
+    for needle in [
+        "8.0 rows per value",
+        "`first_name`",
+        "`last_name`",
+        "`title`",
+        "one golden record per account",
+    ] {
+        assert!(f.message.contains(needle), "{needle}: {}", f.message);
+    }
+    assert!(
+        report.findings.iter().all(|f| !f.blocks),
+        "unique keys and a complete mapping block nothing: {:?}",
+        report.findings
+    );
+    let _ = std::fs::remove_dir_all(&tmp);
 }
