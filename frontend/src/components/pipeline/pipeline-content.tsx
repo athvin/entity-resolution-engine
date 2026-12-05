@@ -170,10 +170,16 @@ export function PipelineContent({
   const schedules = useSchedules(org, ds);
   const [open, setOpen] = useState<string | null>(null);
 
+  // The lanes wait for the connections too: a bound lane names its
+  // connection, and drawing it before the list lands would flash "no longer
+  // listed" at a connection that is. A list that fails to load names none.
+  const connectionsKnown = connections.data !== undefined || connections.isError;
   const lanes = useMemo(
     () =>
-      sources.data && bindings.data ? sourceLanes(sources.data.sources, bindings.data) : undefined,
-    [sources.data, bindings.data],
+      sources.data && bindings.data && connectionsKnown
+        ? sourceLanes(sources.data.sources, bindings.data)
+        : undefined,
+    [sources.data, bindings.data, connectionsKnown],
   );
   const receipts = useLatestReceipts(org, ds, lanes?.map((lane) => lane.source) ?? []);
   const connectionRows = connections.data ?? [];
@@ -276,7 +282,7 @@ export function PipelineContent({
 
           <Card data-testid="pipeline-destinations">
             <ColumnTitle id="pipeline-destinations-title">Destinations out</ColumnTitle>
-            {bindings.data === undefined || webhooks.isPending ? (
+            {bindings.data === undefined || webhooks.isPending || !connectionsKnown ? (
               <Skeleton className="m-4 mt-0 h-28" />
             ) : (
               <div className="border-t">

@@ -173,7 +173,8 @@ function AddFile({
 }) {
   const create = useCreateBinding(org, ds);
   const offered = offers.filter((offer) => offer.offered);
-  const [connectionId, setConnectionId] = useState(offered[0]?.connection.id ?? "");
+  const [picked, setPicked] = useState("");
+  const connectionId = picked || (offered[0]?.connection.id ?? "");
   const [kinds, setKinds] = useState<string[]>(["golden"]);
   const [format, setFormat] = useState("csv");
   const [afterRun, setAfterRun] = useState(true);
@@ -222,7 +223,7 @@ function AddFile({
           className={SELECT}
           value={connectionId}
           onChange={(event) => {
-            setConnectionId(event.target.value);
+            setPicked(event.target.value);
           }}
         >
           {offered.map(({ connection: option }) => (

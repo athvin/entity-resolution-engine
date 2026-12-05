@@ -60,7 +60,9 @@ function AddPull({
 }) {
   const create = useCreateBinding(org, ds);
   const firstOffered = offers.find((offer) => offer.offered)?.connection ?? null;
-  const [connectionId, setConnectionId] = useState(firstOffered?.id ?? "");
+  // Until the reader picks one, the first connection that can be chosen is.
+  const [picked, setPicked] = useState("");
+  const connectionId = picked || (firstOffered?.id ?? "");
   const [object, setObject] = useState("");
   const [mode, setMode] = useState<"incremental" | "full">("incremental");
   const [keyPattern, setKeyPattern] = useState("");
@@ -117,7 +119,7 @@ function AddPull({
           value={connectionId}
           data-testid="pull-connection"
           onChange={(event) => {
-            setConnectionId(event.target.value);
+            setPicked(event.target.value);
             setError(null);
           }}
         >
