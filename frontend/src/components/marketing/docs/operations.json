@@ -2048,6 +2048,26 @@
     "response": null
   },
   {
+    "id": "post_orgs_by_org_datasets_by_ds_survivorship_preview",
+    "method": "POST",
+    "path": "/v1/orgs/{org}/datasets/{ds}/survivorship/preview",
+    "role": "steward",
+    "params": ["org", "ds"],
+    "body": {
+      "type": "object",
+      "properties": {
+        "yaml": { "type": "string" },
+        "sample": { "type": "integer" },
+        "entity_ids": { "type": "array", "items": { "type": "string" } }
+      },
+      "required": ["yaml"],
+      "additionalProperties": false
+    },
+    "needs_body": false,
+    "summary": "preview a draft's golden-record rules against real golden records",
+    "response": null
+  },
+  {
     "id": "post_orgs_by_org_datasets_by_ds_suspend",
     "method": "POST",
     "path": "/v1/orgs/{org}/datasets/{ds}/suspend",
