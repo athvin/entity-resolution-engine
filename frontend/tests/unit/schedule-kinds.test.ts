@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { jobKindLabel } from "@/lib/domain/run-kinds";
-import { SCHEDULE_KINDS, scheduleParams } from "@/lib/domain/schedule-kinds";
+import { SCHEDULE_KINDS, describeSchedule, scheduleParams } from "@/lib/domain/schedule-kinds";
 
 const PULL = { connection_id: "c1", object: "Account", source: "salesforce", mode: "incremental" };
 
@@ -68,6 +68,74 @@ describe("scheduleParams", () => {
     // counts (profile_params.rs), which is the schedule worth having.
     for (const kind of ["profile", "run_all_incremental", "lake_maintain"]) {
       expect(scheduleParams(kind, PULL)).toEqual({ ok: true });
+    }
+  });
+});
+
+describe("describeSchedule", () => {
+  const CONNECTIONS = [
+    { id: "c1", name: "Acme production" },
+    { id: "c2", name: "Acme sandbox" },
+  ];
+  const pull = (overrides: Record<string, unknown> = {}) => ({
+    connection_id: "c1",
+    object: "Account",
+    source: "crm",
+    mode: "incremental",
+    ...overrides,
+  });
+
+  it("says what a pull pulls, naming its connection", () => {
+    expect(describeSchedule("extract", pull(), CONNECTIONS)).toBe(
+      "Account from Acme production into crm",
+    );
+  });
+
+  it("tells two pulls on one dataset apart (#1648)", () => {
+    const contact = describeSchedule(
+      "extract",
+      pull({ object: "Contact", connection_id: "c2" }),
+      CONNECTIONS,
+    );
+    expect(contact).toBe("Contact from Acme sandbox into crm");
+    expect(contact).not.toBe(describeSchedule("extract", pull(), CONNECTIONS));
+  });
+
+  it("says when a pull takes every record rather than the changes", () => {
+    expect(describeSchedule("extract", pull({ mode: "full" }), CONNECTIONS)).toBe(
+      "Account from Acme production into crm, every record each time",
+    );
+  });
+
+  it("leaves the connection out until the list has loaded, never printing an id", () => {
+    expect(describeSchedule("extract", pull(), null)).toBe("Account into crm");
+  });
+
+  it("calls a connection the list no longer carries unlisted", () => {
+    expect(describeSchedule("extract", pull({ connection_id: "gone" }), CONNECTIONS)).toBe(
+      "Account from an unlisted connection into crm",
+    );
+  });
+
+  it("says nothing for a pull missing what it would say", () => {
+    expect(describeSchedule("extract", pull({ object: "  " }), CONNECTIONS)).toBeNull();
+    expect(describeSchedule("extract", {}, CONNECTIONS)).toBeNull();
+    expect(describeSchedule("extract", undefined, CONNECTIONS)).toBeNull();
+  });
+
+  it("names a profile's subject only when it is not the default", () => {
+    expect(describeSchedule("profile", {}, null)).toBeNull();
+    expect(describeSchedule("profile", { subject: "standardized" }, null)).toBeNull();
+    expect(describeSchedule("profile", { subject: "golden" }, null)).toBe("Golden records");
+    expect(describeSchedule("profile", { subject: "raw", source: "crm" }, null)).toBe(
+      "Raw crm deliveries",
+    );
+    expect(describeSchedule("profile", { subject: "raw" }, null)).toBe("Raw deliveries");
+  });
+
+  it("adds nothing to the kinds whose params are not their meaning", () => {
+    for (const kind of ["run_all_full", "run_all_incremental", "correct", "lake_maintain"]) {
+      expect(describeSchedule(kind, { skip_ingest: true }, CONNECTIONS)).toBeNull();
     }
   });
 });

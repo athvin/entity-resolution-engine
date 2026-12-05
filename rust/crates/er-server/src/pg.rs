@@ -1695,6 +1695,9 @@ pub struct ScheduleRow {
     pub enabled: bool,
     pub source: String,
     pub last_enqueued_at: Option<String>,
+    /// The stored params, whole. What the API serves is the projection
+    /// `schedule_params_view` makes of them in `lib.rs`, never this.
+    pub params: serde_json::Value,
 }
 
 /// Create an API-sourced schedule (`schedules.py` `create`); returns its id.
@@ -1741,6 +1744,7 @@ pub async fn list_schedules(
             enabled: s.enabled,
             source: s.source,
             last_enqueued_at: s.last_enqueued_at.as_ref().map(ts),
+            params: s.params,
         })
         .collect())
 }
