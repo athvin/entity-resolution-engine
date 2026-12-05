@@ -109,10 +109,22 @@ test.describe("interactive marketing", () => {
       /Companies.*Suppliers.*One golden record per supplier/,
     ]);
     const golden = flow.locator('[data-node="golden"]');
+    // The dedupe close-up folds the same dataset's records into the same entity.
+    const closeUp = page.locator('[data-scene="dedupe"]');
+    const closeUpGolden = closeUp.locator('[data-moment="reconcile"]');
     await expect(golden).toContainText("Meridian Supply");
+    await expect(closeUpGolden).toContainText("Golden record · E-1042");
+    await expect(closeUpGolden).toContainText("Meridian Supply");
+    await choices.nth(2).click();
+    await expect(closeUpGolden).toContainText("Golden record · E-2742");
+    await expect(closeUpGolden).toContainText("Kestrel Fasteners");
+    await expect(closeUp.locator('[data-moment="standardize"]')).toContainText("Quality list");
     await choices.nth(1).click();
     await expect(choices.nth(1)).toHaveAttribute("aria-pressed", "true");
     await expect(golden).toContainText("Nora Ellison");
+    await expect(closeUpGolden).toContainText("Golden record · E-3108");
+    await expect(closeUpGolden).toContainText("Nora Ellison");
+    await expect(closeUp.locator('[data-moment="review"]')).toContainText("Same person.");
     await expect(page.getByTestId("trail-dedupe-panel")).toContainText("Dedupe · Customers");
     await flow.getByRole("button", { name: "Inspect a record" }).click();
     await expect(page.getByRole("dialog")).toContainText("nora.ellison@mail.example");
