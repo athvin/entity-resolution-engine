@@ -167,6 +167,13 @@ export function answerHeadline(pair: GreyPair): string {
   return `AI: ${RESOLUTION[pair.ai.verdict]} · ${percent(pair.ai.confidence)} sure`;
 }
 
+/** Why a row carries no AI answer: nobody asked the AI about it. */
+export function unaskedReason(policy: Policy): string {
+  return policy.aiOn
+    ? "The policy is off, so the AI was not asked about this pair."
+    : "AI is off for your organisation, so it was not asked.";
+}
+
 /** The label on a row's outcome, in the app's words. */
 export function outcomeLabel(outcome: Outcome, floor: number): string {
   if (outcome.by === "ai") return `Decided by AI: ${RESOLUTION[outcome.call]}`;

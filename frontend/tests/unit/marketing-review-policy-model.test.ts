@@ -22,6 +22,7 @@ import {
   rowsOf,
   switchBody,
   tallyOf,
+  unaskedReason,
   type DeskAction,
   type DeskState,
   type Policy,
@@ -220,6 +221,9 @@ describe("the policy desk's model", () => {
       if (policy.mode === "decide" && policy.aiOn) expect(said).toMatch(/AI decides \d pairs?/);
       else expect(said).not.toMatch(AI_ACTS);
     }
+    // Nor does a row the AI was never asked about.
+    for (const policy of POLICIES) expect(unaskedReason(policy)).not.toMatch(AI_ACTS);
+    expect(unaskedReason({ ...DEFAULT_POLICY, aiOn: false })).toContain("AI is off");
     // The answers themselves never claim to have acted.
     for (const pair of GREY_PAIRS) {
       expect(answerHeadline(pair)).not.toMatch(AI_ACTS);

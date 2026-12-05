@@ -140,7 +140,7 @@
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
 }
-.policy-floor label span,
+.policy-floor label > span:not(.policy-floor-value),
 .policy-switch label span {
   color: var(--muted-foreground);
   font-size: 12px;
@@ -216,14 +216,24 @@
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
 }
+.policy-answer-slot {
+  display: grid;
+}
 .policy-answer {
   display: grid;
+  grid-area: 1 / 1;
+  align-content: start;
   gap: 2px;
   margin: 0;
   padding-left: 10px;
   border-left: 2px solid var(--foreground);
   font-size: 12px;
   line-height: 1.45;
+}
+.policy-answer[data-kind="unasked"] {
+  border-left-style: dashed;
+  border-left-color: var(--border);
+  color: var(--muted-foreground);
 }
 .policy-answer[data-shown="false"] {
   visibility: hidden;

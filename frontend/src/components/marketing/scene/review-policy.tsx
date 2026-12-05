@@ -23,8 +23,10 @@ import {
   rowsOf,
   switchBody,
   tallyOf,
+  unaskedReason,
   type DeskAction,
   type DeskState,
+  type Policy,
   type Row,
 } from "./review-policy-model";
 import "./review-policy.css";
@@ -82,7 +84,9 @@ function PolicyPanel({ state, dispatch }: { state: DeskState; dispatch: Dispatch
       </fieldset>
       <div className="policy-floor" data-active={deciding}>
         <label htmlFor="policy-floor">
-          Decide at <strong>{policy.floor}%</strong> sure or more
+          <span className="policy-floor-value">
+            Decide at <strong>{policy.floor}%</strong> sure or more
+          </span>
           <span>The AI&apos;s confidence in its own answer, not the match score.</span>
         </label>
         <input
@@ -118,9 +122,9 @@ function PolicyPanel({ state, dispatch }: { state: DeskState; dispatch: Dispatch
 }
 
 /** One pair in the queue: what the AI said, if it was asked, and who decided. */
-function PairRow({ row, floor, dispatch }: { row: Row; floor: number; dispatch: Dispatch }) {
+function PairRow({ row, policy, dispatch }: { row: Row; policy: Policy; dispatch: Dispatch }) {
   const { pair, answered, outcome } = row;
-  const label = outcomeLabel(outcome, floor);
+  const label = outcomeLabel(outcome, policy.floor);
   const Glyph = outcome.by === null ? null : GLYPH[outcome.call];
   const actions = useRef<HTMLDivElement>(null);
   return (
@@ -132,11 +136,18 @@ function PairRow({ row, floor, dispatch }: { row: Row; floor: number; dispatch: 
           {pair.score}
         </span>
       </p>
-      {/* The answer keeps its lines when no AI was asked, so nothing moves. */}
-      <p className="policy-answer" data-shown={answered}>
-        <span className="policy-answer-head">{answerHeadline(pair)}</span>
-        <span>{pair.ai.reason}</span>
-      </p>
+      {/* The answer and the reason there is none share one cell, so the row
+          keeps its height whether or not the AI was asked. */}
+      <div className="policy-answer-slot">
+        <p className="policy-answer" data-shown={answered}>
+          <span className="policy-answer-head">{answerHeadline(pair)}</span>
+          <span>{pair.ai.reason}</span>
+        </p>
+        <p className="policy-answer" data-kind="unasked" data-shown={!answered}>
+          <span className="policy-answer-head">No AI answer</span>
+          <span>{unaskedReason(policy)}</span>
+        </p>
+      </div>
       <div className="policy-outcome">
         <p className="policy-outcome-label">
           {outcomeLabels(pair).map((ghost) => (
@@ -288,7 +299,7 @@ export function PolicyDesk() {
           </h3>
           <ol className="policy-pairs">
             {rows.map((row) => (
-              <PairRow key={row.pair.id} row={row} floor={state.policy.floor} dispatch={dispatch} />
+              <PairRow key={row.pair.id} row={row} policy={state.policy} dispatch={dispatch} />
             ))}
           </ol>
         </section>
