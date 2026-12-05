@@ -362,7 +362,7 @@ async fn poll_binding(
     // The same gate both hand-driven delivery paths go through, so an
     // auto-ingest cannot land on a suspended tenant the API would have
     // refused. Its reason is logged because this line is its only reader.
-    let (_, delivery_dataset, delivery_config, drop_root) =
+    let (org_row, delivery_dataset, delivery_config, drop_root) =
         match crate::delivery_preconditions(client, &org.name, &dataset.name, source).await {
             Ok(t) => t,
             Err(refusal) => {
@@ -391,33 +391,29 @@ async fn poll_binding(
             return Ok(false);
         }
     };
-    let response = crate::finish_delivery(
+    let landing = land_s3_object(
         client,
-        S3_ACTOR,
-        // A poll is not a request: the run roots its own trace.
-        None,
-        &crate::StagedDelivery {
-            org: &org.name,
-            org_id: &org.id,
+        &S3Object {
+            org: &org_row,
+            dataset: &delivery_dataset,
+            spec: &delivery_config.sources[source],
+            drop_root: &drop_root,
             source,
             delivery_id: &delivery_id,
-            dataset_id: &delivery_dataset.id,
-            drop_root: &drop_root,
-            spec: &delivery_config.sources[source],
+            part: &part,
             bytes,
-            action: "import.s3",
-            client_key: None,
         },
     )
     .await;
-    if !response.status().is_success() {
-        // Commonly the one-active-job index: a run is in flight. Leaving the
-        // cursor alone is the retry — the next poll finds the object new.
+    if landing != S3Landing::Landed {
+        // Leaving the cursor alone is the retry: the next poll finds the
+        // object new, and lands it once whatever stopped it has cleared.
         tracing::warn!(
             er.org = %org.name,
             er.source = %source,
-            http.response.status_code = %response.status(),
-            "s3 ingress could not publish; the cursor stays put so the next poll retries"
+            er.object_key = %drop.key,
+            outcome = ?landing,
+            "s3 ingress did not land an object; the cursor stays put so the next poll retries"
         );
         return Ok(false);
     }
@@ -441,6 +437,61 @@ async fn poll_binding(
         return Ok(false);
     }
     Ok(true)
+}
+
+/// One S3 object downloaded to its staging path, ready to land.
+pub struct S3Object<'a> {
+    pub org: &'a pg::OrgDetail,
+    pub dataset: &'a pg::DatasetDetail,
+    pub spec: &'a er_config::SourceSpec,
+    pub drop_root: &'a str,
+    pub source: &'a str,
+    pub delivery_id: &'a str,
+    /// The staged bytes, at `s3_ingest::staging_path(drop_root, source, delivery_id)`.
+    pub part: &'a Path,
+    pub bytes: u64,
+}
+
+/// What became of one downloaded S3 object.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum S3Landing {
+    /// Published, and its run queued.
+    Landed,
+    /// Refused by the org's record allowance (#1687), with the reason: the
+    /// staged bytes are removed and nothing is queued.
+    Refused(String),
+    /// Publication or the enqueue refused it, with this status — commonly a
+    /// run already in flight.
+    NotPublished(u16),
+}
+
+/// Land one downloaded S3 object: the same publication an upload gets. The
+/// caller advances the cursor only on [`S3Landing::Landed`].
+pub async fn land_s3_object(client: &tokio_postgres::Client, object: &S3Object<'_>) -> S3Landing {
+    let response = crate::finish_delivery(
+        client,
+        S3_ACTOR,
+        // A poll is not a request: the run roots its own trace.
+        None,
+        &crate::StagedDelivery {
+            org: &object.org.name,
+            org_id: &object.org.id,
+            source: object.source,
+            delivery_id: object.delivery_id,
+            dataset_id: &object.dataset.id,
+            drop_root: object.drop_root,
+            spec: object.spec,
+            bytes: object.bytes,
+            action: "import.s3",
+            client_key: None,
+        },
+    )
+    .await;
+    if response.status().is_success() {
+        S3Landing::Landed
+    } else {
+        S3Landing::NotPublished(response.status().as_u16())
+    }
 }
 
 /// The name a generated operator connection takes.
