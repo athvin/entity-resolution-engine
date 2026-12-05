@@ -10,6 +10,7 @@ import {
   Section,
 } from "@/components/marketing/pages/page-kit";
 import { ExampleMapping, ProductScreenshot } from "@/components/marketing/pages/examples";
+import { PipelineBuilder } from "@/components/marketing/scene/pipeline-builder";
 import { SceneBeats, ScrollScene } from "@/components/marketing/scene/scroll-scene";
 import { SplitFigure } from "@/components/marketing/scene/split-figure";
 import { WorkflowStage } from "@/components/marketing/scene/workflow-stage";
@@ -130,6 +131,24 @@ export default function ProductPage() {
             },
           ]}
         />
+      </Section>
+
+      <Section
+        id="pipeline"
+        eyebrow="Build a dataset"
+        title="One dataset. As many sources and destinations as it needs."
+        intro={
+          <p>
+            Accounts takes records from Salesforce on a schedule, from your other systems whenever
+            they push a change, and from the files you upload. Each run turns what has arrived into
+            one golden record per account, and those go out: written back to Salesforce after your
+            approval, read through the API, announced by signed webhook, or exported. Add or remove
+            a piece, choose how often Salesforce is pulled, and play one example day. The records
+            are illustrative; the calls are the ones you would send.
+          </p>
+        }
+      >
+        <PipelineBuilder />
       </Section>
 
       <Section

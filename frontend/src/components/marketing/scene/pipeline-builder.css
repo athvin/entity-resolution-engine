@@ -1,0 +1,531 @@
+/* The pipeline builder on /product (pipeline-builder.tsx). Grayscale with the
+   one accent: a piece in the pipeline is solid, an empty slot is dashed, and
+   the moving light is the brand blue the home flow uses. Every slot keeps its
+   size in both states, so the page never moves as pieces come and go. */
+
+.pipe {
+  --pipe-gap: 56px;
+  display: grid;
+  gap: 24px;
+}
+
+/* ---- the board: sources, the dataset, destinations ---------------------- */
+
+.pipe-board {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 15rem) minmax(0, 1fr);
+  column-gap: var(--pipe-gap);
+  row-gap: 24px;
+  align-items: center;
+}
+.pipe-col {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+.pipe-col-title {
+  margin: 0;
+  color: var(--muted-foreground);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+.pipe-col-title span {
+  margin-left: 6px;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.04em;
+}
+.pipe-slots {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* A slot holds the piece and the button that adds it in one cell. */
+.pipe-slot {
+  display: grid;
+  min-width: 0;
+}
+.pipe-slot > * {
+  grid-area: 1 / 1;
+  min-width: 0;
+}
+.pipe-piece {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas:
+    "name remove"
+    "cadence cadence";
+  gap: 8px 10px;
+  padding: 12px 12px 12px 14px;
+  border: 1px solid var(--foreground);
+  border-radius: 12px;
+  background: var(--card);
+  transition:
+    opacity var(--duration-base) var(--motion-ease-emphasized),
+    transform var(--duration-base) var(--motion-ease-emphasized),
+    visibility 0s linear 0s;
+}
+/* Scaled, never shifted sideways: a hidden piece still counts as overflow, and
+   one pushed past the column's edge widened the whole page on a phone. */
+.pipe-slot[data-on="false"] .pipe-piece {
+  visibility: hidden;
+  opacity: 0;
+  transform: scale(0.96);
+  transition:
+    opacity var(--duration-fast) var(--motion-ease-exit),
+    transform var(--duration-fast) var(--motion-ease-exit),
+    visibility 0s linear var(--duration-fast);
+}
+.pipe-piece-name {
+  grid-area: name;
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.35;
+}
+.pipe-piece-name strong {
+  font-size: 14px;
+  font-weight: 600;
+}
+.pipe-piece-name span {
+  color: var(--muted-foreground);
+  font-size: 12px;
+}
+.pipe-cadence {
+  grid-area: cadence;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.pipe-chip {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  min-height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  color: var(--foreground);
+  font-size: 12px;
+  white-space: nowrap;
+}
+/* What the last run did to a destination: a fixed line, so the card keeps its height. */
+.pipe-status {
+  display: inline-flex;
+  align-items: center;
+  min-height: 28px;
+  color: var(--muted-foreground);
+  font-size: 12px;
+}
+/* A cadence the visitor chooses: the native radio stays in the tab order,
+   its label is what is drawn, and the choice is weight plus a solid ring. */
+.pipe-chip[data-choice] {
+  min-height: 44px;
+  cursor: pointer;
+}
+.pipe-chip input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+}
+.pipe-chip:has(input:checked) {
+  border-color: var(--foreground);
+  background: var(--muted);
+  font-weight: 600;
+}
+.pipe-chip:has(input:focus-visible) {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+.pipe-remove,
+.pipe-add,
+.pipe-play {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 44px;
+  border-radius: 10px;
+  color: var(--foreground);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+.pipe-remove {
+  grid-area: remove;
+  width: 44px;
+  margin: -8px -6px 0 0;
+  border: 0;
+  background: none;
+  color: var(--muted-foreground);
+}
+.pipe-remove:hover {
+  color: var(--foreground);
+}
+.pipe-remove svg,
+.pipe-add svg,
+.pipe-play svg {
+  width: 16px;
+  height: 16px;
+}
+.pipe-add {
+  align-self: stretch;
+  width: 100%;
+  border: 1px dashed var(--border);
+  background: none;
+  color: var(--muted-foreground);
+  transition:
+    opacity var(--duration-base) var(--motion-ease-emphasized),
+    visibility 0s linear 0s;
+}
+.pipe-add:hover:not(:disabled) {
+  border-color: var(--foreground);
+  color: var(--foreground);
+}
+.pipe-slot[data-on="true"] .pipe-add {
+  visibility: hidden;
+  opacity: 0;
+  transition:
+    opacity var(--duration-fast) var(--motion-ease-exit),
+    visibility 0s linear var(--duration-fast);
+}
+.pipe-remove:focus-visible,
+.pipe-add:focus-visible,
+.pipe-play:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+/* Before hydration (or without JavaScript) the controls do nothing, so the
+   ones that only change the pipeline are not shown; the slots keep their size. */
+.pipe:not([data-ready]) .pipe-remove,
+.pipe:not([data-ready]) .pipe-play {
+  visibility: hidden;
+}
+
+/* The wire from a piece to the dataset, across the column gap. A piece that is
+   in the pipeline draws it; the record mark rides it while the day plays. */
+.pipe-wire {
+  position: absolute;
+  top: 50%;
+  left: 100%;
+  width: var(--pipe-gap);
+  height: 1px;
+  background: var(--foreground);
+  transform-origin: left center;
+  pointer-events: none;
+}
+.pipe-out .pipe-wire {
+  right: 100%;
+  left: auto;
+  transform-origin: right center;
+}
+.pipe-record {
+  position: absolute;
+  top: -3px;
+  left: 0;
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--brand);
+  animation: pipe-travel var(--duration-deliberate) var(--motion-ease-emphasized) both;
+}
+@keyframes pipe-travel {
+  from {
+    opacity: 1;
+    transform: translateX(0);
+  }
+  to {
+    opacity: 0;
+    transform: translateX(calc(var(--pipe-gap) - 7px));
+  }
+}
+
+/* ---- the dataset ------------------------------------------------------- */
+
+.pipe-core {
+  display: grid;
+  gap: 6px;
+  padding: 18px;
+  border-radius: 14px;
+  background: var(--foreground);
+  color: var(--background);
+}
+.pipe-core p {
+  margin: 0;
+}
+.pipe-core-eyebrow {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+.pipe-core-name {
+  font-size: 22px;
+  font-weight: 650;
+  line-height: 1.2;
+}
+.pipe-core-grain,
+.pipe-core-last {
+  font-size: 12px;
+}
+.pipe-core-run {
+  display: grid;
+  gap: 4px;
+  margin-top: 6px;
+  font-size: 12px;
+}
+.pipe-core-run select {
+  min-height: 44px;
+  padding: 0 10px;
+  border: 1px solid var(--background);
+  border-radius: 10px;
+  background: var(--foreground);
+  color: var(--background);
+  font: inherit;
+  font-size: 13px;
+}
+.pipe-core-run select:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+.pipe-core-counts {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin: 6px 0 0;
+}
+.pipe-core-counts div {
+  display: grid;
+  gap: 2px;
+}
+.pipe-core-counts dt {
+  font-size: 11px;
+}
+.pipe-core-counts dd {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---- below: one example day, and the calls ----------------------------- */
+
+.pipe-lower {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 24px;
+  align-items: start;
+}
+.pipe-day,
+.pipe-calls {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--card);
+}
+.pipe-day-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+}
+.pipe-day-clock {
+  font-family: var(--font-mono);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.pipe-play {
+  margin-left: auto;
+  padding: 0 12px;
+  border: 1px solid var(--border);
+  background: none;
+}
+.pipe-play:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+@media (prefers-reduced-motion: reduce) {
+  .pipe-play {
+    display: none;
+  }
+  .pipe-record {
+    display: none;
+  }
+  .pipe-piece,
+  .pipe-add,
+  .pipe-call {
+    transition: none;
+  }
+}
+.pipe-lanes {
+  --pipe-name-w: 9.5rem;
+  position: relative;
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.pipe-lane {
+  display: grid;
+  grid-template-columns: var(--pipe-name-w) minmax(0, 1fr);
+  align-items: center;
+  gap: 10px;
+  min-height: 28px;
+}
+.pipe-lane-name {
+  font-size: 12px;
+  font-weight: 600;
+}
+.pipe-lane-name small {
+  display: block;
+  color: var(--muted-foreground);
+  font-size: 11px;
+  font-weight: 400;
+}
+.pipe-lane[data-on="false"] .pipe-lane-name {
+  color: var(--muted-foreground);
+  font-weight: 400;
+}
+.pipe-lane-track {
+  position: relative;
+  height: 20px;
+  border-bottom: 1px solid var(--border);
+}
+.pipe-tick {
+  position: absolute;
+  bottom: 0;
+  left: calc(var(--at) * 100%);
+  width: 7px;
+  height: 7px;
+  margin-left: -3.5px;
+  border: 1px solid var(--foreground);
+  border-radius: 999px;
+  background: var(--card);
+  transform: translateY(50%);
+}
+.pipe-tick[data-landed="true"] {
+  background: var(--foreground);
+}
+.pipe-tick[data-run] {
+  width: 3px;
+  height: 18px;
+  margin-left: -1.5px;
+  border: 0;
+  border-radius: 1px;
+  background: var(--border);
+  transform: none;
+}
+.pipe-tick[data-run][data-landed="true"] {
+  background: var(--foreground);
+}
+/* The day's playhead: one line over every track, moved by the clock. The
+   frame clips what moves inside it — at 24:00 the mover sits a whole track to
+   the right, and even hidden it would otherwise widen the page. */
+.pipe-playhead {
+  position: absolute;
+  top: -4px;
+  bottom: -4px;
+  left: calc(var(--pipe-name-w) + 8px);
+  right: -2px;
+  overflow: hidden;
+  pointer-events: none;
+}
+.pipe-playhead::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 2px;
+  right: 2px;
+  border-left: 2px solid var(--brand);
+  margin-left: -1px;
+  /* A fraction of its own width, which is the track's: no layout per frame. */
+  transform: translateX(calc(var(--pipe-hour) * 100%));
+}
+.pipe:not([data-playing="true"]) .pipe-playhead {
+  visibility: hidden;
+}
+.pipe-day-note {
+  margin: 0;
+  color: var(--muted-foreground);
+  font-size: 12px;
+}
+
+.pipe-call-list {
+  display: grid;
+  align-content: start;
+  gap: 10px;
+  height: 22rem;
+  margin: 0;
+  padding: 0 4px 0 0;
+  overflow-y: auto;
+  list-style: none;
+}
+.pipe-call-list:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+.pipe-call {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--border);
+}
+@starting-style {
+  .pipe-call {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+.pipe-call {
+  transition:
+    opacity var(--duration-base) var(--motion-ease-emphasized),
+    transform var(--duration-base) var(--motion-ease-emphasized);
+}
+.pipe-call-what {
+  font-size: 12px;
+  font-weight: 600;
+}
+.pipe-call-line,
+.pipe-call-body {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.pipe-call-body {
+  color: var(--muted-foreground);
+}
+
+/* ---- narrow screens: one column, wires become the gaps between ---------- */
+
+@media (max-width: 900px) {
+  .pipe-board {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .pipe-wire {
+    display: none;
+  }
+  .pipe-lower {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .pipe-lanes {
+    --pipe-name-w: 6.5rem;
+  }
+}
