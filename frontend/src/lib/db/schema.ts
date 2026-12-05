@@ -20,6 +20,14 @@ export const erweb = pgSchema("erweb");
 
 export const roleEnum = erweb.enum("org_role", ["viewer", "steward", "admin"]);
 
+/** Why a user is a super admin (#1398). `manual` is a grant made by hand — the
+ * operator script, every super admin that predates this column (backfilled by
+ * migration 0010). `google_domain` is the automatic grant to a verified Google
+ * account in the staff domain (#1401), and only that kind is ever revoked
+ * automatically. NULL on a super admin reads as `manual`: the safe default is the
+ * one that never removes access by itself. */
+export const superAdminSourceEnum = erweb.enum("super_admin_source", ["manual", "google_domain"]);
+
 // Nullability is left to each column's own `.notNull()` rather than pinned here.
 // `org_credentials` always has a sealed key so both of its columns declare it;
 // `org_ai_settings` holds one only when the tenant brought a key, and pinning
@@ -36,13 +44,54 @@ export const users = erweb.table(
   {
     id: text("id").primaryKey(),
     email: text("email").notNull(),
-    passwordHash: text("password_hash").notNull(),
+    /** NULL for a user who signed up with Google and never set a password
+     * (#1398). Password login treats it exactly as a wrong password, reset never
+     * mints a token for it, and a password change is refused. */
+    passwordHash: text("password_hash"),
     displayName: text("display_name").notNull(),
     isSuperAdmin: boolean("is_super_admin").notNull().default(false),
+    superAdminSource: superAdminSourceEnum("super_admin_source"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     disabledAt: timestamp("disabled_at", { withTimezone: true }),
+    /** When a self-serve founder accepted the terms (#1402). NULL for everyone
+     * invited or provisioned by an operator. */
+    termsAcceptedAt: timestamp("terms_accepted_at", { withTimezone: true }),
   },
   (table) => [uniqueIndex("users_email_lower_idx").on(table.email)],
+);
+
+/**
+ * "This identity-provider account is that user" (#1398, frontend-design §2.4).
+ *
+ * Keyed on the provider's stable subject — Google's `sub` — and **never** on an
+ * email address: an address can change hands, and matching on it is the
+ * account-takeover vector. The email and hosted domain are recorded as they
+ * were at link time, for audit and support only; nothing authenticates on them.
+ *
+ * A user may hold several identities, and a subject belongs to exactly one user
+ * (the unique index). Deleting the user deletes its identities.
+ */
+export const identities = erweb.table(
+  "identities",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    /** `google` only, for now. */
+    provider: text("provider").notNull(),
+    /** The provider's stable account id (Google `sub`). Never an email. */
+    subject: text("subject").notNull(),
+    emailAtLink: text("email_at_link").notNull(),
+    /** Google's `hd` claim at link time; NULL for a consumer (gmail.com) account. */
+    hdAtLink: text("hd_at_link"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    lastLoginAt: timestamp("last_login_at", { withTimezone: true }),
+  },
+  (table) => [
+    uniqueIndex("identities_provider_subject_idx").on(table.provider, table.subject),
+    index("identities_user_idx").on(table.userId),
+  ],
 );
 
 export const sessions = erweb.table(

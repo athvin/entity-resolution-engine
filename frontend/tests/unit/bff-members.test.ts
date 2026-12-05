@@ -1,3 +1,4 @@
+import { eq } from "drizzle-orm";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 /**
@@ -43,7 +44,9 @@ let seq = 0;
 const fakeHasher = (password: string): Promise<string> => Promise.resolve(`fake-hash:${password}`);
 
 /** A user row, with a unique email per call so cases cannot collide. */
-async function makeUser(overrides: Partial<{ email: string; isSuperAdmin: boolean }> = {}) {
+async function makeUser(
+  overrides: Partial<{ email: string; isSuperAdmin: boolean; passwordHash: string | null }> = {},
+) {
   seq += 1;
   const id = `user-${String(seq).padStart(4, "0")}`;
   const email = overrides.email ?? `user${String(seq)}@acme.dev`;
@@ -52,7 +55,8 @@ async function makeUser(overrides: Partial<{ email: string; isSuperAdmin: boolea
     id,
     email,
     displayName: `User ${String(seq)}`,
-    passwordHash: "argon2-placeholder",
+    passwordHash:
+      overrides.passwordHash === undefined ? "argon2-placeholder" : overrides.passwordHash,
     isSuperAdmin: overrides.isSuperAdmin ?? false,
   });
   return { id, email };
@@ -273,6 +277,22 @@ describe("password resets", () => {
     // not throw for an unknown address, which is what would leak it.
     const result = await members.createPasswordReset("nobody@nowhere.test");
     expect(result).toBeNull();
+  });
+
+  it("mints nothing for an account with no password (Google sign-in only)", async () => {
+    // #1398: the route still answers the same 202, so the request cannot tell a
+    // Google-only account from an unknown address — and no row is written.
+    const user = await makeUser({ email: "google-only@acme.dev", passwordHash: null });
+    await addMember(user.id, "viewer");
+    const result = await members.createPasswordReset("google-only@acme.dev");
+    expect(result).toBeNull();
+
+    const database = await db();
+    const rows = await database
+      .select()
+      .from(schema.passwordResets)
+      .where(eq(schema.passwordResets.userId, user.id));
+    expect(rows).toEqual([]);
   });
 });
 
