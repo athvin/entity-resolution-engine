@@ -30,7 +30,7 @@ statements is read or written only through the engine's own stage SQL, not
 through a typed query function.
 
 <!-- BEGIN GENERATED: entities-index -->
-**78 entities, 397 declared statements.**
+**78 entities, 399 declared statements.**
 
 | Entity | Relation | Store | Key | Natural key | History |
 |---|---|---|---|---|---|
@@ -119,7 +119,7 @@ Declared statements per entity and operation:
 |---|---|---|---|---|
 | `acct_golden_lineage` | 0 | 1 | 0 | 0 |
 | `acct_golden_record` | 0 | 5 | 0 | 0 |
-| `acct_int_std_record` | 0 | 5 | 0 | 0 |
+| `acct_int_std_record` | 0 | 6 | 0 | 0 |
 | `ai_adjudication` | 1 | 3 | 1 | 0 |
 | `ai_usage_record` | 1 | 0 | 0 | 0 |
 | `api_key` | 1 | 2 | 2 | 0 |
@@ -142,7 +142,7 @@ Declared statements per entity and operation:
 | `golden_record` | 0 | 6 | 22 | 0 |
 | `golden_record_override` | 1 | 0 | 0 | 1 |
 | `ingest_batch` | 1 | 2 | 1 | 1 |
-| `int_std_record` | 0 | 5 | 0 | 0 |
+| `int_std_record` | 0 | 6 | 0 | 0 |
 | `job` | 3 | 5 | 10 | 0 |
 | `lake_schema_migration` | 1 | 1 | 0 | 0 |
 | `lead_conversion` | 1 | 3 | 2 | 0 |

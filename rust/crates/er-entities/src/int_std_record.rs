@@ -401,6 +401,67 @@ FROM lake.main.int_std_records AT (VERSION => {snapshot})
         CountRow::from_batches(&batches)
     }
 
+    /// One row of `count_keys`: How many of the given record keys are already standardized records at a pinned snapshot: the records a delivery would NOT add to the org's usage (#1667). The keys cross as one chr(31)-delimited varchar, the lake IN-list idiom.
+    #[derive(Debug, Clone, PartialEq, ::serde::Serialize, ::utoipa::ToSchema)]
+    pub struct CountKeysRow {
+        pub n: Option<i64>,
+    }
+
+    impl CountKeysRow {
+        /// The declared result schema, the compiled-in expected shape.
+        #[must_use]
+        pub fn expected_fields() -> Vec<(&'static str, ::arrow::datatypes::DataType)> {
+            vec![("n", ::arrow::datatypes::DataType::Int64)]
+        }
+
+        /// Convert Arrow batches to typed rows; any shape, type or null
+        /// violation is an `Err`, never a panic.
+        pub fn from_batches(
+            batches: &[::arrow::record_batch::RecordBatch],
+        ) -> ::duckdb::Result<Vec<Self>> {
+            let expected = Self::expected_fields();
+            let mut out = Vec::new();
+            for batch in batches {
+                crate::batch::check_columns(batch, &expected)?;
+                let c0: &::arrow::array::Int64Array = crate::batch::col(batch, 0, "n")?;
+                for i in 0..batch.num_rows() {
+                    out.push(Self {
+                        n: crate::batch::opt_i64(c0, i),
+                    });
+                }
+            }
+            Ok(out)
+        }
+    }
+
+    /// How many of the given record keys are already standardized records at a pinned snapshot: the records a delivery would NOT add to the org's usage (#1667). The keys cross as one chr(31)-delimited varchar, the lake IN-list idiom.
+    pub fn count_keys(
+        conn: &::duckdb::Connection,
+        snapshot: i64,
+        keys: &str,
+    ) -> ::duckdb::Result<Vec<CountKeysRow>> {
+        const SQL: &str = "SELECT count(*) AS n
+FROM lake.main.int_std_records AT (VERSION => {snapshot})
+WHERE record_key IN (SELECT unnest(string_split($1, chr(31))))
+";
+        let __span = ::er_span::sql_span(
+            ::er_span::Store::Lake,
+            "int_std_record",
+            "read",
+            "count_keys",
+            "int_std_records",
+            SQL,
+        );
+        let __entered = __span.enter();
+        let sql = SQL.replace("{snapshot}", &snapshot.to_string());
+        let mut stmt = ::er_span::check(&__span, conn.prepare(&sql))?;
+        let batches = ::er_span::check(&__span, stmt.query_arrow(::duckdb::params![keys]))?
+            .collect::<Vec<_>>();
+        ::er_span::rows(&__span, batches.iter().map(|b| b.num_rows() as u64).sum());
+        drop(__entered);
+        CountKeysRow::from_batches(&batches)
+    }
+
     /// One row of `junk_stale_counts`: Junk (present-but-invalid email/phone) and stale (freshness older than the window) counts over the standardized records at a pinned snapshot (the data-quality rates).
     #[derive(Debug, Clone, PartialEq, ::serde::Serialize, ::utoipa::ToSchema)]
     pub struct JunkStaleCountsRow {

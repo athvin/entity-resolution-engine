@@ -7116,6 +7116,115 @@ fn allowance_refusal_detail(org: &str, plan: Option<&str>, records: i64, allowan
     }
 }
 
+/// The 402 `detail` for a delivery that would take its org PAST its limit
+/// (#1667): what is held, what the delivery would add, and the plan's limit.
+fn delivery_refusal_detail(
+    org: &str,
+    plan: Option<&str>,
+    held: i64,
+    adding: i64,
+    allowance: i64,
+) -> String {
+    if plan == Some(FREE_PLAN) {
+        format!(
+            "Free plan — {allowance} records: org '{org}' holds {held} connected records and \
+             this delivery would add {adding} more, past the {allowance} the free plan \
+             includes, so it is refused and nothing is queued. Reads, reviews and exports \
+             continue. To upgrade, contact {UPGRADE_CONTACT}. See GET /v1/orgs/{org}/usage"
+        )
+    } else {
+        format!(
+            "org '{org}' holds {held} connected records and this delivery would add {adding} \
+             more, past its allowance of {allowance} and the {ALLOWANCE_BUFFER_PERCENT}% \
+             buffer above it (to {}), so it is refused and nothing is queued. Send fewer \
+             records, or raise the allowance. Reads, reviews and exports continue. \
+             See GET /v1/orgs/{org}/usage",
+            refusal_limit(allowance)
+        )
+    }
+}
+
+/// Would `adding` records take an org holding `held` past `limit`? Landing
+/// exactly ON the limit is allowed: the free plan holds its 200.
+#[must_use]
+fn passes_limit(held: i64, adding: i64, limit: i64) -> bool {
+    held.saturating_add(adding.max(0)) > limit
+}
+
+/// A staged delivery's rows, read as ingest reads them (`er_ingest::landing`:
+/// the `csv` crate's defaults, a header row naming the columns) — the upper
+/// bound on the records it can add. `None` when the bytes are not such a CSV:
+/// the run refuses them with its own reason, and the allowance does not guess.
+fn staged_rows(path: &std::path::Path) -> Option<i64> {
+    let mut reader = csv::Reader::from_path(path).ok()?;
+    reader.headers().ok()?;
+    let mut rows: i64 = 0;
+    let mut record = csv::StringRecord::new();
+    while reader.read_record(&mut record).ok()? {
+        rows = rows.saturating_add(1);
+    }
+    Some(rows)
+}
+
+/// A staged delivery's distinct record ids: the values of its source's
+/// record-id column, which ingest keys each record by. `None` when the bytes
+/// are not such a CSV, or carry no record-id column.
+fn staged_record_ids(path: &std::path::Path, record_id_column: &str) -> Option<BTreeSet<String>> {
+    let mut reader = csv::Reader::from_path(path).ok()?;
+    let at = reader
+        .headers()
+        .ok()?
+        .iter()
+        .position(|h| h == record_id_column)?;
+    let mut ids = BTreeSet::new();
+    let mut record = csv::StringRecord::new();
+    while reader.read_record(&mut record).ok()? {
+        ids.insert(record.get(at)?.to_owned());
+    }
+    Some(ids)
+}
+
+#[cfg(test)]
+mod delivery_count_tests {
+    use super::{passes_limit, staged_record_ids, staged_rows};
+
+    fn staged(content: &str) -> tempfile::NamedTempFile {
+        use std::io::Write;
+        let mut file = tempfile::NamedTempFile::new().unwrap();
+        file.write_all(content.as_bytes()).unwrap();
+        file
+    }
+
+    #[test]
+    fn landing_on_the_limit_is_allowed_and_one_past_it_is_not() {
+        assert!(!passes_limit(150, 50, 200));
+        assert!(passes_limit(150, 51, 200));
+        assert!(!passes_limit(0, 200, 200));
+        assert!(passes_limit(0, 201, 200));
+        assert!(!passes_limit(i64::MAX, -5, i64::MAX));
+    }
+
+    #[test]
+    fn a_delivery_is_counted_by_its_distinct_record_ids() {
+        let file = staged("crm_id,name\nC1,\"Chen, R\"\nC2,Priya\nC1,again\n");
+        assert_eq!(staged_rows(file.path()), Some(3));
+        let ids = staged_record_ids(file.path(), "crm_id").unwrap();
+        assert_eq!(ids.into_iter().collect::<Vec<_>>(), ["C1", "C2"]);
+    }
+
+    #[test]
+    fn bytes_that_are_not_the_sources_csv_are_not_counted() {
+        let file = staged("name\nChen\n");
+        assert_eq!(staged_record_ids(file.path(), "crm_id"), None);
+        let ragged = staged("crm_id,name\nC1\n");
+        assert_eq!(staged_rows(ragged.path()), None);
+        assert_eq!(
+            staged_rows(std::path::Path::new("/nonexistent/x.csv")),
+            None
+        );
+    }
+}
+
 #[cfg(test)]
 mod source_priority_tier_tests {
     use super::{config_changed_blocks, tier_for};
@@ -7153,8 +7262,28 @@ mod source_priority_tier_tests {
 #[cfg(test)]
 mod allowance_buffer_tests {
     use super::{
-        FREE_PLAN, FREE_PLAN_RECORDS, allowance_refusal_detail, plan_refusal_limit, refusal_limit,
+        FREE_PLAN, FREE_PLAN_RECORDS, allowance_refusal_detail, delivery_refusal_detail,
+        plan_refusal_limit, refusal_limit,
     };
+
+    #[test]
+    fn a_delivery_past_the_free_plan_is_refused_in_the_plans_words() {
+        let detail = delivery_refusal_detail("acme", Some(FREE_PLAN), 46, 155, 200);
+        assert!(detail.starts_with("Free plan — 200 records: "), "{detail}");
+        assert!(detail.contains("holds 46 connected records"), "{detail}");
+        assert!(detail.contains("would add 155 more"), "{detail}");
+        assert!(detail.contains("nothing is queued"), "{detail}");
+        assert!(detail.contains("contact sales@dupezero.com"), "{detail}");
+        assert!(!detail.contains("buffer"), "{detail}");
+    }
+
+    #[test]
+    fn a_delivery_past_an_operator_allowance_names_the_buffer() {
+        let detail = delivery_refusal_detail("acme", None, 900, 300, 1_000);
+        assert!(detail.contains("would add 300 more"), "{detail}");
+        assert!(detail.contains("10% buffer above it (to 1100)"), "{detail}");
+        assert!(!detail.contains("Free plan"), "{detail}");
+    }
 
     #[test]
     fn the_free_plan_refuses_at_its_allowance_with_no_buffer() {
@@ -7292,6 +7421,87 @@ async fn allowance_refusal(
                 usage.records,
                 allowance,
             ),
+        )
+    })
+}
+
+/// The 402 for a staged delivery that would take its org PAST its refusal
+/// limit (#1667), checked once the delivery's bytes are known and before
+/// anything is published or queued. Without it the limit was checked only
+/// against what the org already held, so one large delivery — a free
+/// workspace's first, say — landed in full however far past the limit it went.
+///
+/// A delivery is judged by what it would ADD: its distinct record ids, less
+/// those the dataset already holds, because a re-delivered record is one
+/// record. The same rule holds for every plan; only the limit differs (the
+/// free plan's is its allowance, any other's the allowance plus its buffer).
+/// It is refused whole, never partly accepted, because a delivery is one
+/// immutable file consumed by one run. Fails open, as `allowance_refusal`
+/// does: bytes that cannot be counted, or a lake that cannot be read, never
+/// block a customer's data — the run reports a malformed file itself.
+async fn staged_delivery_refusal(
+    client: &tokio_postgres::Client,
+    org_row: &pg::OrgDetail,
+    d: &pg::DatasetDetail,
+    source: &str,
+    spec: &er_config::SourceSpec,
+    staged: &str,
+) -> Option<axum::response::Response> {
+    let allowance = org_row.record_allowance?;
+    let plan = org_row.plan.as_deref();
+    let Ok(usage) = measure_usage(client, org_row).await else {
+        tracing::warn!(er.org = %org_row.name, "usage could not be measured; the delivery is accepted");
+        return None;
+    };
+    if usage.at_limit {
+        return Some(detail_err(
+            StatusCode::PAYMENT_REQUIRED,
+            allowance_refusal_detail(&org_row.name, plan, usage.records, allowance),
+        ));
+    }
+    let limit = plan_refusal_limit(plan, allowance);
+    // Its rows bound what it can add; only past the limit is it worth asking
+    // which of its records the dataset already holds.
+    let path = std::path::PathBuf::from(staged);
+    let rows = er_obs::spawn_blocking_in_span({
+        let path = path.clone();
+        move || staged_rows(&path)
+    })
+    .await
+    .ok()
+    .flatten()?;
+    if !passes_limit(usage.records, rows, limit) {
+        return None;
+    }
+    let column = spec.record_id_column.clone();
+    let ids = er_obs::spawn_blocking_in_span(move || staged_record_ids(&path, &column))
+        .await
+        .ok()
+        .flatten()?;
+    let delivered = i64::try_from(ids.len()).unwrap_or(i64::MAX);
+    let keys = ids
+        .iter()
+        .filter_map(|id| er_ids::record_key(source, id).ok())
+        .collect::<Vec<_>>()
+        .join("\u{1f}");
+    let account = d.entity_type == "account";
+    let held = match with_dataset_lake(d.clone(), move |session, _| {
+        read::held_record_keys(session, account, &keys)
+    })
+    .await
+    {
+        Ok(Ok(n)) => n,
+        Ok(Err(e)) => {
+            tracing::warn!(er.org = %org_row.name, error = %e, "a delivery's held records could not be counted; it is accepted");
+            return None;
+        }
+        Err(_) => return None,
+    };
+    let adding = delivered.saturating_sub(held).max(0);
+    passes_limit(usage.records, adding, limit).then(|| {
+        detail_err(
+            StatusCode::PAYMENT_REQUIRED,
+            delivery_refusal_detail(&org_row.name, plan, usage.records, adding, allowance),
         )
     })
 }
@@ -10973,9 +11183,6 @@ async fn push_records(
             Ok(t) => t,
             Err(r) => return r.into_response(),
         };
-    if let Some(refused) = allowance_refusal(&client, &org_row).await {
-        return refused;
-    }
     let spec = &config.sources[&body.source];
 
     // The columns this source declares, in a stable order: its record id, its
@@ -11024,6 +11231,14 @@ async fn push_records(
             StatusCode::SERVICE_UNAVAILABLE,
             format!("cannot write into {drop_root}: {e}"),
         );
+    }
+    // Judged by what it would add to the org's records (#1667), so one push
+    // cannot carry an org past its limit; refused whole, nothing queued.
+    if let Some(refused) =
+        staged_delivery_refusal(&client, &org_row, &d, &body.source, spec, &temp_path).await
+    {
+        let _ = tokio::fs::remove_file(&temp_path).await;
+        return refused;
     }
     finish_delivery(
         &client,
@@ -11215,6 +11430,21 @@ async fn upload_import(
             "a file part named 'file' is required",
         );
     };
+    // The check above refuses an org already at its limit before 256 MiB is
+    // streamed; this one judges the file by what it would add (#1667).
+    if let Some(refused) = staged_delivery_refusal(
+        &client,
+        &org_row,
+        &d,
+        source,
+        &config.sources[source],
+        &temp_path,
+    )
+    .await
+    {
+        let _ = tokio::fs::remove_file(&temp_path).await;
+        return refused;
+    }
     finish_delivery(
         &client,
         &principal.actor,
@@ -11582,6 +11812,22 @@ async fn complete_upload(
         Ok(Ok(())) => {}
         Ok(Err(e)) => return upload_err(&e),
         Err(_) => return detail_err(StatusCode::SERVICE_UNAVAILABLE, "upload storage failed"),
+    }
+    // Opening the session could not know the file's records; the assembled
+    // file is judged by what it would add (#1667). The parts are kept, so the
+    // same upload completes once the allowance allows it.
+    if let Some(refused) = staged_delivery_refusal(
+        &client,
+        &org_row,
+        &d,
+        &session.source,
+        &config.sources[&session.source],
+        &staged,
+    )
+    .await
+    {
+        let _ = tokio::fs::remove_file(&staged).await;
+        return refused;
     }
     // The upload id is the delivery's idempotency key: a second complete —
     // a retry after a lost response — converges on the first's receipt.

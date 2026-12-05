@@ -679,7 +679,7 @@ Content-Type: application/json
                 ],
                 [
                   "402",
-                  "The organization reached its record allowance; deliveries resume once it is raised.",
+                  "The delivery would take the organization past its record allowance; send fewer records, or deliveries resume once it is raised.",
                 ],
                 ["413", "Reduce the delivery size to the configured cap."],
                 ["422", "Correct the request, configuration, or cursor."],
@@ -740,16 +740,19 @@ Content-Type: application/json
             Each organization has a record allowance from its plan and, outside the free plan, a
             soft buffer of 10% above it. Past the allowance, deliveries are still accepted and the
             usage read reports <code>over_allowance</code> and the <code>limit</code> where refusals
-            start. Once the total reaches that limit, new deliveries — JSON pushes, file imports and
-            uploads — are refused with <strong>402</strong> and a <code>detail</code> naming the
-            total, the allowance and the limit. Nothing else stops: reads, reviews, corrections and
-            exports continue, and data already accepted keeps resolving. Raising the allowance
-            restores deliveries at once.
+            start. A delivery — a JSON push, a file import or a completed upload — that would take
+            the total past that limit is refused whole with <strong>402</strong> and a{" "}
+            <code>detail</code> naming the total, what the delivery would add and the limit, and
+            nothing is queued. A delivery is judged by the records it would add: one the dataset
+            already holds counts once, however often it is re-delivered. Nothing else stops: reads,
+            reviews, corrections and exports continue, and data already accepted keeps resolving.
+            Raising the allowance restores deliveries at once.
           </p>
           <p>
             The free plan has no buffer. A workspace on it holds {FREE_PLAN_RECORDS} records, its{" "}
-            <code>limit</code> is its allowance, and once it holds {FREE_PLAN_RECORDS} the next
-            delivery is refused with a <strong>402</strong> that names the plan and how to upgrade.
+            <code>limit</code> is its allowance, and a delivery that would take it past{" "}
+            {FREE_PLAN_RECORDS} — its first included — is refused with a <strong>402</strong> that
+            names the plan and how to upgrade.
           </p>
           <p>
             The web application’s usage panel meters AI calls and token units; those counts are not

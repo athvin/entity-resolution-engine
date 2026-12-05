@@ -14397,6 +14397,9 @@
           "401": {
             "$ref": "#/components/responses/Error401"
           },
+          "402": {
+            "$ref": "#/components/responses/Error402"
+          },
           "403": {
             "$ref": "#/components/responses/Error403"
           },

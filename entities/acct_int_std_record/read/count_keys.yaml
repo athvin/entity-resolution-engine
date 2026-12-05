@@ -1,0 +1,9 @@
+kind: statement
+operation: read
+description: "How many of the given record keys are already standardized Account records at a pinned snapshot: the records a delivery would NOT add to the org's usage (#1667). The keys cross as one chr(31)-delimited varchar, the lake IN-list idiom."
+mode: partial
+params:
+  - { name: snapshot, type: bigint }
+  - { name: keys, type: varchar }
+returns:
+  - { name: n, type: bigint }
