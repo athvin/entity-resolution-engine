@@ -1,0 +1,7 @@
+kind: statement
+operation: delete
+mode: partial
+description: "Clear one profile run's findings before its fresh set is written. A run is keyed on its corpus digest, so re-profiling unchanged rows lands on the same run — and the MERGE alone would only ever add or update, leaving a finding the new pass no longer makes (a record key that has since been changed in the config, a drift that has settled) attached to the run as if it still held."
+params:
+  - { name: profile_run_id, type: varchar }
+returns: none

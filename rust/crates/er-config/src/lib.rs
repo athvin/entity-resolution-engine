@@ -1256,6 +1256,98 @@ pub fn normalize(mut config: Config) -> Config {
     config
 }
 
+/// The attributes each source's mapping names MORE THAN ONCE in the document
+/// text, keyed by source, each with every column the document gave it in
+/// document order (#1612).
+///
+/// [`SourceSpec::columns`] cannot carry this: a YAML map that repeats a key
+/// still parses, and the map keeps the LAST entry — so `email: Email` followed
+/// by `email: WorkEmail` loads as the work address alone, with no error, and
+/// the parsed config is the one thing that cannot say what was lost. This reads
+/// the `sources` block as ordered pairs instead, before anything collapses
+/// them.
+///
+/// Deliberately separate from [`load_config_str`] rather than a refusal inside
+/// it: the loader also reads every published config at run time, and a
+/// document that has been running with a repeated key must keep running until
+/// someone publishes a fix. Validation and publish call this and refuse; the
+/// dispatcher does not. A document that does not parse returns nothing — the
+/// loader's own error is the one to report.
+#[must_use]
+pub fn repeated_source_attributes(yaml: &str) -> BTreeMap<String, Vec<(String, Vec<String>)>> {
+    let Ok(doc) = serde_norway::from_str::<raw_mapping::Doc>(yaml) else {
+        return BTreeMap::new();
+    };
+    let mut out = BTreeMap::new();
+    for (source, spec) in doc.sources.0 {
+        let mut by_attribute: IndexMap<String, Vec<String>> = IndexMap::new();
+        for (attribute, column) in spec.columns.0 {
+            by_attribute.entry(attribute).or_default().push(column);
+        }
+        let repeated: Vec<(String, Vec<String>)> = by_attribute
+            .into_iter()
+            .filter(|(_, columns)| columns.len() > 1)
+            .collect();
+        if !repeated.is_empty() {
+            out.insert(source, repeated);
+        }
+    }
+    out
+}
+
+/// The `sources` block read as ordered pairs, keeping every repeated key.
+mod raw_mapping {
+    use std::fmt;
+    use std::marker::PhantomData;
+
+    use serde::Deserialize;
+    use serde::de::{Deserializer, MapAccess, Visitor};
+
+    #[derive(Deserialize)]
+    pub struct Doc {
+        #[serde(default)]
+        pub sources: Pairs<Source>,
+    }
+
+    #[derive(Deserialize)]
+    pub struct Source {
+        #[serde(default)]
+        pub columns: Pairs<String>,
+    }
+
+    /// A YAML map as the list of entries it was written as.
+    pub struct Pairs<V>(pub Vec<(String, V)>);
+
+    impl<V> Default for Pairs<V> {
+        fn default() -> Self {
+            Self(Vec::new())
+        }
+    }
+
+    impl<'de, V: Deserialize<'de>> Deserialize<'de> for Pairs<V> {
+        fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+            struct PairVisitor<V>(PhantomData<V>);
+            impl<'de, V: Deserialize<'de>> Visitor<'de> for PairVisitor<V> {
+                type Value = Pairs<V>;
+                fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                    f.write_str("a map")
+                }
+                fn visit_unit<E>(self) -> Result<Self::Value, E> {
+                    Ok(Pairs(Vec::new()))
+                }
+                fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                    let mut entries = Vec::new();
+                    while let Some((key, value)) = map.next_entry::<String, V>()? {
+                        entries.push((key, value));
+                    }
+                    Ok(Pairs(entries))
+                }
+            }
+            deserializer.deserialize_map(PairVisitor(PhantomData))
+        }
+    }
+}
+
 /// Parse an S6 document from YAML text and apply S6.1 normalization — the form
 /// `config_hash` is computed over. (Full V1–V16 validation is not yet ported.)
 pub fn load_config_str(yaml: &str) -> Result<Config, ConfigError> {
@@ -1390,6 +1482,44 @@ mod tests {
     use super::*;
 
     const DEFAULT_YAML: &str = include_str!("../tests/fixtures/default.yaml");
+
+    /// #1612: a mapping that names an attribute twice still loads, keeping the
+    /// last column — so the repeat is read from the text, where it survives.
+    #[test]
+    fn a_repeated_mapping_key_is_read_from_the_text_the_loader_collapses() {
+        assert!(repeated_source_attributes(DEFAULT_YAML).is_empty());
+        let (source, spec) = load_config_str(DEFAULT_YAML)
+            .unwrap()
+            .sources
+            .into_iter()
+            .next()
+            .unwrap();
+        let email = spec.columns["email"].clone();
+        let line = DEFAULT_YAML
+            .lines()
+            .find(|l| l.trim_start().starts_with("email:") && l.trim_end().ends_with(&email))
+            .expect("the fixture maps email on its own line");
+        let indent = &line[..line.len() - line.trim_start().len()];
+        let doubled = DEFAULT_YAML.replacen(
+            &format!("{line}\n"),
+            &format!("{line}\n{indent}email: work_email\n"),
+            1,
+        );
+        // The loader accepts it and keeps the last column, silently.
+        let loaded = load_config_str(&doubled).unwrap();
+        assert_eq!(loaded.sources[&source].columns["email"], "work_email");
+        // The text still says what was lost.
+        let repeated = repeated_source_attributes(&doubled);
+        assert_eq!(
+            repeated.get(&source),
+            Some(&vec![(
+                "email".to_string(),
+                vec![email, "work_email".to_string()]
+            )]),
+            "{repeated:?}"
+        );
+        assert!(repeated_source_attributes("sources: [").is_empty());
+    }
 
     #[test]
     fn ignore_words_renders_a_token_filter_against_the_seeded_map() {

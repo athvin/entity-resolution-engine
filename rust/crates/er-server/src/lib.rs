@@ -4289,6 +4289,107 @@ struct ConfigValidation {
     tier: Option<String>,
     /// The top-level blocks that differ from the active config.
     changed_blocks: Vec<String>,
+    /// Each source checked against the dataset's grain — its record key, its
+    /// mapping and how many rows its latest delivery carries per entity
+    /// (#1612). A `blocking` finding is also listed in `problems` and makes the
+    /// document invalid; the rest are advisory.
+    findings: Vec<SourceFinding>,
+}
+
+/// One source checked against its dataset's grain (`config/validate`, #1612).
+///
+/// The codes are the profile-findings registry's (P013–P017), the same ones a
+/// raw profile of the source stores, so a finding seen at validation and the
+/// one on the source's profile are the same rule saying the same thing.
+#[derive(Debug, Clone, PartialEq, Serialize, utoipa::ToSchema)]
+struct SourceFinding {
+    /// The config source it is about.
+    source: String,
+    /// The registry code, e.g. `P013`.
+    code: String,
+    /// `error`, `warning` or `info`.
+    severity: String,
+    /// True when the finding makes the document invalid: publish refuses it.
+    blocking: bool,
+    /// The delivered column, or the attribute, it is about.
+    column_name: String,
+    /// One sentence carrying its numbers and its remedy.
+    message: String,
+    /// The measurements behind the message: counts and column names, never
+    /// a delivered value.
+    detail: Value,
+}
+
+/// Check every source of a candidate config against the dataset's grain.
+///
+/// Two inputs, because neither alone can see everything: the document TEXT,
+/// for a mapping that names an attribute twice (the parsed config has already
+/// kept only the last column), and each source's latest delivery in the
+/// dataset's lake, for its record key and its rows per entity.
+///
+/// The lake half is best-effort and fails OPEN: a dataset with no deliveries
+/// yet, or a lake that cannot be opened right now, is measured as "not
+/// delivered" and the delivery rules stay silent. A gate that refused every
+/// publish while the lake was unreachable would block the tenant for an outage
+/// that is not theirs. Logged, so a silent result and a failed read remain
+/// distinguishable.
+async fn config_grain_findings(
+    d: &pg::DatasetDetail,
+    config: &Config,
+    yaml: &str,
+) -> Vec<SourceFinding> {
+    let repeated = er_config::repeated_source_attributes(yaml);
+    let grain = er_cli::grain::grain_of(config.entity_type);
+    let sources: Vec<(String, er_config::SourceSpec)> = config
+        .sources
+        .iter()
+        .map(|(name, spec)| (name.clone(), spec.clone()))
+        .collect();
+    let measure = sources.clone();
+    let dataset = d.name.clone();
+    let deliveries = with_dataset_lake(d.clone(), move |session, _| {
+        let Ok(snapshot) = session.latest_snapshot_version() else {
+            return std::collections::BTreeMap::new();
+        };
+        let mut out = std::collections::BTreeMap::new();
+        for (name, spec) in &measure {
+            match er_cli::grain::measure_delivery(session, snapshot, name, spec, grain) {
+                Ok(Some(delivery)) => {
+                    out.insert(name.clone(), delivery);
+                }
+                Ok(None) => {}
+                Err(e) => tracing::warn!(
+                    er.dataset = %dataset, source = %name, error = %format!("{e:#}"),
+                    "measuring a source against its grain failed"
+                ),
+            }
+        }
+        out
+    })
+    .await
+    .unwrap_or_default();
+    let mut findings = Vec::new();
+    for (name, spec) in &sources {
+        let repeated = repeated.get(name).map_or(&[][..], Vec::as_slice);
+        for f in er_cli::grain::source_findings(grain, name, spec, repeated, deliveries.get(name)) {
+            findings.push(SourceFinding {
+                source: name.clone(),
+                code: f.code.0.to_string(),
+                severity: f.severity.as_str().to_string(),
+                blocking: f.blocks,
+                column_name: f.column_name,
+                message: f.message,
+                detail: f.detail,
+            });
+        }
+    }
+    findings
+}
+
+/// A blocking grain finding as a `problems` entry: the source, the sentence
+/// and the code to look up.
+fn grain_problem(f: &SourceFinding) -> String {
+    format!("source `{}`: {} ({})", f.source, f.message, f.code)
 }
 
 /// Admin+: validate a candidate config against a dataset without storing it
@@ -4330,6 +4431,7 @@ async fn validate_config(
                 config_hash: None,
                 tier: None,
                 changed_blocks: Vec::new(),
+                findings: Vec::new(),
             })
             .into_response();
         }
@@ -4346,12 +4448,17 @@ async fn validate_config(
             preflight.operator_only
         ));
     }
+    // The grain checks publish runs too, so a dry run cannot pass what publish
+    // then refuses.
+    let findings = config_grain_findings(&d, &config, &body.yaml).await;
+    problems.extend(findings.iter().filter(|f| f.blocking).map(grain_problem));
     Json(ConfigValidation {
         valid: problems.is_empty(),
         problems,
         config_hash: Some(config_hash(&config)),
         tier: preflight.tier.map(str::to_string),
         changed_blocks: preflight.changed,
+        findings,
     })
     .into_response()
 }
@@ -4437,6 +4544,26 @@ async fn publish_config_version(
             format!(
                 "blocks {:?} are operator-only; publish refused",
                 preflight.operator_only
+            ),
+        );
+    }
+    // A source whose record key would lose rows, or whose mapping names an
+    // attribute twice, is refused here — before any version is published or
+    // any rebuild queued (#1612). The advisory grain findings are left to
+    // `config/validate` and the source's profile: they describe the data, and
+    // a publish is not the place to argue with it.
+    let blocking: Vec<String> = config_grain_findings(&d, &new_config, &detail.yaml)
+        .await
+        .iter()
+        .filter(|f| f.blocking)
+        .map(grain_problem)
+        .collect();
+    if !blocking.is_empty() {
+        return detail_err(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            format!(
+                "the config cannot be published as written: {}",
+                blocking.join("; ")
             ),
         );
     }

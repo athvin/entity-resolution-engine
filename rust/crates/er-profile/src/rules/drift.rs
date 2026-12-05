@@ -70,6 +70,7 @@ impl CorpusRule for FillRateDropped {
             conforming: P011_GOOD,
             violating: P011_BAD,
             severity: Severity::Warning,
+            blocks: false,
         }
     }
 
@@ -150,6 +151,7 @@ impl CorpusRule for ColumnSetChanged {
             conforming: P012_GOOD,
             violating: P012_BAD,
             severity: Severity::Warning,
+            blocks: false,
         }
     }
 

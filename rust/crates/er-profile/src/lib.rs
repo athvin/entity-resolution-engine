@@ -44,9 +44,11 @@ impl std::fmt::Display for Code {
 
 /// How loudly a finding should present.
 ///
-/// Deliberately not a gate: nothing here refuses a corpus. A profile describes
-/// what is there, and the decision about whether a 70%-empty column is a defect
+/// Not a gate by itself: severity says how much a finding should interrupt, and
+/// a profile describes what is there — whether a 70%-empty column is a defect
 /// or simply how that source works belongs to the person who owns the data.
+/// The one exception is declared separately, as [`RuleInfo::blocks`], so that
+/// "loud" and "refused" can never be confused for each other.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Severity {
     /// Something that will produce wrong results if left alone.
@@ -88,6 +90,17 @@ pub struct RuleInfo {
     /// A column this rule fires on.
     pub violating: &'static str,
     pub severity: Severity,
+    /// Whether a finding from this rule refuses a config before a run is queued
+    /// (`config/validate` reports it invalid and publish answers 422).
+    ///
+    /// Only the source-grain rules that predict LOST INPUT set it: a record key
+    /// that repeats or is blank makes two delivered rows collapse into one, or
+    /// a row unaddressable, and a mapping that names an attribute twice has
+    /// one of its columns silently discarded — none with an error anywhere
+    /// afterwards. Everything else — every column rule, every corpus rule — is
+    /// advisory however severe, because what it predicts is a worse match, not
+    /// a missing record.
+    pub blocks: bool,
 }
 
 /// One observation about one subject.
@@ -101,6 +114,8 @@ pub struct Finding {
     pub message: String,
     /// The measurements behind the message.
     pub detail: serde_json::Value,
+    /// Copied from the rule's [`RuleInfo::blocks`].
+    pub blocks: bool,
 }
 
 impl Finding {
@@ -117,6 +132,7 @@ impl Finding {
             column_name: column_name.into(),
             message: message.into(),
             detail,
+            blocks: info.blocks,
         }
     }
 }
@@ -225,6 +241,37 @@ pub trait CorpusRule: Sync {
     fn check(&self, ctx: &CorpusContext<'_>) -> Vec<Finding>;
 }
 
+pub use rules::grain::{DeliveryMeasure, Grain, GrainColumnMeasure, GrainContext};
+
+/// A rule that judges one SOURCE against the dataset's grain — what one golden
+/// record is — rather than a column or the corpus.
+///
+/// A third kind because neither of the others can ask the question. "Is the
+/// record key unique?" needs to know which column the config CALLS the key,
+/// and "is this export one row per account?" needs to know the dataset
+/// resolves accounts; a column rule sees neither. So unlike the rest of the
+/// registry these rules read the source's mapping — which is still a literal
+/// in a fixture, since a [`GrainContext`] is plain data.
+pub trait GrainRule: Sync {
+    fn info(&self) -> RuleInfo;
+    fn check(&self, ctx: &GrainContext<'_>) -> Vec<Finding>;
+}
+
+/// Run every source-grain rule over one source, in code order.
+///
+/// Separate from [`findings_against`] because its input is a different thing:
+/// a source's mapping and its latest delivery, not a profile's column shapes.
+/// A caller with no delivery measured passes `delivery: None` and gets only the
+/// rules that read the mapping alone — never a "the key is unique" verdict on
+/// rows nobody counted.
+#[must_use]
+pub fn grain_findings(ctx: &GrainContext<'_>) -> Vec<Finding> {
+    rules::grain_rules()
+        .iter()
+        .flat_map(|rule| rule.check(ctx))
+        .collect()
+}
+
 /// Run every registered rule over every column, in code order within a column.
 ///
 /// Column order follows the input, so a caller that sorted its columns gets
@@ -287,6 +334,7 @@ pub fn findings_against(
 pub fn rule_infos() -> Vec<RuleInfo> {
     let mut infos: Vec<RuleInfo> = rules::column_rules().iter().map(|r| r.info()).collect();
     infos.extend(rules::corpus_rules().iter().map(|r| r.info()));
+    infos.extend(rules::grain_rules().iter().map(|r| r.info()));
     infos.sort_by_key(|i| i.code.number());
     infos
 }
@@ -305,9 +353,11 @@ pub fn reference_markdown() -> String {
     );
     out.push_str(
         "A profile describes a corpus; a finding says what about it is worth acting on. \
-         Nothing here refuses or gates a dataset — whether a 70%-empty column is a defect \
-         or simply how that source works is the data owner's call, so every rule reports \
-         and none blocks.\n\n",
+         Almost nothing here refuses a dataset — whether a 70%-empty column is a defect \
+         or simply how that source works is the data owner's call, so a rule reports \
+         rather than blocks. The exception is a source whose record key would lose rows \
+         (a repeated or blank key): those rules are marked **blocks**, and \
+         `config/validate` and publish refuse the config until the key is fixed.\n\n",
     );
     // Required of any skill reference over 100 lines by
     // `scripts/skills-check.sh`, and emitted from the registry for the same
@@ -315,12 +365,19 @@ pub fn reference_markdown() -> String {
     // sections it indexes is worse than no index.
     out.push_str("## Contents\n\n");
     out.push_str("| Code | Severity | Invariant |\n|---|---|---|\n");
+    let severity = |info: &RuleInfo| {
+        if info.blocks {
+            format!("{}, blocks", info.severity.as_str())
+        } else {
+            info.severity.as_str().to_string()
+        }
+    };
     for info in rule_infos() {
         let _ = writeln!(
             out,
             "| {} | {} | {} |",
             info.code,
-            info.severity.as_str(),
+            severity(&info),
             info.title
         );
     }
@@ -330,7 +387,7 @@ pub fn reference_markdown() -> String {
             "\n## {} — {}\n\n*{}*\n\n{}\n\n**Quiet on:** {}\n\n**Fires on:** {}\n",
             info.code,
             info.title,
-            info.severity.as_str(),
+            severity(&info),
             info.explain,
             info.conforming,
             info.violating

@@ -1080,7 +1080,12 @@ impl Task<Session> for ProfileCorpus {
             .and_then(serde_json::Value::as_str)
             == Some("account");
         let captured_at = crate::dispatcher::fmt_epoch(crate::dispatcher::unix_now());
-        match request.run(ctx.session, account, &captured_at) {
+        // The published config, when there is one, so a raw profile also
+        // checks its source against the dataset's record key, mapping and
+        // grain (#1612). Optional rather than required: a dataset that has
+        // not published yet still deserves its column shapes.
+        let config = published_config(&ctx.order.lake_env).ok();
+        match request.run_with_config(ctx.session, account, &captured_at, config.as_ref()) {
             Ok(report) => Ok(Outcome::Done(
                 LakeRef::new(report.snapshot, report.column_count),
                 er_dag::Counters(serde_json::json!({
