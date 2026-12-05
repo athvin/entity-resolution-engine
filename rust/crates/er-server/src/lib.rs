@@ -6723,8 +6723,7 @@ fn allowance_refusal_detail(org: &str, plan: Option<&str>, records: i64, allowan
 #[cfg(test)]
 mod allowance_buffer_tests {
     use super::{
-        FREE_PLAN, FREE_PLAN_RECORDS, allowance_refusal_detail, plan_refusal_limit,
-        refusal_limit,
+        FREE_PLAN, FREE_PLAN_RECORDS, allowance_refusal_detail, plan_refusal_limit, refusal_limit,
     };
 
     #[test]
@@ -6740,7 +6739,10 @@ mod allowance_buffer_tests {
     #[test]
     fn any_other_allowance_keeps_its_buffer() {
         assert_eq!(plan_refusal_limit(None, 200), 220);
-        assert_eq!(plan_refusal_limit(None, 1_000_000), refusal_limit(1_000_000));
+        assert_eq!(
+            plan_refusal_limit(None, 1_000_000),
+            refusal_limit(1_000_000)
+        );
     }
 
     #[test]
@@ -6748,7 +6750,10 @@ mod allowance_buffer_tests {
         let detail = allowance_refusal_detail("acme", Some(FREE_PLAN), 200, 200);
         assert!(detail.starts_with("Free plan — 200 records: "), "{detail}");
         assert!(detail.contains("holds 200 connected records"), "{detail}");
-        assert!(detail.contains("Reads, reviews and exports continue"), "{detail}");
+        assert!(
+            detail.contains("Reads, reviews and exports continue"),
+            "{detail}"
+        );
         assert!(detail.contains("contact sales@dupezero.com"), "{detail}");
         assert!(!detail.contains("buffer"), "{detail}");
     }
@@ -6756,7 +6761,10 @@ mod allowance_buffer_tests {
     #[test]
     fn an_operator_allowances_refusal_names_its_buffer() {
         let detail = allowance_refusal_detail("acme", None, 1_100, 1_000);
-        assert!(detail.contains("allowance of 1000 and the 10% buffer"), "{detail}");
+        assert!(
+            detail.contains("allowance of 1000 and the 10% buffer"),
+            "{detail}"
+        );
         assert!(detail.contains("(to 1100)"), "{detail}");
         assert!(!detail.contains("Free plan"), "{detail}");
     }

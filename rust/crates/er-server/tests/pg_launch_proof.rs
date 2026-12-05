@@ -1062,7 +1062,11 @@ async fn a_tenant_configures_ingests_resolves_and_reads_back_with_its_own_key() 
     .await;
     assert_eq!(status, StatusCode::OK, "{set}");
     assert_eq!(set["plan"], "free", "{set}");
-    assert_eq!(set["record_allowance"], er_server::FREE_PLAN_RECORDS, "{set}");
+    assert_eq!(
+        set["record_allowance"],
+        er_server::FREE_PLAN_RECORDS,
+        "{set}"
+    );
     let (_, usage) = json_call(&router, "GET", "/v1/orgs/acme/usage", &key, None).await;
     assert_eq!(usage["plan"], "free", "{usage}");
     assert_eq!(usage["allowance"], er_server::FREE_PLAN_RECORDS, "{usage}");
@@ -1072,7 +1076,10 @@ async fn a_tenant_configures_ingests_resolves_and_reads_back_with_its_own_key() 
         "the free plan has no buffer: {usage}"
     );
     let records = usage["records"].as_i64().unwrap();
-    assert!(records < er_server::FREE_PLAN_RECORDS, "the fixture fits the plan");
+    assert!(
+        records < er_server::FREE_PLAN_RECORDS,
+        "the fixture fits the plan"
+    );
     assert_eq!(
         usage["remaining"],
         er_server::FREE_PLAN_RECORDS - records,

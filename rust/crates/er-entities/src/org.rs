@@ -389,6 +389,7 @@ ORDER BY name
   state,
   max_concurrent_jobs,
   record_allowance,
+  plan,
   created_at,
   updated_at
 FROM public.orgs
