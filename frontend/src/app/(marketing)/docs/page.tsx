@@ -8,6 +8,10 @@ import { DeveloperReference } from "@/components/marketing/docs/developer-refere
 import "@/components/marketing/docs/docs.css";
 import { MarketingCut } from "@/components/marketing/cut";
 import { SceneBeats, ScrollScene } from "@/components/marketing/scene/scroll-scene";
+import { PRICING_CONFIG } from "@/lib/pricing/config";
+
+/** The free plan's records, as er-server enforces them (#1619). */
+const FREE_PLAN_RECORDS = PRICING_CONFIG.FREE_PLAN_RECORDS.toLocaleString("en-US");
 
 export const dynamic = "force-static";
 export const metadata: Metadata = {
@@ -729,14 +733,19 @@ Content-Type: application/json
             dataset’s share, the allowance and what remains.
           </p>
           <p>
-            Each organization has a record allowance from its plan, with a soft buffer of 10% above
-            it. Past the allowance, deliveries are still accepted and the usage read reports{" "}
-            <code>over_allowance</code> and the <code>limit</code> where refusals start. Once the
-            total reaches that limit, new deliveries — JSON pushes, file imports and uploads — are
-            refused with <strong>402</strong> and a <code>detail</code> naming the total, the
-            allowance and the limit. Nothing else stops: reads, reviews, corrections and exports
-            continue, and data already accepted keeps resolving. Raising the allowance restores
-            deliveries at once.
+            Each organization has a record allowance from its plan and, outside the free plan, a
+            soft buffer of 10% above it. Past the allowance, deliveries are still accepted and the
+            usage read reports <code>over_allowance</code> and the <code>limit</code> where refusals
+            start. Once the total reaches that limit, new deliveries — JSON pushes, file imports and
+            uploads — are refused with <strong>402</strong> and a <code>detail</code> naming the
+            total, the allowance and the limit. Nothing else stops: reads, reviews, corrections and
+            exports continue, and data already accepted keeps resolving. Raising the allowance
+            restores deliveries at once.
+          </p>
+          <p>
+            The free plan has no buffer. A workspace on it holds {FREE_PLAN_RECORDS} records, its{" "}
+            <code>limit</code> is its allowance, and once it holds {FREE_PLAN_RECORDS} the next
+            delivery is refused with a <strong>402</strong> that names the plan and how to upgrade.
           </p>
           <p>
             The web application’s usage panel meters AI calls and token units; those counts are not

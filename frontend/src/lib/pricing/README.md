@@ -64,6 +64,7 @@ there. That is intended: a price change should be a reviewed diff.
 | Custom bands above the largest tier    | `customBands`, `CUSTOM_INCREMENT_RECORDS`, `CUSTOM_ROUND_UP_CENTS`  |
 | Where estimates stop ("Contact sales") | `MAX_ESTIMATE_RECORDS`                                              |
 | Footnote figures                       | `SOFT_BUFFER_BP`                                                    |
+| The free plan's records (200)          | `FREE_PLAN_RECORDS`, and er-server's constant of the same name      |
 | Sales link                             | `SALES_URL` (the demo button uses `DEMO_PATH` from `site-links.ts`) |
 
 ## Flags

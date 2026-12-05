@@ -15335,6 +15335,13 @@
           "name": {
             "type": "string"
           },
+          "plan": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`free`, or null for an operator-set allowance (or none)."
+          },
           "record_allowance": {
             "type": [
               "integer",
@@ -19167,6 +19174,13 @@
             "type": "string",
             "description": "The tenant's unique name (the routing handle; URLs stay name-based)."
           },
+          "plan": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The org's plan. `free` is the free plan (#1619): an allowance of 200 connected records held exactly, with no soft buffer above it. NULL is no plan: an operator-set allowance, which keeps the buffer, or none. Set with the allowance in one statement, so an operator setting an allowance takes the org off the free plan."
+          },
           "record_allowance": {
             "type": [
               "integer",
@@ -19340,11 +19354,18 @@
               "null"
             ],
             "format": "int64",
-            "description": "Where new deliveries start to be refused: the allowance plus its\nsoft buffer (`ALLOWANCE_BUFFER_PERCENT`). Null when unlimited."
+            "description": "Where new deliveries start to be refused: the allowance plus its\nsoft buffer (`ALLOWANCE_BUFFER_PERCENT`), or the allowance itself on\nthe free plan. Null when unlimited."
           },
           "over_allowance": {
             "type": "boolean",
-            "description": "True once `records > allowance`: the org is inside its soft buffer.\nDeliveries are still accepted until `limit`; this is the moment to\nraise the allowance, not a refusal (#1522)."
+            "description": "True once `records > allowance`: the org is inside its soft buffer.\nDeliveries are still accepted until `limit`; this is the moment to\nraise the allowance, not a refusal (#1522). The free plan has no\nbuffer, so there it is never true without `at_limit`."
+          },
+          "plan": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The org's plan: `free` (#1619), or null for an operator-set\nallowance or none."
           },
           "records": {
             "type": "integer",

@@ -15,6 +15,11 @@ export interface DatasetRecordUsage {
 export interface RecordUsage {
   unit: "records";
   records: number;
+  /**
+   * `free`: the free plan (#1619), whose allowance is held exactly — no soft
+   * buffer, so `limit` equals `allowance`. Null: an operator-set allowance, or none.
+   */
+  plan: "free" | null;
   /** Null is unlimited. */
   allowance: number | null;
   remaining: number | null;
@@ -35,6 +40,11 @@ export function allowanceStanding(usage: RecordUsage): AllowanceStanding {
   if (usage.at_limit) return "refusing";
   if (usage.over_allowance) return "over";
   return "within";
+}
+
+/** True on the free plan: the copy names the plan and how to upgrade. */
+export function onFreePlan(usage: RecordUsage): boolean {
+  return usage.plan === "free" && usage.allowance !== null;
 }
 
 export function useRecordUsage(org: string) {

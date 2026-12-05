@@ -4,11 +4,18 @@ import { describe, expect, it } from "vitest";
 import { RecordUsageBody } from "@/components/settings/record-usage-card";
 import type { RecordUsage } from "@/lib/query/record-usage";
 
-function usage(records: number, allowance: number | null): RecordUsage {
-  const limit = allowance === null ? null : allowance + Math.ceil(allowance / 10);
+function usage(
+  records: number,
+  allowance: number | null,
+  plan: RecordUsage["plan"] = null,
+): RecordUsage {
+  // The free plan has no buffer: its limit is its allowance (#1619).
+  const limit =
+    allowance === null ? null : plan === "free" ? allowance : allowance + Math.ceil(allowance / 10);
   return {
     unit: "records",
     records,
+    plan,
     allowance,
     remaining: allowance === null ? null : Math.max(0, allowance - records),
     over_allowance: allowance !== null && records > allowance,
@@ -50,6 +57,35 @@ describe("RecordUsageBody (#1522)", () => {
     expect(standing()).toHaveAttribute("data-standing", "refusing");
     expect(standing()).toHaveTextContent("New records are refused");
     expect(standing()).toHaveTextContent("reads, reviews and exports carry on");
+  });
+
+  it("names the free plan, counts what is left on it, and says how to upgrade", () => {
+    render(<RecordUsageBody usage={usage(120, 200, "free")} />);
+    expect(screen.getByTestId("record-usage-plan")).toHaveTextContent("Free plan — 200 records");
+    expect(standing()).toHaveAttribute("data-standing", "within");
+    expect(standing()).toHaveTextContent("80 records left on the free plan.");
+    expect(screen.getByText("limit 200")).toBeInTheDocument();
+    expect(screen.queryByText(/buffer/)).toBeNull();
+    const upgrade = screen.getByTestId("record-usage-upgrade");
+    expect(upgrade).toHaveTextContent("Need more than 200 records? Contact sales@dupezero.com");
+    expect(screen.getByRole("link", { name: "sales@dupezero.com" })).toHaveAttribute(
+      "href",
+      "mailto:sales@dupezero.com",
+    );
+  });
+
+  it("refuses at exactly 200 on the free plan, with no buffer and reads carrying on", () => {
+    render(<RecordUsageBody usage={usage(200, 200, "free")} />);
+    expect(standing()).toHaveAttribute("data-standing", "refusing");
+    expect(standing()).toHaveTextContent("All 200 records on the free plan are used.");
+    expect(standing()).toHaveTextContent("reads, reviews and exports carry on");
+    expect(standing()).not.toHaveTextContent("buffer");
+  });
+
+  it("does not name a plan for an operator-set allowance", () => {
+    render(<RecordUsageBody usage={usage(800, 1_000)} />);
+    expect(screen.queryByTestId("record-usage-plan")).toBeNull();
+    expect(screen.queryByTestId("record-usage-upgrade")).toBeNull();
   });
 
   it("lists each dataset's share when there is more than one", () => {

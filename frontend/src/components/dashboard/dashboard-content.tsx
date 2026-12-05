@@ -22,7 +22,12 @@ import {
   type RunRow,
 } from "@/lib/query/hooks";
 import { useSubmitJob } from "@/lib/query/steward";
-import { allowanceStanding, useRecordUsage, type RecordUsage } from "@/lib/query/record-usage";
+import {
+  allowanceStanding,
+  onFreePlan,
+  useRecordUsage,
+  type RecordUsage,
+} from "@/lib/query/record-usage";
 import { JobRail } from "@/components/runs/pipeline-rail";
 import { RUN_OPEN_TYPES, RunMorph } from "@/components/runs/run-morph";
 import { FirstResultsCard } from "@/components/dashboard/first-results";
@@ -367,7 +372,10 @@ function nudges(
   const standing = usage ? allowanceStanding(usage) : null;
   if (standing === "refusing") {
     items.push({
-      text: "New records are refused: your record allowance and its buffer are used",
+      text:
+        usage && onFreePlan(usage)
+          ? `New records are refused: the free plan's ${(usage.allowance ?? 0).toLocaleString("en-US")} records are used`
+          : "New records are refused: your record allowance and its buffer are used",
       tone: "negative",
       label: "refused",
       href: `/${org}/settings/usage`,
