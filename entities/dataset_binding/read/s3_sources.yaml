@@ -1,0 +1,16 @@
+kind: statement
+operation: read
+mode: partial
+description: "Every live S3 source binding with its connection's settings: the dispatcher's S3 ingress sweep (#1606). Cross-org by design — the sweep is the system's, and each row carries the org and dataset its delivery lands in."
+reads: [connection]
+params: []
+returns:
+  - { name: binding_id, type: varchar, nullable: false }
+  - { name: org_id, type: varchar, nullable: false }
+  - { name: dataset_id, type: varchar, nullable: false }
+  - { name: source, type: varchar }
+  - { name: read_spec, type: json }
+  - { name: cadence, type: varchar }
+  - { name: last_polled_at, type: timestamp }
+  - { name: connection_id, type: varchar, nullable: false }
+  - { name: settings, type: json, nullable: false }

@@ -22,6 +22,8 @@ pub struct S3IngestCursor {
     pub size_bytes: i64,
     /// The delivery this object became, tying the cursor to the audit row and the run it enqueued.
     pub delivery_id: String,
+    /// The source binding this cursor polls for (#1606); NULL only for a cursor written before bindings, which the next binding-driven poll adopts.
+    pub dataset_binding_id: Option<String>,
     /// When this source was first auto-ingested.
     pub created_at: ::chrono::DateTime<::chrono::Utc>,
     /// When it was last auto-ingested.
@@ -48,6 +50,8 @@ pub struct S3IngestCursorWire {
     pub size_bytes: i64,
     /// The delivery this object became, tying the cursor to the audit row and the run it enqueued.
     pub delivery_id: String,
+    /// The source binding this cursor polls for (#1606); NULL only for a cursor written before bindings, which the next binding-driven poll adopts.
+    pub dataset_binding_id: Option<String>,
     /// When this source was first auto-ingested.
     pub created_at: ::chrono::DateTime<::chrono::Utc>,
     /// When it was last auto-ingested.
@@ -65,6 +69,7 @@ impl From<&S3IngestCursor> for S3IngestCursorWire {
             etag: row.etag.clone(),
             size_bytes: row.size_bytes,
             delivery_id: row.delivery_id.clone(),
+            dataset_binding_id: row.dataset_binding_id.clone(),
             created_at: row.created_at,
             updated_at: row.updated_at,
         }
@@ -93,6 +98,7 @@ impl S3IngestCursor {
             "etag",
             "size_bytes",
             "delivery_id",
+            "dataset_binding_id",
             "created_at",
             "updated_at",
         ]
@@ -112,20 +118,23 @@ pub mod create {
         etag: Option<&str>,
         size_bytes: i64,
         delivery_id: &str,
+        dataset_binding_id: Option<&str>,
     ) -> ::std::result::Result<Vec<super::S3IngestCursor>, ::tokio_postgres::Error> {
         const SQL: &str = "INSERT INTO public.s3_ingest_cursors
-  (id, org_id, dataset_id, source, object_key, etag, size_bytes, delivery_id)
+  (id, org_id, dataset_id, source, object_key, etag, size_bytes, delivery_id, dataset_binding_id)
 VALUES
-  ($1, $2, $3, $4, $5, $6, $7, $8)
+  ($1, $2, $3, $4, $5, $6, $7, $8,
+   $9)
 ON CONFLICT (org_id, source) DO UPDATE SET
   dataset_id = EXCLUDED.dataset_id,
   object_key = EXCLUDED.object_key,
   etag = EXCLUDED.etag,
   size_bytes = EXCLUDED.size_bytes,
   delivery_id = EXCLUDED.delivery_id,
+  dataset_binding_id = EXCLUDED.dataset_binding_id,
   updated_at = now()
 RETURNING id, org_id, dataset_id, source, object_key, etag, size_bytes, delivery_id,
-          created_at, updated_at
+          dataset_binding_id, created_at, updated_at
 ";
         let __span = ::er_span::sql_span(
             ::er_span::Store::Control,
@@ -148,6 +157,7 @@ RETURNING id, org_id, dataset_id, source, object_key, etag, size_bytes, delivery
                     &etag,
                     &size_bytes,
                     &delivery_id,
+                    &dataset_binding_id,
                 ],
             ),
         )
@@ -166,6 +176,7 @@ RETURNING id, org_id, dataset_id, source, object_key, etag, size_bytes, delivery
                 etag: row.get("etag"),
                 size_bytes: row.get("size_bytes"),
                 delivery_id: row.get("delivery_id"),
+                dataset_binding_id: row.get("dataset_binding_id"),
                 created_at: row.get("created_at"),
                 updated_at: row.get("updated_at"),
             })
@@ -188,6 +199,7 @@ pub mod read {
   etag,
   size_bytes,
   delivery_id,
+  dataset_binding_id,
   created_at,
   updated_at
 FROM public.s3_ingest_cursors
@@ -217,6 +229,7 @@ ORDER BY source
                 etag: row.get("etag"),
                 size_bytes: row.get("size_bytes"),
                 delivery_id: row.get("delivery_id"),
+                dataset_binding_id: row.get("dataset_binding_id"),
                 created_at: row.get("created_at"),
                 updated_at: row.get("updated_at"),
             })

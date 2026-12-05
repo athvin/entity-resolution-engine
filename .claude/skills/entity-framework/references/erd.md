@@ -157,6 +157,7 @@ erDiagram
         varchar format
         varchar delivery_trigger
         varchar path_template
+        timestamp last_polled_at
         boolean active
         timestamp created_at
         timestamp updated_at
@@ -478,6 +479,7 @@ erDiagram
         varchar etag
         bigint size_bytes
         varchar delivery_id
+        varchar dataset_binding_id FK
         timestamp created_at
         timestamp updated_at
     }
@@ -825,6 +827,7 @@ erDiagram
     run_costs }o--|| orgs : "org_id → id"
     s3_ingest_cursors }o--|| orgs : "org_id → id"
     s3_ingest_cursors }o--|| datasets : "dataset_id → id"
+    s3_ingest_cursors }o..|| dataset_bindings : "dataset_binding_id → id"
     salesforce_connections }o--|| orgs : "org_id → id"
     salesforce_delegated_grants }o--|| orgs : "org_id → id"
     salesforce_delegated_grants }o--|| salesforce_connections : "salesforce_connection_id → id"

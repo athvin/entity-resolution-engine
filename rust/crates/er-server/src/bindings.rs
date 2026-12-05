@@ -238,8 +238,73 @@ pub fn s3_read_spec(raw: Option<&Value>, source: &str) -> Result<Value, String> 
             "read.key_pattern placeholder {{{unknown}}} is not {{source}}"
         ));
     }
+    // The shape the poller reads (#1606): an optional directory, then the
+    // source's own directory, then its CSVs. That is the operator-configured
+    // layout the poller always read, so a pattern that says something else
+    // would be accepted here and silently never match there.
+    if listing_dir(&pattern).is_none() {
+        return Err(format!(
+            "read.key_pattern {pattern:?} must have the shape [<dir>/]{{source}}/*.csv"
+        ));
+    }
     let _ = source;
     Ok(json!({ "key_pattern": pattern }))
+}
+
+/// The directory a `[<dir>/]{source}/*.csv` key pattern lists under, before
+/// the source's own directory: `""` for the default pattern, `"<dir>"`
+/// otherwise. `None` for any other shape.
+fn listing_dir(pattern: &str) -> Option<&str> {
+    let dir = pattern.strip_suffix("{source}/*.csv")?;
+    if dir.is_empty() {
+        return Some("");
+    }
+    let dir = dir.strip_suffix('/')?;
+    (!dir.contains('{') && !dir.contains('*')).then_some(dir)
+}
+
+/// The prefix the S3 poller lists for a source binding: the connection's
+/// prefix joined with the key pattern's directory. The poller appends the
+/// source's own directory itself.
+#[must_use]
+pub fn s3_listing_prefix(connection_prefix: &str, read_spec: Option<&Value>) -> String {
+    let pattern = read_spec
+        .and_then(|r| r.get("key_pattern"))
+        .and_then(Value::as_str)
+        .unwrap_or(DEFAULT_KEY_PATTERN);
+    let dir = listing_dir(pattern).unwrap_or("");
+    let base = connection_prefix.trim_end_matches('/');
+    match (base.is_empty(), dir.is_empty()) {
+        (true, _) => dir.to_string(),
+        (false, true) => base.to_string(),
+        (false, false) => format!("{base}/{dir}"),
+    }
+}
+
+/// Whether a source binding is due a poll at `now`: always for `continuous`;
+/// for a cron, when a minute the cron matches has passed since the last poll
+/// (bounded to the last day). Asking "did a matching minute pass" rather than
+/// "does this minute match" is what survives a 60-second tick drifting across
+/// a minute boundary and stepping over the one minute a daily cron names.
+#[must_use]
+pub fn due(
+    cadence: &str,
+    last_polled_at: Option<chrono::DateTime<chrono::Utc>>,
+    now: chrono::DateTime<chrono::Utc>,
+) -> bool {
+    if cadence == CONTINUOUS {
+        return true;
+    }
+    let Ok(cron) = crate::cron::Cron::parse(cadence) else {
+        return false;
+    };
+    let now_minute = now.timestamp().div_euclid(60);
+    let from = last_polled_at
+        .map_or(now_minute, |t| t.timestamp().div_euclid(60) + 1)
+        .max(now_minute - 24 * 60);
+    (from..=now_minute).any(|minute| {
+        chrono::DateTime::from_timestamp(minute * 60, 0).is_some_and(|at| cron.matches_at(at))
+    })
 }
 
 /// What a Salesforce source reads, validated by the extract job's own
@@ -334,6 +399,63 @@ mod tests {
             path_template("{run_id}.csv", &["golden".to_string()]).is_ok(),
             "one kind needs no {{kind}}"
         );
+    }
+
+    #[test]
+    fn the_poller_lists_where_the_key_pattern_points() {
+        let spec = |p: &str| json!({ "key_pattern": p });
+        assert_eq!(s3_listing_prefix("crm/", None), "crm");
+        assert_eq!(
+            s3_listing_prefix("", Some(&spec("inbound/{source}/*.csv"))),
+            "inbound"
+        );
+        assert_eq!(
+            s3_listing_prefix("crm", Some(&spec("in/bound/{source}/*.csv"))),
+            "crm/in/bound"
+        );
+        for bad in [
+            "{source}/*.json",
+            "*.csv",
+            "x/{source}/y/*.csv",
+            "{source}*/*.csv",
+        ] {
+            assert!(s3_read_spec(Some(&spec(bad)), "crm").is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_cron_cadence_polls_once_per_matching_minute() {
+        let at = |s: &str| {
+            chrono::DateTime::parse_from_rfc3339(s)
+                .unwrap()
+                .with_timezone(&chrono::Utc)
+        };
+        let now = at("2026-12-05T10:15:20Z");
+        assert!(due("continuous", Some(now), now));
+        assert!(due("15 10 * * *", None, now));
+        assert!(due("15 10 * * *", Some(at("2026-12-05T10:14:59Z")), now));
+        assert!(
+            !due("15 10 * * *", Some(at("2026-12-05T10:15:01Z")), now),
+            "already polled this minute"
+        );
+        assert!(!due("16 10 * * *", None, now), "not this minute");
+        assert!(
+            due(
+                "15 10 * * *",
+                Some(at("2026-12-05T10:14:00Z")),
+                at("2026-12-05T10:16:05Z")
+            ),
+            "a tick that stepped over the matching minute still fires it"
+        );
+        assert!(
+            !due(
+                "15 10 * * *",
+                Some(at("2026-12-05T10:15:30Z")),
+                at("2026-12-05T10:16:05Z")
+            ),
+            "and only once"
+        );
+        assert!(!due("not a cron", None, now));
     }
 
     #[test]

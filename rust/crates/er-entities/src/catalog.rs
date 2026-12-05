@@ -1148,6 +1148,9 @@ columns:
   - name: path_template
     type: varchar
     description: "Destination bindings: where under the connection's prefix each delivery lands, with {dataset}, {kind}, {run_id}, {snapshot}, {date} and {format} placeholders. NULL for a source."
+  - name: last_polled_at
+    type: timestamp
+    description: "Source bindings on object storage: when the poller last listed the source (#1606). A cron cadence polls once in each minute its cron matches, and this is how a second tick in the same minute knows it already has."
   - name: active
     type: boolean
     nullable: false
@@ -4285,6 +4288,10 @@ columns:
     type: varchar
     nullable: false
     description: "The delivery this object became, tying the cursor to the audit row and the run it enqueued."
+  - name: dataset_binding_id
+    type: varchar
+    references: { relation: dataset_bindings, column: id }
+    description: "The source binding this cursor polls for (#1606); NULL only for a cursor written before bindings, which the next binding-driven poll adopts."
   - name: created_at
     type: timestamp
     nullable: false

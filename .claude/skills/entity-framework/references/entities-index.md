@@ -131,7 +131,7 @@ Declared statements per entity and operation:
 | `config_version` | 1 | 2 | 1 | 0 |
 | `connection` | 2 | 2 | 3 | 0 |
 | `dataset` | 1 | 3 | 4 | 0 |
-| `dataset_binding` | 1 | 3 | 2 | 0 |
+| `dataset_binding` | 1 | 4 | 3 | 0 |
 | `ddl_log` | 0 | 1 | 0 | 0 |
 | `entity_event` | 1 | 4 | 0 | 1 |
 | `entity_link` | 1 | 1 | 0 | 1 |

@@ -148,6 +148,7 @@ async fn s3_ingest_columns_sweep_and_cursor() {
         Some("etag-1"),
         10,
         "delivery-1",
+        None,
     )
     .await
     .unwrap();
@@ -167,6 +168,7 @@ async fn s3_ingest_columns_sweep_and_cursor() {
         Some("etag-2"),
         20,
         "delivery-2",
+        None,
     )
     .await
     .unwrap();
@@ -205,6 +207,7 @@ async fn s3_ingest_columns_sweep_and_cursor() {
         None,
         5,
         "delivery-3",
+        None,
     )
     .await
     .unwrap();

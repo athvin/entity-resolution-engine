@@ -102,12 +102,26 @@ pub struct S3Settings {
     pub region: String,
     pub role_arn: String,
     pub external_id: String,
+    /// An operator-configured source moved onto a connection (#1606): read
+    /// with this system's own identity, the way the operator columns always
+    /// were, so it has no role to assume. Never settable through the API — a
+    /// tenant pointing this system's identity at a bucket of their choosing
+    /// is the confused deputy the external id exists to prevent.
+    pub host_identity: bool,
 }
 
 impl S3Settings {
     /// The stored and wire form.
     #[must_use]
     pub fn to_json(&self) -> Value {
+        if self.host_identity {
+            return json!({
+                "bucket": self.bucket,
+                "prefix": self.prefix,
+                "region": self.region,
+                "identity": "host",
+            });
+        }
         json!({
             "bucket": self.bucket,
             "prefix": self.prefix,
@@ -269,7 +283,76 @@ pub fn s3_settings(raw: &Value, previous_external_id: Option<&str>) -> Result<S3
         region,
         role_arn,
         external_id,
+        host_identity: false,
     })
+}
+
+/// Read a STORED S3 connection's settings: everything [`s3_settings`]
+/// accepts, plus the operator-managed form (`"identity": "host"`) that only
+/// this system writes. The API never parses through here, so a tenant cannot
+/// claim the host identity.
+///
+/// # Errors
+/// The stored settings no longer validate.
+pub fn s3_settings_stored(raw: &Value) -> Result<S3Settings, String> {
+    if raw.get("identity").and_then(Value::as_str) != Some("host") {
+        return s3_settings(raw, None);
+    }
+    let text = |key: &str| {
+        raw.get(key)
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string()
+    };
+    let bucket = text("bucket");
+    if !valid_bucket(&bucket) {
+        return Err(format!("stored bucket {bucket:?} is not an S3 bucket name"));
+    }
+    let region = text("region");
+    if !valid_region(&region) {
+        return Err(format!("stored region {region:?} is not an AWS region"));
+    }
+    Ok(S3Settings {
+        bucket,
+        prefix: text("prefix"),
+        region,
+        role_arn: String::new(),
+        external_id: String::new(),
+        host_identity: true,
+    })
+}
+
+/// An S3 client for `settings`: this system's own identity for an
+/// operator-managed connection, otherwise the customer's role assumed with
+/// the connection's external id. The ring-backed HTTPS client is the one
+/// every SDK client here uses (mail.rs gives the reason).
+pub async fn s3_client(settings: &S3Settings, session: &str) -> aws_sdk_s3::Client {
+    let https = aws_smithy_http_client::Builder::new()
+        .tls_provider(aws_smithy_http_client::tls::Provider::Rustls(
+            aws_smithy_http_client::tls::rustls_provider::CryptoMode::Ring,
+        ))
+        .build_https();
+    let region = aws_config::Region::new(settings.region.clone());
+    let base = aws_config::defaults(aws_config::BehaviorVersion::latest())
+        .http_client(https)
+        .region(region.clone())
+        .load()
+        .await;
+    if settings.host_identity {
+        return aws_sdk_s3::Client::new(&base);
+    }
+    let role = aws_config::sts::AssumeRoleProvider::builder(&settings.role_arn)
+        .external_id(&settings.external_id)
+        .session_name(session)
+        .region(region)
+        .configure(&base)
+        .build()
+        .await;
+    aws_sdk_s3::Client::from_conf(
+        aws_sdk_s3::config::Builder::from(&base)
+            .credentials_provider(role)
+            .build(),
+    )
 }
 
 /// A Salesforce connection's wire settings, built from its provider-detail
@@ -334,28 +417,8 @@ pub async fn check_s3(settings: &S3Settings) -> CheckOutcome {
     {
         return CheckOutcome::failed(format!("refused: {rejection}"));
     }
-    let https = aws_smithy_http_client::Builder::new()
-        .tls_provider(aws_smithy_http_client::tls::Provider::Rustls(
-            aws_smithy_http_client::tls::rustls_provider::CryptoMode::Ring,
-        ))
-        .build_https();
-    let region = aws_config::Region::new(settings.region.clone());
-    let base = aws_config::defaults(aws_config::BehaviorVersion::latest())
-        .http_client(https)
-        .region(region.clone())
-        .load()
-        .await;
-    let role = aws_config::sts::AssumeRoleProvider::builder(&settings.role_arn)
-        .external_id(&settings.external_id)
-        .session_name("er-connection-test")
-        .region(region)
-        .configure(&base)
-        .build()
-        .await;
-    let config = aws_sdk_s3::config::Builder::from(&base)
-        .credentials_provider(role)
-        .build();
-    match aws_sdk_s3::Client::from_conf(config)
+    let client = s3_client(settings, "er-connection-test").await;
+    match client
         .list_objects_v2()
         .bucket(&settings.bucket)
         .prefix(&settings.prefix)
@@ -364,8 +427,12 @@ pub async fn check_s3(settings: &S3Settings) -> CheckOutcome {
         .await
     {
         Ok(page) => CheckOutcome::ok(format!(
-            "assumed {} and listed {} ({} object(s) on the first page)",
-            settings.role_arn,
+            "{} and listed {} ({} object(s) on the first page)",
+            if settings.host_identity {
+                "used this system's own identity".to_string()
+            } else {
+                format!("assumed {}", settings.role_arn)
+            },
             settings.location(),
             page.key_count().unwrap_or_default()
         )),
@@ -374,7 +441,11 @@ pub async fn check_s3(settings: &S3Settings) -> CheckOutcome {
             CheckOutcome::failed(format!(
                 "could not list {} as {}: {}",
                 settings.location(),
-                settings.role_arn,
+                if settings.host_identity {
+                    "this system"
+                } else {
+                    settings.role_arn.as_str()
+                },
                 scrub(&text, &[])
             ))
         }

@@ -16767,6 +16767,16 @@ async fn patch_connection(
     };
     let settings = match (provider, &body.settings) {
         (_, None) => row.settings.clone(),
+        (connections::Provider::S3, Some(_))
+            if row.settings.get("identity").and_then(Value::as_str) == Some("host") =>
+        {
+            return detail_err(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "this connection was generated from the operator's S3 ingest configuration \
+                 and reads with this system's own identity; register a connection with your \
+                 own role instead",
+            );
+        }
         (connections::Provider::S3, Some(raw)) => {
             let previous = row.settings.get("external_id").and_then(Value::as_str);
             match connections::s3_settings(raw, previous) {
@@ -16850,7 +16860,7 @@ async fn test_connection(
         Err(r) => return *r,
     };
     let outcome = match connections::Provider::parse(&row.provider) {
-        Ok(connections::Provider::S3) => match connections::s3_settings(&row.settings, None) {
+        Ok(connections::Provider::S3) => match connections::s3_settings_stored(&row.settings) {
             Ok(settings) => connections::check_s3(&settings).await,
             Err(msg) => connections::CheckOutcome {
                 ok: false,
