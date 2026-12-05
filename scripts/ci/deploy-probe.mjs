@@ -35,7 +35,7 @@
  *   v1         `/v1/…/datasets/default` with the canary key (web → er-server → Postgres)
  *   v1-lake    `/v1/…/golden-records` (… → the tenant's lake)
  *   stream     one export download, read SLOWLY so it is still open at the
- *              flip and the retire; the `bulk` dataset makes the file larger
+ *              flip and the retire; the `stream` dataset makes the file larger
  *              than both sockets' buffers, so the handler is genuinely mid-response
  *   run        small runs on `default`, back to back, so one is in flight at
  *              every dispatcher restart; each must end `succeeded`
@@ -320,6 +320,9 @@ async function settle(base, token, org, ds, ids, deadlineMs, label) {
   for (const id of ids) {
     for (;;) {
       const r = await call(base, "GET", `/v1/orgs/${org}/datasets/${ds}/jobs/${id}`, token);
+      // A 404 never turns into a state, so waiting on it only burns the
+      // deadline (seed-4 spun for half an hour on one).
+      if (r.status === 404) throw new Error(`${label}: job ${id} is not on dataset ${ds}`);
       const state = r.json?.state;
       if (state && TERMINAL.has(state)) {
         out.push({ id, kind: r.json.kind, state, error: r.json.error_detail ?? null });
@@ -337,6 +340,9 @@ async function settle(base, token, org, ds, ids, deadlineMs, label) {
 // --------------------------------------------------------------------- setup
 
 const CONFIG_MARKER = "# zd-canary-config v1";
+/** The dataset the slow export stream reads. Not `bulk`: that name is held by
+ *  the first attempt, purging in dev `ci` until 2026-12-12 and reserved after. */
+const STREAM_DS = "stream";
 
 async function setup() {
   const API = env("API_URL", "http://er-api:8000");
@@ -370,15 +376,20 @@ async function setup() {
   const byo = (ds) => {
     const lake = `${ROOT}/data/${ORG}/${ds}`;
     const config = `${ROOT}/configs/${ORG}-${ds}.yaml`;
-    mkdirSync(lake, { recursive: true });
-    mkdirSync(dirname(config), { recursive: true });
-    mkdirSync(engine, { recursive: true });
+    // Each dataset needs its OWN drop root: an import is refused outright
+    // without one ("has no drop_root"), a dataset does not inherit the org's,
+    // and none of it can be patched after creation — `bulk`, the first stream
+    // dataset, was made without one and had to be purged. A sibling rather
+    // than a child of the org's root, so no dataset's drop holds another's.
+    const drop = ds === "default" ? `${ROOT}/drop/${ORG}` : `${ROOT}/drop/${ORG}-${ds}`;
+    for (const d of [lake, dirname(config), engine, drop]) mkdirSync(d, { recursive: true });
     for (const f of ["model_test_v1.json", "model_test_v1.tf.csv", "nickname_variants.csv"]) {
       if (!existsSync(join(engine, f))) writeFileSync(join(engine, f), readFileSync(join(FIX, f)));
     }
     if (!existsSync(config)) writeFileSync(config, yaml);
     return {
       config_path: config,
+      drop_root: drop,
       env: {
         ER_CONFIG_PATH: config,
         ER_LAKE_CATALOG: `${lake}/catalog.ducklake`,
@@ -392,9 +403,14 @@ async function setup() {
     };
   };
 
+  // Every run, not only at creation: the directories are idempotent, and an
+  // org made by an earlier run still needs its drop roots to exist.
+  const datasets = ["default", STREAM_DS];
+  const spec = Object.fromEntries(datasets.map((ds) => [ds, MODE === "byo" ? byo(ds) : {}]));
+
   const org = await call(API, "GET", `/v1/orgs/${ORG}`, OP);
   if (org.status === 404) {
-    const body = MODE === "byo" ? { name: ORG, drop_root: `${ROOT}/drop/${ORG}`, ...byo("default") } : { name: ORG };
+    const body = { name: ORG, ...spec.default };
     const made = await call(API, "POST", "/v1/orgs", OP, body);
     if (made.status >= 300) throw new Error(`create org (${MODE}): ${String(made.status)} ${made.text}`);
     log(`org ${ORG} created (${MODE})`);
@@ -402,11 +418,10 @@ async function setup() {
     throw new Error(`read org: ${String(org.status)} ${org.text ?? org.error}`);
   }
 
-  const datasets = ["default", "bulk"];
   for (const ds of datasets) {
     let d = await call(API, "GET", `/v1/orgs/${ORG}/datasets/${ds}`, OP);
     if (d.status === 404 && ds !== "default") {
-      const body = MODE === "byo" ? { name: ds, entity_type: "person", ...byo(ds) } : { name: ds, entity_type: "person" };
+      const body = { name: ds, entity_type: "person", ...spec[ds] };
       const made = await call(API, "POST", `/v1/orgs/${ORG}/datasets`, OP, body);
       if (made.status >= 300) throw new Error(`create dataset ${ds}: ${String(made.status)} ${made.text}`);
       log(`dataset ${ds} created`);
@@ -421,8 +436,25 @@ async function setup() {
   const minted = await call(API, "POST", `/v1/orgs/${ORG}/api-keys`, OP, { role: "admin" });
   if (minted.status >= 300 || !minted.json?.key) throw new Error(`mint key: ${String(minted.status)} ${minted.text}`);
   const KEY = minted.json.key;
-  log(`minted probe key ${String(minted.json.id)}`);
+  const keyId = String(minted.json.id);
+  log(`minted probe key ${keyId}`);
 
+  // From here a failure must take the key with it: the probe container that
+  // would revoke it never starts when setup exits non-zero, and seed-4 left an
+  // admin key live in the canary org exactly that way.
+  try {
+    const { exportId, exportRows } = await seedCanary({ API, ORG, FIX, KEY, BULK_ROWS, datasets, yaml, deadline, log });
+    writeFileSync(join(WORK, "probe.json"), JSON.stringify({ org: ORG, key: KEY, keyId, exportId, exportRows }));
+  } catch (e) {
+    const r = await call(API, "DELETE", `/v1/orgs/${ORG}/api-keys/${keyId}`, OP);
+    log(`setup failed; revoking probe key ${keyId}: ${String(r.status)}`);
+    throw e;
+  }
+  log("ready");
+}
+
+/** Publish the marker config, seed both datasets once, and make a fresh export. */
+async function seedCanary({ API, ORG, FIX, KEY, BULK_ROWS, datasets, yaml, deadline, log }) {
   for (const ds of datasets) {
     const active = await call(API, "GET", `/v1/orgs/${ORG}/datasets/${ds}/config`, KEY);
     if (active.json?.yaml?.startsWith(CONFIG_MARKER)) continue;
@@ -430,7 +462,25 @@ async function setup() {
     if (v.status >= 300) throw new Error(`config version on ${ds}: ${String(v.status)} ${v.text}`);
     const p = await call(API, "POST", `/v1/orgs/${ORG}/datasets/${ds}/config/versions/${String(v.json.version)}/publish`, KEY, {});
     if (p.status >= 300) throw new Error(`publish on ${ds}: ${String(p.status)} ${p.text}`);
-    await settle(API, KEY, ORG, ds, p.json.jobs_enqueued ?? [], deadline, `publish ${ds}`);
+    // #1649: the publish keys are not dataset-scoped, so the FIRST publish on
+    // a second dataset answers with the first dataset's jobs and enqueues
+    // nothing. Keep the ones that are really this dataset's; if any were not,
+    // submit the train the publish should have, and let the seed import's own
+    // run do the rebuild (the dataset is empty until then).
+    const ids = [];
+    let foreign = 0;
+    for (const id of p.json.jobs_enqueued ?? []) {
+      const j = await call(API, "GET", `/v1/orgs/${ORG}/datasets/${ds}/jobs/${id}`, KEY);
+      if (j.status === 404) foreign += 1;
+      else ids.push(id);
+    }
+    if (foreign > 0) {
+      log(`publish on ${ds} answered with ${String(foreign)} job(s) of another dataset (#1649); submitting train directly`);
+      const t = await call(API, "POST", `/v1/orgs/${ORG}/datasets/${ds}/jobs`, KEY, { kind: "train" });
+      if (t.status >= 300 || !t.json?.id) throw new Error(`train on ${ds}: ${String(t.status)} ${t.text}`);
+      ids.push(t.json.id);
+    }
+    await settle(API, KEY, ORG, ds, ids, deadline, `publish ${ds}`);
     log(`config published on ${ds}`);
   }
 
@@ -470,20 +520,20 @@ async function setup() {
     await settle(API, KEY, ORG, "default", ids, deadline, "seed default");
     log("default seeded with base_10");
   }
-  if (BULK_ROWS > 0 && !(await seeded("bulk"))) {
-    const id = await importCsv("bulk", "crm", synthCrmCsv(BULK_ROWS), `zd-synthetic-${String(BULK_ROWS)}.csv`);
-    await settle(API, KEY, ORG, "bulk", [id], deadline, "seed bulk");
-    log(`bulk seeded with ${String(BULK_ROWS)} synthetic rows`);
+  if (BULK_ROWS > 0 && !(await seeded(STREAM_DS))) {
+    const id = await importCsv(STREAM_DS, "crm", synthCrmCsv(BULK_ROWS), `zd-synthetic-${String(BULK_ROWS)}.csv`);
+    await settle(API, KEY, ORG, STREAM_DS, [id], deadline, `seed ${STREAM_DS}`);
+    log(`${STREAM_DS} seeded with ${String(BULK_ROWS)} synthetic rows`);
   }
 
   let exportId = null;
   let exportRows = null;
   if (BULK_ROWS > 0) {
-    const e = await call(API, "POST", `/v1/orgs/${ORG}/datasets/bulk/exports`, KEY, { kind: "golden", format: "csv" });
+    const e = await call(API, "POST", `/v1/orgs/${ORG}/datasets/${STREAM_DS}/exports`, KEY, { kind: "golden", format: "csv" });
     if (e.status >= 300 || !e.json?.export_id) throw new Error(`export: ${String(e.status)} ${e.text}`);
     exportId = e.json.export_id;
     for (;;) {
-      const s = await call(API, "GET", `/v1/orgs/${ORG}/datasets/bulk/exports/${exportId}`, KEY);
+      const s = await call(API, "GET", `/v1/orgs/${ORG}/datasets/${STREAM_DS}/exports/${exportId}`, KEY);
       if (s.json?.state === "succeeded") {
         exportRows = s.json.rows ?? null;
         break;
@@ -494,9 +544,7 @@ async function setup() {
     }
     log(`export ${exportId} ready (${String(exportRows)} rows)`);
   }
-
-  writeFileSync(join(WORK, "probe.json"), JSON.stringify({ org: ORG, key: KEY, keyId: minted.json.id, exportId, exportRows }));
-  log("ready");
+  return { exportId, exportRows };
 }
 
 // ----------------------------------------------------------------------- run
@@ -533,7 +581,7 @@ async function run() {
   const streams = [];
   const streamTask = (async () => {
     if (!exportId) return;
-    const url = `${WEB}/v1/orgs/${ORG}/datasets/bulk/exports/${exportId}/download`;
+    const url = `${WEB}/v1/orgs/${ORG}/datasets/${STREAM_DS}/exports/${exportId}/download`;
     while (!stopping()) {
       const s = { start: now(), end: null, bytes: 0, expected: null, ok: false, error: null, builds: [currentBuild] };
       streams.push(s);
