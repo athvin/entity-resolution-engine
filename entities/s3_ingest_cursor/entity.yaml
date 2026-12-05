@@ -2,7 +2,7 @@ kind: entity
 version: 1
 name: s3_ingest_cursor
 relation: s3_ingest_cursors
-description: "What the auto-ingest poller has already read, one row per (org, source). The poller runs on every dispatcher tick and the newest object under a prefix stays the newest until a new one arrives, so without this row the same CSV would be re-ingested every few seconds forever — an unbounded run loop over the tenant's own lake. An upsert rather than a log: the question it answers is 'what is already in', not 'what has ever been in', and the audit log already answers the second."
+description: "What the auto-ingest poller has already read, one row per (dataset, source). The poller runs on every dispatcher tick and the newest object under a prefix stays the newest until a new one arrives, so without this row the same CSV would be re-ingested every few seconds forever — an unbounded run loop over the tenant's own lake. An upsert rather than a log: the question it answers is 'what is already in', not 'what has ever been in', and the audit log already answers the second."
 key: [id]
 natural_key: [dataset_id, source]
 generate:
@@ -60,10 +60,19 @@ columns:
     default: now()
     description: "When it was last auto-ingested."
 indexes:
-  # The poller's read, and the natural-key upsert target.
-  - name: s3_ingest_cursors_org_source
-    columns: [org_id, source]
+  # The natural-key upsert target, per DATASET (#1670): two datasets may each
+  # have a source named `crm`. An index rather than only the in-table UNIQUE so
+  # live stores get it from the baseline replay; it replaces
+  # `s3_ingest_cursors_org_source`, which a later release's contract fixup
+  # drops.
+  - name: s3_ingest_cursors_dataset_source
+    columns: [dataset_id, source]
     unique: true
+  # V15: the org-scoped read path. Not unique, and not the old name: the old
+  # `s3_ingest_cursors_org_source` is a UNIQUE index on live stores, and
+  # `CREATE INDEX IF NOT EXISTS` under its name would keep that one.
+  - name: s3_ingest_cursors_org
+    columns: [org_id, source]
   # V17: the dataset-scoped read path.
   - name: s3_ingest_cursors_dataset
     columns: [dataset_id, source]

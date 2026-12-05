@@ -13,7 +13,7 @@ CREATE TABLE IF NOT EXISTS public.entity_links (
   PRIMARY KEY (id),
   UNIQUE (dataset_id, parent_entity_id, child_entity_id, kind)
 );
-CREATE UNIQUE INDEX IF NOT EXISTS entity_links_org_pair_kind ON public.entity_links (org_id, parent_entity_id, child_entity_id, kind);
+CREATE UNIQUE INDEX IF NOT EXISTS entity_links_dataset_pair_kind ON public.entity_links (dataset_id, parent_entity_id, child_entity_id, kind);
 CREATE INDEX IF NOT EXISTS entity_links_org_child ON public.entity_links (org_id, child_entity_id);
 CREATE INDEX IF NOT EXISTS entity_links_dataset ON public.entity_links (dataset_id, child_entity_id);
 DO $er$

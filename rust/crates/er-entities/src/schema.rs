@@ -1044,7 +1044,7 @@ $er$;"#,
   PRIMARY KEY (id),
   UNIQUE (dataset_id, parent_entity_id, child_entity_id, kind)
 );
-CREATE UNIQUE INDEX IF NOT EXISTS entity_links_org_pair_kind ON public.entity_links (org_id, parent_entity_id, child_entity_id, kind);
+CREATE UNIQUE INDEX IF NOT EXISTS entity_links_dataset_pair_kind ON public.entity_links (dataset_id, parent_entity_id, child_entity_id, kind);
 CREATE INDEX IF NOT EXISTS entity_links_org_child ON public.entity_links (org_id, child_entity_id);
 CREATE INDEX IF NOT EXISTS entity_links_dataset ON public.entity_links (dataset_id, child_entity_id);
 DO $er$
@@ -2720,7 +2720,7 @@ $er$;"#,
   PRIMARY KEY (id),
   UNIQUE (dataset_id, rec_a_key, rec_b_key)
 );
-CREATE UNIQUE INDEX IF NOT EXISTS pair_labels_org_pair ON public.pair_labels (org_id, rec_a_key, rec_b_key);
+CREATE UNIQUE INDEX IF NOT EXISTS pair_labels_dataset_pair ON public.pair_labels (dataset_id, rec_a_key, rec_b_key);
 CREATE INDEX IF NOT EXISTS pair_labels_org_recent ON public.pair_labels (org_id, created_at);
 CREATE INDEX IF NOT EXISTS pair_labels_dataset ON public.pair_labels (dataset_id, created_at);
 DO $er$
@@ -3325,7 +3325,8 @@ $er$;"#,
   PRIMARY KEY (id),
   UNIQUE (dataset_id, source)
 );
-CREATE UNIQUE INDEX IF NOT EXISTS s3_ingest_cursors_org_source ON public.s3_ingest_cursors (org_id, source);
+CREATE UNIQUE INDEX IF NOT EXISTS s3_ingest_cursors_dataset_source ON public.s3_ingest_cursors (dataset_id, source);
+CREATE INDEX IF NOT EXISTS s3_ingest_cursors_org ON public.s3_ingest_cursors (org_id, source);
 CREATE INDEX IF NOT EXISTS s3_ingest_cursors_dataset ON public.s3_ingest_cursors (dataset_id, source);
 DO $er$
 DECLARE added name;

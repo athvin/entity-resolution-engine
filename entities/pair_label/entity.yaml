@@ -2,7 +2,7 @@ kind: entity
 version: 1
 name: pair_label
 relation: pair_labels
-description: "A human (or model) verdict on one candidate pair — the training signal the engine has always been able to learn from and never had. One row per (org, pair): a re-label corrects the previous verdict rather than stacking another."
+description: "A human (or model) verdict on one candidate pair — the training signal the engine has always been able to learn from and never had. One row per (dataset, pair) — record keys are lake-local — and a re-label corrects the previous verdict rather than stacking another."
 key: [id]
 natural_key: [dataset_id, rec_a_key, rec_b_key]
 generate:
@@ -69,9 +69,14 @@ columns:
     default: now()
     description: "When it was last corrected."
 indexes:
-  # The tenant's label set, and the natural-key upsert target.
-  - name: pair_labels_org_pair
-    columns: [org_id, rec_a_key, rec_b_key]
+  # The natural-key upsert target, per DATASET (#1670): record keys are
+  # lake-local, so two datasets of one org may both label `crm:1`/`crm:2`.
+  # Declared as an index although the natural key's in-table UNIQUE says the
+  # same, because the baseline replay creates an index on a live store and
+  # never rewrites an existing table's UNIQUE. It replaces
+  # `pair_labels_org_pair`, which a later release's contract fixup drops.
+  - name: pair_labels_dataset_pair
+    columns: [dataset_id, rec_a_key, rec_b_key]
     unique: true
   # "what has this tenant labelled lately", and the training read.
   - name: pair_labels_org_recent

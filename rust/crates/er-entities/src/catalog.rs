@@ -1365,12 +1365,15 @@ columns:
     description: "When it was last changed."
 indexes:
   # The natural-key upsert target: re-asserting a link corrects it rather than
-  # stacking a second row saying the same thing.
-  - name: entity_links_org_pair_kind
-    columns: [org_id, parent_entity_id, child_entity_id, kind]
+  # stacking a second row saying the same thing. Per DATASET (#1670): entity
+  # ids are lake-local. An index rather than only the in-table UNIQUE so live
+  # stores get it from the baseline replay; it replaces
+  # `entity_links_org_pair_kind`, which a later release's contract fixup drops.
+  - name: entity_links_dataset_pair_kind
+    columns: [dataset_id, parent_entity_id, child_entity_id, kind]
     unique: true
   # "what is linked to this entity", from the child's side. The parent's side is
-  # served by the unique index above, which leads with org_id + parent.
+  # served by the unique index above, which leads with dataset_id + parent.
   - name: entity_links_org_child
     columns: [org_id, child_entity_id]
   # V17: the dataset-scoped read path.
@@ -3332,7 +3335,7 @@ indexes:
 version: 1
 name: pair_label
 relation: pair_labels
-description: "A human (or model) verdict on one candidate pair — the training signal the engine has always been able to learn from and never had. One row per (org, pair): a re-label corrects the previous verdict rather than stacking another."
+description: "A human (or model) verdict on one candidate pair — the training signal the engine has always been able to learn from and never had. One row per (dataset, pair) — record keys are lake-local — and a re-label corrects the previous verdict rather than stacking another."
 key: [id]
 natural_key: [dataset_id, rec_a_key, rec_b_key]
 generate:
@@ -3399,9 +3402,14 @@ columns:
     default: now()
     description: "When it was last corrected."
 indexes:
-  # The tenant's label set, and the natural-key upsert target.
-  - name: pair_labels_org_pair
-    columns: [org_id, rec_a_key, rec_b_key]
+  # The natural-key upsert target, per DATASET (#1670): record keys are
+  # lake-local, so two datasets of one org may both label `crm:1`/`crm:2`.
+  # Declared as an index although the natural key's in-table UNIQUE says the
+  # same, because the baseline replay creates an index on a live store and
+  # never rewrites an existing table's UNIQUE. It replaces
+  # `pair_labels_org_pair`, which a later release's contract fixup drops.
+  - name: pair_labels_dataset_pair
+    columns: [dataset_id, rec_a_key, rec_b_key]
     unique: true
   # "what has this tenant labelled lately", and the training read.
   - name: pair_labels_org_recent
@@ -4247,7 +4255,7 @@ columns:
 version: 1
 name: s3_ingest_cursor
 relation: s3_ingest_cursors
-description: "What the auto-ingest poller has already read, one row per (org, source). The poller runs on every dispatcher tick and the newest object under a prefix stays the newest until a new one arrives, so without this row the same CSV would be re-ingested every few seconds forever — an unbounded run loop over the tenant's own lake. An upsert rather than a log: the question it answers is 'what is already in', not 'what has ever been in', and the audit log already answers the second."
+description: "What the auto-ingest poller has already read, one row per (dataset, source). The poller runs on every dispatcher tick and the newest object under a prefix stays the newest until a new one arrives, so without this row the same CSV would be re-ingested every few seconds forever — an unbounded run loop over the tenant's own lake. An upsert rather than a log: the question it answers is 'what is already in', not 'what has ever been in', and the audit log already answers the second."
 key: [id]
 natural_key: [dataset_id, source]
 generate:
@@ -4305,10 +4313,19 @@ columns:
     default: now()
     description: "When it was last auto-ingested."
 indexes:
-  # The poller's read, and the natural-key upsert target.
-  - name: s3_ingest_cursors_org_source
-    columns: [org_id, source]
+  # The natural-key upsert target, per DATASET (#1670): two datasets may each
+  # have a source named `crm`. An index rather than only the in-table UNIQUE so
+  # live stores get it from the baseline replay; it replaces
+  # `s3_ingest_cursors_org_source`, which a later release's contract fixup
+  # drops.
+  - name: s3_ingest_cursors_dataset_source
+    columns: [dataset_id, source]
     unique: true
+  # V15: the org-scoped read path. Not unique, and not the old name: the old
+  # `s3_ingest_cursors_org_source` is a UNIQUE index on live stores, and
+  # `CREATE INDEX IF NOT EXISTS` under its name would keep that one.
+  - name: s3_ingest_cursors_org
+    columns: [org_id, source]
   # V17: the dataset-scoped read path.
   - name: s3_ingest_cursors_dataset
     columns: [dataset_id, source]

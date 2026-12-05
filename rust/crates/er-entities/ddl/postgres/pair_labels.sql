@@ -15,7 +15,7 @@ CREATE TABLE IF NOT EXISTS public.pair_labels (
   PRIMARY KEY (id),
   UNIQUE (dataset_id, rec_a_key, rec_b_key)
 );
-CREATE UNIQUE INDEX IF NOT EXISTS pair_labels_org_pair ON public.pair_labels (org_id, rec_a_key, rec_b_key);
+CREATE UNIQUE INDEX IF NOT EXISTS pair_labels_dataset_pair ON public.pair_labels (dataset_id, rec_a_key, rec_b_key);
 CREATE INDEX IF NOT EXISTS pair_labels_org_recent ON public.pair_labels (org_id, created_at);
 CREATE INDEX IF NOT EXISTS pair_labels_dataset ON public.pair_labels (dataset_id, created_at);
 DO $er$

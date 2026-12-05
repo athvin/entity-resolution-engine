@@ -125,8 +125,7 @@ pub mod create {
 VALUES
   ($1, $2, $3, $4, $5, $6, $7,
    $8, $9)
-ON CONFLICT (org_id, parent_entity_id, child_entity_id, kind) DO UPDATE SET
-  dataset_id = EXCLUDED.dataset_id,
+ON CONFLICT (dataset_id, parent_entity_id, child_entity_id, kind) DO UPDATE SET
   origin = EXCLUDED.origin,
   note = EXCLUDED.note,
   created_by = EXCLUDED.created_by,
