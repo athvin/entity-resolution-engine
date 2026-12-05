@@ -73,6 +73,7 @@ pub mod schema;
 pub mod sf_apply;
 pub mod sf_oauth;
 pub mod shutdown;
+pub mod source_analysis;
 pub mod taskpg;
 pub mod telemetry;
 pub mod uploads;
@@ -18212,6 +18213,394 @@ async fn undo_ai_decision(
     }
 }
 
+/// One column of a sample profiled outside er-server, as
+/// `POST …/source-analysis` takes it: statistics and value SHAPES, never a
+/// value.
+#[derive(Debug, Clone, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+struct SourceSampleColumnIn {
+    /// The column's name, as delivered.
+    name: String,
+    /// 0–1: the share of rows where it is present and not blank.
+    fill_rate: f64,
+    /// 0–1: distinct values over populated ones, counted exactly. The only
+    /// figure a record key is accepted on.
+    #[serde(default)]
+    distinct_ratio: Option<f64>,
+    /// 0–1: the same, estimated.
+    #[serde(default)]
+    distinct_ratio_approx: Option<f64>,
+    /// Shapes of its frequent values — letters as `a`, digits as `9`. At most
+    /// four are kept, and each is re-shaped here, so a value sent as a shape
+    /// still reaches the model only as its shape.
+    #[serde(default)]
+    shapes: Vec<String>,
+    /// 0–1: the share of populated values that parse as an integer.
+    #[serde(default)]
+    parses_as_integer: Option<f64>,
+    /// 0–1: … as a number.
+    #[serde(default)]
+    parses_as_number: Option<f64>,
+    /// 0–1: … as a date.
+    #[serde(default)]
+    parses_as_date: Option<f64>,
+    /// 0–1: … as a timestamp.
+    #[serde(default)]
+    parses_as_timestamp: Option<f64>,
+    /// 0–1: … as a boolean.
+    #[serde(default)]
+    parses_as_boolean: Option<f64>,
+    /// Mean trimmed length.
+    #[serde(default)]
+    length_avg: Option<f64>,
+    /// Longest trimmed length.
+    #[serde(default)]
+    length_max: Option<i64>,
+    /// 0–1: the share of values with leading or trailing whitespace.
+    #[serde(default)]
+    padded_share: Option<f64>,
+}
+
+/// A sample profiled outside er-server.
+#[derive(Debug, Clone, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+struct SourceSampleIn {
+    /// Rows the sample covered.
+    row_count: i64,
+    /// At most 80.
+    columns: Vec<SourceSampleColumnIn>,
+}
+
+/// `POST …/source-analysis`'s body: exactly one of `source` or `sample`.
+#[derive(Debug, Clone, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+struct SourceAnalysisIn {
+    /// A delivered source, analysed from its latest raw profile. Every
+    /// delivery writes one, whatever the adapter.
+    #[serde(default)]
+    source: Option<String>,
+    /// A sample profiled elsewhere: the CSV wizard profiles the file in the
+    /// browser, before anything is delivered.
+    #[serde(default)]
+    sample: Option<SourceSampleIn>,
+}
+
+/// A column proposed for a role.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+struct SourceAnalysisColumnOut {
+    column: String,
+    /// 0–1.
+    confidence: f64,
+    reason: String,
+    /// `profile` when the statistics alone support it; `model` when the model
+    /// added or confirmed it.
+    basis: String,
+}
+
+/// A proposed attribute mapping.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+struct SourceAnalysisMappingOut {
+    /// A canonical attribute of the dataset's entity type.
+    attribute: String,
+    column: String,
+    /// 0–1.
+    confidence: f64,
+    reason: String,
+    /// `profile` or `model`.
+    basis: String,
+}
+
+/// A proposed cleanup rule for one mapped attribute.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+struct SourceAnalysisCleanupOut {
+    attribute: String,
+    /// A transform rule in the config's own shape (`{"op": "trim"}`,
+    /// `{"op": "strip", "chars": "()-"}`), as `transforms.<attribute>` takes
+    /// it.
+    #[schema(value_type = Object)]
+    rule: Value,
+    reason: String,
+}
+
+/// A sign the source's rows are not one per golden record of the dataset's
+/// grain.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+struct SourceAnalysisGrainOut {
+    /// `finer_grain` (the rows carry a finer entity — measured by the dataset
+    /// grain rule P015, or by its person-column evidence), `repeating_grain`
+    /// (P015's repetition alone) or `grain_mismatch` (the model's reading).
+    code: String,
+    message: String,
+    /// The columns that show it.
+    evidence: Vec<String>,
+    /// 0–1.
+    confidence: f64,
+    /// `profile` or `model`.
+    basis: String,
+}
+
+/// `POST …/source-analysis`: a proposal, never applied.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+struct SourceAnalysisOut {
+    /// The source analysed; null for a sample.
+    source: Option<String>,
+    /// The dataset's grain: `person` or `account`.
+    entity_type: String,
+    /// The raw profile read; null for a sample.
+    profile_run_id: Option<String>,
+    /// Rows the profile or sample measured.
+    row_count: i64,
+    /// `answered` when the model's reading is merged in; otherwise why not —
+    /// `off` (the org switched AI off), `no_key`, `abstained` or `failed` —
+    /// and the proposal is the statistics' alone.
+    ai_status: String,
+    /// One sentence saying why there is no model reading; null when there is.
+    ai_detail: Option<String>,
+    /// The model asked; null when none was.
+    model: Option<String>,
+    /// Record-key candidates, best first.
+    record_key: Vec<SourceAnalysisColumnOut>,
+    /// Change-time candidates, best first.
+    updated_at: Vec<SourceAnalysisColumnOut>,
+    mappings: Vec<SourceAnalysisMappingOut>,
+    cleanup: Vec<SourceAnalysisCleanupOut>,
+    grain: Vec<SourceAnalysisGrainOut>,
+    /// The findings already on the source's raw profile (the dataset's grain
+    /// checks among them); empty for a sample.
+    findings: Vec<read::ProfileFinding>,
+}
+
+/// The header a caller forwards an org's own model key in, for an org that
+/// brought one: er-server holds no bring-your-own key (#1613), so the web app,
+/// which seals it, hands it over for the one request. Never stored, never
+/// logged.
+const AI_KEY_HEADER: &str = "x-er-ai-key";
+
+/// Steward+: propose a source's record key, change time, mapping, grain fit
+/// and cleanup (`POST /v1/orgs/{org}/datasets/{ds}/source-analysis`, #1614).
+///
+/// Body: `{"source": "<name>"}` analyses a delivered source — any adapter —
+/// from its latest raw profile; `{"sample": {…}}` analyses statistics a
+/// caller measured itself. **Only statistics and value shapes reach the
+/// model**: a profile's frequent values are reduced to shapes here and
+/// dropped, and a sample's shapes are re-shaped.
+///
+/// **It never applies anything**: the answer is a proposal a person accepts or
+/// edits field by field. The statistics' proposal always comes back. The
+/// model's reading is merged in only when the org's AI switch is on and a
+/// key reaches er-server, and `ai_status` says which. An abstention returns
+/// the statistics' proposal with the reason, never a guess. Every call is
+/// metered (`ai_usage_records`, purpose `source_analysis`).
+///
+/// 409 when the source has no raw profile yet (deliver it first); 422 for a
+/// body that names neither or both, or a malformed sample.
+async fn analyse_source(
+    principal: Principal,
+    State(state): State<AppState>,
+    Path((org, ds)): Path<(String, String)>,
+    headers: axum::http::HeaderMap,
+    Json(body): Json<SourceAnalysisIn>,
+) -> impl IntoResponse {
+    if let Err(e) = guard(&principal, &org, Role::Steward) {
+        return e.into_response();
+    }
+    let SourceAnalysisIn { source, sample } = body;
+    if source.is_some() == sample.is_some() {
+        return detail_err(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "name exactly one of `source` (a delivered source) or `sample` (statistics measured elsewhere)",
+        );
+    }
+    let Some(dsn) = &state.dsn else {
+        return detail_err(
+            StatusCode::NOT_IMPLEMENTED,
+            "source analysis requires Postgres",
+        );
+    };
+    let client = match connect_pg(dsn).await {
+        Ok(c) => c,
+        Err(r) => return *r,
+    };
+    let org_row = match org_or_404(&client, &org).await {
+        Ok(r) => r,
+        Err(r) => return *r,
+    };
+    let d = match dataset_or_404(&client, &org_row, &ds).await {
+        Ok(row) => row,
+        Err(r) => return *r,
+    };
+    if let Err(r) = refuse_unless_active_dataset(&org_row, &d, "source analysis") {
+        return *r;
+    }
+    let entity_type = d.entity_type.clone();
+
+    let (profile, profile_run_id, findings) = if let Some(sample) = sample {
+        let columns = sample
+            .columns
+            .into_iter()
+            .map(|c| er_ai::source_analysis::ColumnStats {
+                name: c.name,
+                fill_rate: c.fill_rate,
+                distinct_ratio: c.distinct_ratio,
+                distinct_ratio_approx: c.distinct_ratio_approx,
+                shapes: c.shapes,
+                parses_as_integer: c.parses_as_integer,
+                parses_as_number: c.parses_as_number,
+                parses_as_date: c.parses_as_date,
+                parses_as_timestamp: c.parses_as_timestamp,
+                parses_as_boolean: c.parses_as_boolean,
+                length_avg: c.length_avg,
+                length_max: c.length_max,
+                letter_case: None,
+                padded_share: c.padded_share,
+            })
+            .collect();
+        match source_analysis::from_sample(&entity_type, sample.row_count, columns) {
+            Ok(profile) => (profile, None, Vec::new()),
+            Err(message) => return detail_err(StatusCode::UNPROCESSABLE_ENTITY, message),
+        }
+    } else {
+        let source_name = source.clone().unwrap_or_default();
+        let lake_type = entity_type.clone();
+        let read = with_dataset_lake(d.clone(), move |session, _dataset| {
+            let snapshot = match read::page_start(session, None) {
+                Ok((snap, _)) => snap,
+                Err(read::PageStartError::BadCursor) => {
+                    return Err(Box::new(detail_err(
+                        StatusCode::UNPROCESSABLE_ENTITY,
+                        "invalid cursor",
+                    )));
+                }
+                Err(read::PageStartError::Lake(e)) => {
+                    return Err(Box::new(detail_err(
+                        StatusCode::SERVICE_UNAVAILABLE,
+                        format!("lake: {e}"),
+                    )));
+                }
+            };
+            match read::latest_raw_profile(session, snapshot, &source_name) {
+                Ok(Some(raw)) => Ok((
+                    source_analysis::from_raw_profile(&lake_type, raw.row_count, &raw.columns),
+                    Some(raw.profile_run_id),
+                    raw.findings,
+                )),
+                Ok(None) => Err(Box::new(detail_err(
+                    StatusCode::CONFLICT,
+                    format!(
+                        "source '{source_name}' has no delivery profiled in this dataset yet: \
+                         deliver it first, or send a `sample`"
+                    ),
+                ))),
+                Err(e) => Err(Box::new(detail_err(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    format!("lake read: {e}"),
+                ))),
+            }
+        })
+        .await;
+        match read {
+            Ok(Ok(found)) => found,
+            Ok(Err(response)) | Err(response) => return *response,
+        }
+    };
+
+    let settings = match pg::ai_settings(&client, &org_row.id).await {
+        Ok(s) => s,
+        Err(e) => return pg_err(e),
+    };
+    let forwarded = headers
+        .get(AI_KEY_HEADER)
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+        .filter(|k| !k.is_empty());
+    // The org's own key when it brought one (forwarded for this request), the
+    // deployment's otherwise; an own-key org is never billed to the
+    // deployment's key behind its back.
+    let deployment = if settings.own_key {
+        forwarded.map(|key| ai_review::Deployment {
+            api_key: key.to_string(),
+            base_url: state.anthropic.as_ref().map_or_else(
+                || er_ai::anthropic::DEFAULT_BASE_URL.to_string(),
+                |d| d.base_url.clone(),
+            ),
+        })
+    } else {
+        state.anthropic.clone()
+    };
+    // The dataset grain rules' verdict (#1612), measured where a delivery
+    // was: it stands whatever the model reads.
+    let grain = source_analysis::grain_warnings(&entity_type, &profile, &findings);
+    let analysed = if !settings.enabled {
+        source_analysis::baseline_only(&profile, grain, source_analysis::Skipped::Off)
+    } else if let Some(deployment) = deployment {
+        let model = settings
+            .model
+            .clone()
+            .unwrap_or_else(|| er_ai::anthropic::DEFAULT_MODEL.to_string());
+        source_analysis::analyse(&deployment, &model, &profile, grain).await
+    } else {
+        source_analysis::baseline_only(&profile, grain, source_analysis::Skipped::NoKey)
+    };
+    if let (Some(model), Some(usage)) = (&analysed.model, analysed.usage) {
+        source_analysis::meter(&client, &org_row.id, &d.id, model, usage).await;
+    }
+
+    let analysis = analysed.analysis;
+    let column = |c: er_ai::source_analysis::ColumnChoice| SourceAnalysisColumnOut {
+        column: c.column,
+        confidence: c.confidence,
+        reason: c.reason,
+        basis: c.basis.to_string(),
+    };
+    let out = SourceAnalysisOut {
+        source,
+        entity_type,
+        profile_run_id,
+        row_count: profile.row_count,
+        ai_status: analysed
+            .skipped
+            .map_or("answered", source_analysis::Skipped::status)
+            .to_string(),
+        ai_detail: analysed.skipped.map(source_analysis::Skipped::detail),
+        model: analysed.model,
+        record_key: analysis.record_key.into_iter().map(column).collect(),
+        updated_at: analysis.updated_at.into_iter().map(column).collect(),
+        mappings: analysis
+            .mappings
+            .into_iter()
+            .map(|m| SourceAnalysisMappingOut {
+                attribute: m.attribute,
+                column: m.column,
+                confidence: m.confidence,
+                reason: m.reason,
+                basis: m.basis.to_string(),
+            })
+            .collect(),
+        cleanup: analysis
+            .cleanup
+            .into_iter()
+            .map(|c| SourceAnalysisCleanupOut {
+                attribute: c.attribute,
+                rule: c.rule,
+                reason: c.reason,
+            })
+            .collect(),
+        grain: analysis
+            .grain
+            .into_iter()
+            .map(|g| SourceAnalysisGrainOut {
+                code: g.code.to_string(),
+                message: g.message,
+                evidence: g.evidence,
+                confidence: g.confidence,
+                basis: g.basis.to_string(),
+            })
+            .collect(),
+        findings,
+    };
+    (StatusCode::OK, Json(out)).into_response()
+}
+
 #[derive(Deserialize)]
 struct BulkResolveItem {
     review_id: String,
@@ -19198,6 +19587,10 @@ fn build_routes(state: AppState) -> Router {
         .route(
             "/v1/orgs/{org}/datasets/{ds}/reviews/{review_id}/undo-ai",
             post(undo_ai_decision),
+        )
+        .route(
+            "/v1/orgs/{org}/datasets/{ds}/source-analysis",
+            post(analyse_source),
         )
         .route(
             "/v1/orgs/{org}/datasets/{ds}/reviews/bulk-resolve",

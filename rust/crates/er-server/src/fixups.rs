@@ -141,6 +141,18 @@ const FIXUPS: &[(&str, Phase, Kind)] = &[
         // default name failed with a unique violation.
         Kind::Safe,
     ),
+    (
+        "0008_ai_usage_purposes",
+        Phase::AfterReconcile,
+        // Re-syncs `ai_usage_records.purpose`'s CHECK to the catalog's
+        // accepted values, which gained `source_analysis` (#1614). The
+        // reconciler compares neither CHECKs nor `accepted_values`, and the
+        // baseline only ADDs a CHECK when the column has none — so a store
+        // born on #1613's release keeps refusing the new purpose without this.
+        // Safe: it only widens the accepted set, and no release reads the
+        // constraint.
+        Kind::Safe,
+    ),
 ];
 
 /// May a contract fixup run, given the catalog versions this store has recorded?
@@ -253,6 +265,7 @@ async fn run_fixup(tx: &tokio_postgres::Transaction<'_>, name: &str) -> Result<(
             .await?;
             Ok(())
         }
+        "0008_ai_usage_purposes" => resync_accepted_values(tx, "ai_usage_records", "purpose").await,
         // Reaching this is a FIXUPS entry without a body — a bug in this
         // module, not in any database.
         other => unreachable!("fixup {other} is listed but has no body"),
@@ -598,6 +611,61 @@ async fn tag_kind(tx: &tokio_postgres::Transaction<'_>) -> Result<(), SchemaErro
     Ok(())
 }
 
+/// Replace every single-column CHECK on `relation.column` with the one the
+/// compiled catalog declares for it.
+///
+/// Reads the values from the catalog rather than restating them, so the next
+/// widening is one new ledger name calling this again, with nothing to keep in
+/// step. Dropped by what Postgres recorded rather than by name, because the
+/// baseline's CHECK is unnamed and a store may carry it under either name the
+/// two DDL paths (inline at CREATE, or the `ADD CHECK` block) produce.
+async fn resync_accepted_values(
+    tx: &tokio_postgres::Transaction<'_>,
+    relation: &str,
+    column: &str,
+) -> Result<(), SchemaError> {
+    let catalog = er_entities::catalog::catalog();
+    let values = catalog
+        .entities()
+        .iter()
+        .find(|e| e.relation == relation)
+        .and_then(|e| e.columns.iter().find(|c| c.name == column))
+        .and_then(|c| c.accepted_values.clone())
+        .unwrap_or_else(|| {
+            // A fixup naming a column the catalog does not constrain is a bug
+            // in this module, not in any database.
+            unreachable!("{relation}.{column} declares no accepted_values")
+        });
+    let rows = tx
+        .query(
+            "SELECT c.conname FROM pg_constraint c
+             JOIN pg_class rel ON rel.oid = c.conrelid
+             JOIN pg_namespace nsp ON nsp.oid = rel.relnamespace
+             JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1]
+             WHERE nsp.nspname = 'public' AND rel.relname = $1 AND c.contype = 'c'
+               AND cardinality(c.conkey) = 1 AND a.attname = $2",
+            &[&relation, &column],
+        )
+        .await?;
+    for row in rows {
+        let name: String = row.get(0);
+        tx.batch_execute(&format!(
+            "ALTER TABLE public.{relation} DROP CONSTRAINT IF EXISTS \"{name}\""
+        ))
+        .await?;
+    }
+    let set = values
+        .iter()
+        .map(|v| format!("'{}'", v.replace('\'', "''")))
+        .collect::<Vec<_>>()
+        .join(", ");
+    tx.batch_execute(&format!(
+        "ALTER TABLE public.{relation} ADD CHECK ({column} IN ({set}))"
+    ))
+    .await?;
+    Ok(())
+}
+
 /// The org-keyed uniques the dataset-keyed natural keys replace, by the
 /// column set Postgres recorded for them.
 const SUPERSEDED_ORG_UNIQUES: &[(&str, &[&str])] = &[
@@ -762,7 +830,9 @@ mod tests {
         // their INSERTs. 0006 drops an org-wide unique the per-dataset one
         // replaces — Safe because it only loosens, and no release relied on it.
         // 0007 does the same for matching_models' two org-scoped uniques
-        // (#1444): every model statement was already dataset-scoped.
+        // (#1444): every model statement was already dataset-scoped. 0008
+        // widens `ai_usage_records.purpose`'s CHECK (#1614) — Safe because a
+        // wider accepted set refuses nothing an older release writes.
         let kinds: Vec<&str> = super::FIXUPS
             .iter()
             .map(|(_, _, k)| match k {
@@ -773,7 +843,9 @@ mod tests {
             .collect();
         assert_eq!(
             kinds,
-            vec!["safe", "ungated", "contract", "safe", "safe", "safe"]
+            vec![
+                "safe", "ungated", "contract", "safe", "safe", "safe", "safe"
+            ]
         );
     }
 

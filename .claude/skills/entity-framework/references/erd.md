@@ -55,7 +55,7 @@ erDiagram
         varchar org_id FK
         varchar dataset_id FK
         varchar job_id
-        varchar purpose "in {review_adjudicate}"
+        varchar purpose "in {review_adjudicate, source_analysis}"
         varchar model
         bigint calls
         bigint abstentions
@@ -848,7 +848,7 @@ erDiagram
 | relation | description |
 | --- | --- |
 | `ai_adjudications` | One grey-zone review pair a model judged without a person present (#1613): what it was shown the scores of, what it answered, what the dataset's policy did with the answer, and what it cost. A pair is judged once — the row is also the cursor the next run resumes from — so a pair the model left for a person, or a decision a person undid, is never sent again. |
-| `ai_usage_records` | Model calls er-server made for a tenant, per job, use and model (#1613): the meter for AI work no person started. Every call is counted, an abstention included — a call that produced nothing usable still cost its tokens. Metering, not billing: there is no price here. |
+| `ai_usage_records` | Model calls er-server made for a tenant, per job (or request), use and model (#1613, #1614): the meter for AI work er-server does. Every call is counted, an abstention included — a call that produced nothing usable still cost its tokens. Metering, not billing: there is no price here. |
 | `api_keys` | An org-scoped API key: its role and the at-rest hash of the secret. |
 | `audit_log` | The append-only audit ledger: one row per authenticated mutation (actor, action, optional org scope, and structured detail). Append-only constrains writes, not lifetime: rows past the deployment retention window (ER_AUDIT_RETENTION_DAYS, floor 400 days per the infra D-RETENTION decision) are retired by the dispatcher's retention sweep through delete/purge_expired. |
 | `compute_rates` | The self-calibrated price of one runner pod-hour per (resource class, billing period) (#667): the CUR's billed cost of every instance that hosted a runner attempt — usage, spot and the EKS Auto Mode fee — divided by the attempt-hours those instances hosted. Self-calibrated rather than read from the Pricing API, so it folds the family mix, the spot/on-demand mix and the Auto Mode fee in, and converges rather than drifts. Not tenant-scoped: it is the platform's own price. |

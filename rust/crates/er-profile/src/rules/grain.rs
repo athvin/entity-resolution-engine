@@ -377,7 +377,11 @@ fn normalized(name: &str) -> String {
 }
 
 /// The delivered columns that look like a finer grain than the dataset's.
-fn finer_grain_columns(grain: Grain, delivered: &[String]) -> Vec<String> {
+///
+/// Public for source analysis (#1614), which names the same evidence for a
+/// sample that has no delivery to measure.
+#[must_use]
+pub fn finer_grain_columns(grain: Grain, delivered: &[String]) -> Vec<String> {
     match grain {
         Grain::Account => delivered
             .iter()

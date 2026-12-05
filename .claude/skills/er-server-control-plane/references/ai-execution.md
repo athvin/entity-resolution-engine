@@ -13,6 +13,7 @@ dataset's policy"). Reached from [`../SKILL.md`](../SKILL.md).
 - Settings, keys and cost
 - Phases
 - What #1613 built
+- What #1614 built
 - What the prototype proves
 
 ## The question
@@ -164,6 +165,44 @@ The unattended half, as it stands (children #1653 and #1654):
   (abstentions included) and queues `apply_corrections`. The label the
   decision implies is recorded with origin `llm`, and only where the pair has
   no label — it never overwrites a person's.
+
+## What #1614 built
+
+Source analysis is the first **interactive** AI operation in er-server: a
+person is waiting, so it runs inside the request on er-api, not as a job.
+
+- **`POST /v1/orgs/{org}/datasets/{ds}/source-analysis`** (Steward+) takes
+  `{source}` — a delivered source of any adapter, read from its latest raw
+  tier-1 profile, which every delivery writes — or `{sample}`, statistics the
+  caller measured (the CSV wizard's in-browser profile).
+- **Only statistics and shapes cross.** `er_ai::source_analysis::SourceProfile`
+  has no value field. er-server reduces a profile's `top_values` to shapes,
+  letter case and a padded share, then drops them. A sample's shapes are
+  re-shaped, so a value sent as a shape crosses as its shape.
+- **The statistics' proposal always comes back.** That covers the record key
+  (exactly unique, always present, and named or shaped like an identifier),
+  the change time, name-hint mappings and the grain check. The model's reading
+  is merged in only when the switch is on and a key reaches er-server, and
+  every answer is re-checked against the profile. `ai_status` says which
+  happened. An abstention is the statistics' proposal with the reason, never a
+  guess.
+- **An own-key org's key is forwarded per request** in `x-er-ai-key` by the web
+  app, which seals it. Without it there is no call: an own-key org is never
+  billed to the deployment's key.
+- **Metered** in `ai_usage_records` with purpose `source_analysis` and
+  `job_id = request:<v7>`, one row per request. Widening the purpose needed
+  fixup `0008_ai_usage_purposes`, because the reconciler compares no CHECK
+  constraints. `resync_accepted_values` is the reusable body for the next
+  widening.
+- **Grain fit is #1612's rules.** A delivered source's raw profile carries
+  P015 when its latest delivery measured finer than the dataset's grain. That
+  finding is the analysis' `finer_grain` warning, and the profile's findings
+  travel in the response. Below P015's 20-row floor, or for a sample, the same
+  rule's person-column evidence (`er_profile::finer_grain_columns`) warns on
+  its own. The model can add a `grain_mismatch` with evidence, or confirm a
+  warning, but cannot clear one.
+- **Seam.** Cleanup proposals are `TransformRule`-shaped (`{"op": "trim"}`)
+  for #1615's builder.
 
 ## What the prototype proves
 

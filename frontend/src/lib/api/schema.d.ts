@@ -1926,6 +1926,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/orgs/{org}/datasets/{ds}/source-analysis": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** propose a source's record key, change time, mapping, grain fit and cleanup */
+        post: operations["post_orgs_by_org_datasets_by_ds_source_analysis"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/orgs/{org}/datasets/{ds}/staged": {
         parameters: {
             query?: never;
@@ -11985,6 +12002,72 @@ export interface operations {
                     "application/json": {
                         segments?: unknown;
                     };
+                };
+            };
+            /** @description Application error. Request-extractor or infrastructure rejections may use a different body. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        detail: string;
+                    };
+                };
+            };
+        };
+    };
+    post_orgs_by_org_datasets_by_ds_source_analysis: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                ds: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    sample?: {
+                        columns: {
+                            distinct_ratio?: number | null;
+                            distinct_ratio_approx?: number | null;
+                            fill_rate: number;
+                            length_avg?: number | null;
+                            length_max?: number | null;
+                            name: string;
+                            padded_share?: number | null;
+                            parses_as_boolean?: number | null;
+                            parses_as_date?: number | null;
+                            parses_as_integer?: number | null;
+                            parses_as_number?: number | null;
+                            parses_as_timestamp?: number | null;
+                            shapes?: string[];
+                        }[];
+                        row_count: number;
+                    } | null;
+                    source?: string | null;
+                };
+            };
+        };
+        responses: {
+            401: components["responses"]["Error401"];
+            403: components["responses"]["Error403"];
+            404: components["responses"]["Error404"];
+            409: components["responses"]["Error409"];
+            422: components["responses"]["Error422"];
+            500: components["responses"]["Error500"];
+            501: components["responses"]["Error501"];
+            503: components["responses"]["Error503"];
+            /** @description Successful response. Payload types are described only at envelope granularity. */
+            "2XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
                 };
             };
             /** @description Application error. Request-extractor or infrastructure rejections may use a different body. */
