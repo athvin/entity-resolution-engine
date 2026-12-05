@@ -39,6 +39,7 @@ import { CANONICAL_ORIGIN, MARKETING_PATHS, MARKETING_UNLISTED_PATHS } from "@/l
 
 vi.mock("next/navigation", () => ({
   usePathname: () => "/product",
+  useRouter: () => ({ prefetch: () => undefined }),
   notFound: () => {
     throw new Error("notFound");
   },

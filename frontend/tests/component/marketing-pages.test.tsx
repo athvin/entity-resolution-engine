@@ -46,8 +46,10 @@ import {
 } from "@/lib/site/routes";
 
 const pathname = vi.hoisted(() => ({ current: "/product" }));
+const router = vi.hoisted(() => ({ prefetch: vi.fn() }));
 vi.mock("next/navigation", () => ({
   usePathname: () => pathname.current,
+  useRouter: () => router,
   notFound: () => {
     throw new Error("notFound");
   },
@@ -177,6 +179,27 @@ describe("navigation", () => {
       expect(document.body).not.toHaveTextContent(/does not connect|change records in it/i);
       unmount();
     }
+  });
+
+  it("fetches a dropdown's pages when the reader points at it, once (#1621)", () => {
+    router.prefetch.mockClear();
+    render(<MarketingNav />);
+    const button = screen.getByTestId("marketing-nav-product");
+    fireEvent.pointerEnter(button);
+    fireEvent.focus(button);
+    const fetched = router.prefetch.mock.calls.map(([href]) => href as string);
+    expect(fetched).toEqual([
+      "/product",
+      "/features/matching",
+      "/features/review",
+      "/features/golden-records",
+      "/integrations",
+    ]);
+    // Fragments are dropped: Resources' ROI calculator is a section of /pricing.
+    router.prefetch.mockClear();
+    fireEvent.pointerEnter(screen.getByTestId("marketing-nav-resources"));
+    expect(router.prefetch.mock.calls.map(([href]) => href as string)).toContain("/pricing");
+    expect(router.prefetch.mock.calls.flat().join(" ")).not.toContain("#");
   });
 
   it("says 'written back' only about Salesforce, including inside the scenes (#1620)", () => {
