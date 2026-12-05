@@ -4466,6 +4466,13 @@ async fn publish_config_version(
     // no rebuild, so the bad version's results stayed. The replaced version's
     // own publish time makes each publish distinct (a v1 → v2 → v1 → v2 cycle
     // included), while a retried request still sees the same prior and dedupes.
+    //
+    // And the DATASET (#1649). `jobs_idempotency` is unique on (org, key), and
+    // an event is only unique within its dataset: every dataset's first
+    // publish is `1:from:none`, so before this the second dataset of an org to
+    // publish v1 got the FIRST dataset's long-finished jobs back, and never
+    // trained or rebuilt. The delivery path's keys carry the dataset for the
+    // same reason (`finish_delivery`).
     let publish_event = match d.active_config_version {
         Some(prior) => {
             let stamp = match pg::get_config_version(&client, &d.id, prior).await {
@@ -4527,11 +4534,11 @@ async fn publish_config_version(
     }
 
     let mut jobs_enqueued = Vec::new();
-    let rebuild_key = format!("publish:{publish_event}:rebuild");
+    let rebuild_key = format!("publish:{}:{publish_event}:rebuild", d.id);
     let rebuild_params = json!({ "skip_ingest": true });
     match tier {
         Some("C") => {
-            let train_key = format!("publish:{publish_event}:train");
+            let train_key = format!("publish:{}:{publish_event}:train", d.id);
             match pg::enqueue(
                 &client,
                 &org_row.id,
