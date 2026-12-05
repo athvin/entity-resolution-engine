@@ -14,6 +14,7 @@
   "GET /v1/orgs/{org}/connections/{connection_id}/writeback-authorization": { "envelope": "scalar" },
   "GET /v1/orgs/{org}/datasets": { "envelope": "bare" },
   "GET /v1/orgs/{org}/datasets/{ds}": { "envelope": "scalar" },
+  "GET /v1/orgs/{org}/datasets/{ds}/ai-adjudications": { "envelope": "record", "keys": ["items", "next_cursor"] },
   "GET /v1/orgs/{org}/datasets/{ds}/assertions": { "envelope": "page", "key": "items" },
   "GET /v1/orgs/{org}/datasets/{ds}/assertions/contradictions": { "envelope": "wrapped", "key": "contradictions" },
   "GET /v1/orgs/{org}/datasets/{ds}/blocking-estimate": { "envelope": "scalar" },
