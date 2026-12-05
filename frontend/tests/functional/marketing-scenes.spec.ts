@@ -656,8 +656,10 @@ test.describe("/features/review", () => {
     await expect(page.getByTestId("policy-tally")).toContainText("Decided by AI1");
     await expect(page.getByTestId("policy-api")).toContainText("mode: decide");
 
-    // Undo hands the pair to a person, and keeps focus in its row.
-    await pair(page, "meridian").getByRole("button", { name: "Undo" }).click();
+    // Undo hands the pair to a person, and keeps the keyboard in its row.
+    // (Pressed from the keyboard: WebKit never focuses a clicked button.)
+    await pair(page, "meridian").getByRole("button", { name: "Undo" }).focus();
+    await page.keyboard.press("Enter");
     await expect(pair(page, "meridian")).toContainText("Undone: back with a person for good");
     await expect(pair(page, "meridian").getByRole("button", { name: "Merge" })).toBeFocused();
     await expect(policyStatus(page)).toContainText("the AI will not decide it again");
@@ -675,7 +677,8 @@ test.describe("/features/review", () => {
     ]);
 
     // The person decides what is left; Keep separate hands focus to Take back.
-    await pair(page, "fennick").getByRole("button", { name: "Keep separate" }).click();
+    await pair(page, "fennick").getByRole("button", { name: "Keep separate" }).focus();
+    await page.keyboard.press("Enter");
     await expect(pair(page, "fennick")).toContainText("You kept them separate");
     await expect(pair(page, "fennick").getByRole("button", { name: "Take back" })).toBeFocused();
 
