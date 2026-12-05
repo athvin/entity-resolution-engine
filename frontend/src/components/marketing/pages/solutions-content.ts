@@ -205,8 +205,8 @@ export const ROLES: readonly Solution[] = [
         {
           source: "Billing",
           name: "HARBORLINE LOGISTICS LLC",
-          label: "Email",
-          value: "billing@harborline.example",
+          label: "Website",
+          value: "www.harborline.example",
         },
         {
           source: "Marketing list",
@@ -358,8 +358,8 @@ export const ROLES: readonly Solution[] = [
         {
           source: "Procurement",
           name: "BRIGHTWELL SYSTEMS INC.",
-          label: "Email",
-          value: "ap@brightwell.example",
+          label: "Website",
+          value: "www.Brightwell.example",
         },
         { source: "CRM account", name: "Brightwell", label: "Phone", value: "(415) 555-0170" },
       ],
@@ -421,8 +421,8 @@ export const INDUSTRIES: readonly Solution[] = [
         {
           source: "Product signups",
           name: "lumencloud",
-          label: "Email",
-          value: "admin@lumencloud.example",
+          label: "Website",
+          value: "LumenCloud.example",
         },
         {
           source: "CRM account",
@@ -433,8 +433,8 @@ export const INDUSTRIES: readonly Solution[] = [
         {
           source: "Billing",
           name: "LUMEN CLOUD INC.",
-          label: "Email",
-          value: "finance@lumencloud.example",
+          label: "Website",
+          value: "www.lumencloud.example",
         },
       ],
       resolved: {
@@ -568,8 +568,8 @@ export const INDUSTRIES: readonly Solution[] = [
         {
           source: "Billing",
           name: "Ostrander Kail",
-          label: "Email",
-          value: "accounts@ostranderkail.example",
+          label: "Website",
+          value: "www.ostranderkail.example",
         },
       ],
       resolved: {
@@ -636,8 +636,8 @@ export const INDUSTRIES: readonly Solution[] = [
         {
           source: "ERP vendor",
           name: "CALDER MEDICAL SUPPLY CO",
-          label: "Email",
-          value: "orders@calder.example",
+          label: "Website",
+          value: "Calder.example",
         },
         { source: "CRM account", name: "Calder Medical", label: "Phone", value: "(608) 555-0119" },
       ],
@@ -704,8 +704,8 @@ export const INDUSTRIES: readonly Solution[] = [
         {
           source: "Events",
           name: "The Westbrook Foundation",
-          label: "Email",
-          value: "events@westbrook.example",
+          label: "Website",
+          value: "www.westbrook.example",
         },
         { source: "Grants sheet", name: "WESTBROOK FDN", label: "Phone", value: "(503) 555-0186" },
       ],
@@ -835,8 +835,8 @@ export const INDUSTRIES: readonly Solution[] = [
         {
           source: "Purchasing",
           name: "KESTREL FASTENERS LTD",
-          label: "Email",
-          value: "sales@kestrel.example",
+          label: "Website",
+          value: "www.Kestrel.example",
         },
         { source: "Quality list", name: "Kestrel", label: "Phone", value: "(414) 555-0137" },
       ],
@@ -892,18 +892,23 @@ export const INDUSTRY_BASE = "/solutions/industries";
 /** /solutions: one company, seen three ways by three teams, resolved once. */
 export const SOLUTIONS_SCENE: ResolutionScene = {
   records: [
-    { source: "Sales · CRM", name: "Meridian Supply", label: "Account", value: "ACCT-042" },
+    {
+      source: "Sales · CRM",
+      name: "Meridian Supply",
+      label: "Website",
+      value: "meridiansupply.example",
+    },
     {
       source: "Finance · billing",
       name: "MERIDIAN SUPPLY INC.",
-      label: "Account",
-      value: "acct-042",
+      label: "Website",
+      value: "www.MeridianSupply.example",
     },
     {
       source: "Support · helpdesk",
       name: "Meridian Supply Co",
-      label: "Email",
-      value: "accounts@meridiansupply.example",
+      label: "Website",
+      value: "meridian-supply.example",
     },
   ],
   resolved: {

@@ -664,7 +664,7 @@ test.describe("interactive marketing", () => {
     await inspect.focus();
     await page.keyboard.press("Enter");
     const dialog = page.getByRole("dialog");
-    await expect(dialog).toContainText("ACCT-042");
+    await expect(dialog).toContainText("meridiansupply.example");
     await expect(dialog).toHaveScreenshot("marketing-record-decision.png");
     await page.keyboard.press("Escape");
     await expect(dialog).toHaveCount(0);

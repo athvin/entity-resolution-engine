@@ -256,7 +256,7 @@ export const GREY_PAIRS: readonly GreyPair[] = [
       },
       { source: "API", name: "Fennick & Rowe", detail: "Seattle, WA", entity: "E-1340" },
     ],
-    evidence: "The name and the mailbox agree; the city differs.",
+    evidence: "The name and the domain agree; the city differs.",
     ai: {
       verdict: "unsure",
       confidence: 0.55,

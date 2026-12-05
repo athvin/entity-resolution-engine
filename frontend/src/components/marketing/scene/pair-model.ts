@@ -20,21 +20,13 @@ export const PAIR_FIELDS = [
     ],
   },
   {
-    key: "account",
-    label: "Account ID",
+    key: "domain",
+    label: "Domain",
     levels: [
-      { key: "exact", label: "exact", weight: 7.1 },
+      { key: "exact", label: "exact once cleaned", weight: 7.1 },
+      { key: "close", label: "similar spelling", weight: 1.2 },
       { key: "missing", label: "missing on one side", weight: 0 },
-      { key: "different", label: "different", weight: -6 },
-    ],
-  },
-  {
-    key: "email",
-    label: "Email",
-    levels: [
-      { key: "exact", label: "exact once cleaned", weight: 4.3 },
-      { key: "domain", label: "same domain, different name", weight: 1.2 },
-      { key: "different", label: "different", weight: -2 },
+      { key: "different", label: "different", weight: -3 },
     ],
   },
   {
@@ -64,14 +56,13 @@ export type PairLevels = { [F in PairField as F["key"]]: F["levels"][number]["ke
 /** The close Meridian pair: Salesforce and the API record. */
 export const DEFAULT_LEVELS: PairLevels = {
   name: "exact",
-  account: "missing",
-  email: "domain",
+  domain: "close",
   phone: "different",
   address: "both",
 };
 
 /** The one rule the explorer applies, worded as the page words its rules. */
-export const ACCOUNT_RULE = "Records whose account IDs differ never join.";
+export const ADDRESS_RULE = "Records at different addresses never join.";
 
 export type PairOutcome = {
   comparisons: Comparison[];
@@ -93,6 +84,6 @@ export function scorePair(levels: PairLevels): PairOutcome {
     comparisons,
     probability,
     decision: decide(probability, MERIDIAN_THRESHOLDS),
-    ruledOut: levels.account === "different",
+    ruledOut: levels.address === "different",
   };
 }

@@ -65,7 +65,7 @@ export const DEMO_DATASETS = [
       golden: MERIDIAN_EXAMPLE.name,
       entity: MERIDIAN_EXAMPLE.entity,
       before: "Meridian Supply / MERIDIAN SUPPLY",
-      identifier: "ACCT-042",
+      identifier: "meridiansupply.example",
     },
   },
   {

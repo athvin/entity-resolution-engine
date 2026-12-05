@@ -20,8 +20,8 @@ import {
  *
  * Each example compares only what its grain's dataset holds: a person has an
  * email; an account has a name, a domain, a phone and an address
- * (`ACCOUNT_CANONICAL_ATTRIBUTES`), so Kestrel is matched on its domain.
- * Meridian's own evidence is re-grounded the same way in #1675.
+ * (`ACCOUNT_CANONICAL_ATTRIBUTES`), so Meridian and Kestrel are matched on
+ * their domains (#1675).
  *
  * Fictional presentation data only, held to `meridian.ts`'s rules: `.example`
  * domains, 555-01xx numbers (US, because phone cleaning is NANP only), and
@@ -95,7 +95,7 @@ export const MERIDIAN_EXAMPLE = {
   kind: "company",
   sources: MERIDIAN_SOURCES,
   shown: [
-    { label: "Email", key: "email" },
+    { label: "Domain", key: "domain" },
     { label: "Phone", key: "phone" },
   ],
   pairs: {

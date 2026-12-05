@@ -114,7 +114,9 @@ describe("the home audit", () => {
   it("puts the close pair in the review band and the London record over auto-join", () => {
     expect(CLOSE_SCORE).toBe("0.93");
     expect(decide(CLOSE_PROBABILITY, MERIDIAN_THRESHOLDS)).toBe("review");
-    expect(WRONG_SCORE).toBe("0.99");
+    // Name and domain agree, the London number cleans to nothing and the
+    // address differs: 0.97, over auto-join, and wrong (#1675).
+    expect(WRONG_SCORE).toBe("0.97");
     expect(decide(WRONG_PROBABILITY, MERIDIAN_THRESHOLDS)).toBe("join");
   });
 
@@ -441,8 +443,8 @@ describe("the home audit", () => {
   it("is about fictional records only", () => {
     // Ofcom reserves 020 7946 0000–0999 for drama.
     expect(MERIDIAN_LTD.raw.phone).toMatch(/^\+44 20 7946 0\d{3}$/);
-    for (const email of [MERIDIAN_LTD.raw.email, ...MERIDIAN_SOURCES.map((s) => s.raw.email)])
-      expect(email.toLowerCase().endsWith(".example")).toBe(true);
+    for (const domain of [MERIDIAN_LTD.raw.domain, ...MERIDIAN_SOURCES.map((s) => s.raw.domain)])
+      expect(domain.toLowerCase().endsWith(".example")).toBe(true);
     expect(RECORD.ltd.name.startsWith(MERIDIAN_NAME)).toBe(true);
     // The queue's other pairs carry names and places only: no contact details
     // that could belong to someone.

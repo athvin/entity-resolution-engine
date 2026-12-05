@@ -450,7 +450,7 @@ test.describe("/features/matching", () => {
       .click();
     await expect(verdict).toContainText("join without a person");
 
-    await explorer.getByRole("group", { name: "Account ID" }).getByText("different").click();
+    await explorer.getByRole("group", { name: "Address" }).getByText("different").click();
     await expect(verdict).toContainText("a rule no score can override");
 
     await explorer.getByRole("button", { name: "Back to the Meridian pair" }).click();
