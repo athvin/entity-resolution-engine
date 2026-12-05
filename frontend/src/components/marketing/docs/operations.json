@@ -278,6 +278,17 @@
     "response": { "envelope": "scalar" }
   },
   {
+    "id": "get_orgs_by_org_datasets_by_ds_ai_adjudications",
+    "method": "GET",
+    "path": "/v1/orgs/{org}/datasets/{ds}/ai-adjudications",
+    "role": "viewer",
+    "params": ["org", "ds"],
+    "body": null,
+    "needs_body": false,
+    "summary": "what the model said about this dataset's grey band",
+    "response": { "envelope": "record", "keys": ["items", "next_cursor"] }
+  },
+  {
     "id": "get_orgs_by_org_datasets_by_ds_assertions",
     "method": "GET",
     "path": "/v1/orgs/{org}/datasets/{ds}/assertions",
@@ -1958,6 +1969,17 @@
     },
     "needs_body": false,
     "summary": "stage a review resolution",
+    "response": null
+  },
+  {
+    "id": "post_orgs_by_org_datasets_by_ds_reviews_by_review_id_undo_ai",
+    "method": "POST",
+    "path": "/v1/orgs/{org}/datasets/{ds}/reviews/{review_id}/undo-ai",
+    "role": "steward",
+    "params": ["org", "ds", "review_id"],
+    "body": null,
+    "needs_body": false,
+    "summary": "undo a decision a model made on a review",
     "response": null
   },
   {
