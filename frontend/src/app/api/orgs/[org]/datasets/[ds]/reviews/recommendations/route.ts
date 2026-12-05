@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 
+import { policyRecommendations } from "@/lib/adjudicate/policy";
 import { recommendationsFor } from "@/lib/adjudicate/store";
 import { BffFailure, requireDatasetAccess, respond } from "@/lib/bff/proxy";
 
@@ -22,9 +23,10 @@ const MAX_IDS = 200;
  * costs nothing and spends no tokens — and a viewer who can see the pair and
  * its score is not learning anything new from an opinion about it.
  *
- * This does not touch er-server at all, so there is no upstream path and
- * nothing for the envelope ledger to arbitrate: `review_recommendations` is a
- * BFF-owned table, the same as `segments`.
+ * Two sources, merged (#1613): what a person asked the model for, in the
+ * BFF-owned `review_recommendations`, and what the dataset's review policy had
+ * the model say about the pairs it left for people, which er-server holds. A
+ * person's request wins where both exist — it is the newer question.
  *
  * Note this static segment SHADOWS the sibling `[reviewId]` route, which is
  * Next.js's documented precedence and is safe here only because review ids are
@@ -37,7 +39,7 @@ export async function GET(
 ): Promise<NextResponse> {
   return respond(async () => {
     const { org, ds } = await params;
-    await requireDatasetAccess(org, ds, "viewer");
+    const access = await requireDatasetAccess(org, ds, "viewer");
     const ids = new URL(request.url).searchParams.getAll("review_id").filter((id) => id !== "");
     if (ids.length > MAX_IDS) {
       throw new BffFailure(
@@ -50,6 +52,10 @@ export async function GET(
     // response is keyed by id anyway — duplicates could never be distinguished.
     // "default": the one dataset every org has until the dataset-scoped routes
     // land and this route moves under datasets/[ds].
-    return NextResponse.json(await recommendationsFor(org, ds, [...new Set(ids)]));
+    const unique = [...new Set(ids)];
+    const asked = await recommendationsFor(org, ds, unique);
+    const missing = unique.filter((id) => !(id in asked));
+    const fromPolicy = await policyRecommendations(access, missing);
+    return NextResponse.json({ ...fromPolicy, ...asked });
   });
 }

@@ -17645,6 +17645,309 @@ async fn start_ai_review(
     }
 }
 
+/// One pair a model judged without a person present (#1613), as the review
+/// screen shows it.
+#[derive(Serialize, utoipa::ToSchema)]
+struct AiAdjudicationOut {
+    id: String,
+    review_id: String,
+    rec_a_key: String,
+    rec_b_key: String,
+    /// The matcher's probability the model was shown.
+    match_probability: Option<f64>,
+    /// `decided` (resolved under the model's name), `left` (answered, kept for
+    /// a person) or `abstained` (no verdict).
+    outcome: String,
+    /// `match`, `no_match` or `skip`; null when the model abstained.
+    verdict: Option<String>,
+    /// The model's own confidence (0–1); null when it abstained.
+    confidence: Option<f64>,
+    /// The model's reason, in one or two sentences.
+    reasoning: Option<String>,
+    /// Why there is no verdict, when there is none.
+    abstention: Option<String>,
+    model: String,
+    /// The resolution staged, when the outcome is `decided`.
+    resolution: Option<String>,
+    /// The actor the resolution was staged as, `ai:<model>`.
+    decided_by: Option<String>,
+    /// Who undid the decision, when someone did.
+    overridden_by: Option<String>,
+    /// When the decision was undone (RFC 3339); null while it stands.
+    overridden_at: Option<String>,
+    /// The run whose finish queued the judging job; null when started by hand.
+    run_id: Option<String>,
+    job_id: String,
+    /// When the judgement was recorded (RFC 3339).
+    created_at: String,
+}
+
+impl From<er_entities::ai_adjudication::AiAdjudication> for AiAdjudicationOut {
+    fn from(row: er_entities::ai_adjudication::AiAdjudication) -> Self {
+        Self {
+            id: row.id,
+            review_id: row.review_id,
+            rec_a_key: row.rec_a_key,
+            rec_b_key: row.rec_b_key,
+            match_probability: row.match_probability,
+            outcome: row.outcome,
+            verdict: row.verdict,
+            confidence: row.confidence,
+            reasoning: row.reasoning,
+            abstention: row.abstention,
+            model: row.model,
+            resolution: row.resolution,
+            decided_by: row.decided_by,
+            overridden_by: row.overridden_by,
+            overridden_at: row.overridden_at.map(|at| at.to_rfc3339()),
+            run_id: row.run_id,
+            job_id: row.job_id,
+            created_at: row.created_at.to_rfc3339(),
+        }
+    }
+}
+
+/// `GET …/ai-adjudications`: one page of AI judgements, newest first.
+#[derive(Serialize, utoipa::ToSchema)]
+struct AiAdjudicationPage {
+    items: Vec<AiAdjudicationOut>,
+    /// Pass back as `cursor` for the next page; null on the last.
+    next_cursor: Option<String>,
+}
+
+/// How many reviews one `review_id` lookup may name.
+const AI_ADJUDICATION_IDS_MAX: usize = 200;
+
+/// Viewer+: what the model said about this dataset's grey band
+/// (`GET /v1/orgs/{org}/datasets/{ds}/ai-adjudications`), newest first (#1613).
+/// `outcome` narrows to `decided`, `left` or `abstained`; `review_id` (repeat
+/// it, up to 200) narrows to those reviews, which is how the queue shows the
+/// model's answer beside a pair it left; `cursor` and `limit` page.
+async fn ai_adjudications_list(
+    principal: Principal,
+    State(state): State<AppState>,
+    Path((org, ds)): Path<(String, String)>,
+    axum::extract::RawQuery(query): axum::extract::RawQuery,
+) -> impl IntoResponse {
+    if let Err(e) = guard(&principal, &org, Role::Viewer) {
+        return e.into_response();
+    }
+    let pairs: Vec<(String, String)> =
+        serde_urlencoded::from_str(query.as_deref().unwrap_or_default()).unwrap_or_default();
+    let value = |name: &str| {
+        pairs
+            .iter()
+            .find(|(k, v)| k == name && !v.trim().is_empty())
+            .map(|(_, v)| v.trim().to_string())
+    };
+    let outcome = value("outcome");
+    if outcome
+        .as_deref()
+        .is_some_and(|o| !matches!(o, "decided" | "left" | "abstained"))
+    {
+        return detail_err(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "outcome must be decided | left | abstained",
+        );
+    }
+    let mut ids: Vec<String> = Vec::new();
+    for (k, v) in &pairs {
+        if k == "review_id" && !v.is_empty() && !ids.contains(v) {
+            ids.push(v.clone());
+        }
+    }
+    if ids.len() > AI_ADJUDICATION_IDS_MAX {
+        return detail_err(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            format!("at most {AI_ADJUDICATION_IDS_MAX} review_id values per request"),
+        );
+    }
+    let limit = read::parse_limit(value("limit").as_deref());
+    let Some(dsn) = &state.dsn else {
+        return detail_err(StatusCode::NOT_IMPLEMENTED, "AI review requires Postgres");
+    };
+    let client = match connect_pg(dsn).await {
+        Ok(c) => c,
+        Err(r) => return *r,
+    };
+    let org_row = match org_or_404(&client, &org).await {
+        Ok(r) => r,
+        Err(r) => return *r,
+    };
+    let d = match dataset_or_404(&client, &org_row, &ds).await {
+        Ok(row) => row,
+        Err(r) => return *r,
+    };
+    let joined = (!ids.is_empty()).then(|| ids.join("\u{1f}"));
+    let rows = match er_entities::ai_adjudication::read::page(
+        &client,
+        &org_row.id,
+        &d.id,
+        outcome.as_deref(),
+        joined.as_deref(),
+        value("cursor").as_deref(),
+        limit + 1,
+    )
+    .await
+    {
+        Ok(rows) => rows,
+        Err(e) => return pg_err(e),
+    };
+    let more = i64::try_from(rows.len()).unwrap_or(i64::MAX) > limit;
+    let items: Vec<AiAdjudicationOut> = rows
+        .into_iter()
+        .take(usize::try_from(limit).unwrap_or(usize::MAX))
+        .map(AiAdjudicationOut::from)
+        .collect();
+    let next_cursor = if more {
+        items.last().map(|i| i.id.clone())
+    } else {
+        None
+    };
+    Json(AiAdjudicationPage { items, next_cursor }).into_response()
+}
+
+/// Steward+: undo a decision a model made on a review
+/// (`POST /v1/orgs/{org}/datasets/{ds}/reviews/{review_id}/undo-ai`, #1613).
+/// Stages the retraction of the assertion the decision wrote and the review's
+/// return to the queue, applies both — the pair is a question again, and an
+/// entity the decision merged splits unless other evidence still joins it —
+/// and records who undid it, on the judgement and in the audit log. The model
+/// never judges that pair again.
+async fn undo_ai_decision(
+    principal: Principal,
+    State(state): State<AppState>,
+    Path((org, ds, review_id)): Path<(String, String, String)>,
+) -> impl IntoResponse {
+    if let Err(e) = guard(&principal, &org, Role::Steward) {
+        return e.into_response();
+    }
+    let Some(dsn) = &state.dsn else {
+        return detail_err(
+            StatusCode::NOT_IMPLEMENTED,
+            "steward actions require Postgres",
+        );
+    };
+    let client = match connect_pg(dsn).await {
+        Ok(c) => c,
+        Err(r) => return *r,
+    };
+    let org_row = match org_or_404(&client, &org).await {
+        Ok(r) => r,
+        Err(r) => return *r,
+    };
+    let d = match dataset_or_404(&client, &org_row, &ds).await {
+        Ok(row) => row,
+        Err(r) => return *r,
+    };
+    if let Err(r) = refuse_unless_active_dataset(&org_row, &d, "steward actions") {
+        return *r;
+    }
+    let judged = match er_entities::ai_adjudication::read::by_review(
+        &client,
+        &org_row.id,
+        &d.id,
+        &review_id,
+    )
+    .await
+    {
+        Ok(rows) => rows.into_iter().next(),
+        Err(e) => return pg_err(e),
+    };
+    let Some(judged) = judged.filter(|j| j.outcome == "decided") else {
+        return detail_err(
+            StatusCode::NOT_FOUND,
+            format!("the model made no decision on review '{review_id}'"),
+        );
+    };
+    if judged.overridden_at.is_some() {
+        return detail_err(
+            StatusCode::CONFLICT,
+            format!(
+                "the model's decision on review '{review_id}' was already undone by {}",
+                judged.overridden_by.as_deref().unwrap_or("someone")
+            ),
+        );
+    }
+    let Some(assertion_id) = judged.action_id.clone() else {
+        return detail_err(
+            StatusCode::CONFLICT,
+            "the decision carries no staged action to retract",
+        );
+    };
+    // Marked first: a second undo racing this one finds it taken and stops,
+    // rather than both staging the same retraction.
+    match er_entities::ai_adjudication::update::mark_overridden(
+        &client,
+        &principal.actor,
+        &org_row.id,
+        &d.id,
+        &review_id,
+    )
+    .await
+    {
+        Ok(rows) if rows.is_empty() => {
+            return detail_err(
+                StatusCode::CONFLICT,
+                format!("the model's decision on review '{review_id}' was already undone"),
+            );
+        }
+        Ok(_) => {}
+        Err(e) => return pg_err(e),
+    }
+    let mut action_ids = Vec::new();
+    for action in [
+        json!({ "type": "retract_assertion", "assertion_id": assertion_id }),
+        json!({ "type": "reopen_review", "review_id": review_id }),
+    ] {
+        match pg::stage_action(&client, &org_row.id, Some(&d.id), &action, &principal.actor).await
+        {
+            Ok(id) => action_ids.push(id),
+            Err(e) => return pg_err(e),
+        }
+    }
+    let _ = pg::audit(
+        &client,
+        &principal.actor,
+        Some(&org),
+        Some(&ds),
+        "ai.override",
+        &json!({
+            "review_id": review_id,
+            "undid": judged.resolution,
+            "decided_by": judged.decided_by,
+            "model": judged.model,
+            "confidence": judged.confidence,
+            "action_ids": action_ids,
+        }),
+    )
+    .await;
+    let idem = format!("ai-undo-apply:{}", er_ids::new_v7());
+    match pg::enqueue(
+        &client,
+        &org_row.id,
+        Some(d.id.as_str()),
+        "apply_corrections",
+        0,
+        Some(&idem),
+        Some(&json!({ "skip_ingest": true })),
+        principal.provenance(),
+    )
+    .await
+    {
+        Ok(job) => (
+            StatusCode::OK,
+            Json(StagedBatchApplied {
+                status: "staged",
+                action_ids,
+                apply_job: job.id,
+            }),
+        )
+            .into_response(),
+        Err(e) => pg_err(e),
+    }
+}
+
 #[derive(Deserialize)]
 struct BulkResolveItem {
     review_id: String,
@@ -18623,6 +18926,14 @@ fn build_routes(state: AppState) -> Router {
         .route(
             "/v1/orgs/{org}/datasets/{ds}/ai-review",
             post(start_ai_review),
+        )
+        .route(
+            "/v1/orgs/{org}/datasets/{ds}/ai-adjudications",
+            get(ai_adjudications_list),
+        )
+        .route(
+            "/v1/orgs/{org}/datasets/{ds}/reviews/{review_id}/undo-ai",
+            post(undo_ai_decision),
         )
         .route(
             "/v1/orgs/{org}/datasets/{ds}/reviews/bulk-resolve",

@@ -3445,6 +3445,17 @@ pub fn apply_staged_action_labeled(
                 }
             }
         }
+        // Undoing a decision (#1655): the review goes back to `open`, as the
+        // run left it. Staged beside a `retract_assertion` of the assertion
+        // the decision wrote, so the pair is a question again rather than a
+        // rule — and the correction pass that applies both re-clusters it.
+        Some("reopen_review") => {
+            er_entities::review::update::reopen(
+                session.connection(),
+                applied_at,
+                field("review_id"),
+            )?;
+        }
         // Mass-update: set (override_field) or clear (clear_field) one golden
         // field for one entity. Latest-wins per (entity_id, attribute); the
         // override is applied over golden_records on the next assemble.

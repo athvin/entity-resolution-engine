@@ -240,6 +240,15 @@ const SCREENS: {
     },
   },
   {
+    // #1613: the tab where a person reads, and undoes, what the AI decided.
+    name: "reviews-decided-by-ai",
+    path: `/${ORG}/${DS}/reviews`,
+    ready: async (page) => {
+      await page.getByTestId("tab-ai").click();
+      await expect(page.getByTestId("ai-decision-01jmaidec00002")).toBeVisible();
+    },
+  },
+  {
     name: "writeback",
     path: `/${ORG}/${DS}/writeback`,
     ready: async (page) => {
