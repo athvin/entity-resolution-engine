@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ArrowDown, ArrowUp, Plus, Wand2, X } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -12,12 +12,14 @@ import { attributeLabel } from "@/lib/domain/attributes";
 import { applyEdits, type ConfigTransforms } from "@/lib/domain/config";
 import {
   BUILDER_OPS,
+  analysisSuggestions,
   describeRule,
   ruleFromForm,
   suggestedRules,
   type TransformRule,
 } from "@/lib/domain/transform-rules";
 import { isProfiled, useProfile } from "@/lib/query/profile";
+import { useSourceAnalysis } from "@/lib/query/source-analysis";
 import { useTransformPreview, type TransformPreview } from "@/lib/query/transform-preview";
 import { cn } from "@/lib/utils";
 
@@ -208,6 +210,8 @@ export function TransformBuilder({
   transforms,
   onChange,
   editable,
+  initialSource,
+  initialAttribute,
 }: {
   org: string;
   ds: string;
@@ -216,12 +220,24 @@ export function TransformBuilder({
   transforms: ConfigTransforms;
   onChange: (next: ConfigTransforms) => void;
   editable: boolean;
+  /** Open on this source and field — the sources page's "try it" link (#1698).
+   * Opening this way also asks for the source's analysis once. */
+  initialSource?: string | undefined;
+  initialAttribute?: string | undefined;
 }) {
   const sources = Object.keys(sourceColumns).sort();
-  const [source, setSource] = useState(sources[0] ?? "");
+  const [source, setSource] = useState(
+    initialSource !== undefined && sources.includes(initialSource)
+      ? initialSource
+      : (sources[0] ?? ""),
+  );
   const mapping = sourceColumns[source] ?? {};
   const attributes = Object.keys(mapping);
-  const [attribute, setAttribute] = useState(attributes[0] ?? "");
+  const [attribute, setAttribute] = useState(
+    initialAttribute !== undefined && attributes.includes(initialAttribute)
+      ? initialAttribute
+      : (attributes[0] ?? ""),
+  );
   const current = attributes.includes(attribute) ? attribute : (attributes[0] ?? "");
   const column = mapping[current] ?? "";
   const rules: TransformRule[] = transforms[current] ?? [];
@@ -238,9 +254,29 @@ export function TransformBuilder({
     source !== "" && current !== "" ? { yaml: settled, source, attribute: current } : null,
   );
   const findings = useProfile(org, ds, "raw", source, 1);
-  const suggestions = isProfiled(findings.data)
-    ? suggestedRules(findings.data.findings, column, current)
-    : suggestedRules([], column, current);
+  // #1698: the source's analysis (#1614) proposes cleanup per attribute; its
+  // proposals sit beside the profile's, for the source it was asked about.
+  const analysis = useSourceAnalysis(org, ds);
+  const analysed = analysis.data?.source === source ? analysis.data : undefined;
+  const asked = useRef(false);
+  useEffect(() => {
+    // Arriving from a "try it" link: bring the builder into view once.
+    if (initialSource !== undefined) {
+      document.getElementById("transform-builder")?.scrollIntoView({ block: "start" });
+    }
+  }, [initialSource]);
+  useEffect(() => {
+    if (asked.current || !editable || initialSource === undefined) return;
+    if (source !== initialSource) return;
+    asked.current = true;
+    analysis.mutate({ source });
+  }, [analysis, editable, initialSource, source]);
+  const suggestions = [
+    ...(isProfiled(findings.data)
+      ? suggestedRules(findings.data.findings, column, current)
+      : suggestedRules([], column, current)),
+    ...analysisSuggestions(analysed?.cleanup ?? [], current),
+  ];
 
   function setRules(next: TransformRule[]) {
     // Rebuilt rather than deleted from, so an attribute left with no rules
@@ -269,7 +305,7 @@ export function TransformBuilder({
 
   if (sources.length === 0) return null;
   return (
-    <Card data-testid="transform-builder">
+    <Card id="transform-builder" data-testid="transform-builder">
       <CardHeader className="p-4 pb-1 lg:p-6 lg:pb-2">
         <CardTitle className="text-muted-foreground text-xs font-medium tracking-wide uppercase">
           Cleanup rules — try them on your raw data
@@ -320,6 +356,36 @@ export function TransformBuilder({
 
         {source !== "" && column !== "" && (
           <ColumnProfileStrip org={org} ds={ds} source={source} column={column} />
+        )}
+
+        {editable && source !== "" && (
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="min-h-11 sm:min-h-8"
+              disabled={analysis.isPending}
+              onClick={() => {
+                analysis.mutate({ source });
+              }}
+              data-testid="transform-analyse"
+            >
+              <Wand2 className="size-3.5" />
+              {analysis.isPending ? "Reading the source…" : "Suggest cleanup from the data"}
+            </Button>
+            {analysis.isError ? (
+              <span role="alert" data-testid="transform-analyse-error">
+                {analysis.error instanceof BffRequestError
+                  ? analysis.error.message
+                  : "the source could not be analysed"}
+              </span>
+            ) : analysed && analysisSuggestions(analysed.cleanup, current).length === 0 ? (
+              <span className="text-muted-foreground" data-testid="transform-analyse-none">
+                No cleanup proposed for {attributeLabel(current)}.
+              </span>
+            ) : null}
+          </div>
         )}
 
         {editable && suggestions.length > 0 && (

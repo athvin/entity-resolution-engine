@@ -3561,9 +3561,12 @@ const server = http.createServer((req, res) => {
               },
             ]
           : mappings,
-        cleanup: email
-          ? [{ attribute: "email", rule: { op: "lower" }, reason: "Letter case varies." }]
-          : [],
+        // A delivered source proposes the cleanup its frequent values call
+        // for; the transform builder offers it (#1698).
+        cleanup:
+          email || delivered
+            ? [{ attribute: "email", rule: { op: "lower" }, reason: "Letter case varies." }]
+            : [],
         grain:
           account && people.length > 0
             ? [

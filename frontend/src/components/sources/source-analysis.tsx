@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { CircleAlert, Sparkles } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -49,7 +50,16 @@ export function AnalysisSource({ analysis }: { analysis: SourceAnalysis }) {
  * for its mapped attributes — the two parts of a proposal that are not a field
  * the wizard fills.
  */
-export function AnalysisNotes({ analysis }: { analysis: SourceAnalysis }) {
+export function AnalysisNotes({
+  analysis,
+  builderHref,
+}: {
+  analysis: SourceAnalysis;
+  /** Where the transform builder opens on an attribute of this source
+   * (#1698); without one — a sample, not yet a source — cleanup is said in
+   * words only. */
+  builderHref?: ((attribute: string) => string) | undefined;
+}) {
   return (
     <>
       {analysis.grain.map((warning) => (
@@ -88,12 +98,25 @@ export function AnalysisNotes({ analysis }: { analysis: SourceAnalysis }) {
                 className="text-muted-foreground text-xs"
               >
                 <code>{item.attribute}</code>: <code>{ruleText(item.rule)}</code> — {item.reason}
+                {builderHref && (
+                  <>
+                    {" "}
+                    <Link
+                      href={builderHref(item.attribute)}
+                      className="text-brand-ink font-medium underline-offset-4 hover:underline"
+                      data-testid={`analysis-cleanup-try-${item.attribute}`}
+                    >
+                      Try it on this source&apos;s values
+                    </Link>
+                  </>
+                )}
               </li>
             ))}
           </ul>
           <span className="text-muted-foreground text-xs">
-            Cleanup applies to every source in the dataset, so it is not added here. Add the rules
-            you want under <code>transforms</code> in the config studio.
+            {builderHref
+              ? "Cleanup applies to every source in the dataset, so nothing is added here: the transform builder shows a rule's effect on real values before you add it."
+              : "Cleanup applies to every source in the dataset, so it is not added here. Once this source has delivered, its analysis on the Sources page opens each rule in the transform builder."}
           </span>
         </div>
       )}
@@ -123,7 +146,13 @@ function Candidate({ label, choice }: { label: string; choice: AnalysisColumn | 
 }
 
 /** A delivered source's proposal, read-only: the config is where it changes. */
-export function AnalysisProposal({ analysis }: { analysis: SourceAnalysis }) {
+export function AnalysisProposal({
+  analysis,
+  builderHref,
+}: {
+  analysis: SourceAnalysis;
+  builderHref?: ((attribute: string) => string) | undefined;
+}) {
   return (
     <div className="flex flex-col gap-3" data-testid="analysis-proposal">
       <AnalysisSource analysis={analysis} />
@@ -144,7 +173,7 @@ export function AnalysisProposal({ analysis }: { analysis: SourceAnalysis }) {
           ))}
         </ul>
       )}
-      <AnalysisNotes analysis={analysis} />
+      <AnalysisNotes analysis={analysis} builderHref={builderHref} />
     </div>
   );
 }
@@ -187,7 +216,14 @@ export function SourceAnalysisPanel({
           </span>
         )}
       </div>
-      {analyse.data && <AnalysisProposal analysis={analyse.data} />}
+      {analyse.data && (
+        <AnalysisProposal
+          analysis={analyse.data}
+          builderHref={(attribute) =>
+            `/${org}/${ds}/settings/config?transform_source=${encodeURIComponent(source)}&transform_attribute=${encodeURIComponent(attribute)}#transform-builder`
+          }
+        />
+      )}
     </div>
   );
 }

@@ -174,12 +174,22 @@ function VersionHistory({ org }: { org: string }) {
   );
 }
 
-export function ConfigStudio({ org }: { org: string }) {
-  const ds = useDatasetSlug();
-  return <ConfigStudioForDataset key={`${org}:${ds}`} org={org} />;
+interface StudioTarget {
+  /** Open the transform builder on this source and field (#1698). */
+  transformSource?: string | undefined;
+  transformAttribute?: string | undefined;
 }
 
-function ConfigStudioForDataset({ org }: { org: string }) {
+export function ConfigStudio({ org, ...target }: { org: string } & StudioTarget) {
+  const ds = useDatasetSlug();
+  return <ConfigStudioForDataset key={`${org}:${ds}`} org={org} {...target} />;
+}
+
+function ConfigStudioForDataset({
+  org,
+  transformSource,
+  transformAttribute,
+}: { org: string } & StudioTarget) {
   const ds = useDatasetSlug();
   const active = useActiveConfig(org, ds);
   const distributions = useDistributions(org, ds);
@@ -659,6 +669,8 @@ function ConfigStudioForDataset({ org }: { org: string }) {
           transforms={transforms}
           onChange={setTransforms}
           editable={isAdmin}
+          initialSource={transformSource}
+          initialAttribute={transformAttribute}
         />
       )}
 
