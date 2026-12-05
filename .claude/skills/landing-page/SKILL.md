@@ -378,6 +378,13 @@ has a reason and **no confidence figure** (the product returns none). Drag is
 mouse and pen only (a finger scrolls). /features/golden-records' rule desk ranks
 as `er-golden` does, over an account's keys: Meridian has a domain, no email.
 
+/features/review's policy desk (`scene/review-policy-model.ts`) runs a
+dataset's `review.ai` policy over the home audit's three pairs (`GREY_PAIRS`)
+by er-server's `disposition`: only Decide, with the org's AI on, at or above
+the floor, resolves a pair; "not sure" never does, and an Undo is for good. It
+opens on Off, the product's default, and says "Decided by AI" only of a pair
+the policy resolved; `marketing-review-policy-model.test.ts` holds both.
+
 The hero's scene is the self-playing exception, and on phones it sits after the
 foot: the iPhone 15 profile shows 659px, and anything above the foot pushed
 "Explore the flow" below it. `scene-playback.tsx` holds a scene that is off
@@ -389,40 +396,10 @@ solutions, role, industry and /about page renders from its content data's
 `scene` (people and companies only, fictional, scanned by
 `solutions-pages.test.tsx`).
 
-Pages cut into each other through React 19.3's `<ViewTransition>` (`cut.tsx`):
-page-kit's `Page` wraps every content page, and a page that does not use `Page`
-wraps itself in a two-line default export rather than re-indenting a large file
-other sessions edit. The layout cannot host it: a layout persists across navigations
-and never enters or exits. The global clamp matches `*`, which does not reach
-`::view-transition-*`, so `cut.css` zeroes those under reduced motion itself.
-
-**The old page is hidden on commit, never faded** (#1621). A 150 ms fade-out
-plus a 150 ms hold before the new page's rise left the page a reader had left
-on screen for about half a second. `animation: none` alone is not enough: it
-also removes the UA's fade, so the old picture would stay fully opaque until
-the transition ends; it takes `opacity: 0`. The header nav fetches a dropdown's
-pages on pointer or focus intent (a `<Link>` in a `hidden` panel is never in
-the viewport, so Next's own prefetch started only on open), and every nav link
-shuts the menus in `onNavigate` rather than on the next `pathname`.
-`marketing-scenes.spec.ts` holds all three.
-
-**The card a reader clicks opens into the page it leads to.** `PageMorph` in
-`cut.tsx` is a shared-element `<ViewTransition>` with one name per destination
-(`morphName(path)`). Today it runs from `/product`'s "What DupeZero does" grid
-(`CardGrid morph`) and from home's egress golden record into the heading of
-each feature page (`PageIntro morph="<path>"`).
-
-- **Unpaired, it is the page's own cut.** Any other way in or out plays the
-  `marketing-cut` enter and exit, so naming an element changes nothing there.
-- **It is opt-in.** A page that carries one name twice drops the whole
-  transition, cut and all. `marketing-cut.test.ts` holds the grid to distinct
-  names, and each card to a destination heading with its name.
-- **The motion is a container transform.** It runs on an opaque surface, so
-  neither page shows through, and each picture is pinned at its own size so
-  text is never magnified. It was filmed at a tenth of its speed with the
-  Chromium DevTools protocol's `Animation.setPlaybackRate`.
-- **Test by animation name, never by pseudo-element.** `page-morph-surface`
-  runs only when React paired the two elements.
+Pages cut into each other through React 19.3's `<ViewTransition>` (`cut.tsx`),
+and a card opens into the page it leads to (`PageMorph`). Where each is hosted,
+why the old page is hidden rather than faded, and how to test a morph are in
+[references/page-cuts.md](references/page-cuts.md).
 
 `/docs` is a static workflow guide and operation reference. Its committed
 `operations.json` is generated from the MCP route manifest and response-envelope

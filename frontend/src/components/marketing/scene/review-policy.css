@@ -1,0 +1,353 @@
+/* /features/review's policy desk (review-policy.tsx). Grayscale: the chosen
+   mode is carried by weight and a solid border, a decided pair by a solid
+   edge and its words ("Decided by AI", "You merged the pair"), a pair waiting
+   for a person by a dashed edge, and the accent marks only the config lines
+   the policy changed.
+
+   Its height never changes: the AI's answer keeps its lines when no AI was
+   asked, and each row's outcome, the mode's sentence and the status line
+   reserve their longest wording by stacking every version in one cell. Motion
+   is the house rise-in on an outcome that changed. */
+
+.policy-desk {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+  gap: 24px;
+  align-items: start;
+  margin-top: 28px;
+  color: var(--foreground);
+}
+@media (max-width: 900px) {
+  .policy-desk {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.policy-main,
+.policy-side {
+  display: grid;
+  gap: 14px;
+}
+.policy-title {
+  display: grid;
+  gap: 2px;
+  margin: 0 0 10px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.policy-title span {
+  color: var(--muted-foreground);
+  font-size: 12px;
+  font-weight: 400;
+}
+.policy-panel,
+.policy-queue {
+  padding: 14px 16px 16px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--card);
+}
+
+/* ── The policy ──────────────────────────────────────────────────────── */
+
+.policy-modes {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.policy-modes legend {
+  float: left;
+  width: 100%;
+  margin-bottom: 2px;
+  padding: 0;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+.policy-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.policy-option {
+  position: relative;
+}
+/* The native radio stays in the tab order and the tree; its label is drawn. */
+.policy-option input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+}
+.policy-option label {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 16px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  font-size: 13px;
+  cursor: pointer;
+  transition: border-color var(--duration-fast) ease-out;
+}
+.policy-option input:checked + label {
+  border-color: var(--foreground);
+  background: var(--muted);
+  font-weight: 600;
+}
+.policy-option input:focus-visible + label,
+.policy-switch input:focus-visible,
+.policy-floor input:focus-visible,
+.policy-api-scroll:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+/* Ghost stacks: every version in one cell, only the current one seen. */
+.policy-says,
+.policy-outcome-label,
+.policy-status {
+  display: grid;
+  margin: 0;
+}
+.policy-says > span,
+.policy-outcome-label > span,
+.policy-status > span {
+  grid-area: 1 / 1;
+}
+.policy-says {
+  font-size: 13px;
+  line-height: 1.5;
+}
+.policy-says > span[data-shown="false"],
+.policy-ghost {
+  visibility: hidden;
+}
+.policy-floor {
+  display: grid;
+  gap: 4px;
+  margin-top: 14px;
+}
+.policy-floor label {
+  display: grid;
+  gap: 2px;
+  font-size: 13px;
+}
+.policy-floor label strong {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+.policy-floor label span,
+.policy-switch label span {
+  color: var(--muted-foreground);
+  font-size: 12px;
+}
+.policy-floor input {
+  width: 100%;
+  height: 44px;
+  margin: 0;
+  accent-color: var(--foreground);
+  cursor: pointer;
+}
+.policy-floor input:disabled {
+  cursor: default;
+}
+.policy-switch {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 10px;
+  align-items: center;
+  margin-top: 6px;
+}
+.policy-switch input {
+  width: 18px;
+  height: 18px;
+  margin: 13px 0;
+  accent-color: var(--foreground);
+}
+.policy-switch label {
+  display: grid;
+  gap: 2px;
+  min-height: 44px;
+  align-content: center;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+/* ── The queue ───────────────────────────────────────────────────────── */
+
+.policy-pairs {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.policy-pair {
+  display: grid;
+  gap: 8px;
+  padding: 12px 14px;
+  border: 1px dashed var(--border);
+  border-radius: 12px;
+  background: var(--background);
+}
+.policy-pair[data-by="ai"],
+.policy-pair[data-by="you"] {
+  border-style: solid;
+  border-color: var(--foreground);
+}
+.policy-pair-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  align-items: baseline;
+  margin: 0;
+  font-size: 14px;
+}
+.policy-pair-head span {
+  color: var(--muted-foreground);
+  font-size: 12px;
+}
+.policy-score {
+  margin-left: auto;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+.policy-answer {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  padding-left: 10px;
+  border-left: 2px solid var(--foreground);
+  font-size: 12px;
+  line-height: 1.45;
+}
+.policy-answer[data-shown="false"] {
+  visibility: hidden;
+}
+.policy-answer-head {
+  font-weight: 600;
+}
+.policy-outcome {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px 12px;
+  align-items: center;
+}
+@media (max-width: 600px) {
+  .policy-outcome {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.policy-outcome-label {
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+.policy-outcome-now {
+  display: inline-flex;
+  gap: 6px;
+  align-items: baseline;
+  animation: rise-in var(--duration-base) var(--motion-ease-emphasized) both;
+}
+.policy-outcome-now svg {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  align-self: center;
+}
+.policy-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+/* ── The tally, the status line, the API calls ───────────────────────── */
+
+.policy-tally {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  margin: 0;
+}
+.policy-tally div {
+  display: grid;
+  gap: 2px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--card);
+}
+.policy-tally dt {
+  color: var(--muted-foreground);
+  font-size: 11px;
+  line-height: 1.3;
+}
+.policy-tally dd {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: 20px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.policy-status {
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.5;
+}
+.policy-reset {
+  justify-self: start;
+}
+.policy-api {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--card);
+}
+.policy-api figcaption {
+  display: grid;
+  gap: 2px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.policy-api figcaption span {
+  color: var(--muted-foreground);
+  font-size: 12px;
+  font-weight: 400;
+}
+.policy-api-scroll {
+  overflow-x: auto;
+}
+.policy-api pre {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.55;
+}
+.policy-api-line {
+  display: block;
+  padding-left: 8px;
+  border-left: 2px solid transparent;
+  white-space: pre;
+}
+.policy-api-line[data-kind="request"] {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.policy-api-line[data-gap="true"] {
+  margin-top: 10px;
+}
+.policy-api-line[data-elided="true"] {
+  color: var(--muted-foreground);
+}
+/* A line the policy changed, beside the product's default. */
+.policy-api-line[data-changed="true"] {
+  border-left-color: var(--brand);
+}
