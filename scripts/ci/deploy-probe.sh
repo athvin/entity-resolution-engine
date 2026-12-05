@@ -19,7 +19,7 @@
 # ClusterIPs the ingress does.
 #
 # TWO CONTAINERS, TWO CREDENTIALS. The init container `setup` is the only place
-# the operator token is mounted: it ensures the canary org (`zd-canary`), seeds
+# the operator token is mounted: it ensures the canary org (`deploy-canary`), seeds
 # it through the tenant-public API, and mints a short-lived admin key into an
 # emptyDir. The `probe` container holds only that key, and revokes it at the
 # end. No ServiceAccount token is mounted in either.
@@ -82,7 +82,10 @@ start() {
 		--from-file=config.yaml=rust/crates/er-cli/tests/fixtures/test.yaml \
 		--from-file=crm.csv=fixtures/static/base_10/base/crm.csv \
 		--from-file=billing.csv=fixtures/static/base_10/base/billing.csv \
-		--from-file=webforms.csv=fixtures/static/base_10/base/webforms.csv >/dev/null
+		--from-file=webforms.csv=fixtures/static/base_10/base/webforms.csv \
+		--from-file=model_test_v1.json=fixtures/static/model_test_v1.json \
+		--from-file=model_test_v1.tf.csv=fixtures/static/model_test_v1.tf.csv \
+		--from-file=nickname_variants.csv=rust/crates/er-cli/tests/fixtures/nickname_variants.csv >/dev/null
 	kubectl -n "$NS" label configmap "$job" app.kubernetes.io/name=er-deploy-probe >/dev/null
 
 	local setup_timeout="${SETUP_TIMEOUT:-3600}"
@@ -231,7 +234,7 @@ ${efs_volume}
                   name: er-erserver-env
                   key: ERSERVER_OPERATOR_TOKEN
             - { name: API_URL, value: "http://er-api:8000" }
-            - { name: CANARY_ORG, value: "zd-canary" }
+            - { name: CANARY_ORG, value: "deploy-canary" }
             - { name: BULK_ROWS, value: "${BULK_ROWS:-100000}" }
             - { name: SETUP_SECONDS, value: "${SETUP_TIMEOUT:-3600}" }
             - { name: FIXTURE_DIR, value: "/probe" }

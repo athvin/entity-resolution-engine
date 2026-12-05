@@ -18,7 +18,7 @@
  *
  * TWO MODES, TWO CREDENTIALS.
  *   setup  — the init container, the only place the operator token exists.
- *            Ensures the canary org `zd-canary` and its two datasets, seeds
+ *            Ensures the canary org (`deploy-canary`) and its two datasets, seeds
  *            them through the tenant-public API (the pg_launch_proof.rs
  *            recipe), creates a fresh export, mints a short-lived admin key
  *            and writes it to $WORK_DIR/probe.json.
@@ -341,7 +341,7 @@ const CONFIG_MARKER = "# zd-canary-config v1";
 async function setup() {
   const API = env("API_URL", "http://er-api:8000");
   const OP = env("OPERATOR_TOKEN", "");
-  const ORG = env("CANARY_ORG", "zd-canary");
+  const ORG = env("CANARY_ORG", "deploy-canary");
   const FIX = env("FIXTURE_DIR", "/probe");
   const WORK = env("WORK_DIR", "/work");
   const BULK_ROWS = Number(env("BULK_ROWS", "100000"));
@@ -359,13 +359,37 @@ async function setup() {
   const MODE = env("CANARY_MODE", "byo");
   const ROOT = env("CANARY_BYO_ROOT", "/srv/er");
   const yaml = `${CONFIG_MARKER}\n${readFileSync(join(FIX, "config.yaml"), "utf8")}`;
+  // A dataset job reads ONLY its dataset's env (pg.rs `lake_env_for_job`),
+  // and the default dataset copies the org's env once, at creation
+  // (`ensure.sql` is ON CONFLICT DO NOTHING) — so the env must be complete
+  // the first time, model and term frequencies included, or the org can
+  // never run (the first canary was made without ER_TF_PATH and had to be
+  // purged). The starter model and TF snapshot are the committed fixtures
+  // every pg/lake test scores against, the same ones frontend/dev/seed.mjs uses.
+  const engine = `${ROOT}/data/${ORG}/engine`;
   const byo = (ds) => {
     const lake = `${ROOT}/data/${ORG}/${ds}`;
     const config = `${ROOT}/configs/${ORG}-${ds}.yaml`;
     mkdirSync(lake, { recursive: true });
     mkdirSync(dirname(config), { recursive: true });
+    mkdirSync(engine, { recursive: true });
+    for (const f of ["model_test_v1.json", "model_test_v1.tf.csv", "nickname_variants.csv"]) {
+      if (!existsSync(join(engine, f))) writeFileSync(join(engine, f), readFileSync(join(FIX, f)));
+    }
     if (!existsSync(config)) writeFileSync(config, yaml);
-    return { config_path: config, env: { ER_CONFIG_PATH: config, ER_LAKE_CATALOG: `${lake}/catalog.ducklake`, ER_LAKE_DATA_PATH: `${lake}/` } };
+    return {
+      config_path: config,
+      env: {
+        ER_CONFIG_PATH: config,
+        ER_LAKE_CATALOG: `${lake}/catalog.ducklake`,
+        ER_LAKE_DATA_PATH: `${lake}/`,
+        ER_MODEL_PATH: `${engine}/model_test_v1.json`,
+        ER_TF_PATH: `${engine}/model_test_v1.tf.csv`,
+        ER_LEXICON_PATH: `${engine}/nickname_variants.csv`,
+        ER_MODEL_VERSION: "v0001",
+        ER_TF_SNAPSHOT_ID: "01JWMDTFSNAP00000000000001",
+      },
+    };
   };
 
   const org = await call(API, "GET", `/v1/orgs/${ORG}`, OP);
