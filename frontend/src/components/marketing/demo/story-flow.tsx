@@ -9,7 +9,13 @@ import { Text } from "./vendor";
 import { FlowTransmission, type FlowSurface } from "./flow-transmission";
 import { VolumeControl } from "./volume-control";
 import { FlowPath, useFlowMotion } from "./flow-motion";
-import { CUSTOM_SOURCES, DEMO_DATASETS, SOURCE_NAMES, packetCount } from "./story-model";
+import {
+  CUSTOM_SOURCES,
+  DEMO_DATASETS,
+  GRAIN_LABEL,
+  SOURCE_NAMES,
+  packetCount,
+} from "./story-model";
 import { SourceLogo, sourceBrand } from "./source-logo";
 import { DedupeStage } from "../scene/dedupe-stage";
 import { ScrollScene } from "../scene/scroll-scene";
@@ -242,7 +248,10 @@ export function StoryFlow({
               <br />
               <span className="story-muted">Many independent datasets.</span>
             </h2>
-            <p>Each dataset has its own sources, matching rules, and results.</p>
+            <p>
+              Each dataset resolves one kind of record, people or companies, with its own sources,
+              matching rules, and results.
+            </p>
           </div>
           <div className="trail-organization" data-trail-organization>
             <div className="trail-organization-title">
@@ -261,9 +270,11 @@ export function StoryFlow({
                     onDataset(i);
                   }}
                 >
-                  <span>Dataset {String(i + 1).padStart(2, "0")}</span>
+                  <span>
+                    Dataset {String(i + 1).padStart(2, "0")} · {GRAIN_LABEL[set.grain]}
+                  </span>
                   <strong>{set.name}</strong>
-                  <small>{set.rule}</small>
+                  <small>{set.grainLine}</small>
                 </button>
               ))}
             </div>
@@ -370,7 +381,7 @@ export function StoryFlow({
                     title: "Reconcile",
                     reason: "Build the entity. Retain the source history.",
                     before: "Approved group",
-                    after: "Entity E-1042",
+                    after: `Entity ${active.example.entity}`,
                   },
                 ].map((step, i) => (
                   <li key={step.id} id={`dedupe-${step.id}`} data-node={step.id}>
@@ -420,8 +431,8 @@ export function StoryFlow({
             <PageMorph to="/features/golden-records">
               <div className="trail-golden" data-node="golden">
                 <span className="story-eyebrow">{active.name} / Golden record</span>
-                <strong>Meridian Supply</strong>
-                <p>E-1042 · Source history preserved</p>
+                <strong>{active.example.golden}</strong>
+                <p>{active.example.entity} · Source history preserved</p>
                 <Link href="/features/golden-records" className="story-text-link trail-golden-link">
                   How a golden record is built <span aria-hidden="true">→</span>
                 </Link>
@@ -462,15 +473,15 @@ export function StoryFlow({
             <dl>
               <div>
                 <dt>Before</dt>
-                <dd>Meridian Supply / MERIDIAN SUPPLY</dd>
+                <dd>{active.example.before}</dd>
               </div>
               <div>
                 <dt>Shared identifier</dt>
-                <dd>ACCT-042</dd>
+                <dd>{active.example.identifier}</dd>
               </div>
               <div>
                 <dt>After</dt>
-                <dd>Entity E-1042 · two source records</dd>
+                <dd>Entity {active.example.entity} · two source records</dd>
               </div>
               <div>
                 <dt>Why this match?</dt>
