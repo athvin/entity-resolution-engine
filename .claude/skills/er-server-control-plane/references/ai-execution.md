@@ -14,6 +14,7 @@ dataset's policy"). Reached from [`../SKILL.md`](../SKILL.md).
 - Phases
 - What #1613 built
 - What #1614 built
+- What #1617 built
 - What the prototype proves
 
 ## The question
@@ -203,6 +204,34 @@ person is waiting, so it runs inside the request on er-api, not as a job.
   warning, but cannot clear one.
 - **Seam.** Cleanup proposals are `TransformRule`-shaped (`{"op": "trim"}`)
   for #1615's builder.
+
+## What #1617 built
+
+The second interactive AI operation, the same pattern as source analysis.
+
+- **`POST /v1/orgs/{org}/datasets/{ds}/survivorship/suggest`** (Steward+)
+  takes an optional draft `yaml`; without one it reads the active config. It
+  returns per-attribute chains (`current` and `suggested`, without the terminal
+  tiebreak) and a trust order (`rank` per source), each with a reason, plus
+  the statistics it read. Apply what you accept to a draft and send it to
+  `POST …/survivorship/preview` (#1616).
+- **The statistics** (`er_cli::survivorship_stats`) come from scratch reads
+  over snapshot-pinned temp views of the standardized records and
+  `entity_membership`, for the attributes the golden stage elects (scalars and
+  groups, as `er_golden::lineage` resolves them). Per source and attribute:
+  fill, validity and agreement with another source on the same entity. Per
+  attribute: contested entities, and how often the newest record carries the
+  value most sources hold. A majority is counted in SOURCES, not records.
+- **The baseline** puts `recency` first where the newest record usually
+  carries the agreed value. It puts `source_priority` first where one
+  source's agreement is clearly higher, and builds the trust order from those
+  attributes. It puts `validated` first where validity separates sources. The
+  model may fill gaps or confirm; the statistics' chains stand. Rules are
+  limited to the election set (no `combined_list`, `sum` or `prioritized:`
+  values).
+- **Metered** as `survivorship_suggest` (fixup `0009`, the same
+  `resync_accepted_values`). The AI switch and the own-key handling are
+  `request_deployment`, shared with source analysis.
 
 ## What the prototype proves
 

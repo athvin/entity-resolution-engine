@@ -75,6 +75,7 @@ pub mod sf_apply;
 pub mod sf_oauth;
 pub mod shutdown;
 pub mod source_analysis;
+pub mod survivorship_suggest;
 pub mod taskpg;
 pub mod telemetry;
 pub mod uploads;
@@ -19583,6 +19584,32 @@ struct SourceAnalysisOut {
 /// logged.
 const AI_KEY_HEADER: &str = "x-er-ai-key";
 
+/// The key an interactive AI call spends: the org's own when it brought one
+/// (forwarded for this request in [`AI_KEY_HEADER`]), the deployment's
+/// otherwise. An own-key org is never billed to the deployment's key behind
+/// its back — without its forwarded key there is no call.
+fn request_deployment(
+    state: &AppState,
+    settings: &pg::AiSettings,
+    headers: &axum::http::HeaderMap,
+) -> Option<ai_review::Deployment> {
+    if !settings.own_key {
+        return state.anthropic.clone();
+    }
+    headers
+        .get(AI_KEY_HEADER)
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+        .filter(|k| !k.is_empty())
+        .map(|key| ai_review::Deployment {
+            api_key: key.to_string(),
+            base_url: state.anthropic.as_ref().map_or_else(
+                || er_ai::anthropic::DEFAULT_BASE_URL.to_string(),
+                |d| d.base_url.clone(),
+            ),
+        })
+}
+
 /// Steward+: propose a source's record key, change time, mapping, grain fit
 /// and cleanup (`POST /v1/orgs/{org}/datasets/{ds}/source-analysis`, #1614).
 ///
@@ -19715,25 +19742,7 @@ async fn analyse_source(
         Ok(s) => s,
         Err(e) => return pg_err(e),
     };
-    let forwarded = headers
-        .get(AI_KEY_HEADER)
-        .and_then(|v| v.to_str().ok())
-        .map(str::trim)
-        .filter(|k| !k.is_empty());
-    // The org's own key when it brought one (forwarded for this request), the
-    // deployment's otherwise; an own-key org is never billed to the
-    // deployment's key behind its back.
-    let deployment = if settings.own_key {
-        forwarded.map(|key| ai_review::Deployment {
-            api_key: key.to_string(),
-            base_url: state.anthropic.as_ref().map_or_else(
-                || er_ai::anthropic::DEFAULT_BASE_URL.to_string(),
-                |d| d.base_url.clone(),
-            ),
-        })
-    } else {
-        state.anthropic.clone()
-    };
+    let deployment = request_deployment(&state, &settings, &headers);
     // The dataset grain rules' verdict (#1612), measured where a delivery
     // was: it stands whatever the model reads.
     let grain = source_analysis::grain_warnings(&entity_type, &profile, &findings);
@@ -19804,6 +19813,306 @@ async fn analyse_source(
             })
             .collect(),
         findings,
+    };
+    (StatusCode::OK, Json(out)).into_response()
+}
+
+/// `POST …/survivorship/suggest`'s body.
+#[derive(Debug, Clone, Default, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+struct SurvivorshipSuggestIn {
+    /// A draft config document whose chains and source ranks are the ones to
+    /// improve on — the draft open in the survivorship editor. Omitted, the
+    /// dataset's active config is.
+    #[serde(default)]
+    yaml: Option<String>,
+}
+
+/// One golden attribute's suggested chain.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+struct SurvivorshipRuleOut {
+    /// The survivorship token (`email`, `address`, a group's token).
+    attribute: String,
+    /// The chain as configured, without the terminal `record_key ASC`.
+    current: Vec<String>,
+    /// The chain suggested, in the config's own words; the loader appends the
+    /// terminal tiebreak.
+    suggested: Vec<String>,
+    /// 0–1.
+    confidence: f64,
+    reason: String,
+    /// `profile` when the statistics alone support it; `model` when the model
+    /// added or confirmed it.
+    basis: String,
+}
+
+/// One source's place in the suggested trust order.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+struct SurvivorshipRankOut {
+    source: String,
+    /// The suggested `priority_rank`; 1 is most trusted.
+    rank: i64,
+    /// Its `priority_rank` now.
+    current_rank: Option<i64>,
+}
+
+/// The suggested source trust order.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+struct SurvivorshipTrustOut {
+    /// Every source, most trusted first.
+    order: Vec<SurvivorshipRankOut>,
+    reason: String,
+    /// `profile` or `model`.
+    basis: String,
+}
+
+/// One source's statistics for one attribute — what the suggestion read.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+struct SurvivorshipStatOut {
+    attribute: String,
+    source: String,
+    records: i64,
+    /// 0–1.
+    fill_rate: f64,
+    /// 0–1; null for an attribute with no validity flag.
+    valid_rate: Option<f64>,
+    /// Entities where this source and another both carry the attribute.
+    shared_entities: i64,
+    /// 0–1: of those, how often this source's value equals another source's.
+    agreement: Option<f64>,
+}
+
+/// One attribute's disagreement statistics.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+struct SurvivorshipContestOut {
+    attribute: String,
+    /// Entities whose sources carry two or more different values.
+    contested_entities: i64,
+    /// 0–1: how often the most recent record carries the value most sources
+    /// agree on; null when no entity has such a value.
+    newest_agrees: Option<f64>,
+}
+
+/// `POST …/survivorship/suggest`: a suggestion, never applied.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+struct SurvivorshipSuggestOut {
+    /// The lake snapshot the statistics were read at.
+    snapshot: i64,
+    /// `answered` when the model's reading is merged in; otherwise why not —
+    /// `off`, `no_key`, `abstained` or `failed` — and the suggestion is the
+    /// statistics' alone.
+    ai_status: String,
+    /// One sentence saying why there is no model reading; null when there is.
+    ai_detail: Option<String>,
+    /// The model asked; null when none was.
+    model: Option<String>,
+    /// Only the attributes worth changing; empty when nothing is.
+    rules: Vec<SurvivorshipRuleOut>,
+    /// Null when the trust order should stay as it is.
+    trust: Option<SurvivorshipTrustOut>,
+    contests: Vec<SurvivorshipContestOut>,
+    statistics: Vec<SurvivorshipStatOut>,
+}
+
+/// Steward+: suggest survivorship rules and a source trust order from each
+/// source's field quality
+/// (`POST /v1/orgs/{org}/datasets/{ds}/survivorship/suggest`, #1617).
+///
+/// Body: an optional draft `yaml` to improve on (default: the active config).
+/// The statistics — per source and golden attribute, fill, validity and
+/// agreement with the other sources; per attribute, how often the newest
+/// record carries the agreed value — are read from the lake at one snapshot.
+/// **Only statistics reach the model**, and only when the org's AI switch is on
+/// and a key reaches er-server; the statistics' suggestion always comes back,
+/// and `ai_status` says which. An abstention is the statistics' suggestion
+/// with the reason, never a guess. Metered (`survivorship_suggest`).
+///
+/// **It never applies anything.** Apply what you accept to a draft and send it
+/// to `POST …/survivorship/preview` to see what it does to real golden records.
+///
+/// 409 when the dataset has no active config or has resolved nothing yet; 422
+/// for a draft that does not load.
+async fn suggest_survivorship(
+    principal: Principal,
+    State(state): State<AppState>,
+    Path((org, ds)): Path<(String, String)>,
+    headers: axum::http::HeaderMap,
+    Json(body): Json<SurvivorshipSuggestIn>,
+) -> impl IntoResponse {
+    if let Err(e) = guard(&principal, &org, Role::Steward) {
+        return e.into_response();
+    }
+    let Some(dsn) = &state.dsn else {
+        return detail_err(
+            StatusCode::NOT_IMPLEMENTED,
+            "survivorship suggestions require Postgres",
+        );
+    };
+    let client = match connect_pg(dsn).await {
+        Ok(c) => c,
+        Err(r) => return *r,
+    };
+    let org_row = match org_or_404(&client, &org).await {
+        Ok(r) => r,
+        Err(r) => return *r,
+    };
+    let d = match dataset_or_404(&client, &org_row, &ds).await {
+        Ok(row) => row,
+        Err(r) => return *r,
+    };
+    if let Err(r) = refuse_unless_active_dataset(&org_row, &d, "survivorship suggestions") {
+        return *r;
+    }
+    let yaml = if let Some(yaml) = body.yaml {
+        yaml
+    } else {
+        let Some(version) = d.active_config_version else {
+            return detail_err(
+                StatusCode::CONFLICT,
+                format!("dataset '{ds}' has no active config to suggest survivorship for"),
+            );
+        };
+        match pg::get_config_version(&client, &d.id, version).await {
+            Ok(Some(v)) => v.yaml,
+            Ok(None) => {
+                return detail_err(
+                    StatusCode::CONFLICT,
+                    format!("dataset '{ds}' has no active config to suggest survivorship for"),
+                );
+            }
+            Err(e) => return pg_err(e),
+        }
+    };
+    let config = match load_config_str(&yaml) {
+        Ok(c) => c,
+        Err(e) => {
+            return detail_err(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                format!("the config does not load: {}", errfmt::chain(&e)),
+            );
+        }
+    };
+    let account = d.entity_type == "account";
+    let lake_config = config.clone();
+    let read = with_dataset_lake(d.clone(), move |session, _dataset| {
+        let snapshot = match read::page_start(session, None) {
+            Ok((snap, _)) => snap,
+            Err(read::PageStartError::BadCursor) => {
+                return Err(Box::new(detail_err(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    "invalid cursor",
+                )));
+            }
+            Err(read::PageStartError::Lake(e)) => {
+                return Err(Box::new(detail_err(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    format!("lake: {e}"),
+                )));
+            }
+        };
+        match er_cli::survivorship_stats::survivorship_stats(
+            session,
+            snapshot,
+            &lake_config,
+            account,
+        ) {
+            Ok(Some(measured)) => Ok(measured),
+            Ok(None) => Err(Box::new(detail_err(
+                StatusCode::CONFLICT,
+                "this dataset has resolved nothing yet: run it first, so there are golden \
+                 records whose sources can be compared",
+            ))),
+            Err(e) => Err(Box::new(detail_err(
+                StatusCode::SERVICE_UNAVAILABLE,
+                format!("lake read: {e:#}"),
+            ))),
+        }
+    })
+    .await;
+    let measured = match read {
+        Ok(Ok(measured)) => measured,
+        Ok(Err(response)) | Err(response) => return *response,
+    };
+    let profile = survivorship_suggest::profile(&config, account, &measured);
+
+    let settings = match pg::ai_settings(&client, &org_row.id).await {
+        Ok(s) => s,
+        Err(e) => return pg_err(e),
+    };
+    let deployment = request_deployment(&state, &settings, &headers);
+    let suggested = if !settings.enabled {
+        survivorship_suggest::baseline_only(&profile, source_analysis::Skipped::Off)
+    } else if let Some(deployment) = deployment {
+        let model = settings
+            .model
+            .clone()
+            .unwrap_or_else(|| er_ai::anthropic::DEFAULT_MODEL.to_string());
+        survivorship_suggest::suggest(&deployment, &model, &profile).await
+    } else {
+        survivorship_suggest::baseline_only(&profile, source_analysis::Skipped::NoKey)
+    };
+    if let (Some(model), Some(usage)) = (&suggested.model, suggested.usage) {
+        survivorship_suggest::meter(&client, &org_row.id, &d.id, model, usage).await;
+    }
+
+    let suggestion = suggested.suggestion;
+    let out = SurvivorshipSuggestOut {
+        snapshot: measured.snapshot,
+        ai_status: suggested
+            .skipped
+            .map_or("answered", source_analysis::Skipped::status)
+            .to_string(),
+        ai_detail: suggested
+            .skipped
+            .map(|s| s.detail_for(survivorship_suggest::ALONE)),
+        model: suggested.model,
+        rules: suggestion
+            .rules
+            .into_iter()
+            .map(|r| SurvivorshipRuleOut {
+                attribute: r.attribute,
+                current: r.current,
+                suggested: r.suggested,
+                confidence: r.confidence,
+                reason: r.reason,
+                basis: r.basis.to_string(),
+            })
+            .collect(),
+        trust: suggestion.trust.map(|t| SurvivorshipTrustOut {
+            order: t
+                .order
+                .into_iter()
+                .map(|r| SurvivorshipRankOut {
+                    source: r.source,
+                    rank: r.rank,
+                    current_rank: r.current_rank,
+                })
+                .collect(),
+            reason: t.reason,
+            basis: t.basis.to_string(),
+        }),
+        contests: profile
+            .contests
+            .iter()
+            .map(|c| SurvivorshipContestOut {
+                attribute: c.attribute.clone(),
+                contested_entities: c.contested_entities,
+                newest_agrees: c.newest_agrees,
+            })
+            .collect(),
+        statistics: profile
+            .stats
+            .iter()
+            .map(|s| SurvivorshipStatOut {
+                attribute: s.attribute.clone(),
+                source: s.source.clone(),
+                records: s.records,
+                fill_rate: s.fill_rate,
+                valid_rate: s.valid_rate,
+                shared_entities: s.shared_entities,
+                agreement: s.agreement,
+            })
+            .collect(),
     };
     (StatusCode::OK, Json(out)).into_response()
 }
@@ -20802,6 +21111,10 @@ fn build_routes(state: AppState) -> Router {
         .route(
             "/v1/orgs/{org}/datasets/{ds}/source-analysis",
             post(analyse_source),
+        )
+        .route(
+            "/v1/orgs/{org}/datasets/{ds}/survivorship/suggest",
+            post(suggest_survivorship),
         )
         .route(
             "/v1/orgs/{org}/datasets/{ds}/reviews/bulk-resolve",

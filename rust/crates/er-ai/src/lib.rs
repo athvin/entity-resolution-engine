@@ -13,6 +13,8 @@
 //!   answer (a refusal, a truncation, an unreadable body), each typed.
 //! - [`source_analysis`] — a source's key, change time, mapping and cleanup,
 //!   from statistics and value shapes only (#1614).
+//! - [`survivorship`] — a rule chain per golden attribute and a source trust
+//!   order, from per-source field statistics only (#1617).
 //! - [`adjudicate`] — the review-pair prompt, ported verbatim from the web
 //!   app's `lib/adjudicate/propose.ts`, and the parser that turns the model's
 //!   JSON back into a trusted recommendation.
@@ -24,3 +26,4 @@
 pub mod adjudicate;
 pub mod anthropic;
 pub mod source_analysis;
+pub mod survivorship;

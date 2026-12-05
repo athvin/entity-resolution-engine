@@ -12,7 +12,7 @@ pub struct AiUsageRecord {
     pub org_id: String,
     /// The dataset the calls were about.
     pub dataset_id: String,
-    /// The job that made them, or `request:<id>` for calls a person's request made directly (a source analysis), so each request is its own row.
+    /// The job that made them, or `request:<id>` for calls a person's request made directly (a source analysis, a survivorship suggestion), so each request is its own row.
     pub job_id: String,
     /// What the calls were for. Closed: a use nobody records is a line on a usage panel that always reads zero. Widening it on a live store needs a fixup (`0008_ai_usage_purposes` is the pattern): the reconciler does not compare CHECK constraints.
     pub purpose: String,

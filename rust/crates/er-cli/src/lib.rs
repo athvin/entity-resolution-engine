@@ -26,6 +26,7 @@ pub mod grain;
 pub mod profile;
 pub mod related;
 pub mod survivorship_preview;
+pub mod survivorship_stats;
 
 use std::path::Path;
 

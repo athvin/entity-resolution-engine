@@ -153,6 +153,14 @@ const FIXUPS: &[(&str, Phase, Kind)] = &[
         // constraint.
         Kind::Safe,
     ),
+    (
+        "0009_ai_usage_purposes_survivorship",
+        Phase::AfterReconcile,
+        // The same re-sync for `survivorship_suggest` (#1617). A new ledger
+        // name rather than re-running 0008: a store that already applied 0008
+        // never runs it again. Safe for 0008's reason.
+        Kind::Safe,
+    ),
 ];
 
 /// May a contract fixup run, given the catalog versions this store has recorded?
@@ -265,7 +273,9 @@ async fn run_fixup(tx: &tokio_postgres::Transaction<'_>, name: &str) -> Result<(
             .await?;
             Ok(())
         }
-        "0008_ai_usage_purposes" => resync_accepted_values(tx, "ai_usage_records", "purpose").await,
+        "0008_ai_usage_purposes" | "0009_ai_usage_purposes_survivorship" => {
+            resync_accepted_values(tx, "ai_usage_records", "purpose").await
+        }
         // Reaching this is a FIXUPS entry without a body — a bug in this
         // module, not in any database.
         other => unreachable!("fixup {other} is listed but has no body"),
@@ -834,7 +844,8 @@ mod tests {
         // 0007 does the same for matching_models' two org-scoped uniques
         // (#1444): every model statement was already dataset-scoped. 0008
         // widens `ai_usage_records.purpose`'s CHECK (#1614) — Safe because a
-        // wider accepted set refuses nothing an older release writes.
+        // wider accepted set refuses nothing an older release writes. 0009 is
+        // the same widening for `survivorship_suggest` (#1617).
         let kinds: Vec<&str> = super::FIXUPS
             .iter()
             .map(|(_, _, k)| match k {
@@ -846,7 +857,7 @@ mod tests {
         assert_eq!(
             kinds,
             vec![
-                "safe", "ungated", "contract", "safe", "safe", "safe", "safe"
+                "safe", "ungated", "contract", "safe", "safe", "safe", "safe", "safe"
             ]
         );
     }

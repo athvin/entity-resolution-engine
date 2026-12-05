@@ -5,3 +5,4 @@ mod adjudicate;
 mod anthropic;
 mod mock;
 mod source_analysis;
+mod survivorship;
