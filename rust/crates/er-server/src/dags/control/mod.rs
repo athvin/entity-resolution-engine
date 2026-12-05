@@ -1585,7 +1585,14 @@ impl ControlTask<PgClient> for StageApproved {
         let mut enqueued = false;
         if staged > 0 {
             let params = serde_json::json!({ "skip_ingest": true });
-            let idem = format!("approval:{}:{}", ctx.order.org_id, approved.len());
+            // Keyed on THIS job — the tick — which belongs to exactly one
+            // dataset, so a retried tick dedupes and nothing else does (#1649).
+            // The old `approval:{org}:{count}` collided on the (org, key)
+            // unique: a second dataset approving as many reviews as the first,
+            // or a later tick on the same dataset approving as many as an
+            // earlier one, got that finished apply back, and what it had just
+            // staged waited for some unrelated apply to come along.
+            let idem = format!("approval:{}", ctx.order.job_id);
             crate::pg::enqueue(
                 ctx.client,
                 &ctx.order.org_id,
