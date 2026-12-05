@@ -92,3 +92,38 @@ export function useChangePassword() {
       }),
   });
 }
+
+export interface LinkedIdentity {
+  id: string;
+  provider: string;
+  email_at_link: string;
+  created_at: string;
+  last_login_at: string | null;
+}
+
+export interface SignInMethods {
+  identities: LinkedIdentity[];
+  has_password: boolean;
+  google_available: boolean;
+}
+
+/** Your own sign-in methods: linked identities, and whether you have a password. */
+export function useSignInMethods() {
+  return useQuery({
+    queryKey: queryKeys.identities(),
+    queryFn: () => bffFetch<SignInMethods>("/api/auth/identities"),
+  });
+}
+
+export function useUnlinkIdentity() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) =>
+      bffFetch<{ unlinked: boolean }>("/api/auth/identities", {
+        method: "DELETE",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ id }),
+      }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.identities() }),
+  });
+}

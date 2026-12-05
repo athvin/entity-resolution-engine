@@ -40,7 +40,8 @@ Every `useSearchParams` call site. While this list reaches no further
 than the login screen, no filtered or searched view in the tenant
 surface can be linked, bookmarked or restored by the back button:
 
-- `frontend/src/app/(auth)/login/page.tsx`
+- `frontend/src/components/auth/login-form.tsx`
+- `frontend/src/components/settings/sign-in-methods.tsx`
 
 ### Semantic tables
 

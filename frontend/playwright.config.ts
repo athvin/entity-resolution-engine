@@ -153,6 +153,15 @@ export default defineConfig({
         // The scripted Anthropic endpoint: the REAL tool loop, deterministic frames.
         ANTHROPIC_API_KEY: "mock-anthropic-key",
         ANTHROPIC_BASE_URL: "http://localhost:8010/anthropic",
+        // Google sign-in against the mock IdP (#1399, tests/mock-erserver/oidc.mjs).
+        // The origin is what the redirect URI is built from, so it must be the
+        // address the browser uses; it also makes invite links absolute here,
+        // which is what production does too.
+        ERWEB_PUBLIC_BASE_URL: "http://localhost:3100",
+        ERWEB_GOOGLE_SSO_ENABLED: "1",
+        ERWEB_OIDC_GOOGLE_ISSUER: "http://localhost:8010/oidc",
+        ERWEB_OIDC_GOOGLE_CLIENT_ID: "mock-google-client",
+        ERWEB_OIDC_GOOGLE_CLIENT_SECRET: "mock-google-secret",
       },
     },
   ],

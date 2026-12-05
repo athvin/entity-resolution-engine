@@ -62,6 +62,7 @@
     "next": "16.4.6",
     "next-themes": "^0.4.6",
     "openapi-fetch": "^0.17.0",
+    "openid-client": "^6.9.1",
     "postgres": "^4.1.1",
     "react": "19.3.1",
     "react-dom": "19.3.1",

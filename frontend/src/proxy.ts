@@ -14,6 +14,10 @@ const PUBLIC_PATHS = [
   "/api/invites",
   "/reset",
   "/api/auth/password-reset",
+  // Google sign-in (#1399): `start` and `callback`. Signed-out by definition —
+  // the callback is how a session is created. Both answer 404 while the
+  // feature flag is off, and `start?intent=link` checks its own session.
+  "/api/auth/sso",
   // CSP violation reports: the browser posts these with no credentials, and the
   // ones from the login page — before any session exists — are the most useful.
   "/api/csp-report",

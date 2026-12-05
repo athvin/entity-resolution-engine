@@ -9,6 +9,14 @@ import { z } from "zod";
  * Nothing here may ever reach the browser: there are deliberately no NEXT_PUBLIC_*
  * variables in this application.
  */
+/** An on/off switch: on only for "1" or "true" (any case); anything else, or
+ * unset, is off. A feature flag must never turn on by accident. */
+const flag = () =>
+  z
+    .string()
+    .optional()
+    .transform((value) => value === "1" || value?.trim().toLowerCase() === "true");
+
 const envSchema = z.object({
   ERSERVER_BASE_URL: z.url().default("http://localhost:8000"),
   ERSERVER_OPERATOR_TOKEN: z.string().min(1),
@@ -36,6 +44,14 @@ const envSchema = z.object({
    * which decides whether the client is usable at all. */
   ERWEB_OIDC_GOOGLE_CLIENT_ID: z.string().optional(),
   ERWEB_OIDC_GOOGLE_CLIENT_SECRET: z.string().optional(),
+  /** Google sign-in's switch (#1399, epic #1396 rollout). Off by default: with
+   * it off the button is not rendered and both SSO routes answer 404, whether
+   * or not a client is configured. `googleSsoEnabled()` reads it. */
+  ERWEB_GOOGLE_SSO_ENABLED: flag(),
+  /** TEST SEAM: the issuer to discover instead of Google's — the mock IdP in
+   * `tests/mock-erserver/oidc.mjs`. Never set in a deployment; honoured only as
+   * https, or as plain http on a loopback host (`googleIssuer()`). */
+  ERWEB_OIDC_GOOGLE_ISSUER: z.string().optional(),
   /** The Google Workspace domain whose verified accounts are staff (#1401): the
    * ID token's `hd` claim AND the email's domain must both equal it. Lowercased
    * here so every comparison against it is exact. */

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { Suspense, useState } from "react";
 import { KeyRound } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -11,6 +11,8 @@ import { useToast } from "@/components/ui/toaster";
 import { BffRequestError } from "@/lib/api/client";
 import { useSession } from "@/lib/query/hooks";
 import { useChangePassword } from "@/lib/query/members";
+
+import { SignInMethods } from "./sign-in-methods";
 
 /** Your own account: who you are here, and your password. */
 export function ProfileForm() {
@@ -42,6 +44,12 @@ export function ProfileForm() {
           </div>
         </CardContent>
       </Card>
+
+      {/* It reads the callback's `?google=` result; the boundary keeps that
+          from opting the whole page out of static rendering. */}
+      <Suspense fallback={null}>
+        <SignInMethods />
+      </Suspense>
 
       <Card data-testid="password-card">
         <CardHeader className="p-4 pb-1 lg:p-6 lg:pb-2">
