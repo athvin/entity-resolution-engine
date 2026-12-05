@@ -95,6 +95,7 @@ const WORKFLOW: { id: string; title: string; resources: string[] }[] = [
       "schedules",
       "segments",
       "s3-ingest",
+      "source-analysis",
     ],
   },
   { id: "api-ingest", title: "Ingest", resources: ["records", "imports", "uploads", "extract"] },

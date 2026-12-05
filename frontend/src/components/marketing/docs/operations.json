@@ -1999,6 +1999,55 @@
     "response": null
   },
   {
+    "id": "post_orgs_by_org_datasets_by_ds_source_analysis",
+    "method": "POST",
+    "path": "/v1/orgs/{org}/datasets/{ds}/source-analysis",
+    "role": "steward",
+    "params": ["org", "ds"],
+    "body": {
+      "type": "object",
+      "properties": {
+        "source": { "type": "string" },
+        "sample": {
+          "type": "object",
+          "properties": {
+            "row_count": { "type": "integer" },
+            "columns": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "name": { "type": "string" },
+                  "fill_rate": { "type": "number" },
+                  "distinct_ratio": { "type": "number" },
+                  "distinct_ratio_approx": { "type": "number" },
+                  "shapes": { "type": "array", "items": { "type": "string" } },
+                  "parses_as_integer": { "type": "number" },
+                  "parses_as_number": { "type": "number" },
+                  "parses_as_date": { "type": "number" },
+                  "parses_as_timestamp": { "type": "number" },
+                  "parses_as_boolean": { "type": "number" },
+                  "length_avg": { "type": "number" },
+                  "length_max": { "type": "integer" },
+                  "padded_share": { "type": "number" }
+                },
+                "required": ["name", "fill_rate"],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": ["row_count", "columns"],
+          "additionalProperties": false
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "needs_body": false,
+    "summary": "propose a source's record key, change time, mapping, grain fit and cleanup",
+    "response": null
+  },
+  {
     "id": "post_orgs_by_org_datasets_by_ds_suspend",
     "method": "POST",
     "path": "/v1/orgs/{org}/datasets/{ds}/suspend",

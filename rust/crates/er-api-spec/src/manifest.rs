@@ -245,15 +245,20 @@ pub fn body_schema(src: &str, type_name: &str) -> Option<String> {
         let schema = if let Some(s) = type_schema(&f.ty) {
             s
         } else {
-            let item =
-                f.ty.trim_start_matches("Option<")
-                    .trim_end_matches('>')
-                    .strip_prefix("Vec<")
-                    .map(|t| t.trim_end_matches('>'))?;
-            format!(
-                "{{\"type\":\"array\",\"items\":{}}}",
-                body_schema(src, item)?
-            )
+            let inner = f.ty.trim_start_matches("Option<").trim_end_matches('>');
+            if let Some(item) = inner.strip_prefix("Vec<").map(|t| t.trim_end_matches('>')) {
+                format!(
+                    "{{\"type\":\"array\",\"items\":{}}}",
+                    body_schema(src, item)?
+                )
+            } else {
+                // A nested local struct, by value or optional (`sample:
+                // Option<SourceSampleIn>`), describes itself the same way. Only
+                // a LOCAL one: anything else falls through to `None` rather
+                // than to `body_schema`'s "an object" passthrough answer.
+                struct_fields(src, inner)?;
+                body_schema(src, inner)?
+            }
         };
         props.push(format!("\"{}\":{schema}", f.name));
         if !f.optional {

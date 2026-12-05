@@ -93,6 +93,53 @@ struct Item {
 }
 
 #[test]
+fn a_nested_struct_describes_itself_whether_optional_or_not() {
+    let src = r"
+struct Input {
+    source: Option<String>,
+    sample: Option<Sample>,
+    owner: Owner,
+}
+
+struct Sample {
+    row_count: i64,
+    columns: Vec<Column>,
+}
+
+struct Column {
+    name: String,
+}
+
+struct Owner {
+    id: String,
+}
+";
+    let schema: serde_json::Value =
+        serde_json::from_str(&body_schema(src, "Input").unwrap()).unwrap();
+    assert_eq!(schema["required"], serde_json::json!(["owner"]));
+    assert_eq!(
+        schema["properties"]["sample"]["required"],
+        serde_json::json!(["row_count", "columns"])
+    );
+    assert_eq!(
+        schema["properties"]["sample"]["properties"]["columns"]["items"]["required"],
+        serde_json::json!(["name"])
+    );
+    assert_eq!(
+        schema["properties"]["owner"]["required"],
+        serde_json::json!(["id"])
+    );
+    // A nested type that is not a local struct stays undescribable rather
+    // than becoming "an object".
+    let foreign = r"
+struct Input {
+    other: Option<Elsewhere>,
+}
+";
+    assert_eq!(body_schema(foreign, "Input"), None);
+}
+
+#[test]
 fn a_get_never_borrows_the_following_handlers_body() {
     let src = r"
 /// Public: Liveness (`GET /healthz`).

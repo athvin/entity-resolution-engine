@@ -830,7 +830,9 @@ mod tests {
         // their INSERTs. 0006 drops an org-wide unique the per-dataset one
         // replaces — Safe because it only loosens, and no release relied on it.
         // 0007 does the same for matching_models' two org-scoped uniques
-        // (#1444): every model statement was already dataset-scoped.
+        // (#1444): every model statement was already dataset-scoped. 0008
+        // widens `ai_usage_records.purpose`'s CHECK (#1614) — Safe because a
+        // wider accepted set refuses nothing an older release writes.
         let kinds: Vec<&str> = super::FIXUPS
             .iter()
             .map(|(_, _, k)| match k {
@@ -841,7 +843,9 @@ mod tests {
             .collect();
         assert_eq!(
             kinds,
-            vec!["safe", "ungated", "contract", "safe", "safe", "safe"]
+            vec![
+                "safe", "ungated", "contract", "safe", "safe", "safe", "safe"
+            ]
         );
     }
 
