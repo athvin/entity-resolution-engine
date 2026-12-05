@@ -1,0 +1,23 @@
+//! The control plane's model calls.
+//!
+//! Every AI call the product makes without a person watching — a grey-zone
+//! decision after a scheduled run, an API caller asking for a recommendation
+//! with a tenant key — runs here, in er-server's process, rather than in the
+//! web app. The decision and its reasons are recorded in the
+//! `er-server-control-plane` skill's `ai-execution.md` (#1611).
+//!
+//! Two layers:
+//!
+//! - [`anthropic`] — one Messages API call with a JSON-schema answer: the
+//!   request shape, retries, and the three ways a call can end without an
+//!   answer (a refusal, a truncation, an unreadable body), each typed.
+//! - [`adjudicate`] — the review-pair prompt, ported verbatim from the web
+//!   app's `lib/adjudicate/propose.ts`, and the parser that turns the model's
+//!   JSON back into a trusted recommendation.
+//!
+//! Nothing here decides anything on its own. A recommendation becomes a
+//! decision only through er-server's existing `resolve_review` path, under
+//! the dataset's policy, so it is audited exactly like a person's.
+
+pub mod adjudicate;
+pub mod anthropic;
