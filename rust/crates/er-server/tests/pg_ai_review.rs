@@ -507,15 +507,25 @@ async fn ai_review_decides_confident_pairs_within_policy_and_never_without_the_s
     assert_eq!(abstentions, 1);
     assert_eq!(input_tokens, 120 * calls);
 
-    // The decision is a staged steward action, applied by the pass the job
-    // queued: the pair is resolved in the lake, the rest are still open.
+    // The decision is a staged steward action, applied by the pass the FIRST
+    // review queued (keyed by that job). The dispatcher may already have run
+    // it while phase 3's review waited behind it for the dataset's slot, so it
+    // is run here only if it is still queued.
+    let apply_key = format!("ai-review-apply:{first}");
     let apply = pg::list_jobs(&client, &org_id)
         .await
         .unwrap()
         .into_iter()
-        .find(|j| j.kind == "apply_corrections" && j.state == "queued")
+        .find(|j| {
+            j.kind == "apply_corrections"
+                && j.idempotency_key.as_deref() == Some(apply_key.as_str())
+        })
         .expect("the review queued the pass that applies its decision");
-    let settled = harness.run_queued(&client, &org_id, &apply.id).await;
+    let settled = if apply.state == "queued" {
+        harness.run_queued(&client, &org_id, &apply.id).await
+    } else {
+        apply.state.clone()
+    };
     assert_eq!(settled, "succeeded");
     assert_eq!(pg::pending_count(&client, &ds).await.unwrap(), 0);
     let review_status = |id: String| {
