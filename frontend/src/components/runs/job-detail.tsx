@@ -100,7 +100,7 @@ export function JobDetail({ org, jobId }: { org: string; jobId: string }) {
           <ArrowLeft className="size-3.5" /> Runs
         </Link>
         {/* Where a "watch" link opens into (#1351). */}
-        <RunMorph jobId={jobId}>
+        <RunMorph jobId={jobId} page>
           <div className="flex flex-wrap items-center gap-3" data-testid="job-header">
             <h1 className="text-xl font-semibold lg:text-2xl" title={data.kind}>
               {jobKindLabel(data.kind)}

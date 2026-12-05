@@ -39,7 +39,7 @@ import { useSourceAnalysis, type SourceAnalysis } from "@/lib/query/source-analy
 import { sampleOf } from "@/lib/source-analysis/sample";
 import { AnalysisNotes, AnalysisSource, sure } from "./source-analysis";
 import { useImportFile, useSources } from "@/lib/query/steward";
-import { RUN_OPEN_TYPES, RunMorph } from "@/components/runs/run-morph";
+import { RunMorph, openRun } from "@/components/runs/run-morph";
 import { Working } from "@/components/ui/working";
 import { useObservedChange } from "@/lib/use-motion";
 import { cn } from "@/lib/utils";
@@ -164,8 +164,9 @@ export function NewSourceWizard({ org }: { org: string }) {
   const [updatedTouched, setUpdatedTouched] = useState(false);
   const [activation, setActivation] = useState<Activation | null>(null);
   // The sample's run, once its upload is accepted. The activation card is
-  // renamed after it and the page navigates with the `run-open` type, so the
-  // card opens into the run page's header (#1351) instead of cutting to it.
+  // renamed after it and the run is marked as opening (`openRun`) before the
+  // push, so the card opens into the run page's header (#1351) instead of
+  // cutting to it.
   const [landing, setLanding] = useState<string | null>(null);
   // Steps enter when the reader moves between them, never on first load
   // (motion.md, "Seen while watching").
@@ -183,7 +184,8 @@ export function NewSourceWizard({ org }: { org: string }) {
   const stepIn = stepSeen > 0 ? "animate-rise-in" : undefined;
   useEffect(() => {
     if (landing) {
-      router.push(`/${org}/${ds}/runs/${landing}`, { transitionTypes: RUN_OPEN_TYPES });
+      openRun(landing);
+      router.push(`/${org}/${ds}/runs/${landing}`);
     }
   }, [landing, router, org, ds]);
   const [state, setState] = useState<WizardState>({

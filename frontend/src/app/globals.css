@@ -448,7 +448,7 @@
 }
 
 /* The run morph (#1351, components/runs/run-morph.tsx): an active run's card,
-   strip or receipt opens into its page's header, on a typed "watch" link only.
+   strip or receipt opens into its page's header, on a "watch" link only.
    A container transform, as the marketing site's page morph is: the box
    travels and resizes on an opaque surface that starts as the card's and
    settles into the page's, each picture pinned to the box's top-left and

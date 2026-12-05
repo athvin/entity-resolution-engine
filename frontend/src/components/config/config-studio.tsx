@@ -41,7 +41,7 @@ import { promotableOrgs, useCompareConfigs, useImportConfig } from "@/lib/query/
 import { PromotePanel } from "./promote-panel";
 import { effectiveRole, useJob, useSession } from "@/lib/query/hooks";
 import { JobRail } from "@/components/runs/pipeline-rail";
-import { RUN_OPEN_TYPES, RunMorph } from "@/components/runs/run-morph";
+import { RunMorph, runOpenLink } from "@/components/runs/run-morph";
 import { jobKindLabel } from "@/lib/domain/run-kinds";
 import { cn } from "@/lib/utils";
 import { BlockingEditor } from "./blocking-editor";
@@ -826,7 +826,7 @@ function PublishedJob({ org, ds, jobId }: { org: string; ds: string; jobId: stri
         <JobRail org={org} ds={ds} job={job.data} />
         <Link
           href={`/${org}/${ds}/runs/${job.data.id}`}
-          transitionTypes={RUN_OPEN_TYPES}
+          {...runOpenLink(job.data.id)}
           className="text-muted-foreground shrink-0 text-xs hover:underline"
           data-testid="receipt-job"
         >
