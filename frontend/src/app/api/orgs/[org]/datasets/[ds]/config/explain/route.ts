@@ -38,7 +38,7 @@ export async function POST(
 ): Promise<NextResponse> {
   return respond(async () => {
     const { org, ds } = await params;
-    await requireDatasetAccess(org, ds, "viewer");
+    const access = await requireDatasetAccess(org, ds, "viewer");
     const parsed = requestSchema.safeParse(await request.json().catch(() => null));
     if (!parsed.success) {
       throw new BffFailure(
@@ -48,7 +48,7 @@ export async function POST(
       );
     }
 
-    const ai = await resolveAiConfig(org, "assistant");
+    const ai = await resolveAiConfig(access, "assistant");
     if (!ai.ok) {
       throw new BffFailure(503, "internal", `rule explanation is unavailable: ${ai.reason}`);
     }

@@ -815,6 +815,95 @@ pub async fn set_record_allowance(
     Ok(get_org(client, org).await?.is_some())
 }
 
+/// An org's AI switch as every AI path reads it (#1613): the stored choice, or
+/// the deployment default when the org has never chosen.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AiSettings {
+    /// Whether any AI path may run for the org. Outranks every dataset's
+    /// review policy.
+    pub enabled: bool,
+    /// The model the org chose; `None` inherits the deployment default.
+    pub model: Option<String>,
+    /// Whether the org brought its own key (the web app seals it).
+    pub own_key: bool,
+    /// Whether the org has ever chosen, as opposed to inheriting.
+    pub configured: bool,
+    pub updated_by: Option<String>,
+    pub updated_at: Option<chrono::DateTime<chrono::Utc>>,
+}
+
+impl AiSettings {
+    /// What an org that has never chosen inherits: the switch ON, the
+    /// deployment's model, the deployment's key. ON because nothing acts on a
+    /// dataset until its own review policy says so, and the interactive
+    /// surfaces have always defaulted on wherever the deployment holds a key —
+    /// a deployment without one runs nothing either way.
+    #[must_use]
+    pub fn inherited() -> Self {
+        Self {
+            enabled: true,
+            model: None,
+            own_key: false,
+            configured: false,
+            updated_by: None,
+            updated_at: None,
+        }
+    }
+}
+
+impl From<er_entities::org_ai_setting::OrgAiSetting> for AiSettings {
+    fn from(row: er_entities::org_ai_setting::OrgAiSetting) -> Self {
+        Self {
+            enabled: row.enabled,
+            model: row.model,
+            own_key: row.own_key,
+            configured: true,
+            updated_by: Some(row.updated_by),
+            updated_at: Some(row.updated_at),
+        }
+    }
+}
+
+/// The org's AI settings, inherited when it has never chosen.
+///
+/// # Errors
+/// Propagates the read error.
+pub async fn ai_settings(client: &Client, org_id: &str) -> Result<AiSettings, PgError> {
+    Ok(er_entities::org_ai_setting::read::get(client, org_id)
+        .await?
+        .into_iter()
+        .next()
+        .map_or_else(AiSettings::inherited, AiSettings::from))
+}
+
+/// Replace the org's AI settings; the first write creates the row.
+///
+/// # Errors
+/// Propagates the write error.
+pub async fn put_ai_settings(
+    client: &Client,
+    org_id: &str,
+    enabled: bool,
+    model: Option<&str>,
+    own_key: bool,
+    actor: &str,
+) -> Result<AiSettings, PgError> {
+    let rows = er_entities::org_ai_setting::create::upsert(
+        client,
+        &er_ids::new_v7(),
+        org_id,
+        enabled,
+        model,
+        own_key,
+        actor,
+    )
+    .await?;
+    Ok(rows
+        .into_iter()
+        .next()
+        .map_or_else(AiSettings::inherited, AiSettings::from))
+}
+
 /// Upsert a bring-your-own-config org (`queue.py` `ensure_org`, the create-org
 /// BYO path): insert `active`, or on replay refresh `config_path`/`env`/
 /// `drop_root` while leaving `state` intact. `env` binds straight to the jsonb

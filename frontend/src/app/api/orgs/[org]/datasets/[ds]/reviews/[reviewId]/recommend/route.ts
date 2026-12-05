@@ -33,7 +33,7 @@ export async function POST(
     // model output in the product, and it should ride the deployment's primary
     // model rather than whatever was chosen for bulk field cleanup. A tenant's
     // own override (V5) applies to both surfaces regardless.
-    const ai = await resolveAiConfig(org, "assistant");
+    const ai = await resolveAiConfig(access, "assistant");
     if (!ai.ok) {
       throw new BffFailure(503, "internal", `adjudication is unavailable: ${ai.reason}`);
     }

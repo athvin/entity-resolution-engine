@@ -58,7 +58,7 @@ export async function POST(
     // plus a decrypt, and it cannot change mid-request. Checking it up front
     // also means an AI-off tenant gets one clean 503 instead of ten identical
     // per-item errors.
-    const ai = await resolveAiConfig(org, "assistant");
+    const ai = await resolveAiConfig(access, "assistant");
     if (!ai.ok) {
       throw new BffFailure(503, "internal", `adjudication is unavailable: ${ai.reason}`);
     }

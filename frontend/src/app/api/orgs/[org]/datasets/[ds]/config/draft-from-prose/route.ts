@@ -42,7 +42,7 @@ export async function POST(
       throw new BffFailure(422, "validation", "an instruction of 1 to 2000 characters is required");
     }
 
-    const ai = await resolveAiConfig(org, "assistant");
+    const ai = await resolveAiConfig(access, "assistant");
     if (!ai.ok) {
       throw new BffFailure(503, "internal", `rule authoring is unavailable: ${ai.reason}`);
     }

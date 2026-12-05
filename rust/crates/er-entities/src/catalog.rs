@@ -2879,6 +2879,62 @@ columns:
 "#,
     ),
     (
+        "org_ai_setting",
+        r#"kind: entity
+version: 1
+name: org_ai_setting
+relation: org_ai_settings
+description: "An org's AI switch and model choice (#1613): the one row every AI path reads, interactive or unattended. `enabled: false` stops all of them, including a dataset whose review policy says `decide`. No row means the deployment's default. A bring-your-own key is not stored here — the web app still seals it — so this row only records that the org has one."
+key: [id]
+natural_key: [org_id]
+generate:
+  stores: [postgres]
+  languages: [rust]
+columns:
+  - name: id
+    type: varchar
+    nullable: false
+    description: "UUIDv7, minted by the application."
+  - name: org_id
+    type: varchar
+    nullable: false
+    references: { relation: orgs, column: id }
+    description: "The org the switch belongs to. One row per org: AI is an org decision, not a dataset's."
+  - name: enabled
+    type: boolean
+    nullable: false
+    description: "Whether any AI path may run for this org. Outranks every dataset policy."
+  - name: model
+    type: varchar
+    description: "The model id the org chose; null inherits the deployment's default for each use."
+  - name: own_key
+    type: boolean
+    nullable: false
+    default: "false"
+    description: "Whether the org brought its own model key (sealed by the web app, never here). Unattended work runs only on the deployment key until er-server can seal keys, so an org with its own key is not run unattended."
+  - name: updated_by
+    type: varchar
+    nullable: false
+    description: "The actor that last wrote the row."
+  - name: created_at
+    type: timestamp
+    nullable: false
+    default: "now()"
+    volatile: true
+    description: "When the org first chose."
+  - name: updated_at
+    type: timestamp
+    nullable: false
+    default: "now()"
+    volatile: true
+    description: "When the row last changed."
+indexes:
+  - name: org_ai_settings_org
+    columns: [org_id]
+    unique: true
+"#,
+    ),
+    (
         "pair_label",
         r#"kind: entity
 version: 1

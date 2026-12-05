@@ -64,13 +64,13 @@ export async function POST(
 ): Promise<NextResponse> {
   return respond(async () => {
     const { org, ds } = await params;
-    await requireDatasetAccess(org, ds, "steward");
+    const access = await requireDatasetAccess(org, ds, "steward");
     const parsed = requestSchema.safeParse(await request.json().catch(() => null));
     if (!parsed.success) {
       throw new BffFailure(422, "validation", "a column profile is required");
     }
 
-    const ai = await resolveAiConfig(org, "enrich");
+    const ai = await resolveAiConfig(access, "enrich");
     if (!ai.ok) {
       throw new BffFailure(503, "internal", `mapping assistance is unavailable: ${ai.reason}`);
     }
