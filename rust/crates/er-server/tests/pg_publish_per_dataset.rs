@@ -214,7 +214,11 @@ async fn each_dataset_of_an_org_gets_its_own_publish_jobs() {
         assert_eq!(kinds, ["run_all_full", "train"], "{ds}: {published}");
     }
     for ds in ["default", "bulk"] {
-        assert_eq!(count_kind(&client, ds, "train").await, 1, "{ds} trains once");
+        assert_eq!(
+            count_kind(&client, ds, "train").await,
+            1,
+            "{ds} trains once"
+        );
     }
 
     // --- 2. A retried publish enqueues nothing new --------------------------
@@ -223,7 +227,10 @@ async fn each_dataset_of_an_org_gets_its_own_publish_jobs() {
     // format change safe for datasets published before it: a retry never
     // reaches the key at all.
     let again = publish(&router, &admin, "bulk", 1).await;
-    assert!(again["tier"].is_null(), "a republish of the active v1: {again}");
+    assert!(
+        again["tier"].is_null(),
+        "a republish of the active v1: {again}"
+    );
     assert!(job_ids(&again).is_empty(), "{again}");
     for ds in ["default", "bulk"] {
         assert_eq!(

@@ -229,7 +229,11 @@ async fn only_approved_reviews_are_staged_and_only_while_the_tag_lives() {
     };
 
     // ---- phase 1: no gate configured, so nothing is staged -------------------
-    assert_eq!(run("default").await, "succeeded", "the job should have settled");
+    assert_eq!(
+        run("default").await,
+        "succeeded",
+        "the job should have settled"
+    );
     let (staged, queued) = staged_and_queued(&client, &org_id).await;
     assert_eq!(
         (staged, queued),
