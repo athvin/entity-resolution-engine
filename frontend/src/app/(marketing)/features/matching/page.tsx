@@ -10,6 +10,7 @@ import {
   Related,
   Section,
 } from "@/components/marketing/pages/page-kit";
+import { MappingDesk } from "@/components/marketing/scene/mapping-desk";
 import { MatchingStage } from "@/components/marketing/scene/matching-stage";
 import { SceneBeats, ScrollScene } from "@/components/marketing/scene/scroll-scene";
 import { TryAPair } from "@/components/marketing/scene/try-a-pair";
@@ -20,7 +21,7 @@ export const metadata = pageMetadata({
   path: "/features/matching",
   title: "Matching",
   description:
-    "How DupeZero decides two records are the same person or company: value cleanup, configurable comparisons, hard rules, and a model trained on your data.",
+    "How DupeZero turns rows into one record per person or company: map a source by hand or with AI suggestions, then value cleanup, configurable comparisons, hard rules, and a model trained on your data.",
 });
 
 /**
@@ -97,10 +98,31 @@ export default function MatchingPage() {
         morph="/features/matching"
         eyebrow="Feature / Matching"
         title="Matching rules you can read, and change."
-        lead="Duplicates rarely match exactly. One record says Bob, the other Robert; one email has capitals, the other a plus tag. DupeZero cleans the values first, then compares them the way you tell it to."
+        lead="Map each source onto your dataset, by hand or with AI's suggestions. Duplicates rarely match exactly, so DupeZero then cleans the values and compares them the way you tell it to, until the rows that are one company are one record."
         primary={DEMO}
         secondary={{ href: "/features/review", label: "See how review works" }}
       />
+
+      <Section
+        id="map"
+        eyebrow="Map a source"
+        title="Accounts: one golden record per account."
+        intro={
+          <>
+            <p>
+              A dataset holds one kind of record, companies or people, and keeps one golden record
+              for each. Each source is mapped onto it once: which column is the company name, which
+              the phone, and which names each row.
+            </p>
+            <p>
+              Drag a column onto an attribute, or ask AI to suggest the mapping and check each
+              suggestion before you go on. Then find the accounts. The file is illustrative.
+            </p>
+          </>
+        }
+      >
+        <MappingDesk />
+      </Section>
 
       <Section
         id="scored"
@@ -108,8 +130,8 @@ export default function MatchingPage() {
         title="One pair, five steps, one decision."
         intro={
           <p>
-            Scroll through the steps every pair of records goes through. The records and weights are
-            illustrative.
+            Which rows are one account is decided a pair at a time. Scroll through the steps every
+            pair of records goes through. The records and weights are illustrative.
           </p>
         }
       >
