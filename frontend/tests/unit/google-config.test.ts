@@ -1,6 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { GOOGLE_CALLBACK_PATH, googleOidcClient, googleRedirectUri } from "@/lib/auth/google-config";
+import {
+  GOOGLE_CALLBACK_PATH,
+  googleOidcClient,
+  googleRedirectUri,
+} from "@/lib/auth/google-config";
 
 /**
  * Whether Google sign-in is configured (#1397). The two properties that matter:
@@ -36,7 +40,7 @@ describe("googleOidcClient", () => {
     expect(googleOidcClient(source)).toBeNull();
   });
 
-  it("reads the process environment by default, and is off when nothing is set", async () => {
+  it("reads the process environment by default, and is off when nothing is set", () => {
     // The unit tier sets none of the OIDC variables.
     delete process.env.ERWEB_OIDC_GOOGLE_CLIENT_ID;
     process.env.ERSERVER_OPERATOR_TOKEN ??= "test-operator-token";
