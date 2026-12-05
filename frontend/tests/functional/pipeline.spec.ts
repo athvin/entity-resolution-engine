@@ -94,6 +94,9 @@ test.describe("pipeline", () => {
   test("an admin builds a pipeline of a Salesforce pull, an S3 pull and two webhooks, then changes it", async ({
     page,
   }, testInfo) => {
+    // A form journey of a dozen steps: WebKit's stable-element waits alone
+    // take most of the default 30 s on a loaded runner.
+    test.setTimeout(90_000);
     const org = pipelineOrg(testInfo.project.name);
     await login(page, USERS.admin);
     await resetPipeline(page, org);

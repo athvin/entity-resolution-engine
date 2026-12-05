@@ -102,7 +102,7 @@ function AddWebhook({ org, ds, onDone }: { org: string; ds: string; onDone: () =
           });
       }}
     >
-      <div className="grid min-w-0 gap-1.5">
+      <div className="grid min-w-0 content-start gap-1.5">
         <Label htmlFor="pipeline-webhook-url">Endpoint URL</Label>
         <Input
           id="pipeline-webhook-url"
@@ -216,7 +216,7 @@ function AddFile({
           });
       }}
     >
-      <div className="grid min-w-0 gap-1.5">
+      <div className="grid min-w-0 content-start gap-1.5">
         <Label htmlFor="file-connection">Deliver to</Label>
         <select
           id="file-connection"
@@ -253,7 +253,7 @@ function AddFile({
         ))}
       </fieldset>
       <div className="grid gap-3 sm:grid-cols-2">
-        <div className="grid min-w-0 gap-1.5">
+        <div className="grid min-w-0 content-start gap-1.5">
           <Label htmlFor="file-format">Format</Label>
           <select
             id="file-format"
@@ -270,7 +270,7 @@ function AddFile({
             ))}
           </select>
         </div>
-        <div className="grid min-w-0 gap-1.5">
+        <div className="grid min-w-0 content-start gap-1.5">
           <Label htmlFor="file-template">Key (optional)</Label>
           <Input
             id="file-template"

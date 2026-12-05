@@ -117,7 +117,7 @@ function AddPull({
           });
       }}
     >
-      <div className="grid min-w-0 gap-1.5">
+      <div className="grid min-w-0 content-start gap-1.5">
         <Label htmlFor={id("connection")}>Pull from</Label>
         <select
           id={id("connection")}
@@ -140,7 +140,7 @@ function AddPull({
 
       {connection?.provider === "salesforce" && (
         <div className="grid gap-3 sm:grid-cols-2">
-          <div className="grid min-w-0 gap-1.5">
+          <div className="grid min-w-0 content-start gap-1.5">
             <Label htmlFor={id("object")}>Salesforce object</Label>
             <Input
               id={id("object")}
@@ -160,7 +160,7 @@ function AddPull({
               ))}
             </datalist>
           </div>
-          <div className="grid min-w-0 gap-1.5">
+          <div className="grid min-w-0 content-start gap-1.5">
             <Label htmlFor={id("mode")}>Each pull fetches</Label>
             <select
               id={id("mode")}
@@ -179,7 +179,7 @@ function AddPull({
       )}
 
       {isS3 && (
-        <div className="grid min-w-0 gap-1.5">
+        <div className="grid min-w-0 content-start gap-1.5">
           <Label htmlFor={id("folder")}>Folder (optional)</Label>
           <Input
             id={id("folder")}

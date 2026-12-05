@@ -60,6 +60,9 @@ test.describe("connections", () => {
   test("an admin adds an S3 connection, is handed its external ID, and tests it", async ({
     page,
   }, testInfo) => {
+    // A form journey of a dozen steps: WebKit's stable-element waits alone
+    // take most of the default 30 s on a loaded runner.
+    test.setTimeout(90_000);
     const org = connectionsOrg(testInfo.project.name);
     const name = `new-drops-${String(testInfo.retry)}`;
     await login(page, USERS.admin);
@@ -121,6 +124,9 @@ test.describe("connections", () => {
   test("an admin adds a Salesforce connection, whose secret is never shown back", async ({
     page,
   }, testInfo) => {
+    // A form journey of a dozen steps: WebKit's stable-element waits alone
+    // take most of the default 30 s on a loaded runner.
+    test.setTimeout(90_000);
     const org = connectionsOrg(testInfo.project.name);
     const name = `acme-uat-${String(testInfo.retry)}`;
     await login(page, USERS.admin);
@@ -147,6 +153,9 @@ test.describe("connections", () => {
   test("deleting a connection a pipeline uses is refused with the reason; an unused one goes", async ({
     page,
   }, testInfo) => {
+    // A form journey of a dozen steps: WebKit's stable-element waits alone
+    // take most of the default 30 s on a loaded runner.
+    test.setTimeout(90_000);
     const org = connectionsOrg(testInfo.project.name);
     await login(page, USERS.admin);
     // Its own unused connection, so a retry has one to delete too.
