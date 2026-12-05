@@ -1440,6 +1440,29 @@ pub async fn record_reviewer_label(
     verdict: &str,
     labeled_by: &str,
 ) -> Result<(), PgError> {
+    // A decision a model made under a dataset's review policy (#1613) is
+    // recorded as `llm`, the origin training already excludes — a model must
+    // not learn from a model's verdicts — and only where the pair has no label
+    // yet, so it can never overwrite a person's. A person's resolution stays
+    // `reviewer` and corrects whatever was there, as it always has.
+    if crate::ai_review::is_ai_actor(labeled_by) {
+        er_entities::pair_label::create::record_if_absent(
+            client,
+            &er_ids::new_v7(),
+            org_id,
+            dataset_id,
+            pair.0,
+            pair.1,
+            verdict,
+            "llm",
+            labeled_by,
+            None,
+            None,
+            None,
+        )
+        .await?;
+        return Ok(());
+    }
     er_entities::pair_label::create::record(
         client,
         &er_ids::new_v7(),

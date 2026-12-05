@@ -78,12 +78,37 @@ impl Harness {
         data_root: PathBuf,
         profile: Result<Option<er_server::provision::Profile>, er_server::provision::ProfileError>,
     ) -> Harness {
+        Harness::start_full(dsn, data_root, profile, None).await
+    }
+
+    /// [`Harness::start`] for a deployment that holds a model key (#1613): the
+    /// control plane hands `deployment` to an `ai_review` pod in its work
+    /// order, and the dispatcher's `prepare` sees the key as present — the
+    /// two halves a real deployment gets from one secret. Point
+    /// `deployment.base_url` at a local mock of the Messages API.
+    pub async fn start_with_ai(
+        dsn: &str,
+        data_root: PathBuf,
+        deployment: er_server::ai_review::Deployment,
+    ) -> Harness {
+        Harness::start_full(dsn, data_root, Ok(None), Some(deployment)).await
+    }
+
+    async fn start_full(
+        dsn: &str,
+        data_root: PathBuf,
+        profile: Result<Option<er_server::provision::Profile>, er_server::provision::ProfileError>,
+        ai: Option<er_server::ai_review::Deployment>,
+    ) -> Harness {
+        let ai_deployment_key = ai.is_some();
         // The REAL control plane, so a pod fetches a real work order over HTTP
         // rather than one the test assembled. A mis-built order fails here,
         // which is the whole point of running the tier this way.
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
-        let app = er_server::app(AppState::with_pg("op-secret".to_string(), dsn.to_string()));
+        let app = er_server::app(
+            AppState::with_pg("op-secret".to_string(), dsn.to_string()).with_anthropic(ai),
+        );
         tokio::spawn(async move {
             let _ = axum::serve(listener, app).await;
         });
@@ -94,6 +119,7 @@ impl Harness {
         let (api, frames) = FakePodApi::new(format!("http://{addr}"), data_root);
         let api = Arc::new(api);
         let cfg = ExecutorConfig {
+            ai_deployment_key,
             egress: er_server::urlguard::Egress::Unguarded,
             profile,
             // No per-kind allowlist to opt into: the executor owns every kind.

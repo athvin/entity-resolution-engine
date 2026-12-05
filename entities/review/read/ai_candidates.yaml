@@ -1,0 +1,14 @@
+kind: statement
+operation: read
+description: "The open grey-band PAIRS an ai_review job may judge, in the order the queue raised them (created_at, then id), after the dataset's cursor (#1613). Entity-subject escalations and never-unsatisfiable reviews are not pairs of records and are never sent to a model. The cursor is a run-logical timestamp plus the content-derived id, so a pair the model left, or a decision a person undid, sorts before it and is not judged again, while the pairs a capped run did not reach sort after it and are judged next."
+params:
+  - { name: snapshot, type: bigint }
+  - { name: after_created_at, type: varchar, nullable: true }
+  - { name: after_id, type: varchar }
+  - { name: limit, type: bigint }
+returns:
+  - { name: id, type: varchar, nullable: false }
+  - { name: rec_a_key, type: varchar }
+  - { name: rec_b_key, type: varchar }
+  - { name: match_probability, type: double }
+  - { name: created_at, type: timestamp, nullable: false }

@@ -1,0 +1,8 @@
+kind: statement
+operation: read
+mode: full
+description: "The dataset's newest judged pair in queue order — where the next ai_review job resumes. None means no pair has been judged yet."
+params:
+  - { name: org_id, type: varchar }
+  - { name: dataset_id, type: varchar }
+returns: entity

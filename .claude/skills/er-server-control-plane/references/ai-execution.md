@@ -12,6 +12,7 @@ dataset's policy"). Reached from [`../SKILL.md`](../SKILL.md).
 - The data boundary, per use
 - Settings, keys and cost
 - Phases
+- What #1613 built
 - What the prototype proves
 
 ## The question
@@ -127,6 +128,42 @@ prompt already says so, and the port keeps it verbatim.
 5. **Later:** bring-your-own keys sealed in er-server (AES-256-GCM under its
    own key), migrated from `erweb`; the Salesforce client secret, stored
    unencrypted today, moves under the same sealing.
+
+## What #1613 built
+
+The unattended half, as it stands (children #1653 and #1654):
+
+- **The policy** is `review.ai { mode: off | recommend | decide,
+  min_confidence (0.9), max_decisions_per_run (200) }` in `er-config`. It is
+  versioned with the YAML but **kept out of `config_hash`**: the hash is the
+  run fingerprint, and a policy toggle must not promote the next incremental
+  run to a full rebuild that computes the same corpus.
+- **The switch** is `public.org_ai_settings` behind `GET`/`PUT
+  /v1/orgs/{org}/ai-settings`. The web app reads and writes it there and keeps
+  only the sealed key; an org whose only row was the old `erweb` one is copied
+  up the first time the web app reads it. `PUT` with `enabled: false` also
+  cancels the org's queued or running `ai_review` jobs.
+- **The job** is kind `ai_review`: control `prepare` → pod `adjudicate` →
+  control `settle`. A succeeded `run_all_*` queues one (idempotency key
+  `ai-review:<run id>`) when the org's switch is on, the org is not on its own
+  key and the dataset's policy is not `off`; `POST
+  /v1/orgs/{org}/datasets/{ds}/ai-review` queues one by hand.
+- **The key** reaches only er-api and er-dispatcher (`er-platform.anthropicEnv`,
+  from the web app's `ANTHROPIC_API_KEY` secret key, optional). er-api hands it
+  to the `adjudicate` pod in that attempt's work order `connection`, the
+  Salesforce-credential precedent; the task template still carries no secret.
+  No key → `prepare` fails the job naming `ER_ANTHROPIC_API_KEY`.
+- **Each pair is judged once.** The pod reads open grey-band pairs in queue
+  order (`created_at`, then id) after a cursor — the newest row of
+  `public.ai_adjudications` — so a pair the model left, or a decision a person
+  undid, is never sent again, and the pairs a capped run did not reach are the
+  next run's first.
+- **A decision is a steward action.** `settle` re-reads the switch, stages
+  `resolve_review` as `ai:<model>`, audits `ai.decide` with the model,
+  confidence and reasoning, meters the job in `public.ai_usage_records`
+  (abstentions included) and queues `apply_corrections`. The label the
+  decision implies is recorded with origin `llm`, and only where the pair has
+  no label — it never overwrites a person's.
 
 ## What the prototype proves
 

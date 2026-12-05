@@ -1,0 +1,16 @@
+kind: statement
+operation: create
+mode: partial
+description: "Meter one job's calls for one use and model. A retried settle records nothing new (zero rows): the job's calls were metered the first time."
+params:
+  - { name: id, type: varchar }
+  - { name: org_id, type: varchar }
+  - { name: dataset_id, type: varchar }
+  - { name: job_id, type: varchar }
+  - { name: purpose, type: varchar }
+  - { name: model, type: varchar }
+  - { name: calls, type: bigint }
+  - { name: abstentions, type: bigint }
+  - { name: input_tokens, type: bigint }
+  - { name: output_tokens, type: bigint }
+returns: entity

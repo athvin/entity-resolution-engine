@@ -30,6 +30,7 @@
 //! backend. Unit tests are network-free (`tests/http.rs`); the Postgres +
 //! DuckLake paths are gated (`ER_TEST_PG_DSN`, `DEDUPE_E2E_DUCKLAKE`).
 
+pub mod ai_review;
 pub mod api_check;
 pub mod config_check;
 pub mod connections;
@@ -162,6 +163,12 @@ pub struct AppState {
     /// this process runs as a pod. `None` leaves the attempt channel
     /// fallback-token-only, exactly as before.
     sa_verifier: Option<Arc<satoken::Verifier>>,
+    /// The deployment's model key (`ER_ANTHROPIC_API_KEY`), handed to an
+    /// `ai_review` pod in its work order and to nothing else (#1613). `None`
+    /// when the deployment holds none — the job's `prepare` then fails naming
+    /// the variable. On the state rather than read in the handler for the
+    /// reason `provision` is: a test has to set it.
+    anthropic: Option<ai_review::Deployment>,
 }
 
 impl AppState {
@@ -180,6 +187,7 @@ impl AppState {
             provision_error: None,
             sa_verifier: None,
             duckfleet_reads: None,
+            anthropic: None,
         }
     }
 
@@ -200,6 +208,7 @@ impl AppState {
             provision_error: None,
             sa_verifier: None,
             duckfleet_reads: None,
+            anthropic: None,
         }
     }
 
@@ -245,6 +254,13 @@ impl AppState {
     #[must_use]
     pub fn with_salesforce_redirects(mut self, uris: Vec<String>) -> Self {
         self.sf_redirect_uris = uris;
+        self
+    }
+
+    /// The deployment's model key for unattended AI work (#1613).
+    #[must_use]
+    pub fn with_anthropic(mut self, deployment: Option<ai_review::Deployment>) -> Self {
+        self.anthropic = deployment;
         self
     }
 
@@ -5638,7 +5654,8 @@ struct WorkOrder {
     /// `(rec_a_key, rec_b_key)` verdict pairs, for a train task.
     #[schema(value_type = Vec<Vec<String>>)]
     labels: Vec<(String, String)>,
-    /// Salesforce credentials and watermark for an extract task; null
+    /// Salesforce credentials and watermark for an extract task, the
+    /// deployment model key for an `ai_review` adjudicate task; null
     /// otherwise.
     connection: Value,
 }
@@ -5791,6 +5808,16 @@ async fn attempt_work_order(
             "api_version": row.api_version,
             "watermark": watermark,
         })
+    } else if job.kind == ai_review::KIND && current.task_id == "adjudicate" {
+        // The deployment's model key, for the one task that calls the model
+        // (#1613). Resolved per attempt like the Salesforce credential above,
+        // so a rotated key takes effect on the next try — and never through
+        // the task template, which carries no secret by design. Null when the
+        // deployment holds none; the pod then refuses, naming the variable.
+        state
+            .anthropic
+            .as_ref()
+            .map_or(Value::Null, ai_review::Deployment::connection)
     } else if job.kind == "merge_preview" {
         // The preview pod's Postgres context (#993): it cannot reach Postgres,
         // so policies, provenance and the checkpoint ride in the order —
@@ -6980,6 +7007,20 @@ async fn set_ai_settings(
     .await
     {
         Ok(settings) => {
+            // Off stops it NOW (#1613): an AI review already queued or running
+            // is canceled rather than left to finish and be ignored at settle.
+            // Best-effort — `settle` re-reads the switch and acts on nothing
+            // either way, so a cancel that fails here cannot act for the org.
+            let canceled = if settings.enabled {
+                0
+            } else {
+                ai_review::cancel_for_org(&client, &org_row.id)
+                    .await
+                    .unwrap_or_else(|e| {
+                        tracing::warn!(er.org = %org, error = %e, "canceling the org's AI reviews failed");
+                        0
+                    })
+            };
             let _ = pg::audit(
                 &client,
                 &principal.actor,
@@ -6990,6 +7031,7 @@ async fn set_ai_settings(
                     "enabled": settings.enabled,
                     "model": settings.model,
                     "own_key": settings.own_key,
+                    "canceled_ai_reviews": canceled,
                 }),
             )
             .await;
@@ -17514,6 +17556,95 @@ async fn resolve_review(
     }
 }
 
+/// Admin+: judge the dataset's grey band now
+/// (`POST /v1/orgs/{org}/datasets/{ds}/ai-review`), rather than after the next
+/// run (#1613). Queues one `ai_review` job; the dataset's published
+/// `review.ai` policy decides what it does, the org's AI switch decides
+/// whether it runs at all, and `max_decisions_per_run` caps it like any run's.
+/// Refused up front with the reason when the switch, the org's key or the
+/// policy means the job would do nothing.
+async fn start_ai_review(
+    principal: Principal,
+    State(state): State<AppState>,
+    Path((org, ds)): Path<(String, String)>,
+) -> impl IntoResponse {
+    if let Err(e) = guard(&principal, &org, Role::Admin) {
+        return e.into_response();
+    }
+    let Some(dsn) = &state.dsn else {
+        return detail_err(StatusCode::NOT_IMPLEMENTED, "AI review requires Postgres");
+    };
+    let client = match connect_pg(dsn).await {
+        Ok(c) => c,
+        Err(r) => return *r,
+    };
+    let org_row = match org_or_404(&client, &org).await {
+        Ok(r) => r,
+        Err(r) => return *r,
+    };
+    let d = match dataset_or_404(&client, &org_row, &ds).await {
+        Ok(row) => row,
+        Err(r) => return *r,
+    };
+    if let Err(r) = refuse_unless_active_dataset(&org_row, &d, "AI reviews") {
+        return *r;
+    }
+    let settings = match pg::ai_settings(&client, &org_row.id).await {
+        Ok(s) => s,
+        Err(e) => return pg_err(e),
+    };
+    if !settings.enabled {
+        return detail_err(
+            StatusCode::CONFLICT,
+            "AI is switched off for this org; turn it on in the org's AI settings first",
+        );
+    }
+    if settings.own_key {
+        return detail_err(
+            StatusCode::CONFLICT,
+            "this org uses its own model key, and unattended AI review runs only on the \
+             deployment's key for now",
+        );
+    }
+    let policy = match d.active_config_version {
+        Some(version) => match pg::get_config_version(&client, &d.id, version).await {
+            Ok(Some(v)) => load_config_str(&v.yaml).map(|c| c.review.ai).ok(),
+            Ok(None) => None,
+            Err(e) => return pg_err(e),
+        },
+        None => None,
+    };
+    if !policy.is_some_and(|p| p.is_active()) {
+        return detail_err(
+            StatusCode::CONFLICT,
+            format!(
+                "dataset '{ds}' has no AI review policy: publish a config with \
+                 `review.ai.mode: recommend` or `decide` first"
+            ),
+        );
+    }
+    let idem = format!("ai-review:manual:{}", er_ids::new_v7());
+    match pg::enqueue(
+        &client,
+        &org_row.id,
+        Some(d.id.as_str()),
+        ai_review::KIND,
+        0,
+        Some(&idem),
+        Some(&json!({ "trigger": "manual" })),
+        principal.provenance(),
+    )
+    .await
+    {
+        Ok(job) => (
+            StatusCode::ACCEPTED,
+            Json(json!({ "job": { "id": job.id, "kind": job.kind, "state": job.state } })),
+        )
+            .into_response(),
+        Err(e) => pg_err(e),
+    }
+}
+
 #[derive(Deserialize)]
 struct BulkResolveItem {
     review_id: String,
@@ -18490,6 +18621,10 @@ fn build_routes(state: AppState) -> Router {
         .route("/v1/orgs/{org}/datasets/{ds}/records", get(records_by_key))
         .route("/v1/orgs/{org}/datasets/{ds}/reviews", get(reviews_list))
         .route(
+            "/v1/orgs/{org}/datasets/{ds}/ai-review",
+            post(start_ai_review),
+        )
+        .route(
             "/v1/orgs/{org}/datasets/{ds}/reviews/bulk-resolve",
             post(bulk_resolve_reviews),
         )
@@ -18887,6 +19022,7 @@ pub async fn state_from_env() -> AppState {
     state
         .with_mail(mail::Mailer::from_env().await)
         .with_provision(provision::Profile::from_env())
+        .with_anthropic(ai_review::Deployment::from_env())
         .with_salesforce_redirects(
             std::env::var("ER_SF_OAUTH_REDIRECT_URIS")
                 .unwrap_or_default()

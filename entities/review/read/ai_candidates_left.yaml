@@ -1,0 +1,9 @@
+kind: statement
+operation: read
+description: "How many open grey-band pairs remain after a cursor — what an ai_review job reports it left for the next run (or a person) once its cap is reached. The same predicate as `ai_candidates`, counted."
+params:
+  - { name: snapshot, type: bigint }
+  - { name: after_created_at, type: varchar, nullable: true }
+  - { name: after_id, type: varchar }
+returns:
+  - { name: n, type: bigint, nullable: false }

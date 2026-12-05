@@ -66,6 +66,12 @@ pub struct ExecutorConfig {
     /// merge apply). Always `Guarded` in product code; the executor harness
     /// passes `Unguarded` so a Postgres-tier test can reach a local mock.
     pub egress: crate::urlguard::Egress,
+    /// Whether this process holds the deployment's model key
+    /// (`ER_ANTHROPIC_API_KEY`). `ai_review`'s `prepare` fails a job, naming
+    /// the variable, when it does not; the pod itself receives the key from
+    /// er-api, which reads the same secret. A field rather than an env read
+    /// in the task, so the Postgres tier can set it.
+    pub ai_deployment_key: bool,
 }
 
 impl ExecutorConfig {
@@ -109,6 +115,7 @@ impl ExecutorConfig {
             .unwrap_or_default();
         Some(ExecutorConfig {
             egress: crate::urlguard::Egress::Guarded,
+            ai_deployment_key: crate::ai_review::Deployment::from_env().is_some(),
             runner_orgs,
             profile: crate::provision::Profile::from_env(),
             in_flight_cap,
@@ -520,6 +527,11 @@ impl Executor {
                 crate::dispatcher::emit_entity_aggregates(&self.client, &settled, &pairs).await;
             }
             self.send_run_report(&settled, &pairs).await;
+            // Last, and only for a run that computed a review band: the
+            // dataset's AI review, when its policy and the org's switch both
+            // allow one (#1613). Idempotent per run, best-effort — the run
+            // succeeded whatever happens here.
+            crate::ai_review::enqueue_after_run(&self.client, &settled).await;
         }
         Ok(worked)
     }
@@ -671,6 +683,7 @@ impl Executor {
             &mut ctx,
             &self.cfg.profile,
             self.cfg.egress,
+            self.cfg.ai_deployment_key,
         )
         .await
         {
@@ -1750,6 +1763,7 @@ mod class_template_tests {
         let templates = load_class_templates(&dir);
         assert_eq!(templates.keys().collect::<Vec<_>>(), ["L", "S"]);
         let cfg = ExecutorConfig {
+            ai_deployment_key: false,
             egress: crate::urlguard::Egress::Guarded,
             profile: Ok(None),
             in_flight_cap: 1,
