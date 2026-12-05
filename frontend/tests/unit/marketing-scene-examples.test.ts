@@ -28,8 +28,8 @@ const FIELD_KEY: Record<string, string> = {
   Email: "email",
   Phone: "phone",
   Address: "address",
+  Domain: "domain",
   "Account ID": "account",
-  "Vendor ID": "vendor",
   "Date of birth": "born",
 };
 
@@ -90,6 +90,13 @@ describe.each(EXAMPLES.map((example) => [example.name, example] as const))(
       expect(decide(score(example.pairs.clear), MERIDIAN_THRESHOLDS)).toBe("join");
     });
 
+    it("shows on each card values its records hold", () => {
+      for (const field of example.shown) {
+        for (const s of example.sources)
+          expect(s.raw[field.key], `${s.key} ${field.key}`).toBeDefined();
+      }
+    });
+
     it("compares two of its own records in each pair", () => {
       for (const pair of [example.pairs.close, example.pairs.clear]) {
         expect(pair.between[0]).not.toBe(pair.between[1]);
@@ -144,6 +151,11 @@ describe.each(EXAMPLES.map((example) => [example.name, example] as const))(
         expect(email.toLowerCase()).toMatch(/@[a-z0-9.-]+\.example$/);
       }
       for (const s of example.sources) {
+        for (const domain of [s.raw.domain, s.clean.domain].filter(Boolean)) {
+          expect(domain?.toLowerCase(), s.key).toMatch(/^[a-z0-9.-]+\.example$/);
+        }
+      }
+      for (const s of example.sources) {
         for (const phone of [s.raw.phone, s.clean.phone].filter(Boolean)) {
           expect(phone, s.key).toMatch(/555\D?01\d\d$/);
         }
@@ -187,10 +199,13 @@ describe("Home 03's datasets and the close-up", () => {
     expect(scene.records.map((r) => [r.source, r.name])).toEqual(
       KESTREL_EXAMPLE.sources.map((s) => [s.label, s.raw.name]),
     );
+    // Where both show a value, it is the same value. (The page's purchasing
+    // record shows an email, which an account does not hold: #1675.)
+    const key: Record<string, string> = { Website: "domain", Phone: "phone" };
     for (const [index, record] of scene.records.entries()) {
-      const key = FIELD_KEY[record.label];
       const raw = KESTREL_EXAMPLE.sources[index]?.raw as Record<string, string> | undefined;
-      if (key && raw?.[key] !== undefined) expect(raw[key], record.label).toBe(record.value);
+      const field = key[record.label];
+      if (field && raw) expect(raw[field], record.label).toBe(record.value);
     }
   });
 });

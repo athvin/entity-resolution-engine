@@ -18,6 +18,11 @@ import {
  * records and source names the manufacturing page shows for the same entity
  * (`pages/solutions-content.ts`).
  *
+ * Each example compares only what its grain's dataset holds: a person has an
+ * email; an account has a name, a domain, a phone and an address
+ * (`ACCOUNT_CANONICAL_ATTRIBUTES`), so Kestrel is matched on its domain.
+ * Meridian's own evidence is re-grounded the same way in #1675.
+ *
  * Fictional presentation data only, held to `meridian.ts`'s rules: `.example`
  * domains, 555-01xx numbers (US, because phone cleaning is NANP only), and
  * only the cleaning and comparisons `docs/feature-inventory.md` marks
@@ -27,12 +32,14 @@ import {
 
 export type ExampleValues = {
   name: string;
-  email: string;
   phone: string;
   address: string;
-  /** Further compared values (an account ID, a date of birth). */
+  /** The rest of the grain's values: an email or a date of birth, a domain. */
   [field: string]: string;
 };
+
+/** A value each record card shows under the name, rolling from raw to clean. */
+export type ShownField = { label: string; key: string };
 
 export type ExampleSource = {
   key: string;
@@ -70,6 +77,8 @@ export type SceneExample = {
   kind: "person" | "company";
   /** Three records, in the order the close-up lays them out. */
   sources: readonly [ExampleSource, ExampleSource, ExampleSource];
+  /** The two values each record card shows under its name. */
+  shown: readonly [ShownField, ShownField];
   pairs: {
     /** Lands between the two thresholds, so a person decides. */
     close: ExamplePair;
@@ -85,6 +94,10 @@ export const MERIDIAN_EXAMPLE = {
   name: MERIDIAN_NAME,
   kind: "company",
   sources: MERIDIAN_SOURCES,
+  shown: [
+    { label: "Email", key: "email" },
+    { label: "Phone", key: "phone" },
+  ],
   pairs: {
     close: { between: ["salesforce", "api"], comparisons: MERIDIAN_PAIRS.close },
     clear: { between: ["salesforce", "csv"], comparisons: MERIDIAN_PAIRS.clear },
@@ -101,6 +114,10 @@ export const NORA_EXAMPLE = {
   entity: "E-3108",
   name: "Nora Ellison",
   kind: "person",
+  shown: [
+    { label: "Email", key: "email" },
+    { label: "Phone", key: "phone" },
+  ],
   sources: [
     {
       key: "salesforce",
@@ -218,29 +235,32 @@ export const NORA_EXAMPLE = {
 
 /**
  * Suppliers: the manufacturing page's supplier, under the names it shows
- * there. The ERP and purchasing agree once the legal suffix goes; the quality
- * list knows it only as "Kestrel", with no vendor number or street number.
+ * there. A supplier is an account, so it is matched on its name, domain, phone
+ * and address. The ERP and purchasing agree once the legal suffix and the
+ * "www." go; the quality list knows it only as "Kestrel", on its own line.
  */
 export const KESTREL_EXAMPLE = {
   entity: "E-2742",
   name: "Kestrel Fasteners",
   kind: "company",
+  shown: [
+    { label: "Domain", key: "domain" },
+    { label: "Phone", key: "phone" },
+  ],
   sources: [
     {
       key: "erp",
       label: "ERP supplier",
       raw: {
         name: "Kestrel Fasteners",
-        vendor: "VND-318",
-        email: "Sales@Kestrel.example",
-        phone: "414-555-0137",
+        domain: "kestrel.example",
+        phone: "(414) 555-0100",
         address: "900 Foundry Rd.",
       },
       clean: {
         name: "kestrel fasteners",
-        vendor: "vnd-318",
-        email: "sales@kestrel.example",
-        phone: "+1 414 555 0137",
+        domain: "kestrel.example",
+        phone: "+1 414 555 0100",
         address: "900 · foundry rd",
       },
       updated: "2026-06-02",
@@ -250,16 +270,14 @@ export const KESTREL_EXAMPLE = {
       label: "Purchasing",
       raw: {
         name: "KESTREL FASTENERS LTD",
-        vendor: "vnd-318",
-        email: "sales@kestrel.example",
-        phone: "(414) 555-0137",
+        domain: "www.Kestrel.example",
+        phone: "414.555.0100",
         address: "900 Foundry Road, Dock 4",
       },
       clean: {
         name: "kestrel fasteners",
-        vendor: "vnd-318",
-        email: "sales@kestrel.example",
-        phone: "+1 414 555 0137",
+        domain: "kestrel.example",
+        phone: "+1 414 555 0100",
         address: "900 · foundry rd · dock 4",
       },
       updated: "2026-09-21",
@@ -269,40 +287,36 @@ export const KESTREL_EXAMPLE = {
       label: "Quality list",
       raw: {
         name: "Kestrel",
-        vendor: "",
-        email: "quality@kestrel.example",
+        domain: "WWW.KESTREL.EXAMPLE",
         phone: "(414) 555-0137",
-        address: "Foundry Road",
+        address: "900 FOUNDRY RD",
       },
       clean: {
         name: "kestrel",
-        vendor: "",
-        email: "quality@kestrel.example",
+        domain: "kestrel.example",
         phone: "+1 414 555 0137",
-        address: "foundry rd",
+        address: "900 · foundry rd",
       },
       updated: "2026-11-09",
     },
   ],
   pairs: {
-    /** The ERP and the quality list: one name is short, so a person decides. */
+    /** The ERP and the quality list: a short name and another line, so a person decides. */
     close: {
       between: ["erp", "quality"],
       comparisons: [
         { field: "Name", level: "similar spelling", weight: 2.5 },
-        { field: "Vendor ID", level: "missing on one side", weight: 0 },
-        { field: "Email", level: "same domain, different name", weight: 1.2 },
-        { field: "Phone", level: "exact", weight: 3.4 },
-        { field: "Address", level: "street agrees", weight: 1.5 },
+        { field: "Domain", level: "exact once cleaned", weight: 4.3 },
+        { field: "Phone", level: "different", weight: -2.6 },
+        { field: "Address", level: "number and street agree", weight: 4.8 },
       ],
     },
     /** The ERP and purchasing: everything agrees once cleaned. */
     clear: {
       between: ["erp", "purchasing"],
       comparisons: [
-        { field: "Vendor ID", level: "exact", weight: 7.1 },
         { field: "Name", level: "exact once cleaned", weight: 6.4 },
-        { field: "Email", level: "exact once cleaned", weight: 4.3 },
+        { field: "Domain", level: "exact once cleaned", weight: 4.3 },
         { field: "Phone", level: "exact", weight: 3.4 },
         { field: "Address", level: "number and street agree", weight: 4.8 },
       ],
@@ -317,18 +331,18 @@ export const KESTREL_EXAMPLE = {
       rule: "the source you trust most",
     },
     {
-      field: "Email",
-      value: "quality@kestrel.example",
-      from: "quality",
-      held: ["quality"],
-      rule: "the most recent value",
+      field: "Domain",
+      value: "kestrel.example",
+      from: "erp",
+      held: ["erp", "purchasing", "quality"],
+      rule: "the most common value",
     },
     {
       field: "Phone",
       value: "+1 414 555 0137",
-      from: "erp",
-      held: ["erp", "purchasing", "quality"],
-      rule: "the most common value",
+      from: "quality",
+      held: ["quality"],
+      rule: "the most recent value",
     },
     {
       field: "Address",

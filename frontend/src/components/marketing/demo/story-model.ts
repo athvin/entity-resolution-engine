@@ -94,7 +94,7 @@ export const DEMO_DATASETS = [
       golden: KESTREL_EXAMPLE.name,
       entity: KESTREL_EXAMPLE.entity,
       before: "Kestrel Fasteners / KESTREL FASTENERS LTD",
-      identifier: "VND-318",
+      identifier: "kestrel.example",
     },
   },
 ] as const satisfies readonly {

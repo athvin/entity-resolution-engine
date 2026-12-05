@@ -62,10 +62,10 @@ export function DedupeStage({ example }: { example: SceneExample }) {
             data-index={index}
             source={source.label}
             title={<Roll from={source.raw.name} to={source.clean.name} />}
-            fields={[
-              { label: "Email", value: <Roll from={source.raw.email} to={source.clean.email} /> },
-              { label: "Phone", value: <Roll from={source.raw.phone} to={source.clean.phone} /> },
-            ]}
+            fields={example.shown.map((field) => ({
+              label: field.label,
+              value: <Roll from={source.raw[field.key] ?? ""} to={source.clean[field.key] ?? ""} />,
+            }))}
           />
         ))}
       </div>
