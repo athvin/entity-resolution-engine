@@ -27,6 +27,7 @@ pub mod profile;
 pub mod related;
 pub mod survivorship_preview;
 pub mod survivorship_stats;
+pub mod transform_preview;
 
 use std::path::Path;
 

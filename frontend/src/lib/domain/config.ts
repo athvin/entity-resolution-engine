@@ -43,6 +43,9 @@ export interface ConfigView {
    *  survivorship reads, lowest first (#1616). A source with no readable rank
    *  is left out rather than guessed. */
   sourceRanks: Record<string, number>;
+  /** Each source's mapping, canonical attribute -> delivered column, as the
+   *  document declares it (#1615). */
+  sourceColumns: Record<string, Record<string, string>>;
   /** Columns borrowed from a related record (E11a), by the names a blocking
    *  expr or comparison would use. Real columns by the time the engine scores,
    *  so the editor must treat them as such — otherwise declaring a feature and
@@ -257,6 +260,18 @@ export function parseConfig(yamlText: string): ConfigView {
       if (typeof rank === "number") sourceRanks[name] = rank;
     }
   }
+  const sourceColumns: Record<string, Record<string, string>> = {};
+  if (typeof root.sources === "object" && root.sources !== null) {
+    for (const [name, spec] of Object.entries(root.sources as Record<string, unknown>)) {
+      const columns = (spec as { columns?: unknown } | null)?.columns;
+      if (typeof columns !== "object" || columns === null) continue;
+      sourceColumns[name] = Object.fromEntries(
+        Object.entries(columns as Record<string, unknown>).filter(
+          (entry): entry is [string, string] => typeof entry[1] === "string",
+        ),
+      );
+    }
+  }
 
   // E11a: `features.related[].prefix` + each borrowed attribute, which is the
   // naming rule the server's `RelatedFeature::column_for` uses. Derived rather
@@ -286,6 +301,7 @@ export function parseConfig(yamlText: string): ConfigView {
     transforms: readTransforms(root.transforms),
     sources,
     sourceRanks,
+    sourceColumns,
     derivedColumns,
   };
 }

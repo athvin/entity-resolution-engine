@@ -4323,6 +4323,216 @@ async fn config_preflight(
     })
 }
 
+/// `POST …/transforms/preview`'s body: a draft config and the one source
+/// attribute whose cleanse rules to preview (#1615).
+#[derive(Debug, Clone, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+struct TransformPreviewIn {
+    /// The draft config document. Its `transforms` and
+    /// `replacement_dictionaries` are what the preview applies.
+    yaml: String,
+    /// The config source whose live records are sampled.
+    source: String,
+    /// The canonical attribute whose rules are previewed (`email`, `phone`, …).
+    attribute: String,
+    /// How many distinct raw values to return, most frequent first: default
+    /// 20, at most 100.
+    #[serde(default)]
+    sample: Option<i64>,
+}
+
+/// One standardized column of a previewed value.
+#[derive(Debug, Clone, PartialEq, Serialize, utoipa::ToSchema)]
+struct TransformPreviewColumn {
+    /// The standardized column (`phone_e164`, `addr_street`, …).
+    column: String,
+    /// Its value as the standardize stage computes it from the final value.
+    value: Option<String>,
+}
+
+/// One distinct raw value and what the draft's rules make of it.
+#[derive(Debug, Clone, PartialEq, Serialize, utoipa::ToSchema)]
+struct TransformPreviewValue {
+    /// The value as delivered; null when absent or NULL.
+    raw: Option<String>,
+    /// Live records of the source carrying this raw value.
+    records: i64,
+    /// One of those records' source id: the row the standardized columns
+    /// were computed from.
+    example_record_id: String,
+    /// Each rule's output, in rule order.
+    steps: Vec<Option<String>>,
+    /// What standardization reads — the last rule's output, or the raw value
+    /// when the attribute has no rules.
+    final_value: Option<String>,
+    /// The attribute's standardized columns.
+    standardized: Vec<TransformPreviewColumn>,
+}
+
+/// `POST …/transforms/preview`: a draft's cleanse rules over real raw values,
+/// rule by rule (#1615).
+#[derive(Debug, Clone, PartialEq, Serialize, utoipa::ToSchema)]
+struct TransformPreview {
+    /// The lake snapshot sampled.
+    snapshot: i64,
+    source: String,
+    attribute: String,
+    /// The delivered column the attribute is mapped from.
+    column: String,
+    /// The draft's rules for the attribute, in order, as configured.
+    rules: Vec<Value>,
+    /// Live records of the source considered.
+    records: i64,
+    /// Distinct raw values among them; `values` holds at most the sample.
+    distinct_values: i64,
+    values: Vec<TransformPreviewValue>,
+}
+
+/// Steward+: preview a draft's cleanse rules against a source's real raw
+/// values (`POST /v1/orgs/{org}/datasets/{ds}/transforms/preview`, #1615).
+///
+/// Samples the source's live records' distinct values of the attribute's
+/// column, most frequent first, and answers each with every rule's output,
+/// the final value and the standardized column(s) the stage makes of it — the
+/// stage's own SQL over the sampled rows, so the preview is what a run would
+/// standardize. Stores nothing and queues nothing.
+///
+/// Steward rather than viewer because the answer is raw delivered values, which
+/// is exactly what the profile gates to steward+.
+async fn transform_preview(
+    principal: Principal,
+    State(state): State<AppState>,
+    Path((org, ds)): Path<(String, String)>,
+    Json(body): Json<TransformPreviewIn>,
+) -> impl IntoResponse {
+    if let Err(e) = guard(&principal, &org, Role::Steward) {
+        return e.into_response();
+    }
+    let Some(dsn) = &state.dsn else {
+        return config_registry_unavailable();
+    };
+    let client = match connect_pg(dsn).await {
+        Ok(c) => c,
+        Err(r) => return *r,
+    };
+    let org_row = match org_or_404(&client, &org).await {
+        Ok(r) => r,
+        Err(r) => return *r,
+    };
+    let d = match dataset_or_404(&client, &org_row, &ds).await {
+        Ok(row) => row,
+        Err(r) => return *r,
+    };
+    let draft = match load_config_str(&body.yaml) {
+        Ok(c) => c,
+        Err(e) => return config_invalid(&e).into_response(),
+    };
+    if draft.entity_type.is_person() == (d.entity_type == "account") {
+        return detail_err(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            format!(
+                "the draft's entity_type differs from dataset '{ds}', which is `{}`; a \
+                 dataset's entity type is fixed when it is created",
+                d.entity_type
+            ),
+        );
+    }
+    let column =
+        match er_cli::transform_preview::mapped_column(&draft, &body.source, &body.attribute) {
+            Ok(c) => c,
+            Err(e) => return detail_err(StatusCode::UNPROCESSABLE_ENTITY, format!("{e:#}")),
+        };
+    let rules: Vec<Value> = draft
+        .transforms
+        .get(&body.attribute)
+        .map(|rules| {
+            rules
+                .iter()
+                .map(|r| serde_json::to_value(r).unwrap_or(Value::Null))
+                .collect()
+        })
+        .unwrap_or_default();
+    let sample = usize::try_from(body.sample.unwrap_or(20)).unwrap_or(1);
+    let (source, attribute) = (body.source, body.attribute);
+    let (src, attr) = (source.clone(), attribute.clone());
+    let result = with_dataset_lake(d, move |session, dataset| {
+        let path = |key: &str| {
+            dataset
+                .env
+                .get(key)
+                .and_then(Value::as_str)
+                .map(str::to_string)
+        };
+        let lexicon = path("ER_LEXICON_PATH")
+            .filter(|p| std::path::Path::new(p).exists())
+            .map_or_else(
+                || {
+                    DEFAULT_LEXICON
+                        .iter()
+                        .map(|(a, b)| ((*a).to_string(), (*b).to_string()))
+                        .collect()
+                },
+                |p| read_lexicon_pairs(&p),
+            );
+        let ignore_words = path("ER_IGNORE_WORDS_PATH")
+            .map(|p| read_ignore_words_rows(&p))
+            .unwrap_or_default();
+        let snapshot = session.latest_snapshot_version()?;
+        er_cli::transform_preview::preview_transforms(
+            session,
+            snapshot,
+            &draft,
+            &er_cli::transform_preview::PreviewRequest {
+                source: &src,
+                attribute: &attr,
+                sample,
+                lexicon: &lexicon,
+                ignore_words: &ignore_words,
+            },
+        )
+    })
+    .await;
+    let preview = match result {
+        Ok(Ok(p)) => p,
+        // The lake answered and the draft's own SQL did not run — an invalid
+        // regular expression, a substring past the type's range: the draft's
+        // to fix, so a 422 that says which.
+        Ok(Err(e)) => {
+            return detail_err(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                format!("the draft's rules for `{attribute}` could not be previewed: {e:#}"),
+            );
+        }
+        Err(r) => return *r,
+    };
+    Json(TransformPreview {
+        snapshot: preview.snapshot,
+        source,
+        attribute,
+        column,
+        rules,
+        records: preview.records,
+        distinct_values: preview.distinct_values,
+        values: preview
+            .values
+            .into_iter()
+            .map(|v| TransformPreviewValue {
+                raw: v.raw,
+                records: v.records,
+                example_record_id: v.example_record_id,
+                steps: v.steps,
+                final_value: v.final_value,
+                standardized: v
+                    .standardized
+                    .into_iter()
+                    .map(|(column, value)| TransformPreviewColumn { column, value })
+                    .collect(),
+            })
+            .collect(),
+    })
+    .into_response()
+}
+
 /// `POST …/config/validate`: what publishing this document would do, decided
 /// without storing or publishing anything.
 #[derive(Serialize, utoipa::ToSchema)]
@@ -21282,6 +21492,10 @@ fn build_routes(state: AppState) -> Router {
             post(survivorship_preview),
         )
         .route("/v1/orgs/{org}/datasets/{ds}/config", get(active_config))
+        .route(
+            "/v1/orgs/{org}/datasets/{ds}/transforms/preview",
+            post(transform_preview),
+        )
         .route(
             "/v1/orgs/{org}/datasets/{ds}/lexicon",
             get(get_lexicon).put(put_lexicon),

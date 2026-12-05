@@ -2116,6 +2116,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/orgs/{org}/datasets/{ds}/transforms/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** preview a draft's cleanse rules against a source's real raw values */
+        post: operations["post_orgs_by_org_datasets_by_ds_transforms_preview"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/orgs/{org}/datasets/{ds}/uploads": {
         parameters: {
             query?: never;
@@ -5543,6 +5560,65 @@ export interface components {
         /** @description Every try of every task of one job: the body of `GET …/jobs/{job_id}/tasks`. */
         TaskList: {
             tasks: components["schemas"]["TaskInstance"][];
+        };
+        /**
+         * @description `POST …/transforms/preview`: a draft's cleanse rules over real raw values,
+         *     rule by rule (#1615).
+         */
+        TransformPreview: {
+            attribute: string;
+            /** @description The delivered column the attribute is mapped from. */
+            column: string;
+            /**
+             * Format: int64
+             * @description Distinct raw values among them; `values` holds at most the sample.
+             */
+            distinct_values: number;
+            /**
+             * Format: int64
+             * @description Live records of the source considered.
+             */
+            records: number;
+            /** @description The draft's rules for the attribute, in order, as configured. */
+            rules: unknown[];
+            /**
+             * Format: int64
+             * @description The lake snapshot sampled.
+             */
+            snapshot: number;
+            source: string;
+            values: components["schemas"]["TransformPreviewValue"][];
+        };
+        /** @description One standardized column of a previewed value. */
+        TransformPreviewColumn: {
+            /** @description The standardized column (`phone_e164`, `addr_street`, …). */
+            column: string;
+            /** @description Its value as the standardize stage computes it from the final value. */
+            value?: string | null;
+        };
+        /** @description One distinct raw value and what the draft's rules make of it. */
+        TransformPreviewValue: {
+            /**
+             * @description One of those records' source id: the row the standardized columns
+             *     were computed from.
+             */
+            example_record_id: string;
+            /**
+             * @description What standardization reads — the last rule's output, or the raw value
+             *     when the attribute has no rules.
+             */
+            final_value?: string | null;
+            /** @description The value as delivered; null when absent or NULL. */
+            raw?: string | null;
+            /**
+             * Format: int64
+             * @description Live records of the source carrying this raw value.
+             */
+            records: number;
+            /** @description The attribute's standardized columns. */
+            standardized: components["schemas"]["TransformPreviewColumn"][];
+            /** @description Each rule's output, in rule order. */
+            steps: (string | null)[];
         };
         /**
          * @description One pair the labelling session should look at next: the active score plus
@@ -12839,6 +12915,56 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TagApplied"] | components["schemas"]["TagRemoved"];
+                };
+            };
+            /** @description Application error. Request-extractor or infrastructure rejections may use a different body. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        detail: string;
+                    };
+                };
+            };
+        };
+    };
+    post_orgs_by_org_datasets_by_ds_transforms_preview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                ds: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    attribute: string;
+                    sample?: number | null;
+                    source: string;
+                    yaml: string;
+                };
+            };
+        };
+        responses: {
+            401: components["responses"]["Error401"];
+            403: components["responses"]["Error403"];
+            404: components["responses"]["Error404"];
+            422: components["responses"]["Error422"];
+            500: components["responses"]["Error500"];
+            501: components["responses"]["Error501"];
+            503: components["responses"]["Error503"];
+            /** @description Successful response. */
+            "2XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TransformPreview"];
                 };
             };
             /** @description Application error. Request-extractor or infrastructure rejections may use a different body. */

@@ -37,6 +37,14 @@ vi.mock("@/lib/query/config-ai", () => ({
 vi.mock("@/lib/query/survivorship-preview", () => ({
   useSurvivorshipPreview: () => ({ data: undefined, isFetching: false, error: null }),
 }));
+// The transform builder (#1615) reads its own queries, answered elsewhere.
+vi.mock("@/lib/query/transform-preview", () => ({
+  useTransformPreview: () => ({ data: undefined, isFetching: false, error: null }),
+}));
+vi.mock("@/lib/query/profile", () => ({
+  useProfile: () => ({ data: undefined, isPending: false }),
+  isProfiled: () => false,
+}));
 vi.mock("@/lib/query/promote", () => ({
   promotableOrgs: () => [],
   useCompareConfigs: () => ({ isPending: false }),

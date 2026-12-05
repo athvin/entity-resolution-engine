@@ -2209,6 +2209,27 @@
     "response": null
   },
   {
+    "id": "post_orgs_by_org_datasets_by_ds_transforms_preview",
+    "method": "POST",
+    "path": "/v1/orgs/{org}/datasets/{ds}/transforms/preview",
+    "role": "steward",
+    "params": ["org", "ds"],
+    "body": {
+      "type": "object",
+      "properties": {
+        "yaml": { "type": "string" },
+        "source": { "type": "string" },
+        "attribute": { "type": "string" },
+        "sample": { "type": "integer" }
+      },
+      "required": ["yaml", "source", "attribute"],
+      "additionalProperties": false
+    },
+    "needs_body": false,
+    "summary": "preview a draft's cleanse rules against a source's real raw values",
+    "response": null
+  },
+  {
     "id": "post_orgs_by_org_datasets_by_ds_uploads",
     "method": "POST",
     "path": "/v1/orgs/{org}/datasets/{ds}/uploads",

@@ -301,6 +301,44 @@ test.describe("config studio", () => {
     await expect(trust.locator("li").first()).toContainText("billing");
     await expect(page.getByTestId("publish-button")).toContainText("tier A");
   });
+
+  // #1615: a cleanup rule is written against real raw values and its effect is
+  // seen before publishing. The per-project wizard org's config maps crm's
+  // email, so the builder has a column to sample; nothing here publishes.
+  test("the transform builder shows a rule's before and after, then arms publish", async ({
+    page,
+    isMobile,
+  }, testInfo) => {
+    test.skip(isMobile, "identical control; keep the matrix lean");
+    const org = wizardOrg(testInfo.project.name);
+    await login(page, USERS.admin);
+    await page.goto(`/${org}/${DS}/settings/config`);
+    const builder = page.getByTestId("transform-builder");
+    await builder.getByTestId("transform-attribute").selectOption("email");
+    const first = builder.getByTestId("transform-row-0");
+    await expect(first).toHaveAttribute("data-changed", "false");
+    await expect(builder.getByTestId("transform-rules-empty")).toBeVisible();
+
+    await builder.getByTestId("transform-op").selectOption("trim");
+    await builder.getByTestId("transform-add-rule").click();
+    await expect(builder.getByTestId("transform-rule-0")).toContainText("trim");
+    await expect(first).toHaveAttribute("data-changed", "true");
+    await expect(first).toContainText("Ada@Example.COM");
+
+    // A rule with a parameter, and the form refuses it empty.
+    await builder.getByTestId("transform-op").selectOption("replace");
+    await builder.getByTestId("transform-add-rule").click();
+    await expect(builder.getByRole("alert")).toContainText("Find is required");
+    await builder.getByTestId("transform-param-from").fill("Example.COM");
+    await builder.getByTestId("transform-param-to").fill("example.com");
+    await builder.getByTestId("transform-add-rule").click();
+    await expect(first).toContainText("Ada@example.com");
+
+    await expect(page.getByTestId("publish-button")).toContainText("tier C");
+    await builder.getByTestId("transform-remove-1").click();
+    await builder.getByTestId("transform-remove-0").click();
+    await expect(first).toHaveAttribute("data-changed", "false");
+  });
 });
 
 /** Walk Sample → Profile → Map → Identity and stop on the Review step. */
