@@ -9,6 +9,7 @@ import {
   describeRead,
   describeTrigger,
   destinationBody,
+  keyPatternFor,
   destinationOffers,
   lakeInstant,
   resultKindLabel,
@@ -118,14 +119,18 @@ describe("what a source reads", () => {
 });
 
 describe("the seam for what has not shipped", () => {
-  it("is off for both S3 pulls and delivery in this build", () => {
-    expect(PIPELINE_LIVE).toEqual({ s3Ingress: false, delivery: false });
+  it("has S3 pulls on since #1606 merged, and delivery off until #1607 does", () => {
+    expect(PIPELINE_LIVE).toEqual({ s3Ingress: true, delivery: false });
   });
 
   it("says an S3 source is not polled yet, and a destination is not delivering yet", () => {
-    expect(bindingCaveat(binding({ provider: "s3" }), PIPELINE_LIVE)?.label).toBe("Not polled yet");
+    const off = { s3Ingress: false, delivery: false };
+    expect(bindingCaveat(binding({ provider: "s3" }), off)?.label).toBe("Not polled yet");
+    expect(bindingCaveat(destination, off)?.label).toBe("Not delivering yet");
+    expect(bindingCaveat(binding({}), off)).toBeNull();
+    // This build: S3 sources are polled, so only the destination says "not yet".
+    expect(bindingCaveat(binding({ provider: "s3" }), PIPELINE_LIVE)).toBeNull();
     expect(bindingCaveat(destination, PIPELINE_LIVE)?.label).toBe("Not delivering yet");
-    expect(bindingCaveat(binding({}), PIPELINE_LIVE)).toBeNull();
   });
 
   it("says nothing once each lands", () => {
@@ -143,16 +148,18 @@ describe("the seam for what has not shipped", () => {
       connection("c-ftp", "sftp", ["ingress"]),
     ];
     expect(
-      sourceOffers(connections, PIPELINE_LIVE).map((o) => [o.connection.id, o.offered, o.reason]),
+      sourceOffers(connections, { s3Ingress: false, delivery: false }).map((o) => [
+        o.connection.id,
+        o.offered,
+        o.reason,
+      ]),
     ).toEqual([
       ["c-sf", true, null],
       ["c-s3", false, "pulling from S3 is not switched on yet"],
       ["c-ftp", false, "this screen cannot set it up"],
     ]);
     expect(
-      sourceOffers(connections, { s3Ingress: true, delivery: false }).find(
-        (o) => o.connection.id === "c-s3",
-      )?.offered,
+      sourceOffers(connections, PIPELINE_LIVE).find((o) => o.connection.id === "c-s3")?.offered,
     ).toBe(true);
   });
 
@@ -205,7 +212,7 @@ describe("a new source's body", () => {
     object: " Account ",
     mode: "full",
     where: "",
-    key_pattern: "",
+    folder: "",
   };
 
   it("carries exactly what er-server's BindingIn takes for a Salesforce pull", () => {
@@ -227,13 +234,25 @@ describe("a new source's body", () => {
     });
   });
 
-  it("sends an S3 key pattern only when one was given", () => {
+  it("builds an S3 key pattern from a folder, in the one shape the poller reads", () => {
     const s3 = { ...fields, connection: { id: "c-s3", provider: "s3" }, cadence: "continuous" };
     expect(sourceBody(s3)).toMatchObject({ ok: true, body: { read: {} } });
-    expect(sourceBody({ ...s3, key_pattern: "in/{source}/*.csv" })).toMatchObject({
+    expect(sourceBody({ ...s3, folder: " /in/bound/ " })).toMatchObject({
       ok: true,
-      body: { read: { key_pattern: "in/{source}/*.csv" } },
+      body: { read: { key_pattern: "in/bound/{source}/*.csv" } },
     });
+    expect(sourceBody({ ...s3, folder: "in/*" })).toEqual({
+      ok: false,
+      error: "The folder is a path like inbound or exports/daily.",
+    });
+  });
+
+  it("refuses a folder the poller's pattern cannot hold", () => {
+    expect(keyPatternFor("")).toBeUndefined();
+    expect(keyPatternFor("inbound")).toBe("inbound/{source}/*.csv");
+    for (const bad of ["{source}", "a/../b", "a//b", "x*"]) {
+      expect(keyPatternFor(bad)).toBeNull();
+    }
   });
 
   it("names the first thing missing", () => {

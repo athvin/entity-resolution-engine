@@ -11,18 +11,24 @@ import { StatusChip } from "@/components/ui/status-chip";
 import { BffRequestError } from "@/lib/api/client";
 import {
   CONTINUOUS,
-  DEFAULT_KEY_PATTERN,
   bindingCaveat,
   describeCadence,
   describeLanded,
   describeRead,
+  DEFAULT_KEY_PATTERN,
+  keyPatternFor,
   lakeInstant,
   sourceBody,
   type Offer,
   type PipelineLive,
   type SourceLane,
 } from "@/lib/domain/bindings";
-import { connectionLabel, providerLabel, type Connection } from "@/lib/domain/connections";
+import {
+  connectionLabel,
+  connectionTarget,
+  providerLabel,
+  type Connection,
+} from "@/lib/domain/connections";
 import { relativeTime } from "@/lib/format";
 import type { LandedReceipt } from "@/lib/query/bindings";
 import { useCreateBinding, useDeleteBinding, useUpdateBinding } from "@/lib/query/bindings";
@@ -65,7 +71,7 @@ function AddPull({
   const connectionId = picked || (firstOffered?.id ?? "");
   const [object, setObject] = useState("");
   const [mode, setMode] = useState<"incremental" | "full">("incremental");
-  const [keyPattern, setKeyPattern] = useState("");
+  const [folder, setFolder] = useState("");
   const [continuous, setContinuous] = useState(true);
   const [cron, setCron] = useState("0 6 * * *");
   const [error, setError] = useState<string | null>(null);
@@ -97,7 +103,7 @@ function AddPull({
           object,
           mode,
           where: "",
-          key_pattern: keyPattern,
+          folder,
         });
         if (!built.ok) {
           setError(built.error);
@@ -174,30 +180,26 @@ function AddPull({
 
       {isS3 && (
         <div className="grid min-w-0 gap-1.5">
-          <Label htmlFor={id("key-pattern")}>Files (optional)</Label>
+          <Label htmlFor={id("folder")}>Folder (optional)</Label>
           <Input
-            id={id("key-pattern")}
-            value={keyPattern}
-            placeholder={DEFAULT_KEY_PATTERN.replace("{source}", source)}
+            id={id("folder")}
+            value={folder}
+            placeholder="inbound"
             autoComplete="off"
             spellCheck={false}
-            data-testid="pull-key-pattern"
+            data-testid="pull-folder"
             onChange={(event) => {
-              setKeyPattern(event.target.value);
+              setFolder(event.target.value);
             }}
           />
-          <label className="flex min-h-11 items-center gap-2 text-sm lg:min-h-0">
-            <input
-              type="checkbox"
-              className="accent-brand size-4"
-              checked={continuous}
-              data-testid="pull-continuous"
-              onChange={(event) => {
-                setContinuous(event.target.checked);
-              }}
-            />
-            Read files as they arrive, checked every minute
-          </label>
+          <p className="text-muted-foreground text-xs break-all" data-testid="pull-reads">
+            Reads the CSV files in{" "}
+            <span className="font-mono">
+              {connectionTarget(connection) ?? ""}
+              {(keyPatternFor(folder) ?? DEFAULT_KEY_PATTERN).replace("{source}", source)}
+            </span>
+          </p>
+          <ContinuousChoice continuous={continuous} onChange={setContinuous} />
         </div>
       )}
 
@@ -220,23 +222,54 @@ function AddPull({
   );
 }
 
-/** Change a pull's cadence. The schedule it owns is retargeted on er-server. */
+/** Object storage's own cadence: read each file as it arrives, checked every minute. */
+function ContinuousChoice({
+  continuous,
+  onChange,
+}: {
+  continuous: boolean;
+  onChange: (continuous: boolean) => void;
+}) {
+  return (
+    <label className="flex min-h-11 items-center gap-2 text-sm lg:min-h-0">
+      <input
+        type="checkbox"
+        className="accent-brand size-4"
+        checked={continuous}
+        data-testid="pull-continuous"
+        onChange={(event) => {
+          onChange(event.target.checked);
+        }}
+      />
+      Read files as they arrive, checked every minute
+    </label>
+  );
+}
+
+/**
+ * Change a pull's cadence. A Salesforce pull's schedule is retargeted on
+ * er-server; an S3 pull may also go back to reading files as they arrive.
+ */
 function ChangeCadence({
   org,
   ds,
   bindingId,
+  provider,
   current,
   onDone,
 }: {
   org: string;
   ds: string;
   bindingId: string;
+  provider: string;
   current: string | null | undefined;
   onDone: () => void;
 }) {
   const update = useUpdateBinding(org, ds);
   const [cron, setCron] = useState("0 6 * * *");
+  const [continuous, setContinuous] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const isS3 = provider === "s3";
   return (
     <form
       className="flex flex-col gap-3 border-t pt-3"
@@ -245,7 +278,7 @@ function ChangeCadence({
         event.preventDefault();
         setError(null);
         update
-          .mutateAsync({ bindingId, patch: { cadence: cron } })
+          .mutateAsync({ bindingId, patch: { cadence: isS3 && continuous ? CONTINUOUS : cron } })
           .then(onDone)
           .catch((cause: unknown) => {
             setError(errorText(cause));
@@ -253,7 +286,8 @@ function ChangeCadence({
       }}
     >
       <p className="text-muted-foreground text-sm">Now: {describeCadence(current)}</p>
-      <CronBuilder value={cron} onChange={setCron} />
+      {isS3 && <ContinuousChoice continuous={continuous} onChange={setContinuous} />}
+      {!(isS3 && continuous) && <CronBuilder value={cron} onChange={setCron} />}
       <div className="flex flex-wrap items-center gap-2">
         <Button type="submit" disabled={update.isPending} data-testid="cadence-save">
           {update.isPending ? "Saving…" : "Save cadence"}
@@ -348,7 +382,19 @@ export function SourceLaneView({
               </span>
               <span className="text-muted-foreground"> · {providerLabel(binding.provider)}</span>
             </p>
-            {read && <p className="text-muted-foreground text-xs">{read}</p>}
+            {read && (
+              <p className="text-muted-foreground text-xs break-all">
+                {binding.provider === "s3" && connection ? (
+                  // Where the poller lists: the connection's prefix, then the pattern.
+                  <span className="font-mono">
+                    {connectionTarget(connection)}
+                    {read}
+                  </span>
+                ) : (
+                  read
+                )}
+              </p>
+            )}
             <p className="flex items-center gap-1.5 text-xs" title={binding.cadence ?? undefined}>
               <Clock className="text-muted-foreground size-3.5 shrink-0" aria-hidden />
               <span data-testid="pipeline-source-cadence">{describeCadence(binding.cadence)}</span>
@@ -395,7 +441,7 @@ export function SourceLaneView({
         <div className="flex flex-wrap gap-2">
           {binding ? (
             <>
-              {binding.provider === "salesforce" && (
+              {(binding.provider === "salesforce" || binding.provider === "s3") && (
                 <Button
                   variant="outline"
                   data-testid="pipeline-source-change-cadence"
@@ -450,6 +496,7 @@ export function SourceLaneView({
           org={org}
           ds={ds}
           bindingId={binding.id}
+          provider={binding.provider}
           current={binding.cadence}
           onDone={() => {
             onOpen(null);

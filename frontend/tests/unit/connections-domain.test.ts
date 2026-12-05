@@ -94,6 +94,14 @@ describe("where a connection points", () => {
     expect(hostOf("not a url")).toBe("not a url");
   });
 
+  it("knows an operator's converged connection, read with this system's own access", () => {
+    const host = connection({
+      settings: { bucket: "b", prefix: "p", region: "us-east-1", identity: "host" },
+    });
+    expect(s3Settings(host)).toMatchObject({ host_identity: true, role_arn: "", external_id: "" });
+    expect(s3Settings(connection())?.host_identity).toBe(false);
+  });
+
   it("reads S3 settings defensively, since they arrive as untyped JSON", () => {
     expect(s3Settings(connection())?.external_id).toBe("er-abc");
     expect(s3Settings(connection({ settings: null }))).toBeNull();

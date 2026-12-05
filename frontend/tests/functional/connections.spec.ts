@@ -42,6 +42,15 @@ test.describe("connections", () => {
     // The external ID is shown: the customer's trust policy has to name it.
     await expect(s3.getByTestId("connection-external-id")).not.toBeEmpty();
 
+    // The operator's bucket, converged into a connection (#1606), says whose
+    // access reads it instead of showing a role it does not have.
+    const operator = row(page, "S3 ingest (operator)");
+    await expect(operator.getByTestId("connection-directions")).toHaveText("In");
+    await expect(operator.getByTestId("connection-host-identity")).toContainText(
+      "this system's own access",
+    );
+    await expect(operator.getByTestId("connection-external-id")).toHaveCount(0);
+
     await expect(page.getByTestId("connection-test")).toHaveCount(0);
     await expect(page.getByTestId("connection-delete")).toHaveCount(0);
     await expect(page.getByTestId("connection-new")).toHaveCount(0);

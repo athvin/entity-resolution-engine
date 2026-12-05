@@ -54,9 +54,15 @@ test.describe("pipeline", () => {
     await expect(billing.getByTestId("pipeline-source-landed")).toHaveText(
       "Nothing has landed yet",
     );
-    await expect(page.getByTestId("pipeline-source-webforms")).toContainText(
-      "12 new, 3 changed, 1 removed",
+    // An S3 pull (#1606): the operator's bucket, converged into a connection
+    // read with this system's own access, polled as files arrive.
+    const webforms = page.getByTestId("pipeline-source-webforms");
+    await expect(webforms).toContainText("From S3 ingest (operator) · Amazon S3");
+    await expect(webforms).toContainText("s3://acme-tenant-drops/tenants/acme/webforms/*.csv");
+    await expect(webforms.getByTestId("pipeline-source-cadence")).toHaveText(
+      "As files arrive, checked every minute",
     );
+    await expect(webforms).toContainText("12 new, 3 changed, 1 removed");
 
     await expect(page.getByTestId("pipeline-run-latest")).toContainText("running");
     await expect(page.getByTestId("pipeline-run-latest")).toContainText("Incremental run");
@@ -72,7 +78,7 @@ test.describe("pipeline", () => {
     );
 
     await expect(page.getByTestId("page-header")).toContainText(
-      "3 sources · 1 pulled · 2 destinations",
+      "3 sources · 2 pulled · 2 destinations",
     );
     for (const control of [
       "pipeline-source-add",
@@ -85,7 +91,7 @@ test.describe("pipeline", () => {
     }
   });
 
-  test("an admin builds a pipeline of two scheduled pulls and two webhooks, then changes it", async ({
+  test("an admin builds a pipeline of a Salesforce pull, an S3 pull and two webhooks, then changes it", async ({
     page,
   }, testInfo) => {
     const org = pipelineOrg(testInfo.project.name);
@@ -97,11 +103,12 @@ test.describe("pipeline", () => {
     const crm = page.getByTestId("pipeline-source-crm");
     await crm.getByTestId("pipeline-source-add").click();
     const connection = crm.getByTestId("pull-connection");
-    // The S3 connection is listed, and not choosable until S3 pulls ship (#1606).
-    await expect(
-      connection.locator("option", { hasText: "pipeline-drops · Amazon S3" }),
-    ).toBeDisabled();
-    await expect(connection.locator("option", { hasText: "not switched on yet" })).toHaveCount(1);
+    // Every connection that carries data in is offered, Salesforce and S3.
+    await expect(connection.locator("option")).toHaveText([
+      "Acme production · Salesforce",
+      "Acme EMEA · Salesforce",
+      "pipeline-drops · Amazon S3",
+    ]);
     await crm.getByTestId("pull-object").fill("Account");
     await crm.getByTestId("cron-preset-hourly").click();
     const connectionId = await connection.inputValue();
@@ -120,18 +127,35 @@ test.describe("pipeline", () => {
     await expect(crm).toContainText("From Acme production · Salesforce");
     await expect(crm.getByTestId("pipeline-source-cadence")).toHaveText("Every hour at :00");
 
-    // billing: every Contact, daily, from the other Salesforce org.
+    // billing: CSV files from a bucket folder, read as they arrive (#1606).
     const billing = page.getByTestId("pipeline-source-billing");
     await billing.getByTestId("pipeline-source-add").click();
-    await billing.getByTestId("pull-connection").selectOption({ label: "Acme EMEA · Salesforce" });
-    await billing.getByTestId("pull-object").fill("Contact");
-    await billing.getByTestId("pull-mode").selectOption("full");
-    await billing.getByLabel("Hour (UTC)").fill("2");
+    await billing
+      .getByTestId("pull-connection")
+      .selectOption({ label: "pipeline-drops · Amazon S3" });
+    await expect(billing.getByTestId("pull-object")).toHaveCount(0);
+    await billing.getByTestId("pull-folder").fill("inbound");
+    // The form says where the poller will list before anything is saved.
+    await expect(billing.getByTestId("pull-reads")).toContainText(
+      "s3://acme-tenant-drops/tenants/acme/inbound/billing/*.csv",
+    );
+    await expect(billing.getByTestId("pull-continuous")).toBeChecked();
+    const s3Sent = page.waitForRequest(
+      (request) => request.method() === "POST" && request.url().endsWith("/bindings"),
+    );
     await billing.getByTestId("pull-create").click();
-    await expect(billing).toContainText("From Acme EMEA · Salesforce");
-    await expect(billing).toContainText("Contact, every record each time");
+    expect((await s3Sent).postDataJSON()).toMatchObject({
+      direction: "ingress",
+      source: "billing",
+      cadence: "continuous",
+      read: { key_pattern: "inbound/{source}/*.csv" },
+    });
+    await expect(billing).toContainText("From pipeline-drops · Amazon S3");
+    await expect(billing).toContainText(
+      "s3://acme-tenant-drops/tenants/acme/inbound/billing/*.csv",
+    );
     await expect(billing.getByTestId("pipeline-source-cadence")).toHaveText(
-      "Every day at 02:00 UTC",
+      "As files arrive, checked every minute",
     );
 
     // Two destinations: signed webhooks scoped to this dataset (#1609).

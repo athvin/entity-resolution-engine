@@ -75,6 +75,13 @@ export interface S3Settings {
   region: string;
   role_arn: string;
   external_id: string;
+  /**
+   * Read with this system's own access rather than a role in the
+   * customer's account: the connection an operator's bucket configuration
+   * is converged into (#1606, `"identity": "host"`). No tenant can create
+   * or change one.
+   */
+  host_identity: boolean;
 }
 
 function text(value: unknown): string {
@@ -94,6 +101,7 @@ export function s3Settings(
     region: text(s.region),
     role_arn: text(s.role_arn),
     external_id: text(s.external_id),
+    host_identity: s.identity === "host",
   };
 }
 

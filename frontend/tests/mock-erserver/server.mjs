@@ -1520,6 +1520,19 @@ export function initialState() {
           last_check_detail:
             "could not list s3://acme-tenant-drops/tenants/acme as arn:aws:iam::123456789012:role/er-ingest: AccessDenied",
         }),
+        // The operator's S3 ingest configuration, converged into a connection
+        // by the dispatcher (#1606): this system's own identity, ingress only,
+        // named and labelled as `converge_operator_s3` names it.
+        s3Connection("01jmconn000000000000000006", "s3-ingest", {
+          display_name: "S3 ingest (operator)",
+          directions: ["ingress"],
+          settings: {
+            bucket: "acme-tenant-drops",
+            prefix: "tenants/acme",
+            region: "us-east-1",
+            identity: "host",
+          },
+        }),
       ],
       "mutable-dev": [
         sfConnection("01jmconn000000000000000002", "Acme production", "acme.my.salesforce.com"),
@@ -1554,6 +1567,24 @@ export function initialState() {
           trigger: null,
           path_template: null,
           created_at: "2026-09-22T09:00:00Z",
+        },
+        // The converge's `continuous` binding for a source the operator's
+        // prefix feeds (#1606): polled on every dispatcher tick.
+        {
+          id: "01jmbind000000000000000003",
+          dataset: "default",
+          connection_id: "01jmconn000000000000000006",
+          provider: "s3",
+          direction: "ingress",
+          source: "webforms",
+          read: { key_pattern: "{source}/*.csv" },
+          cadence: "continuous",
+          schedule_id: null,
+          result_kinds: null,
+          format: null,
+          trigger: null,
+          path_template: null,
+          created_at: "2026-09-22T09:02:00Z",
         },
         {
           id: "01jmbind000000000000000002",
@@ -5496,13 +5527,17 @@ const server = http.createServer((req, res) => {
             `source '${source}' already has a binding; one binding feeds a source`,
           );
         }
+        const pattern = body.read?.key_pattern ?? "{source}/*.csv";
+        if (connection.provider === "s3" && !/^([^{}*]+\/)?\{source\}\/\*\.csv$/.test(pattern)) {
+          return refuse(
+            422,
+            `read.key_pattern ${JSON.stringify(pattern)} must have the shape [<dir>/]{source}/*.csv`,
+          );
+        }
         row = {
           ...base,
           source,
-          read:
-            connection.provider === "salesforce"
-              ? body.read
-              : { key_pattern: body.read?.key_pattern ?? "{source}/*.csv" },
+          read: connection.provider === "salesforce" ? body.read : { key_pattern: pattern },
           cadence: body.cadence,
           schedule_id:
             body.cadence === "continuous"

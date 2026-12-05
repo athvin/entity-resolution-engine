@@ -170,7 +170,14 @@ export function ConnectionsContent({ org }: { org: string }) {
                           )}
                         </p>
                       )}
-                      {s3 && (
+                      {s3?.host_identity && (
+                        <p className="text-xs" data-testid="connection-host-identity">
+                          Read with this system&apos;s own access, from the S3 location your
+                          operator set up for this organisation. It follows that setup, so it is
+                          changed there rather than here.
+                        </p>
+                      )}
+                      {s3 && !s3.host_identity && (
                         <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-0.5 text-xs">
                           <dt className="text-muted-foreground">Role</dt>
                           <dd className="font-mono break-all">{s3.role_arn}</dd>
@@ -238,17 +245,19 @@ export function ConnectionsContent({ org }: { org: string }) {
                             >
                               {busyTesting ? "Testing…" : "Test"}
                             </Button>
-                            <Button
-                              variant="ghost"
-                              data-testid="connection-delete"
-                              aria-label={`Delete ${label}`}
-                              onClick={() => {
-                                setFailure(null);
-                                setConfirming(connection.id);
-                              }}
-                            >
-                              <Trash2 /> Delete
-                            </Button>
+                            {!s3?.host_identity && (
+                              <Button
+                                variant="ghost"
+                                data-testid="connection-delete"
+                                aria-label={`Delete ${label}`}
+                                onClick={() => {
+                                  setFailure(null);
+                                  setConfirming(connection.id);
+                                }}
+                              >
+                                <Trash2 /> Delete
+                              </Button>
+                            )}
                           </>
                         )}
                       </div>

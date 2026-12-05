@@ -16,28 +16,29 @@ export type Binding = components["schemas"]["BindingItem"];
 /**
  * What this build can honestly offer, and the seam for what it cannot yet.
  *
- * A binding is only half the feature: something has to act on it. Two of
- * those somethings are not merged when this screen ships, so their bindings
- * are not offered — a source that is never polled or a destination that
- * never receives anything would be a promise the product does not keep:
+ * A binding is only half the feature: something has to act on it. When a
+ * binding's machinery is not merged, the binding is not offered — a source
+ * that is never polled or a destination that never receives anything would
+ * be a promise the product does not keep:
  *
- * - `s3Ingress` — the poller reading S3 source bindings (#1606). Off: an S3
- *   connection is listed in the source picker but not choosable, with the
- *   reason.
+ * - `s3Ingress` — the poller reading S3 source bindings (#1606). On since
+ *   that merged (ce7e5400): the poller lists each S3 source binding's
+ *   `[<dir>/]{source}/*.csv` on its cadence. Off, an S3 connection is listed
+ *   in the source picker but not choosable, with the reason.
  * - `delivery` — pushing results to a destination after each run or on a
  *   schedule (#1607). Off: adding a file destination is not offered.
  *
- * Bindings made through the API before either lands are still shown, with a
- * state that says nothing acts on them yet. Turning a flag on is the whole
- * change when its ticket merges. The marketing pipeline holds back the same
- * two things (`components/marketing/scene/pipeline-model.ts`).
+ * Bindings made through the API before their machinery lands are still
+ * shown, with a state that says nothing acts on them yet. Turning a flag on
+ * is the whole change when its ticket merges. The marketing pipeline holds
+ * back the same things (`components/marketing/scene/pipeline-model.ts`).
  */
 export interface PipelineLive {
   readonly s3Ingress: boolean;
   readonly delivery: boolean;
 }
 
-export const PIPELINE_LIVE: PipelineLive = { s3Ingress: false, delivery: false };
+export const PIPELINE_LIVE: PipelineLive = { s3Ingress: true, delivery: false };
 
 /** The cadence meaning "poll on every dispatcher tick" — er-server's `CONTINUOUS`. */
 export const CONTINUOUS = "continuous";
@@ -61,6 +62,22 @@ export const DEFAULT_PATH_TEMPLATE = "{dataset}/{run_id}/{kind}.{format}";
 
 /** The S3 key pattern a source gets when it names none (`DEFAULT_KEY_PATTERN`). */
 export const DEFAULT_KEY_PATTERN = "{source}/*.csv";
+
+/**
+ * The key pattern for an S3 source read from `folder` under the connection's
+ * prefix: `<folder>/{source}/*.csv`, or nothing for the default. The poller
+ * reads exactly the shape `[<dir>/]{source}/*.csv` (#1606) and er-server
+ * refuses any other, so the form asks for the folder and builds the rest.
+ * `null` when the folder is not one: a `{`, a `*` or a `..` segment.
+ */
+export function keyPatternFor(folder: string): string | null | undefined {
+  const dir = folder.trim().replace(/^\/+|\/+$/g, "");
+  if (dir === "") return undefined;
+  if (/[{}*]/.test(dir) || dir.split("/").some((seg) => seg === "" || seg === "..")) {
+    return null;
+  }
+  return `${dir}/${DEFAULT_KEY_PATTERN}`;
+}
 
 export function isSource(binding: Pick<Binding, "direction">): boolean {
   return binding.direction === "ingress";
@@ -248,8 +265,8 @@ export interface SourceFields {
   object: string;
   mode: "incremental" | "full";
   where: string;
-  // S3
-  key_pattern: string;
+  // S3: the folder under the connection's prefix that holds the source's own folder.
+  folder: string;
 }
 
 export interface SourceBody {
@@ -288,7 +305,10 @@ export function sourceBody(fields: SourceFields): BodyResult<SourceBody> {
       body: { ...base, read: { object, mode: fields.mode, ...(where ? { where } : {}) } },
     };
   }
-  const pattern = fields.key_pattern.trim();
+  const pattern = keyPatternFor(fields.folder);
+  if (pattern === null) {
+    return { ok: false, error: "The folder is a path like inbound or exports/daily." };
+  }
   return { ok: true, body: { ...base, read: pattern ? { key_pattern: pattern } : {} } };
 }
 
