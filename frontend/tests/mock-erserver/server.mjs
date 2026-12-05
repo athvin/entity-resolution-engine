@@ -5278,6 +5278,50 @@ const server = http.createServer((req, res) => {
       (state.lexicons ??= {})[match[1]] = pairs;
       return send(res, 200, { pairs, apply_job: "job_mocklexicon" });
     }
+    // #1616: the survivorship preview. Deterministic over the draft it is
+    // sent: it turns the sampled
+    // entity's "Bob" into "Robert" once the given-name chain carries `longest`;
+    // anything else leaves the sample as it is.
+    // The draft is kept so a spec can assert what the studio actually sent.
+    if (
+      (match = /^\/v1\/orgs\/([^/]+)\/datasets\/(?:[^/]+)\/survivorship\/preview$/.exec(path)) &&
+      req.method === "POST"
+    ) {
+      const body = await readBody(req);
+      const yamlText = String(body.yaml ?? "");
+      (state.survivorshipPreviews ??= []).push(yamlText);
+      const longest = /given_name:\s*\[[^\]]*longest/.test(yamlText);
+      const field = (column, current, proposed, source, rule) => ({
+        column,
+        attribute: column,
+        current_value: current,
+        proposed_value: proposed,
+        current_source: "crm",
+        proposed_source: source,
+        current_rule: "source_priority",
+        proposed_rule: rule,
+        changed: current !== proposed,
+      });
+      const fields = [
+        field(
+          "given_name",
+          "Bob",
+          longest ? "Robert" : "Bob",
+          longest ? "billing" : "crm",
+          longest ? "longest" : "source_priority",
+        ),
+        field("family_name", "Chen", "Chen", "crm", "source_priority"),
+        field("email", "robert.chen@example.com", "robert.chen@example.com", "crm", "validated"),
+      ];
+      const changed = fields.filter((f) => f.changed).length;
+      return send(res, 200, {
+        snapshot: 42,
+        sampled: 1,
+        changed_entities: changed > 0 ? 1 : 0,
+        changed_fields: changed,
+        entities: [{ entity_id: "ent_mock_chen", members: 3, changed: changed > 0, fields }],
+      });
+    }
     if (
       (match = /^\/v1\/orgs\/([^/]+)\/datasets\/(?:[^/]+)\/config\/versions$/.exec(path)) &&
       req.method === "GET"

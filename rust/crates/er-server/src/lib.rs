@@ -4115,7 +4115,18 @@ const TIER_C_BLOCKS: [&str; 6] = [
 // so a re-score, not a retrain. (A member added to the list has never scored
 // this corpus at all, which is exactly what tier B's full re-score fixes.)
 const TIER_B_BLOCKS: [&str; 3] = ["blocking", "constraints", "models"];
-const TIER_A_BLOCKS: [&str; 2] = ["thresholds", "survivorship"];
+const TIER_A_BLOCKS: [&str; 3] = ["thresholds", "survivorship", SOURCE_PRIORITY_BLOCK];
+
+/// The changed-block name for a `sources` edit confined to `priority_rank`
+/// (#1616): reordering which source is trusted most.
+///
+/// Its own name, and tier A, because `priority_rank` is read by survivorship
+/// (`source_priority`) and by master election and by nothing that matches —
+/// not ingest's `content_hash`, not standardization, not the model. Reported
+/// as `sources` it was tier C, a retrain and a full rebuild, for an edit whose
+/// whole effect is which member's value a golden record keeps. Any other
+/// change to `sources` still reports `sources` and stays tier C.
+const SOURCE_PRIORITY_BLOCK: &str = "sources.priority_rank";
 /// Blocks only an operator may change (`configsvc.py`): everything structural.
 const OPERATOR_ONLY_BLOCKS: [&str; 7] = [
     "tenant",
@@ -4143,7 +4154,26 @@ fn config_changed_blocks(old: &Config, new: &Config) -> Vec<String> {
     }
     keys.into_iter()
         .filter(|k| old_m.and_then(|m| m.get(k)) != new_m.and_then(|m| m.get(k)))
+        .map(|k| {
+            if k == "sources" && only_source_priority_changed(old, new) {
+                SOURCE_PRIORITY_BLOCK.to_string()
+            } else {
+                k
+            }
+        })
         .collect()
+}
+
+/// Whether two configs' sources differ only in their `priority_rank`s.
+fn only_source_priority_changed(old: &Config, new: &Config) -> bool {
+    let unranked = |c: &Config| {
+        let mut sources = c.sources.clone();
+        for spec in sources.values_mut() {
+            spec.priority_rank = 0;
+        }
+        sources
+    };
+    unranked(old) == unranked(new)
 }
 
 /// The publish tier for a changed-block set: C > B > A, else `None`.
@@ -4479,6 +4509,208 @@ async fn validate_config(
         findings,
     })
     .into_response()
+}
+
+/// `POST …/survivorship/preview`'s body: a draft config and which entities to
+/// assemble under it (#1616).
+#[derive(Debug, Clone, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+struct SurvivorshipPreviewIn {
+    /// The draft config document. Its `survivorship` chains,
+    /// `survivorship_groups` and each source's `priority_rank` are what the
+    /// preview applies; the other blocks are read but not checked here
+    /// (`config/validate` checks them).
+    yaml: String,
+    /// How many multi-record entities to sample when `entity_ids` is empty:
+    /// default 10, at most 50.
+    #[serde(default)]
+    sample: Option<i64>,
+    /// Preview exactly these entities instead of a sample (at most 50).
+    #[serde(default)]
+    entity_ids: Vec<String>,
+}
+
+/// One golden field of one previewed entity, under the active config and the
+/// draft.
+#[derive(Debug, Clone, PartialEq, Serialize, utoipa::ToSchema)]
+struct SurvivorshipPreviewField {
+    /// The golden-record column.
+    column: String,
+    /// The survivorship token that decides it under the draft (`address`
+    /// decides every address column at once).
+    attribute: String,
+    /// The golden value under the active config.
+    current_value: Option<String>,
+    /// The golden value under the draft.
+    proposed_value: Option<String>,
+    /// The source system of the member record that supplied the active value.
+    current_source: Option<String>,
+    /// The source system of the member record that would supply the draft's.
+    proposed_source: Option<String>,
+    /// The rule that decided the active value (`tiebreak_deterministic` when
+    /// every rule tied).
+    current_rule: Option<String>,
+    /// The rule that would decide the draft's.
+    proposed_rule: Option<String>,
+    /// Whether the golden value changes.
+    changed: bool,
+}
+
+/// One previewed entity.
+#[derive(Debug, Clone, PartialEq, Serialize, utoipa::ToSchema)]
+struct SurvivorshipPreviewEntity {
+    /// The resolved entity.
+    entity_id: String,
+    /// The member records the rules chose among.
+    members: i64,
+    /// Whether any of its golden values changes.
+    changed: bool,
+    fields: Vec<SurvivorshipPreviewField>,
+}
+
+/// `POST …/survivorship/preview`: what a draft's golden-record rules would do
+/// to real golden records (#1616).
+#[derive(Debug, Clone, PartialEq, Serialize, utoipa::ToSchema)]
+struct SurvivorshipPreview {
+    /// The lake snapshot both assemblies read.
+    snapshot: i64,
+    /// Entities assembled.
+    sampled: i64,
+    /// Of those, the entities whose golden record changes.
+    changed_entities: i64,
+    /// Golden fields that change across the sample.
+    changed_fields: i64,
+    entities: Vec<SurvivorshipPreviewEntity>,
+}
+
+impl From<&er_cli::survivorship_preview::SurvivorshipPreview> for SurvivorshipPreview {
+    fn from(p: &er_cli::survivorship_preview::SurvivorshipPreview) -> Self {
+        let entities: Vec<SurvivorshipPreviewEntity> = p
+            .entities
+            .iter()
+            .map(|e| SurvivorshipPreviewEntity {
+                entity_id: e.entity_id.clone(),
+                members: e.members,
+                changed: e.changed(),
+                fields: e
+                    .fields
+                    .iter()
+                    .map(|f| SurvivorshipPreviewField {
+                        column: f.column.clone(),
+                        attribute: f.attribute.clone(),
+                        current_value: f.current_value.clone(),
+                        proposed_value: f.proposed_value.clone(),
+                        current_source: f.current_source.clone(),
+                        proposed_source: f.proposed_source.clone(),
+                        current_rule: f.current_rule.clone(),
+                        proposed_rule: f.proposed_rule.clone(),
+                        changed: f.changed(),
+                    })
+                    .collect(),
+            })
+            .collect();
+        let count = |n: usize| i64::try_from(n).unwrap_or(i64::MAX);
+        Self {
+            snapshot: p.snapshot,
+            sampled: count(entities.len()),
+            changed_entities: count(entities.iter().filter(|e| e.changed).count()),
+            changed_fields: count(
+                entities
+                    .iter()
+                    .flat_map(|e| e.fields.iter())
+                    .filter(|f| f.changed)
+                    .count(),
+            ),
+            entities,
+        }
+    }
+}
+
+/// Steward+: preview a draft's golden-record rules against real golden
+/// records (`POST /v1/orgs/{org}/datasets/{ds}/survivorship/preview`, #1616).
+///
+/// Runs the golden stage's own survivorship and assembly twice — under the
+/// active config and under the draft — over a sample of the dataset's
+/// multi-record entities (or the `entity_ids` named), from one lake snapshot,
+/// and answers each golden field both ways with the source and the rule that
+/// won it. Stores nothing and queues nothing.
+///
+/// Steward rather than viewer for the reason the profile's value-bearing
+/// fields are steward+: the answer is golden values for entities the caller
+/// did not name, which a viewer has no other way to enumerate. Steward
+/// override pins are applied after survivorship in a run and are not part of
+/// this answer.
+async fn survivorship_preview(
+    principal: Principal,
+    State(state): State<AppState>,
+    Path((org, ds)): Path<(String, String)>,
+    Json(body): Json<SurvivorshipPreviewIn>,
+) -> impl IntoResponse {
+    if let Err(e) = guard(&principal, &org, Role::Steward) {
+        return e.into_response();
+    }
+    let Some(dsn) = &state.dsn else {
+        return config_registry_unavailable();
+    };
+    let client = match connect_pg(dsn).await {
+        Ok(c) => c,
+        Err(r) => return *r,
+    };
+    let org_row = match org_or_404(&client, &org).await {
+        Ok(r) => r,
+        Err(r) => return *r,
+    };
+    let d = match dataset_or_404(&client, &org_row, &ds).await {
+        Ok(row) => row,
+        Err(r) => return *r,
+    };
+    let draft = match load_config_str(&body.yaml) {
+        Ok(c) => c,
+        Err(e) => return config_invalid(&e).into_response(),
+    };
+    let account = d.entity_type == "account";
+    if draft.entity_type.is_person() == account {
+        return detail_err(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            format!(
+                "the draft's entity_type differs from dataset '{ds}', which is `{}`; a \
+                 dataset's entity type is fixed when it is created",
+                d.entity_type
+            ),
+        );
+    }
+    // A chain the golden stage would refuse is the draft's mistake: say so
+    // before the lake is opened, as a 422 naming the rule.
+    if let Err(e) = er_cli::survivorship_preview::assembly_sql(&draft, account, "") {
+        return detail_err(StatusCode::UNPROCESSABLE_ENTITY, format!("{e:#}"));
+    }
+    // The active config is the "current" side. With none published yet there
+    // are no golden records to compare against, so the draft stands for both.
+    let current = match d.active_config_version {
+        Some(version) => match pg::get_config_version(&client, &d.id, version).await {
+            Ok(Some(row)) => load_config_str(&row.yaml).unwrap_or_else(|_| draft.clone()),
+            Ok(None) => draft.clone(),
+            Err(e) => return pg_err(e),
+        },
+        None => draft.clone(),
+    };
+    let sample = usize::try_from(body.sample.unwrap_or(10)).unwrap_or(1);
+    let ids = body.entity_ids;
+    let result = with_dataset_lake(d, move |session, _| {
+        let snapshot = session.latest_snapshot_version()?;
+        er_cli::survivorship_preview::preview_survivorship(
+            session, snapshot, &current, &draft, &ids, sample,
+        )
+    })
+    .await;
+    match result {
+        Ok(Ok(preview)) => Json(SurvivorshipPreview::from(&preview)).into_response(),
+        Ok(Err(e)) => detail_err(
+            StatusCode::SERVICE_UNAVAILABLE,
+            format!("survivorship preview: {e:#}"),
+        ),
+        Err(r) => *r,
+    }
 }
 
 /// Admin+ (operator for structural blocks): publish a draft config version
@@ -6879,6 +7111,40 @@ fn allowance_refusal_detail(org: &str, plan: Option<&str>, records: i64, allowan
              See GET /v1/orgs/{org}/usage",
             refusal_limit(allowance)
         )
+    }
+}
+
+#[cfg(test)]
+mod source_priority_tier_tests {
+    use super::{config_changed_blocks, tier_for};
+
+    const YAML: &str = include_str!("../../er-config/tests/fixtures/test.yaml");
+
+    /// #1616: reordering source trust re-elects golden values and nothing
+    /// else, so it is a tier-A re-assembly rather than a tier-C retrain; any
+    /// other change to `sources` keeps its tier C.
+    #[test]
+    fn a_source_trust_reorder_is_tier_a_and_a_mapping_change_is_not() {
+        let old = er_config::load_config_str(YAML).unwrap();
+        let mut reordered = old.clone();
+        let names: Vec<String> = reordered.sources.keys().cloned().collect();
+        let first = reordered.sources[&names[0]].priority_rank;
+        let second = reordered.sources[&names[1]].priority_rank;
+        reordered.sources.get_mut(&names[0]).unwrap().priority_rank = second;
+        reordered.sources.get_mut(&names[1]).unwrap().priority_rank = first;
+        let changed = config_changed_blocks(&old, &reordered);
+        assert_eq!(changed, ["sources.priority_rank"]);
+        assert_eq!(tier_for(&changed), Some("A"));
+
+        let mut remapped = reordered.clone();
+        remapped
+            .sources
+            .get_mut(&names[0])
+            .unwrap()
+            .updated_at_column = "modified_on".to_string();
+        let changed = config_changed_blocks(&old, &remapped);
+        assert_eq!(changed, ["sources"]);
+        assert_eq!(tier_for(&changed), Some("C"));
     }
 }
 
@@ -19514,6 +19780,10 @@ fn build_routes(state: AppState) -> Router {
         .route(
             "/v1/orgs/{org}/datasets/{ds}/config/validate",
             post(validate_config),
+        )
+        .route(
+            "/v1/orgs/{org}/datasets/{ds}/survivorship/preview",
+            post(survivorship_preview),
         )
         .route("/v1/orgs/{org}/datasets/{ds}/config", get(active_config))
         .route(

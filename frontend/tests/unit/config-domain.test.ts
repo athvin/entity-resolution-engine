@@ -5,10 +5,13 @@ import {
   applyEdits,
   type BlockingRule,
   blockingWarnings,
+  changedRanks,
   diffLines,
   isComparisonLevel,
+  moveSourceTrust,
   parseConfig,
   tierForEdits,
+  trustOrder,
 } from "@/lib/domain/config";
 
 const CONFIG = `tenant: acme
@@ -271,5 +274,45 @@ describe("versioned replacement dictionaries", () => {
         .replacementDictionaries,
     ).toEqual(view.replacementDictionaries);
     expect(view.transforms).toEqual({ email: [{ op: "trim" }] });
+  });
+});
+
+// #1616: source trust is the order `source_priority` survivorship reads.
+describe("source trust", () => {
+  const TRUSTED = `${CONFIG}  billing:
+    priority_rank: 20
+  webforms:
+    priority_rank: 30
+`;
+
+  it("reads each source's rank, most trusted first", () => {
+    const view = parseConfig(TRUSTED);
+    expect(view.sourceRanks).toEqual({ crm: 1, billing: 20, webforms: 30 });
+    expect(trustOrder(view.sourceRanks)).toEqual(["crm", "billing", "webforms"]);
+  });
+
+  it("moves a source by reassigning the ranks the document already uses", () => {
+    const ranks = { crm: 1, billing: 20, webforms: 30 };
+    const moved = moveSourceTrust(ranks, "crm", 1);
+    expect(trustOrder(moved)).toEqual(["billing", "crm", "webforms"]);
+    expect(moved).toEqual({ billing: 1, crm: 20, webforms: 30 });
+    // Only the two that swapped are an edit.
+    expect(changedRanks(ranks, moved)).toEqual({ billing: 1, crm: 20 });
+    // The ends do not wrap.
+    expect(moveSourceTrust(ranks, "crm", -1)).toBe(ranks);
+    expect(moveSourceTrust(ranks, "webforms", 1)).toBe(ranks);
+    expect(moveSourceTrust(ranks, "missing", 1)).toBe(ranks);
+  });
+
+  it("writes only the moved ranks, and only onto sources the document declares", () => {
+    const out = applyEdits(TRUSTED, { sourcePriority: { billing: 1, crm: 20, ghost: 5 } });
+    const view = parseConfig(out);
+    expect(view.sourceRanks).toEqual({ crm: 20, billing: 1, webforms: 30 });
+    expect(view.sources).toEqual(["crm", "billing", "webforms"]);
+    expect(out).toContain("# a load-bearing comment that must survive edits");
+  });
+
+  it("costs a re-assembly, not a retrain", () => {
+    expect(tierForEdits({ sourcePriority: { crm: 2 } })).toBe("A");
   });
 });
