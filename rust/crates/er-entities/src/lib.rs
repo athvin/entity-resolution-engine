@@ -15,6 +15,7 @@ pub mod catalog;
 pub mod column_profile;
 pub mod compute_rate;
 pub mod config_version;
+pub mod connection;
 pub mod dataset;
 pub mod ddl_log;
 pub mod entity_event;

@@ -213,6 +213,58 @@ pub mod delete {
 
 pub mod read {
     //! @generated query functions for this entity + operation.
+    /// The extract schedules that pull through one connection, across every dataset of the org — what retiring that connection would silently break, so the delete refuses while any exist. Org-scoped on purpose: a connection belongs to the org, and its users are in any of its datasets.
+    pub async fn by_connection(
+        client: &impl ::tokio_postgres::GenericClient,
+        org_id: &str,
+        connection_id: &str,
+    ) -> ::std::result::Result<Vec<super::Schedule>, ::tokio_postgres::Error> {
+        const SQL: &str = "SELECT
+  id,
+  org_id, dataset_id,
+  kind,
+  params,
+  cron,
+  enabled,
+  source,
+  last_enqueued_at,
+  created_at,
+  updated_at
+FROM public.schedules
+WHERE org_id = $1 AND kind = 'extract' AND params ->> 'connection_id' = $2
+ORDER BY created_at
+";
+        let __span = ::er_span::sql_span(
+            ::er_span::Store::Control,
+            "schedule",
+            "read",
+            "by_connection",
+            "schedules",
+            SQL,
+        );
+        let __result =
+            ::er_span::instrument(&__span, client.query(SQL, &[&org_id, &connection_id])).await;
+        let __entered = __span.enter();
+        let rows = ::er_span::check(&__span, __result)?;
+        ::er_span::rows(&__span, rows.len() as u64);
+        Ok(rows
+            .iter()
+            .map(|row| super::Schedule {
+                id: row.get("id"),
+                org_id: row.get("org_id"),
+                dataset_id: row.get("dataset_id"),
+                kind: row.get("kind"),
+                params: row.get("params"),
+                cron: row.get("cron"),
+                enabled: row.get("enabled"),
+                source: row.get("source"),
+                last_enqueued_at: row.get("last_enqueued_at"),
+                created_at: row.get("created_at"),
+                updated_at: row.get("updated_at"),
+            })
+            .collect())
+    }
+
     /// Every enabled schedule belonging to an active org, for the dispatcher's scheduler tick. Suspended orgs are excluded so a suspended tenant does not accumulate scheduled runs.
     pub async fn due(
         client: &impl ::tokio_postgres::GenericClient,

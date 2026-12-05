@@ -1,0 +1,8 @@
+kind: statement
+operation: update
+mode: partial
+description: "Retire a connection — soft, like salesforce_connection and webhook: past jobs and cursors name the id. The AND active makes a repeated retire affect zero rows."
+params:
+  - { name: org_id, type: varchar }
+  - { name: connection_id, type: varchar }
+returns: none

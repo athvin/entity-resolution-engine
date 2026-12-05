@@ -299,10 +299,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** list an org's active Salesforce connections */
+        /** list an org's active connections, every provider */
         get: operations["get_orgs_by_org_connections"];
         put?: never;
-        /** register a Salesforce connection */
+        /** register a connection */
         post: operations["post_orgs_by_org_connections"];
         delete?: never;
         options?: never;
@@ -317,11 +317,30 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /** one connection */
+        get: operations["get_orgs_by_org_connections_by_connection_id"];
         put?: never;
         post?: never;
-        /** retire a Salesforce connection */
+        /** retire a connection */
         delete: operations["delete_orgs_by_org_connections_by_connection_id"];
+        options?: never;
+        head?: never;
+        /** change a connection's label, directions or — for S3 — settings */
+        patch: operations["patch_orgs_by_org_connections_by_connection_id"];
+        trace?: never;
+    };
+    "/v1/orgs/{org}/connections/{connection_id}/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** test a connection */
+        post: operations["post_orgs_by_org_connections_by_connection_id_test"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -3008,6 +3027,52 @@ export interface components {
             /** Format: int64 */
             tp: number;
         };
+        /** @description One connection, without its credentials. */
+        ConnectionItem: {
+            active: boolean;
+            /** @description Salesforce only: the REST version segment. */
+            api_version?: string | null;
+            /** @description Salesforce only: the OAuth flow. */
+            auth_kind?: string | null;
+            /** Format: date-time */
+            created_at: string;
+            /** @description What this connection may carry: `ingress`, `egress` or both. */
+            directions: string[];
+            /** @description The human label, when one was given. */
+            display_name?: string | null;
+            id: string;
+            /**
+             * @description Salesforce only (`null` otherwise): the My Domain URL. The listing
+             *     served exactly these Salesforce fields before connections were
+             *     generic, so they stay where its clients read them; `settings` carries
+             *     them too.
+             */
+            instance_url?: string | null;
+            /** @description What it found. */
+            last_check_detail?: string | null;
+            /** @description Whether it succeeded. */
+            last_check_ok?: boolean | null;
+            /**
+             * Format: date-time
+             * @description When `POST …/test` last ran.
+             */
+            last_checked_at?: string | null;
+            name: string;
+            /** @description `s3` or `salesforce`. */
+            provider: string;
+            /** @description The provider's non-secret settings. Never a credential. */
+            settings: unknown;
+        };
+        /** @description `POST /v1/orgs/{org}/connections/{connection_id}/test`: what the test found. */
+        ConnectionTested: {
+            /**
+             * @description What happened, in words: statuses and error classes, never a
+             *     credential or a raw provider response.
+             */
+            detail: string;
+            id: string;
+            ok: boolean;
+        };
         /**
          * @description One CONTRADICTION-1 finding: a `never` pair forced together by `always`
          *     rules, so the next reconcile cannot honour both.
@@ -4734,7 +4799,11 @@ export interface components {
              */
             updated_at: string;
         };
-        /** @description One Salesforce connection, without its credentials. */
+        /**
+         * @description One Salesforce connection, without its credentials: the answer to the
+         *     Salesforce registration body this route took before connections were
+         *     generic, kept exactly so a client written against it sees no change.
+         */
         SalesforceConnectionItem: {
             active: boolean;
             api_version: string;
@@ -6643,7 +6712,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["SalesforceConnectionItem"][];
+                    "application/json": components["schemas"]["ConnectionItem"][];
                 };
             };
             /** @description Application error. Request-extractor or infrastructure rejections may use a different body. */
@@ -6673,10 +6742,14 @@ export interface operations {
                 "application/json": {
                     api_version?: string | null;
                     auth_kind?: string | null;
-                    client_id: string;
-                    client_secret: string;
-                    instance_url: string;
+                    client_id?: string | null;
+                    client_secret?: string | null;
+                    directions?: string[] | null;
+                    display_name?: string | null;
+                    instance_url?: string | null;
                     name: string;
+                    provider?: string | null;
+                    settings?: unknown | null;
                 };
             };
         };
@@ -6688,20 +6761,52 @@ export interface operations {
             422: components["responses"]["Error422"];
             500: components["responses"]["Error500"];
             501: components["responses"]["Error501"];
-            /** @description Successful response. Payload types are described only at envelope granularity. */
+            /** @description Successful response. */
             "2XX": {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
+                    "application/json": components["schemas"]["SalesforceConnectionItem"] | components["schemas"]["ConnectionItem"];
+                };
+            };
+            /** @description Application error. Request-extractor or infrastructure rejections may use a different body. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
                     "application/json": {
-                        active?: unknown;
-                        api_version?: unknown;
-                        auth_kind?: unknown;
-                        id?: unknown;
-                        instance_url?: unknown;
-                        name?: unknown;
+                        detail: string;
                     };
+                };
+            };
+        };
+    };
+    get_orgs_by_org_connections_by_connection_id: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                connection_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            401: components["responses"]["Error401"];
+            403: components["responses"]["Error403"];
+            404: components["responses"]["Error404"];
+            500: components["responses"]["Error500"];
+            501: components["responses"]["Error501"];
+            /** @description Successful response. */
+            "2XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectionItem"];
                 };
             };
             /** @description Application error. Request-extractor or infrastructure rejections may use a different body. */
@@ -6732,6 +6837,7 @@ export interface operations {
             401: components["responses"]["Error401"];
             403: components["responses"]["Error403"];
             404: components["responses"]["Error404"];
+            409: components["responses"]["Error409"];
             500: components["responses"]["Error500"];
             501: components["responses"]["Error501"];
             /** @description Successful response. */
@@ -6741,6 +6847,94 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Deleted"];
+                };
+            };
+            /** @description Application error. Request-extractor or infrastructure rejections may use a different body. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        detail: string;
+                    };
+                };
+            };
+        };
+    };
+    patch_orgs_by_org_connections_by_connection_id: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                connection_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    directions?: string[] | null;
+                    display_name?: string | null;
+                    settings?: unknown | null;
+                };
+            };
+        };
+        responses: {
+            401: components["responses"]["Error401"];
+            403: components["responses"]["Error403"];
+            404: components["responses"]["Error404"];
+            409: components["responses"]["Error409"];
+            422: components["responses"]["Error422"];
+            500: components["responses"]["Error500"];
+            501: components["responses"]["Error501"];
+            /** @description Successful response. */
+            "2XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectionItem"];
+                };
+            };
+            /** @description Application error. Request-extractor or infrastructure rejections may use a different body. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        detail: string;
+                    };
+                };
+            };
+        };
+    };
+    post_orgs_by_org_connections_by_connection_id_test: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                connection_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            401: components["responses"]["Error401"];
+            403: components["responses"]["Error403"];
+            404: components["responses"]["Error404"];
+            500: components["responses"]["Error500"];
+            501: components["responses"]["Error501"];
+            /** @description Successful response. */
+            "2XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectionTested"];
                 };
             };
             /** @description Application error. Request-extractor or infrastructure rejections may use a different body. */

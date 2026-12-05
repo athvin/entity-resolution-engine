@@ -1,0 +1,8 @@
+kind: statement
+operation: read
+mode: full
+description: "One active connection, scoped by org: another org's id reads as absent, which the handler turns into the cross-org 404."
+params:
+  - { name: org_id, type: varchar }
+  - { name: connection_id, type: varchar }
+returns: entity

@@ -178,6 +178,17 @@ pub async fn ensure_schema(client: &mut Client) -> Result<(), SchemaError> {
     // Data work that needs the reconciler's ADD COLUMNs (backfills) runs after
     // it, and then the convergence ensures (every boot, not semantics-once).
     crate::fixups::apply_fixups(client, crate::fixups::Phase::AfterReconcile).await?;
+    // Every Salesforce connection gets its generic `connections` row (#1604):
+    // the ones that predate it on the first boot, and any an older release
+    // registered during a rolling deploy on every boot after. A converge, not
+    // a fixup, for exactly that second reason.
+    let adopted = adopt_salesforce_connections(&*client).await?;
+    if adopted > 0 {
+        tracing::info!(
+            count = adopted,
+            "salesforce connections adopted as connections"
+        );
+    }
     // An org created by THIS boot's reconcile cannot exist (reconcile does
     // not create orgs), so one converge per boot is enough — but it is kept
     // idempotent so moving it never becomes a correctness question.
@@ -2088,12 +2099,20 @@ pub struct SalesforceConnectionRow {
 
 /// Register a Salesforce connection; returns its id.
 ///
+/// Writes BOTH rows under one id (#1604): the provider-detail
+/// `salesforce_connections` row that holds the credential, and the generic
+/// `connections` row that bindings and the connections API read, with the
+/// provider's default directions. Pass a transaction to make the pair atomic,
+/// as the handler does; a caller passing a bare client that dies between the
+/// two leaves a detail row the next boot's [`adopt_salesforce_connections`]
+/// completes.
+///
 /// # Errors
-/// Propagates the insert error (incl. the unique violation for a duplicate
+/// Propagates either insert error (incl. the unique violation for a duplicate
 /// name, which the handler turns into a 409).
 #[allow(clippy::too_many_arguments)] // mirrors the statement's parameter list
 pub async fn create_salesforce_connection(
-    client: &Client,
+    client: &impl tokio_postgres::GenericClient,
     org_id: &str,
     name: &str,
     instance_url: &str,
@@ -2115,7 +2134,129 @@ pub async fn create_salesforce_connection(
         api_version,
     )
     .await?;
+    let provider = crate::connections::Provider::Salesforce;
+    er_entities::connection::create::create(
+        client,
+        &connection_id,
+        org_id,
+        name,
+        None,
+        provider.as_str(),
+        &serde_json::json!(provider.supported_directions()),
+        &serde_json::json!({}),
+        Some(connection_id.as_str()),
+        Some("salesforce_connections"),
+    )
+    .await?;
     Ok(connection_id)
+}
+
+/// Register a connection whose provider keeps no detail row (S3); returns
+/// its id.
+///
+/// # Errors
+/// Propagates the insert error (incl. the active-name unique violation).
+pub async fn create_connection(
+    client: &impl tokio_postgres::GenericClient,
+    org_id: &str,
+    name: &str,
+    display_name: Option<&str>,
+    provider: crate::connections::Provider,
+    directions: &serde_json::Value,
+    settings: &serde_json::Value,
+) -> Result<String, PgError> {
+    let connection_id = er_ids::new_v7();
+    er_entities::connection::create::create(
+        client,
+        &connection_id,
+        org_id,
+        name,
+        display_name,
+        provider.as_str(),
+        directions,
+        settings,
+        None,
+        None,
+    )
+    .await?;
+    Ok(connection_id)
+}
+
+/// An org's active connections, every provider, oldest first.
+///
+/// # Errors
+/// Propagates the query error.
+pub async fn list_connections(
+    client: &Client,
+    org_id: &str,
+) -> Result<Vec<er_entities::connection::Connection>, PgError> {
+    er_entities::connection::read::list_active(client, org_id).await
+}
+
+/// One active connection of `org_id`, `None` when absent, retired or
+/// another org's.
+///
+/// # Errors
+/// Propagates the query error.
+pub async fn get_connection(
+    client: &Client,
+    org_id: &str,
+    connection_id: &str,
+) -> Result<Option<er_entities::connection::Connection>, PgError> {
+    Ok(
+        er_entities::connection::read::by_id(client, org_id, connection_id)
+            .await?
+            .into_iter()
+            .next(),
+    )
+}
+
+/// Give every Salesforce connection without a `connections` row one, under
+/// its own id — those registered before #1604, and any a previous release
+/// registered during a rolling deploy. Idempotent; run at every boot.
+/// Returns how many were adopted.
+///
+/// # Errors
+/// Propagates the insert error.
+pub async fn adopt_salesforce_connections(
+    client: &impl tokio_postgres::GenericClient,
+) -> Result<u64, PgError> {
+    er_entities::connection::create::adopt_salesforce(client).await
+}
+
+/// What would break if `connection_id` were retired, one sentence each: the
+/// extract schedules that pull through it, in whichever of the org's datasets
+/// they live. Empty means nothing uses it.
+///
+/// # Errors
+/// Propagates either query error.
+pub async fn connection_usages(
+    client: &Client,
+    org_id: &str,
+    connection_id: &str,
+) -> Result<Vec<String>, PgError> {
+    let schedules =
+        er_entities::schedule::read::by_connection(client, org_id, connection_id).await?;
+    if schedules.is_empty() {
+        return Ok(Vec::new());
+    }
+    let names: std::collections::HashMap<String, String> = list_datasets(client, org_id)
+        .await?
+        .into_iter()
+        .map(|d| (d.id, d.name))
+        .collect();
+    Ok(schedules
+        .iter()
+        .map(|s| {
+            let dataset = names
+                .get(&s.dataset_id)
+                .map_or(s.dataset_id.as_str(), String::as_str);
+            format!(
+                "extract schedule {} on dataset '{dataset}' ({})",
+                s.id, s.cron
+            )
+        })
+        .collect())
 }
 
 /// An org's active connections, oldest first, without the secret.
@@ -2161,18 +2302,24 @@ pub async fn salesforce_connection_credential(
     )
 }
 
-/// Retire a connection (soft, like webhooks). `true` iff a row changed.
+/// Retire a connection (soft, like webhooks) — the generic row and, for
+/// Salesforce, its provider-detail row, so the credential stops resolving
+/// with it. `true` iff either row changed: a detail row a rolling deploy has
+/// not adopted yet is still retired by its id.
 ///
 /// # Errors
-/// Propagates the update error.
-pub async fn delete_salesforce_connection(
-    client: &Client,
+/// Propagates either update error.
+pub async fn delete_connection(
+    client: &impl tokio_postgres::GenericClient,
     org_id: &str,
     connection_id: &str,
 ) -> Result<bool, PgError> {
-    let n = er_entities::salesforce_connection::update::deactivate(client, org_id, connection_id)
-        .await?;
-    Ok(n == 1)
+    let generic =
+        er_entities::connection::update::deactivate(client, org_id, connection_id).await?;
+    let detail =
+        er_entities::salesforce_connection::update::deactivate(client, org_id, connection_id)
+            .await?;
+    Ok(generic == 1 || detail == 1)
 }
 
 /// Mark a version published and point the org at it (`configsvc.py` `publish`

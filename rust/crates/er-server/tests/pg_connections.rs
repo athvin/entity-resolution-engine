@@ -395,6 +395,40 @@ async fn connections_crud_and_extract_preconditions() {
         .await
         .unwrap();
     assert_eq!(resp.status(), StatusCode::CREATED);
+    let schedule_id =
+        serde_json::from_str::<serde_json::Value>(&body_text(resp).await).unwrap()["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+
+    // ---- retire is refused while that schedule pulls through it (#1604) ----
+    //
+    // Retiring a connection an extract schedule names used to succeed, and
+    // the schedule then enqueued a job every hour that failed "no longer
+    // exists". The 409 names the schedule so the caller knows what to remove.
+    let resp = app
+        .clone()
+        .oneshot(json_req(
+            "DELETE",
+            &format!("/v1/orgs/acme/connections/{connection_id}"),
+            &admin,
+            Body::empty(),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::CONFLICT);
+    assert!(body_text(resp).await.contains(&schedule_id));
+    let resp = app
+        .clone()
+        .oneshot(json_req(
+            "DELETE",
+            &format!("/v1/orgs/acme/datasets/default/schedules/{schedule_id}"),
+            &admin,
+            Body::empty(),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
 
     // ---- retire: soft and idempotent, and the listing forgets it ----
     let resp = app

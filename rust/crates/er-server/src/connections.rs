@@ -1,0 +1,521 @@
+//! Connections (#1604): one org-scoped object for every provider.
+//!
+//! A connection is a credential and an endpoint, plus the directions it may
+//! carry data in, set up once and attached to any number of datasets. What is
+//! shared lives here — the provider list, direction validation, the settings
+//! each provider takes and the health check's outcome — and what a provider
+//! adds stays at its boundary: Salesforce keeps its provider-detail table
+//! (`salesforce_connections`, which a connection shares its id with) and its
+//! OAuth client; S3 is non-secret settings plus a role this system assumes.
+//!
+//! Nothing in this module returns or logs a secret. The S3 path holds none
+//! (role assumption with an external id), and the Salesforce check reports a
+//! status and an error class, never the provider's raw body.
+
+use serde_json::{Map, Value, json};
+
+/// The directions a connection can carry data in.
+pub const DIRECTIONS: [&str; 2] = ["ingress", "egress"];
+
+/// A provider this system can connect to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Provider {
+    S3,
+    Salesforce,
+}
+
+impl Provider {
+    /// Parse a provider name, or say which ones exist.
+    ///
+    /// # Errors
+    /// The name is not a provider this build supports.
+    pub fn parse(name: &str) -> Result<Self, String> {
+        match name {
+            "s3" => Ok(Self::S3),
+            "salesforce" => Ok(Self::Salesforce),
+            other => Err(format!(
+                "provider {other:?} is not supported; this system connects to s3 and salesforce"
+            )),
+        }
+    }
+
+    /// The stored and wire name.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::S3 => "s3",
+            Self::Salesforce => "salesforce",
+        }
+    }
+
+    /// The directions this provider can carry. Both, for both providers today:
+    /// S3 is read from (ingress) and delivered to (egress, #1607); Salesforce
+    /// is extracted from and written back to.
+    #[must_use]
+    pub fn supported_directions(self) -> &'static [&'static str] {
+        &DIRECTIONS
+    }
+}
+
+/// Validate a requested direction list against the provider, defaulting to
+/// everything the provider supports. Returns the canonical order.
+///
+/// # Errors
+/// An empty list, an unknown or repeated direction, or one the provider
+/// cannot carry.
+pub fn directions(provider: Provider, requested: Option<&[String]>) -> Result<Vec<String>, String> {
+    let supported = provider.supported_directions();
+    let Some(requested) = requested else {
+        return Ok(supported.iter().map(|d| (*d).to_string()).collect());
+    };
+    if requested.is_empty() {
+        return Err("directions, when given, names at least one of ingress, egress".to_string());
+    }
+    for (i, d) in requested.iter().enumerate() {
+        if !DIRECTIONS.contains(&d.as_str()) {
+            return Err(format!(
+                "unknown direction {d:?}; a connection carries ingress or egress"
+            ));
+        }
+        if !supported.contains(&d.as_str()) {
+            return Err(format!(
+                "a {} connection cannot carry {d}",
+                provider.as_str()
+            ));
+        }
+        if requested[..i].contains(d) {
+            return Err(format!("direction {d:?} is listed twice"));
+        }
+    }
+    Ok(DIRECTIONS
+        .iter()
+        .filter(|d| requested.iter().any(|r| r == *d))
+        .map(|d| (*d).to_string())
+        .collect())
+}
+
+/// An S3 connection's settings, validated.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct S3Settings {
+    pub bucket: String,
+    pub prefix: String,
+    pub region: String,
+    pub role_arn: String,
+    pub external_id: String,
+}
+
+impl S3Settings {
+    /// The stored and wire form.
+    #[must_use]
+    pub fn to_json(&self) -> Value {
+        json!({
+            "bucket": self.bucket,
+            "prefix": self.prefix,
+            "region": self.region,
+            "role_arn": self.role_arn,
+            "external_id": self.external_id,
+        })
+    }
+
+    /// `s3://bucket/prefix`, for messages.
+    #[must_use]
+    pub fn location(&self) -> String {
+        format!("s3://{}/{}", self.bucket, self.prefix)
+    }
+
+    /// The regional endpoint the SDK will reach, for the outbound-URL guard.
+    #[must_use]
+    pub fn endpoint(&self) -> String {
+        format!("https://s3.{}.amazonaws.com/", self.region)
+    }
+}
+
+/// A fresh external id: 24 random bytes, hex. This system generates it, as
+/// AWS recommends for a third party assuming a customer's role — the customer
+/// puts it in the role's trust policy, which is why it is shown, not hidden:
+/// an external id guards against the confused deputy, it is not a secret.
+#[must_use]
+pub fn gen_external_id() -> String {
+    use rand::Rng;
+    let mut buf = [0u8; 24];
+    rand::rng().fill_bytes(&mut buf);
+    format!("er-{}", hex::encode(buf))
+}
+
+fn valid_bucket(b: &str) -> bool {
+    (3..=63).contains(&b.len())
+        && b.chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '.')
+        && b.starts_with(|c: char| c.is_ascii_alphanumeric())
+        && b.ends_with(|c: char| c.is_ascii_alphanumeric())
+        && !b.contains("..")
+}
+
+/// `us-east-1`, `eu-central-2`, `us-gov-west-1`, `ap-southeast-4`. Checked
+/// strictly because it is spliced into the endpoint host name: a region of
+/// `x.attacker.example#` must not become a hostname.
+fn valid_region(r: &str) -> bool {
+    let parts: Vec<&str> = r.split('-').collect();
+    parts.len() >= 3
+        && parts.len() <= 4
+        && parts[0].len() == 2
+        && parts[0].chars().all(|c| c.is_ascii_lowercase())
+        && parts[1..parts.len() - 1]
+            .iter()
+            .all(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_lowercase()))
+        && parts
+            .last()
+            .is_some_and(|n| !n.is_empty() && n.len() <= 2 && n.chars().all(|c| c.is_ascii_digit()))
+}
+
+fn valid_role_arn(arn: &str) -> bool {
+    let Some(rest) = arn.strip_prefix("arn:") else {
+        return false;
+    };
+    let mut parts = rest.splitn(5, ':');
+    let partition = parts.next().unwrap_or_default();
+    let service = parts.next().unwrap_or_default();
+    let region = parts.next().unwrap_or_default();
+    let account = parts.next().unwrap_or_default();
+    let resource = parts.next().unwrap_or_default();
+    matches!(partition, "aws" | "aws-us-gov" | "aws-cn")
+        && service == "iam"
+        && region.is_empty()
+        && account.len() == 12
+        && account.chars().all(|c| c.is_ascii_digit())
+        && resource.strip_prefix("role/").is_some_and(|name| {
+            !name.is_empty()
+                && name.len() <= 512
+                && name
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || "+=,.@_-/".contains(c))
+        })
+}
+
+fn valid_external_id(id: &str) -> bool {
+    (2..=1224).contains(&id.len())
+        && id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "+=,.@:/_-".contains(c))
+}
+
+/// Validate S3 settings. `previous` is the stored external id when patching,
+/// so a patch that omits it keeps the one the customer's trust policy already
+/// names rather than minting a new one under them.
+///
+/// # Errors
+/// The settings are not an object, carry an unknown key, or a field fails
+/// its shape.
+pub fn s3_settings(raw: &Value, previous_external_id: Option<&str>) -> Result<S3Settings, String> {
+    let Some(obj) = raw.as_object() else {
+        return Err("settings must be an object".to_string());
+    };
+    const KEYS: [&str; 5] = ["bucket", "prefix", "region", "role_arn", "external_id"];
+    if let Some(unknown) = obj.keys().find(|k| !KEYS.contains(&k.as_str())) {
+        return Err(format!(
+            "unknown s3 setting {unknown:?}; s3 takes {}",
+            KEYS.join(", ")
+        ));
+    }
+    let text = |key: &str| -> Result<Option<String>, String> {
+        match obj.get(key) {
+            None | Some(Value::Null) => Ok(None),
+            Some(Value::String(s)) => Ok(Some(s.trim().to_string())),
+            Some(_) => Err(format!("settings.{key} must be a string")),
+        }
+    };
+    let required = |key: &str| -> Result<String, String> {
+        text(key)?
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| format!("settings.{key} is required for an s3 connection"))
+    };
+    let bucket = required("bucket")?;
+    if !valid_bucket(&bucket) {
+        return Err(format!(
+            "settings.bucket {bucket:?} is not an S3 bucket name"
+        ));
+    }
+    let region = required("region")?;
+    if !valid_region(&region) {
+        return Err(format!(
+            "settings.region {region:?} is not an AWS region like us-east-1"
+        ));
+    }
+    let role_arn = required("role_arn")?;
+    if !valid_role_arn(&role_arn) {
+        return Err(format!(
+            "settings.role_arn {role_arn:?} is not an IAM role ARN like \
+             arn:aws:iam::123456789012:role/er-ingest"
+        ));
+    }
+    let prefix = text("prefix")?.unwrap_or_default();
+    if prefix.starts_with('/') || prefix.len() > 1024 || prefix.contains("..") {
+        return Err(format!(
+            "settings.prefix {prefix:?} must be a key prefix without a leading slash or '..'"
+        ));
+    }
+    let external_id = match text("external_id")?.filter(|s| !s.is_empty()) {
+        Some(id) if valid_external_id(&id) => id,
+        Some(id) => {
+            return Err(format!(
+                "settings.external_id {id:?} is not a valid external id (2-1224 of A-Z a-z 0-9 +=,.@:/_-)"
+            ));
+        }
+        None => previous_external_id.map_or_else(gen_external_id, str::to_string),
+    };
+    Ok(S3Settings {
+        bucket,
+        prefix,
+        region,
+        role_arn,
+        external_id,
+    })
+}
+
+/// A Salesforce connection's wire settings, built from its provider-detail
+/// row — never stored twice, so the detail row stays the one source.
+#[must_use]
+pub fn salesforce_settings(instance_url: &str, auth_kind: &str, api_version: &str) -> Value {
+    let mut m = Map::new();
+    m.insert("instance_url".into(), json!(instance_url));
+    m.insert("auth_kind".into(), json!(auth_kind));
+    m.insert("api_version".into(), json!(api_version));
+    Value::Object(m)
+}
+
+/// What a connection test found.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CheckOutcome {
+    pub ok: bool,
+    /// A sentence about the outcome: status codes and error classes, never a
+    /// credential or a raw provider body.
+    pub detail: String,
+}
+
+impl CheckOutcome {
+    fn ok(detail: impl Into<String>) -> Self {
+        Self {
+            ok: true,
+            detail: detail.into(),
+        }
+    }
+
+    fn failed(detail: impl Into<String>) -> Self {
+        Self {
+            ok: false,
+            detail: detail.into(),
+        }
+    }
+}
+
+/// Keep a provider-supplied message to a bounded, single-line excerpt, and
+/// make sure it cannot carry `secret` back to the caller even if a provider
+/// were to echo it.
+fn scrub(message: &str, secrets: &[&str]) -> String {
+    let mut line: String = message
+        .lines()
+        .next()
+        .unwrap_or_default()
+        .chars()
+        .take(300)
+        .collect();
+    for secret in secrets.iter().filter(|s| !s.is_empty()) {
+        line = line.replace(secret, "[redacted]");
+    }
+    line
+}
+
+/// Test an S3 connection: the endpoint passes the outbound-URL guard, this
+/// system assumes the customer's role with the external id, and lists one
+/// page of the prefix.
+pub async fn check_s3(settings: &S3Settings) -> CheckOutcome {
+    if let Err(rejection) =
+        crate::urlguard::check(&settings.endpoint(), crate::urlguard::Egress::Guarded).await
+    {
+        return CheckOutcome::failed(format!("refused: {rejection}"));
+    }
+    let https = aws_smithy_http_client::Builder::new()
+        .tls_provider(aws_smithy_http_client::tls::Provider::Rustls(
+            aws_smithy_http_client::tls::rustls_provider::CryptoMode::Ring,
+        ))
+        .build_https();
+    let region = aws_config::Region::new(settings.region.clone());
+    let base = aws_config::defaults(aws_config::BehaviorVersion::latest())
+        .http_client(https)
+        .region(region.clone())
+        .load()
+        .await;
+    let role = aws_config::sts::AssumeRoleProvider::builder(&settings.role_arn)
+        .external_id(&settings.external_id)
+        .session_name("er-connection-test")
+        .region(region)
+        .configure(&base)
+        .build()
+        .await;
+    let config = aws_sdk_s3::config::Builder::from(&base)
+        .credentials_provider(role)
+        .build();
+    match aws_sdk_s3::Client::from_conf(config)
+        .list_objects_v2()
+        .bucket(&settings.bucket)
+        .prefix(&settings.prefix)
+        .max_keys(1)
+        .send()
+        .await
+    {
+        Ok(page) => CheckOutcome::ok(format!(
+            "assumed {} and listed {} ({} object(s) on the first page)",
+            settings.role_arn,
+            settings.location(),
+            page.key_count().unwrap_or_default()
+        )),
+        Err(e) => {
+            let text = aws_sdk_s3::error::DisplayErrorContext(&e).to_string();
+            CheckOutcome::failed(format!(
+                "could not list {} as {}: {}",
+                settings.location(),
+                settings.role_arn,
+                scrub(&text, &[])
+            ))
+        }
+    }
+}
+
+/// Test a Salesforce connection: the instance URL passes the outbound-URL
+/// guard, and the client-credentials pair is exchanged for a token. The token
+/// itself is discarded.
+pub async fn check_salesforce(conn: crate::salesforce::Connection) -> CheckOutcome {
+    if let Err(rejection) =
+        crate::urlguard::check(&conn.instance_url, crate::urlguard::Egress::Guarded).await
+    {
+        return CheckOutcome::failed(format!("refused: {rejection}"));
+    }
+    let secrets = [conn.client_secret.clone(), conn.client_id.clone()];
+    let instance = conn.instance_url.clone();
+    // The Salesforce client is blocking. The span-carrying hop keeps the
+    // token request's spans under this request's trace.
+    match er_obs::spawn_blocking_in_span(move || crate::salesforce::check_token(&conn)).await {
+        Ok(Ok(())) => CheckOutcome::ok(format!(
+            "obtained a client-credentials token from {instance}"
+        )),
+        Ok(Err(e)) => {
+            let refs: Vec<&str> = secrets.iter().map(String::as_str).collect();
+            CheckOutcome::failed(scrub(&e.to_string(), &refs))
+        }
+        Err(_) => CheckOutcome::failed("the check did not complete"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn s3(v: Value) -> Result<S3Settings, String> {
+        s3_settings(&v, None)
+    }
+
+    #[test]
+    fn directions_default_to_what_the_provider_carries_and_refuse_the_rest() {
+        assert_eq!(
+            directions(Provider::S3, None).unwrap(),
+            vec!["ingress", "egress"]
+        );
+        assert_eq!(
+            directions(
+                Provider::Salesforce,
+                Some(&["egress".into(), "ingress".into()])
+            )
+            .unwrap(),
+            vec!["ingress", "egress"],
+            "canonical order"
+        );
+        assert!(directions(Provider::S3, Some(&[])).is_err());
+        assert!(directions(Provider::S3, Some(&["sideways".into()])).is_err());
+        assert!(directions(Provider::S3, Some(&["ingress".into(), "ingress".into()])).is_err());
+    }
+
+    #[test]
+    fn providers_parse_and_unknown_ones_name_the_list() {
+        assert_eq!(Provider::parse("s3").unwrap(), Provider::S3);
+        assert_eq!(Provider::parse("salesforce").unwrap(), Provider::Salesforce);
+        assert!(
+            Provider::parse("sftp")
+                .unwrap_err()
+                .contains("s3 and salesforce")
+        );
+    }
+
+    #[test]
+    fn s3_settings_validate_and_generate_the_external_id() {
+        let ok = s3(json!({
+            "bucket": "acme-drops",
+            "prefix": "crm/",
+            "region": "us-east-1",
+            "role_arn": "arn:aws:iam::123456789012:role/er-ingest",
+        }))
+        .unwrap();
+        assert!(ok.external_id.starts_with("er-") && ok.external_id.len() == 51);
+        assert_eq!(ok.location(), "s3://acme-drops/crm/");
+        assert_eq!(ok.endpoint(), "https://s3.us-east-1.amazonaws.com/");
+        // A patch that omits the external id keeps the stored one.
+        let kept = s3_settings(&ok.to_json(), None).unwrap();
+        assert_eq!(kept.external_id, ok.external_id);
+        let mut no_id = ok.to_json();
+        no_id.as_object_mut().unwrap().remove("external_id");
+        assert_eq!(
+            s3_settings(&no_id, Some("er-kept")).unwrap().external_id,
+            "er-kept"
+        );
+        assert!(
+            s3(json!({
+                "bucket": "b-ok", "region": "us-gov-west-1",
+                "role_arn": "arn:aws-us-gov:iam::123456789012:role/path/r",
+            }))
+            .is_ok()
+        );
+    }
+
+    #[test]
+    fn s3_settings_refuse_what_could_steer_the_endpoint_or_smuggle_keys() {
+        let base = || {
+            json!({
+                "bucket": "acme-drops",
+                "region": "us-east-1",
+                "role_arn": "arn:aws:iam::123456789012:role/er-ingest",
+            })
+        };
+        for (key, value, expect) in [
+            ("region", "x.attacker.example#", "region"),
+            ("region", "us-east-1.evil", "region"),
+            ("bucket", "Acme_Drops", "bucket"),
+            ("bucket", "a..b", "bucket"),
+            ("role_arn", "arn:aws:iam::12345:role/x", "role_arn"),
+            ("role_arn", "arn:aws:s3:::bucket", "role_arn"),
+            ("prefix", "/abs", "prefix"),
+            ("prefix", "a/../b", "prefix"),
+            ("external_id", "has space", "external_id"),
+        ] {
+            let mut v = base();
+            v[key] = json!(value);
+            let err = s3(v).unwrap_err();
+            assert!(err.contains(expect), "{key}={value:?} → {err}");
+        }
+        let mut v = base();
+        v["access_key_id"] = json!("AKIA...");
+        assert!(s3(v).unwrap_err().contains("unknown s3 setting"));
+        assert!(s3(json!("s3://x")).is_err());
+        let mut v = base();
+        v.as_object_mut().unwrap().remove("role_arn");
+        assert!(s3(v).unwrap_err().contains("required"));
+    }
+
+    #[test]
+    fn a_scrubbed_message_is_one_bounded_line_without_the_secret() {
+        let long = format!("first {} line\nsecond", "x".repeat(500));
+        assert_eq!(scrub(&long, &[]).chars().count(), 300);
+        assert_eq!(
+            scrub("invalid_client: SEKRIT was rejected", &["SEKRIT", ""]),
+            "invalid_client: [redacted] was rejected"
+        );
+    }
+}
