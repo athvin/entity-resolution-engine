@@ -127,7 +127,7 @@ export default function DataPrepPage() {
       >
         <Note title="Limits worth knowing">
           A rule works on one field at a time: joining or splitting fields is not supported. Phone
-          numbers are standardised for the United States and Canada. AI analysis runs on your
+          numbers are standardized for the United States and Canada. AI analysis runs on your
           organisation&apos;s own AI provider key, or on DupeZero&apos;s once we switch it on for
           you.
         </Note>
