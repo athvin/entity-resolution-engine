@@ -598,10 +598,17 @@ async fn ai_review_decides_confident_pairs_within_policy_and_never_without_the_s
     let resp = undo(decided_review.clone()).await;
     assert_eq!(resp.status(), StatusCode::OK);
     let staged = json_body(resp).await;
-    assert_eq!(staged["action_ids"].as_array().map(Vec::len), Some(2), "{staged}");
+    assert_eq!(
+        staged["action_ids"].as_array().map(Vec::len),
+        Some(2),
+        "{staged}"
+    );
     let apply_job = staged["apply_job"].as_str().unwrap().to_string();
     // Undone once: a second press is told so rather than staging it twice.
-    assert_eq!(undo(decided_review.clone()).await.status(), StatusCode::CONFLICT);
+    assert_eq!(
+        undo(decided_review.clone()).await.status(),
+        StatusCode::CONFLICT
+    );
     assert_eq!(
         harness.run_queued(&client, &org_id, &apply_job).await,
         "succeeded"
@@ -628,13 +635,17 @@ async fn ai_review_decides_confident_pairs_within_policy_and_never_without_the_s
     assert_eq!(rule["active"], false, "{rule}");
 
     // The override is recorded on the judgement and in the audit log.
-    let after = er_entities::ai_adjudication::read::by_review(&client, &org_id, &ds, &decided_review)
-        .await
-        .unwrap()
-        .into_iter()
-        .next()
-        .unwrap();
-    assert!(after.overridden_by.is_some() && after.overridden_at.is_some(), "{after:?}");
+    let after =
+        er_entities::ai_adjudication::read::by_review(&client, &org_id, &ds, &decided_review)
+            .await
+            .unwrap()
+            .into_iter()
+            .next()
+            .unwrap();
+    assert!(
+        after.overridden_by.is_some() && after.overridden_at.is_some(),
+        "{after:?}"
+    );
     let overrides = client
         .query(
             "SELECT detail FROM public.audit_log WHERE org = 'acme' AND action = 'ai.override'",
