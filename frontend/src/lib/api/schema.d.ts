@@ -12932,6 +12932,7 @@ export interface operations {
         requestBody?: never;
         responses: {
             401: components["responses"]["Error401"];
+            402: components["responses"]["Error402"];
             403: components["responses"]["Error403"];
             404: components["responses"]["Error404"];
             409: components["responses"]["Error409"];

@@ -1143,6 +1143,33 @@ async fn a_tenant_configures_ingests_resolves_and_reads_back_with_its_own_key() 
         detail.contains(&format!("would add {} more", headroom + 1)),
         "the re-sent records are not counted as new: {over}"
     );
+    // A file import is judged the same way, once its bytes have streamed in.
+    let crm_csv = std::fs::read_to_string(fixture("base_10/base/crm.csv")).unwrap();
+    let template = crm_csv.lines().nth(1).unwrap().split_once(',').unwrap().1;
+    let mut over_file = crm_csv.trim_end().to_owned();
+    for i in 0..=headroom {
+        over_file.push_str(&format!("\nFILE{i:04},{template}"));
+    }
+    over_file.push('\n');
+    let (ct, file_body) = multipart("crm.csv", &over_file);
+    let (status, bytes, _) = call(
+        &router,
+        "POST",
+        &format!("{base}/imports?source=crm"),
+        &key,
+        &ct,
+        file_body,
+    )
+    .await;
+    let over: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+    assert_eq!(status, StatusCode::PAYMENT_REQUIRED, "{over}");
+    assert!(
+        over["detail"]
+            .as_str()
+            .unwrap()
+            .contains(&format!("would add {} more", headroom + 1)),
+        "{over}"
+    );
     let (_, jobs) = json_call(&router, "GET", &queued_uri, &key, None).await;
     assert_eq!(
         jobs["jobs"].as_array().unwrap().len(),

@@ -3355,6 +3355,37 @@ pub fn connected_records(session: &Session, account: bool) -> Result<(i64, i64),
     }
 }
 
+/// How many of `record_keys` (chr(31)-joined `source:record_id` keys) a
+/// dataset already holds as connected records at its latest snapshot: the
+/// part of a delivery that would add nothing to usage (#1667). A lake with no
+/// standardized table yet holds none of them.
+///
+/// # Errors
+/// Propagates a lake error other than the table's absence.
+pub fn held_record_keys(
+    session: &Session,
+    account: bool,
+    record_keys: &str,
+) -> Result<i64, String> {
+    let snapshot = latest_snapshot(session)?;
+    let counted = if account {
+        er_entities::acct_int_std_record::read::count_keys(
+            session.connection(),
+            snapshot,
+            record_keys,
+        )
+        .map(|rows| rows.first().and_then(|r| r.n).unwrap_or(0))
+    } else {
+        er_entities::int_std_record::read::count_keys(session.connection(), snapshot, record_keys)
+            .map(|rows| rows.first().and_then(|r| r.n).unwrap_or(0))
+    };
+    match counted {
+        Ok(n) => Ok(n),
+        Err(e) if e.to_string().contains("does not exist") => Ok(0),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
 /// The golden-record count at `snapshot` via the declared statement.
 /// An account dataset counts `acct_golden_records`, through the completeness
 /// statement's `n` (#1367).
