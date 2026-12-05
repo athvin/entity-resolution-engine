@@ -8,6 +8,7 @@ import {
   Related,
   Section,
 } from "@/components/marketing/pages/page-kit";
+import { ConnectionsBoard } from "@/components/marketing/scene/connections-board";
 import { RoundTripStage } from "@/components/marketing/scene/round-trip-stage";
 import { SceneBeats, ScrollScene } from "@/components/marketing/scene/scroll-scene";
 
@@ -24,7 +25,7 @@ export const metadata = pageMetadata({
 const ROUND_TRIP = [
   {
     title: "Records come in three ways.",
-    body: "Your Salesforce org through the DupeZero app, other systems through their APIs, and CSV files you upload. Each becomes a source in a dataset.",
+    body: "Your Salesforce org through the DupeZero app, other systems through their APIs, and CSV files you upload. Each connection is attached to the datasets it feeds.",
   },
   {
     title: "One way through.",
@@ -61,6 +62,23 @@ export default function IntegrationsPage() {
       />
 
       <Section
+        id="connections"
+        eyebrow="Connections"
+        title="Connect once. Use it anywhere."
+        intro={
+          <p>
+            A Salesforce connection belongs to your organisation: register it once, and any dataset
+            can pull from it on a schedule or have its golden records written back to it. CSV files,
+            API calls and signed webhooks are set up for each dataset. Drag a connection onto a
+            dataset&apos;s in side or out side, or press In or Out on its card. The datasets are
+            illustrative.
+          </p>
+        }
+      >
+        <ConnectionsBoard />
+      </Section>
+
+      <Section
         id="round-trip"
         eyebrow="Watch the round trip"
         title="In through one door, out to the systems that need it."
@@ -80,7 +98,7 @@ export default function IntegrationsPage() {
             },
             {
               title: "Other systems, by API",
-              body: "Connect other systems through their APIs, and each one becomes a source in a dataset.",
+              body: "Your other systems push records through the API into the datasets they feed, and read the golden records back the same way.",
             },
             {
               title: "CSV upload",
