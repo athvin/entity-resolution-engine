@@ -223,6 +223,12 @@ async fn post(
 /// Record an event for every active webhook subscribed to `event_type`, and
 /// return without sending anything.
 ///
+/// `dataset_id` is the dataset the event came from, and it does two things:
+/// it is recorded on each delivery row as provenance, and it decides who hears
+/// the event at all — a subscription scoped to a dataset (#1609) is a target
+/// only for that dataset's events, while an org-wide one is a target for every
+/// event, including one with no dataset.
+///
 /// This used to POST inline and every caller discarded the result with
 /// `let _ =`, so a subscriber that was unreachable for a moment missed the
 /// event **permanently** and nobody — tenant or operator — could find out: the
@@ -249,7 +255,7 @@ pub async fn emit(
     event_type: &str,
     data: &Value,
 ) -> Result<Vec<er_entities::webhook_delivery::WebhookDelivery>, tokio_postgres::Error> {
-    let targets = pg::webhooks_for_delivery(pg_client, org_id, event_type).await?;
+    let targets = pg::webhooks_for_delivery(pg_client, org_id, dataset_id, event_type).await?;
     if targets.is_empty() {
         return Ok(Vec::new());
     }

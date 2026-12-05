@@ -5344,6 +5344,8 @@ export interface components {
         WebhookCreated: {
             /** @description Always true. */
             active: boolean;
+            /** @description The dataset this webhook is scoped to, by name; `null` is org-wide. */
+            dataset?: string | null;
             events: string[];
             id: string;
             /** @description The HMAC-SHA256 key for `X-ER-Signature`; not returned again. */
@@ -5420,6 +5422,11 @@ export interface components {
         /** @description One active webhook, without its secret. */
         WebhookItem: {
             active: boolean;
+            /**
+             * @description The dataset whose events this webhook receives, by name; `null`
+             *     receives every dataset's events and the org-level ones.
+             */
+            dataset?: string | null;
             /** @description Subscribed event names; empty subscribes to all. */
             events: unknown;
             id: string;
@@ -12732,6 +12739,7 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
+                    dataset?: string | null;
                     events?: string[];
                     secret?: string | null;
                     url: string;

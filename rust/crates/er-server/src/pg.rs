@@ -1918,18 +1918,25 @@ pub async fn list_webhooks(
 
 /// The delivery targets for one event: `(webhook_id, url, secret)` of every
 /// active webhook subscribed to `event_type` (its `events` contains the type,
-/// or is empty = subscribe-to-all). Unlike [`list_webhooks`], this DOES return
-/// the secret — it's the HMAC key the delivery signs with.
+/// or is empty = subscribe-to-all) whose dataset scope admits `dataset_id`.
+/// Unlike [`list_webhooks`], this DOES return the secret — it's the HMAC key
+/// the delivery signs with.
+///
+/// `dataset_id` is the dataset the EVENT came from. A subscription scoped to a
+/// dataset matches only that dataset's events; an org-wide one matches every
+/// event, including those with no dataset at all (`None`, an org-level job),
+/// which a scoped subscription never hears.
 ///
 /// # Errors
 /// Propagates the query error.
 pub async fn webhooks_for_delivery(
     client: &Client,
     org_id: &str,
+    dataset_id: Option<&str>,
     event_type: &str,
 ) -> Result<Vec<(String, String, String)>, PgError> {
     Ok(
-        er_entities::webhook::read::for_delivery(client, org_id, event_type)
+        er_entities::webhook::read::for_delivery(client, org_id, event_type, dataset_id)
             .await?
             .into_iter()
             .map(|w| (w.id, w.url, w.secret))

@@ -13833,15 +13833,28 @@ struct WebhookItem {
     /// Subscribed event names; empty subscribes to all.
     events: Value,
     active: bool,
+    /// The dataset whose events this webhook receives, by name; `null`
+    /// receives every dataset's events and the org-level ones.
+    dataset: Option<String>,
 }
 
-impl From<&er_entities::webhook::WebhookWire> for WebhookItem {
-    fn from(w: &er_entities::webhook::WebhookWire) -> Self {
+impl WebhookItem {
+    /// The listed form of `w`, naming its dataset scope from `dataset_names`
+    /// (dataset id → name). The row stores the id; the API speaks names,
+    /// because a name is the handle every dataset path takes.
+    fn from_wire(
+        w: &er_entities::webhook::WebhookWire,
+        dataset_names: &std::collections::HashMap<String, String>,
+    ) -> Self {
         Self {
             id: w.id.clone(),
             url: w.url.clone(),
             events: w.events.clone(),
             active: w.active,
+            dataset: w
+                .dataset_id
+                .as_ref()
+                .map(|id| dataset_names.get(id).cloned().unwrap_or_else(|| id.clone())),
         }
     }
 }
@@ -13857,6 +13870,8 @@ struct WebhookCreated {
     secret: String,
     /// Always true.
     active: bool,
+    /// The dataset this webhook is scoped to, by name; `null` is org-wide.
+    dataset: Option<String>,
 }
 
 /// `GET /v1/orgs/{org}/webhooks/deliveries`: recent delivery attempts.
@@ -13878,13 +13893,25 @@ struct WebhookEventCatalog {
     events: Vec<WebhookEventItem>,
 }
 
+/// `POST /v1/orgs/{org}/webhooks`.
+///
+/// `deny_unknown_fields` matters more here than as hygiene: the stored column
+/// is `dataset_id`, so a client that sends that name instead of `dataset` would
+/// otherwise get an org-wide subscription — every dataset's events — while
+/// believing it had scoped one. Refused, it learns the field's name instead.
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct WebhookIn {
     url: String,
     #[serde(default)]
     events: Vec<String>,
     #[serde(default)]
     secret: Option<String>,
+    /// Scope the webhook to one dataset, by name: it then receives only that
+    /// dataset's events. Omitted, it receives every dataset's events and the
+    /// org-level ones.
+    #[serde(default)]
+    dataset: Option<String>,
 }
 
 /// A fresh HMAC signing secret: 24 random bytes, hex-encoded (same shape as an
@@ -14069,6 +14096,30 @@ async fn create_webhook(
         Ok(r) => r,
         Err(r) => return *r,
     };
+    // The dataset scope (#1609), resolved within THIS org only, so another
+    // org's dataset of the same name is simply not found. A 422 rather than
+    // `dataset_or_404`'s 404: the path resource (the org) exists, and it is the
+    // body that names something absent. A purging dataset is absent too — it
+    // 404s on every route, so a subscription to it would never hear anything.
+    let dataset = match body.dataset.as_deref().map(str::trim) {
+        None => None,
+        Some("") => {
+            return detail_err(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "dataset, when given, names a dataset; omit it for an org-wide webhook",
+            );
+        }
+        Some(name) => match pg::get_dataset(&client, &org_row.id, name).await {
+            Ok(Some(d)) if d.state != "purging" => Some(d),
+            Ok(_) => {
+                return detail_err(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    format!("no dataset '{name}' in org '{org}'"),
+                );
+            }
+            Err(e) => return pg_err(e),
+        },
+    };
     let secret = body
         .secret
         .filter(|s| !s.is_empty())
@@ -14098,13 +14149,23 @@ async fn create_webhook(
     let events = json!(body.events);
     // History images record the acting principal (er.actor).
     let _ = pg::set_actor(&client, &principal.actor).await;
-    match pg::create_webhook(&client, &org_row.id, None, &body.url, &events, &secret).await {
+    match pg::create_webhook(
+        &client,
+        &org_row.id,
+        dataset.as_ref().map(|d| d.id.as_str()),
+        &body.url,
+        &events,
+        &secret,
+    )
+    .await
+    {
         Ok(webhook_id) => {
+            let dataset_name = dataset.map(|d| d.name);
             let _ = pg::audit(
                 &client,
                 &principal.actor,
                 Some(&org),
-                None,
+                dataset_name.as_deref(),
                 "webhook.create",
                 &json!({ "webhook_id": webhook_id, "url": body.url }),
             )
@@ -14117,6 +14178,7 @@ async fn create_webhook(
                     events: body.events,
                     secret,
                     active: true,
+                    dataset: dataset_name,
                 }),
             )
                 .into_response()
@@ -14146,10 +14208,22 @@ async fn webhooks_index(
         Ok(r) => r,
         Err(r) => return *r,
     };
+    // Every dataset of the org, purging ones included, so a webhook scoped to
+    // a dataset being purged still names it rather than showing a bare id.
+    let dataset_names = match pg::list_datasets(&client, &org_row.id).await {
+        Ok(ds) => ds
+            .into_iter()
+            .map(|d| (d.id, d.name))
+            .collect::<std::collections::HashMap<_, _>>(),
+        Err(e) => return pg_err(e),
+    };
     match pg::list_webhooks(&client, &org_row.id).await {
-        Ok(rows) => {
-            Json::<Vec<WebhookItem>>(rows.iter().map(WebhookItem::from).collect()).into_response()
-        }
+        Ok(rows) => Json::<Vec<WebhookItem>>(
+            rows.iter()
+                .map(|w| WebhookItem::from_wire(w, &dataset_names))
+                .collect(),
+        )
+        .into_response(),
         Err(e) => pg_err(e),
     }
 }
@@ -19191,15 +19265,28 @@ mod response_shape_tests {
             created_at: now,
             updated_at: now,
         };
+        let names = std::collections::HashMap::from([("ds1".to_string(), "people".to_string())]);
         assert_eq!(
-            json!({ "id": hook.id, "url": hook.url, "events": hook.events, "active": hook.active }),
-            value(&WebhookItem::from(&hook))
+            json!({
+                "id": hook.id, "url": hook.url, "events": hook.events, "active": hook.active,
+                "dataset": null,
+            }),
+            value(&WebhookItem::from_wire(&hook, &names))
+        );
+        let scoped = er_entities::webhook::WebhookWire {
+            dataset_id: Some("ds1".into()),
+            ..hook.clone()
+        };
+        assert_eq!(
+            value(&WebhookItem::from_wire(&scoped, &names))["dataset"],
+            "people",
+            "the scope is listed by the dataset's name, the handle its paths take"
         );
         let events = vec!["job.succeeded".to_string()];
         assert_eq!(
             json!({
                 "id": "w1", "url": "https://example.test/hook", "events": json!(events),
-                "secret": "s", "active": true,
+                "secret": "s", "active": true, "dataset": "people",
             }),
             value(&WebhookCreated {
                 id: "w1".into(),
@@ -19207,6 +19294,7 @@ mod response_shape_tests {
                 events,
                 secret: "s".into(),
                 active: true,
+                dataset: Some("people".into()),
             })
         );
         assert_eq!(

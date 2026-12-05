@@ -15638,6 +15638,16 @@
                   "url"
                 ],
                 "properties": {
+                  "dataset": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
                   "events": {
                     "type": "array",
                     "items": {
@@ -15657,7 +15667,8 @@
                   "url": {
                     "type": "string"
                   }
-                }
+                },
+                "additionalProperties": false
               }
             }
           },
@@ -23103,6 +23114,13 @@
             "type": "boolean",
             "description": "Always true."
           },
+          "dataset": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The dataset this webhook is scoped to, by name; `null` is org-wide."
+          },
           "events": {
             "type": "array",
             "items": {
@@ -23278,6 +23296,13 @@
         "properties": {
           "active": {
             "type": "boolean"
+          },
+          "dataset": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The dataset whose events this webhook receives, by name; `null`\nreceives every dataset's events and the org-level ones."
           },
           "events": {
             "description": "Subscribed event names; empty subscribes to all."
