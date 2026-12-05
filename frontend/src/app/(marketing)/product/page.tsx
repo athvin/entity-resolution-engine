@@ -62,7 +62,7 @@ const HOW_IT_WORKS = [
   },
   {
     title: "Send clean data back",
-    body: "DupeZero writes the resolved records back into your Salesforce org, after a preview and an approval, through a journal that can undo them. Your other systems take golden records as CSV downloads, or hear by signed webhook when runs finish and records change.",
+    body: "DupeZero writes the resolved records back into your Salesforce org, after a preview and an approval, through a journal that can undo them. Your other systems read golden records through the API, take them as CSV downloads, or hear by signed webhook when runs finish and records change.",
   },
 ];
 
