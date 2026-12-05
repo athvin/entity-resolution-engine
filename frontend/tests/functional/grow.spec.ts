@@ -302,14 +302,14 @@ test.describe("config studio", () => {
     await expect(page.getByTestId("publish-button")).toContainText("tier A");
 
   // #1615: a cleanup rule is written against real raw values and its effect is
-  // seen before publishing. The per-project org's config maps crm's email, so
-  // the builder has a column to sample; nothing here publishes.
+  // seen before publishing. The per-project wizard org's config maps crm's
+  // email, so the builder has a column to sample; nothing here publishes.
   test("the transform builder shows a rule's before and after, then arms publish", async ({
     page,
     isMobile,
   }, testInfo) => {
     test.skip(isMobile, "identical control; keep the matrix lean");
-    const org = triageOrg(testInfo.project.name);
+    const org = wizardOrg(testInfo.project.name);
     await login(page, USERS.admin);
     await page.goto(`/${org}/${DS}/settings/config`);
     const builder = page.getByTestId("transform-builder");
