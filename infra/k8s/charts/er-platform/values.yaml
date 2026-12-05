@@ -282,6 +282,12 @@ web:
   # stack, and building the web image for a throwaway cluster buys nothing.
   enabled: true
   replicas: 1
+  # ERWEB_PUBLIC_BASE_URL — the app's absolute origin, no trailing slash (#1397).
+  # Empty derives it from the Ingress host when the Ingress is on, and otherwise
+  # leaves it unset, which keeps invite links relative and Google sign-in off.
+  # Prod sets it in values-prod.yaml: it has no Ingress, so nothing here can
+  # derive its origin, and an OIDC redirect URI must match exactly.
+  publicBaseUrl: ""
   resources:
     requests: { cpu: 100m, memory: 256Mi }
     limits: { cpu: 500m, memory: 1Gi }

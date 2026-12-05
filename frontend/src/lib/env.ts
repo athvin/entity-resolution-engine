@@ -25,9 +25,25 @@ const envSchema = z.object({
    * assistant model so a Bedrock cutover is a base-URL + model-id swap here
    * (e.g. ANTHROPIC_BASE_URL + "anthropic.claude-opus-5") with nothing else to change. */
   ERWEB_ENRICH_MODEL: z.string().default("claude-opus-5"),
-  /** Where this app is reachable, for the links invite and reset emails carry.
+  /** Where this app is reachable, for the links invite and reset emails carry,
+   * and the origin the Google sign-in redirect URI is built from (#1397).
    * Server-side only: emails are composed by the server, never the browser. */
   ERWEB_PUBLIC_BASE_URL: z.string().optional(),
+  /** Google sign-in's OAuth client (#1397). Both OPTIONAL, and so is an empty
+   * string: a deploy without them boots with Google sign-in off. Projected from
+   * the `er/<env>/<ns>/erweb` Secrets Manager entry, never from a values file —
+   * read them only through `googleOidcClient()` in `src/lib/auth/google-config.ts`,
+   * which decides whether the client is usable at all. */
+  ERWEB_OIDC_GOOGLE_CLIENT_ID: z.string().optional(),
+  ERWEB_OIDC_GOOGLE_CLIENT_SECRET: z.string().optional(),
+  /** The Google Workspace domain whose verified accounts are staff (#1401): the
+   * ID token's `hd` claim AND the email's domain must both equal it. Lowercased
+   * here so every comparison against it is exact. */
+  ERWEB_STAFF_GOOGLE_DOMAIN: z
+    .string()
+    .min(1)
+    .default("dupezero.com")
+    .transform((domain) => domain.trim().toLowerCase()),
 });
 
 export type Env = z.infer<typeof envSchema>;

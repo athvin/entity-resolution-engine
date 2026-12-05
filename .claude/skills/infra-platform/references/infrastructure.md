@@ -553,8 +553,11 @@ er/{env}/{namespace}/erserver
    MAINT_DSN/TENANT_DSN_TEMPLATE — the Rust plane uses one DSN)
 er/{env}/{namespace}/erweb
   ERWEB_DATABASE_URL, ERWEB_SESSION_SECRET, ERWEB_CREDENTIAL_KEY, ANTHROPIC_API_KEY,
-  ERWEB_OIDC_{GOOGLE,MICROSOFT,SALESFORCE}_{CLIENT_ID,CLIENT_SECRET}   ← frontend-design §2.4
+  ERWEB_OIDC_GOOGLE_{CLIENT_ID,CLIENT_SECRET}   ← §9.4; added by hand, optional
 ```
+
+`ERWEB_PUBLIC_BASE_URL` is **not** a secret and is not in that list: it is the
+chart value `web.publicBaseUrl` (§9.4).
 
 ### 9.1 Rotation needs a restart, which `envFrom` does not give you
 
@@ -596,6 +599,67 @@ What changed is that the Python mailer was deleted with the rest of the Python s
 - `ERSERVER_SMTP_URL` is gone from `scripts/dev_env.sh`. It had already been dead for a while: the secret was still written, but no Rust code read it.
 
 The cost is a dependency, not a credential: `aws-config` + `aws-sdk-sesv2` enter er-server's build graph. Both are pinned `default-features = false` to exclude aws-lc-rs (its `-sys` crate needs cmake the `rust:1-bookworm` build image lacks) and the SSO credential providers (which require Rust 1.88 and would silently raise the declared MSRV of 1.85). The consequence to know: `aws sso login` credentials do **not** work for a locally-run er-server, which is why dev uses `ER_MAIL_BACKEND=log`.
+
+### 9.4 Google sign-in: the OAuth client, its secret and the public origin
+
+Google sign-in (E31, #1396) is direct OIDC in the BFF, so it needs one thing
+Terraform cannot create and one thing the chart did not set.
+
+**The client is the owner's, not Terraform's.** The Google Cloud project
+"DupeZero" and its OAuth consent screen and clients are created by hand in the
+Google Cloud console by the owner (the dupezero.com Google Workspace admin) —
+there is no Google provider in `infra/terraform/`, and the consent screen's
+branding review is a human step with lead time. There are **two clients**, one
+for dev and one for prod, so rotating the dev secret can never break prod. Each
+is a *Web application* client with scopes `openid email profile` only.
+
+**Redirect URIs, registered exactly** — Google compares byte for byte and takes
+no wildcards:
+
+| Client | Redirect URI |
+|---|---|
+| prod | `https://dupezero.com/api/auth/sso/google/callback` |
+| dev | `http://localhost:3000/api/auth/sso/google/callback` (local `pnpm dev`, or a port-forward to a dev pod) |
+| dev | `https://<ns>.dev.dupezero.com/api/auth/sso/google/callback` — one per dev namespace with an Ingress, added when one is turned on |
+
+The app builds that URI from `ERWEB_PUBLIC_BASE_URL` and **never** from the
+request's Host header (`frontend/src/lib/auth/google-config.ts`), so a
+deployment with no configured origin simply has Google sign-in off.
+
+**The origin is a chart value.** `ERWEB_PUBLIC_BASE_URL` comes from the
+`er-platform.publicBaseUrl` helper: `web.publicBaseUrl` when set, else the
+Ingress host when the Ingress is on, else nothing. Prod sets
+`web.publicBaseUrl: https://dupezero.com` in `values-prod.yaml` because it has
+no Ingress — before #1397 the variable rendered only under `ingress.enabled`,
+so prod had no origin and its invite links were relative. `charts-check.py`
+renders all three cases. The dev `ci` namespace has no Ingress today, so it has
+no origin and no Google sign-in unless one is set for it.
+
+**The secret lives in Secrets Manager only** — never in git, a values file or
+CI. The two keys are merged into the existing `er/<env>/<ns>/erweb` entry by
+hand, because `envs/prod/secrets.tf` sets `ignore_changes = [secret_string]` on
+it (an apply would otherwise rotate the credential-sealing key, §9.1). ESO's
+`dataFrom.extract` turns every key into an environment variable, so the chart
+needs no change for them. Merge rather than overwrite, and never print a value:
+
+```sh
+id=er/prod/app/erweb
+aws secretsmanager get-secret-value --secret-id "$id" --query SecretString --output text \
+  | jq --arg id "$CLIENT_ID" --arg secret "$CLIENT_SECRET" \
+      '. + {ERWEB_OIDC_GOOGLE_CLIENT_ID: $id, ERWEB_OIDC_GOOGLE_CLIENT_SECRET: $secret}' \
+  | aws secretsmanager put-secret-value --secret-id "$id" --secret-string file:///dev/stdin
+```
+
+Both are optional to the app (`frontend/src/lib/env.ts`): absent or empty, the
+app boots with Google sign-in off. Verify presence **by name only**:
+`kubectl -n app exec deploy/web-api-<colour> -c er-web -- printenv | cut -d= -f1 | grep OIDC`.
+
+**Rotation.** Add a second secret on the client in the Google console, merge it
+in as above, wait for ESO's refresh (`externalSecrets.refreshInterval`), make sure
+the pod picked it up — the web-api Deployments carry the reloader annotation
+(§9.1), but no secret has rotated through it yet, so if the pod did not roll,
+`kubectl rollout restart` the live colour — confirm a sign-in works, then
+delete the old secret in the console. The client id does not change on a secret rotation.
 
 ## 10. Observability
 
