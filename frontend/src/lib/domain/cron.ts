@@ -132,3 +132,107 @@ export const cronPresets = {
 };
 
 export const WEEKDAYS = DAY_NAMES;
+
+const FULL_DAY_NAMES = [
+  "Sunday",
+  "Monday",
+  "Tuesday",
+  "Wednesday",
+  "Thursday",
+  "Friday",
+  "Saturday",
+] as const;
+
+const NUMBER = /^\d+$/;
+
+function pad2(value: string): string {
+  return value.padStart(2, "0");
+}
+
+/** The step of a bare `*\/n` field, or null. */
+function everyStep(field: string): number | null {
+  const found = /^\*\/(\d+)$/.exec(field);
+  return found ? Number(found[1]) : null;
+}
+
+function ordinal(day: number): string {
+  const tens = day % 100;
+  if (tens >= 11 && tens <= 13) return `${String(day)}th`;
+  const suffix = ["th", "st", "nd", "rd"][day % 10] ?? "th";
+  return `${String(day)}${suffix}`;
+}
+
+function joinWords(words: readonly string[]): string {
+  if (words.length <= 1) return words.join("");
+  return `${words.slice(0, -1).join(", ")} and ${words[words.length - 1] ?? ""}`;
+}
+
+/**
+ * The days a plain day-of-week field names, Monday first, as words — or null
+ * for a field with a step. `1-5` reads "weekday" and all seven read "day".
+ */
+function weekdayWords(field: string): string | null {
+  if (field.includes("/")) return null;
+  const days = new Set<number>();
+  for (const item of field.split(",")) {
+    const range = /^(\d+)-(\d+)$/.exec(item);
+    const [start, end] = range
+      ? [Number(range[1]), Number(range[2])]
+      : [Number(item), Number(item)];
+    for (let day = start; day <= end; day += 1) days.add(day % 7);
+  }
+  if (days.size === 7) return "day";
+  if (days.size === 5 && [1, 2, 3, 4, 5].every((day) => days.has(day))) return "weekday";
+  const mondayFirst = [1, 2, 3, 4, 5, 6, 0].filter((day) => days.has(day));
+  return joinWords(mondayFirst.map((day) => FULL_DAY_NAMES[day] ?? ""));
+}
+
+/**
+ * A 5-field cron in words — "every day at 02:00 UTC" — for the shapes that
+ * can be said exactly: every n minutes, hourly, every n hours, daily, on named
+ * weekdays, and on one day of the month.
+ *
+ * Anything else answers `null`, and the caller shows the raw expression alone.
+ * That is deliberate: a sentence that is *nearly* the schedule is worse than
+ * no sentence, because a person reads the words and trusts them over the
+ * cron beside it. The cron itself is never replaced, only explained.
+ */
+export function describeCron(expr: string): string | null {
+  if (!parseCron(expr)) return null;
+  const [minute, hour, dayOfMonth, month, dayOfWeek] = expr.trim().split(/\s+/) as [
+    string,
+    string,
+    string,
+    string,
+    string,
+  ];
+  if (month !== "*") return null;
+  const anyDay = dayOfMonth === "*" && dayOfWeek === "*";
+
+  if (hour === "*" && anyDay) {
+    const step = everyStep(minute);
+    if (minute === "*" || step === 1) return "every minute";
+    if (step !== null) return `every ${String(step)} minutes`;
+    return NUMBER.test(minute) ? `every hour at :${pad2(minute)}` : null;
+  }
+  if (!NUMBER.test(minute)) return null;
+
+  const hourStep = everyStep(hour);
+  if (hourStep !== null && anyDay) {
+    return hourStep === 1
+      ? `every hour at :${pad2(minute)}`
+      : `every ${String(hourStep)} hours at :${pad2(minute)}`;
+  }
+  if (!NUMBER.test(hour)) return null;
+
+  const at = `at ${pad2(hour)}:${pad2(minute)} UTC`;
+  if (anyDay) return `every day ${at}`;
+  if (dayOfMonth === "*") {
+    const days = weekdayWords(dayOfWeek);
+    return days === null ? null : `every ${days} ${at}`;
+  }
+  if (dayOfWeek === "*" && NUMBER.test(dayOfMonth)) {
+    return `on the ${ordinal(Number(dayOfMonth))} of every month ${at}`;
+  }
+  return null;
+}

@@ -501,6 +501,20 @@ const SCREENS: {
     },
   },
   {
+    // Admin-gated: the steward entry above sees the ledger only, so the
+    // create form was never swept. Composed as a Salesforce pull, because
+    // that is the form with the most controls: the connection, object,
+    // source and mode pickers on top of the cron builder (#1610).
+    name: "schedules-new-pull",
+    path: `/${ORG}/${DS}/runs/schedules`,
+    user: USERS.admin,
+    ready: async (page) => {
+      await page.getByTestId("schedule-kind").selectOption("extract");
+      await expect(page.getByTestId("schedule-connection")).toBeVisible();
+      await expect(page.getByTestId("schedule-source")).toBeVisible();
+    },
+  },
+  {
     // The wizard's first step renders statically, so it sweeps flat — the
     // decision #767 asked for, recorded here: later steps are exercised by the
     // grow-your-data functional spec, and auditing step one catches the form
