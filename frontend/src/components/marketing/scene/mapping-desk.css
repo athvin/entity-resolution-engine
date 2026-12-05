@@ -576,9 +576,17 @@
   .map-grain {
     grid-template-columns: minmax(0, 1fr);
   }
-  /* Eleven lines: the warning's on a 360px phone. */
+  /* Eleven lines: the warning's on a 360px phone. The file comes before the
+     verdict, so the room the warning needs falls below the words, not
+     between them and the button. */
   .map-grain-verdict {
     min-height: 16.5em;
+  }
+  .map-grain .map-panel-title {
+    order: -2;
+  }
+  .map-file-card {
+    order: -1;
   }
 }
 
