@@ -1,3 +1,4 @@
+import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
 
 import { CHAPTERS } from "../../src/components/marketing/chapters";
@@ -627,6 +628,141 @@ test.describe("/features/review", () => {
     await reviewer.getByRole("button", { name: "Put the pair back in the queue" }).click();
     await reviewer.getByRole("button", { name: "Not a match" }).click();
     await expect(outcome).toContainText("stay separate, in this run and every one after it");
+  });
+
+  // #1628: the dataset's review policy, set by the visitor. Off is the
+  // default; Decide resolves the pairs the AI is sure enough about, each
+  // credited to it with an Undo, and leaves the rest for a person.
+  const desk = (page: Page) => page.getByTestId("policy-desk");
+  const pair = (page: Page, id: string) => desk(page).locator(`[data-pair="${id}"]`);
+  // Each row holds every label it can carry (invisible, to reserve height), so
+  // read the one on show, never the row's whole text.
+  const now = (page: Page, id: string) => pair(page, id).locator(".policy-outcome-now");
+  const answer = (page: Page, id: string) =>
+    pair(page, id).locator('.policy-answer[data-shown="true"]');
+  const policyStatus = (page: Page) => page.getByTestId("policy-status");
+  const deskHeight = (page: Page) =>
+    desk(page).evaluate((node) => node.getBoundingClientRect().height);
+
+  test("the policy decides the sure pairs, and Undo hands one back for good", async ({ page }) => {
+    await page.goto("/features/review");
+    await desk(page).scrollIntoViewIfNeeded();
+    const height = await deskHeight(page);
+    await expect(policyStatus(page)).toHaveText(
+      "Off, the default: no AI looks at the queue, and 3 pairs wait for a person.",
+    );
+    await expect(desk(page).getByRole("slider")).toBeDisabled();
+    await expect(answer(page, "meridian")).toContainText("No AI answer");
+
+    await desk(page).locator('label[for="policy-mode-decide"]').click();
+    await expect(now(page, "meridian")).toHaveText("Decided by AI: same entity");
+    await expect(answer(page, "meridian")).toContainText("AI: same entity · 91% sure");
+    await expect(now(page, "wrenfield")).toHaveText("Left for a person: under your 90%");
+    await expect(now(page, "fennick")).toHaveText("Left for a person: the AI is not sure");
+    await expect(page.getByTestId("policy-tally")).toContainText("Decided by AI1");
+    await expect(page.getByTestId("policy-api")).toContainText("mode: decide");
+
+    // Undo hands the pair to a person, and keeps the keyboard in its row.
+    // (Pressed from the keyboard: WebKit never focuses a clicked button.)
+    await pair(page, "meridian").getByRole("button", { name: "Undo" }).focus();
+    await page.keyboard.press("Enter");
+    await expect(now(page, "meridian")).toHaveText("Undone: back with a person for good");
+    await expect(pair(page, "meridian").getByRole("button", { name: "Merge" })).toBeFocused();
+    await expect(policyStatus(page)).toContainText("the AI will not decide it again");
+
+    // Lower the floor below Wrenfield's 87%: it is decided too, Meridian is not.
+    const slider = desk(page).getByRole("slider");
+    await slider.focus();
+    for (let i = 0; i < 3; i += 1) await page.keyboard.press("ArrowLeft");
+    await expect(slider).toHaveAttribute("aria-valuetext", "87% sure");
+    await expect(now(page, "wrenfield")).toHaveText("Decided by AI: different entities");
+    await expect(now(page, "meridian")).toHaveText("Undone: back with a person for good");
+    await expect(page.getByTestId("policy-api").locator('[data-changed="true"]')).toHaveText([
+      "    mode: decide",
+      "    min_confidence: 0.87",
+    ]);
+
+    // The person decides what is left; Keep separate hands focus to Take back.
+    await pair(page, "fennick").getByRole("button", { name: "Keep separate" }).focus();
+    await page.keyboard.press("Enter");
+    await expect(now(page, "fennick")).toHaveText("You kept them separate");
+    await expect(pair(page, "fennick").getByRole("button", { name: "Take back" })).toBeFocused();
+
+    // The organisation's switch outranks the policy.
+    await desk(page)
+      .getByLabel(/AI is on for your organisation/)
+      .uncheck();
+    await expect(now(page, "wrenfield")).toHaveText("Waiting for a person");
+    await expect(policyStatus(page)).toHaveText(
+      "AI is off for your organisation, so no policy runs: 2 pairs wait for a person.",
+    );
+    await expect(page.getByTestId("policy-api")).toContainText('{ "enabled": false }');
+
+    // Nothing below the desk moved while the visitor worked it.
+    expect(await deskHeight(page)).toBe(height);
+  });
+
+  // The worked desk, not only the poster the axe sweep sees: a pair decided
+  // by AI, one undone, one decided by the person.
+  test("the worked policy desk has no serious axe violations", async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.goto("/features/review");
+    await desk(page).locator('label[for="policy-mode-decide"]').click();
+    await desk(page).getByRole("slider").fill("87");
+    await pair(page, "meridian").getByRole("button", { name: "Undo" }).click();
+    await pair(page, "fennick").getByRole("button", { name: "Keep separate" }).click();
+    await expect(now(page, "wrenfield")).toHaveText("Decided by AI: different entities");
+    await expect(now(page, "meridian")).toHaveText("Undone: back with a person for good");
+    await expect(now(page, "fennick")).toHaveText("You kept them separate");
+    const result = await new AxeBuilder({ page })
+      .include('[data-testid="policy-desk"]')
+      .withTags(["wcag2a", "wcag2aa"])
+      .analyze();
+    expect(
+      result.violations.filter((v) => v.impact === "serious" || v.impact === "critical"),
+    ).toEqual([]);
+  });
+
+  test("the policy is set from the keyboard", async ({ page }) => {
+    await page.goto("/features/review");
+    const off = desk(page).getByRole("radio", { name: "Off" });
+    await off.focus();
+    await page.keyboard.press("ArrowRight");
+    await expect(desk(page).getByRole("radio", { name: "Recommend" })).toBeChecked();
+    await expect(now(page, "meridian")).toHaveText("Waiting for a person, with the AI's answer");
+    await page.keyboard.press("ArrowRight");
+    await expect(desk(page).getByRole("radio", { name: "Decide" })).toBeChecked();
+    await expect(now(page, "meridian")).toHaveText("Decided by AI: same entity");
+    await desk(page).getByRole("slider").focus();
+    await page.keyboard.press("End");
+    await expect(policyStatus(page)).toHaveText(
+      "Decide at 99% sure or more: after a run, AI decides 0 pairs, and 3 pairs wait for a person with its answer.",
+    );
+    await desk(page).getByRole("button", { name: "Back to the default" }).click();
+    await expect(desk(page).getByRole("radio", { name: "Off" })).toBeChecked();
+  });
+
+  // The poster: the default, off, as reduced motion, no JavaScript and the
+  // axe sweep all see it.
+  test("policy desk visual baseline @visual", async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.goto("/features/review");
+    await page.addStyleTag({
+      content: '[data-testid="marketing-header"] { visibility: hidden; }',
+    });
+    await expect(desk(page)).toHaveScreenshot("marketing-policy-desk.png");
+  });
+
+  // Decide at the default floor: one pair decided, two left with the answer.
+  test("policy desk deciding visual baseline @visual", async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.goto("/features/review");
+    await page.addStyleTag({
+      content: '[data-testid="marketing-header"] { visibility: hidden; }',
+    });
+    await desk(page).locator('label[for="policy-mode-decide"]').click();
+    await expect(now(page, "meridian")).toHaveText("Decided by AI: same entity");
+    await expect(desk(page)).toHaveScreenshot("marketing-policy-desk-deciding.png");
   });
 });
 
