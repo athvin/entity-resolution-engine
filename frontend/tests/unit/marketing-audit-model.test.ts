@@ -1,18 +1,30 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  AI_CONFIDENT,
   AUDIT_POSTER,
   AUDIT_START,
+  CALL_LABEL,
   CLOSE_PROBABILITY,
   CLOSE_SCORE,
+  GREY_PAIRS,
+  MODE_LABEL,
+  QUEUE_RECORDS,
   RECORD,
   WRONG_PROBABILITY,
   WRONG_SCORE,
   ZONE_PAIRS,
   ZONE_WIDTHS,
+  allStatuses,
+  callOn,
+  creditFor,
   entitiesAt,
+  entityCount,
   historyAt,
+  longestHistory,
   nextRunAt,
+  pendingPairs,
+  recommendationHeadline,
   reduceAudit,
   rulesAt,
   statusAt,
@@ -20,8 +32,10 @@ import {
   waits,
   zonePosition,
   type AuditAction,
-  type AuditDecision,
   type AuditScene,
+  type AuditState,
+  type Call,
+  type PairId,
 } from "@/components/marketing/scene/audit-model";
 import {
   MERIDIAN_APART_ENTITY,
@@ -35,15 +49,59 @@ import {
 import { decide } from "@/components/marketing/scene/score";
 
 const ADVANCE: AuditAction = { type: "advance" };
+const AI_ON: AuditAction = { type: "mode", mode: "ai" };
+const ACCEPT: AuditAction = { type: "acceptConfident" };
 const TICK: AuditAction = { type: "tick", ticked: true };
 const UNMERGE: AuditAction = { type: "unmerge" };
-const call = (decision: AuditDecision): AuditAction => ({ type: "decide", decision });
+const call = (pair: PairId, made: Call): AuditAction => ({ type: "decide", pair, call: made });
+const takeBack = (pair: PairId): AuditAction => ({ type: "takeBack", pair });
 const play = (...actions: AuditAction[]) => actions.reduce(reduceAudit, AUDIT_START);
-/** The whole film, on one branch: every moment it passes through, in order. */
-const film = (decision: AuditDecision) => {
-  const actions = [ADVANCE, call(decision), ADVANCE, TICK, UNMERGE, ADVANCE];
-  return actions.map((_, i) => play(...actions.slice(0, i + 1)));
-};
+/** Every moment a run of actions passes through, in order. */
+const frames = (actions: AuditAction[]) => actions.map((_, i) => play(...actions.slice(0, i + 1)));
+
+/** The visitor deciding all three by hand, with Meridian's pair going `meridian`. */
+const byHand = (meridian: Call): AuditAction[] => [
+  ADVANCE,
+  call("meridian", meridian),
+  call("wrenfield", "apart"),
+  call("fennick", "apart"),
+  ADVANCE,
+  TICK,
+  UNMERGE,
+  ADVANCE,
+];
+/** "Play it for me": AI on, the confident ones accepted, the unsure one kept apart. */
+const usual: AuditAction[] = [
+  ADVANCE,
+  AI_ON,
+  ACCEPT,
+  call("fennick", "apart"),
+  ADVANCE,
+  TICK,
+  UNMERGE,
+  ADVANCE,
+];
+/** A path through every kind of call: an override, an acceptance, a take-back. */
+const mixed: AuditAction[] = [
+  ADVANCE,
+  AI_ON,
+  call("meridian", "apart"),
+  ACCEPT,
+  takeBack("meridian"),
+  call("meridian", "merge"),
+  call("fennick", "merge"),
+  ADVANCE,
+];
+const PATHS = [byHand("merge"), byHand("apart"), usual, mixed];
+const everyFrame = (): AuditState[] => [AUDIT_START, ...PATHS.flatMap(frames)];
+
+/**
+ * The film says nothing that runs ahead of the product: today AI recommends
+ * and a person decides (#1613 is what would let it decide within a policy).
+ * Any sentence where the AI is the one acting fails here.
+ */
+const AI_ACTS =
+  /\bAI\s+(?:decides|decided|merges|merged|resolves|resolved|acts|acted|writes|wrote|applies|applied)\b|\b(?:decided|merged|resolved|applied)\s+by\s+(?:the\s+)?AI\b|\bautomatically\b/i;
 
 describe("the home audit", () => {
   // The film says these numbers out loud; the arithmetic has to agree with them.
@@ -54,12 +112,14 @@ describe("the home audit", () => {
     expect(decide(WRONG_PROBABILITY, MERIDIAN_THRESHOLDS)).toBe("join");
   });
 
-  it("drops three pairs in the review band, one of them Meridian's", () => {
+  it("drops the review queue's three pairs in the band, one of them Meridian's", () => {
     const review = ZONE_PAIRS.filter((pair) => decide(pair.p, MERIDIAN_THRESHOLDS) === "review");
-    expect(review).toHaveLength(3);
+    expect(review.map((pair) => pair.p).sort()).toEqual(GREY_PAIRS.map((pair) => pair.p).sort());
     expect(ZONE_PAIRS.filter((pair) => pair.meridian)).toEqual([
       { p: CLOSE_PROBABILITY, meridian: true },
     ]);
+    for (const pair of GREY_PAIRS) expect(pair.score).toBe(pair.p.toFixed(2));
+    expect(QUEUE_RECORDS).toBe(6);
   });
 
   it("draws the thresholds where the scale's zones meet, in score order", () => {
@@ -84,30 +144,118 @@ describe("the home audit", () => {
     expect(reduceAudit(waiting, ADVANCE)).toBe(waiting);
   });
 
-  it("records a match as an always-match rule, and the API record joins E-1042", () => {
-    const called = play(ADVANCE, call("match"));
-    expect(called.scene).toBe("called");
-    expect(rulesAt(called)).toEqual([
-      { kind: "always", a: "salesforce", b: "api", why: "your review decision" },
+  it("records Merge as an always-match rule, and the entity count drops by one", () => {
+    const merged = play(ADVANCE, call("meridian", "merge"));
+    expect(merged.scene).toBe("call");
+    expect(callOn(merged, "meridian")).toEqual({ pair: "meridian", call: "merge", ai: null });
+    expect(rulesAt(merged)).toEqual([
+      { kind: "always", a: "salesforce", b: "api", why: "your review call" },
     ]);
-    expect(entitiesAt(called)).toEqual([
+    expect(entitiesAt(merged)).toEqual([
       { id: MERIDIAN_ENTITY, name: MERIDIAN_NAME, members: ["salesforce", "csv", "api"] },
     ]);
+    expect(entityCount(AUDIT_START)).toBe(6);
+    expect(entityCount(merged)).toBe(5);
+    // The next pair comes to the top of the stack.
+    expect(pendingPairs(merged).map((pair) => pair.id)).toEqual(["wrenfield", "fennick"]);
   });
 
-  it("records keeping it apart as a never-match rule, and the API record stays its own", () => {
-    const called = play(ADVANCE, call("apart"));
-    expect(rulesAt(called)).toEqual([
-      { kind: "never", a: "salesforce", b: "api", why: "your review decision" },
+  it("records Keep separate as a never-match rule, and the count stays", () => {
+    const kept = play(ADVANCE, call("meridian", "apart"));
+    expect(rulesAt(kept)).toEqual([
+      { kind: "never", a: "salesforce", b: "api", why: "your review call" },
     ]);
-    expect(entitiesAt(called).map((entity) => entity.id)).toEqual([
+    expect(entitiesAt(kept).map((entity) => entity.id)).toEqual([
       MERIDIAN_ENTITY,
       MERIDIAN_APART_ENTITY,
     ]);
+    expect(entityCount(kept)).toBe(6);
+  });
+
+  it("moves on only once the queue is clear", () => {
+    const two = play(ADVANCE, call("meridian", "merge"), call("wrenfield", "apart"));
+    expect(two.scene).toBe("call");
+    const clear = reduceAudit(two, call("fennick", "merge"));
+    expect(clear.scene).toBe("called");
+    expect(entityCount(clear)).toBe(4);
+    expect(statusAt(clear)).toContain("now 4 entities");
+    // A pair takes one call: a second press on a decided pair changes nothing.
+    expect(reduceAudit(two, call("meridian", "apart"))).toBe(two);
+  });
+
+  // The capability the scene must not run ahead of: AI recommends, the person
+  // decides. Turning AI on shows recommendations and writes nothing; time
+  // writes nothing; only the visitor's press does, and the low-confidence
+  // pair is never accepted for them.
+  it("lets AI recommend but never decide", () => {
+    const on = play(ADVANCE, AI_ON);
+    expect(on.mode).toBe("ai");
+    expect(on.calls).toEqual([]);
+    expect(entityCount(on)).toBe(6);
+    expect(reduceAudit(on, ADVANCE)).toBe(on);
+
+    const accepted = reduceAudit(on, ACCEPT);
+    expect(accepted.calls).toEqual([
+      { pair: "meridian", call: "merge", ai: "accepted" },
+      { pair: "wrenfield", call: "apart", ai: "accepted" },
+    ]);
+    expect(accepted.scene).toBe("call");
+    expect(pendingPairs(accepted).map((pair) => pair.id)).toEqual(["fennick"]);
+    expect(statusAt(accepted)).toMatch(/^AI is not sure about Fennick & Rowe .* left for you/);
+    // Nothing confident is left, so a second accept does nothing.
+    expect(reduceAudit(accepted, ACCEPT)).toBe(accepted);
+    // With AI off there is nothing to accept.
+    expect(reduceAudit(play(ADVANCE), ACCEPT)).toEqual(play(ADVANCE));
+
+    const confident = GREY_PAIRS.filter((pair) => pair.ai.verdict !== "unsure");
+    for (const pair of confident) expect(pair.ai.confidence).toBeGreaterThanOrEqual(AI_CONFIDENT);
+    const unsure = GREY_PAIRS.filter((pair) => pair.ai.verdict === "unsure");
+    expect(unsure).toHaveLength(1);
+    const [left] = unsure;
+    expect(left && recommendationHeadline(left)).toContain("left for you");
+  });
+
+  it("credits every call to the person, and says when they overrode the AI", () => {
+    const overridden = play(ADVANCE, AI_ON, call("meridian", "apart"));
+    expect(callOn(overridden, "meridian")?.ai).toBe("overridden");
+    const unsure = play(ADVANCE, AI_ON, ACCEPT, call("fennick", "merge"));
+    expect(callOn(unsure, "fennick")?.ai).toBeNull();
+    for (const state of everyFrame()) {
+      for (const made of state.calls) expect(creditFor(made)).toMatch(/you|your/i);
+      const entries = historyAt(state).slice(0, state.calls.length);
+      expect(entries.every((entry) => entry.who === "You")).toBe(true);
+    }
+    expect(historyAt(overridden)[0]?.what).toBe(
+      "kept Meridian Supply separate, against the AI recommendation. Never-match rule written.",
+    );
+  });
+
+  it("takes a call back: the rule goes, the pair returns to the top, the count is restored", () => {
+    const merged = play(ADVANCE, call("meridian", "merge"));
+    const back = reduceAudit(merged, takeBack("meridian"));
+    expect(back.calls).toEqual([]);
+    expect(rulesAt(back)).toEqual([]);
+    expect(entityCount(back)).toBe(6);
+    expect(pendingPairs(back)[0]?.id).toBe("meridian");
+
+    // Taking one back from a cleared queue reopens it.
+    const clear = play(ADVANCE, AI_ON, ACCEPT, call("fennick", "apart"));
+    expect(clear.scene).toBe("called");
+    const reopened = reduceAudit(clear, takeBack("wrenfield"));
+    expect(reopened.scene).toBe("call");
+    expect(pendingPairs(reopened).map((pair) => pair.id)).toEqual(["wrenfield"]);
+    // A pair with no call has nothing to take back.
+    expect(reduceAudit(back, takeBack("meridian"))).toBe(back);
   });
 
   it("unmerges only a selected record, writing one never-match rule against a member that stays", () => {
-    const audit = play(ADVANCE, call("match"), ADVANCE);
+    const audit = play(
+      ADVANCE,
+      call("meridian", "merge"),
+      call("wrenfield", "apart"),
+      call("fennick", "apart"),
+      ADVANCE,
+    );
     expect(audit.scene).toBe("audit");
     expect(entitiesAt(audit)[0].members).toContain("ltd");
     // Nothing selected, nothing unmerged.
@@ -125,18 +273,20 @@ describe("the home audit", () => {
     expect(others.map((entity) => entity.id)).toContain(MERIDIAN_LTD_ENTITY);
   });
 
-  for (const decision of ["match", "apart"] as const) {
-    it(`holds both rules on the next run after "${decision}"`, () => {
-      const holds = film(decision).at(-1);
+  for (const meridian of ["merge", "apart"] as const) {
+    it(`holds both rules on the next run after "${CALL_LABEL[meridian]}"`, () => {
+      const holds = frames(byHand(meridian)).at(-1);
       expect(holds?.scene).toBe("holds");
       if (!holds) return;
       const [ltd, close] = nextRunAt(holds);
       expect(ltd).toMatchObject({ score: WRONG_SCORE, kind: "never" });
       expect(close).toMatchObject({
         score: CLOSE_SCORE,
-        kind: decision === "match" ? "always" : "never",
+        kind: meridian === "merge" ? "always" : "never",
       });
       expect(historyAt(holds).map((entry) => entry.who)).toEqual([
+        "You",
+        "You",
         "You",
         "Import",
         "You",
@@ -146,31 +296,73 @@ describe("the home audit", () => {
     });
   }
 
-  it("fills in the usual choices when the rail jumps ahead, and starts clean when it jumps back", () => {
-    expect(reduceAudit(AUDIT_START, { type: "jump", step: 3 })).toEqual(AUDIT_POSTER);
+  it("ends the usual path, Play it for me, on the poster", () => {
+    expect(frames(usual).at(-1)).toEqual(AUDIT_POSTER);
+    expect(AUDIT_POSTER.calls.map(creditFor)).toEqual([
+      "AI recommended · you accepted",
+      "AI recommended · you accepted",
+      "Your call",
+    ]);
+  });
+
+  it("fills in the usual calls when the rail jumps ahead, and starts clean when it jumps back", () => {
+    const ahead = reduceAudit(AUDIT_START, { type: "jump", step: 3 });
+    expect(ahead).toMatchObject({ scene: "holds", ticked: true });
+    expect(ahead.calls.map((made) => [made.pair, made.call])).toEqual(
+      AUDIT_POSTER.calls.map((made) => [made.pair, made.call]),
+    );
     expect(reduceAudit(AUDIT_POSTER, { type: "jump", step: 0 })).toEqual(AUDIT_START);
     expect(reduceAudit(AUDIT_POSTER, { type: "jump", step: 1 })).toMatchObject({
       scene: "call",
-      decision: null,
+      calls: [],
     });
-    // A jump keeps a decision the visitor made.
-    const apart = play(ADVANCE, call("apart"));
-    expect(reduceAudit(apart, { type: "jump", step: 2 })).toEqual({
-      scene: "audit",
-      decision: "apart",
-      ticked: false,
-    });
+    // A jump keeps the calls the visitor made.
+    const apart = play(ADVANCE, call("meridian", "apart"));
+    const jumped = reduceAudit(apart, { type: "jump", step: 2 });
+    expect(jumped.scene).toBe("audit");
+    expect(callOn(jumped, "meridian")?.call).toBe("apart");
+    expect(pendingPairs(jumped)).toEqual([]);
   });
 
   // The status line is the film's narration for a screen reader, so every
   // moment says something, and nothing claims the product flagged the record
   // by itself: the person auditing finds it.
   it("narrates every moment without claiming an automatic flag", () => {
-    for (const state of [AUDIT_START, ...film("match"), ...film("apart")]) {
+    for (const state of everyFrame()) {
       const status = statusAt(state);
       expect(status.length).toBeGreaterThan(30);
       expect(status).not.toMatch(/flagged|detected|automatically found/i);
     }
+  });
+
+  it("never says the AI acts on its own", () => {
+    const copy = [
+      ...Object.values(MODE_LABEL),
+      ...GREY_PAIRS.flatMap((pair) => [pair.ai.reason, recommendationHeadline(pair)]),
+      ...everyFrame()
+        .filter((state) => state.scene === "call" || state.scene === "called")
+        .flatMap((state) => [statusAt(state), ...historyAt(state).map((entry) => entry.what)]),
+      ...everyFrame().flatMap((state) => state.calls.map(creditFor)),
+    ];
+    for (const line of copy) expect(line).not.toMatch(AI_ACTS);
+    expect(MODE_LABEL.ai).not.toMatch(/decide/i);
+    // The detector notices what it is for.
+    expect("AI decides the gray zone").toMatch(AI_ACTS);
+    expect("merged by AI").toMatch(AI_ACTS);
+  });
+
+  it("reserves room for every sentence the status line and the history can say", () => {
+    const statuses = new Set(allStatuses());
+    for (const state of everyFrame()) expect(statuses).toContain(statusAt(state));
+    const longest = longestHistory();
+    for (const state of everyFrame()) {
+      const history = historyAt(state);
+      expect(history.length).toBeLessThanOrEqual(longest.length);
+    }
+    const chars = (entries: { what: string }[]) =>
+      entries.reduce((sum, entry) => sum + entry.what.length, 0);
+    for (const state of everyFrame())
+      expect(chars(historyAt(state))).toBeLessThanOrEqual(chars(longest));
   });
 
   it("is about fictional records only", () => {
@@ -179,5 +371,10 @@ describe("the home audit", () => {
     for (const email of [MERIDIAN_LTD.raw.email, ...MERIDIAN_SOURCES.map((s) => s.raw.email)])
       expect(email.toLowerCase().endsWith(".example")).toBe(true);
     expect(RECORD.ltd.name.startsWith(MERIDIAN_NAME)).toBe(true);
+    // The queue's other pairs carry names and places only: no contact details
+    // that could belong to someone.
+    for (const pair of GREY_PAIRS)
+      for (const record of pair.records)
+        expect(`${record.name} ${record.detail}`).not.toMatch(/@|\d{3}[ .-]\d{4}/);
   });
 });

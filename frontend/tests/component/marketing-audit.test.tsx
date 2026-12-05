@@ -13,6 +13,22 @@ import { AuditStory } from "@/components/marketing/demo/audit-story";
 describe("the home audit", () => {
   afterEach(cleanup);
 
+  const audit = () => screen.getByTestId("marketing-audit");
+  const status = () => screen.getByRole("status");
+  const calls = () => screen.getByRole("group", { name: /^Your call on |queue is clear/ });
+  const merge = () => within(calls()).getByRole("button", { name: "Merge" });
+  const keep = () => within(calls()).getByRole("button", { name: "Keep separate" });
+  const rules = () =>
+    within(screen.getByText("Rules written").parentElement ?? document.body).getAllByRole(
+      "listitem",
+    );
+  const entities = () => screen.getByText("Entities").parentElement?.querySelector("strong");
+  const toQueue = () => {
+    render(<AuditStory onRunning={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: "Step 2: Your calls" }));
+    expect(audit()).toHaveAttribute("data-scene", "call");
+  };
+
   // Without JavaScript the poster is the whole story, and no control that
   // needs a script is in the HTML to do nothing.
   it("server-renders the poster with the whole story and no dead controls", () => {
@@ -21,27 +37,96 @@ describe("the home audit", () => {
     expect(html).toContain('data-still="true"');
     expect(html).toContain("Kept apart by your never-match rule");
     expect(html).toContain("unmerged Meridian Supply Ltd");
+    expect(html).toContain("merged Meridian Supply, as AI recommended");
     expect(html).not.toContain("<button");
     expect(html).not.toContain('type="checkbox"');
   });
 
-  it("takes a match through the unmerge to the next run", () => {
-    render(<AuditStory onRunning={vi.fn()} />);
-    const audit = screen.getByTestId("marketing-audit");
-    // Hydrated with motion allowed, it waits at its first frame to be seen.
-    expect(audit).toHaveAttribute("data-scene", "zone");
-    expect(screen.getByRole("button", { name: "Play the audit" })).toBeVisible();
-
-    fireEvent.click(screen.getByRole("button", { name: "Step 2: Your call" }));
-    expect(audit).toHaveAttribute("data-scene", "call");
-    expect(screen.getByRole("status")).toHaveTextContent(
-      "Your call. 0.93 sits in your review band",
+  it("decides the stack by hand: each call writes its rule and changes the count", () => {
+    toQueue();
+    expect(status()).toHaveTextContent(
+      "Your call on Meridian Supply. 0.93 sits in your review band",
     );
-    fireEvent.click(screen.getByRole("button", { name: "Match" }));
-    expect(audit).toHaveAttribute("data-scene", "called");
-    const history = screen.getByRole("complementary", { name: "History" });
-    expect(history).toHaveTextContent("matched Salesforce ↔ API");
+    expect(calls()).toHaveAccessibleName("Your call on Meridian Supply");
+    expect(entities()).toHaveTextContent("6");
+    // With AI off, no recommendation is read out.
+    const why = document.querySelector('[data-pair="meridian"] [data-for="ai"]');
+    expect(why).toHaveAttribute("aria-hidden", "true");
 
+    fireEvent.click(merge());
+    expect(entities()).toHaveTextContent("5");
+    expect(rules()[0]).toHaveTextContent("= Always match");
+    expect(rules()[0]).toHaveTextContent("Your call");
+    // The next pair comes to the top, and the same two controls decide it.
+    expect(calls()).toHaveAccessibleName("Your call on Wrenfield");
+    fireEvent.click(keep());
+    expect(entities()).toHaveTextContent("5");
+    expect(rules()[1]).toHaveTextContent("⊘ Never match");
+    fireEvent.click(keep());
+    expect(audit()).toHaveAttribute("data-scene", "called");
+    expect(status()).toHaveTextContent("Queue clear: 3 rules written");
+    const history = screen.getByRole("complementary", { name: "History" });
+    expect(history).toHaveTextContent("merged Meridian Supply. Always-match rule written.");
+    expect(history).toHaveTextContent("kept Wrenfield separate. Never-match rule written.");
+  });
+
+  it("lets AI recommend, and leaves every call to the person", () => {
+    toQueue();
+    fireEvent.click(screen.getByRole("button", { name: "Let AI help" }));
+    expect(screen.getByRole("button", { name: "Let AI help" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    // Turning AI on writes nothing.
+    expect(entities()).toHaveTextContent("6");
+    expect(rules().filter((row) => row.dataset.made)).toHaveLength(0);
+    expect(status()).toHaveTextContent("AI recommends merging Meridian Supply, 91% sure");
+    expect(status()).toHaveTextContent("the call is yours");
+    expect(merge()).toHaveAccessibleDescription(/AI recommends: Merge · 91% sure/);
+
+    fireEvent.click(screen.getByRole("button", { name: "Accept 2 confident" }));
+    expect(entities()).toHaveTextContent("5");
+    expect(rules()[0]).toHaveTextContent("AI recommended · you accepted");
+    expect(rules()[1]).toHaveTextContent("AI recommended · you accepted");
+    // The pair the AI is not sure about stays in the queue for the person.
+    expect(audit()).toHaveAttribute("data-scene", "call");
+    expect(calls()).toHaveAccessibleName("Your call on Fennick & Rowe");
+    expect(status()).toHaveTextContent("AI is not sure about Fennick & Rowe (55%)");
+    expect(screen.getByRole("button", { name: "None confident left" })).toHaveAttribute(
+      "aria-disabled",
+      "true",
+    );
+    fireEvent.click(keep());
+    expect(audit()).toHaveAttribute("data-scene", "called");
+    // Every call in the record is the person's (the invisible list beside it
+    // only reserves the card's height).
+    const record = screen
+      .getByRole("complementary", { name: "History" })
+      .querySelector<HTMLElement>("ol:not(.audit-history-ghost)");
+    expect(record && within(record).getAllByText("You")).toHaveLength(3);
+    expect(record).toHaveTextContent("kept Wrenfield separate, as AI recommended");
+  });
+
+  it("overrides a recommendation, and takes any call back", () => {
+    toQueue();
+    fireEvent.click(screen.getByRole("button", { name: "Let AI help" }));
+    fireEvent.click(keep());
+    expect(rules()[0]).toHaveTextContent("You overrode the AI");
+    expect(entities()).toHaveTextContent("6");
+
+    fireEvent.click(screen.getByRole("button", { name: "Take back the call on Meridian Supply" }));
+    expect(rules()[0]).toHaveTextContent("Waiting for a call");
+    expect(calls()).toHaveAccessibleName("Your call on Meridian Supply");
+    fireEvent.click(merge());
+    expect(entities()).toHaveTextContent("5");
+    expect(rules()[0]).toHaveTextContent("AI recommended · you accepted");
+  });
+
+  it("takes the usual calls through the unmerge to the next run", () => {
+    toQueue();
+    fireEvent.click(merge());
+    fireEvent.click(keep());
+    fireEvent.click(keep());
     fireEvent.click(screen.getByRole("button", { name: "Step 3: Unmerge" }));
     const unmerge = screen.getByRole("button", { name: /^Unmerge .*selected$/ });
     expect(unmerge).toBeDisabled();
@@ -49,40 +134,30 @@ describe("the home audit", () => {
     expect(unmerge).toBeEnabled();
     expect(unmerge).toHaveTextContent("Unmerge 1 selected");
     fireEvent.click(unmerge);
-    expect(audit).toHaveAttribute("data-scene", "unmerged");
-    expect(screen.getByRole("status")).toHaveTextContent("One never-match rule is written");
+    expect(audit()).toHaveAttribute("data-scene", "unmerged");
+    expect(status()).toHaveTextContent("One never-match rule is written");
+    const history = screen.getByRole("complementary", { name: "History" });
     expect(history).toHaveTextContent("unmerged Meridian Supply Ltd");
 
     fireEvent.click(screen.getByRole("button", { name: "Step 4: It holds" }));
-    expect(audit).toHaveAttribute("data-scene", "holds");
+    expect(audit()).toHaveAttribute("data-scene", "holds");
     expect(screen.getByText("Joined by your always-match rule")).toBeVisible();
     expect(screen.getByText("Kept apart by your never-match rule")).toBeVisible();
   });
 
-  it("keeps the pair apart when the visitor says it is not a match", () => {
-    render(<AuditStory onRunning={vi.fn()} />);
-    fireEvent.click(screen.getByRole("button", { name: "Step 2: Your call" }));
-    fireEvent.click(screen.getByRole("button", { name: "Not a match" }));
-    expect(screen.getByRole("status")).toHaveTextContent("Kept apart.");
+  it("keeps Meridian's pair apart through to the next run", () => {
+    toQueue();
+    fireEvent.click(keep());
     fireEvent.click(screen.getByRole("button", { name: "Step 4: It holds" }));
     expect(screen.getByText(/Kept apart by your never-match rule, as E-2077/)).toBeVisible();
   });
 
-  it("asks the AI only when the visitor does, and leaves the decision with them", () => {
-    render(<AuditStory onRunning={vi.fn()} />);
-    fireEvent.click(screen.getByRole("button", { name: "Step 2: Your call" }));
-    const ask = screen.getByRole("button", { name: "Ask AI for a recommendation" });
-    expect(ask).toHaveAttribute("aria-expanded", "false");
-    fireEvent.click(ask);
-    expect(ask).toHaveAttribute("aria-expanded", "true");
-    expect(screen.getByText(/The decision stays yours/)).toBeVisible();
-  });
-
   // Only the current shot can be reached: the others keep their place in the
-  // window, out of the accessibility tree and the tab order.
-  it("hides every shot but the current one from assistive technology", () => {
+  // window, out of the accessibility tree and the tab order. In the queue,
+  // only the pair on top is read; the ones behind it wait.
+  it("hides every shot but the current one, and every pair but the top, from assistive technology", () => {
     render(<AuditStory onRunning={vi.fn()} />);
-    expect(screen.queryByRole("button", { name: "Match" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Merge" })).toBeNull();
     const shots = document.querySelectorAll<HTMLElement>(".audit-shot");
     expect(shots).toHaveLength(4);
     const active = [...shots].filter((shot) => shot.dataset.active === "true");
@@ -97,5 +172,13 @@ describe("the home audit", () => {
       "aria-current",
       "step",
     );
+
+    fireEvent.click(within(rail).getByRole("button", { name: "Step 2: Your calls" }));
+    const cards = [...document.querySelectorAll<HTMLElement>(".audit-stack-card")];
+    expect(cards.map((card) => card.getAttribute("aria-hidden"))).toEqual([
+      "false",
+      "true",
+      "true",
+    ]);
   });
 });

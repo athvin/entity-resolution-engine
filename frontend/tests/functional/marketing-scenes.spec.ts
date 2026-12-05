@@ -970,8 +970,10 @@ test.describe("the home audit", () => {
         behavior: "instant",
       });
     });
+  const entities = (page: Page) => page.locator(".audit-count-value");
+  const callGroup = (page: Page) => page.getByRole("group", { name: /^Your call on / });
 
-  test("starts when seen, waits for the call, and carries a match to the next run", async ({
+  test("starts when seen, waits for the calls, and carries them to the next run", async ({
     page,
   }) => {
     await page.goto("/");
@@ -986,11 +988,17 @@ test.describe("the home audit", () => {
     // Time never makes the decision.
     await page.waitForTimeout(1500);
     await expect(audit).toHaveAttribute("data-scene", "call");
+    await expect(entities(page)).toHaveText("6");
 
-    await audit.getByRole("button", { name: "Match", exact: true }).click();
+    await audit.getByRole("button", { name: "Merge", exact: true }).click();
+    await expect(entities(page)).toHaveText("5");
+    await expect(callGroup(page)).toHaveAccessibleName("Your call on Wrenfield");
+    await audit.getByRole("button", { name: "Keep separate" }).click();
+    await audit.getByRole("button", { name: "Keep separate" }).click();
+    await expect(audit.getByRole("status")).toContainText("Queue clear: 3 rules written");
     await expect(audit).toHaveAttribute("data-scene", "audit", { timeout: 10000 });
     const history = audit.getByRole("complementary", { name: "History" });
-    await expect(history).toContainText("matched Salesforce ↔ API");
+    await expect(history).toContainText("merged Meridian Supply. Always-match rule written.");
 
     const unmerge = audit.getByRole("button", { name: /^Unmerge .*selected$/ });
     await expect(unmerge).toBeDisabled();
@@ -1007,19 +1015,78 @@ test.describe("the home audit", () => {
     await expect(audit.getByRole("button", { name: "Replay audit" })).toBeVisible();
   });
 
-  test("keeping the pair apart carries through, and the rail can jump", async ({ page }) => {
+  test("keeping Meridian's pair apart carries through, and the rail can jump", async ({ page }) => {
     await page.goto("/");
     const audit = page.getByTestId("marketing-audit");
     await bringIntoView(page);
-    await audit.getByRole("button", { name: "Step 2: Your call" }).click();
-    await audit.getByRole("button", { name: "Not a match" }).click();
-    await expect(audit.getByRole("status")).toContainText("Kept apart.");
+    await audit.getByRole("button", { name: "Step 2: Your calls" }).click();
+    await audit.getByRole("button", { name: "Keep separate" }).click();
+    await expect(entities(page)).toHaveText("6");
+    await expect(audit.getByRole("status")).toContainText("Your call on Wrenfield");
     await audit.getByRole("button", { name: "Step 4: It holds" }).click();
     await expect(audit).toHaveAttribute("data-scene", "holds");
     await expect(audit.getByText(/Kept apart by your never-match rule, as E-2077/)).toBeVisible();
   });
 
-  test("the window never changes height as the film cuts", async ({ page }) => {
+  // Every decision from the keyboard alone: turning AI on, accepting the
+  // confident recommendations, deciding the pair it left, and taking a call
+  // back. Focus follows the work, so nothing strands the keyboard.
+  test("AI recommends, the person decides, and every call works from the keyboard", async ({
+    page,
+  }) => {
+    await page.goto("/");
+    const audit = page.getByTestId("marketing-audit");
+    await bringIntoView(page);
+    await audit.getByRole("button", { name: "Step 2: Your calls" }).focus();
+    await page.keyboard.press("Enter");
+    await expect(audit).toHaveAttribute("data-scene", "call");
+
+    const ai = audit.getByRole("button", { name: "Let AI help" });
+    await ai.focus();
+    await page.keyboard.press("Space");
+    await expect(ai).toHaveAttribute("aria-pressed", "true");
+    // Turning AI on writes nothing; it recommends.
+    await expect(entities(page)).toHaveText("6");
+    await expect(audit.getByRole("status")).toContainText(
+      "AI recommends merging Meridian Supply, 91% sure",
+    );
+
+    const merge = audit.getByRole("button", { name: "Merge", exact: true });
+    const keep = audit.getByRole("button", { name: "Keep separate" });
+    const accept = audit.getByRole("button", { name: "Accept 2 confident" });
+    await page.keyboard.press("Tab");
+    await expect(merge).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(keep).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(accept).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(entities(page)).toHaveText("5");
+    await expect(audit.getByRole("status")).toContainText("AI is not sure about Fennick & Rowe");
+    await expect(merge).toBeFocused();
+
+    await page.keyboard.press("Tab");
+    await expect(keep).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(audit).toHaveAttribute("data-scene", "called");
+
+    const takeBack = audit.getByRole("button", { name: "Take back the call on Meridian Supply" });
+    await takeBack.focus();
+    await page.keyboard.press("Enter");
+    await expect(audit).toHaveAttribute("data-scene", "call");
+    await expect(entities(page)).toHaveText("6");
+    await expect(merge).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(audit).toHaveAttribute("data-scene", "called");
+    await expect(entities(page)).toHaveText("5");
+    const history = audit.getByRole("complementary", { name: "History" });
+    await expect(history).toContainText("merged Meridian Supply, as AI recommended");
+    await expect(history).toContainText("kept Fennick & Rowe separate. Never-match rule written.");
+  });
+
+  test("the window never changes height as the film cuts or the queue is decided", async ({
+    page,
+  }) => {
     await page.goto("/");
     const audit = page.getByTestId("marketing-audit");
     await bringIntoView(page);
@@ -1029,7 +1096,7 @@ test.describe("the home audit", () => {
     for (const step of [1, 2, 3, 4]) {
       const name = [
         "Step 1: The gray zone",
-        "Step 2: Your call",
+        "Step 2: Your calls",
         "Step 3: Unmerge",
         "Step 4: It holds",
       ][step - 1];
@@ -1037,6 +1104,18 @@ test.describe("the home audit", () => {
       await expect(audit).toHaveAttribute("data-step", String(step - 1));
       heights.push(await height());
     }
+    // And through every state of the queue: AI on, accepted, cleared, taken back.
+    await audit.getByRole("button", { name: "Step 2: Your calls" }).click();
+    heights.push(await height());
+    await audit.getByRole("button", { name: "Let AI help" }).click();
+    heights.push(await height());
+    await audit.getByRole("button", { name: "Accept 2 confident" }).click();
+    heights.push(await height());
+    await audit.getByRole("button", { name: "Keep separate" }).click();
+    await expect(audit).toHaveAttribute("data-scene", "called");
+    heights.push(await height());
+    await audit.getByRole("button", { name: "Take back the call on Wrenfield" }).click();
+    heights.push(await height());
     expect(Math.max(...heights) - Math.min(...heights)).toBeLessThan(1);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
       true,
