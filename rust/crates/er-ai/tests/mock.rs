@@ -29,8 +29,11 @@ pub struct Mock {
     pub seen: Arc<Mutex<Vec<Seen>>>,
 }
 
-/// Serve `responses` in order, one per connection: `(status, extra headers, body)`.
-pub async fn serve(responses: Vec<(u16, Vec<(&'static str, String)>, String)>) -> Mock {
+/// One canned answer: `(status, extra headers, body)`.
+pub type Canned = (u16, Vec<(&'static str, String)>, String);
+
+/// Serve `responses` in order, one per connection.
+pub async fn serve(responses: Vec<Canned>) -> Mock {
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
     let addr = listener.local_addr().expect("addr");
     let seen = Arc::new(Mutex::new(Vec::new()));
@@ -47,7 +50,10 @@ pub async fn serve(responses: Vec<(u16, Vec<(&'static str, String)>, String)>) -
                 body.len()
             );
             for (name, value) in extra {
-                head.push_str(&format!("{name}: {value}\r\n"));
+                head.push_str(name);
+                head.push_str(": ");
+                head.push_str(&value);
+                head.push_str("\r\n");
             }
             head.push_str("\r\n");
             let _ = socket.write_all(head.as_bytes()).await;

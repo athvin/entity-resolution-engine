@@ -63,7 +63,9 @@ pub struct Recommendation {
 /// Why no recommendation was produced, when the call itself succeeded.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Abstention {
-    Refused { category: Option<String> },
+    Refused {
+        category: Option<String>,
+    },
     Truncated,
     /// The answer was JSON but not the agreed shape (an unknown verdict, an
     /// empty reasoning, not an object).

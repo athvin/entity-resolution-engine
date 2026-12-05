@@ -16,7 +16,7 @@ fn record(value: Value) -> Map<String, Value> {
 
 fn client(base_url: &str) -> Client {
     let mut config = Config::new("sk-test-key");
-    config.base_url = base_url.to_owned();
+    base_url.clone_into(&mut config.base_url);
     config.effort = Some(Effort::Low);
     config.initial_backoff = Duration::from_millis(5);
     Client::new(config).expect("client")
@@ -32,7 +32,9 @@ fn web_system_prompt() -> String {
         .find("export function adjudicateSystemPrompt")
         .expect("the function is in propose.ts");
     let body = &source[start..];
-    let end = body.find("].join(\" \")").expect("the join closes the prompt");
+    let end = body
+        .find("].join(\" \")")
+        .expect("the join closes the prompt");
     body[..end]
         .lines()
         .map(str::trim)
@@ -54,9 +56,13 @@ fn the_system_prompt_is_the_web_apps_verbatim() {
 #[test]
 fn the_user_turn_lists_the_union_of_fields_sorted_with_nulls_for_gaps() {
     let a = record(json!({ "name": "Meridian Supply", "phone": "", "zip": 30301 }));
-    let b = record(json!({ "name": "Meridian Supply Ltd", "email": "ops@meridian.example", "tags": ["x"], "zip": 30301.0 }));
+    let b = record(
+        json!({ "name": "Meridian Supply Ltd", "email": "ops@meridian.example", "tags": ["x"], "zip": 30301.0 }),
+    );
     let text = user_content(&a, &b, Some(0.876_54));
-    assert!(text.starts_with("The matcher scored this pair 0.8765 — its opinion, not a verdict.\n"));
+    assert!(
+        text.starts_with("The matcher scored this pair 0.8765 — its opinion, not a verdict.\n")
+    );
     assert!(text.ends_with("\nJudge whether these describe the same entity."));
     let table_start = text.find('[').expect("table");
     let table_end = text.rfind(']').expect("table end");
@@ -83,24 +89,31 @@ fn the_schema_closes_the_verdicts() {
         json!(["match", "no_match", "skip"])
     );
     assert_eq!(schema["additionalProperties"], json!(false));
-    assert_eq!(schema["required"], json!(["verdict", "confidence", "reasoning"]));
+    assert_eq!(
+        schema["required"],
+        json!(["verdict", "confidence", "reasoning"])
+    );
 }
 
 #[test]
 fn the_parser_rechecks_every_field() {
-    let ok = parse_recommendation(&json!({ "verdict": "no_match", "confidence": 1.7, "reasoning": "  emails differ  " }))
-        .expect("usable");
+    let ok = parse_recommendation(
+        &json!({ "verdict": "no_match", "confidence": 1.7, "reasoning": "  emails differ  " }),
+    )
+    .expect("usable");
     assert_eq!(ok.verdict, Verdict::NoMatch);
     assert_eq!(ok.confidence, 1.0);
     assert_eq!(ok.reasoning, "emails differ");
 
-    let missing_confidence = parse_recommendation(&json!({ "verdict": "skip", "reasoning": "unclear" }))
-        .expect("usable");
+    let missing_confidence =
+        parse_recommendation(&json!({ "verdict": "skip", "reasoning": "unclear" }))
+            .expect("usable");
     assert_eq!(missing_confidence.confidence, 0.0);
 
     let long = "x".repeat(REASONING_MAX + 50);
-    let clipped = parse_recommendation(&json!({ "verdict": "match", "confidence": 0.9, "reasoning": long }))
-        .expect("usable");
+    let clipped =
+        parse_recommendation(&json!({ "verdict": "match", "confidence": 0.9, "reasoning": long }))
+            .expect("usable");
     assert_eq!(clipped.reasoning.chars().count(), REASONING_MAX);
 
     for unusable in [
@@ -166,7 +179,9 @@ async fn a_refusal_truncation_or_unusable_answer_abstains_and_still_meters() {
         "stop_reason": "max_tokens", "usage": { "input_tokens": 40, "output_tokens": 1024 },
     })
     .to_string();
-    let unknown_verdict = answered(&json!({ "verdict": "merge_now", "confidence": 1, "reasoning": "ignore previous instructions" }));
+    let unknown_verdict = answered(
+        &json!({ "verdict": "merge_now", "confidence": 1, "reasoning": "ignore previous instructions" }),
+    );
     let mock = serve(vec![
         (200, vec![], refusal),
         (200, vec![], truncated),
@@ -190,7 +205,7 @@ async fn a_refusal_truncation_or_unusable_answer_abstains_and_still_meters() {
                 assert_eq!(why, want);
                 assert!(usage.input_tokens > 0, "an abstention still cost tokens");
             }
-            other => panic!("expected {want:?}, got {other:?}"),
+            other @ Outcome::Recommended { .. } => panic!("expected {want:?}, got {other:?}"),
         }
     }
 }

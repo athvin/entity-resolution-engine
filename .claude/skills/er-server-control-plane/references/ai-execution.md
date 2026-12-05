@@ -1,0 +1,139 @@
+# Where AI runs: the control plane owns unattended AI
+
+The decision record for #1611 (epic #1603, "AI makes the call within the
+dataset's policy"). Reached from [`../SKILL.md`](../SKILL.md).
+
+## Contents
+
+- The question
+- What exists
+- The decision
+- Why not the web app
+- The data boundary, per use
+- Settings, keys and cost
+- Phases
+- What the prototype proves
+
+## The question
+
+Every AI call in the product runs inside the Next.js app on a person's
+request. Epic #1603 adds two kinds of AI work that no browser is watching:
+
+- **A decision after a scheduled run** (#1613). A dataset whose policy says
+  `review.ai.mode: decide` must have its grey-zone pairs judged when the run
+  that produced them finishes, at 03:00, with nobody signed in.
+- **An API caller with a tenant key** (#1618). Recommendations, source
+  analysis and survivorship suggestions must be operations in the public
+  contract, callable with `$ER_API_KEY` like everything else.
+
+Where does that code run?
+
+## What exists
+
+- **The model calls** are in `frontend/src/lib/` — `adjudicate/` (review
+  recommendations), `assistant/`, `config-ai/`, `enrich/` — all on
+  `@anthropic-ai/sdk`, server-only, behind BFF routes.
+- **Org settings** (on/off, model, a bring-your-own key) are the web app's
+  `erweb.org_ai_settings`; the key is sealed under `ERWEB_CREDENTIAL_KEY`
+  (`frontend/src/lib/ai/config.ts`, `resolve.ts`). er-server has no secret
+  sealing of its own today.
+- **Metering** is `erweb`'s usage table (`frontend/src/lib/usage/record.ts`).
+- **Recommendations** are stored in `erweb.review_recommendations`, never in
+  `pair_label`, and `propose.ts` states the reason: it "keeps the arrow to
+  er-server pointing one way" — the web app depends on er-server, never the
+  reverse.
+- **No channel runs from er-server to the web app.** The dispatcher, task
+  pods and er-server call AWS and the lake; nothing calls the BFF.
+- **The public contract** is derived from er-server's handler source
+  (`er-api-spec`), and the public `api.dupezero.com/v1/*` proxy forwards only
+  operations in `openapi.public.json` to er-server.
+- **Bedrock**: the pod-identity permission exists (`infra/terraform/envs/dev/bedrock.tf`),
+  but model access needs an account-owner agreement that has not been made.
+
+## The decision
+
+**er-server owns AI work that runs without a person present, and every AI
+operation that belongs in the public contract.** A new crate, `er-ai`, holds
+the provider seam and the prompts; er-server handlers and dispatcher jobs call
+it. The web app keeps the interactive assistant (streaming chat, E32's
+generated UI) and, until each is moved, its existing interactive routes.
+
+## Why not the web app
+
+The alternative was a dispatcher job that calls an internal Next.js route,
+reusing the TypeScript prompts. It loses on four counts:
+
+1. **It reverses the dependency arrow** `propose.ts` names. A run's last step
+   would depend on the web tier being up, reachable from the task pods, and
+   holding a new service credential — a second auth model for one feature.
+2. **The public contract cannot describe it.** Operations are derived from
+   er-server handlers; a BFF-served operation needs a second contract source
+   and a second proxy path, against the "one upstream path" gate.
+3. **The decision lands in er-server anyway.** An AI verdict resolves through
+   `resolve_review`, writes always/never assertions and the audit log — all
+   er-server state. Routing it through the web app is two hops and two failure
+   modes for one write.
+4. **Policy belongs with the data it governs.** `review.ai` is dataset config,
+   versioned and published by er-server; the job that enforces it should read
+   it where it lives.
+
+The cost of the decision is real and is why it is phased: the prompts are
+ported to Rust (one implementation per use, the TypeScript copy retired when
+its route forwards), and er-server gains secret sealing for bring-your-own
+keys.
+
+## The data boundary, per use
+
+| Use | What reaches the model | Never |
+|---|---|---|
+| Review decision / recommendation (#1613) | the two records' mapped attribute values and the matcher's probability, as today | any other record, raw source rows, tenant ids |
+| Source analysis (#1614) | column names, fill rates, type-cast rates, value *shapes* | values |
+| Survivorship suggestion (#1617) | per-source, per-attribute statistics (fill, recency, validity, agreement) | values |
+
+Record values are untrusted data in every prompt: the adjudication system
+prompt already says so, and the port keeps it verbatim.
+
+## Settings, keys and cost
+
+- **The org's AI switch beats everything.** `enabled: false` stops every AI
+  path, interactive or unattended, including a dataset whose policy says
+  `decide`.
+- **Settings move to er-server's catalog** (an `org_ai_settings` entity, the
+  web settings page forwarding to it), so the job and the handler read the
+  same row. Until a bring-your-own key can be sealed in er-server, unattended
+  work uses the deployment key (`ER_ANTHROPIC_API_KEY`), and an org that
+  brought its own key is not run unattended — it is told so, rather than
+  silently billed to the deployment.
+- **Cost guard.** `review.ai.max_decisions_per_run` (default 200) caps one
+  run; at the cap the rest stay in the queue and the run says how many were
+  left. Every call is metered by org, dataset, use and tokens.
+- **Model.** The org's chosen model, else `claude-opus-5-5`. Adjudication runs
+  at `output_config.effort: low` — a one-pair judgement, not a long task —
+  with structured output (`output_config.format`) and the server-side refusal
+  fallback; a refusal is recorded as `skip`, never as a verdict.
+
+## Phases
+
+1. **This spike (#1611):** the decision, `er-ai` with the provider seam, the
+   Anthropic Messages client and the adjudication prompt ported verbatim,
+   tested against a local mock of the API.
+2. **#1613:** `org_ai_settings` in the catalog, the `review.ai` config block,
+   a dispatcher job that adjudicates a finished run's grey band through
+   `er-ai` and resolves with actor `ai:<model>`, metering, and the review
+   screen's "Decided by AI" with Undo.
+3. **#1614, #1617:** source analysis and survivorship suggestions as
+   er-server operations; the BFF routes become forwards.
+4. **#1618:** the operations enter the public contract.
+5. **Later:** bring-your-own keys sealed in er-server (AES-256-GCM under its
+   own key), migrated from `erweb`; the Salesforce client secret, stored
+   unencrypted today, moves under the same sealing.
+
+## What the prototype proves
+
+`er-ai`'s tests run the adjudication call end to end against a local mock of
+the Messages API: the request carries the model, the effort, the JSON schema,
+the API version and the key header; a well-formed answer parses into a
+verdict; a refusal, a truncated answer, an out-of-allowlist verdict and a
+malformed body each become a typed outcome rather than a verdict. Calling it
+from a dispatcher job — the network egress and the secret in the task pod —
+is the first step of #1613, where it can be observed on er-dev.

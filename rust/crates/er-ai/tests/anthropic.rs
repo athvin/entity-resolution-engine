@@ -9,8 +9,8 @@ use crate::mock::{answered, serve};
 
 fn config(base_url: &str, model: &str) -> Config {
     let mut config = Config::new("sk-test-key");
-    config.base_url = base_url.to_owned();
-    config.model = model.to_owned();
+    base_url.clone_into(&mut config.base_url);
+    model.clone_into(&mut config.model);
     config.effort = Some(Effort::Low);
     config.initial_backoff = Duration::from_millis(5);
     config
@@ -42,10 +42,16 @@ async fn sends_the_documented_request_shape() {
     assert_eq!(sent.body["model"], "claude-opus-5-5");
     assert_eq!(sent.body["max_tokens"], 1024);
     assert_eq!(sent.body["system"], "be terse");
-    assert_eq!(sent.body["messages"], json!([{ "role": "user", "content": "hello" }]));
+    assert_eq!(
+        sent.body["messages"],
+        json!([{ "role": "user", "content": "hello" }])
+    );
     assert_eq!(sent.body["output_config"]["effort"], "low");
     assert_eq!(sent.body["output_config"]["format"]["type"], "json_schema");
-    assert_eq!(sent.body["output_config"]["format"]["schema"], json!({ "type": "object" }));
+    assert_eq!(
+        sent.body["output_config"]["format"]["schema"],
+        json!({ "type": "object" })
+    );
     assert_eq!(sent.body["fallbacks"], "default");
     // Thinking is left to the model: Opus 5.5 rejects a disabled setting.
     assert!(sent.body.get("thinking").is_none());
@@ -63,7 +69,12 @@ async fn a_model_without_the_fallback_gets_neither_the_field_nor_the_beta() {
 
 #[tokio::test]
 async fn an_answer_parses_from_its_text_block_with_usage_and_serving_model() {
-    let mock = serve(vec![(200, vec![], answered(&json!({ "verdict": "match" })))]).await;
+    let mock = serve(vec![(
+        200,
+        vec![],
+        answered(&json!({ "verdict": "match" })),
+    )])
+    .await;
     let client = Client::new(config(&mock.base_url, "claude-opus-5-5")).expect("client");
     let reply = client.call_json(&request()).await.expect("reply");
     assert_eq!(
@@ -121,8 +132,9 @@ async fn a_truncated_answer_is_typed_and_never_parsed() {
 
 #[tokio::test]
 async fn an_overloaded_answer_is_retried_honouring_retry_after() {
-    let overloaded = json!({ "type": "error", "error": { "type": "overloaded_error", "message": "busy" } })
-        .to_string();
+    let overloaded =
+        json!({ "type": "error", "error": { "type": "overloaded_error", "message": "busy" } })
+            .to_string();
     let mock = serve(vec![
         (529, vec![("retry-after", "0".to_owned())], overloaded),
         (200, vec![], answered(&json!({ "ok": true }))),
@@ -136,8 +148,9 @@ async fn an_overloaded_answer_is_retried_honouring_retry_after() {
 
 #[tokio::test]
 async fn a_bad_request_is_not_retried_and_names_the_api_error_type() {
-    let bad = json!({ "type": "error", "error": { "type": "invalid_request_error", "message": "no" } })
-        .to_string();
+    let bad =
+        json!({ "type": "error", "error": { "type": "invalid_request_error", "message": "no" } })
+            .to_string();
     let mock = serve(vec![
         (400, vec![], bad),
         (200, vec![], answered(&json!({}))),
@@ -157,8 +170,9 @@ async fn a_bad_request_is_not_retried_and_names_the_api_error_type() {
 
 #[tokio::test]
 async fn retries_stop_at_the_budget() {
-    let limited = json!({ "type": "error", "error": { "type": "rate_limit_error", "message": "slow" } })
-        .to_string();
+    let limited =
+        json!({ "type": "error", "error": { "type": "rate_limit_error", "message": "slow" } })
+            .to_string();
     let mock = serve(vec![
         (429, vec![], limited.clone()),
         (429, vec![], limited.clone()),
