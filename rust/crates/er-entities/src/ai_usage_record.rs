@@ -134,3 +134,57 @@ RETURNING id, org_id, dataset_id, job_id, purpose, model, calls, abstentions, in
             .collect())
     }
 }
+
+pub mod read {
+    //! @generated query functions for this entity + operation.
+    /// An org's model calls er-server made since a moment, summed per purpose: calls, the abstentions among them, and tokens in and out together. What the usage panel shows beside the web app's own meter (#1696), so every model call is counted once, wherever it ran. The moment crosses as text — `$since::text` first, so Postgres types the parameter as text — and is cast to timestamptz in SQL, the house convention for timestamp params.
+    #[derive(Debug, Clone, PartialEq, ::serde::Serialize)]
+    pub struct SinceRow {
+        pub purpose: String,
+        pub calls: Option<i64>,
+        pub abstentions: Option<i64>,
+        pub tokens: Option<i64>,
+    }
+
+    pub async fn since(
+        client: &impl ::tokio_postgres::GenericClient,
+        org_id: &str,
+        since: &str,
+    ) -> ::std::result::Result<Vec<SinceRow>, ::tokio_postgres::Error> {
+        const SQL: &str = "SELECT
+  purpose,
+  CAST(sum(calls) AS BIGINT) AS calls,
+  CAST(sum(abstentions) AS BIGINT) AS abstentions,
+  CAST(sum(input_tokens + output_tokens) AS BIGINT) AS tokens
+FROM public.ai_usage_records
+WHERE org_id = $1
+  AND created_at >= CAST($2::text AS timestamptz)
+GROUP BY purpose
+ORDER BY purpose
+";
+        let __span = ::er_span::sql_span(
+            ::er_span::Store::Control,
+            "ai_usage_record",
+            "read",
+            "since",
+            "ai_usage_records",
+            SQL,
+        );
+        let __result = ::er_span::instrument(&__span, client.query(SQL, &[&org_id, &since])).await;
+        let __entered = __span.enter();
+        let rows = ::er_span::check(&__span, __result)?;
+        ::er_span::rows(&__span, rows.len() as u64);
+        let decoded = rows
+            .iter()
+            .map(|row| {
+                Ok(SinceRow {
+                    purpose: row.try_get("purpose")?,
+                    calls: row.try_get("calls")?,
+                    abstentions: row.try_get("abstentions")?,
+                    tokens: row.try_get("tokens")?,
+                })
+            })
+            .collect();
+        ::er_span::check(&__span, decoded)
+    }
+}
