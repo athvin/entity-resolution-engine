@@ -41,14 +41,14 @@
  *              every dispatcher restart; each must end `succeeded`
  *
  * Env (both modes): WEB_URL, API_URL, CANARY_ORG, WORK_DIR, FIXTURE_DIR.
- *   setup: OPERATOR_TOKEN, BULK_ROWS
+ *   setup: OPERATOR_TOKEN, BULK_ROWS, CANARY_MODE ("byo"|"auto"), CANARY_BYO_ROOT
  *   run:   MAX_SECONDS, ROUND_MS, DOC_PATHS, STREAM_SECONDS, RUNS ("on"|"off")
  * Exit (run): 0 pass · 1 failures · 3 inconclusive (no flip observed).
  */
 import http from "node:http";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
-import { pathToFileURL } from "node:url";
+import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 
 // ---------------------------------------------------------------- pure parts
 // Exported for deploy-probe.test.mjs. Nothing below this line until `main`
@@ -349,11 +349,31 @@ async function setup() {
   const deadline = Date.now() + Number(env("SETUP_SECONDS", "3000")) * 1000;
   const log = (m) => console.log(`[setup ${now()}] ${m}`);
 
+  // Two ways an org comes to exist. `auto`: the server provisions it from its
+  // deployment profile (ER_PROVISION_MODE). `byo` (dev `ci`, which has no
+  // profile): the org row carries its own config file and a file-backed lake
+  // on the shared volume, exactly as check_kind.sh and the live orgs there
+  // were made. In BYO mode the server creates neither the lake directory nor
+  // the config file (`create_local_lake` runs only for auto), so setup — the
+  // one container that mounts the volume — makes both first.
+  const MODE = env("CANARY_MODE", "byo");
+  const ROOT = env("CANARY_BYO_ROOT", "/srv/er");
+  const yaml = `${CONFIG_MARKER}\n${readFileSync(join(FIX, "config.yaml"), "utf8")}`;
+  const byo = (ds) => {
+    const lake = `${ROOT}/data/${ORG}/${ds}`;
+    const config = `${ROOT}/configs/${ORG}-${ds}.yaml`;
+    mkdirSync(lake, { recursive: true });
+    mkdirSync(dirname(config), { recursive: true });
+    if (!existsSync(config)) writeFileSync(config, yaml);
+    return { config_path: config, env: { ER_CONFIG_PATH: config, ER_LAKE_CATALOG: `${lake}/catalog.ducklake`, ER_LAKE_DATA_PATH: `${lake}/` } };
+  };
+
   const org = await call(API, "GET", `/v1/orgs/${ORG}`, OP);
   if (org.status === 404) {
-    const made = await call(API, "POST", "/v1/orgs", OP, { name: ORG });
-    if (made.status >= 300) throw new Error(`create org: ${String(made.status)} ${made.text}`);
-    log(`org ${ORG} created`);
+    const body = MODE === "byo" ? { name: ORG, drop_root: `${ROOT}/drop/${ORG}`, ...byo("default") } : { name: ORG };
+    const made = await call(API, "POST", "/v1/orgs", OP, body);
+    if (made.status >= 300) throw new Error(`create org (${MODE}): ${String(made.status)} ${made.text}`);
+    log(`org ${ORG} created (${MODE})`);
   } else if (org.status !== 200) {
     throw new Error(`read org: ${String(org.status)} ${org.text ?? org.error}`);
   }
@@ -362,7 +382,8 @@ async function setup() {
   for (const ds of datasets) {
     let d = await call(API, "GET", `/v1/orgs/${ORG}/datasets/${ds}`, OP);
     if (d.status === 404 && ds !== "default") {
-      const made = await call(API, "POST", `/v1/orgs/${ORG}/datasets`, OP, { name: ds, entity_type: "person" });
+      const body = MODE === "byo" ? { name: ds, entity_type: "person", ...byo(ds) } : { name: ds, entity_type: "person" };
+      const made = await call(API, "POST", `/v1/orgs/${ORG}/datasets`, OP, body);
       if (made.status >= 300) throw new Error(`create dataset ${ds}: ${String(made.status)} ${made.text}`);
       log(`dataset ${ds} created`);
     }
@@ -378,7 +399,6 @@ async function setup() {
   const KEY = minted.json.key;
   log(`minted probe key ${String(minted.json.id)}`);
 
-  const yaml = `${CONFIG_MARKER}\n${readFileSync(join(FIX, "config.yaml"), "utf8")}`;
   for (const ds of datasets) {
     const active = await call(API, "GET", `/v1/orgs/${ORG}/datasets/${ds}/config`, KEY);
     if (active.json?.yaml?.startsWith(CONFIG_MARKER)) continue;
@@ -638,7 +658,18 @@ async function run() {
 
 // ---------------------------------------------------------------------- main
 
-if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
+// Main only when invoked directly — compared by REAL path, because a ConfigMap
+// mounts this file as a symlink into `..data/`, Node resolves the symlink for
+// `import.meta.url`, and a plain comparison with argv[1] is then false: the
+// script exited 0 having done nothing, which reads exactly like a clean probe.
+const invokedDirectly = (() => {
+  try {
+    return realpathSync(process.argv[1] ?? "") === realpathSync(fileURLToPath(import.meta.url));
+  } catch {
+    return false;
+  }
+})();
+if (invokedDirectly) {
   const mode = process.argv[2];
   // `report <verdict-json>` runs on the CI runner (deploy-probe.sh stop), not
   // in the cluster: print the verdict, append it to the step summary, and exit

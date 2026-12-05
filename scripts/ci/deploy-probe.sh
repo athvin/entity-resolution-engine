@@ -32,6 +32,11 @@
 #   BULK_ROWS        synthetic rows behind the slow export (default 100000;
 #                    seeded once per namespace, 0 disables the stream check)
 #   RUNS             on|off — back-to-back runs during the window (default on)
+#   CANARY_MODE      byo|auto — how the canary org is made (default byo, which
+#                    is dev `ci`: no ER_PROVISION_MODE there, so the org carries
+#                    a file-backed lake on the `er-efs` volume, and setup alone
+#                    mounts that volume to create it); auto when the server
+#                    provisions from its deployment profile
 #   MAX_SECONDS      hard stop for the probe loop (default 5400)
 #   SETUP_TIMEOUT    seconds to wait for setup (default 3600: the FIRST setup
 #                    in a namespace resolves the bulk corpus; later ones reuse it)
@@ -87,13 +92,21 @@ start() {
 	printf 'deploy-probe: started %s (image %s)\n' "$job" "$image"
 	[ -z "${GITHUB_ENV:-}" ] || printf 'DEPLOY_PROBE_ID=%s\n' "$id" >>"$GITHUB_ENV"
 
-	# Ready = the probe container is running, i.e. setup exited 0.
-	local waited=0 pod running init_exit
+	# Ready = the probe container is running, i.e. setup exited 0. A probe
+	# container that has already EXITED was never probing — whatever its code,
+	# that is a failure to start, not a fast success.
+	local waited=0 pod running ended init_exit
 	while :; do
 		pod="$(pod_of "$job")"
 		if [ -n "$pod" ]; then
 			running="$(kubectl -n "$NS" get pod "$pod" -o jsonpath='{.status.containerStatuses[0].state.running.startedAt}' 2>/dev/null || true)"
 			[ -z "$running" ] || break
+			ended="$(kubectl -n "$NS" get pod "$pod" -o jsonpath='{.status.containerStatuses[0].state.terminated.exitCode}' 2>/dev/null || true)"
+			if [ -n "$ended" ]; then
+				kubectl -n "$NS" logs "$pod" -c setup --tail=30 >&2 || true
+				kubectl -n "$NS" logs "$pod" -c probe --tail=30 >&2 || true
+				die "the probe container exited ($ended) before it was told to stop"
+			fi
 			init_exit="$(kubectl -n "$NS" get pod "$pod" -o jsonpath='{.status.initContainerStatuses[0].state.terminated.exitCode}' 2>/dev/null || true)"
 			if [ -n "$init_exit" ] && [ "$init_exit" != "0" ]; then
 				kubectl -n "$NS" logs "$pod" -c setup --tail=60 >&2 || true
@@ -162,6 +175,18 @@ mark() {
 
 render_job() {
 	local job="$1" image="$2" deadline="$3"
+	# BYO (dev `ci`): the org's lake and config live on the shared volume, so
+	# SETUP — and only setup — mounts it to create them. The probe container
+	# never sees the volume. `auto` needs neither.
+	local mode="${CANARY_MODE:-byo}" efs_volume="" efs_mount=""
+	case "$mode" in
+	byo)
+		efs_volume="        - { name: efs, persistentVolumeClaim: { claimName: er-efs } }"
+		efs_mount="            - { name: efs, mountPath: /srv/er }"
+		;;
+	auto) ;;
+	*) die "CANARY_MODE must be byo or auto, not '$mode'" ;;
+	esac
 	cat <<EOF
 apiVersion: batch/v1
 kind: Job
@@ -194,6 +219,7 @@ spec:
         - name: work
           emptyDir:
             sizeLimit: 64Mi
+${efs_volume}
       initContainers:
         - name: setup
           image: $image
@@ -210,6 +236,8 @@ spec:
             - { name: SETUP_SECONDS, value: "${SETUP_TIMEOUT:-3600}" }
             - { name: FIXTURE_DIR, value: "/probe" }
             - { name: WORK_DIR, value: "/work" }
+            - { name: CANARY_MODE, value: "$mode" }
+            - { name: CANARY_BYO_ROOT, value: "/srv/er" }
           resources:
             requests: { cpu: 100m, memory: 256Mi }
             limits: { cpu: "1", memory: 512Mi }
@@ -221,6 +249,7 @@ spec:
           volumeMounts:
             - { name: probe, mountPath: /probe, readOnly: true }
             - { name: work, mountPath: /work }
+${efs_mount}
       containers:
         - name: probe
           image: $image
