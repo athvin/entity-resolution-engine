@@ -54,17 +54,34 @@ A-1011,Tyrell Corporation,tyrell.com,(415) 555-1100,Los Angeles,CA,2026-01-11,si
 A-1012,Wonka Industries,wonka.com,(415) 555-1200,Denver,CO,2026-01-12,gold
 ";
 
-/// People, with the company each works for — one row per contact.
+/// People, with the company each works for — one row per contact: 24 rows,
+/// three per company, past the grain rule's 20-row floor (P015, #1612).
 const CONTACTS: &str = "\
 contact_id,first_name,last_name,email,company,title,updated
 C-1,Jane,Doe,jane.doe@acme.com,Acme Inc.,CFO,2026-02-01
-C-2,John,Roe,john.roe@acme.com,Acme Inc.,CTO,2026-02-02
-C-3,Mary,Major,mary.major@globex.com,Globex Corporation,VP Sales,2026-02-03
-C-4,Rick,Minor,rick.minor@globex.com,Globex Corporation,Engineer,2026-02-04
-C-5,Ann,Smith,ann.smith@initech.com,Initech LLC,Analyst,2026-02-05
-C-6,Bob,Jones,bob.jones@initech.com,Initech LLC,Manager,2026-02-06
-C-7,Cara,Lee,cara.lee@hooli.com,Hooli Systems,Designer,2026-02-07
-C-8,Dan,Kim,dan.kim@hooli.com,Hooli Systems,CEO,2026-02-08
+C-2,Rick,Roe,rick.roe@globex.com,Globex Corporation,CTO,2026-02-02
+C-3,Cara,Major,cara.major@initech.com,Initech LLC,VP Sales,2026-02-03
+C-4,Finn,Minor,finn.minor@hooli.com,Hooli Systems,Engineer,2026-02-04
+C-5,Jane,Smith,jane.smith@stark.com,Stark Industries,Analyst,2026-02-05
+C-6,Rick,Jones,rick.jones@wayne.com,Wayne Enterprises,Manager,2026-02-06
+C-7,Cara,Lee,cara.lee@soylent.com,Soylent Corp,Designer,2026-02-07
+C-8,Finn,Kim,finn.kim@wonka.com,Wonka Industries,CEO,2026-02-08
+C-9,John,Jones,john.jones@acme.com,Acme Inc.,CTO,2026-02-09
+C-10,Ann,Lee,ann.lee@globex.com,Globex Corporation,VP Sales,2026-02-10
+C-11,Dan,Kim,dan.kim@initech.com,Initech LLC,Engineer,2026-02-11
+C-12,Gail,Park,gail.park@hooli.com,Hooli Systems,Analyst,2026-02-12
+C-13,John,Diaz,john.diaz@stark.com,Stark Industries,Manager,2026-02-13
+C-14,Ann,Wolf,ann.wolf@wayne.com,Wayne Enterprises,Designer,2026-02-14
+C-15,Dan,Hale,dan.hale@soylent.com,Soylent Corp,CEO,2026-02-15
+C-16,Gail,Doe,gail.doe@wonka.com,Wonka Industries,CFO,2026-02-16
+C-17,Mary,Wolf,mary.wolf@acme.com,Acme Inc.,VP Sales,2026-02-17
+C-18,Bob,Hale,bob.hale@globex.com,Globex Corporation,Engineer,2026-02-18
+C-19,Eve,Doe,eve.doe@initech.com,Initech LLC,Analyst,2026-02-19
+C-20,Hank,Roe,hank.roe@hooli.com,Hooli Systems,Manager,2026-02-20
+C-21,Mary,Major,mary.major@stark.com,Stark Industries,Designer,2026-02-21
+C-22,Bob,Minor,bob.minor@wayne.com,Wayne Enterprises,CEO,2026-02-22
+C-23,Eve,Smith,eve.smith@soylent.com,Soylent Corp,CFO,2026-02-23
+C-24,Hank,Jones,hank.jones@wonka.com,Wonka Industries,CTO,2026-02-24
 ";
 
 /// Values from the files that must never reach the model.
@@ -437,10 +454,31 @@ async fn source_analysis_proposes_key_mapping_and_grain_from_statistics_and_shap
     // ── a contacts file in an account dataset ──────────────────────────────
     let (status, contacts) = call(&router, op("POST", uri, &json!({ "source": "contacts" }))).await;
     assert_eq!(status, StatusCode::OK, "{contacts}");
+    // The dataset grain rule measured the delivery at ingest (P015, #1612):
+    // its finding is on the raw profile, and it is the analysis' warning.
+    assert!(
+        contacts["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|f| f["code"] == "P015"),
+        "{contacts}"
+    );
     let grain = contacts["grain"].as_array().unwrap();
     assert_eq!(grain.len(), 1, "{contacts}");
     assert_eq!(grain[0]["code"], "finer_grain");
-    assert_eq!(grain[0]["evidence"], json!(["first_name", "last_name"]));
+    assert_eq!(grain[0]["basis"], "profile");
+    assert!(
+        grain[0]["message"]
+            .as_str()
+            .unwrap()
+            .contains("looks finer than one row per account"),
+        "{contacts}"
+    );
+    assert_eq!(
+        grain[0]["evidence"],
+        json!(["company", "first_name", "last_name", "title"])
+    );
     assert_eq!(columns_of(&contacts["record_key"])[0], "contact_id");
 
     // ── a sample: its shapes are re-shaped before they leave ───────────────

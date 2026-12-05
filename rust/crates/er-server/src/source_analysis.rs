@@ -15,7 +15,9 @@
 //! so it is not a job. It is metered like the job's calls, one
 //! `ai_usage_records` row per request.
 
-use er_ai::source_analysis::{ColumnStats, Outcome, SourceAnalysis, SourceProfile, shape_of};
+use er_ai::source_analysis::{
+    ColumnStats, GrainWarning, Outcome, SourceAnalysis, SourceProfile, shape_of,
+};
 
 use crate::ai_review::Deployment;
 
@@ -228,6 +230,77 @@ pub fn from_sample(
     })
 }
 
+/// The measured grain warnings, from the dataset grain rules (#1612).
+///
+/// A delivered source's raw profile already carries P015 when its latest
+/// delivery measured finer than the grain; that finding, with its numbers, is
+/// the warning. Below P015's row floor, or for a sample with no delivery, the
+/// same rule's column evidence — person-shaped columns in an account dataset —
+/// is the warning on its own, at lower confidence.
+#[must_use]
+pub fn grain_warnings(
+    entity_type: &str,
+    profile: &SourceProfile,
+    findings: &[crate::read::ProfileFinding],
+) -> Vec<GrainWarning> {
+    let Some(grain) = er_profile::Grain::parse(entity_type) else {
+        return Vec::new();
+    };
+    let delivered: Vec<String> = profile.columns.iter().map(|c| c.name.clone()).collect();
+    let person_columns = er_profile::finer_grain_columns(grain, &delivered);
+    if let Some(p015) = findings.iter().find(|f| f.code == "P015") {
+        let detail = p015.detail.as_ref();
+        let mut evidence: Vec<String> = detail
+            .and_then(|d| d.get("column"))
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_string)
+            .into_iter()
+            .collect();
+        evidence.extend(
+            detail
+                .and_then(|d| d.get("finer_grain_columns"))
+                .and_then(serde_json::Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(serde_json::Value::as_str)
+                .map(str::to_string),
+        );
+        evidence.dedup();
+        let named = evidence.len() > 1;
+        return vec![GrainWarning {
+            code: if named {
+                "finer_grain"
+            } else {
+                "repeating_grain"
+            },
+            message: p015.message.clone(),
+            evidence,
+            confidence: if named { 0.9 } else { 0.7 },
+            basis: "profile",
+        }];
+    }
+    if person_columns.is_empty() {
+        return Vec::new();
+    }
+    vec![GrainWarning {
+        code: "finer_grain",
+        message: format!(
+            "This dataset resolves to {}, but this source carries person columns ({}): it may \
+             hold one row per contact, which would merge people into their {}.",
+            grain.golden_record(),
+            person_columns
+                .iter()
+                .map(|c| format!("`{c}`"))
+                .collect::<Vec<_>>()
+                .join(", "),
+            grain.noun(),
+        ),
+        confidence: if person_columns.len() > 1 { 0.8 } else { 0.6 },
+        evidence: person_columns,
+        basis: "profile",
+    }]
+}
+
 /// Why the model's answer is not part of a proposal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Skipped {
@@ -288,9 +361,11 @@ pub struct Analysed {
 
 /// The statistics' proposal alone, for a reason.
 #[must_use]
-pub fn baseline_only(profile: &SourceProfile, why: Skipped) -> Analysed {
+pub fn baseline_only(profile: &SourceProfile, grain: Vec<GrainWarning>, why: Skipped) -> Analysed {
+    let mut analysis = er_ai::source_analysis::baseline(profile);
+    analysis.grain = grain;
     Analysed {
-        analysis: er_ai::source_analysis::baseline(profile),
+        analysis,
         skipped: Some(why),
         model: None,
         usage: None,
@@ -299,15 +374,20 @@ pub fn baseline_only(profile: &SourceProfile, why: Skipped) -> Analysed {
 
 /// Ask the model. A failed call or an abstention still returns the baseline:
 /// the person asked for a proposal and the statistics have one.
-pub async fn analyse(deployment: &Deployment, model: &str, profile: &SourceProfile) -> Analysed {
+pub async fn analyse(
+    deployment: &Deployment,
+    model: &str,
+    profile: &SourceProfile,
+    grain: Vec<GrainWarning>,
+) -> Analysed {
     let client = match crate::ai_review::client(deployment, model) {
         Ok(c) => c,
         Err(e) => {
             tracing::warn!(error = %e, "building the model client failed");
-            return baseline_only(profile, Skipped::Failed);
+            return baseline_only(profile, grain, Skipped::Failed);
         }
     };
-    match er_ai::source_analysis::analyse(&client, profile).await {
+    match er_ai::source_analysis::analyse(&client, profile, grain.clone()).await {
         Ok(Outcome::Analysed {
             analysis,
             model,
@@ -338,7 +418,7 @@ pub async fn analyse(deployment: &Deployment, model: &str, profile: &SourceProfi
         Err(e) => {
             // The chain, never the key: `CallError` carries no request.
             tracing::warn!(error = %crate::errfmt::chain(&e), "the source-analysis call failed");
-            let mut out = baseline_only(profile, Skipped::Failed);
+            let mut out = baseline_only(profile, grain, Skipped::Failed);
             out.model = Some(model.to_string());
             out
         }
@@ -385,12 +465,79 @@ mod tests {
             ("INITECH.COM".to_string(), 0.2),
         ];
         let (shapes, case, padded) = describe_values(&values);
-        assert_eq!(shapes, vec!["a.a".to_string(), " a.a".to_string()]);
+        // A shape is of the trimmed value, so padding surfaces only as the
+        // padded share — three values, one shape.
+        assert_eq!(shapes, vec!["a.a".to_string()]);
         assert_eq!(case.as_deref(), Some("varies"));
         assert_eq!(padded, Some(0.3));
         for (value, _) in &values {
             assert!(!shapes.iter().any(|s| s.contains(value.trim())));
         }
+    }
+
+    fn names(entity_type: &str, columns: &[&str]) -> SourceProfile {
+        SourceProfile {
+            entity_type: entity_type.to_string(),
+            row_count: 8,
+            columns: columns
+                .iter()
+                .map(|n| ColumnStats {
+                    name: (*n).to_string(),
+                    fill_rate: 1.0,
+                    ..ColumnStats::default()
+                })
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn a_contacts_file_in_an_account_dataset_is_a_finer_grain() {
+        let contacts = names(
+            "account",
+            &[
+                "contact_id",
+                "first_name",
+                "last_name",
+                "email",
+                "company",
+                "title",
+            ],
+        );
+        // Below P015's row floor: the rule's column evidence alone.
+        let warned = grain_warnings("account", &contacts, &[]);
+        assert_eq!(warned.len(), 1);
+        assert_eq!(warned[0].code, "finer_grain");
+        assert_eq!(warned[0].evidence, vec!["first_name", "last_name", "title"]);
+        assert!(warned[0].message.contains("one golden record per account"));
+        // An accounts file raises nothing, and a person dataset has nothing
+        // finer by name.
+        let accounts = names("account", &["acct_ref", "nm_1", "www"]);
+        assert_eq!(grain_warnings("account", &accounts, &[]), Vec::new());
+        assert_eq!(grain_warnings("person", &contacts, &[]), Vec::new());
+
+        // Measured: the P015 finding on the raw profile is the warning, with
+        // its numbers.
+        let p015 = crate::read::ProfileFinding {
+            code: "P015".to_string(),
+            severity: "warning".to_string(),
+            column_name: Some("company".to_string()),
+            message: "Source `contacts` looks finer than one row per account.".to_string(),
+            detail: Some(serde_json::json!({
+                "column": "company", "finer_grain_columns": ["first_name", "last_name"],
+            })),
+            blocking: false,
+        };
+        let measured = grain_warnings("account", &contacts, &[p015]);
+        assert_eq!(measured.len(), 1);
+        assert_eq!(
+            measured[0].message,
+            "Source `contacts` looks finer than one row per account."
+        );
+        assert_eq!(
+            measured[0].evidence,
+            vec!["company", "first_name", "last_name"]
+        );
+        assert!((measured[0].confidence - 0.9).abs() < 1e-9);
     }
 
     #[test]
@@ -411,7 +558,12 @@ mod tests {
             )],
         )
         .unwrap();
-        assert_eq!(profile.columns[0].shapes, vec!["a.a@a.a".to_string()]);
+        // The value left as its shape, the duplicate shape and the blank were
+        // dropped, and a different structure kept.
+        assert_eq!(
+            profile.columns[0].shapes,
+            vec!["a.a@a.a".to_string(), "a@a.a".to_string()]
+        );
         assert_eq!(
             profile.columns[0].letter_case, None,
             "a caller's word is dropped"

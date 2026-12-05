@@ -241,7 +241,9 @@ pub trait CorpusRule: Sync {
     fn check(&self, ctx: &CorpusContext<'_>) -> Vec<Finding>;
 }
 
-pub use rules::grain::{DeliveryMeasure, Grain, GrainColumnMeasure, GrainContext};
+pub use rules::grain::{
+    DeliveryMeasure, Grain, GrainColumnMeasure, GrainContext, finer_grain_columns,
+};
 
 /// A rule that judges one SOURCE against the dataset's grain — what one golden
 /// record is — rather than a column or the corpus.

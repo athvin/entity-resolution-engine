@@ -2,8 +2,8 @@ use std::time::Duration;
 
 use er_ai::anthropic::{Client, Config, Effort};
 use er_ai::source_analysis::{
-    Abstention, ColumnStats, Outcome, SourceProfile, analyse, baseline, parse_analysis, request,
-    shape_of,
+    Abstention, ColumnStats, GrainWarning, Outcome, SourceProfile, analyse, baseline,
+    parse_analysis, request, shape_of,
 };
 use serde_json::json;
 
@@ -238,7 +238,7 @@ async fn an_analysis_runs_end_to_end_and_an_abstention_keeps_only_the_baseline()
     .await;
     let profile = unusual_accounts();
 
-    let first = analyse(&client(&mock.base_url), &profile)
+    let first = analyse(&client(&mock.base_url), &profile, Vec::new())
         .await
         .expect("a reply");
     let Outcome::Analysed {
@@ -255,7 +255,7 @@ async fn an_analysis_runs_end_to_end_and_an_abstention_keeps_only_the_baseline()
     );
     assert_eq!(usage.input_tokens, 812);
 
-    let second = analyse(&client(&mock.base_url), &profile)
+    let second = analyse(&client(&mock.base_url), &profile, Vec::new())
         .await
         .expect("a reply");
     let Outcome::Abstained {
@@ -305,30 +305,6 @@ fn contacts_in_an_account_dataset() -> SourceProfile {
 }
 
 #[test]
-fn a_contacts_file_in_an_account_dataset_raises_the_grain_warning() {
-    let found = baseline(&contacts_in_an_account_dataset());
-    assert_eq!(found.grain.len(), 1, "{:?}", found.grain);
-    let warning = &found.grain[0];
-    assert_eq!(warning.code, "finer_grain");
-    assert_eq!(warning.evidence, vec!["first_name", "last_name"]);
-    assert!(warning.message.contains("one golden record per account"));
-
-    // The accounts file with odd headers raises nothing: its rows are accounts.
-    assert_eq!(baseline(&unusual_accounts()).grain, Vec::new());
-
-    // An accounts file in a PERSON dataset is the mirror case.
-    let mut accounts_as_people = unusual_accounts();
-    accounts_as_people.entity_type = "person".to_string();
-    accounts_as_people
-        .columns
-        .push(column("company_name", 1.0, 0.99, &["a a"]));
-    let mirror = baseline(&accounts_as_people);
-    assert_eq!(mirror.grain.len(), 1);
-    assert_eq!(mirror.grain[0].code, "coarser_grain");
-    assert_eq!(mirror.grain[0].evidence, vec!["company_name"]);
-}
-
-#[test]
 fn the_models_grain_reading_needs_evidence_that_exists() {
     let profile = unusual_accounts();
     let settled = baseline(&profile);
@@ -367,9 +343,16 @@ fn the_models_grain_reading_needs_evidence_that_exists() {
     .unwrap();
     assert_eq!(unevidenced.grain, Vec::new());
 
-    // "Fits" never clears a warning the names raised.
+    // "Fits" never clears a warning the measured checks raised.
     let contacts = contacts_in_an_account_dataset();
-    let contacts_settled = baseline(&contacts);
+    let mut contacts_settled = baseline(&contacts);
+    contacts_settled.grain = vec![GrainWarning {
+        code: "finer_grain",
+        message: "Person columns in an account dataset.".to_string(),
+        evidence: vec!["first_name".to_string(), "last_name".to_string()],
+        confidence: 0.8,
+        basis: "profile",
+    }];
     let fits = parse_analysis(
         &answer(
             json!({ "fits": true, "confidence": 0.9, "reason": "Looks fine.", "evidence": [] }),

@@ -127,12 +127,16 @@ pub struct CleanupChoice {
 
 /// A sign that the source's rows are not one per golden record of the
 /// dataset's grain — a contacts file delivered to an account dataset.
+///
+/// The measured checks are the caller's: er-server derives them from the
+/// dataset grain rules (`er_profile`, #1612) and hands them to [`analyse`];
+/// this crate adds only the model's reading.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct GrainWarning {
-    /// `finer_grain` (rows look like people in an account dataset),
-    /// `coarser_grain` (rows look like organisations in a person dataset), or
-    /// `grain_mismatch` (the model's reading, when the names alone said
-    /// nothing).
+    /// `finer_grain` (rows carry a finer entity's columns, or measured
+    /// repetition says so), `repeating_grain` (the grain's identifying column
+    /// repeats, with nothing naming why), or `grain_mismatch` (the model's
+    /// reading, when nothing measured said so).
     pub code: &'static str,
     pub message: String,
     /// The columns that show it.
@@ -287,7 +291,8 @@ fn parses_as_time(c: &ColumnStats) -> bool {
 }
 
 /// The proposal the statistics and the names support on their own, before any
-/// model is asked.
+/// model is asked. Its `grain` is empty: the measured grain checks are the
+/// caller's (see [`GrainWarning`]).
 #[must_use]
 pub fn baseline(profile: &SourceProfile) -> SourceAnalysis {
     let mut out = SourceAnalysis::default();
@@ -374,55 +379,7 @@ pub fn baseline(profile: &SourceProfile) -> SourceAnalysis {
             });
         }
     }
-    out.grain = grain_baseline(profile);
     out
-}
-
-/// The grain check the column names support on their own. Names, not
-/// statistics: a contacts file and an accounts file can have identical fill
-/// and distinct rates, and what gives the contacts file away is that its rows
-/// carry a person's name.
-fn grain_baseline(profile: &SourceProfile) -> Vec<GrainWarning> {
-    let columns_matching = |attributes: &[&str]| -> Vec<String> {
-        profile
-            .columns
-            .iter()
-            .filter(|c| attributes.iter().any(|a| hint_matches(a, &c.name)))
-            .map(|c| c.name.clone())
-            .collect()
-    };
-    if profile.entity_type == "account" {
-        let people = columns_matching(&["given_name", "family_name", "birth_date"]);
-        if people.is_empty() {
-            return Vec::new();
-        }
-        return vec![GrainWarning {
-            code: "finer_grain",
-            message: format!(
-                "This dataset keeps one golden record per account, but this source's rows carry a \
-                 person's {}: it may hold one row per contact, which would merge contacts into \
-                 their account or split an account across its people.",
-                if people.len() > 1 { "name" } else { "details" }
-            ),
-            confidence: if people.len() > 1 { 0.8 } else { 0.6 },
-            evidence: people,
-            basis: "profile",
-        }];
-    }
-    let people = columns_matching(&["given_name", "family_name", "email", "birth_date"]);
-    let organisations = columns_matching(&["company_name"]);
-    if people.is_empty() && !organisations.is_empty() {
-        return vec![GrainWarning {
-            code: "coarser_grain",
-            message: "This dataset keeps one golden record per person, but this source's rows \
-                      name an organisation and no person: it may hold one row per account."
-                .to_string(),
-            evidence: organisations,
-            confidence: 0.6,
-            basis: "profile",
-        }];
-    }
-    Vec::new()
 }
 
 /// The system prompt.
@@ -852,12 +809,18 @@ pub fn request(profile: &SourceProfile, settled: &SourceAnalysis) -> JsonRequest
     }
 }
 
-/// Analyse one source: the baseline, then one model call over its gaps.
+/// Analyse one source: the baseline with the caller's measured grain
+/// warnings, then one model call over its gaps.
 ///
 /// # Errors
 /// The call itself failed (no reply at all).
-pub async fn analyse(client: &Client, profile: &SourceProfile) -> Result<Outcome, CallError> {
-    let settled = baseline(profile);
+pub async fn analyse(
+    client: &Client,
+    profile: &SourceProfile,
+    grain: Vec<GrainWarning>,
+) -> Result<Outcome, CallError> {
+    let mut settled = baseline(profile);
+    settled.grain = grain;
     let reply = client.call_json(&request(profile, &settled)).await?;
     Ok(match reply {
         Reply::Answered { json, model, usage } => match parse_analysis(&json, profile, &settled) {

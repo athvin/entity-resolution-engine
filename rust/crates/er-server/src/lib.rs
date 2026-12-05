@@ -18326,7 +18326,9 @@ struct SourceAnalysisCleanupOut {
 /// grain.
 #[derive(Debug, Serialize, utoipa::ToSchema)]
 struct SourceAnalysisGrainOut {
-    /// `finer_grain`, `coarser_grain` or `grain_mismatch`.
+    /// `finer_grain` (the rows carry a finer entity — measured by the dataset
+    /// grain rule P015, or by its person-column evidence), `repeating_grain`
+    /// (P015's repetition alone) or `grain_mismatch` (the model's reading).
     code: String,
     message: String,
     /// The columns that show it.
@@ -18525,16 +18527,19 @@ async fn analyse_source(
     } else {
         state.anthropic.clone()
     };
+    // The dataset grain rules' verdict (#1612), measured where a delivery
+    // was: it stands whatever the model reads.
+    let grain = source_analysis::grain_warnings(&entity_type, &profile, &findings);
     let analysed = if !settings.enabled {
-        source_analysis::baseline_only(&profile, source_analysis::Skipped::Off)
+        source_analysis::baseline_only(&profile, grain, source_analysis::Skipped::Off)
     } else if let Some(deployment) = deployment {
         let model = settings
             .model
             .clone()
             .unwrap_or_else(|| er_ai::anthropic::DEFAULT_MODEL.to_string());
-        source_analysis::analyse(&deployment, &model, &profile).await
+        source_analysis::analyse(&deployment, &model, &profile, grain).await
     } else {
-        source_analysis::baseline_only(&profile, source_analysis::Skipped::NoKey)
+        source_analysis::baseline_only(&profile, grain, source_analysis::Skipped::NoKey)
     };
     if let (Some(model), Some(usage)) = (&analysed.model, analysed.usage) {
         source_analysis::meter(&client, &org_row.id, &d.id, model, usage).await;

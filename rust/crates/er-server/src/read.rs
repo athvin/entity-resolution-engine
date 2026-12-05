@@ -4188,6 +4188,7 @@ pub fn latest_raw_profile(
             .map_err(|e| e.to_string())?
             .into_iter()
             .map(|f| ProfileFinding {
+                blocking: finding_blocks(&f.code),
                 code: f.code,
                 severity: f.severity,
                 column_name: (!f.column_name.is_empty()).then_some(f.column_name),
