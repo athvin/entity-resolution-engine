@@ -455,6 +455,148 @@ test.describe("/features/matching", () => {
     await explorer.getByRole("button", { name: "Back to the Meridian pair" }).click();
     await expect(verdict).toContainText("0.93");
   });
+
+  // #1627: the page opens on the dataset's promise, and the visitor maps a
+  // messy file onto it. The desk's facts are mapping-model.ts's, held there by
+  // a unit test; these hold the interaction to them.
+  test.describe("the mapping desk", () => {
+    const status = (page: Page) => page.getByTestId("mapping-status");
+    const deskHeight = (page: Page) =>
+      page.getByTestId("mapping-desk").evaluate((node) => node.getBoundingClientRect().height);
+
+    test("AI suggests with reasons, two catches, and the rows fold into accounts", async ({
+      page,
+    }) => {
+      await page.goto("/features/matching");
+      const desk = page.getByTestId("mapping-desk");
+      await expect(desk).toContainText("One golden record per account");
+      await desk.scrollIntoViewIfNeeded();
+      const height = await deskHeight(page);
+
+      await page.getByTestId("mapping-ask-ai").click();
+      await expect(status(page)).toContainText("AI filled 6: check each before you go on.");
+      await expect(desk.locator('[data-target="domain"]')).toContainText("AI: Values shaped a.a");
+      await expect(desk.locator('[data-target="addr_region"]')).toContainText("Left for you.");
+
+      // A second column on a taken attribute is caught, and asked about.
+      await desk.getByRole("button", { name: /^DBA,/ }).click();
+      await desk.getByRole("button", { name: /^Company:/ }).click();
+      await expect(status(page)).toContainText("Caught: Company already takes Acct Name");
+      await expect(page.getByRole("button", { name: "Keep Acct Name" })).toBeFocused();
+      await page.keyboard.press("Enter");
+      await expect(desk.getByRole("button", { name: /^Company:/ })).toHaveAccessibleName(
+        "Company: Acct Name",
+      );
+
+      await desk.getByRole("button", { name: /^St,/ }).click();
+      await desk.getByRole("button", { name: /^Region:/ }).click();
+
+      // A record id that repeats is caught by the product's own file check.
+      await desk.getByRole("button", { name: /^Acct Name,/ }).click();
+      await desk.getByRole("button", { name: /^Record id:/ }).click();
+      await expect(status(page)).toContainText("Caught: Acct Name cannot be the record id.");
+      await expect(page.getByTestId("mapping-fold")).toBeDisabled();
+
+      await desk.getByRole("button", { name: /^Acct ID,/ }).click();
+      await desk.getByRole("button", { name: /^Record id:/ }).click();
+      await page.getByTestId("mapping-fold").click();
+      await expect(status(page)).toHaveText(
+        "8 rows, 4 accounts. Meridian Supply's 3 rows are one account, E-1042.",
+      );
+      await expect(desk.getByTestId("mapping-account")).toHaveText([
+        "E-1042 · 3 rows",
+        "E-1187 · 2 rows",
+        "E-1312 · 2 rows",
+        "E-1190 · 1 row",
+      ]);
+      const onward = page.getByTestId("mapping-payoff").getByRole("link");
+      await expect(onward).toHaveText("How each pair is decided");
+      await expect(onward).toHaveAttribute("href", "#scored");
+      // Nothing below the desk moved while the visitor worked it.
+      expect(await deskHeight(page)).toBe(height);
+    });
+
+    test("maps from the keyboard alone", async ({ page }) => {
+      await page.goto("/features/matching");
+      const desk = page.getByTestId("mapping-desk");
+      const web = desk.getByRole("button", { name: /^Web,/ });
+      await web.focus();
+      await page.keyboard.press("Enter");
+      await expect(web).toHaveAttribute("aria-pressed", "true");
+      await page.keyboard.press("Escape");
+      await expect(web).toHaveAttribute("aria-pressed", "false");
+      await page.keyboard.press("Enter");
+      const domain = desk.getByRole("button", { name: /^Domain:/ });
+      for (let step = 0; step < 20; step += 1) {
+        if (await domain.evaluate((node) => node === document.activeElement)) break;
+        await page.keyboard.press("Tab");
+      }
+      await expect(domain).toBeFocused();
+      await page.keyboard.press("Enter");
+      await expect(status(page)).toContainText("Web → Domain.");
+      await expect(web).toHaveAccessibleName("Web, goes to Domain");
+      await page.getByRole("button", { name: "Unmap Web from Domain" }).click();
+      await expect(web).toHaveAccessibleName("Web, not mapped");
+    });
+
+    test("drags a column onto an attribute", async ({ page, isMobile }) => {
+      test.skip(
+        isMobile,
+        "a finger scrolls the page; on a phone a column is tapped, then its place",
+      );
+      await page.goto("/features/matching");
+      const desk = page.getByTestId("mapping-desk");
+      await desk.scrollIntoViewIfNeeded();
+      await desk.locator('[data-column="Web"]').dragTo(desk.locator('[data-target="domain"]'));
+      await expect(status(page)).toContainText("Web → Domain.");
+      await desk.locator('[data-column="Web"]').dragTo(desk.locator('[data-target="phone"]'));
+      await expect(status(page)).toContainText("Web moved from Domain to Phone.");
+      await expect(desk.locator(".map-ghost")).toHaveCount(0);
+    });
+
+    test("plays the usual path for the visitor", async ({ page }) => {
+      await page.goto("/features/matching");
+      await page.getByTestId("mapping-desk").scrollIntoViewIfNeeded();
+      await page.getByRole("button", { name: "Play it for me" }).click();
+      await expect(page.getByRole("button", { name: "Stop" })).toBeVisible();
+      await expect(status(page)).toContainText("8 rows, 4 accounts.", { timeout: 25_000 });
+      await expect(page.getByRole("button", { name: "Play it for me" })).toBeVisible();
+    });
+
+    // What a reader sees first: the empty desk, the file and its rows.
+    test("mapping desk visual baseline @visual", async ({ page }) => {
+      await page.emulateMedia({ reducedMotion: "reduce" });
+      await page.goto("/features/matching");
+      await page.addStyleTag({
+        content: '[data-testid="marketing-header"] { visibility: hidden; }',
+      });
+      await expect(page.getByTestId("mapping-desk")).toHaveScreenshot("marketing-mapping-desk.png");
+    });
+
+    // The payoff, reached the way a reader reaches it. Reduced motion: no
+    // flights, and the count is already 4.
+    test("mapping desk folded visual baseline @visual", async ({ page }) => {
+      await page.emulateMedia({ reducedMotion: "reduce" });
+      await page.goto("/features/matching");
+      await page.addStyleTag({
+        content: '[data-testid="marketing-header"] { visibility: hidden; }',
+      });
+      const desk = page.getByTestId("mapping-desk");
+      await page.getByTestId("mapping-ask-ai").click();
+      await expect(status(page)).toContainText("AI filled 6");
+      for (const [column, target] of [
+        ["St", "Region"],
+        ["Acct ID", "Record id"],
+      ] as const) {
+        await desk.getByRole("button", { name: new RegExp(`^${column},`) }).click();
+        await desk.getByRole("button", { name: new RegExp(`^${target}:`) }).click();
+      }
+      await page.getByTestId("mapping-fold").click();
+      await expect(desk.locator(".map-count strong")).toHaveText("4");
+      await expect(desk.locator(".map-ghost")).toHaveCount(0);
+      await expect(desk).toHaveScreenshot("marketing-mapping-desk-folded.png");
+    });
+  });
 });
 
 test.describe("/features/review", () => {

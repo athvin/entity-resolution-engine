@@ -372,6 +372,11 @@ scroll position cannot wait for a decision.
   auditing finds it, and `marketing-audit-model.test.ts` holds the status copy
   to that.
 
+/features/matching's mapping desk (`scene/mapping-model.ts`) runs the product's
+own code (account attributes, `shapeOf`, the wizard's `checkIntegrity`). AI
+mapping suggestions carry a reason and **no confidence figure**: the product
+returns none. Drag is mouse and pen only; a finger scrolls, and taps twice.
+
 The hero's scene is the self-playing exception, and on phones it sits after the
 foot: the iPhone 15 profile shows 659px, and anything above the foot pushed
 "Explore the flow" below it. `scene-playback.tsx` holds a scene that is off
