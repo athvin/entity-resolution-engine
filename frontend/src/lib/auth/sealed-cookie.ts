@@ -28,6 +28,9 @@ import { env } from "@/lib/env";
  * Format: `base64url(iv).base64url(ciphertext).base64url(tag)`.
  */
 
+/** GCM's full 128-bit tag. */
+const TAG_BYTES = 16;
+
 function key(purpose: string): Buffer {
   return Buffer.from(
     hkdfSync("sha256", env().ERWEB_SESSION_SECRET, "", `er-sealed-cookie:${purpose}`, 32),
@@ -37,7 +40,7 @@ function key(purpose: string): Buffer {
 /** Seal `payload` for `purpose`, valid for `maxAgeSeconds` from now. */
 export function seal(purpose: string, payload: object, maxAgeSeconds: number): string {
   const iv = randomBytes(12);
-  const cipher = createCipheriv("aes-256-gcm", key(purpose), iv);
+  const cipher = createCipheriv("aes-256-gcm", key(purpose), iv, { authTagLength: TAG_BYTES });
   cipher.setAAD(Buffer.from(purpose, "utf8"));
   const body = JSON.stringify({ payload, exp: Date.now() + maxAgeSeconds * 1000 });
   const ciphertext = Buffer.concat([cipher.update(body, "utf8"), cipher.final()]);
@@ -62,9 +65,13 @@ export function unseal<T>(
   const parts = value.split(".");
   if (parts.length !== 3) return null;
   const [iv, ciphertext, tag] = parts.map((part) => Buffer.from(part, "base64url"));
-  if (!iv || !ciphertext || !tag || iv.length !== 12 || tag.length !== 16) return null;
+  if (!iv || !ciphertext || !tag || iv.length !== 12 || tag.length !== TAG_BYTES) return null;
   try {
-    const decipher = createDecipheriv("aes-256-gcm", key(purpose), iv);
+    // The tag length is pinned, not inferred from the tag supplied: GCM
+    // would otherwise accept a truncated tag, which is a forgery vector.
+    const decipher = createDecipheriv("aes-256-gcm", key(purpose), iv, {
+      authTagLength: TAG_BYTES,
+    });
     decipher.setAAD(Buffer.from(purpose, "utf8"));
     decipher.setAuthTag(tag);
     const body = Buffer.concat([decipher.update(ciphertext), decipher.final()]).toString("utf8");
