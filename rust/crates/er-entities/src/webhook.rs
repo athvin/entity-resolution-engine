@@ -169,11 +169,12 @@ WHERE id = $1 AND active
             .collect())
     }
 
-    /// The delivery targets for one event: every active webhook subscribed to the type (or subscribed-to-all); includes the secret the delivery signs with.
+    /// The delivery targets for one event: every active webhook subscribed to the type (or subscribed-to-all) whose dataset scope matches the event's dataset (or is org-wide); includes the secret the delivery signs with.
     pub async fn for_delivery(
         client: &impl ::tokio_postgres::GenericClient,
         org_id: &str,
         event_type: &str,
+        dataset_id: Option<&str>,
     ) -> ::std::result::Result<Vec<super::Webhook>, ::tokio_postgres::Error> {
         const SQL: &str = "SELECT
   id,
@@ -188,6 +189,11 @@ WHERE id = $1 AND active
 FROM public.webhooks
 WHERE org_id = $1 AND active
   AND (events @> to_jsonb($2::text) OR jsonb_array_length(events) = 0)
+  -- A subscription scoped to a dataset hears only that dataset's events; an
+  -- org-wide one (NULL) hears every dataset's. An event with no dataset (an
+  -- org-level job) compares NULL, which is never true, so it reaches org-wide
+  -- subscribers only.
+  AND (dataset_id IS NULL OR dataset_id = $3)
 ORDER BY created_at
 ";
         let __span = ::er_span::sql_span(
@@ -198,8 +204,11 @@ ORDER BY created_at
             "webhooks",
             SQL,
         );
-        let __result =
-            ::er_span::instrument(&__span, client.query(SQL, &[&org_id, &event_type])).await;
+        let __result = ::er_span::instrument(
+            &__span,
+            client.query(SQL, &[&org_id, &event_type, &dataset_id]),
+        )
+        .await;
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);

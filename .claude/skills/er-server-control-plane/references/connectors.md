@@ -151,6 +151,13 @@ body — so a redelivery re-validates with no special-casing. This is how a
 connector learns "a run finished, new merges are available to apply" without
 polling.
 
+A subscription is org-wide unless registered with a `dataset` (by name, #1609):
+then it hears only that dataset's events, and never an org-level one such as
+`provision`. The scope is applied when an event is queued
+(`webhook/read/for_delivery`), so every emit site gets it by passing the
+dataset the event came from — which each already does, for the delivery row's
+provenance.
+
 ### 3.3 Writeback — designed, not yet built
 
 The apply service (§4.3) is specified here and in backend-design.md §10 but is not

@@ -844,8 +844,13 @@ impl ControlTask<PgClient> for EmitWriteBack {
             })));
         }
         // Nothing to do when no subscriber wants it.
-        match crate::pg::webhooks_for_delivery(ctx.client, &ctx.order.org_id, "entity.write_back")
-            .await
+        match crate::pg::webhooks_for_delivery(
+            ctx.client,
+            &ctx.order.org_id,
+            ctx.order.dataset_id.as_deref(),
+            "entity.write_back",
+        )
+        .await
         {
             Ok(targets) if targets.is_empty() => {
                 return Ok(Outcome::NoOp(Plan(crate::dags::plans::WriteBackEmitted {

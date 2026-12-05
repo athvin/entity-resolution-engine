@@ -1,8 +1,9 @@
 kind: statement
 operation: read
 mode: partial
-description: "The delivery targets for one event: every active webhook subscribed to the type (or subscribed-to-all); includes the secret the delivery signs with."
+description: "The delivery targets for one event: every active webhook subscribed to the type (or subscribed-to-all) whose dataset scope matches the event's dataset (or is org-wide); includes the secret the delivery signs with."
 params:
   - { name: org_id, type: varchar }
   - { name: event_type, type: varchar }
+  - { name: dataset_id, type: varchar, nullable: true }
 returns: entity

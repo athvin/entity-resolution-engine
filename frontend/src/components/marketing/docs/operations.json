@@ -2074,7 +2074,8 @@
       "properties": {
         "url": { "type": "string" },
         "events": { "type": "array", "items": { "type": "string" } },
-        "secret": { "type": "string" }
+        "secret": { "type": "string" },
+        "dataset": { "type": "string" }
       },
       "required": ["url"],
       "additionalProperties": false
