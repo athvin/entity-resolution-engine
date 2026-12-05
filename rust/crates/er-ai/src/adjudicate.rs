@@ -1,11 +1,10 @@
 //! Adjudicating one grey-zone review pair: are these two records the same
 //! entity?
 //!
-//! Ported verbatim from the web app's `frontend/src/lib/adjudicate/propose.ts`
-//! — the verdict allowlist, the prompt-injection-aware system prompt, the
-//! field-by-field user content and the parser — so the control plane and the
-//! web app ask the model the same question until the web route forwards here
-//! (#1611, phase 3). The tests pin the prompt text to that file's.
+//! The verdict allowlist, the prompt-injection-aware system prompt, the
+//! field-by-field user content and the parser. Ported from the web app's
+//! `propose.ts`, which #1716 retired: the web app's recommendations now forward
+//! to `POST …/recommend`, so this is the one copy (#1611, phase 3).
 //!
 //! The model *recommends*. Whether a recommendation is acted on is the
 //! dataset's policy (#1613), and acting on one goes through `resolve_review`
@@ -87,7 +86,8 @@ pub enum Outcome {
     },
 }
 
-/// The system prompt, verbatim from `propose.ts`'s `adjudicateSystemPrompt`.
+/// The system prompt — the one copy since #1716 retired the web app's
+/// `propose.ts`.
 pub fn system_prompt() -> String {
     [
         "You are an entity-resolution adjudicator. You are shown TWO records that a",
@@ -167,7 +167,7 @@ fn js_number(n: &serde_json::Number) -> String {
     }
 }
 
-/// The structured-output schema, as `propose.ts`'s `ADJUDICATE_SCHEMA`.
+/// The structured-output schema.
 pub fn schema() -> Value {
     let verdicts: Vec<&str> = Verdict::ALL.into_iter().map(Verdict::as_str).collect();
     json!({
