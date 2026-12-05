@@ -40,6 +40,17 @@ test.describe("/product pipeline builder", () => {
     await expect(root.getByTestId("pipeline-play")).toBeHidden();
   });
 
+  // Hidden pieces and the parked playhead still count as overflow: once they
+  // sat past the column's edge and the phone page scrolled sideways.
+  test("never makes the page wider than the screen", async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await openBuilder(page);
+    const overflow = await page.evaluate(
+      () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+    );
+    expect(overflow).toBeLessThanOrEqual(0);
+  });
+
   test("adds and removes pieces from the keyboard, and the calls follow", async ({ page }) => {
     await page.emulateMedia({ reducedMotion: "reduce" });
     const root = await openBuilder(page);

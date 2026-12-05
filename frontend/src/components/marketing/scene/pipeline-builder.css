@@ -70,17 +70,16 @@
     transform var(--duration-base) var(--motion-ease-emphasized),
     visibility 0s linear 0s;
 }
+/* Scaled, never shifted sideways: a hidden piece still counts as overflow, and
+   one pushed past the column's edge widened the whole page on a phone. */
 .pipe-slot[data-on="false"] .pipe-piece {
   visibility: hidden;
   opacity: 0;
-  transform: translateX(-16px);
+  transform: scale(0.96);
   transition:
     opacity var(--duration-fast) var(--motion-ease-exit),
     transform var(--duration-fast) var(--motion-ease-exit),
     visibility 0s linear var(--duration-fast);
-}
-.pipe-out .pipe-slot[data-on="false"] .pipe-piece {
-  transform: translateX(16px);
 }
 .pipe-piece-name {
   grid-area: name;
@@ -434,25 +433,29 @@
 .pipe-tick[data-run][data-landed="true"] {
   background: var(--foreground);
 }
-/* The day's playhead: one line over every track, moved by the clock. */
+/* The day's playhead: one line over every track, moved by the clock. The
+   frame clips what moves inside it — at 24:00 the mover sits a whole track to
+   the right, and even hidden it would otherwise widen the page. */
 .pipe-playhead {
   position: absolute;
   top: -4px;
   bottom: -4px;
-  left: calc(var(--pipe-name-w) + 10px);
-  right: 0;
+  left: calc(var(--pipe-name-w) + 8px);
+  right: -2px;
+  overflow: hidden;
   pointer-events: none;
-  /* A fraction of its own width, which is the track's: no layout per frame. */
-  transform: translateX(calc(var(--pipe-hour) * 100%));
 }
 .pipe-playhead::before {
   content: "";
   position: absolute;
   top: 0;
   bottom: 0;
-  left: -1px;
-  width: 2px;
-  background: var(--brand);
+  left: 2px;
+  right: 2px;
+  border-left: 2px solid var(--brand);
+  margin-left: -1px;
+  /* A fraction of its own width, which is the track's: no layout per frame. */
+  transform: translateX(calc(var(--pipe-hour) * 100%));
 }
 .pipe:not([data-playing="true"]) .pipe-playhead {
   visibility: hidden;

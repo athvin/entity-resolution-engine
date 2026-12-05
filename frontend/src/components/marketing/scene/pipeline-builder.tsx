@@ -159,9 +159,10 @@ export function PipelineBuilder() {
   const list = calls(pipeline);
   const sourceCount = Object.keys(pipeline.sources).length;
 
-  const change = (next: Pipeline, focus: string) => {
+  /** Apply one edit to the latest pipeline (never a render's stale copy), then move focus. */
+  const change = (edit: (current: Pipeline) => Pipeline, focus: string) => {
     focusNext.current = focus;
-    setPipeline(next);
+    setPipeline(edit);
   };
 
   return (
@@ -228,7 +229,10 @@ export function PipelineBuilder() {
                       className="pipe-remove"
                       aria-label={`Remove ${spec.label} as a source`}
                       onClick={() => {
-                        change(withoutSource(pipeline, spec.key), `pipe-add-${spec.key}`);
+                        change(
+                          (current) => withoutSource(current, spec.key),
+                          `pipe-add-${spec.key}`,
+                        );
                       }}
                     >
                       <Minus aria-hidden="true" />
@@ -249,7 +253,7 @@ export function PipelineBuilder() {
                     inert={on}
                     aria-hidden={on}
                     onClick={() => {
-                      change(withSource(pipeline, spec.key), `pipe-remove-${spec.key}`);
+                      change((current) => withSource(current, spec.key), `pipe-remove-${spec.key}`);
                     }}
                   >
                     <Plus aria-hidden="true" />
@@ -338,7 +342,10 @@ export function PipelineBuilder() {
                       className="pipe-remove"
                       aria-label={`Remove ${spec.label} as a destination`}
                       onClick={() => {
-                        change(withoutDestination(pipeline, spec.key), `pipe-add-${spec.key}`);
+                        change(
+                          (current) => withoutDestination(current, spec.key),
+                          `pipe-add-${spec.key}`,
+                        );
                       }}
                     >
                       <Minus aria-hidden="true" />
@@ -353,7 +360,10 @@ export function PipelineBuilder() {
                     inert={on}
                     aria-hidden={on}
                     onClick={() => {
-                      change(withDestination(pipeline, spec.key), `pipe-remove-${spec.key}`);
+                      change(
+                        (current) => withDestination(current, spec.key),
+                        `pipe-remove-${spec.key}`,
+                      );
                     }}
                   >
                     <Plus aria-hidden="true" />
