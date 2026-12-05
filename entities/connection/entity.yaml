@@ -1,0 +1,87 @@
+kind: entity
+version: 1
+name: connection
+relation: connections
+description: "An org's connection to an external system — a credential and an endpoint, plus the directions it may carry data in — set up once and attached to any number of datasets. Provider-agnostic: what a provider adds (Salesforce's OAuth credential, S3's role to assume) is either non-secret `settings` here or a provider-detail row this one points at. A Salesforce connection SHARES its id with its `salesforce_connections` row, so every extract job, cursor, writeback policy and delegated grant that names the old id names this connection unchanged. Not history: true, for the reason salesforce_connection gives — the row is safe today, but a provider that stores a secret reference here must not have it copied into an append-only companion."
+key: [id]
+# No natural_key: it would render as a table-wide UNIQUE (org_id, name), and a
+# retired connection would then hold its name forever. Uniqueness is among
+# ACTIVE connections — the partial index below.
+generate:
+  stores: [postgres]
+  languages: [rust]
+columns:
+  - name: id
+    type: varchar
+    nullable: false
+    description: "UUIDv7, minted by the application. For a Salesforce connection, the same id as its salesforce_connections row."
+  - name: org_id
+    type: varchar
+    nullable: false
+    references: { relation: orgs, column: id }
+    description: "The tenant that owns the connection; every read is scoped by it."
+  - name: name
+    type: varchar
+    nullable: false
+    description: "The handle, unique per org among active connections — what a binding or an operator names."
+  - name: display_name
+    type: varchar
+    description: "A human label for the app; NULL shows the name."
+  - name: provider
+    type: varchar
+    nullable: false
+    description: "Which external system: s3 or salesforce today (sftp and https later). Validated in the handler rather than by accepted_values, because a CHECK constraint would make adding a provider a schema change."
+  - name: directions
+    type: json
+    nullable: false
+    default: "'[]'::jsonb"
+    description: "The directions this connection may carry: a subset of [\"ingress\", \"egress\"] the provider supports. A binding is refused for a direction not listed."
+  - name: settings
+    type: json
+    nullable: false
+    default: "'{}'::jsonb"
+    description: "The provider's NON-secret settings (S3: bucket, prefix, region, role_arn, external_id). Empty for Salesforce, whose settings live on the provider-detail row. Never a credential."
+  - name: salesforce_connection_id
+    type: varchar
+    references: { relation: salesforce_connections, column: id }
+    description: "The provider-detail row for a Salesforce connection (equal to id); NULL for every other provider."
+  - name: secret_ref
+    visibility: internal
+    type: varchar
+    description: "Where this connection's credential lives — a pointer, never the credential. `salesforce_connections` for Salesforce (the client secret stays on the detail row under its own discipline); NULL for S3, which holds no shared secret: access is by assuming the customer's role with the external id."
+  - name: last_checked_at
+    type: timestamp
+    description: "When POST …/test last ran against this connection."
+  - name: last_check_ok
+    type: boolean
+    description: "Whether that test succeeded."
+  - name: last_check_detail
+    type: varchar
+    description: "What that test found, in words. Built from status codes and error classes, never from a credential or a raw provider response body."
+  - name: active
+    type: boolean
+    nullable: false
+    default: "true"
+    description: "Whether the connection may be used. Deletion is deactivation, so a past job's connection_id still resolves to what it ran under."
+  - name: created_at
+    type: timestamp
+    nullable: false
+    default: "now()"
+    volatile: true
+    description: "When the connection was created."
+  - name: updated_at
+    type: timestamp
+    nullable: false
+    default: "now()"
+    volatile: true
+    description: "Wall-clock last-write time."
+indexes:
+  # V15: the org-scoped listing.
+  - name: connections_org
+    columns: [org_id, created_at]
+  # A name is unique among an org's ACTIVE connections, so a retired one does
+  # not hold its name forever.
+  - name: connections_org_name_active
+    columns: [org_id, name]
+    unique: true
+    where: "active"

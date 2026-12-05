@@ -1,0 +1,10 @@
+kind: statement
+operation: update
+mode: partial
+description: "Record the outcome of POST …/test. The detail is the handler's own sentence about the outcome, never a credential or a raw provider body."
+params:
+  - { name: ok, type: boolean }
+  - { name: detail, type: varchar }
+  - { name: org_id, type: varchar }
+  - { name: connection_id, type: varchar }
+returns: none

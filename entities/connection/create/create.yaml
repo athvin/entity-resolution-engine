@@ -1,0 +1,15 @@
+kind: statement
+operation: create
+mode: partial
+description: "Register a connection. For Salesforce this runs in the same transaction as the provider-detail insert, under the same id."
+params:
+  - { name: connection_id, type: varchar }
+  - { name: org_id, type: varchar }
+  - { name: name, type: varchar }
+  - { name: display_name, type: varchar, nullable: true }
+  - { name: provider, type: varchar }
+  - { name: directions, type: json }
+  - { name: settings, type: json }
+  - { name: salesforce_connection_id, type: varchar, nullable: true }
+  - { name: secret_ref, type: varchar, nullable: true }
+returns: none

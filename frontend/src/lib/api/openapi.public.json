@@ -701,7 +701,7 @@
     },
     "/v1/orgs/{org}/connections": {
       "get": {
-        "summary": "list an org's active Salesforce connections",
+        "summary": "list an org's active connections, every provider",
         "operationId": "get_orgs_by_org_connections",
         "parameters": [
           {
@@ -721,7 +721,7 @@
                 "schema": {
                   "type": "array",
                   "items": {
-                    "$ref": "#/components/schemas/SalesforceConnectionItem"
+                    "$ref": "#/components/schemas/ConnectionItem"
                   }
                 }
               }
@@ -770,7 +770,7 @@
         ]
       },
       "post": {
-        "summary": "register a Salesforce connection",
+        "summary": "register a connection",
         "operationId": "post_orgs_by_org_connections",
         "parameters": [
           {
@@ -788,10 +788,7 @@
               "schema": {
                 "type": "object",
                 "required": [
-                  "name",
-                  "instance_url",
-                  "client_id",
-                  "client_secret"
+                  "name"
                 ],
                 "properties": {
                   "api_version": {
@@ -815,16 +812,78 @@
                     ]
                   },
                   "client_id": {
-                    "type": "string"
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
                   },
                   "client_secret": {
-                    "type": "string"
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "directions": {
+                    "anyOf": [
+                      {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "display_name": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
                   },
                   "instance_url": {
-                    "type": "string"
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
                   },
                   "name": {
                     "type": "string"
+                  },
+                  "provider": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "settings": {
+                    "anyOf": [
+                      {},
+                      {
+                        "type": "null"
+                      }
+                    ]
                   }
                 },
                 "additionalProperties": false
@@ -835,19 +894,18 @@
         },
         "responses": {
           "2XX": {
-            "description": "Successful response. Payload types are described only at envelope granularity.",
+            "description": "Successful response.",
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "properties": {
-                    "active": {},
-                    "api_version": {},
-                    "auth_kind": {},
-                    "id": {},
-                    "instance_url": {},
-                    "name": {}
-                  }
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/SalesforceConnectionItem"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ConnectionItem"
+                    }
+                  ]
                 }
               }
             }
@@ -902,8 +960,82 @@
       }
     },
     "/v1/orgs/{org}/connections/{connection_id}": {
+      "get": {
+        "summary": "one connection",
+        "operationId": "get_orgs_by_org_connections_by_connection_id",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "connection_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "2XX": {
+            "description": "Successful response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectionItem"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "501": {
+            "$ref": "#/components/responses/Error501"
+          },
+          "default": {
+            "description": "Application error. Request-extractor or infrastructure rejections may use a different body.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "detail"
+                  ],
+                  "properties": {
+                    "detail": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": [
+              "viewer"
+            ]
+          }
+        ]
+      },
       "delete": {
-        "summary": "retire a Salesforce connection",
+        "summary": "retire a connection",
         "operationId": "delete_orgs_by_org_connections_by_connection_id",
         "parameters": [
           {
@@ -930,6 +1062,209 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Deleted"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "501": {
+            "$ref": "#/components/responses/Error501"
+          },
+          "default": {
+            "description": "Application error. Request-extractor or infrastructure rejections may use a different body.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "detail"
+                  ],
+                  "properties": {
+                    "detail": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": [
+              "admin"
+            ]
+          }
+        ]
+      },
+      "patch": {
+        "summary": "change a connection's label, directions or — for S3 — settings",
+        "operationId": "patch_orgs_by_org_connections_by_connection_id",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "connection_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "directions": {
+                    "anyOf": [
+                      {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "display_name": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "settings": {
+                    "anyOf": [
+                      {},
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "2XX": {
+            "description": "Successful response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectionItem"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "501": {
+            "$ref": "#/components/responses/Error501"
+          },
+          "default": {
+            "description": "Application error. Request-extractor or infrastructure rejections may use a different body.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "detail"
+                  ],
+                  "properties": {
+                    "detail": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": [
+              "admin"
+            ]
+          }
+        ]
+      }
+    },
+    "/v1/orgs/{org}/connections/{connection_id}/test": {
+      "post": {
+        "summary": "test a connection",
+        "operationId": "post_orgs_by_org_connections_by_connection_id_test",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "connection_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "2XX": {
+            "description": "Successful response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectionTested"
                 }
               }
             }
@@ -16052,6 +16387,119 @@
           }
         }
       },
+      "ConnectionItem": {
+        "type": "object",
+        "description": "One connection, without its credentials.",
+        "required": [
+          "id",
+          "name",
+          "active",
+          "provider",
+          "directions",
+          "settings",
+          "created_at"
+        ],
+        "properties": {
+          "active": {
+            "type": "boolean"
+          },
+          "api_version": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Salesforce only: the REST version segment."
+          },
+          "auth_kind": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Salesforce only: the OAuth flow."
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "directions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "What this connection may carry: `ingress`, `egress` or both."
+          },
+          "display_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The human label, when one was given."
+          },
+          "id": {
+            "type": "string"
+          },
+          "instance_url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Salesforce only (`null` otherwise): the My Domain URL. The listing\nserved exactly these Salesforce fields before connections were\ngeneric, so they stay where its clients read them; `settings` carries\nthem too."
+          },
+          "last_check_detail": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What it found."
+          },
+          "last_check_ok": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Whether it succeeded."
+          },
+          "last_checked_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When `POST …/test` last ran."
+          },
+          "name": {
+            "type": "string"
+          },
+          "provider": {
+            "type": "string",
+            "description": "`s3` or `salesforce`."
+          },
+          "settings": {
+            "description": "The provider's non-secret settings. Never a credential."
+          }
+        }
+      },
+      "ConnectionTested": {
+        "type": "object",
+        "description": "`POST /v1/orgs/{org}/connections/{connection_id}/test`: what the test found.",
+        "required": [
+          "id",
+          "ok",
+          "detail"
+        ],
+        "properties": {
+          "detail": {
+            "type": "string",
+            "description": "What happened, in words: statuses and error classes, never a\ncredential or a raw provider response."
+          },
+          "id": {
+            "type": "string"
+          },
+          "ok": {
+            "type": "boolean"
+          }
+        }
+      },
       "ContradictionItem": {
         "type": "object",
         "description": "One CONTRADICTION-1 finding: a `never` pair forced together by `always`\nrules, so the next reconcile cannot honour both.",
@@ -20173,7 +20621,7 @@
       },
       "SalesforceConnectionItem": {
         "type": "object",
-        "description": "One Salesforce connection, without its credentials.",
+        "description": "One Salesforce connection, without its credentials: the answer to the\nSalesforce registration body this route took before connections were\ngeneric, kept exactly so a client written against it sees no change.",
         "required": [
           "id",
           "name",

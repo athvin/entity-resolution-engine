@@ -256,6 +256,17 @@ fn token(http: &reqwest::blocking::Client, conn: &Connection) -> Result<String, 
         .ok_or_else(|| SfError::Protocol("the token response carries no access_token".to_string()))
 }
 
+/// Exchange the connection's client-credentials pair for a token and discard
+/// it: the connection test (#1604). Blocking, like every call here.
+///
+/// # Errors
+/// Pre-sorted by [`SfError`]: a refused credential is [`SfError::Auth`],
+/// an unreachable instance [`SfError::Transient`].
+pub fn check_token(conn: &Connection) -> Result<(), SfError> {
+    let http = http()?;
+    token(&http, conn).map(|_| ())
+}
+
 /// Run `soql` as a Bulk API 2.0 query job and append every result row to
 /// `writer` in `columns` order; the header row is written by the CALLER, so a
 /// retry that truncates and rewrites the file owns the whole layout.

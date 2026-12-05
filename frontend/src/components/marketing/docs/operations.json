@@ -29,7 +29,7 @@
     "params": ["org", "connection_id"],
     "body": null,
     "needs_body": false,
-    "summary": "retire a Salesforce connection",
+    "summary": "retire a connection",
     "response": null
   },
   {
@@ -230,8 +230,19 @@
     "params": ["org"],
     "body": null,
     "needs_body": false,
-    "summary": "list an org's active Salesforce connections",
+    "summary": "list an org's active connections, every provider",
     "response": { "envelope": "bare" }
+  },
+  {
+    "id": "get_orgs_by_org_connections_by_connection_id",
+    "method": "GET",
+    "path": "/v1/orgs/{org}/connections/{connection_id}",
+    "role": "viewer",
+    "params": ["org", "connection_id"],
+    "body": null,
+    "needs_body": false,
+    "summary": "one connection",
+    "response": { "envelope": "scalar" }
   },
   {
     "id": "get_orgs_by_org_connections_by_connection_id_writeback_authorization",
@@ -976,6 +987,26 @@
     "response": null
   },
   {
+    "id": "patch_orgs_by_org_connections_by_connection_id",
+    "method": "PATCH",
+    "path": "/v1/orgs/{org}/connections/{connection_id}",
+    "role": "admin",
+    "params": ["org", "connection_id"],
+    "body": {
+      "type": "object",
+      "properties": {
+        "display_name": { "type": "string" },
+        "directions": { "type": "array", "items": { "type": "string" } },
+        "settings": {}
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "needs_body": false,
+    "summary": "change a connection's label, directions or — for S3 — settings",
+    "response": null
+  },
+  {
     "id": "patch_orgs_by_org_datasets_by_ds",
     "method": "PATCH",
     "path": "/v1/orgs/{org}/datasets/{ds}",
@@ -1086,17 +1117,32 @@
       "type": "object",
       "properties": {
         "name": { "type": "string" },
+        "provider": { "type": "string" },
+        "display_name": { "type": "string" },
+        "directions": { "type": "array", "items": { "type": "string" } },
+        "settings": {},
         "instance_url": { "type": "string" },
         "client_id": { "type": "string" },
         "client_secret": { "type": "string" },
         "auth_kind": { "type": "string" },
         "api_version": { "type": "string" }
       },
-      "required": ["name", "instance_url", "client_id", "client_secret"],
+      "required": ["name"],
       "additionalProperties": false
     },
     "needs_body": false,
-    "summary": "register a Salesforce connection",
+    "summary": "register a connection",
+    "response": null
+  },
+  {
+    "id": "post_orgs_by_org_connections_by_connection_id_test",
+    "method": "POST",
+    "path": "/v1/orgs/{org}/connections/{connection_id}/test",
+    "role": "admin",
+    "params": ["org", "connection_id"],
+    "body": null,
+    "needs_body": false,
+    "summary": "test a connection",
     "response": null
   },
   {

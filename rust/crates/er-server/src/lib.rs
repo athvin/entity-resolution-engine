@@ -32,6 +32,7 @@
 
 pub mod api_check;
 pub mod config_check;
+pub mod connections;
 pub mod cost_aws;
 pub mod cost_roll;
 pub mod cron;
@@ -15209,153 +15210,190 @@ async fn delete_webhook(
     }
 }
 
+/// `POST /v1/orgs/{org}/connections`.
+///
+/// One body for every provider. Without `provider` it is the Salesforce
+/// registration this route took before connections were generic (#1604), and
+/// is answered in that route's original shape, so a client written against it
+/// keeps working unchanged.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct SalesforceConnectionIn {
-    /// The operator's label, unique per org.
+struct ConnectionIn {
+    /// The handle, unique among the org's active connections.
     name: String,
-    /// The Salesforce My Domain base URL, https.
-    instance_url: String,
-    /// The connected app's consumer key.
-    client_id: String,
-    /// The connected app's consumer secret.
-    client_secret: String,
-    /// The OAuth flow; only `client_credentials` today, which is also the default.
+    /// `s3` or `salesforce`. Omitted: a Salesforce registration in the
+    /// original shape.
+    #[serde(default)]
+    provider: Option<String>,
+    /// A human label; omitted, the app shows `name`.
+    #[serde(default)]
+    display_name: Option<String>,
+    /// A subset of `ingress`, `egress`; omitted, everything the provider carries.
+    #[serde(default)]
+    directions: Option<Vec<String>>,
+    /// The provider's non-secret settings. S3: `bucket`, `prefix`, `region`,
+    /// `role_arn` and optionally `external_id` (generated when omitted).
+    /// Salesforce takes its settings as the top-level fields below.
+    #[serde(default)]
+    settings: Option<Value>,
+    /// Salesforce: the My Domain base URL, https.
+    #[serde(default)]
+    instance_url: Option<String>,
+    /// Salesforce: the connected app's consumer key.
+    #[serde(default)]
+    client_id: Option<String>,
+    /// Salesforce: the connected app's consumer secret. Stored, never returned.
+    #[serde(default)]
+    client_secret: Option<String>,
+    /// Salesforce: the OAuth flow; only `client_credentials`, the default.
     #[serde(default)]
     auth_kind: Option<String>,
-    /// The REST API version segment, e.g. `v62.0`; defaulted when omitted.
+    /// Salesforce: the REST API version segment, e.g. `v62.0`; defaulted.
     #[serde(default)]
     api_version: Option<String>,
 }
 
-/// The REST version a connection gets when the caller does not pin one.
+/// `PATCH /v1/orgs/{org}/connections/{connection_id}`.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ConnectionPatchIn {
+    /// A new label; an empty string clears it.
+    #[serde(default)]
+    display_name: Option<String>,
+    /// A new direction list, validated against the provider and the
+    /// connection's bindings.
+    #[serde(default)]
+    directions: Option<Vec<String>>,
+    /// Replacement provider settings (s3 only), validated whole. An omitted
+    /// `external_id` keeps the current one, because the customer's trust
+    /// policy already names it.
+    #[serde(default)]
+    settings: Option<Value>,
+}
+
+/// One connection, without its credentials.
+#[derive(Debug, PartialEq, Serialize, utoipa::ToSchema)]
+struct ConnectionItem {
+    id: String,
+    name: String,
+    /// Salesforce only (`null` otherwise): the My Domain URL. The listing
+    /// served exactly these Salesforce fields before connections were
+    /// generic, so they stay where its clients read them; `settings` carries
+    /// them too.
+    instance_url: Option<String>,
+    /// Salesforce only: the OAuth flow.
+    auth_kind: Option<String>,
+    /// Salesforce only: the REST version segment.
+    api_version: Option<String>,
+    active: bool,
+    /// The human label, when one was given.
+    display_name: Option<String>,
+    /// `s3` or `salesforce`.
+    provider: String,
+    /// What this connection may carry: `ingress`, `egress` or both.
+    directions: Vec<String>,
+    /// The provider's non-secret settings. Never a credential.
+    settings: Value,
+    /// When `POST …/test` last ran.
+    last_checked_at: Option<chrono::DateTime<chrono::Utc>>,
+    /// Whether it succeeded.
+    last_check_ok: Option<bool>,
+    /// What it found.
+    last_check_detail: Option<String>,
+    created_at: chrono::DateTime<chrono::Utc>,
+}
+
+/// `POST /v1/orgs/{org}/connections/{connection_id}/test`: what the test found.
+#[derive(Debug, PartialEq, Serialize, utoipa::ToSchema)]
+struct ConnectionTested {
+    id: String,
+    ok: bool,
+    /// What happened, in words: statuses and error classes, never a
+    /// credential or a raw provider response.
+    detail: String,
+}
+
+/// The REST version a Salesforce connection gets when the caller does not pin one.
 const DEFAULT_SF_API_VERSION: &str = "v62.0";
 
-/// Admin+: register a Salesforce connection (`POST /v1/orgs/{org}/connections`).
-/// The client secret is stored for the extract job's client-credentials flow
-/// and is never returned by any endpoint — not even this one's 201, which
-/// echoes only the non-secret half (the caller already holds the secret; an
-/// echo would be one more place it lands).
-async fn create_salesforce_connection(
-    principal: Principal,
-    State(state): State<AppState>,
-    Path(org): Path<String>,
-    Json(body): Json<SalesforceConnectionIn>,
-) -> impl IntoResponse {
-    if let Err(e) = guard(&principal, &org, Role::Admin) {
-        return e.into_response();
-    }
-    for (field, value) in [
-        ("name", &body.name),
-        ("instance_url", &body.instance_url),
-        ("client_id", &body.client_id),
-        ("client_secret", &body.client_secret),
-    ] {
-        if value.trim().is_empty() {
-            return detail_err(
-                StatusCode::UNPROCESSABLE_ENTITY,
-                format!("{field} is required"),
-            );
+impl ConnectionItem {
+    /// The API form of `row`. `sf` is its provider-detail row when the
+    /// connection is Salesforce; its settings are read from there, never
+    /// stored twice.
+    fn from_rows(
+        row: &er_entities::connection::Connection,
+        sf: Option<&pg::SalesforceConnectionRow>,
+    ) -> Self {
+        let directions = row
+            .directions
+            .as_array()
+            .map(|a| {
+                a.iter()
+                    .filter_map(|d| d.as_str().map(str::to_string))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let settings = match sf {
+            Some(s) => {
+                connections::salesforce_settings(&s.instance_url, &s.auth_kind, &s.api_version)
+            }
+            None => row.settings.clone(),
+        };
+        Self {
+            id: row.id.clone(),
+            name: row.name.clone(),
+            instance_url: sf.map(|s| s.instance_url.clone()),
+            auth_kind: sf.map(|s| s.auth_kind.clone()),
+            api_version: sf.map(|s| s.api_version.clone()),
+            active: row.active,
+            display_name: row.display_name.clone(),
+            provider: row.provider.clone(),
+            directions,
+            settings,
+            last_checked_at: row.last_checked_at,
+            last_check_ok: row.last_check_ok,
+            last_check_detail: row.last_check_detail.clone(),
+            created_at: row.created_at,
         }
-    }
-    let auth_kind = body.auth_kind.as_deref().unwrap_or("client_credentials");
-    if auth_kind != "client_credentials" {
-        return detail_err(
-            StatusCode::UNPROCESSABLE_ENTITY,
-            format!(
-                "auth_kind {auth_kind:?} is not supported; the extract job is headless, so \
-                 only client_credentials is"
-            ),
-        );
-    }
-    let api_version = body
-        .api_version
-        .as_deref()
-        .unwrap_or(DEFAULT_SF_API_VERSION);
-    if !api_version
-        .strip_prefix('v')
-        .is_some_and(|rest| rest.chars().all(|c| c.is_ascii_digit() || c == '.'))
-    {
-        return detail_err(
-            StatusCode::UNPROCESSABLE_ENTITY,
-            format!("api_version {api_version:?} is not a version segment like v62.0"),
-        );
-    }
-    // The outbound-URL guard, exactly as webhook registration runs it: the
-    // extract pod will POST this tenant-supplied URL with credentials attached,
-    // so an internal or metadata address must be refused before it reaches the
-    // table. The work-order resolver re-checks, because DNS can change.
-    if let Err(rejection) = urlguard::check(&body.instance_url, urlguard::Egress::Guarded).await {
-        return detail_err(StatusCode::UNPROCESSABLE_ENTITY, rejection.to_string());
-    }
-    let Some(dsn) = &state.dsn else {
-        return detail_err(StatusCode::NOT_IMPLEMENTED, "connections require Postgres");
-    };
-    let client = match connect_pg(dsn).await {
-        Ok(c) => c,
-        Err(r) => return *r,
-    };
-    let org_row = match org_or_404(&client, &org).await {
-        Ok(r) => r,
-        Err(r) => return *r,
-    };
-    match pg::list_salesforce_connections(&client, &org_row.id).await {
-        Ok(rows) if rows.iter().any(|c| c.name == body.name) => {
-            return detail_err(
-                StatusCode::CONFLICT,
-                format!("a connection named {:?} already exists", body.name),
-            );
-        }
-        Ok(_) => {}
-        Err(e) => return pg_err(e),
-    }
-    match pg::create_salesforce_connection(
-        &client,
-        &org_row.id,
-        &body.name,
-        &body.instance_url,
-        auth_kind,
-        &body.client_id,
-        &body.client_secret,
-        api_version,
-    )
-    .await
-    {
-        Ok(connection_id) => {
-            // The audit detail names the connection and its URL — never the
-            // secret, the key.issue rule.
-            let _ = pg::audit(
-                &client,
-                &principal.actor,
-                Some(&org),
-                None,
-                "connection.create",
-                &json!({
-                    "connection_id": connection_id,
-                    "name": body.name,
-                    "instance_url": body.instance_url,
-                    "auth_kind": auth_kind,
-                }),
-            )
-            .await;
-            (
-                StatusCode::CREATED,
-                Json(json!({
-                    "id": connection_id,
-                    "name": body.name,
-                    "instance_url": body.instance_url,
-                    "auth_kind": auth_kind,
-                    "api_version": api_version,
-                    "active": true,
-                })),
-            )
-                .into_response()
-        }
-        Err(e) => pg_err(e),
     }
 }
 
-/// One Salesforce connection, without its credentials.
+/// One org's connection by id, with its Salesforce detail, or the 404 a
+/// missing — or another org's — id gets.
+async fn connection_or_404(
+    client: &tokio_postgres::Client,
+    org_row: &pg::OrgDetail,
+    connection_id: &str,
+) -> Result<
+    (
+        er_entities::connection::Connection,
+        Option<pg::SalesforceConnectionRow>,
+    ),
+    Box<axum::response::Response>,
+> {
+    let row = match pg::get_connection(client, &org_row.id, connection_id).await {
+        Ok(Some(row)) => row,
+        Ok(None) => {
+            return Err(Box::new(detail_err(
+                StatusCode::NOT_FOUND,
+                format!("no connection '{connection_id}' in org '{}'", org_row.name),
+            )));
+        }
+        Err(e) => return Err(Box::new(pg_err(e))),
+    };
+    let sf = match row.salesforce_connection_id.as_deref() {
+        None => None,
+        Some(_) => match pg::list_salesforce_connections(client, &org_row.id).await {
+            Ok(rows) => rows.into_iter().find(|s| s.id == row.id),
+            Err(e) => return Err(Box::new(pg_err(e))),
+        },
+    };
+    Ok((row, sf))
+}
+
+/// One Salesforce connection, without its credentials: the answer to the
+/// Salesforce registration body this route took before connections were
+/// generic, kept exactly so a client written against it sees no change.
 #[derive(Debug, PartialEq, Serialize, utoipa::ToSchema)]
 struct SalesforceConnectionItem {
     id: String,
@@ -15379,9 +15417,305 @@ impl From<&pg::SalesforceConnectionRow> for SalesforceConnectionItem {
     }
 }
 
-/// Viewer+: list an org's active Salesforce connections
-/// (`GET /v1/orgs/{org}/connections`); the client secret is never listed.
-async fn salesforce_connections_index(
+/// A validated registration, ready to write.
+enum NewConnection {
+    S3(connections::S3Settings),
+    Salesforce {
+        instance_url: String,
+        client_id: String,
+        client_secret: String,
+        auth_kind: String,
+        api_version: String,
+    },
+}
+
+/// Validate a registration body for `provider` without touching the
+/// database. Each provider's fields are refused on the other, so a body that
+/// mixes them fails loudly instead of half-applying.
+async fn validate_new_connection(
+    provider: connections::Provider,
+    body: &ConnectionIn,
+) -> Result<NewConnection, Box<axum::response::Response>> {
+    let unprocessable = |msg: String| Box::new(detail_err(StatusCode::UNPROCESSABLE_ENTITY, msg));
+    match provider {
+        connections::Provider::S3 => {
+            let salesforce_fields = [
+                ("instance_url", body.instance_url.is_some()),
+                ("client_id", body.client_id.is_some()),
+                ("client_secret", body.client_secret.is_some()),
+                ("auth_kind", body.auth_kind.is_some()),
+                ("api_version", body.api_version.is_some()),
+            ];
+            if let Some((field, _)) = salesforce_fields.iter().find(|(_, set)| *set) {
+                return Err(unprocessable(format!(
+                    "{field} is a salesforce field; an s3 connection takes bucket, prefix, \
+                     region, role_arn and external_id under settings, and no credential"
+                )));
+            }
+            let Some(settings) = &body.settings else {
+                return Err(unprocessable(
+                    "settings is required for an s3 connection (bucket, region, role_arn)".into(),
+                ));
+            };
+            connections::s3_settings(settings, None)
+                .map(NewConnection::S3)
+                .map_err(unprocessable)
+        }
+        connections::Provider::Salesforce => {
+            if body.settings.is_some() {
+                return Err(unprocessable(
+                    "a salesforce connection takes instance_url, client_id, client_secret, \
+                     auth_kind and api_version at the top level, not under settings"
+                        .into(),
+                ));
+            }
+            let mut required = Vec::new();
+            for (field, value) in [
+                ("instance_url", &body.instance_url),
+                ("client_id", &body.client_id),
+                ("client_secret", &body.client_secret),
+            ] {
+                match value.as_deref().map(str::trim) {
+                    Some(v) if !v.is_empty() => required.push(v.to_string()),
+                    _ => return Err(unprocessable(format!("{field} is required"))),
+                }
+            }
+            let auth_kind = body
+                .auth_kind
+                .clone()
+                .unwrap_or_else(|| "client_credentials".to_string());
+            if auth_kind != "client_credentials" {
+                return Err(unprocessable(format!(
+                    "auth_kind {auth_kind:?} is not supported; the extract job is headless, so \
+                     only client_credentials is"
+                )));
+            }
+            let api_version = body
+                .api_version
+                .clone()
+                .unwrap_or_else(|| DEFAULT_SF_API_VERSION.to_string());
+            if !api_version
+                .strip_prefix('v')
+                .is_some_and(|rest| rest.chars().all(|c| c.is_ascii_digit() || c == '.'))
+            {
+                return Err(unprocessable(format!(
+                    "api_version {api_version:?} is not a version segment like v62.0"
+                )));
+            }
+            // The outbound-URL guard: the extract pod will POST this
+            // tenant-supplied URL with credentials attached, so an internal or
+            // metadata address is refused before it reaches the table. The
+            // work-order resolver and the connection test re-check, because
+            // DNS can change.
+            if let Err(rejection) = urlguard::check(&required[0], urlguard::Egress::Guarded).await {
+                return Err(unprocessable(rejection.to_string()));
+            }
+            let mut required = required.into_iter();
+            Ok(NewConnection::Salesforce {
+                instance_url: required.next().unwrap_or_default(),
+                client_id: required.next().unwrap_or_default(),
+                client_secret: required.next().unwrap_or_default(),
+                auth_kind,
+                api_version,
+            })
+        }
+    }
+}
+
+/// Admin+: register a connection (`POST /v1/orgs/{org}/connections`).
+///
+/// One route for every provider. A body without `provider` is the Salesforce
+/// registration this route took before connections were generic, answered in
+/// that original shape; a body naming its provider is answered with the
+/// connection. A credential is stored and never returned by any endpoint — not
+/// even this one's 201 (the caller already holds it; an echo would be one more
+/// place it lands). An S3 connection holds no credential at all: this system
+/// assumes the customer's role with the external id the 201 shows.
+async fn create_connection(
+    principal: Principal,
+    State(state): State<AppState>,
+    Path(org): Path<String>,
+    Json(body): Json<ConnectionIn>,
+) -> impl IntoResponse {
+    if let Err(e) = guard(&principal, &org, Role::Admin) {
+        return e.into_response();
+    }
+    let name = body.name.trim().to_string();
+    if name.is_empty() {
+        return detail_err(StatusCode::UNPROCESSABLE_ENTITY, "name is required");
+    }
+    let original_shape = body.provider.is_none();
+    let provider = match body.provider.as_deref().map(connections::Provider::parse) {
+        None => connections::Provider::Salesforce,
+        Some(Ok(p)) => p,
+        Some(Err(msg)) => return detail_err(StatusCode::UNPROCESSABLE_ENTITY, msg),
+    };
+    let directions = match connections::directions(provider, body.directions.as_deref()) {
+        Ok(d) => d,
+        Err(msg) => return detail_err(StatusCode::UNPROCESSABLE_ENTITY, msg),
+    };
+    let display_name = body
+        .display_name
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    let new = match validate_new_connection(provider, &body).await {
+        Ok(n) => n,
+        Err(r) => return *r,
+    };
+    let Some(dsn) = &state.dsn else {
+        return detail_err(StatusCode::NOT_IMPLEMENTED, "connections require Postgres");
+    };
+    let mut client = match connect_pg(dsn).await {
+        Ok(c) => c,
+        Err(r) => return *r,
+    };
+    let org_row = match org_or_404(&client, &org).await {
+        Ok(r) => r,
+        Err(r) => return *r,
+    };
+    match pg::list_connections(&client, &org_row.id).await {
+        Ok(rows) if rows.iter().any(|c| c.name == name) => {
+            return detail_err(
+                StatusCode::CONFLICT,
+                format!("a connection named {name:?} already exists"),
+            );
+        }
+        Ok(_) => {}
+        Err(e) => return pg_err(e),
+    }
+    let _ = pg::set_actor(&client, &principal.actor).await;
+    let tx = match client.transaction().await {
+        Ok(tx) => tx,
+        Err(e) => return pg_err(e),
+    };
+    let directions_json = json!(directions);
+    let created = match &new {
+        NewConnection::Salesforce {
+            instance_url,
+            client_id,
+            client_secret,
+            auth_kind,
+            api_version,
+        } => {
+            let id = pg::create_salesforce_connection(
+                &tx,
+                &org_row.id,
+                &name,
+                instance_url,
+                auth_kind,
+                client_id,
+                client_secret,
+                api_version,
+            )
+            .await;
+            // The detail insert wrote the provider defaults; apply what the
+            // caller chose, in the same transaction.
+            match id {
+                Ok(id) => er_entities::connection::update::patch(
+                    &tx,
+                    display_name.as_deref(),
+                    &directions_json,
+                    &json!({}),
+                    &org_row.id,
+                    &id,
+                )
+                .await
+                .map(|_| id),
+                Err(e) => Err(e),
+            }
+        }
+        NewConnection::S3(settings) => {
+            pg::create_connection(
+                &tx,
+                &org_row.id,
+                &name,
+                display_name.as_deref(),
+                provider,
+                &directions_json,
+                &settings.to_json(),
+            )
+            .await
+        }
+    };
+    let connection_id = match created {
+        Ok(id) => id,
+        // The active-name check above passed, so this is either a concurrent
+        // registration of the same name or, for Salesforce, the detail
+        // table's own (org, name) unique: a RETIRED Salesforce connection
+        // still holds the name there.
+        Err(e) if e.code() == Some(&tokio_postgres::error::SqlState::UNIQUE_VIOLATION) => {
+            let why = match provider {
+                connections::Provider::Salesforce => {
+                    "the name is taken, possibly by a retired Salesforce connection"
+                }
+                connections::Provider::S3 => "the name is taken",
+            };
+            return detail_err(
+                StatusCode::CONFLICT,
+                format!("{why}: choose another than {name:?}"),
+            );
+        }
+        Err(e) => return pg_err(e),
+    };
+    if let Err(e) = tx.commit().await {
+        return pg_err(e);
+    }
+    // The audit detail names the connection and where it points — never a
+    // credential, the key.issue rule.
+    let target = match &new {
+        NewConnection::Salesforce { instance_url, .. } => json!({ "instance_url": instance_url }),
+        NewConnection::S3(s) => json!({ "location": s.location(), "role_arn": s.role_arn }),
+    };
+    let _ = pg::audit(
+        &client,
+        &principal.actor,
+        Some(&org),
+        None,
+        "connection.create",
+        &json!({
+            "connection_id": connection_id,
+            "name": name,
+            "provider": provider.as_str(),
+            "target": target,
+        }),
+    )
+    .await;
+    if original_shape
+        && let NewConnection::Salesforce {
+            instance_url,
+            auth_kind,
+            api_version,
+            ..
+        } = new
+    {
+        return (
+            StatusCode::CREATED,
+            Json(SalesforceConnectionItem {
+                id: connection_id,
+                name,
+                instance_url,
+                auth_kind,
+                api_version,
+                active: true,
+            }),
+        )
+            .into_response();
+    }
+    match connection_or_404(&client, &org_row, &connection_id).await {
+        Ok((row, sf)) => (
+            StatusCode::CREATED,
+            Json::<ConnectionItem>(ConnectionItem::from_rows(&row, sf.as_ref())),
+        )
+            .into_response(),
+        Err(r) => *r,
+    }
+}
+
+/// Viewer+: list an org's active connections, every provider
+/// (`GET /v1/orgs/{org}/connections`). Credentials are never listed.
+async fn connections_index(
     principal: Principal,
     State(state): State<AppState>,
     Path(org): Path<String>,
@@ -15400,20 +15734,158 @@ async fn salesforce_connections_index(
         Ok(r) => r,
         Err(r) => return *r,
     };
-    match pg::list_salesforce_connections(&client, &org_row.id).await {
-        Ok(rows) => Json::<Vec<SalesforceConnectionItem>>(
-            rows.iter().map(SalesforceConnectionItem::from).collect(),
+    let details: std::collections::HashMap<String, pg::SalesforceConnectionRow> =
+        match pg::list_salesforce_connections(&client, &org_row.id).await {
+            Ok(rows) => rows.into_iter().map(|r| (r.id.clone(), r)).collect(),
+            Err(e) => return pg_err(e),
+        };
+    match pg::list_connections(&client, &org_row.id).await {
+        Ok(rows) => Json::<Vec<ConnectionItem>>(
+            rows.iter()
+                .map(|r| ConnectionItem::from_rows(r, details.get(&r.id)))
+                .collect(),
         )
         .into_response(),
         Err(e) => pg_err(e),
     }
 }
 
-/// Admin+: retire a Salesforce connection
-/// (`DELETE /v1/orgs/{org}/connections/{connection_id}`). Soft, like webhooks:
-/// cursors and past jobs reference the id, and a queued extract against it
-/// fails with "no longer exists" rather than resolving a dangling credential.
-async fn delete_salesforce_connection(
+/// Viewer+: one connection (`GET /v1/orgs/{org}/connections/{connection_id}`),
+/// including its last test's outcome. 404 when absent, retired or another
+/// org's.
+async fn connection_detail(
+    principal: Principal,
+    State(state): State<AppState>,
+    Path((org, connection_id)): Path<(String, String)>,
+) -> impl IntoResponse {
+    if let Err(e) = guard(&principal, &org, Role::Viewer) {
+        return e.into_response();
+    }
+    let Some(dsn) = &state.dsn else {
+        return detail_err(StatusCode::NOT_IMPLEMENTED, "connections require Postgres");
+    };
+    let client = match connect_pg(dsn).await {
+        Ok(c) => c,
+        Err(r) => return *r,
+    };
+    let org_row = match org_or_404(&client, &org).await {
+        Ok(r) => r,
+        Err(r) => return *r,
+    };
+    match connection_or_404(&client, &org_row, &connection_id).await {
+        Ok((row, sf)) => {
+            Json::<ConnectionItem>(ConnectionItem::from_rows(&row, sf.as_ref())).into_response()
+        }
+        Err(r) => *r,
+    }
+}
+
+/// Admin+: change a connection's label, directions or — for S3 — settings
+/// (`PATCH /v1/orgs/{org}/connections/{connection_id}`). The result is
+/// validated whole. A Salesforce connection's URL and credential are fixed at
+/// registration: changing them is registering a new connection.
+async fn patch_connection(
+    principal: Principal,
+    State(state): State<AppState>,
+    Path((org, connection_id)): Path<(String, String)>,
+    Json(body): Json<ConnectionPatchIn>,
+) -> impl IntoResponse {
+    if let Err(e) = guard(&principal, &org, Role::Admin) {
+        return e.into_response();
+    }
+    let Some(dsn) = &state.dsn else {
+        return detail_err(StatusCode::NOT_IMPLEMENTED, "connections require Postgres");
+    };
+    let client = match connect_pg(dsn).await {
+        Ok(c) => c,
+        Err(r) => return *r,
+    };
+    let org_row = match org_or_404(&client, &org).await {
+        Ok(r) => r,
+        Err(r) => return *r,
+    };
+    let (row, _) = match connection_or_404(&client, &org_row, &connection_id).await {
+        Ok(found) => found,
+        Err(r) => return *r,
+    };
+    let provider = match connections::Provider::parse(&row.provider) {
+        Ok(p) => p,
+        Err(msg) => return detail_err(StatusCode::CONFLICT, msg),
+    };
+    let display_name = match body.display_name.as_deref().map(str::trim) {
+        None => row.display_name.clone(),
+        Some("") => None,
+        Some(label) => Some(label.to_string()),
+    };
+    let directions = match &body.directions {
+        None => row.directions.clone(),
+        Some(requested) => match connections::directions(provider, Some(requested)) {
+            Ok(d) => json!(d),
+            Err(msg) => return detail_err(StatusCode::UNPROCESSABLE_ENTITY, msg),
+        },
+    };
+    let settings = match (provider, &body.settings) {
+        (_, None) => row.settings.clone(),
+        (connections::Provider::S3, Some(raw)) => {
+            let previous = row.settings.get("external_id").and_then(Value::as_str);
+            match connections::s3_settings(raw, previous) {
+                Ok(s) => s.to_json(),
+                Err(msg) => return detail_err(StatusCode::UNPROCESSABLE_ENTITY, msg),
+            }
+        }
+        (connections::Provider::Salesforce, Some(_)) => {
+            return detail_err(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "a Salesforce connection's instance URL and credential are fixed at \
+                 registration; register a new connection to change them",
+            );
+        }
+    };
+    let _ = pg::set_actor(&client, &principal.actor).await;
+    if let Err(e) = er_entities::connection::update::patch(
+        &client,
+        display_name.as_deref(),
+        &directions,
+        &settings,
+        &org_row.id,
+        &connection_id,
+    )
+    .await
+    {
+        return pg_err(e);
+    }
+    let _ = pg::audit(
+        &client,
+        &principal.actor,
+        Some(&org),
+        None,
+        "connection.update",
+        &json!({
+            "connection_id": connection_id,
+            "display_name": body.display_name.is_some(),
+            "directions": body.directions.is_some(),
+            "settings": body.settings.is_some(),
+        }),
+    )
+    .await;
+    match connection_or_404(&client, &org_row, &connection_id).await {
+        Ok((row, sf)) => {
+            Json::<ConnectionItem>(ConnectionItem::from_rows(&row, sf.as_ref())).into_response()
+        }
+        Err(r) => *r,
+    }
+}
+
+/// Admin+: test a connection (`POST /v1/orgs/{org}/connections/{connection_id}/test`)
+/// and record the outcome as its health.
+///
+/// S3: the regional endpoint passes the outbound-URL guard, this system
+/// assumes the customer's role with the external id, and lists one page of
+/// the prefix. Salesforce: the instance URL passes the guard and the
+/// client-credentials pair is exchanged for a token, which is discarded. The
+/// outcome is a sentence built from statuses and error classes; it never
+/// carries a credential.
+async fn test_connection(
     principal: Principal,
     State(state): State<AppState>,
     Path((org, connection_id)): Path<(String, String)>,
@@ -15432,23 +15904,130 @@ async fn delete_salesforce_connection(
         Ok(r) => r,
         Err(r) => return *r,
     };
-    match pg::delete_salesforce_connection(&client, &org_row.id, &connection_id).await {
-        Ok(deleted) => {
-            if deleted {
-                let _ = pg::audit(
-                    &client,
-                    &principal.actor,
-                    Some(&org),
-                    None,
-                    "connection.delete",
-                    &json!({ "connection_id": connection_id }),
-                )
-                .await;
+    let (row, _) = match connection_or_404(&client, &org_row, &connection_id).await {
+        Ok(found) => found,
+        Err(r) => return *r,
+    };
+    let outcome = match connections::Provider::parse(&row.provider) {
+        Ok(connections::Provider::S3) => match connections::s3_settings(&row.settings, None) {
+            Ok(settings) => connections::check_s3(&settings).await,
+            Err(msg) => connections::CheckOutcome {
+                ok: false,
+                detail: format!("the stored settings are invalid: {msg}"),
+            },
+        },
+        Ok(connections::Provider::Salesforce) => {
+            match pg::salesforce_connection_credential(&client, &org_row.id, &row.id).await {
+                Ok(Some(c)) => {
+                    connections::check_salesforce(salesforce::Connection {
+                        instance_url: c.instance_url,
+                        client_id: c.client_id,
+                        client_secret: c.client_secret,
+                        api_version: c.api_version,
+                    })
+                    .await
+                }
+                Ok(None) => connections::CheckOutcome {
+                    ok: false,
+                    detail: "the Salesforce credential no longer exists".to_string(),
+                },
+                Err(e) => return pg_err(e),
             }
-            Json(Deleted { deleted }).into_response()
         }
-        Err(e) => pg_err(e),
+        Err(msg) => connections::CheckOutcome {
+            ok: false,
+            detail: msg,
+        },
+    };
+    if let Err(e) = er_entities::connection::update::record_check(
+        &client,
+        outcome.ok,
+        &outcome.detail,
+        &org_row.id,
+        &connection_id,
+    )
+    .await
+    {
+        return pg_err(e);
     }
+    let _ = pg::audit(
+        &client,
+        &principal.actor,
+        Some(&org),
+        None,
+        "connection.test",
+        &json!({ "connection_id": connection_id, "ok": outcome.ok }),
+    )
+    .await;
+    Json(ConnectionTested {
+        id: connection_id,
+        ok: outcome.ok,
+        detail: outcome.detail,
+    })
+    .into_response()
+}
+
+/// Admin+: retire a connection
+/// (`DELETE /v1/orgs/{org}/connections/{connection_id}`). Soft, like webhooks:
+/// cursors and past jobs reference the id, and a queued extract against it
+/// fails with "no longer exists" rather than resolving a dangling credential.
+/// Refused with a 409 naming them while anything still pulls through it.
+async fn delete_connection(
+    principal: Principal,
+    State(state): State<AppState>,
+    Path((org, connection_id)): Path<(String, String)>,
+) -> impl IntoResponse {
+    if let Err(e) = guard(&principal, &org, Role::Admin) {
+        return e.into_response();
+    }
+    let Some(dsn) = &state.dsn else {
+        return detail_err(StatusCode::NOT_IMPLEMENTED, "connections require Postgres");
+    };
+    let mut client = match connect_pg(dsn).await {
+        Ok(c) => c,
+        Err(r) => return *r,
+    };
+    let org_row = match org_or_404(&client, &org).await {
+        Ok(r) => r,
+        Err(r) => return *r,
+    };
+    match pg::connection_usages(&client, &org_row.id, &connection_id).await {
+        Ok(uses) if !uses.is_empty() => {
+            return detail_err(
+                StatusCode::CONFLICT,
+                format!(
+                    "connection {connection_id} is in use by {}; remove those first",
+                    uses.join("; ")
+                ),
+            );
+        }
+        Ok(_) => {}
+        Err(e) => return pg_err(e),
+    }
+    let _ = pg::set_actor(&client, &principal.actor).await;
+    let tx = match client.transaction().await {
+        Ok(tx) => tx,
+        Err(e) => return pg_err(e),
+    };
+    let deleted = match pg::delete_connection(&tx, &org_row.id, &connection_id).await {
+        Ok(d) => d,
+        Err(e) => return pg_err(e),
+    };
+    if let Err(e) = tx.commit().await {
+        return pg_err(e);
+    }
+    if deleted {
+        let _ = pg::audit(
+            &client,
+            &principal.actor,
+            Some(&org),
+            None,
+            "connection.delete",
+            &json!({ "connection_id": connection_id }),
+        )
+        .await;
+    }
+    Json(Deleted { deleted }).into_response()
 }
 
 /// Steward+: pull an sObject from Salesforce into this dataset
@@ -18170,7 +18749,7 @@ fn build_routes(state: AppState) -> Router {
         )
         .route(
             "/v1/orgs/{org}/connections",
-            get(salesforce_connections_index).post(create_salesforce_connection),
+            get(connections_index).post(create_connection),
         )
         .route(
             "/v1/orgs/{org}/connections/{connection_id}/writeback-authorization",
@@ -18183,8 +18762,14 @@ fn build_routes(state: AppState) -> Router {
             post(complete_writeback_authorization),
         )
         .route(
+            "/v1/orgs/{org}/connections/{connection_id}/test",
+            post(test_connection),
+        )
+        .route(
             "/v1/orgs/{org}/connections/{connection_id}",
-            axum::routing::delete(delete_salesforce_connection),
+            get(connection_detail)
+                .patch(patch_connection)
+                .delete(delete_connection),
         )
         .route(
             "/v1/orgs/{org}/datasets/{ds}/extract",

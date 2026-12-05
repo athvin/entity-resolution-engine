@@ -1,0 +1,7 @@
+kind: statement
+operation: read
+mode: full
+description: "An org's active connections, oldest first."
+params:
+  - { name: org_id, type: varchar }
+returns: entity

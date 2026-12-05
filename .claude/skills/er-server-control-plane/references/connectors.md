@@ -187,6 +187,23 @@ provider-specific extraction and action boundary against the shared API product.
 
 ### 4.1 Ingress — BUILT (#512), with one recorded deviation
 
+> **Connections are generic now (#1604); `salesforce_connections` is a
+> provider-detail table, not a view.** Every provider's connection is a row of
+> `connections` (org, name, provider, directions, non-secret `settings`, last
+> test outcome), and the `/v1/orgs/{org}/connections` routes serve all of them.
+> A Salesforce connection's `connections` row **shares its id** with its
+> `salesforce_connections` row, which keeps the credential under the discipline
+> below. That is the whole reason for the choice: writeback and upsert
+> policies, delivery provenance and OAuth state all FK to
+> `salesforce_connections.id`, and every extract job and schedule names it in
+> `connection_id` — a shared id changes none of them, where a view would have
+> had to synthesise ids or move the secret. Rows that predate the generic
+> object, or that an older release registered mid-deploy, are adopted at every
+> boot (`connection/create/adopt_salesforce`). The Salesforce registration body
+> without `provider` is still accepted and answered in its original shape.
+> S3 holds no secret at all: the connection test assumes the customer's role
+> with an external id this system generates and shows.
+
 The extraction half is shipped: the `salesforce_connection` entity and its
 `/v1/orgs/{org}/connections` CRUD (admin; the secret is never listed, echoed
 or audited), the `extract` job kind (schedulable), the Bulk API 2.0 client
