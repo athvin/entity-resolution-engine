@@ -9,6 +9,7 @@ import { PRICING_CONFIG as CONFIG } from "@/lib/pricing/config";
 import { RollingFigure } from "../pricing/rolling-figure";
 import { rulerPosition } from "../pricing/ruler";
 import { ScenePlayback } from "../scene/scene-playback";
+import "../scene/scene.css";
 
 /** /pricing's calculator, opened on this record count (PricingCalculator reads it). */
 export function pricingHref(records: number) {

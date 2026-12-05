@@ -1821,8 +1821,14 @@ html:has(.marketing-story) {
   .story-price-figures {
     grid-template-columns: 1fr 1fr;
   }
+  .story-price-figures dd {
+    font-size: 18px;
+  }
   .story-price-estimate {
     grid-column: 1 / -1;
+  }
+  .story-price-estimate dd {
+    font-size: 26px;
   }
 }
 @keyframes story-price-settle {
@@ -1838,9 +1844,9 @@ html:has(.marketing-story) {
 }
 @media (prefers-reduced-motion: no-preference) {
   .story-price-marker {
-    animation: story-price-settle 1100ms 400ms var(--ease-emphasized, ease-out) backwards;
+    animation: story-price-settle 900ms 200ms var(--ease-emphasized, ease-out) backwards;
   }
   .story-price-estimate {
-    animation: story-price-rise 500ms 1400ms ease-out backwards;
+    animation: story-price-rise 400ms 900ms ease-out backwards;
   }
 }
