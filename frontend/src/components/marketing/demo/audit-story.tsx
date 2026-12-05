@@ -396,7 +396,7 @@ export function AuditStory({ onRunning }: { onRunning: (running: boolean) => voi
         it does not retrain the matching model.
       </p>
       <a href="#usage" className="story-next">
-        Next / Make it your workload <span aria-hidden="true">↓</span>
+        Next / See what it costs <span aria-hidden="true">↓</span>
       </a>
     </section>
   );

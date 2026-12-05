@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useState } from "react";
 import Link from "next/link";
 
 import { Button } from "@/components/ui/button";
@@ -163,6 +163,19 @@ export function PricingCalculator() {
   const [support, setSupport] = useState(false);
   const [metric, setMetric] = useState<GridMetric>("perYear");
 
+  // Opened from home's price (`/pricing?records=<n>#calculator`): start on the
+  // visitor's count. Read in the browser, after hydration, because the page is
+  // force-static and has no request to read it from; a value that is not a
+  // count leaves the default.
+  useEffect(() => {
+    const opened = new URLSearchParams(window.location.search).get("records");
+    if (opened === null) return;
+    const next = parseRecords(opened);
+    if (!next.ok) return;
+    setText(formatRecords(next.records));
+    setRecords(next.records);
+  }, []);
+
   const parsed = parseRecords(text);
   const error = parsed.ok ? null : RECORDS_ERROR_MESSAGES[parsed.error];
   const result = useMemo(
@@ -186,7 +199,7 @@ export function PricingCalculator() {
   const maxPerYear = priced ? Math.max(...TERMS.map((t) => priced.options[t].perYearCents)) : 0;
 
   return (
-    <div className="pricing-calculator" data-testid="pricing-calculator">
+    <div className="pricing-calculator" id="calculator" data-testid="pricing-calculator">
       <div className="pricing-controls">
         <div className="pricing-field">
           <label className="pricing-label" htmlFor={`${id}-records`}>

@@ -1,3 +1,6 @@
+import { sliderToRecords } from "@/lib/pricing/calculator";
+import { PRICING_CONFIG } from "@/lib/pricing/config";
+
 /** Fictional presentation data, never customer configuration or a capacity claim. */
 export const SOURCE_NAMES = [
   "Google Sheets",
@@ -90,17 +93,24 @@ export const DEMO_DATASETS = [
   sources: readonly number[];
   example: { golden: string; entity: string; before: string; identifier: string };
 }[];
-// Continuous quadratic travel gives small workloads more room on the track.
-export const VOLUME_MIN = 1_000;
-export const VOLUME_MAX = 10_000_000;
-export const DEFAULT_VOLUME_POSITION =
-  Math.sqrt((100_000 - VOLUME_MIN) / (VOLUME_MAX - VOLUME_MIN)) * 100;
+/**
+ * The volume is the pricing unit — records across your sources — on /pricing's
+ * own slider: the same range and log scale, through the calculator's
+ * `sliderToRecords`, so any count set here is one /pricing can open on. The
+ * position runs 0–100 (a percentage of that slider's steps); the log scale
+ * gives small workloads most of the track.
+ */
+const LOG_MIN = Math.log10(PRICING_CONFIG.SLIDER_MIN_RECORDS);
+const LOG_MAX = Math.log10(PRICING_CONFIG.SLIDER_MAX_RECORDS);
 export function volumeAtPosition(position: number) {
-  const progress = Math.max(0, Math.min(100, position)) / 100;
-  return Math.round(VOLUME_MIN + (VOLUME_MAX - VOLUME_MIN) * progress ** 2);
+  const clamped = Math.max(0, Math.min(100, position));
+  return sliderToRecords((clamped / 100) * PRICING_CONFIG.SLIDER_STEPS);
 }
+/** Where 100,000 records sits, exactly: the page opens on the Standard tier. */
+export const DEFAULT_VOLUME_POSITION = ((5 - LOG_MIN) / (LOG_MAX - LOG_MIN)) * 100;
+/** Illustrative density: two to four records in flight per wire, never a throughput. */
 export function packetCount(position: number) {
-  return 2 + Math.round(Math.max(0, Math.min(100, position)) / 25);
+  return 2 + Math.floor(Math.max(0, Math.min(100, position)) / 34);
 }
 export function volumeLabel(value: number) {
   return new Intl.NumberFormat("en-US").format(value);

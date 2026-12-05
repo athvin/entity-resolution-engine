@@ -215,7 +215,12 @@ in `MARKETING_UNLISTED_PATHS` (noindex). The contact form hands off to the visit
 email app through `mailto:`; there is no form backend. `/pricing` is a calculator
 whose every figure is in `src/lib/pricing/config.ts` and whose rules are the
 pure `calculator.ts` beside it (see its README); the page itself does no
-arithmetic. **Pricing is records only**: total records across every connected
+arithmetic. Home's chapter 07 ends in the same price: its volume is records
+across your sources on /pricing's own slider scale, `demo/price-crescendo.tsx`
+prints what `calculate()` returns for that count (yearly, no support; "Talk to
+us" above the largest tier), and "See full pricing" opens
+`/pricing?records=<n>#calculator`, which the calculator reads in the browser so
+the page stays `force-static`. **Pricing is records only**: total records across every connected
 system, never per org, system, connector or user (the rule and where it lives
 are in `src/lib/pricing/README.md`). `tests/unit/pricing-rule.test.ts` fails on
 per-org, per-connector, per-system or per-seat language in marketing copy or
