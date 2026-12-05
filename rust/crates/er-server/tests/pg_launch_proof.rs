@@ -200,7 +200,14 @@ async fn a_tenant_configures_ingests_resolves_and_reads_back_with_its_own_key() 
     // own column names (`fname`, `billing_email`, `addr1`, ...).
     let (status, active) = json_call(&router, "GET", &format!("{base}/config"), &key, None).await;
     assert_eq!(status, StatusCode::OK, "{active}");
-    let yaml = STARTER_YAML.replace("priority_rank: 3", "priority_rank: 4");
+    // A source-trust reorder alone is a tier-A re-assembly (#1616); the edit
+    // here also names one more placeholder email, a tier-C change, so the
+    // first publish still trains (a no-op on an empty dataset) and rebuilds.
+    let yaml = STARTER_YAML.replace("priority_rank: 3", "priority_rank: 4").replace(
+        r#"email_placeholders: ["test@test.com", "noreply@example.com"]"#,
+        r#"email_placeholders: ["test@test.com", "noreply@example.com", "none@example.com"]"#,
+    );
+    assert_ne!(yaml, STARTER_YAML.replace("priority_rank: 3", "priority_rank: 4"));
     let (status, version) = json_call(
         &router,
         "POST",
