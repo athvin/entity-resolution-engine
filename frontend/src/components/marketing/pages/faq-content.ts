@@ -44,7 +44,7 @@ export const FAQ_ITEMS: readonly FaqItem[] = [
   },
   {
     q: "Do you use AI?",
-    a: "Only if your organisation turns it on. AI can suggest how to map a file's columns and recommend a decision on a review pair, with its reasons. You can also let AI decide the uncertain pairs it is sure about, dataset by dataset, at a confidence you set. Each decision is marked as the AI's, shows its reasons, and can be undone, and turning AI off for your organisation stops it. You can use your own AI provider key for recommendations.",
+    a: "Only if your organisation turns it on. AI can suggest how to map a file's columns and recommend a decision on a review pair, with its reasons. You can also let AI decide the uncertain pairs it is sure about, dataset by dataset, at a confidence you set. Each decision is marked as the AI's, shows its reasons, and can be undone, and turning AI off for your organisation stops it. Those decisions run on DupeZero's own AI key, so ask us to switch them on; your own AI provider key, if you use one, serves recommendations and suggestions.",
   },
   {
     q: "Who can see and change our data?",

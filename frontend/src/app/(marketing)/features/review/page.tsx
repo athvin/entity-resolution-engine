@@ -61,9 +61,10 @@ export default function ReviewPage() {
               Every decision is marked as the AI&apos;s, with its reasons, and a steward can undo
               it; the AI never decides an undone pair again. A run sends at most 200 pairs by
               default, and turning AI off for your organisation stops it. Unattended review runs on
-              DupeZero&apos;s AI key, so an organisation that brings its own key keeps every pair
-              for a person. Try the policy on the home page&apos;s three close calls; the pairs and
-              the AI&apos;s answers are illustrative.
+              DupeZero&apos;s own AI key, not one you bring, so ask us to switch it on for you; an
+              organisation using its own key keeps every pair for a person. Try the policy on the
+              home page&apos;s three close calls; the pairs and the AI&apos;s answers are
+              illustrative.
             </p>
           </>
         }
