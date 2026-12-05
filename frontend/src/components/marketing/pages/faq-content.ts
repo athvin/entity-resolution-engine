@@ -44,7 +44,7 @@ export const FAQ_ITEMS: readonly FaqItem[] = [
   },
   {
     q: "Do you use AI?",
-    a: "Only if your organisation turns it on. AI can suggest how to map a file's columns and recommend a decision on a review pair, with its reasons. It never acts by itself, and you can use your own AI provider key.",
+    a: "Only if your organisation turns it on. AI can suggest how to map a file's columns and recommend a decision on a review pair, with its reasons. You can also let AI decide the uncertain pairs it is sure about, dataset by dataset, at a confidence you set. Each decision is marked as the AI's, shows its reasons, and can be undone, and turning AI off for your organisation stops it. You can use your own AI provider key for recommendations.",
   },
   {
     q: "Who can see and change our data?",
