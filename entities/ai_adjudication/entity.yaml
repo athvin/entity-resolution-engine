@@ -90,6 +90,12 @@ columns:
   - name: decided_by
     type: varchar
     description: "The actor the resolution was staged as, `ai:<model>`, when one was staged."
+  - name: overridden_by
+    type: varchar
+    description: "The person who undid the decision, when one did (#1655). An undone decision is never judged again: the cursor has passed it."
+  - name: overridden_at
+    type: timestamp
+    description: "When the decision was undone; null while it stands."
   - name: created_at
     type: timestamp
     nullable: false

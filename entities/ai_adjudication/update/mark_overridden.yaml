@@ -1,0 +1,10 @@
+kind: statement
+operation: update
+mode: partial
+description: "Record that a person undid a model's decision (#1655). Only a standing decision can be undone, once: zero rows means there was no decision on this review, or it was already undone."
+params:
+  - { name: overridden_by, type: varchar }
+  - { name: org_id, type: varchar }
+  - { name: dataset_id, type: varchar }
+  - { name: review_id, type: varchar }
+returns: entity
