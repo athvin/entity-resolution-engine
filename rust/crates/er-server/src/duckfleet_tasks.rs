@@ -58,6 +58,10 @@ const NOT_QUALIFIED: &str = "no qualified remote adapter for this task";
 /// declared point reads, and there is no workload a remote engine would run.
 const MODEL_CALLS: &str = "model calls with two point reads, not a remote SQL workload";
 
+/// A task whose work is writing files to a customer's storage: its lake reads
+/// are the export writer's snapshot-pinned pages, and the transfer is the job.
+const DELIVERY: &str = "a transfer to the customer's storage, not a remote SQL workload";
+
 /// The routing table. Remote is granted only where `make check-duckfleet-task`
 /// qualifies it: account golden inside `run_all`. `golden` in the correction
 /// DAGs shares the body but has not been qualified remotely, so it stays
@@ -73,6 +77,7 @@ pub(crate) fn route(kind: JobKind, task: &str) -> Option<Route> {
         "reconcile_schema" | "lake_init" | "maintain" => Route::Embedded(ADMINISTRATION),
         "init" | "assemble" | "finish" => Route::Embedded(ORCHESTRATION),
         "adjudicate" if kind == K::AiReview => Route::Embedded(MODEL_CALLS),
+        "deliver_results" if kind == K::Deliver => Route::Embedded(DELIVERY),
         "ingest"
         | "standardize"
         | "match"

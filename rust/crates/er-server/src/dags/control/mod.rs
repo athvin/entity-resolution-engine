@@ -21,7 +21,9 @@
 use er_dag::{ControlCtx, ControlTask, Outcome, Plan, TaskError};
 
 mod ai_review;
+mod delivery;
 pub use ai_review::{PrepareAiReview, SettleAiReview};
+pub use delivery::{PrepareDelivery, SettleDelivery};
 
 use super::PgClient;
 use super::plans::{

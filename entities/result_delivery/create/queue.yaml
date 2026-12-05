@@ -1,0 +1,19 @@
+kind: statement
+operation: create
+mode: partial
+description: "Queue one kind of one run for one destination, or find it already queued. A kind already `sent` comes back unchanged — that is the exactly-once guard a retried job or a second trigger relies on. An unsent one is re-queued under the new job and takes the binding's current connection, format and key, so a retry delivers what the destination says now."
+params:
+  - { name: id, type: varchar }
+  - { name: org_id, type: varchar }
+  - { name: dataset_id, type: varchar }
+  - { name: dataset_binding_id, type: varchar }
+  - { name: connection_id, type: varchar }
+  - { name: run_id, type: varchar }
+  - { name: kind, type: varchar }
+  - { name: format, type: varchar }
+  - { name: snapshot, type: bigint }
+  - { name: config_version, type: bigint, nullable: true }
+  - { name: delivery_trigger, type: varchar }
+  - { name: job_id, type: varchar }
+  - { name: object_key, type: varchar }
+returns: entity

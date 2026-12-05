@@ -23,14 +23,15 @@ use er_dag::{Dag, DagBuilder, TriggerRule};
 
 use control::{
     Activate, AdvanceSfCursor, ApplyMerges, ApplyUpserts, ConvertLeads, CreateCatalog,
-    DrainActions, EmitWriteBack, PrepareAiReview, PublishPreviews, PurgeDataset, PurgeOrg,
-    RegisterModel, RestoreMerges, SettleActions, SettleAiReview, StageApproved,
+    DrainActions, EmitWriteBack, PrepareAiReview, PrepareDelivery, PublishPreviews, PurgeDataset,
+    PurgeOrg, RegisterModel, RestoreMerges, SettleActions, SettleAiReview, SettleDelivery,
+    StageApproved,
 };
 use tasks::{
     AdjudicatePairs, ApplyStaged, Assemble, CorrectReconcile, CorrectionsInit,
-    CorrectionsReconcile, ExportResults, ExtractPull, Finish, GenerateGolden, Ingest, Init,
-    LakeInit, Maintain, Match, MaterializePreviews, ProfileCorpus, Reconcile, ReconcileSchema,
-    Standardize, Train, WriteBackScan,
+    CorrectionsReconcile, DeliverResults, ExportResults, ExtractPull, Finish, GenerateGolden,
+    Ingest, Init, LakeInit, Maintain, Match, MaterializePreviews, ProfileCorpus, Reconcile,
+    ReconcileSchema, Standardize, Train, WriteBackScan,
 };
 
 /// The lake session type every pod task body takes; fixed here so `er-dag`
@@ -66,10 +67,11 @@ pub enum JobKind {
     DatasetPurge,
     OrgPurge,
     AiReview,
+    Deliver,
 }
 
 impl JobKind {
-    pub const ALL: [JobKind; 21] = [
+    pub const ALL: [JobKind; 22] = [
         JobKind::RunAllFull,
         JobKind::RunAllIncremental,
         JobKind::Correct,
@@ -91,6 +93,7 @@ impl JobKind {
         JobKind::DatasetPurge,
         JobKind::OrgPurge,
         JobKind::AiReview,
+        JobKind::Deliver,
     ];
 
     #[must_use]
@@ -117,6 +120,7 @@ impl JobKind {
             JobKind::DatasetPurge => "dataset_purge",
             JobKind::OrgPurge => "org_purge",
             JobKind::AiReview => crate::ai_review::KIND,
+            JobKind::Deliver => crate::result_delivery::KIND,
         }
     }
 
@@ -165,6 +169,7 @@ pub fn dag_for(kind: JobKind) -> Dag {
         JobKind::UpsertApply => upsert_apply(),
         JobKind::LeadConvert => lead_convert(),
         JobKind::AiReview => ai_review(),
+        JobKind::Deliver => deliver(),
     }
 }
 
@@ -259,6 +264,17 @@ pub async fn run_control_task(
             .run(ctx, ())
             .await?,
         ),
+        // `deliver` (#1607): the binding, the run and the journal before the
+        // pod; the journal, the connection's health and the event after it.
+        (JobKind::Deliver, "prepare_delivery") => {
+            completed(control::PrepareDelivery { egress }.run(ctx, ()).await?)
+        }
+        (JobKind::Deliver, "settle_delivery") => {
+            let plan = control_pin::<er_dag::Plan<crate::result_delivery::DeliveryPlan>>(ctx, 0)?;
+            let report =
+                control_pin::<er_dag::Plan<crate::result_delivery::DeliveryReport>>(ctx, 1)?;
+            completed(control::SettleDelivery.run(ctx, (plan, report)).await?)
+        }
         (JobKind::AiReview, "settle") => {
             let plan = control_pin::<er_dag::Plan<crate::ai_review::AiReviewPlan>>(ctx, 0)?;
             let judged = control_pin::<er_dag::Plan<crate::ai_review::AiAdjudicated>>(ctx, 1)?;
@@ -447,6 +463,10 @@ pub fn run_pod_task(
             completed(tasks::AdjudicatePairs.run(ctx, (plan,))?)
         }
         (JobKind::Export, "export") => completed(tasks::ExportResults.run(ctx, ())?),
+        (JobKind::Deliver, "deliver_results") => {
+            let plan = pin::<er_dag::Plan<crate::result_delivery::DeliveryPlan>>(ctx, 0)?;
+            completed(tasks::DeliverResults.run(ctx, (plan,))?)
+        }
         (JobKind::MergePreview, "materialize_previews") => {
             completed(tasks::MaterializePreviews.run(ctx, ())?)
         }
@@ -706,6 +726,17 @@ fn export() -> Dag {
     let mut d = Builder::new(JobKind::Export.dag_name());
     let _ = d.source::<ExportResults>();
     d.build().expect("the export DAG assembles")
+}
+
+/// Deliver a run's results to a destination (#1607): Postgres before and
+/// after, the lake read and the write to the customer's storage in the pod
+/// between. Read-only on the lake, so no `reconcile_schema`.
+fn deliver() -> Dag {
+    let mut d = Builder::new(JobKind::Deliver.dag_name());
+    let plan = d.control::<PrepareDelivery>(());
+    let report = d.then::<DeliverResults>((plan,));
+    let _ = d.control::<SettleDelivery>((plan, report));
+    d.build().expect("the deliver DAG assembles")
 }
 
 fn ai_review() -> Dag {

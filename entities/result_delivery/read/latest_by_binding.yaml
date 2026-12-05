@@ -1,0 +1,14 @@
+kind: statement
+operation: read
+mode: partial
+description: "Every kind of the most recent run each destination of a dataset delivered, for the binding listing's `last_delivery`: one query for the whole dataset rather than one per binding. A `queued` row whose job already ended reads as failed, as in `list_for_binding`."
+reads: [job]
+params:
+  - { name: dataset_id, type: varchar }
+returns:
+  - { name: dataset_binding_id, type: varchar, nullable: false }
+  - { name: run_id, type: varchar, nullable: false }
+  - { name: kind, type: varchar, nullable: false }
+  - { name: state, type: varchar, nullable: false }
+  - { name: error_class, type: varchar }
+  - { name: updated_at, type: timestamp, nullable: false }

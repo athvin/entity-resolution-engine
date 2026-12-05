@@ -6,8 +6,8 @@
 //! format, when and where. What is validated here is the shape a binding must
 //! have before it is saved — against the published config and the
 //! connection — so that a saved binding is one the machinery acting on it
-//! (the `extract` schedule today; S3 ingress #1606 and delivery #1607) can
-//! run without discovering, on a cron, that it never could.
+//! (the `extract` schedule, S3 ingress #1606, result delivery #1607) can run
+//! without discovering, on a cron, that it never could.
 
 use serde_json::{Value, json};
 
@@ -126,6 +126,25 @@ pub fn format(raw: &str) -> Result<String, String> {
             FORMATS.join(", ")
         ))
     }
+}
+
+/// Whether every kind can be delivered in `format`: a duplicate group's member
+/// list does not flatten into CSV cells, so the export writer refuses that one
+/// pairing (#1607). Refused when the destination is saved rather than
+/// discovered by its first delivery.
+///
+/// # Errors
+/// Duplicates as CSV.
+pub fn kinds_in_format(kinds: &[String], format: &str) -> Result<(), String> {
+    if format == "csv" && kinds.iter().any(|k| k == "duplicates") {
+        return Err(
+            "duplicates are delivered as jsonl or parquet: a group's member list does not \
+             flatten into CSV; choose another format, or deliver duplicates to their own \
+             destination"
+                .to_string(),
+        );
+    }
+    Ok(())
 }
 
 /// The `{name}` placeholders in a template, or why it is malformed.
@@ -377,6 +396,9 @@ mod tests {
         assert!(result_kinds(&["golden".into(), "golden".into()]).is_err());
         assert!(result_kinds(&["everything".into()]).is_err());
         assert!(format("parquet").is_ok() && format("xlsx").is_err());
+        assert!(kinds_in_format(&["duplicates".into()], "csv").is_err());
+        assert!(kinds_in_format(&["golden".into(), "lineage".into()], "csv").is_ok());
+        assert!(kinds_in_format(&["duplicates".into()], "parquet").is_ok());
     }
 
     #[test]

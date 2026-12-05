@@ -5,7 +5,8 @@
 //! Pinned here, in order: a dataset with three source bindings, each on its
 //! own cron, and two destinations round-trips through the public API; a
 //! Salesforce source's cron owns one `extract` schedule whose params name the
-//! binding, which the schedules API will not delete out from under it; the
+//! binding, and a cron destination one `deliver` schedule (#1607), which the
+//! schedules API will not delete out from under it; the
 //! refusals name what is wrong (an unpublished source first); another org's
 //! connection and another dataset's binding are 404s; a connection a binding
 //! uses can be neither retired nor stripped of that direction; a cadence
@@ -296,12 +297,17 @@ async fn a_dataset_binds_sources_and_destinations_on_their_own_cadence() {
     )
     .await;
     let schedules = schedules.as_array().unwrap();
-    for (binding, cron) in [(&crm, "0 * * * *"), (&billing, "30 2 * * *")] {
+    for (binding, cron, kind) in [
+        (&crm, "0 * * * *", "extract"),
+        (&billing, "30 2 * * *", "extract"),
+        // A destination on a cron owns a `deliver` schedule (#1607).
+        (&lineage, "0 3 * * *", "deliver"),
+    ] {
         let owned = schedules
             .iter()
             .find(|s| s["id"] == binding["schedule_id"])
             .unwrap_or_else(|| panic!("{binding} owns a listed schedule"));
-        assert_eq!(owned["kind"], "extract");
+        assert_eq!(owned["kind"], kind);
         assert_eq!(owned["cron"], cron);
         assert_eq!(owned["source"], "binding");
     }
@@ -310,8 +316,13 @@ async fn a_dataset_binds_sources_and_destinations_on_their_own_cadence() {
             .iter()
             .filter(|s| s["source"] == "binding")
             .count(),
-        2,
-        "one schedule per Salesforce source, none for S3 or destinations"
+        3,
+        "one schedule per Salesforce source and per cron destination; none for S3 or an \
+         after_run destination"
+    );
+    assert!(
+        golden["schedule_id"].is_null(),
+        "after_run rides the run's settle"
     );
     let crm_id = crm["id"].as_str().unwrap().to_string();
     let crm_schedule = crm["schedule_id"].as_str().unwrap().to_string();

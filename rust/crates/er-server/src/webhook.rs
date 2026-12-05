@@ -27,7 +27,7 @@ use crate::pg;
 /// Adding an event means adding it here, which is also what makes it
 /// subscribable. A type absent from this list is refused at registration
 /// instead of accepted and silently never delivered.
-pub const EVENT_CATALOG: [(&str, &str); 13] = [
+pub const EVENT_CATALOG: [(&str, &str); 15] = [
     (
         "job.succeeded",
         "A queued job finished successfully. Fired once per OUTCOME, not per \
@@ -119,6 +119,25 @@ pub const EVENT_CATALOG: [(&str, &str); 13] = [
          size, and the receiving system needs the RECORD, not a count it would \
          then have to fetch. Fires once per affected entity, so a `no_match` \
          that separates a pair delivers both.",
+    ),
+    (
+        "results.delivered",
+        "A run's results reached a destination (#1607): every result kind a \
+         destination binding names — golden records, duplicate groups, lineage, \
+         entity events — is at its key with its manifest beside it. One event \
+         per destination per run, carrying the `binding_id`, the `run_id` and \
+         `snapshot`, and each object's `location`, `manifest`, rows and \
+         SHA-256, so a subscriber can load the files without listing the \
+         bucket.",
+    ),
+    (
+        "results.delivery_failed",
+        "A delivery attempt left a result kind undelivered. Carries each \
+         failure's kind, `location` and `error_class` — `access` when the \
+         destination refused this system (the connection's health says so too), \
+         `conflict` when another delivery's object holds the key, `transient` \
+         for a failure worth retrying — and `links.deliveries`, the journal a \
+         retry starts from. The run itself is unaffected.",
     ),
 ];
 

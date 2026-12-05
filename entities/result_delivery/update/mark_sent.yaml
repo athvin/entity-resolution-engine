@@ -1,0 +1,12 @@
+kind: statement
+operation: update
+description: "Record a kind as delivered: its object and manifest are at their keys. Zero rows when it already was, so a replayed settle neither counts a second attempt nor moves `sent_at`."
+params:
+  - { name: object_key, type: varchar }
+  - { name: manifest_key, type: varchar }
+  - { name: rows, type: bigint }
+  - { name: bytes, type: bigint }
+  - { name: sha256, type: varchar }
+  - { name: dataset_id, type: varchar }
+  - { name: delivery_id, type: varchar }
+returns: none

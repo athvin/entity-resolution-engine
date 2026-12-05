@@ -67,6 +67,7 @@ pub mod provision;
 pub mod purge;
 pub mod read;
 pub mod remote_attempts;
+pub mod result_delivery;
 pub mod runctx;
 pub mod s3_ingest;
 pub mod salesforce;
@@ -15086,6 +15087,15 @@ async fn create_schedule(
     if let Err(e) = guard(&principal, &org, Role::Admin) {
         return e.into_response();
     }
+    if body.kind == result_delivery::KIND {
+        // One way to schedule a delivery, so there is one place it can be
+        // turned off: the destination owns its schedule (#1607).
+        return detail_err(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "a delivery is scheduled by its destination: set the binding's trigger to a cron \
+             (PATCH …/bindings/{binding_id})",
+        );
+    }
     if !SCHEDULABLE_KINDS.contains(&body.kind.as_str()) {
         return detail_err(
             StatusCode::UNPROCESSABLE_ENTITY,
@@ -17604,7 +17614,72 @@ struct BindingItem {
     trigger: Option<String>,
     /// Destination: the key template under the connection's prefix.
     path_template: Option<String>,
+    /// Destination: how its most recent delivery went (#1607), or null when
+    /// it has delivered nothing yet. The journal is
+    /// `GET …/bindings/{binding_id}/deliveries`.
+    last_delivery: Option<LastDelivery>,
     created_at: chrono::DateTime<chrono::Utc>,
+}
+
+/// A destination's most recent delivery, summarised over its result kinds.
+#[derive(Debug, Clone, PartialEq, Serialize, utoipa::ToSchema)]
+struct LastDelivery {
+    /// The run delivered.
+    run_id: String,
+    /// `sent` when every kind reached the destination, `failed` when any did
+    /// not, `queued` while a delivery job is on its way.
+    state: String,
+    /// The kinds delivered.
+    sent: Vec<String>,
+    /// The kinds not delivered, each with why: `access`, `transient`,
+    /// `conflict`, `precondition` or `internal`.
+    failed: Vec<DeliveryFailureSummary>,
+    /// When the journal last changed for this run.
+    #[schema(value_type = String)]
+    at: chrono::DateTime<chrono::Utc>,
+}
+
+/// One kind a delivery did not deliver.
+#[derive(Debug, Clone, PartialEq, Serialize, utoipa::ToSchema)]
+struct DeliveryFailureSummary {
+    kind: String,
+    error_class: Option<String>,
+}
+
+/// Every destination's last delivery on a dataset, by binding id.
+async fn last_deliveries(
+    client: &tokio_postgres::Client,
+    dataset_id: &str,
+) -> Result<std::collections::HashMap<String, LastDelivery>, tokio_postgres::Error> {
+    let mut out: std::collections::HashMap<String, LastDelivery> = std::collections::HashMap::new();
+    for row in er_entities::result_delivery::read::latest_by_binding(client, dataset_id).await? {
+        let entry = out
+            .entry(row.dataset_binding_id.clone())
+            .or_insert_with(|| LastDelivery {
+                run_id: row.run_id.clone(),
+                state: "sent".to_string(),
+                sent: Vec::new(),
+                failed: Vec::new(),
+                at: row.updated_at,
+            });
+        entry.at = entry.at.max(row.updated_at);
+        match row.state.as_str() {
+            "sent" => entry.sent.push(row.kind),
+            "failed" => {
+                entry.state = "failed".to_string();
+                entry.failed.push(DeliveryFailureSummary {
+                    kind: row.kind,
+                    error_class: row.error_class,
+                });
+            }
+            _ => {
+                if entry.state != "failed" {
+                    entry.state = "queued".to_string();
+                }
+            }
+        }
+    }
+    Ok(out)
 }
 
 impl BindingItem {
@@ -17612,6 +17687,7 @@ impl BindingItem {
         row: &er_entities::dataset_binding::DatasetBinding,
         dataset: &str,
         provider: &str,
+        last_delivery: Option<LastDelivery>,
     ) -> Self {
         Self {
             id: row.id.clone(),
@@ -17635,6 +17711,7 @@ impl BindingItem {
             format: row.format.clone(),
             trigger: row.delivery_trigger.clone(),
             path_template: row.path_template.clone(),
+            last_delivery,
             created_at: row.created_at,
         }
     }
@@ -17646,12 +17723,20 @@ struct ValidBinding {
     source: Option<String>,
     read_spec: Option<Value>,
     cadence: Option<String>,
-    /// For a Salesforce source on a cron: the `extract` schedule's params.
-    extract_params: Option<Value>,
+    /// The schedule a cron binding owns: an `extract` for a Salesforce source,
+    /// a `deliver` for a destination (#1607).
+    schedule: Option<OwnedSchedule>,
     result_kinds: Option<Value>,
     format: Option<String>,
     trigger: Option<String>,
     path_template: Option<String>,
+}
+
+/// The schedule a binding on a cron owns, written and removed with it.
+struct OwnedSchedule {
+    kind: &'static str,
+    params: Value,
+    cron: String,
 }
 
 /// The fields of a binding, whichever request carried them.
@@ -17738,9 +17823,14 @@ fn validate_binding(
             Ok(ValidBinding {
                 source: Some(source.to_string()),
                 read_spec: Some(read_spec),
-                extract_params: (cadence != bindings::CONTINUOUS)
+                schedule: (cadence != bindings::CONTINUOUS)
                     .then_some(extract_params)
-                    .flatten(),
+                    .flatten()
+                    .map(|params| OwnedSchedule {
+                        kind: "extract",
+                        params,
+                        cron: cadence.clone(),
+                    }),
                 cadence: Some(cadence),
                 result_kinds: None,
                 format: None,
@@ -17774,6 +17864,7 @@ fn validate_binding(
                 );
             };
             let format = bindings::format(format)?;
+            bindings::kinds_in_format(&kinds, &format)?;
             let Some(trigger) = f.trigger else {
                 return Err(
                     "trigger is required for an egress binding: after_run, or a cron".to_string(),
@@ -17788,7 +17879,13 @@ fn validate_binding(
                 source: None,
                 read_spec: None,
                 cadence: None,
-                extract_params: None,
+                // A cron destination owns one `deliver` schedule; `after_run`
+                // rides the run's settle instead.
+                schedule: (trigger != bindings::AFTER_RUN).then(|| OwnedSchedule {
+                    kind: result_delivery::KIND,
+                    params: result_delivery::schedule_params(binding_id),
+                    cron: trigger.clone(),
+                }),
                 result_kinds: Some(json!(kinds)),
                 format: Some(format),
                 trigger: Some(trigger),
@@ -17873,17 +17970,17 @@ async fn create_binding(
         Ok(tx) => tx,
         Err(e) => return pg_err(e),
     };
-    let schedule_id = match (&valid.extract_params, &valid.cadence) {
-        (Some(params), Some(cron)) => {
+    let schedule_id = match &valid.schedule {
+        Some(owned) => {
             let id = er_ids::new_v7();
             if let Err(e) = er_entities::schedule::create::for_binding(
                 &tx,
                 &id,
                 &org_row.id,
                 &d.id,
-                "extract",
-                params,
-                cron,
+                owned.kind,
+                &owned.params,
+                &owned.cron,
             )
             .await
             {
@@ -17891,7 +17988,7 @@ async fn create_binding(
             }
             Some(id)
         }
-        _ => None,
+        None => None,
     };
     let created = er_entities::dataset_binding::create::create(
         &tx,
@@ -17945,7 +18042,12 @@ async fn create_binding(
         Ok(rows) => match rows.first() {
             Some(row) => (
                 StatusCode::CREATED,
-                Json::<BindingItem>(BindingItem::from_row(row, &d.name, &connection.provider)),
+                Json::<BindingItem>(BindingItem::from_row(
+                    row,
+                    &d.name,
+                    &connection.provider,
+                    None,
+                )),
             )
                 .into_response(),
             None => detail_err(
@@ -17998,12 +18100,16 @@ async fn bindings_index(
         Ok(p) => p,
         Err(e) => return pg_err(e),
     };
+    let mut last = match last_deliveries(&client, &d.id).await {
+        Ok(l) => l,
+        Err(e) => return pg_err(e),
+    };
     match er_entities::dataset_binding::read::list_for_dataset(&client, &d.id).await {
         Ok(rows) => Json::<Vec<BindingItem>>(
             rows.iter()
                 .map(|r| {
                     let provider = providers.get(&r.connection_id).map_or("", String::as_str);
-                    BindingItem::from_row(r, &d.name, provider)
+                    BindingItem::from_row(r, &d.name, provider, last.remove(&r.id))
                 })
                 .collect(),
         )
@@ -18062,7 +18168,11 @@ async fn binding_detail(
         Ok(c) => c.map(|c| c.provider).unwrap_or_default(),
         Err(e) => return pg_err(e),
     };
-    Json::<BindingItem>(BindingItem::from_row(&row, &d.name, &provider)).into_response()
+    let last = match last_deliveries(&client, &d.id).await {
+        Ok(mut l) => l.remove(&row.id),
+        Err(e) => return pg_err(e),
+    };
+    Json::<BindingItem>(BindingItem::from_row(&row, &d.name, &provider, last)).into_response()
 }
 
 /// Admin+: change a binding's read spec, cadence or delivery settings
@@ -18160,26 +18270,32 @@ async fn patch_binding(
         Ok(tx) => tx,
         Err(e) => return pg_err(e),
     };
-    // Reconcile the owned schedule with the new cadence.
-    let schedule_id = match (&row.schedule_id, &valid.extract_params, &valid.cadence) {
-        (Some(id), Some(params), Some(cron)) => {
-            if let Err(e) =
-                er_entities::schedule::update::set_binding(&tx, cron, params, &d.id, id).await
+    // Reconcile the owned schedule with the new cadence or trigger.
+    let schedule_id = match (&row.schedule_id, &valid.schedule) {
+        (Some(id), Some(owned)) => {
+            if let Err(e) = er_entities::schedule::update::set_binding(
+                &tx,
+                &owned.cron,
+                &owned.params,
+                &d.id,
+                id,
+            )
+            .await
             {
                 return pg_err(e);
             }
             Some(id.clone())
         }
-        (None, Some(params), Some(cron)) => {
+        (None, Some(owned)) => {
             let id = er_ids::new_v7();
             if let Err(e) = er_entities::schedule::create::for_binding(
                 &tx,
                 &id,
                 &org_row.id,
                 &d.id,
-                "extract",
-                params,
-                cron,
+                owned.kind,
+                &owned.params,
+                &owned.cron,
             )
             .await
             {
@@ -18187,7 +18303,7 @@ async fn patch_binding(
             }
             Some(id)
         }
-        (Some(id), _, _) => {
+        (Some(id), None) => {
             // Off a cron: the binding stops owning a schedule. Cleared on the
             // binding first, because the binding references it.
             if let Err(e) = er_entities::dataset_binding::update::patch(
@@ -18211,7 +18327,7 @@ async fn patch_binding(
             }
             None
         }
-        (None, _, _) => None,
+        (None, None) => None,
     };
     if let Err(e) = er_entities::dataset_binding::update::patch(
         &tx,
@@ -18241,9 +18357,18 @@ async fn patch_binding(
         &json!({ "binding_id": binding_id, "schedule_id": schedule_id }),
     )
     .await;
+    let last = match last_deliveries(&client, &d.id).await {
+        Ok(mut l) => l.remove(&binding_id),
+        Err(e) => return pg_err(e),
+    };
     match binding_or_404(&client, &d, &binding_id).await {
-        Ok(r) => Json::<BindingItem>(BindingItem::from_row(&r, &d.name, &connection.provider))
-            .into_response(),
+        Ok(r) => Json::<BindingItem>(BindingItem::from_row(
+            &r,
+            &d.name,
+            &connection.provider,
+            last,
+        ))
+        .into_response(),
         Err(r) => *r,
     }
 }
@@ -18331,6 +18456,292 @@ async fn delete_binding(
         .await;
     }
     Json(Deleted { deleted }).into_response()
+}
+
+/// The query parameters of `binding_deliveries`.
+#[derive(Debug, Clone, Default, Deserialize)]
+struct DeliveriesQuery {
+    /// Maximum items to return; an integer, clamped to the endpoint's range when out of it.
+    limit: Option<String>,
+}
+
+/// One row of a destination's delivery journal (#1607): one result kind of one
+/// run, at most once per destination.
+#[derive(Debug, PartialEq, Serialize, utoipa::ToSchema)]
+struct DeliveryItem {
+    /// The journal row's id. The object it wrote carries it in its metadata
+    /// (`x-amz-meta-er-delivery-id`), and so does its manifest.
+    id: String,
+    binding_id: String,
+    connection_id: String,
+    /// The run delivered (its job id).
+    run_id: String,
+    /// `golden`, `duplicates`, `lineage` or `entity_events`.
+    kind: String,
+    /// `csv`, `jsonl` or `parquet`.
+    format: String,
+    /// The lake snapshot every delivered row is as of.
+    snapshot: i64,
+    /// The dataset's published config version when the delivery was queued.
+    config_version: Option<i64>,
+    /// What first queued it: `after_run`, `schedule` or `manual`.
+    trigger: String,
+    /// `queued`, `sent` (terminal: the object and its manifest are in place)
+    /// or `failed` (retry with `POST …/deliveries`).
+    state: String,
+    /// Settled attempts, sent or failed.
+    attempts: i64,
+    /// The `deliver` job that last tried it.
+    job_id: Option<String>,
+    /// The key under the connection's bucket.
+    key: Option<String>,
+    /// `s3://<bucket>/<key>`.
+    location: Option<String>,
+    /// `s3://<bucket>/<key>.manifest.json`, once sent: the run, snapshot,
+    /// config version, row count and SHA-256 of the object.
+    manifest: Option<String>,
+    rows: Option<i64>,
+    bytes: Option<i64>,
+    /// Hex SHA-256 of the object, once sent.
+    sha256: Option<String>,
+    /// Why the last attempt failed: `access` (the destination refused this
+    /// system — the connection's health says so too), `transient`,
+    /// `conflict` (another delivery's object holds the key; it is never
+    /// overwritten), `precondition` or `internal`.
+    error_class: Option<String>,
+    error_detail: Option<String>,
+    #[schema(value_type = Option<String>)]
+    sent_at: Option<chrono::DateTime<chrono::Utc>>,
+    #[schema(value_type = String)]
+    created_at: chrono::DateTime<chrono::Utc>,
+    #[schema(value_type = String)]
+    updated_at: chrono::DateTime<chrono::Utc>,
+}
+
+/// `POST …/bindings/{binding_id}/deliveries`: which run to deliver.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DeliverIn {
+    /// The run to deliver; the dataset's latest succeeded run when omitted.
+    #[serde(default)]
+    run_id: Option<String>,
+}
+
+/// A delivery accepted.
+#[derive(Serialize, utoipa::ToSchema)]
+struct DeliveryQueued {
+    /// The `deliver` job; `GET …/jobs/{job_id}` follows it.
+    job_id: String,
+    /// The run it delivers.
+    run_id: String,
+    state: String,
+}
+
+/// The destination binding `binding_id` of `d`, or the response that refuses
+/// it: absent or removed (404), or a source (422).
+async fn destination_or_refusal(
+    client: &tokio_postgres::Client,
+    d: &pg::DatasetDetail,
+    binding_id: &str,
+) -> Result<er_entities::dataset_binding::DatasetBinding, Box<axum::response::Response>> {
+    let row = binding_or_404(client, d, binding_id).await?;
+    if row.direction != "egress" {
+        return Err(Box::new(detail_err(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            format!("binding '{binding_id}' is a source; deliveries go to a destination"),
+        )));
+    }
+    Ok(row)
+}
+
+/// Viewer+: a destination's delivery journal, newest first
+/// (`GET /v1/orgs/{org}/datasets/{ds}/bindings/{binding_id}/deliveries`).
+/// One row per result kind per run: where it went, its manifest, rows and
+/// checksum once sent, and why it failed when it did.
+async fn binding_deliveries(
+    principal: Principal,
+    State(state): State<AppState>,
+    Path((org, ds, binding_id)): Path<(String, String, String)>,
+    Query(params): Query<DeliveriesQuery>,
+) -> impl IntoResponse {
+    if let Err(e) = guard(&principal, &org, Role::Viewer) {
+        return e.into_response();
+    }
+    let Some(dsn) = &state.dsn else {
+        return detail_err(StatusCode::NOT_IMPLEMENTED, "deliveries require Postgres");
+    };
+    let client = match connect_pg(dsn).await {
+        Ok(c) => c,
+        Err(r) => return *r,
+    };
+    let org_row = match org_or_404(&client, &org).await {
+        Ok(r) => r,
+        Err(r) => return *r,
+    };
+    let d = match dataset_or_404(&client, &org_row, &ds).await {
+        Ok(row) => row,
+        Err(r) => return *r,
+    };
+    let binding = match destination_or_refusal(&client, &d, &binding_id).await {
+        Ok(b) => b,
+        Err(r) => return *r,
+    };
+    // The bucket names each location; a connection retired since leaves the
+    // key, which is still where the object is.
+    let bucket = match pg::get_connection(&client, &org_row.id, &binding.connection_id).await {
+        Ok(c) => c
+            .and_then(|c| connections::s3_settings_stored(&c.settings).ok())
+            .map(|s| s.bucket),
+        Err(e) => return pg_err(e),
+    };
+    let limit = read::parse_limit(params.limit.as_deref());
+    let rows = match er_entities::result_delivery::read::list_for_binding(
+        &client,
+        &d.id,
+        &binding.id,
+        limit,
+    )
+    .await
+    {
+        Ok(rows) => rows,
+        Err(e) => return pg_err(e),
+    };
+    let uri = |key: &Option<String>| {
+        key.as_ref()
+            .zip(bucket.as_ref())
+            .map(|(k, b)| format!("s3://{b}/{k}"))
+    };
+    Json::<Vec<DeliveryItem>>(
+        rows.into_iter()
+            .map(|r| DeliveryItem {
+                location: uri(&r.object_key),
+                manifest: uri(&r.manifest_key),
+                id: r.id,
+                binding_id: r.dataset_binding_id,
+                connection_id: r.connection_id,
+                run_id: r.run_id,
+                kind: r.kind,
+                format: r.format,
+                snapshot: r.snapshot,
+                config_version: r.config_version,
+                trigger: r.delivery_trigger,
+                state: r.state,
+                attempts: r.attempts,
+                job_id: r.job_id,
+                key: r.object_key,
+                rows: r.rows,
+                bytes: r.bytes,
+                sha256: r.sha256,
+                error_class: r.error_class,
+                error_detail: r.error_detail,
+                sent_at: r.sent_at,
+                created_at: r.created_at,
+                updated_at: r.updated_at,
+            })
+            .collect(),
+    )
+    .into_response()
+}
+
+/// Steward+: deliver a run to a destination now, or retry what failed
+/// (`POST /v1/orgs/{org}/datasets/{ds}/bindings/{binding_id}/deliveries`).
+/// Body `{}` for the dataset's latest succeeded run, or `{"run_id": …}`. Only
+/// the kinds not yet `sent` are written: a kind already delivered is never
+/// delivered twice. Returns 202 and the `deliver` job.
+async fn create_delivery(
+    principal: Principal,
+    State(state): State<AppState>,
+    Path((org, ds, binding_id)): Path<(String, String, String)>,
+    Json(body): Json<DeliverIn>,
+) -> impl IntoResponse {
+    if let Err(e) = guard(&principal, &org, Role::Steward) {
+        return e.into_response();
+    }
+    let Some(dsn) = &state.dsn else {
+        return detail_err(StatusCode::NOT_IMPLEMENTED, "deliveries require Postgres");
+    };
+    let client = match connect_pg(dsn).await {
+        Ok(c) => c,
+        Err(r) => return *r,
+    };
+    let org_row = match org_or_404(&client, &org).await {
+        Ok(r) => r,
+        Err(r) => return *r,
+    };
+    let d = match dataset_or_404(&client, &org_row, &ds).await {
+        Ok(row) => row,
+        Err(r) => return *r,
+    };
+    if let Err(r) = refuse_unless_active_dataset(&org_row, &d, "deliver results") {
+        return *r;
+    }
+    let binding = match destination_or_refusal(&client, &d, &binding_id).await {
+        Ok(b) => b,
+        Err(r) => return *r,
+    };
+    // The run is pinned now, so "deliver the latest" means the latest as of
+    // this request, not whatever has finished by the time the job runs.
+    let run =
+        match er_entities::job::read::latest_succeeded_run(&client, &d.id, body.run_id.as_deref())
+            .await
+        {
+            Ok(rows) => rows.into_iter().next(),
+            Err(e) => return pg_err(e),
+        };
+    let Some(run) = run else {
+        return match &body.run_id {
+            Some(run_id) => detail_err(
+                StatusCode::NOT_FOUND,
+                format!("no succeeded run '{run_id}' on dataset '{}'", d.name),
+            ),
+            None => detail_err(
+                StatusCode::CONFLICT,
+                format!(
+                    "no run has succeeded on dataset '{}' yet; there is nothing to deliver",
+                    d.name
+                ),
+            ),
+        };
+    };
+    let params = result_delivery::DeliverParams {
+        binding_id: binding.id.clone(),
+        run_id: Some(run.id.clone()),
+        trigger: result_delivery::Trigger::Manual,
+    };
+    match pg::enqueue(
+        &client,
+        &org_row.id,
+        Some(d.id.as_str()),
+        result_delivery::KIND,
+        0,
+        None,
+        Some(&params.to_value()),
+        principal.provenance(),
+    )
+    .await
+    {
+        Ok(job) => {
+            let _ = pg::audit(
+                &client,
+                &principal.actor,
+                Some(&org),
+                Some(&d.name),
+                "delivery.create",
+                &json!({ "binding_id": binding.id, "run_id": run.id, "job_id": job.id }),
+            )
+            .await;
+            (
+                StatusCode::ACCEPTED,
+                Json(DeliveryQueued {
+                    job_id: job.id,
+                    run_id: run.id,
+                    state: job.state,
+                }),
+            )
+                .into_response()
+        }
+        Err(e) => pg_err(e),
+    }
 }
 
 /// Steward+: pull an sObject from Salesforce into this dataset
@@ -22945,6 +23356,10 @@ fn build_routes(state: AppState) -> Router {
             get(binding_detail)
                 .patch(patch_binding)
                 .delete(delete_binding),
+        )
+        .route(
+            "/v1/orgs/{org}/datasets/{ds}/bindings/{binding_id}/deliveries",
+            get(binding_deliveries).post(create_delivery),
         )
         .route(
             "/v1/orgs/{org}/datasets/{ds}/extract",

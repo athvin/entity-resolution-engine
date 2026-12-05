@@ -158,7 +158,52 @@ then it hears only that dataset's events, and never an org-level one such as
 dataset the event came from — which each already does, for the delivery row's
 provenance.
 
-### 3.3 Writeback — designed, not yet built
+### 3.3 Result delivery — files out to a customer's storage (as built, #1607)
+
+A destination binding (§4.1's note) is acted on by the `deliver` job:
+`prepare_delivery` (control) → `deliver_results` (pod) → `settle_delivery`
+(control), the `ai_review` shape. It is **not** writeback: it moves the
+engine's results as files and changes nothing in a client system, so it needs
+no approval, and Salesforce is never a file destination.
+
+- **Triggers.** `after_run`: the executor's settle queues one `deliver` per
+  `after_run` destination when a `run_all_*`, `correct` or `apply_corrections`
+  job succeeds, idempotency `deliver:<binding>:<run>`. A cron: the destination
+  owns one `deliver` schedule (`source = 'binding'`, params `{binding_id,
+  trigger}`), written and removed with it exactly like a Salesforce source's
+  `extract` schedule; the schedules API refuses to create one directly. A cron
+  firing delivers the latest succeeded run not yet delivered — so `entity_events`
+  on a cron describes that run only; `after_run` delivers every run's.
+  `POST …/bindings/{id}/deliveries` (steward) delivers a run now or retries one.
+- **What is written** is the export writer's artifact (`exports::write`) for
+  golden records, duplicate groups and lineage, and a run-scoped writer over
+  `entity_event/read/by_run` for entity events, at the snapshot the run's
+  `finish` published (`job/read/latest_succeeded_run`). Duplicates as CSV is
+  refused when the destination is saved.
+- **Exactly once.** The journal `result_deliveries` is unique per (binding,
+  run, kind) and `sent` is terminal; the key names the run (`{run_id}` is
+  mandatory, `{date}` renders the run's date); every object carries its
+  journal row id in `x-amz-meta-er-delivery-id`. The protocol (`deliver` in
+  `result_delivery.rs`) HEADs the key first — its own object means a previous
+  attempt got that far and is finished, not rewritten; anyone else's is a
+  `conflict` and untouched — then PUTs `<key>.part-<id>`, COPYs to the key with
+  `If-None-Match: *`, deletes the part, and writes `<key>.manifest.json` last
+  (dataset, run, snapshot, config version, kind, format, rows, bytes, sha256).
+- **Failures are outcomes, not run failures.** The pod reports each kind;
+  settle journals it with a class (`access`, `transient`, `conflict`,
+  `precondition`, `internal`), records an `access` refusal — or a later
+  success — on the connection's health, emits `results.delivered` or
+  `results.delivery_failed`, and fails the deliver job with the reason. A
+  queued row whose job died reads as failed in the journal.
+- **Identity.** The pod assumes the customer's role with the connection's
+  external id through `connections::s3_client`. A host-identity connection
+  (#1606's operator ingest) is refused as a destination. Until #1662 grants
+  the deployed roles `sts:AssumeRole`, every real delivery fails `access`.
+- **Transports.** `Transport` (head / put / copy / delete) is the seam SFTP
+  (#1015) or HTTPS implement; keys, journal, manifest and protocol are shared.
+  The S3 transport is proven against RustFS in `tests/s3_delivery.rs`.
+
+### 3.4 Writeback — designed, not yet built
 
 The apply service (§4.3) is specified here and in backend-design.md §10 but is not
 yet implemented — it is the central delta from today's read-only product and the
@@ -213,8 +258,8 @@ provider-specific extraction and action boundary against the shared API product.
 > `binding_id`), written and removed with the binding, so the cadence rides the
 > existing scheduler; the schedules API refuses to delete it independently. The
 > extract's cursor task records the binding on `source_delivery_provenance`
-> once it checks out against the delivery. S3 cadences are #1606's to act on,
-> destinations #1607's.
+> once it checks out against the delivery. S3 cadences are #1606's to act on;
+> destinations are delivered by the `deliver` job (§3.3).
 >
 > **S3 ingress is binding-driven (#1606).** The dispatcher's S3 tick sweeps live
 > S3 source bindings (`dataset_binding/read/s3_sources`), polls those due —

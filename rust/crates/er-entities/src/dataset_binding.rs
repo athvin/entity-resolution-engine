@@ -22,13 +22,13 @@ pub struct DatasetBinding {
     pub read_spec: Option<::serde_json::Value>,
     /// Source bindings: a 5-field cron, or `continuous` for object-store polling. NULL for a destination.
     pub cadence: Option<String>,
-    /// The `extract` schedule a cron cadence owns; NULL when the cadence is continuous or the binding is a destination.
+    /// The schedule a cron binding owns: `extract` for a Salesforce source, `deliver` for a destination whose trigger is a cron (#1607). NULL for a continuous source or an `after_run` destination.
     pub schedule_id: Option<String>,
     /// Destination bindings: which results to deliver — a non-empty subset of golden, duplicates, lineage, entity_events. NULL for a source.
     pub result_kinds: Option<::serde_json::Value>,
     /// Destination bindings: csv, jsonl or parquet. NULL for a source.
     pub format: Option<String>,
-    /// Destination bindings: `after_run`, or a 5-field cron. NULL for a source. The delivery job that acts on it is #1607.
+    /// Destination bindings: `after_run` (a `deliver` job is queued when each run of the dataset succeeds), or a 5-field cron (the binding's own `deliver` schedule delivers the latest succeeded run not yet delivered). NULL for a source.
     pub delivery_trigger: Option<String>,
     /// Destination bindings: where under the connection's prefix each delivery lands, with {dataset}, {kind}, {run_id}, {snapshot}, {date} and {format} placeholders. NULL for a source.
     pub path_template: Option<String>,

@@ -350,6 +350,8 @@ const DATASET_SCOPED: &[(&str, bool)] = &[
     ("ai_usage_records", true),
     // Shipped after the re-key (#1605), listed for the same aged-store reason.
     ("dataset_bindings", true),
+    // Shipped after the re-key (#1607), listed for the same aged-store reason.
+    ("result_deliveries", true),
     ("jobs", false),
     ("task_instances", false),
 ];
