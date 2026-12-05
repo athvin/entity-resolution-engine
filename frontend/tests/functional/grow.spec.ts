@@ -339,6 +339,43 @@ test.describe("config studio", () => {
     await builder.getByTestId("transform-remove-0").click();
     await expect(first).toHaveAttribute("data-changed", "false");
   });
+
+  // #1617: the suggestion is a diff beside the rules, accepted part by part,
+  // and the preview follows what was accepted. acme read-only, as above.
+  test("the survivorship suggestion is accepted part by part and the preview follows", async ({
+    page,
+    isMobile,
+  }) => {
+    test.skip(isMobile, "identical control; keep the matrix lean");
+    await login(page, USERS.admin);
+    await page.goto(`/${ORG}/${DS}/settings/config`);
+    await page.getByTestId("survivorship-suggest").click();
+
+    const email = page.getByTestId("suggest-rule-email");
+    await expect(email.getByTestId("suggest-rule-email-suggested")).toHaveText(
+      "recency › source_priority",
+    );
+    await expect(email).toContainText("most recent record");
+    // Accepting one attribute changes that chain only, and the preview is
+    // asked again with it.
+    const previewed = page.waitForRequest(
+      (r) =>
+        r.url().includes("/survivorship/preview") &&
+        /email: \[\s*recency, source_priority\s*\]/.test(r.postData() ?? ""),
+    );
+    await page.getByTestId("suggest-rule-email-accept").click();
+    await previewed;
+    await expect(page.getByTestId("suggest-rule-email-accepted")).toContainText("In your draft");
+    await expect(page.getByTestId("pill-email-validated")).toHaveCount(0);
+    await expect(page.getByTestId("suggest-trust-accept")).toBeVisible();
+
+    // The trust order is its own acceptance.
+    await page.getByTestId("suggest-trust-accept").click();
+    const trust = page.getByTestId("source-trust-editor");
+    await expect(trust.locator("li").nth(1)).toContainText("webforms");
+    await expect(trust.locator("li").nth(2)).toContainText("billing");
+    await expect(page.getByTestId("suggest-trust-accepted")).toBeVisible();
+  });
 });
 
 /** Walk Sample → Profile → Map → Identity and stop on the Review step. */

@@ -51,7 +51,9 @@ import { ComparisonEditor } from "./comparison-editor";
 import { SourceTrustEditor } from "./source-trust-editor";
 import { SurvivorshipEditor } from "./survivorship-editor";
 import { SurvivorshipPreviewPanel } from "./survivorship-preview";
+import { SurvivorshipSuggestions } from "./survivorship-suggestions";
 import { useSurvivorshipPreview } from "@/lib/query/survivorship-preview";
+import { useSurvivorshipSuggestion } from "@/lib/query/survivorship-suggest";
 import { ReplacementDictionariesEditor } from "./replacement-dictionaries-editor";
 import { ThresholdEditor } from "./threshold-editor";
 import { TransformBuilder } from "./transform-builder";
@@ -266,6 +268,9 @@ function ConfigStudioForDataset({ org }: { org: string }) {
     });
   })();
   const survivorshipPreview = useSurvivorshipPreview(org, ds, previewYaml);
+  // #1617: a suggestion over the same draft the preview reads, so what it
+  // proposes is relative to the edits already made.
+  const survivorshipSuggestion = useSurvivorshipSuggestion(org, ds);
 
   if (active.error instanceof BffRequestError && active.error.status === 404) {
     return (
@@ -675,6 +680,31 @@ function ConfigStudioForDataset({ org }: { org: string }) {
                 ranks={sourceRanks}
                 onChange={setSourceRanks}
                 disabled={!isAdmin}
+              />
+            )}
+            {canPreview && (
+              <SurvivorshipSuggestions
+                suggestion={survivorshipSuggestion.data}
+                pending={survivorshipSuggestion.isPending}
+                failure={
+                  survivorshipSuggestion.error instanceof BffRequestError
+                    ? survivorshipSuggestion.error.message
+                    : survivorshipSuggestion.error
+                      ? "the suggestion could not be made"
+                      : null
+                }
+                editable={isAdmin}
+                chains={survivorship}
+                ranks={sourceRanks}
+                onAsk={() => {
+                  survivorshipSuggestion.mutate(previewYaml);
+                }}
+                onAcceptRule={(attribute, chain) => {
+                  setSurvivorship((current) => ({ ...(current ?? {}), [attribute]: chain }));
+                }}
+                onAcceptTrust={(ranks) => {
+                  setSourceRanks((current) => ({ ...(current ?? {}), ...ranks }));
+                }}
               />
             )}
           </div>

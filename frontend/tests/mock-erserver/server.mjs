@@ -5395,6 +5395,70 @@ const server = http.createServer((req, res) => {
       (state.lexicons ??= {})[match[1]] = pairs;
       return send(res, 200, { pairs, apply_job: "job_mocklexicon" });
     }
+    // #1617: the survivorship suggestion, scripted over the draft it is sent:
+    // email moves to `recency` and phone to `source_priority` (each unless the
+    // draft already says so), and the trust order puts `billing` last. The
+    // shape is er-server's `SurvivorshipSuggestOut`; the statistics arrays are
+    // left empty, because the screen reads only the rules and the order.
+    if (
+      (match = /^\/v1\/orgs\/([^/]+)\/datasets\/(?:[^/]+)\/survivorship\/suggest$/.exec(path)) &&
+      req.method === "POST"
+    ) {
+      const body = await readBody(req);
+      const yamlText = String(body.yaml ?? state.configs[match[1]]?.yaml ?? "");
+      const chainOf = (attribute) => {
+        const found = new RegExp(`\\n\\s*${attribute}:\\s*\\[([^\\]]*)\\]`).exec(yamlText);
+        return found
+          ? found[1]
+              .split(",")
+              .map((r) => r.trim())
+              .filter(Boolean)
+          : [];
+      };
+      const rules = [];
+      const suggest = (attribute, suggested, confidence, reason) => {
+        const current = chainOf(attribute);
+        if (current.join(",") !== suggested.join(",")) {
+          rules.push({ attribute, current, suggested, confidence, reason, basis: "profile" });
+        }
+      };
+      suggest(
+        "email",
+        ["recency", "source_priority"],
+        0.85,
+        "Where sources disagree on email (20 entities), the most recent record carries the value the other sources agree on 100% of the time.",
+      );
+      suggest(
+        "phone_e164",
+        ["source_priority", "recency"],
+        0.85,
+        "crm's phone_e164 agrees with another source 100% of the time and billing's 0%: trust the source, not the date.",
+      );
+      const billingLast = /\n {2}billing:[ \t]*\n(?: {4}.*\n)*? {4}priority_rank:[ \t]*3\b/.test(
+        yamlText,
+      );
+      return send(res, 200, {
+        snapshot: 42,
+        ai_status: "answered",
+        ai_detail: null,
+        model: "claude-opus-5-5",
+        rules,
+        trust: billingLast
+          ? null
+          : {
+              order: [
+                { source: "crm", rank: 1, current_rank: 1 },
+                { source: "webforms", rank: 2, current_rank: 3 },
+                { source: "billing", rank: 3, current_rank: 2 },
+              ],
+              reason:
+                "Ordered by how often each source's values agree with another source where source trust decides (phone_e164: crm 100% against billing 0%).",
+              basis: "profile",
+            },
+        contests: [],
+        statistics: [],
+      });
+    }
     // #1616: the survivorship preview. Deterministic over the draft it is
     // sent: it turns the sampled
     // entity's "Bob" into "Robert" once the given-name chain carries `longest`;

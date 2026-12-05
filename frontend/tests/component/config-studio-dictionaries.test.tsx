@@ -45,6 +45,15 @@ vi.mock("@/lib/query/profile", () => ({
   useProfile: () => ({ data: undefined, isPending: false }),
   isProfiled: () => false,
 }));
+// The survivorship suggestion (#1617) is a mutation nobody asks for here.
+vi.mock("@/lib/query/survivorship-suggest", () => ({
+  useSurvivorshipSuggestion: () => ({
+    data: undefined,
+    isPending: false,
+    error: null,
+    mutate: () => undefined,
+  }),
+}));
 vi.mock("@/lib/query/promote", () => ({
   promotableOrgs: () => [],
   useCompareConfigs: () => ({ isPending: false }),
