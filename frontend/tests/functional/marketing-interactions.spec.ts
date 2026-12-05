@@ -1,7 +1,7 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
 
-import { SOURCE_NAMES } from "../../src/components/marketing/demo/story-model";
+import { DEMO_DATASETS, SOURCE_NAMES } from "../../src/components/marketing/demo/story-model";
 
 /**
  * The #dedupe set piece spreads the trail over several screens (one beat
@@ -284,8 +284,10 @@ test.describe("interactive marketing", () => {
   test("removing every source stops the stream and explains the next action", async ({ page }) => {
     await page.goto("/#flow");
     const flow = page.getByTestId("marketing-flow");
-    for (const name of ["Google Sheets", "Salesforce", "S3 files", "Shopify"]) {
-      await flow.getByRole("button", { name: new RegExp(name) }).click();
+    await expect(flow.getByRole("button", { name: "Inspect a record" })).toBeEnabled();
+    // The page opens on the first dataset; take away each of its sources.
+    for (const i of DEMO_DATASETS[0].sources) {
+      await flow.getByRole("button", { name: new RegExp(SOURCE_NAMES[i]) }).click();
     }
     await expect(flow).toContainText("Choose a source above to start the flow.");
     await expect(page.getByTestId("pipeline-demo").locator("[data-packet]")).toHaveCount(0);
