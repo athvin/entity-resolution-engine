@@ -131,11 +131,61 @@ fn metadata_excluded(spec: &SourceSpec) -> Vec<String> {
 /// without a `transforms` block produces byte-identical staging SQL — which is
 /// what keeps every `std_hashes` golden valid.
 fn transformed(config: &Config, attribute: &str, expr: String) -> String {
-    match config.transforms.get(attribute) {
-        None => expr,
-        Some(rules) => rules.iter().fold(expr, |acc, rule| {
-            rule.apply_sql_with_dictionaries(&acc, &config.replacement_dictionaries)
-        }),
+    transform_steps_sql(config, attribute, &expr)
+        .pop()
+        .unwrap_or(expr)
+}
+
+/// The expression a source column's raw value is read with — the input to an
+/// attribute's first cleanse rule (#1615).
+#[must_use]
+pub fn raw_value_sql(column: &str) -> String {
+    field(column)
+}
+
+/// Every cleanse rule for `attribute`, applied cumulatively to `expr`: element
+/// `i` is the value after rules `0..=i`, so the last element is exactly what
+/// standardization feeds the normalizers, and an attribute with no rules gives
+/// an empty list (#1615).
+///
+/// The staging projection reads its input through this same function, which is
+/// what lets the transform preview show each rule's output without a second
+/// rendering of the rules that could disagree with the stage.
+#[must_use]
+pub fn transform_steps_sql(config: &Config, attribute: &str, expr: &str) -> Vec<String> {
+    let Some(rules) = config.transforms.get(attribute) else {
+        return Vec::new();
+    };
+    let mut acc = expr.to_string();
+    rules
+        .iter()
+        .map(|rule| {
+            acc = rule.apply_sql_with_dictionaries(&acc, &config.replacement_dictionaries);
+            acc.clone()
+        })
+        .collect()
+}
+
+/// The standardized columns a canonical attribute becomes (#1615): `phone`
+/// becomes `phone_e164`, a person's `address_line` is parsed into number,
+/// street and unit, and every other attribute keeps its name. Empty for a name
+/// that is not a canonical attribute of the entity type.
+#[must_use]
+pub fn standardized_columns(attribute: &str, account: bool) -> &'static [&'static str] {
+    match (account, attribute) {
+        (_, "phone") => &["phone_e164"],
+        (false, "given_name") => &["given_name"],
+        (false, "family_name") => &["family_name"],
+        (false, "email") => &["email"],
+        (false, "address_line") => &["addr_number", "addr_street", "addr_unit"],
+        (false, "birth_date") => &["birth_date"],
+        (true, "company_name") => &["company_name"],
+        (true, "domain") => &["domain"],
+        (true, "addr_street") => &["addr_street"],
+        (_, "addr_city") => &["addr_city"],
+        (_, "addr_region") => &["addr_region"],
+        (_, "addr_postal") => &["addr_postal"],
+        _ => &[],
     }
 }
 

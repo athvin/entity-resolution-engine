@@ -454,6 +454,51 @@ async fn a_tenant_admin_configures_its_own_dataset() {
     .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 
+    // #1615: the transform preview is steward+ and refuses a source or an
+    // attribute the draft does not map before it opens the lake.
+    let transforms = format!("{base}/transforms/preview");
+    let ask = |source: &str, attribute: &str| {
+        json!({ "yaml": YAML, "source": source, "attribute": attribute })
+    };
+    let (status, _) = call(&router, "POST", &transforms, &viewer, Some(ask("crm", "email"))).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "a viewer cannot read raw values");
+    let (status, refused) =
+        call(&router, "POST", &transforms, &admin, Some(ask("erp", "email"))).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{refused}");
+    assert!(
+        refused["detail"].as_str().unwrap().contains("no source \"erp\""),
+        "{refused}"
+    );
+    let (status, refused) =
+        call(&router, "POST", &transforms, &admin, Some(ask("crm", "domain"))).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{refused}");
+    assert!(
+        refused["detail"].as_str().unwrap().contains("maps no attribute"),
+        "{refused}"
+    );
+    let (status, refused) = call(
+        &router,
+        "POST",
+        &transforms,
+        &admin,
+        Some(json!({
+            "yaml": format!("entity_type: account\n{YAML}"),
+            "source": "crm",
+            "attribute": "email",
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{refused}");
+    let (status, _) = call(
+        &router,
+        "POST",
+        "/v1/orgs/acme/datasets/missing/transforms/preview",
+        &admin,
+        Some(ask("crm", "email")),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
     // --- 3. The publish lands on THIS dataset -------------------------------
     let default_before = std::fs::read_to_string(&default_path).unwrap();
     let edited = YAML.replace("auto_merge: 0.95", "auto_merge: 0.97");

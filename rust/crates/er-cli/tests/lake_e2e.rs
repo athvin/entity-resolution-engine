@@ -3971,6 +3971,145 @@ fn with_data_quality(config: &Config) -> Config {
     c
 }
 
+/// #1615 acceptance: the transform preview equals what a run standardizes for
+/// the same rows. A draft carrying rules on four attributes is previewed for
+/// every source over all of each column's distinct values; the stage then runs
+/// under the same draft, and each previewed value's standardized columns must
+/// equal the stored row of the record the preview computed them from. A small
+/// sample returns no more than it was asked for.
+#[test]
+fn the_transform_preview_is_what_a_run_standardizes() {
+    if !enabled() {
+        eprintln!("skipping DuckLake e2e (set DEDUPE_E2E_DUCKLAKE=1 to run)");
+        return;
+    }
+    use er_config::TransformRule;
+
+    let (session, config, tmp) = standardized_lake("transform_preview");
+    let mut draft = config.clone();
+    draft.transforms = [
+        (
+            "given_name".to_string(),
+            vec![
+                TransformRule::Trim,
+                TransformRule::Dictionary {
+                    map: [("Bob".to_string(), "Robert".to_string())]
+                        .into_iter()
+                        .collect(),
+                },
+            ],
+        ),
+        (
+            "phone".to_string(),
+            vec![TransformRule::Strip {
+                chars: "()- ".to_string(),
+            }],
+        ),
+        ("email".to_string(), vec![TransformRule::Upper]),
+        (
+            "address_line".to_string(),
+            vec![TransformRule::RegexReplace {
+                pattern: " Street\\b".to_string(),
+                replacement: " St".to_string(),
+            }],
+        ),
+    ]
+    .into_iter()
+    .collect();
+
+    let snapshot = session.latest_snapshot_version().unwrap();
+    let mut previews = Vec::new();
+    for source in ["crm", "billing", "webforms"] {
+        for attribute in ["given_name", "phone", "email", "address_line", "addr_city"] {
+            let preview = er_cli::transform_preview::preview_transforms(
+                &session,
+                snapshot,
+                &draft,
+                &er_cli::transform_preview::PreviewRequest {
+                    source,
+                    attribute,
+                    sample: 100,
+                    lexicon: &lexicon_pairs(),
+                    ignore_words: &[],
+                },
+            )
+            .unwrap();
+            assert!(preview.records > 0, "{source}.{attribute} has live records");
+            assert_eq!(
+                i64::try_from(preview.values.len()).unwrap(),
+                preview.distinct_values,
+                "a sample of 100 covers every distinct value of base_10"
+            );
+            for value in &preview.values {
+                let rules = draft.transforms.get(attribute).map_or(0, Vec::len);
+                assert_eq!(value.steps.len(), rules, "one output per rule");
+                if rules > 0 {
+                    assert_eq!(value.final_value, value.steps.last().cloned().flatten());
+                } else {
+                    assert_eq!(value.final_value, value.raw, "no rule, no change");
+                }
+            }
+            previews.push((source, attribute, preview));
+        }
+    }
+    // The dictionary step is visible as a step, not only in the result.
+    let bob = previews
+        .iter()
+        .flat_map(|(_, attribute, p)| p.values.iter().map(move |v| (*attribute, v)))
+        .find(|(attribute, v)| *attribute == "given_name" && v.raw.as_deref() == Some("Bob"))
+        .map(|(_, v)| v.clone())
+        .expect("base_10 delivers a Bob");
+    assert_eq!(bob.steps[0].as_deref(), Some("Bob"));
+    assert_eq!(bob.steps[1].as_deref(), Some("Robert"));
+
+    // The stage, under the same draft.
+    er_cli::run_standardize(&session, &draft, "2026-01-01 00:00:00").unwrap();
+    for (source, attribute, preview) in &previews {
+        for value in &preview.values {
+            for (column, previewed) in &value.standardized {
+                let stored = session
+                    .query_strings(&format!(
+                        "select cast({column} as varchar) from {std} where record_key = '{source}:{id}'",
+                        std = er_cli::INT_STD_RECORDS,
+                        id = value.example_record_id,
+                    ))
+                    .unwrap();
+                let stored = stored
+                    .first()
+                    .and_then(|r| r.first())
+                    .filter(|v| v.as_str() != "NULL")
+                    .cloned();
+                assert_eq!(
+                    previewed, &stored,
+                    "{source}.{attribute} {:?} -> {column}: the preview is the stage",
+                    value.raw
+                );
+            }
+        }
+    }
+
+    // The sample is a ceiling.
+    let small = er_cli::transform_preview::preview_transforms(
+        &session,
+        snapshot,
+        &draft,
+        &er_cli::transform_preview::PreviewRequest {
+            source: "crm",
+            attribute: "email",
+            sample: 2,
+            lexicon: &lexicon_pairs(),
+            ignore_words: &[],
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        small.values.len(),
+        2,
+        "never more than the requested sample"
+    );
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+
 /// Cleanse rules must change the standardized corpus — and the absence of them
 /// must change nothing at all.
 ///

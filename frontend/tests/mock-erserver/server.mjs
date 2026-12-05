@@ -15,6 +15,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { encodeAccountGolden, encodePersonGolden } from "./arrow.mjs";
+import { parse as parseYaml } from "yaml";
 
 const PORT = Number(process.env.MOCK_ERSERVER_PORT ?? 8010);
 
@@ -5436,6 +5437,93 @@ const server = http.createServer((req, res) => {
         changed_entities: changed > 0 ? 1 : 0,
         changed_fields: changed,
         entities: [{ entity_id: "ent_mock_chen", members: 3, changed: changed > 0, fields }],
+    // #1615: the transform preview. Three delivered values of whatever column
+    // the draft maps the attribute from, run through the draft's own rules by
+    // a small interpreter of the plain operations — enough for a spec to watch
+    // a rule it added change the raw values. The engine's SQL is the authority
+    // (er-cli's lake e2e proves the preview equals the stage); this only has to
+    // be deterministic.
+    if (
+      (match = /^\/v1\/orgs\/([^/]+)\/datasets\/(?:[^/]+)\/transforms\/preview$/.exec(path)) &&
+      req.method === "POST"
+    ) {
+      const body = await readBody(req);
+      let doc = {};
+      try {
+        doc = parseYaml(String(body.yaml ?? "")) ?? {};
+      } catch {
+        return send(res, 422, { detail: "config is not valid YAML or does not match S6" });
+      }
+      const column = doc.sources?.[body.source]?.columns?.[body.attribute];
+      if (typeof column !== "string") {
+        return send(res, 422, {
+          detail: `source "${String(body.source)}" maps no attribute "${String(body.attribute)}"`,
+        });
+      }
+      const rules = Array.isArray(doc.transforms?.[body.attribute])
+        ? doc.transforms[body.attribute]
+        : [];
+      const apply = (value, rule) => {
+        if (value === null) return null;
+        switch (rule.op) {
+          case "trim":
+            return value.trim();
+          case "lower":
+            return value.toLowerCase();
+          case "upper":
+            return value.toUpperCase();
+          case "strip":
+            return [...String(rule.chars ?? "")].reduce((v, c) => v.split(c).join(""), value);
+          case "replace":
+            return value.split(String(rule.from ?? "")).join(String(rule.to ?? ""));
+          case "regex_replace":
+            return value.replace(
+              new RegExp(String(rule.pattern ?? ""), "g"),
+              String(rule.replacement ?? ""),
+            );
+          case "default":
+            return value.trim() === "" ? String(rule.value ?? "") : value;
+          default:
+            return value;
+        }
+      };
+      const raws = [
+        ["  Ada@Example.COM ", 12, "C001"],
+        ["grace@example.com", 7, "C002"],
+        ["N/A", 3, "C003"],
+      ];
+      const values = raws.slice(0, Number(body.sample ?? 20)).map(([raw, records, id]) => {
+        const steps = [];
+        let acc = raw;
+        for (const rule of rules) {
+          acc = apply(acc, rule);
+          steps.push(acc);
+        }
+        const finalValue = rules.length > 0 ? acc : raw;
+        const std =
+          finalValue === null || finalValue.trim() === "" || finalValue === "N/A"
+            ? null
+            : finalValue.trim().toLowerCase();
+        return {
+          raw,
+          records,
+          example_record_id: id,
+          steps,
+          final_value: finalValue,
+          standardized: [
+            { column: body.attribute === "phone" ? "phone_e164" : body.attribute, value: std },
+          ],
+        };
+      });
+      return send(res, 200, {
+        snapshot: 42,
+        source: body.source,
+        attribute: body.attribute,
+        column,
+        rules,
+        records: 22,
+        distinct_values: 3,
+        values,
       });
     }
     if (

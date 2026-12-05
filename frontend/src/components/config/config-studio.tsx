@@ -54,6 +54,7 @@ import { SurvivorshipPreviewPanel } from "./survivorship-preview";
 import { useSurvivorshipPreview } from "@/lib/query/survivorship-preview";
 import { ReplacementDictionariesEditor } from "./replacement-dictionaries-editor";
 import { ThresholdEditor } from "./threshold-editor";
+import { TransformBuilder } from "./transform-builder";
 import { useDatasetSlug } from "@/lib/use-dataset-slug";
 
 function SectionTitle({ children }: { children: React.ReactNode }) {
@@ -188,6 +189,9 @@ function ConfigStudioForDataset({ org }: { org: string }) {
   // The preview answers with golden values for sampled entities, so the
   // server serves it to stewards and admins only (#1616).
   const canPreview = role === "admin" || role === "steward";
+  // The transform builder shows raw delivered values, which the server also
+  // serves to stewards and admins only (#1615).
+  const canSeeRawValues = canPreview;
 
   const [thresholds, setThresholds] = useState<Thresholds | null>(null);
   const [survivorship, setSurvivorship] = useState<Record<string, string[]> | null>(null);
@@ -638,6 +642,18 @@ function ConfigStudioForDataset({ org }: { org: string }) {
           busy={createDraft.isPending || publish.isPending}
           onDictionariesChange={setReplacementDictionaries}
           onTransformsChange={setTransforms}
+        />
+      )}
+
+      {transforms && canSeeRawValues && (
+        <TransformBuilder
+          org={org}
+          ds={ds}
+          activeYaml={active.data.yaml}
+          sourceColumns={view.sourceColumns}
+          transforms={transforms}
+          onChange={setTransforms}
+          editable={isAdmin}
         />
       )}
 

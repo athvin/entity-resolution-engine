@@ -15352,6 +15352,125 @@
         ]
       }
     },
+    "/v1/orgs/{org}/datasets/{ds}/transforms/preview": {
+      "post": {
+        "summary": "preview a draft's cleanse rules against a source's real raw values",
+        "operationId": "post_orgs_by_org_datasets_by_ds_transforms_preview",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "ds",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "yaml",
+                  "source",
+                  "attribute"
+                ],
+                "properties": {
+                  "attribute": {
+                    "type": "string"
+                  },
+                  "sample": {
+                    "anyOf": [
+                      {
+                        "type": "integer"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "source": {
+                    "type": "string"
+                  },
+                  "yaml": {
+                    "type": "string"
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "2XX": {
+            "description": "Successful response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TransformPreview"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "501": {
+            "$ref": "#/components/responses/Error501"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          },
+          "default": {
+            "description": "Application error. Request-extractor or infrastructure rejections may use a different body.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "detail"
+                  ],
+                  "properties": {
+                    "detail": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": [
+              "steward"
+            ]
+          }
+        ]
+      }
+    },
     "/v1/orgs/{org}/datasets/{ds}/uploads": {
       "post": {
         "summary": "open a resumable upload",
@@ -24841,6 +24960,130 @@
             "items": {
               "$ref": "#/components/schemas/TaskInstance"
             }
+          }
+        }
+      },
+      "TransformPreview": {
+        "type": "object",
+        "description": "`POST …/transforms/preview`: a draft's cleanse rules over real raw values,\nrule by rule (#1615).",
+        "required": [
+          "snapshot",
+          "source",
+          "attribute",
+          "column",
+          "rules",
+          "records",
+          "distinct_values",
+          "values"
+        ],
+        "properties": {
+          "attribute": {
+            "type": "string"
+          },
+          "column": {
+            "type": "string",
+            "description": "The delivered column the attribute is mapped from."
+          },
+          "distinct_values": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Distinct raw values among them; `values` holds at most the sample."
+          },
+          "records": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Live records of the source considered."
+          },
+          "rules": {
+            "type": "array",
+            "items": {},
+            "description": "The draft's rules for the attribute, in order, as configured."
+          },
+          "snapshot": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The lake snapshot sampled."
+          },
+          "source": {
+            "type": "string"
+          },
+          "values": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TransformPreviewValue"
+            }
+          }
+        }
+      },
+      "TransformPreviewColumn": {
+        "type": "object",
+        "description": "One standardized column of a previewed value.",
+        "required": [
+          "column"
+        ],
+        "properties": {
+          "column": {
+            "type": "string",
+            "description": "The standardized column (`phone_e164`, `addr_street`, …)."
+          },
+          "value": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Its value as the standardize stage computes it from the final value."
+          }
+        }
+      },
+      "TransformPreviewValue": {
+        "type": "object",
+        "description": "One distinct raw value and what the draft's rules make of it.",
+        "required": [
+          "records",
+          "example_record_id",
+          "steps",
+          "standardized"
+        ],
+        "properties": {
+          "example_record_id": {
+            "type": "string",
+            "description": "One of those records' source id: the row the standardized columns\nwere computed from."
+          },
+          "final_value": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What standardization reads — the last rule's output, or the raw value\nwhen the attribute has no rules."
+          },
+          "raw": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The value as delivered; null when absent or NULL."
+          },
+          "records": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Live records of the source carrying this raw value."
+          },
+          "standardized": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TransformPreviewColumn"
+            },
+            "description": "The attribute's standardized columns."
+          },
+          "steps": {
+            "type": "array",
+            "items": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "description": "Each rule's output, in rule order."
           }
         }
       },
