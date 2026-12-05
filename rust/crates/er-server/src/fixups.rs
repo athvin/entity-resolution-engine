@@ -887,7 +887,10 @@ mod tests {
         // (#1444): every model statement was already dataset-scoped. 0008
         // widens `ai_usage_records.purpose`'s CHECK (#1614) — Safe because a
         // wider accepted set refuses nothing an older release writes. 0009 is
-        // the same widening for `survivorship_suggest` (#1617).
+        // the same widening for `survivorship_suggest` (#1617). 0010 publishes
+        // the active starter configs auto-provisioning never published (#1671)
+        // — Safe because it is data-only and every release picks a config by
+        // the dataset's pointer, not by the version's state.
         let kinds: Vec<&str> = super::FIXUPS
             .iter()
             .map(|(_, _, k)| match k {
@@ -899,7 +902,7 @@ mod tests {
         assert_eq!(
             kinds,
             vec![
-                "safe", "ungated", "contract", "safe", "safe", "safe", "safe", "safe"
+                "safe", "ungated", "contract", "safe", "safe", "safe", "safe", "safe", "safe"
             ]
         );
     }
