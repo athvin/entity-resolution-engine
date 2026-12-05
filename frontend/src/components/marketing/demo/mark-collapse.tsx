@@ -35,6 +35,9 @@ function restingPlace(index: number, count: number) {
 export function MarkCollapse({ sources, paused }: { sources: SourceName[]; paused: boolean }) {
   const host = useRef<HTMLDivElement>(null);
   const [visible, setVisible] = useState<boolean | null>(null);
+  // Nothing renders without a source, so the observer re-attaches when the
+  // first one is picked again.
+  const shown = sources.length > 0;
   useEffect(() => {
     const node = host.current;
     if (!node) return;
@@ -48,9 +51,9 @@ export function MarkCollapse({ sources, paused }: { sources: SourceName[]; pause
     return () => {
       observer.disconnect();
     };
-  }, []);
+  }, [shown]);
   const playing = visible === null ? undefined : String(visible && !paused);
-  if (!sources.length) return null;
+  if (!shown) return null;
   return (
     <div
       ref={host}

@@ -417,6 +417,21 @@ test.describe("interactive marketing", () => {
     await expect(collapse).toHaveAttribute("data-playing", "false");
   });
 
+  test("the hand-off comes back when a source is picked again", async ({ page }) => {
+    await page.goto("/#flow");
+    const flow = page.getByTestId("marketing-flow");
+    await expect(flow.getByRole("button", { name: "Inspect a record" })).toBeEnabled();
+    for (const i of DEMO_DATASETS[0].sources) {
+      await flow.getByRole("button", { name: new RegExp(SOURCE_NAMES[i]) }).click();
+    }
+    const collapse = page.getByTestId("mark-collapse");
+    await expect(collapse).toHaveCount(0);
+    await flow.getByRole("button", { name: /Shopify/ }).click();
+    await collapse.scrollIntoViewIfNeeded();
+    await expect(collapse.locator("[data-collapse-source]")).toHaveCount(1);
+    await expect(collapse).toHaveAttribute("data-playing", "true");
+  });
+
   test("the trail crosses section boundaries and every next step is reachable", async ({
     page,
   }) => {
