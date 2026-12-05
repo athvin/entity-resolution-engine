@@ -1,26 +1,8 @@
+import type { ExamplePair, SceneExample } from "./examples";
 import { EvidenceBar, GoldenCard, RecordCard } from "./marks";
-import {
-  MERIDIAN_ENTITY,
-  MERIDIAN_GOLDEN,
-  MERIDIAN_NAME,
-  MERIDIAN_PAIRS,
-  MERIDIAN_SOURCES,
-  MERIDIAN_THRESHOLDS,
-  type MeridianSourceKey,
-} from "./meridian";
-import { formatProbability, matchProbability } from "./score";
+import { MERIDIAN_THRESHOLDS } from "./meridian";
+import { decide, formatProbability, matchProbability } from "./score";
 import "./dedupe-stage.css";
-
-const SOURCE_LABEL: Record<MeridianSourceKey, string> = {
-  salesforce: "Salesforce",
-  csv: "CSV upload",
-  api: "API",
-};
-const CLOSE = MERIDIAN_PAIRS.close;
-const CLEAR = MERIDIAN_PAIRS.clear;
-const MAX_WEIGHT = Math.max(...[...CLOSE, ...CLEAR].map((c) => Math.abs(c.weight)));
-const CLOSE_SCORE = formatProbability(matchProbability(CLOSE.map((c) => c.weight)));
-const CLEAR_SCORE = formatProbability(matchProbability(CLEAR.map((c) => c.weight)));
 
 /** A value cleaning up in place: the original rolls away and the clean copy rolls in. */
 function Roll({ from, to }: { from: string; to: string }) {
@@ -32,25 +14,48 @@ function Roll({ from, to }: { from: string; to: string }) {
   );
 }
 
+/** What the thresholds do with a pair's score, in the words /features/matching uses. */
+function verdict(probability: number): string {
+  const { autoJoin, review } = MERIDIAN_THRESHOLDS;
+  switch (decide(probability, MERIDIAN_THRESHOLDS)) {
+    case "join":
+      return "joins on its own";
+    case "review":
+      return `between ${review.toFixed(2)} and ${autoJoin.toFixed(2)}, so a person decides`;
+    case "separate":
+      return `under ${review.toFixed(2)}, so the records stay apart`;
+  }
+}
+
 /**
- * The close-up beside the home page's dedupe trail: the hero's three
- * Meridian records, slowed down to one step per beat. Standardize rolls each
- * value to its clean copy; Match draws the close pair's evidence and the score
- * it adds up to; Review stamps the decision a person made inside the review
- * band; Reconcile folds the three into E-1042, every value naming its source.
+ * The close-up beside the home page's dedupe trail: the selected dataset's
+ * three records (`examples.ts`), slowed down to one step per beat.
+ * Standardize rolls each value to its clean copy; Match draws the close pair's
+ * evidence and the score it adds up to; Review stamps the decision a person
+ * made inside the review band; Reconcile folds the three into one entity,
+ * every value naming its source.
  *
- * Every number is computed, not typed: the scores come from `score.ts` over
- * the weights in `meridian.ts`, so the bars and the total cannot disagree.
+ * Every number is computed, not typed: the scores, and what the thresholds do
+ * with them, come from `score.ts` over the example's weights, so the bars and
+ * the total cannot disagree for any dataset.
  *
  * Static first (dedupe-stage.css): without motion, or without view-timeline
  * support, the four moments sit one under another as a storyboard. Scrubbed,
  * they share one frame on the pinned stage.
  */
-export function DedupeStage() {
+export function DedupeStage({ example }: { example: SceneExample }) {
+  const label = (key: string) => example.sources.find((source) => source.key === key)?.label ?? key;
+  const pairName = (pair: ExamplePair) => `${label(pair.between[0])} ↔ ${label(pair.between[1])}`;
+  const { close, clear } = example.pairs;
+  const max = Math.max(
+    ...[...close.comparisons, ...clear.comparisons].map((c) => Math.abs(c.weight)),
+  );
+  const closeScore = matchProbability(close.comparisons.map((c) => c.weight));
+  const clearScore = matchProbability(clear.comparisons.map((c) => c.weight));
   return (
     <div className="dedupe-stage">
       <div className="dedupe-records" data-moment="standardize">
-        {MERIDIAN_SOURCES.map((source, index) => (
+        {example.sources.map((source, index) => (
           <RecordCard
             key={source.key}
             className="dedupe-record"
@@ -66,36 +71,35 @@ export function DedupeStage() {
       </div>
       <div className="dedupe-evidence" data-moment="match">
         <p className="dedupe-pair">
-          <strong>Salesforce ↔ API</strong>
-          <span>
-            {CLOSE_SCORE}: between {MERIDIAN_THRESHOLDS.review.toFixed(2)} and{" "}
-            {MERIDIAN_THRESHOLDS.autoJoin.toFixed(2)}, so a person decides
-          </span>
+          <strong>{pairName(close)}</strong>
+          <span>{`${formatProbability(closeScore)}: ${verdict(closeScore)}`}</span>
         </p>
-        {CLOSE.map((comparison) => (
+        {close.comparisons.map((comparison) => (
           <EvidenceBar
             key={comparison.field}
             label={comparison.field}
             detail={comparison.level}
             weight={comparison.weight}
-            max={MAX_WEIGHT}
+            max={max}
           />
         ))}
-        <p className="dedupe-clear">Salesforce ↔ CSV upload: {CLEAR_SCORE}, joins on its own</p>
+        <p className="dedupe-clear">
+          {`${pairName(clear)}: ${formatProbability(clearScore)}, ${verdict(clearScore)}`}
+        </p>
       </div>
       <p className="dedupe-decision" data-moment="review">
         <strong>Accepted</strong>
-        <span>Same company. The decision and its reason are recorded.</span>
+        <span>{`Same ${example.kind}. The decision and its reason are recorded.`}</span>
       </p>
       <GoldenCard
         className="dedupe-golden"
         data-moment="reconcile"
-        entity={MERIDIAN_ENTITY}
-        title={MERIDIAN_NAME}
-        fields={MERIDIAN_GOLDEN.map((value) => ({
+        entity={example.entity}
+        title={example.name}
+        fields={example.golden.map((value) => ({
           field: value.field,
           value: value.value,
-          provenance: `from ${SOURCE_LABEL[value.from]} · ${value.rule}`,
+          provenance: `from ${label(value.from)} · ${value.rule}`,
         }))}
       />
     </div>
