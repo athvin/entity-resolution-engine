@@ -3512,6 +3512,7 @@ const server = http.createServer((req, res) => {
       return send(res, 200, {
         unit: "records",
         records,
+        plan: null,
         allowance: null,
         remaining: null,
         over_allowance: false,

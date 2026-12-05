@@ -236,7 +236,7 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        /** set or clear an org's record allowance */
+        /** set or clear an org's record allowance, or put it on the free plan */
         patch: operations["patch_orgs_by_org_allowance"];
         trace?: never;
     };
@@ -2508,6 +2508,8 @@ export interface components {
         /** @description `PATCH /v1/orgs/{org}/allowance`: the allowance now in force. */
         AllowanceSet: {
             name: string;
+            /** @description `free`, or null for an operator-set allowance (or none). */
+            plan?: string | null;
             /** Format: int64 */
             record_allowance?: number | null;
         };
@@ -4183,6 +4185,8 @@ export interface components {
             max_concurrent_jobs?: number | null;
             /** @description The tenant's unique name (the routing handle; URLs stay name-based). */
             name: string;
+            /** @description The org's plan. `free` is the free plan (#1619): an allowance of 200 connected records held exactly, with no soft buffer above it. NULL is no plan: an operator-set allowance, which keeps the buffer, or none. Set with the allowance in one statement, so an operator setting an allowance takes the org off the free plan. */
+            plan?: string | null;
             /**
              * Format: int64
              * @description The org's record allowance: the most connected records (standardized source records, summed over its datasets) it may hold before new deliveries are refused with 402. NULL is unlimited. The commercial unit is connected records (#518); the operator sets it per pilot.
@@ -4250,15 +4254,22 @@ export interface components {
             /**
              * Format: int64
              * @description Where new deliveries start to be refused: the allowance plus its
-             *     soft buffer (`ALLOWANCE_BUFFER_PERCENT`). Null when unlimited.
+             *     soft buffer (`ALLOWANCE_BUFFER_PERCENT`), or the allowance itself on
+             *     the free plan. Null when unlimited.
              */
             limit?: number | null;
             /**
              * @description True once `records > allowance`: the org is inside its soft buffer.
              *     Deliveries are still accepted until `limit`; this is the moment to
-             *     raise the allowance, not a refusal (#1522).
+             *     raise the allowance, not a refusal (#1522). The free plan has no
+             *     buffer, so there it is never true without `at_limit`.
              */
             over_allowance: boolean;
+            /**
+             * @description The org's plan: `free` (#1619), or null for an operator-set
+             *     allowance or none.
+             */
+            plan?: string | null;
             /** Format: int64 */
             records: number;
             /**
@@ -6534,6 +6545,7 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
+                    plan?: string | null;
                     record_allowance?: number | null;
                 };
             };

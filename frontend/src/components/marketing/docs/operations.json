@@ -989,12 +989,12 @@
     "params": ["org"],
     "body": {
       "type": "object",
-      "properties": { "record_allowance": { "type": "integer" } },
+      "properties": { "record_allowance": { "type": "integer" }, "plan": { "type": "string" } },
       "required": [],
       "additionalProperties": false
     },
     "needs_body": false,
-    "summary": "set or clear an org's record allowance",
+    "summary": "set or clear an org's record allowance, or put it on the free plan",
     "response": null
   },
   {
