@@ -23,6 +23,45 @@ entity spec); a dotted edge means the referencing column is nullable.
 
 ```mermaid
 erDiagram
+    ai_adjudications {
+        varchar id PK
+        varchar org_id FK
+        varchar dataset_id FK
+        varchar job_id
+        varchar run_id
+        varchar review_id
+        varchar rec_a_key
+        varchar rec_b_key
+        double match_probability
+        timestamp review_created_at
+        varchar outcome "in {abstained, decided, left}"
+        varchar verdict "in {match, no_match, skip}"
+        double confidence
+        varchar reasoning
+        varchar abstention "in {no_record, refused, truncated, unusable}"
+        varchar model
+        bigint input_tokens
+        bigint output_tokens
+        varchar resolution "in {match, no_match}"
+        varchar action_id
+        varchar decided_by
+        timestamp created_at
+        timestamp updated_at
+    }
+    ai_usage_records {
+        varchar id PK
+        varchar org_id FK
+        varchar dataset_id FK
+        varchar job_id
+        varchar purpose "in {review_adjudicate}"
+        varchar model
+        bigint calls
+        bigint abstentions
+        bigint input_tokens
+        bigint output_tokens
+        timestamp created_at
+        timestamp updated_at
+    }
     api_keys {
         varchar id PK
         varchar org_id FK
@@ -701,6 +740,10 @@ erDiagram
         timestamp created_at
         timestamp updated_at
     }
+    ai_adjudications }o--|| orgs : "org_id → id"
+    ai_adjudications }o--|| datasets : "dataset_id → id"
+    ai_usage_records }o--|| orgs : "org_id → id"
+    ai_usage_records }o--|| datasets : "dataset_id → id"
     api_keys }o--|| orgs : "org_id → id"
     config_versions }o--|| orgs : "org_id → id"
     config_versions }o--|| datasets : "dataset_id → id"
@@ -801,6 +844,8 @@ erDiagram
 
 | relation | description |
 | --- | --- |
+| `ai_adjudications` | One grey-zone review pair a model judged without a person present (#1613): what it was shown the scores of, what it answered, what the dataset's policy did with the answer, and what it cost. A pair is judged once — the row is also the cursor the next run resumes from — so a pair the model left for a person, or a decision a person undid, is never sent again. |
+| `ai_usage_records` | Model calls er-server made for a tenant, per job, use and model (#1613): the meter for AI work no person started. Every call is counted, an abstention included — a call that produced nothing usable still cost its tokens. Metering, not billing: there is no price here. |
 | `api_keys` | An org-scoped API key: its role and the at-rest hash of the secret. |
 | `audit_log` | The append-only audit ledger: one row per authenticated mutation (actor, action, optional org scope, and structured detail). Append-only constrains writes, not lifetime: rows past the deployment retention window (ER_AUDIT_RETENTION_DAYS, floor 400 days per the infra D-RETENTION decision) are retired by the dispatcher's retention sweep through delete/purge_expired. |
 | `compute_rates` | The self-calibrated price of one runner pod-hour per (resource class, billing period) (#667): the CUR's billed cost of every instance that hosted a runner attempt — usage, spot and the EKS Auto Mode fee — divided by the attempt-hours those instances hosted. Self-calibrated rather than read from the Pricing API, so it folds the family mix, the spot/on-demand mix and the Auto Mode fee in, and converges rather than drifts. Not tenant-scoped: it is the platform's own price. |

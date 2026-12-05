@@ -1218,7 +1218,12 @@ impl Task<Session> for AdjudicatePairs {
         let fence = ctx.fence;
         let stop = || cancel.is_canceled() || fence.load(std::sync::atomic::Ordering::SeqCst);
         let mut out = runtime
-            .block_on(crate::ai_review::judge(&client, &candidates, &records, &stop))
+            .block_on(crate::ai_review::judge(
+                &client,
+                &candidates,
+                &records,
+                &stop,
+            ))
             .map_err(|e| match e {
                 crate::ai_review::JudgeError::KeyRefused { .. } => {
                     precondition(crate::errfmt::chain(&e))

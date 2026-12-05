@@ -27,10 +27,10 @@ use control::{
     RegisterModel, RestoreMerges, SettleActions, SettleAiReview, StageApproved,
 };
 use tasks::{
-    AdjudicatePairs, ApplyStaged, Assemble, CorrectReconcile, CorrectionsInit, CorrectionsReconcile, ExportResults,
-    ExtractPull, Finish, GenerateGolden, Ingest, Init, LakeInit, Maintain, Match,
-    MaterializePreviews, ProfileCorpus, Reconcile, ReconcileSchema, Standardize, Train,
-    WriteBackScan,
+    AdjudicatePairs, ApplyStaged, Assemble, CorrectReconcile, CorrectionsInit,
+    CorrectionsReconcile, ExportResults, ExtractPull, Finish, GenerateGolden, Ingest, Init,
+    LakeInit, Maintain, Match, MaterializePreviews, ProfileCorpus, Reconcile, ReconcileSchema,
+    Standardize, Train, WriteBackScan,
 };
 
 /// The lake session type every pod task body takes; fixed here so `er-dag`

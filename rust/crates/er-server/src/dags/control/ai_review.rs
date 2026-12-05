@@ -9,8 +9,8 @@ use serde_json::json;
 
 use super::super::PgClient;
 use crate::ai_review::{
-    AiAdjudicated, AiReviewPlan, AiReviewSettled, Disposition, actor, disposition,
-    lake_timestamp, published_config,
+    AiAdjudicated, AiReviewPlan, AiReviewSettled, Disposition, actor, disposition, lake_timestamp,
+    published_config,
 };
 
 fn transient(context: &str, e: &tokio_postgres::Error) -> TaskError {
@@ -96,11 +96,12 @@ impl ControlTask<PgClient> for PrepareAiReview {
             tracing::info!(er.job_id = %order.job_id, "the dataset's review.ai policy is off; the AI review does nothing");
             return Err(TaskError::Skip);
         }
-        let cursor = er_entities::ai_adjudication::read::cursor(ctx.client, &order.org_id, dataset_id)
-            .await
-            .map_err(|e| transient("reading the AI review cursor", &e))?
-            .into_iter()
-            .next();
+        let cursor =
+            er_entities::ai_adjudication::read::cursor(ctx.client, &order.org_id, dataset_id)
+                .await
+                .map_err(|e| transient("reading the AI review cursor", &e))?
+                .into_iter()
+                .next();
         let account = order
             .lake_env
             .get("ER_ENTITY_TYPE")
@@ -119,10 +120,13 @@ impl ControlTask<PgClient> for PrepareAiReview {
                 .model
                 .unwrap_or_else(|| er_ai::anthropic::DEFAULT_MODEL.to_string()),
             account,
-            after_created_at: cursor.as_ref().map(|c| lake_timestamp(&c.review_created_at)),
+            after_created_at: cursor
+                .as_ref()
+                .map(|c| lake_timestamp(&c.review_created_at)),
             after_id: cursor.map(|c| c.review_id).unwrap_or_default(),
         };
-        let counters = json!({ "mode": plan.mode.as_str(), "model": plan.model, "cap": plan.max_pairs });
+        let counters =
+            json!({ "mode": plan.mode.as_str(), "model": plan.model, "cap": plan.max_pairs });
         Ok(Outcome::Done(Plan(plan), er_dag::Counters(counters)))
     }
 }
@@ -166,13 +170,11 @@ impl ControlTask<PgClient> for SettleAiReview {
         let org_name = crate::pg::get_org_by_id(client, &order.org_id)
             .await
             .map_err(|e| transient("reading the org", &e))?
-            .map(|o| o.name)
-            .unwrap_or_else(|| order.org_id.clone());
+            .map_or_else(|| order.org_id.clone(), |o| o.name);
         let dataset_name = crate::pg::get_dataset_by_id(client, dataset_id)
             .await
             .map_err(|e| transient("reading the dataset", &e))?
-            .map(|d| d.name)
-            .unwrap_or_else(|| dataset_id.to_string());
+            .map_or_else(|| dataset_id.to_string(), |d| d.name);
 
         let mut receipt = AiReviewSettled {
             halted: !settings.enabled,
@@ -214,10 +216,15 @@ impl ControlTask<PgClient> for SettleAiReview {
                         "review_id": judged.review_id,
                         "resolution": resolution,
                     });
-                    let action_id =
-                        crate::pg::stage_action(client, &order.org_id, Some(dataset_id), &action, &by)
-                            .await
-                            .map_err(|e| transient("staging the AI decision", &e))?;
+                    let action_id = crate::pg::stage_action(
+                        client,
+                        &order.org_id,
+                        Some(dataset_id),
+                        &action,
+                        &by,
+                    )
+                    .await
+                    .map_err(|e| transient("staging the AI decision", &e))?;
                     (Some(resolution), Some(action_id), Some(by))
                 }
                 Disposition::Leave | Disposition::Abstained => (None, None, None),

@@ -289,8 +289,7 @@ async fn ai_review_decides_confident_pairs_within_policy_and_never_without_the_s
         api_key: "sk-ant-deployment-test".into(),
         base_url: mock_url,
     };
-    let mut harness =
-        executor_harness::Harness::start_with_ai(&dsn, tmp.clone(), deployment).await;
+    let mut harness = executor_harness::Harness::start_with_ai(&dsn, tmp.clone(), deployment).await;
 
     let set_ai = |enabled: bool| {
         let app = app.clone();
@@ -319,7 +318,11 @@ async fn ai_review_decides_confident_pairs_within_policy_and_never_without_the_s
     // And the manual trigger refuses up front, saying why.
     let resp = app
         .clone()
-        .oneshot(op("POST", "/v1/orgs/acme/datasets/default/ai-review", Body::empty()))
+        .oneshot(op(
+            "POST",
+            "/v1/orgs/acme/datasets/default/ai-review",
+            Body::empty(),
+        ))
         .await
         .unwrap();
     assert_eq!(resp.status(), StatusCode::CONFLICT);
@@ -339,7 +342,10 @@ async fn ai_review_decides_confident_pairs_within_policy_and_never_without_the_s
     .await
     .unwrap();
     pg::mark(&client, &run.id, "succeeded").await.unwrap();
-    let settled_run = pg::get_job(&client, &org_id, &run.id).await.unwrap().unwrap();
+    let settled_run = pg::get_job(&client, &org_id, &run.id)
+        .await
+        .unwrap()
+        .unwrap();
     er_server::ai_review::enqueue_after_run(&client, &settled_run).await;
     assert_eq!(
         queued_ai_reviews(&client, &org_id).await,
@@ -377,7 +383,11 @@ async fn ai_review_decides_confident_pairs_within_policy_and_never_without_the_s
         .find(|r| r.task_id == "adjudicate")
         .and_then(|r| r.counters.clone())
         .and_then(|c| c.get("left").and_then(serde_json::Value::as_i64));
-    assert_eq!(left, Some(pair_count - 1), "the run says how many it left: {rows:?}");
+    assert_eq!(
+        left,
+        Some(pair_count - 1),
+        "the run says how many it left: {rows:?}"
+    );
     // The queue's first pair, answered with 0.95: decided, under the model's
     // name, on the policy's 0.9.
     let decided = judged(&client, &ds, "decided").await;
@@ -414,7 +424,10 @@ async fn ai_review_decides_confident_pairs_within_policy_and_never_without_the_s
     assert_eq!(abstained[0].2, None, "and resolves nothing");
     let left = judged(&client, &ds, "left").await;
     assert_eq!(left.len(), pairs.len() - 2, "{left:?}");
-    assert!(left.iter().all(|(_, c, r)| *c == Some(0.6) && r.is_none()), "{left:?}");
+    assert!(
+        left.iter().all(|(_, c, r)| *c == Some(0.6) && r.is_none()),
+        "{left:?}"
+    );
     let row = er_entities::ai_adjudication::read::by_review(&client, &org_id, &ds, &decided_review)
         .await
         .unwrap()
@@ -423,7 +436,11 @@ async fn ai_review_decides_confident_pairs_within_policy_and_never_without_the_s
         .unwrap();
     assert_eq!(row.decided_by.as_deref(), Some("ai:claude-opus-5-5"));
     assert!(row.action_id.is_some(), "the decision is a staged action");
-    assert!(row.reasoning.as_deref().is_some_and(|r| r.contains("email")));
+    assert!(
+        row.reasoning
+            .as_deref()
+            .is_some_and(|r| r.contains("email"))
+    );
 
     // Every decision is in the audit log with actor, model and reasoning.
     let audit = client
@@ -480,7 +497,10 @@ async fn ai_review_decides_confident_pairs_within_policy_and_never_without_the_s
                 ))
                 .await
                 .unwrap();
-            json_body(resp).await["status"].as_str().unwrap().to_string()
+            json_body(resp).await["status"]
+                .as_str()
+                .unwrap()
+                .to_string()
         }
     };
     for review in &pairs {

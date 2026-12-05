@@ -259,6 +259,10 @@ pub fn disposition(
     }
 }
 
+/// Each record a candidate names, by key: its mapped attributes, as the
+/// review surface reads them.
+pub type Records = std::collections::BTreeMap<String, Map<String, Value>>;
+
 /// One pair to judge, as the lake raised it.
 #[derive(Debug, Clone)]
 pub struct Candidate {
@@ -283,9 +287,10 @@ pub fn lake_timestamp(at: &chrono::DateTime<chrono::Utc>) -> String {
 pub fn read_candidates(
     session: &dedupe_core::Session,
     plan: &AiReviewPlan,
-) -> Result<(Vec<Candidate>, std::collections::BTreeMap<String, Map<String, Value>>, i64), String>
-{
-    let snapshot = session.latest_snapshot_version().map_err(|e| e.to_string())?;
+) -> Result<(Vec<Candidate>, Records, i64), String> {
+    let snapshot = session
+        .latest_snapshot_version()
+        .map_err(|e| e.to_string())?;
     let rows = match er_entities::review::read::ai_candidates(
         session.connection(),
         snapshot,
@@ -323,7 +328,8 @@ pub fn read_candidates(
     )
     .ok()
     .and_then(|rows| rows.into_iter().next())
-    .map_or(0, |r| r.n);
+    .and_then(|r| r.n)
+    .unwrap_or(0);
 
     let mut keys: Vec<String> = Vec::with_capacity(candidates.len() * 2);
     for c in &candidates {
@@ -333,9 +339,12 @@ pub fn read_candidates(
             }
         }
     }
-    let mut records = std::collections::BTreeMap::new();
+    let mut records = Records::new();
     for item in crate::read::records_by_key(session, snapshot, &keys, plan.account)? {
-        let key = item.get("record_key").and_then(Value::as_str).map(str::to_string);
+        let key = item
+            .get("record_key")
+            .and_then(Value::as_str)
+            .map(str::to_string);
         let attributes = item.get("attributes").and_then(Value::as_object).cloned();
         if let (Some(key), Some(attributes)) = (key, attributes) {
             records.insert(key, attributes);
@@ -378,7 +387,7 @@ fn classify(error: er_ai::anthropic::CallError) -> JudgeError {
 pub async fn judge(
     client: &er_ai::anthropic::Client,
     candidates: &[Candidate],
-    records: &std::collections::BTreeMap<String, Map<String, Value>>,
+    records: &Records,
     stop: &(dyn Fn() -> bool + Sync),
 ) -> Result<AiAdjudicated, JudgeError> {
     let mut out = AiAdjudicated::default();
@@ -533,8 +542,7 @@ pub async fn cancel_for_org(
 ) -> Result<usize, tokio_postgres::Error> {
     let mut canceled = 0;
     for job in crate::pg::list_jobs(client, org_id).await? {
-        if job.kind != KIND || !matches!(job.state.as_str(), "queued" | "dispatching" | "running")
-        {
+        if job.kind != KIND || !matches!(job.state.as_str(), "queued" | "dispatching" | "running") {
             continue;
         }
         let rows = er_entities::job::update::cancel(client, &job.id, org_id).await?;
@@ -644,7 +652,10 @@ mod tests {
     fn decide_resolves_only_confident_verdicts() {
         let d = |v, c| disposition(AiReviewMode::Decide, 0.9, true, &answer(v, c));
         assert_eq!(d(Some("match"), Some(0.95)), Disposition::Decide("match"));
-        assert_eq!(d(Some("no_match"), Some(0.9)), Disposition::Decide("no_match"));
+        assert_eq!(
+            d(Some("no_match"), Some(0.9)),
+            Disposition::Decide("no_match")
+        );
         assert_eq!(d(Some("match"), Some(0.89)), Disposition::Leave);
         assert_eq!(d(Some("skip"), Some(0.99)), Disposition::Leave);
         assert_eq!(d(None, None), Disposition::Abstained);

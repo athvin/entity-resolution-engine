@@ -30,13 +30,15 @@ statements is read or written only through the engine's own stage SQL, not
 through a typed query function.
 
 <!-- BEGIN GENERATED: entities-index -->
-**75 entities, 378 declared statements.**
+**76 entities, 377 declared statements.**
 
 | Entity | Relation | Store | Key | Natural key | History |
 |---|---|---|---|---|---|
 | `acct_golden_lineage` | `acct_golden_lineage` | duckdb | `id` | `entity_id, attribute` | — |
 | `acct_golden_record` | `acct_golden_records` | duckdb | `id` | — | — |
 | `acct_int_std_record` | `acct_int_std_records` | duckdb | `id` | `record_key` | — |
+| `ai_adjudication` | `ai_adjudications` | postgres | `id` | `dataset_id, review_id` | — |
+| `ai_usage_record` | `ai_usage_records` | postgres | `id` | `dataset_id, job_id, purpose, model` | — |
 | `api_key` | `api_keys` | postgres | `id` | — | yes |
 | `assertion` | `assertions` | duckdb | `id` | — | — |
 | `audit_log` | `audit_log` | postgres | `id` | — | — |
@@ -44,7 +46,6 @@ through a typed query function.
 | `column_profile` | `column_profiles` | duckdb | `id` | `profile_run_id, column_name` | — |
 | `compute_rate` | `compute_rates` | postgres | `id` | `resource_class, billing_period` | — |
 | `config_version` | `config_versions` | postgres | `id` | `dataset_id, version` | yes |
-| `connection` | `connections` | postgres | `id` | — | — |
 | `dataset` | `datasets` | postgres | `id` | `org_id, name` | yes |
 | `ddl_log` | `ddl_log` | postgres | `id` | — | — |
 | `entity_event` | `entity_events` | duckdb | `id` | `run_id, entity_id, event_type, details_hash` | — |
@@ -117,6 +118,8 @@ Declared statements per entity and operation:
 | `acct_golden_lineage` | 0 | 1 | 0 | 0 |
 | `acct_golden_record` | 0 | 5 | 0 | 0 |
 | `acct_int_std_record` | 0 | 5 | 0 | 0 |
+| `ai_adjudication` | 1 | 2 | 0 | 0 |
+| `ai_usage_record` | 1 | 0 | 0 | 0 |
 | `api_key` | 1 | 2 | 2 | 0 |
 | `assertion` | 2 | 4 | 1 | 0 |
 | `audit_log` | 1 | 1 | 0 | 1 |
@@ -124,7 +127,6 @@ Declared statements per entity and operation:
 | `column_profile` | 1 | 2 | 0 | 0 |
 | `compute_rate` | 1 | 1 | 0 | 0 |
 | `config_version` | 1 | 2 | 1 | 0 |
-| `connection` | 2 | 2 | 3 | 0 |
 | `dataset` | 1 | 3 | 4 | 0 |
 | `ddl_log` | 0 | 1 | 0 | 0 |
 | `entity_event` | 1 | 4 | 0 | 1 |
@@ -155,7 +157,7 @@ Declared statements per entity and operation:
 | `metric_snapshot_source` | 1 | 1 | 0 | 0 |
 | `org` | 2 | 4 | 4 | 0 |
 | `org_ai_setting` | 1 | 1 | 0 | 0 |
-| `pair_label` | 1 | 2 | 0 | 0 |
+| `pair_label` | 2 | 2 | 0 | 0 |
 | `profile_finding` | 1 | 1 | 0 | 0 |
 | `profile_run` | 1 | 2 | 0 | 0 |
 | `raw_record` | 1 | 3 | 0 | 1 |
@@ -164,7 +166,7 @@ Declared statements per entity and operation:
 | `record_verification` | 1 | 1 | 1 | 1 |
 | `remote_attempt` | 1 | 3 | 4 | 0 |
 | `resolved_entity` | 0 | 2 | 1 | 0 |
-| `review` | 0 | 5 | 3 | 0 |
+| `review` | 0 | 7 | 3 | 0 |
 | `run` | 1 | 5 | 2 | 1 |
 | `run_cost` | 1 | 1 | 0 | 0 |
 | `run_stage` | 1 | 1 | 1 | 0 |
@@ -172,7 +174,7 @@ Declared statements per entity and operation:
 | `salesforce_connection` | 1 | 2 | 1 | 0 |
 | `salesforce_delegated_grant` | 1 | 2 | 1 | 0 |
 | `salesforce_oauth_state` | 1 | 0 | 1 | 0 |
-| `schedule` | 2 | 3 | 3 | 1 |
+| `schedule` | 2 | 2 | 3 | 1 |
 | `schema_migration` | 1 | 2 | 0 | 0 |
 | `scored_record` | 0 | 2 | 1 | 2 |
 | `sf_extract_cursor` | 1 | 1 | 0 | 0 |

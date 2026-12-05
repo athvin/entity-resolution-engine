@@ -217,6 +217,199 @@ columns:
 "#,
     ),
     (
+        "ai_adjudication",
+        r#"kind: entity
+version: 1
+name: ai_adjudication
+relation: ai_adjudications
+description: "One grey-zone review pair a model judged without a person present (#1613): what it was shown the scores of, what it answered, what the dataset's policy did with the answer, and what it cost. A pair is judged once — the row is also the cursor the next run resumes from — so a pair the model left for a person, or a decision a person undid, is never sent again."
+key: [id]
+natural_key: [dataset_id, review_id]
+generate:
+  stores: [postgres]
+  languages: [rust]
+columns:
+  - name: id
+    type: varchar
+    nullable: false
+    description: "UUIDv7, minted by the application."
+  - name: org_id
+    type: varchar
+    nullable: false
+    references: { relation: orgs, column: id }
+    description: "The tenant; denormalized beside the dataset scope per V17."
+  - name: dataset_id
+    type: varchar
+    nullable: false
+    references: { relation: datasets, column: id }
+    description: "The dataset whose review queue the pair is in."
+  - name: job_id
+    type: varchar
+    nullable: false
+    description: "The ai_review job that judged it."
+  - name: run_id
+    type: varchar
+    description: "The run whose finish queued that job; null when it was started by hand."
+  - name: review_id
+    type: varchar
+    nullable: false
+    description: "The lake review the pair is, by its content-derived id."
+  - name: rec_a_key
+    type: varchar
+    nullable: false
+    description: "The pair's lower record key."
+  - name: rec_b_key
+    type: varchar
+    nullable: false
+    description: "The pair's higher record key."
+  - name: match_probability
+    type: double
+    description: "The matcher's probability the model was shown — its opinion, not a verdict."
+  - name: review_created_at
+    type: timestamp
+    nullable: false
+    description: "When the queue raised the review (the lake row's run-logical created_at). With review_id it is the order pairs are judged in, and the newest row is where the next run resumes."
+  - name: outcome
+    type: varchar
+    nullable: false
+    accepted_values: [decided, left, abstained]
+    description: "`decided`: the policy acted and a resolution was staged under the model's name. `left`: the model answered but the pair stays for a person (mode recommend, a `skip`, a confidence below the policy's, or AI switched off before it could act). `abstained`: a refusal, a truncated answer or an unusable one — never a verdict."
+  - name: verdict
+    type: varchar
+    accepted_values: [match, no_match, skip]
+    description: "What the model answered; null when it abstained."
+  - name: confidence
+    type: double
+    description: "The model's own confidence (0–1); null when it abstained."
+  - name: reasoning
+    type: varchar
+    description: "The model's one- or two-sentence reason, kept with the decision so a person can judge it; null when it abstained."
+  - name: abstention
+    type: varchar
+    accepted_values: [refused, truncated, unusable, no_record]
+    description: "Why there is no verdict, when there is none. `no_record` means a record of the pair has left the corpus, so nothing was asked and nothing was spent."
+  - name: model
+    type: varchar
+    nullable: false
+    description: "The model that answered (after a server-side fallback, the fallback), else the one asked."
+  - name: input_tokens
+    type: bigint
+    nullable: false
+    description: "Input tokens the call consumed, as the API reported them."
+  - name: output_tokens
+    type: bigint
+    nullable: false
+    description: "Output tokens the call consumed; an abstention still costs them."
+  - name: resolution
+    type: varchar
+    accepted_values: [match, no_match]
+    description: "The resolution staged, when the outcome is `decided`."
+  - name: action_id
+    type: varchar
+    description: "The staged steward action that carries the resolution, when one was staged — the same id the lake's derived assertion takes."
+  - name: decided_by
+    type: varchar
+    description: "The actor the resolution was staged as, `ai:<model>`, when one was staged."
+  - name: created_at
+    type: timestamp
+    nullable: false
+    default: "now()"
+    volatile: true
+    description: "When the judgement was recorded."
+  - name: updated_at
+    type: timestamp
+    nullable: false
+    default: "now()"
+    volatile: true
+    description: "When the row last changed."
+indexes:
+  - name: ai_adjudications_dataset_review
+    columns: [dataset_id, review_id]
+    unique: true
+  # The cursor: the newest judged pair in queue order.
+  - name: ai_adjudications_dataset_cursor
+    columns: [dataset_id, review_created_at, review_id]
+  - name: ai_adjudications_org
+    columns: [org_id, dataset_id]
+"#,
+    ),
+    (
+        "ai_usage_record",
+        r#"kind: entity
+version: 1
+name: ai_usage_record
+relation: ai_usage_records
+description: "Model calls er-server made for a tenant, per job, use and model (#1613): the meter for AI work no person started. Every call is counted, an abstention included — a call that produced nothing usable still cost its tokens. Metering, not billing: there is no price here."
+key: [id]
+natural_key: [dataset_id, job_id, purpose, model]
+generate:
+  stores: [postgres]
+  languages: [rust]
+columns:
+  - name: id
+    type: varchar
+    nullable: false
+    description: "UUIDv7, minted by the application."
+  - name: org_id
+    type: varchar
+    nullable: false
+    references: { relation: orgs, column: id }
+    description: "The tenant the calls were made for."
+  - name: dataset_id
+    type: varchar
+    nullable: false
+    references: { relation: datasets, column: id }
+    description: "The dataset the calls were about."
+  - name: job_id
+    type: varchar
+    nullable: false
+    description: "The job that made them."
+  - name: purpose
+    type: varchar
+    nullable: false
+    accepted_values: [review_adjudicate]
+    description: "What the calls were for. Closed: a use nobody records is a line on a usage panel that always reads zero."
+  - name: model
+    type: varchar
+    nullable: false
+    description: "The model asked."
+  - name: calls
+    type: bigint
+    nullable: false
+    description: "Calls that reached the API, answered or not."
+  - name: abstentions
+    type: bigint
+    nullable: false
+    description: "Of those, the calls that produced no verdict (refused, truncated, unusable)."
+  - name: input_tokens
+    type: bigint
+    nullable: false
+    description: "Input tokens across the calls."
+  - name: output_tokens
+    type: bigint
+    nullable: false
+    description: "Output tokens across the calls."
+  - name: created_at
+    type: timestamp
+    nullable: false
+    default: "now()"
+    volatile: true
+    description: "When the calls were recorded."
+  - name: updated_at
+    type: timestamp
+    nullable: false
+    default: "now()"
+    volatile: true
+    description: "When the row last changed."
+indexes:
+  - name: ai_usage_records_job_purpose_model
+    columns: [dataset_id, job_id, purpose, model]
+    unique: true
+  - name: ai_usage_records_org_recent
+    columns: [org_id, created_at]
+"#,
+    ),
+    (
         "api_key",
         r#"kind: entity
 version: 1

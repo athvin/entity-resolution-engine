@@ -6,4 +6,4 @@ params:
   - { name: after_created_at, type: varchar, nullable: true }
   - { name: after_id, type: varchar }
 returns:
-  - { name: n, type: bigint, nullable: false }
+  - { name: n, type: bigint }
