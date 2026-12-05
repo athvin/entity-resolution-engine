@@ -24,7 +24,7 @@ import type { SOURCE_NAMES } from "./story-model";
  * site's neutral ink.
  */
 
-type SourceName = (typeof SOURCE_NAMES)[number];
+export type SourceName = (typeof SOURCE_NAMES)[number];
 
 interface Mark {
   brand: string | null;
@@ -92,4 +92,64 @@ export function SourceLogo({ name, size = 16 }: { name: SourceName; size?: numbe
   }
   const Icon = name === "SFTP" ? FolderLock : name === "Custom API" ? Code : Database;
   return <Icon className="source-logo" size={size} aria-hidden="true" />;
+}
+
+/**
+ * Two letters for a source with no logo of its own. SFTP and Custom API are
+ * protocols, not brands; the record marks need something that reads at 9px,
+ * which a folder or a code icon does not.
+ */
+export const SOURCE_BADGES: Partial<Record<SourceName, string>> = {
+  SFTP: "SF",
+  "Custom API": "CA",
+};
+
+/**
+ * A source's mark inside a record mark (record-marks.tsx), centred on (x, y):
+ * the same path data as the button's logo, drawn in the mark's own ink, or the
+ * source's two-letter badge. Grayscale by the owner's decision (#1623): the
+ * brand colours stay on the two source pickers.
+ */
+export function SourceGlyph({
+  name,
+  size,
+  x = 0,
+  y = 0,
+}: {
+  name: SourceName;
+  size: number;
+  x?: number;
+  y?: number;
+}) {
+  const { path, knockout, viewBox = "0 0 24 24" } = MARKS[name];
+  if (path) {
+    return (
+      <svg
+        x={x - size / 2}
+        y={y - size / 2}
+        width={size}
+        height={size}
+        viewBox={viewBox}
+        data-glyph={name}
+      >
+        <path d={path} fill="currentColor" />
+        {knockout && <path d={knockout} fill="var(--background)" />}
+      </svg>
+    );
+  }
+  return (
+    <text
+      x={x}
+      y={y}
+      textAnchor="middle"
+      dominantBaseline="central"
+      fontSize={size * 0.8}
+      fontWeight={600}
+      letterSpacing="-0.02em"
+      fill="currentColor"
+      data-glyph={name}
+    >
+      {SOURCE_BADGES[name] ?? ""}
+    </text>
+  );
 }

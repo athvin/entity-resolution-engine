@@ -2,6 +2,7 @@
 
 import { simplifySamples, type FlowSample } from "./flow-keyframes";
 import { RecordGlyph, RECORD_STATES, type RecordState } from "./record-marks";
+import type { SourceName } from "./source-logo";
 import { useEffect, useRef, useState, type RefObject } from "react";
 
 type MotionGroup = { animations: Animation[]; visible: Set<Element> };
@@ -192,6 +193,8 @@ export function FlowPath({
   wire = true,
   once = false,
   source,
+  sources,
+  ticks = 0,
 }: {
   d: string;
   passage?: string;
@@ -202,12 +205,16 @@ export function FlowPath({
   start?: number;
   travel?: number;
   active?: boolean;
-  kind?: RecordState;
+  kind?: RecordState | undefined;
   count?: number;
   duration?: number;
   wire?: boolean;
   once?: boolean;
   source?: string;
+  /** The sources the records on this path carry: sprite b carries b mod n. */
+  sources?: readonly SourceName[] | undefined;
+  /** A golden mark's tick count: one per source it came from. */
+  ticks?: number;
   inspect?: (kind: RecordState) => void;
   hover?: (held: boolean) => void;
 }) {
@@ -234,55 +241,63 @@ export function FlowPath({
   );
   const sprites = (
     <div className="dz-packet-viewport">
-      {Array.from({ length: count }, (_, batch) => (
-        <span
-          key={batch}
-          data-packet
-          data-kind={kind ?? "plain"}
-          className={
-            glow ? "dz-packet dz-packet-sprite dz-packet-glow" : "dz-packet dz-packet-sprite"
-          }
-          {...(kind && inspect
-            ? {
-                role: "button",
-                tabIndex: -1,
-                "aria-label": `Inspect ${RECORD_STATES[kind].label.toLowerCase()} record`,
-                onDoubleClick: (event: React.MouseEvent) => {
-                  if (Number(getComputedStyle(event.currentTarget).opacity) > 0.6) inspect(kind);
-                },
-                onPointerUp: (event: React.PointerEvent) => {
-                  if (
-                    event.pointerType !== "mouse" &&
-                    Number(getComputedStyle(event.currentTarget).opacity) > 0.6
-                  )
-                    inspect(kind);
-                },
-                onPointerEnter: (event: React.PointerEvent) => {
-                  if (
-                    event.pointerType === "mouse" &&
-                    Number(getComputedStyle(event.currentTarget).opacity) > 0.6
-                  )
-                    hover?.(true);
-                },
-                onPointerLeave: () => {
-                  hover?.(false);
-                },
-                onKeyDown: (event: React.KeyboardEvent) => {
-                  if (event.key === "Enter" || event.key === " ") {
-                    event.preventDefault();
-                    inspect(kind);
-                  }
-                },
-              }
-            : {})}
-        >
-          {!glow && (
-            <svg width="36" height="36" viewBox="-18 -18 36 36" aria-hidden="true">
-              {kind ? <RecordGlyph kind={kind} /> : <circle r="3" fill="currentColor" />}
-            </svg>
-          )}
-        </span>
-      ))}
+      {Array.from({ length: count }, (_, batch) => {
+        const carried = sources?.length ? sources[batch % sources.length] : undefined;
+        return (
+          <span
+            key={batch}
+            data-packet
+            data-kind={kind ?? "plain"}
+            data-mark-source={kind ? carried : undefined}
+            className={
+              glow ? "dz-packet dz-packet-sprite dz-packet-glow" : "dz-packet dz-packet-sprite"
+            }
+            {...(kind && inspect
+              ? {
+                  role: "button",
+                  tabIndex: -1,
+                  "aria-label": `Inspect ${RECORD_STATES[kind].label.toLowerCase()} record`,
+                  onDoubleClick: (event: React.MouseEvent) => {
+                    if (Number(getComputedStyle(event.currentTarget).opacity) > 0.6) inspect(kind);
+                  },
+                  onPointerUp: (event: React.PointerEvent) => {
+                    if (
+                      event.pointerType !== "mouse" &&
+                      Number(getComputedStyle(event.currentTarget).opacity) > 0.6
+                    )
+                      inspect(kind);
+                  },
+                  onPointerEnter: (event: React.PointerEvent) => {
+                    if (
+                      event.pointerType === "mouse" &&
+                      Number(getComputedStyle(event.currentTarget).opacity) > 0.6
+                    )
+                      hover?.(true);
+                  },
+                  onPointerLeave: () => {
+                    hover?.(false);
+                  },
+                  onKeyDown: (event: React.KeyboardEvent) => {
+                    if (event.key === "Enter" || event.key === " ") {
+                      event.preventDefault();
+                      inspect(kind);
+                    }
+                  },
+                }
+              : {})}
+          >
+            {!glow && (
+              <svg width="36" height="36" viewBox="-18 -18 36 36" aria-hidden="true">
+                {kind ? (
+                  <RecordGlyph kind={kind} source={carried} ticks={ticks} />
+                ) : (
+                  <circle r="3" fill="currentColor" />
+                )}
+              </svg>
+            )}
+          </span>
+        );
+      })}
     </div>
   );
   if (html) {

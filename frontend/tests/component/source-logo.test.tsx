@@ -1,7 +1,12 @@
 import { render } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
-import { SourceLogo, sourceBrand } from "@/components/marketing/demo/source-logo";
+import {
+  SOURCE_BADGES,
+  SourceGlyph,
+  SourceLogo,
+  sourceBrand,
+} from "@/components/marketing/demo/source-logo";
 import { SOURCE_NAMES } from "@/components/marketing/demo/story-model";
 
 describe("source logos", () => {
@@ -38,5 +43,27 @@ describe("source logos", () => {
       expect(container.querySelector("svg")).toHaveAttribute("aria-hidden", "true");
       unmount();
     }
+  });
+
+  // A record mark carries its source (#1623): the logo where there is one, in
+  // the mark's own ink, and two letters for a protocol. Never a brand colour.
+  it("gives every source a glyph a record mark can carry", () => {
+    for (const name of SOURCE_NAMES) {
+      const { container, unmount } = render(
+        <svg>
+          <SourceGlyph name={name} size={10} />
+        </svg>,
+      );
+      const glyph = container.querySelector(`[data-glyph="${name}"]`);
+      expect(glyph, name).not.toBeNull();
+      if (sourceBrand(name)) {
+        expect(glyph?.querySelector("path"), name).toHaveAttribute("fill", "currentColor");
+      } else {
+        expect(glyph?.textContent, name).toMatch(/^[A-Z]{2}$/);
+      }
+      expect(container.innerHTML, name).not.toMatch(/--brand-|#[0-9a-f]{6}/i);
+      unmount();
+    }
+    expect(SOURCE_BADGES).toEqual({ SFTP: "SF", "Custom API": "CA" });
   });
 });

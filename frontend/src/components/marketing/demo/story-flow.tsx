@@ -9,6 +9,9 @@ import { Text } from "./vendor";
 import { FlowTransmission, type FlowSurface } from "./flow-transmission";
 import { VolumeControl } from "./volume-control";
 import { FlowPath, useFlowMotion } from "./flow-motion";
+import { MarkCollapse } from "./mark-collapse";
+import { RECORD_STATES, RecordMark, STAGE_KEY, type RecordState } from "./record-marks";
+import { sourceWire, type Box } from "./trail-path";
 import {
   CUSTOM_SOURCES,
   DEMO_DATASETS,
@@ -16,7 +19,7 @@ import {
   SOURCE_NAMES,
   packetCount,
 } from "./story-model";
-import { SourceLogo, sourceBrand } from "./source-logo";
+import { SourceLogo, sourceBrand, type SourceName } from "./source-logo";
 import { DedupeStage } from "../scene/dedupe-stage";
 import { ScrollScene } from "../scene/scroll-scene";
 import { PageMorph } from "../cut";
@@ -24,21 +27,28 @@ import "./vendor/index.css";
 import "./flow-demo.css";
 
 type Wire = { id: string; d: string; source: string; passage: string; surface: FlowSurface };
+/** What the records on a wire look like: the stage shape, and what it carries. */
+type WireMarks = { kind: RecordState; sources?: readonly SourceName[]; ticks?: number };
 
 /** Each panel owns its animation visibility. Nodes supply the geometry, so a
- * source change or a text-size change cannot leave a wire at an old position. */
+ * source change or a text-size change cannot leave a wire at an old position.
+ * A node marked `data-port` is a source button: its wire starts at the middle
+ * of its bottom edge and threads the gaps between the other buttons
+ * (trail-path.ts). */
 function TrailDiagram({
   edges,
   paused,
   count,
   children,
   name,
+  marks,
 }: {
   edges: [string, string][];
   paused: boolean;
   count: number;
   children: ReactNode;
   name: string;
+  marks: (from: string) => WireMarks;
 }) {
   const host = useRef<HTMLDivElement>(null);
   const [wires, setWires] = useState<Wire[]>([]);
@@ -53,23 +63,40 @@ function TrailDiagram({
     if (!root) return;
     const measure = () => {
       const bounds = root.getBoundingClientRect();
+      const box = (element: Element): Box => {
+        const r = element.getBoundingClientRect();
+        return {
+          left: r.left - bounds.x,
+          top: r.top - bounds.y,
+          right: r.right - bounds.x,
+          bottom: r.bottom - bounds.y,
+        };
+      };
+      const ports = new Map(
+        Array.from(root.querySelectorAll("[data-port]"), (port) => [port, box(port)]),
+      );
       const pairs = JSON.parse(edgeKey) as [string, string][];
       const next: Wire[] = [];
       for (const [from, to] of pairs) {
-        const a = root.querySelector(`[data-node="${from}"]`)?.getBoundingClientRect();
+        const start = root.querySelector(`[data-node="${from}"]`);
+        const a = start?.getBoundingClientRect();
         const b = root.querySelector(`[data-node="${to}"]`)?.getBoundingClientRect();
-        if (!a || !b) continue;
+        if (!start || !a || !b) continue;
         const x1 = a.x + a.width / 2 - bounds.x,
           y1 = a.bottom - bounds.y;
         const x2 = b.x + b.width / 2 - bounds.x,
           y2 = b.top - bounds.y;
         const mid = (y1 + y2) / 2;
+        const port = ports.get(start);
+        const target = { left: b.left - bounds.x, top: y2, right: b.right - bounds.x, bottom: 0 };
         next.push({
           id: `${from}-${to}`,
           source: from,
           passage: ` V${String(b.bottom - bounds.y)}`,
           surface: { x: b.x - bounds.x, y: b.y - bounds.y, width: b.width, height: b.height },
-          d: `M${String(x1)} ${String(y1)} C${String(x1)} ${String(mid)} ${String(x2)} ${String(mid)} ${String(x2)} ${String(y2)}`,
+          d: port
+            ? sourceWire(port, [...ports.values()], target)
+            : `M${String(x1)} ${String(y1)} C${String(x1)} ${String(mid)} ${String(x2)} ${String(mid)} ${String(x2)} ${String(y2)}`,
         });
       }
       setWires((previous) => (JSON.stringify(previous) === JSON.stringify(next) ? previous : next));
@@ -105,15 +132,7 @@ function TrailDiagram({
             duration={6000}
             start={0}
             travel={0.98}
-            kind={
-              w.source === "standardize"
-                ? "standardized"
-                : w.source === "match"
-                  ? "matched"
-                  : w.source.startsWith("source")
-                    ? "dirty"
-                    : "deduped"
-            }
+            {...marks(w.source)}
           />
         ))}
       </div>
@@ -133,6 +152,32 @@ function TrailNext({ href, children }: { href: string; children: ReactNode }) {
       <span>{children}</span>
       <ArrowDown size={16} aria-hidden="true" />
     </a>
+  );
+}
+
+/** The key under the picker: each selected source's mark, then the four stage shapes. */
+function TrailKey({ sources }: { sources: readonly SourceName[] }) {
+  return (
+    <div className="trail-key" data-testid="ingress-key">
+      {sources.length > 0 && (
+        <ul aria-label="Each record carries its source">
+          {sources.map((name) => (
+            <li key={name}>
+              <RecordMark kind="dirty" source={name} size={22} />
+              <span data-key-source>{name}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+      <ol aria-label="Stages a record passes through">
+        {STAGE_KEY.map((kind) => (
+          <li key={kind}>
+            <RecordMark kind={kind} ticks={sources.length} size={22} />
+            <span data-key-stage>{RECORD_STATES[kind].label}</span>
+          </li>
+        ))}
+      </ol>
+    </div>
   );
 }
 
@@ -162,6 +207,10 @@ export function StoryFlow({
   const [reduced, setReduced] = useState(false);
   const active = DEMO_DATASETS[dataset] ?? DEMO_DATASETS[0];
   const count = sources.length ? packetCount(volumePosition) : 0;
+  const selected = sources.flatMap((i) => {
+    const name = SOURCE_NAMES[i];
+    return name ? [name] : [];
+  });
   useEffect(() => {
     setReady(true);
     const preference = matchMedia("(prefers-reduced-motion: reduce)");
@@ -183,29 +232,7 @@ export function StoryFlow({
             <h2>Start with your systems.</h2>
             <p>Choose the sources. Follow their records down the trail.</p>
           </div>
-          <fieldset className="trail-source-picker" disabled={locked}>
-            <legend className="sr-only">Sources for {active.name}</legend>
-            {SOURCE_NAMES.map((name, i) => (
-              <button
-                key={name}
-                type="button"
-                aria-pressed={sources.includes(i)}
-                data-brand={sourceBrand(name)}
-                onClick={() => {
-                  onSource(i);
-                }}
-              >
-                <SourceLogo name={name} size={18} />
-                <span>
-                  {name}
-                  {CUSTOM_SOURCES.has(name) && <small>Custom integration</small>}
-                </span>
-                <span className="trail-toggle" aria-hidden="true">
-                  {sources.includes(i) ? "−" : "+"}
-                </span>
-              </button>
-            ))}
-          </fieldset>
+          {/* Above the picker, so no wire crosses a control on its way down. */}
           <VolumeControl
             id="flow-volume"
             className="trail-volume"
@@ -218,12 +245,37 @@ export function StoryFlow({
             paused={paused || inspect}
             count={count}
             edges={sources.map((i) => [`source-${String(i)}`, "delivery"])}
+            marks={(from) => {
+              const name = SOURCE_NAMES[Number(from.replace("source-", ""))];
+              return { kind: "dirty", sources: name ? [name] : [] };
+            }}
           >
-            <div className="trail-source-ports" aria-hidden="true">
-              {sources.map((i) => (
-                <span key={i} data-node={`source-${String(i)}`} title={SOURCE_NAMES[i]} />
+            {/* Each button is its wire's port: the record leaves the source the reader picked. */}
+            <fieldset className="trail-source-picker" disabled={locked}>
+              <legend className="sr-only">Sources for {active.name}</legend>
+              {SOURCE_NAMES.map((name, i) => (
+                <button
+                  key={name}
+                  type="button"
+                  aria-pressed={sources.includes(i)}
+                  data-brand={sourceBrand(name)}
+                  data-node={`source-${String(i)}`}
+                  data-port
+                  onClick={() => {
+                    onSource(i);
+                  }}
+                >
+                  <SourceLogo name={name} size={18} />
+                  <span>
+                    {name}
+                    {CUSTOM_SOURCES.has(name) && <small>Custom integration</small>}
+                  </span>
+                  <span className="trail-toggle" aria-hidden="true">
+                    {sources.includes(i) ? "−" : "+"}
+                  </span>
+                </button>
               ))}
-            </div>
+            </fieldset>
             <div data-node="delivery" className="trail-delivery">
               <span className="story-eyebrow">Source records</span>
               <strong>
@@ -232,6 +284,7 @@ export function StoryFlow({
                   : "Choose a source above to start the flow."}
               </strong>
               <p>Original values and source IDs stay attached.</p>
+              <TrailKey sources={selected} />
             </div>
           </TrailDiagram>
           <TrailNext href="#dataset">Next / Give the records a dataset</TrailNext>
@@ -352,6 +405,10 @@ export function StoryFlow({
                 ["match", "review"],
                 ["review", "reconcile"],
               ]}
+              marks={(from) => ({
+                kind: from === "standardize" ? "standardized" : "matched",
+                sources: selected,
+              })}
             >
               <ol className="trail-steps">
                 {[
@@ -397,6 +454,9 @@ export function StoryFlow({
                       <ArrowDown size={12} aria-hidden="true" />
                       <strong>{step.after}</strong>
                     </div>
+                    {step.id === "reconcile" && (
+                      <MarkCollapse sources={selected} paused={paused || inspect} />
+                    )}
                   </li>
                 ))}
               </ol>
@@ -426,6 +486,7 @@ export function StoryFlow({
               ["golden", "output-1"],
               ["golden", "output-2"],
             ]}
+            marks={() => ({ kind: "golden", ticks: selected.length })}
           >
             {/* The golden record opens into /features/golden-records' heading (cut.tsx). */}
             <PageMorph to="/features/golden-records">

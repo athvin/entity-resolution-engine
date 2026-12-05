@@ -155,6 +155,11 @@ palette-utility lint rule remain unchanged.
   `--brand-on-fill` ink when on (5.6:1 or better; ZoomInfo's red takes white).
   Scoped to those two pickers by `data-brand`; SFTP and Custom API stay
   grayscale. A brand colour used anywhere else is a new exception to ask for.
+  **The record marks stay grayscale** (owner decision, #1623): a mark carries
+  its source as that source's monochrome glyph (`SourceGlyph`, the same path
+  data, in the mark's ink) or a two-letter badge (SF, CA) inside the stage
+  shape, so source and stage read without hue. Tinting marks by source was
+  offered and declined.
 
 The header shows the logo, with both theme variants in the markup from
 `public/brand/`; the favicon `src/app/icon.svg` is the mark on a solid tile.
@@ -168,7 +173,10 @@ a server component; Replay is its only island, and reduced motion shows the
 payoff. Then come stacked ingress, organization/dataset, dedupe
 and egress panels, followed by audit, usage, and a short FAQ and closing CTA.
 Measured paths connect actual exit and entry ports across section boundaries;
-resize and dataset/source changes must preserve their alignment. The
+resize and dataset/source changes must preserve their alignment. Ingress wires
+start at the pressed source buttons themselves and thread the gaps between
+them (`demo/trail-path.ts`), which is why the phone picker is a grid rather
+than a scrolling strip. The
 header links Product, Solutions, Resources, Pricing and Contact through
 `marketing-nav.tsx`, a client island so the current page carries
 `aria-current`. From `lg` the links sit in the row; below it they move behind a
