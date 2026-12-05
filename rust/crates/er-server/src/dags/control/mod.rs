@@ -20,6 +20,9 @@
 
 use er_dag::{ControlCtx, ControlTask, Outcome, Plan, TaskError};
 
+mod ai_review;
+pub use ai_review::{PrepareAiReview, SettleAiReview};
+
 use super::PgClient;
 use super::plans::{
     CatalogCreated, DrainedActions, ExtractReport, LakeInitialized, ModelRegistered, OrgActivated,

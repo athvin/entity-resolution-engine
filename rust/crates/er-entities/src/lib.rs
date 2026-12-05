@@ -6,6 +6,8 @@
 pub mod acct_golden_lineage;
 pub mod acct_golden_record;
 pub mod acct_int_std_record;
+pub mod ai_adjudication;
+pub mod ai_usage_record;
 pub mod api_key;
 pub mod assertion;
 pub mod audit_log;

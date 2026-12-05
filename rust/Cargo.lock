@@ -2581,6 +2581,7 @@ dependencies = [
  "csv",
  "dedupe-core",
  "duckdb",
+ "er-ai",
  "er-api-spec",
  "er-cli",
  "er-compile",

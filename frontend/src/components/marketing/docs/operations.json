@@ -1206,6 +1206,17 @@
     "response": null
   },
   {
+    "id": "post_orgs_by_org_datasets_by_ds_ai_review",
+    "method": "POST",
+    "path": "/v1/orgs/{org}/datasets/{ds}/ai-review",
+    "role": "admin",
+    "params": ["org", "ds"],
+    "body": null,
+    "needs_body": false,
+    "summary": "judge the dataset's grey band now",
+    "response": null
+  },
+  {
     "id": "post_orgs_by_org_datasets_by_ds_assertions",
     "method": "POST",
     "path": "/v1/orgs/{org}/datasets/{ds}/assertions",

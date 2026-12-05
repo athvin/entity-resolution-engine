@@ -101,6 +101,7 @@ spec:
               containerPort: 8000
           env:
             {{- include "er-platform.erserverEnv" $ | nindent 12 }}
+            {{- include "er-platform.anthropicEnv" $ | nindent 12 }}
           envFrom:
             - secretRef:
                 name: er-erserver-env

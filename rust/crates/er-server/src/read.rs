@@ -2126,7 +2126,7 @@ pub fn records_by_key(
 /// whose review/assertion/run/ingest-tracking stages haven't populated these
 /// relations yet, in which case the reader returns an empty page rather than an
 /// error.
-fn is_missing_table(err: &str, relation: &str) -> bool {
+pub(crate) fn is_missing_table(err: &str, relation: &str) -> bool {
     err.contains(&format!(
         "Catalog Error: Table with name {relation} does not exist"
     ))

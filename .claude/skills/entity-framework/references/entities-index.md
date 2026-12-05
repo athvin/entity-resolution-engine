@@ -30,13 +30,15 @@ statements is read or written only through the engine's own stage SQL, not
 through a typed query function.
 
 <!-- BEGIN GENERATED: entities-index -->
-**75 entities, 378 declared statements.**
+**77 entities, 385 declared statements.**
 
 | Entity | Relation | Store | Key | Natural key | History |
 |---|---|---|---|---|---|
 | `acct_golden_lineage` | `acct_golden_lineage` | duckdb | `id` | `entity_id, attribute` | — |
 | `acct_golden_record` | `acct_golden_records` | duckdb | `id` | — | — |
 | `acct_int_std_record` | `acct_int_std_records` | duckdb | `id` | `record_key` | — |
+| `ai_adjudication` | `ai_adjudications` | postgres | `id` | `dataset_id, review_id` | — |
+| `ai_usage_record` | `ai_usage_records` | postgres | `id` | `dataset_id, job_id, purpose, model` | — |
 | `api_key` | `api_keys` | postgres | `id` | — | yes |
 | `assertion` | `assertions` | duckdb | `id` | — | — |
 | `audit_log` | `audit_log` | postgres | `id` | — | — |
@@ -117,6 +119,8 @@ Declared statements per entity and operation:
 | `acct_golden_lineage` | 0 | 1 | 0 | 0 |
 | `acct_golden_record` | 0 | 5 | 0 | 0 |
 | `acct_int_std_record` | 0 | 5 | 0 | 0 |
+| `ai_adjudication` | 1 | 2 | 0 | 0 |
+| `ai_usage_record` | 1 | 0 | 0 | 0 |
 | `api_key` | 1 | 2 | 2 | 0 |
 | `assertion` | 2 | 4 | 1 | 0 |
 | `audit_log` | 1 | 1 | 0 | 1 |
@@ -155,7 +159,7 @@ Declared statements per entity and operation:
 | `metric_snapshot_source` | 1 | 1 | 0 | 0 |
 | `org` | 2 | 4 | 4 | 0 |
 | `org_ai_setting` | 1 | 1 | 0 | 0 |
-| `pair_label` | 1 | 2 | 0 | 0 |
+| `pair_label` | 2 | 2 | 0 | 0 |
 | `profile_finding` | 1 | 1 | 0 | 0 |
 | `profile_run` | 1 | 2 | 0 | 0 |
 | `raw_record` | 1 | 3 | 0 | 1 |
@@ -164,7 +168,7 @@ Declared statements per entity and operation:
 | `record_verification` | 1 | 1 | 1 | 1 |
 | `remote_attempt` | 1 | 3 | 4 | 0 |
 | `resolved_entity` | 0 | 2 | 1 | 0 |
-| `review` | 0 | 5 | 3 | 0 |
+| `review` | 0 | 7 | 3 | 0 |
 | `run` | 1 | 5 | 2 | 1 |
 | `run_cost` | 1 | 1 | 0 | 0 |
 | `run_stage` | 1 | 1 | 1 | 0 |

@@ -220,3 +220,22 @@ capabilities:
 {{- end -}}
 {{- $roles | toJson -}}
 {{- end -}}
+
+{{/* The deployment's model key for unattended AI work (#1613), for the two
+     processes that need it — er-api and er-dispatcher — and for nothing else
+     that shares erserverEnv (the cron and migrate jobs never call a model).
+     er-api hands it to an ai_review pod in that attempt's work order; the
+     dispatcher only checks it is there before launching one. It is the SAME
+     secret key the web app reads, so the two never disagree about whether AI
+     is available: one value to set, one to rotate. `optional` because a
+     deployment without AI is a real one — the key is absent, the job refuses
+     naming this variable, and nothing else changes. Never in the task
+     template, which carries no secret by design. */}}
+{{- define "er-platform.anthropicEnv" -}}
+- name: ER_ANTHROPIC_API_KEY
+  valueFrom:
+    secretKeyRef:
+      name: er-erweb-env
+      key: ANTHROPIC_API_KEY
+      optional: true
+{{- end }}

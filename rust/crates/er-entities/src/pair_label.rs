@@ -202,6 +202,82 @@ RETURNING id, org_id, dataset_id, rec_a_key, rec_b_key, verdict, origin, labeled
             })
             .collect())
     }
+
+    /// Record a model's verdict on one pair only when the pair has no label yet (#1613). A decision a model made under a dataset's review policy implies an `llm` label, which training excludes; were it allowed to correct an existing row as `record` does, it would overwrite a person's verdict and drop it from the training set. Zero rows means a label was already there and stays.
+    pub async fn record_if_absent(
+        client: &impl ::tokio_postgres::GenericClient,
+        label_id: &str,
+        org_id: &str,
+        dataset_id: Option<&str>,
+        rec_a_key: &str,
+        rec_b_key: &str,
+        verdict: &str,
+        origin: &str,
+        labeled_by: &str,
+        model_version: Option<&str>,
+        score_at_label: Option<f64>,
+        note: Option<&str>,
+    ) -> ::std::result::Result<Vec<super::PairLabel>, ::tokio_postgres::Error> {
+        const SQL: &str = "INSERT INTO public.pair_labels
+  (id, org_id, dataset_id, rec_a_key, rec_b_key, verdict, origin, labeled_by,
+   model_version, score_at_label, note)
+VALUES
+  ($1, $2, $3, $4, $5, $6, $7, $8,
+   $9, $10, $11)
+ON CONFLICT (org_id, rec_a_key, rec_b_key) DO NOTHING
+RETURNING id, org_id, dataset_id, rec_a_key, rec_b_key, verdict, origin, labeled_by,
+          model_version, score_at_label, note, created_at, updated_at
+";
+        let __span = ::er_span::sql_span(
+            ::er_span::Store::Control,
+            "pair_label",
+            "create",
+            "record_if_absent",
+            "pair_labels",
+            SQL,
+        );
+        let __result = ::er_span::instrument(
+            &__span,
+            client.query(
+                SQL,
+                &[
+                    &label_id,
+                    &org_id,
+                    &dataset_id,
+                    &rec_a_key,
+                    &rec_b_key,
+                    &verdict,
+                    &origin,
+                    &labeled_by,
+                    &model_version,
+                    &score_at_label,
+                    &note,
+                ],
+            ),
+        )
+        .await;
+        let __entered = __span.enter();
+        let rows = ::er_span::check(&__span, __result)?;
+        ::er_span::rows(&__span, rows.len() as u64);
+        Ok(rows
+            .iter()
+            .map(|row| super::PairLabel {
+                id: row.get("id"),
+                org_id: row.get("org_id"),
+                dataset_id: row.get("dataset_id"),
+                rec_a_key: row.get("rec_a_key"),
+                rec_b_key: row.get("rec_b_key"),
+                verdict: row.get("verdict"),
+                origin: row.get("origin"),
+                labeled_by: row.get("labeled_by"),
+                model_version: row.get("model_version"),
+                score_at_label: row.get("score_at_label"),
+                note: row.get("note"),
+                created_at: row.get("created_at"),
+                updated_at: row.get("updated_at"),
+            })
+            .collect())
+    }
 }
 
 pub mod read {

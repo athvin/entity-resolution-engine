@@ -160,6 +160,7 @@ fn variant(kind: JobKind) -> &'static str {
         JobKind::LeadConvert => "LeadConvert",
         JobKind::DatasetPurge => "DatasetPurge",
         JobKind::OrgPurge => "OrgPurge",
+        JobKind::AiReview => "AiReview",
     }
 }
 

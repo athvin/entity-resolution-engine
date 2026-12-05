@@ -1150,6 +1150,103 @@ impl Task<Session> for MaterializePreviews {
     }
 }
 
+/// `ai_review`'s pod half (#1613): read the open grey-band pairs after the
+/// dataset's cursor and both records of each, and ask the model about every
+/// one. Read-only on the lake — what it learns goes to `settle` as a plan,
+/// because only the control half can stage, record and meter.
+///
+/// The model key arrives in the work order's `connection`, resolved by er-api
+/// for this attempt; the task template carries no secret, and a pod whose
+/// order has none refuses rather than calling anything.
+///
+/// One retry, not two: a run of model calls that failed twice is an outage or
+/// a bad key, and a third attempt would spend tokens to learn the same thing.
+#[derive(Default)]
+pub struct AdjudicatePairs;
+
+impl Task<Session> for AdjudicatePairs {
+    const NAME: &'static str = "adjudicate";
+    const VERSION: u32 = 1;
+    type Input = (Plan<crate::ai_review::AiReviewPlan>,);
+    type Output = Plan<crate::ai_review::AiAdjudicated>;
+    const WRITES_LAKE: bool = false;
+
+    fn policy() -> NodePolicy {
+        NodePolicy {
+            retries: 1,
+            timeout_secs: Some(crate::ai_review::POD_TIMEOUT_SECS),
+            class: er_dag::ClassRule::Fixed(er_dag::ResourceClass::S),
+            ..NodePolicy::default()
+        }
+    }
+
+    fn run(
+        &mut self,
+        ctx: &mut TaskCtx<'_, Session>,
+        (plan,): Self::Input,
+    ) -> Result<Outcome<Self::Output>, TaskError> {
+        let plan = plan.0;
+        let precondition = |m: String| TaskError::Failed(er_errors::ErError::precondition(m));
+        let deployment = crate::ai_review::Deployment::from_connection(&ctx.order.connection)
+            .ok_or_else(|| {
+                precondition(
+                    "the work order carries no model key: er-api has no ER_ANTHROPIC_API_KEY"
+                        .to_string(),
+                )
+            })?;
+        let (candidates, records, left) =
+            crate::ai_review::read_candidates(ctx.session, &plan).map_err(|e| engine_error(&e))?;
+        if candidates.is_empty() {
+            return Ok(Outcome::NoOp(Plan(crate::ai_review::AiAdjudicated {
+                left,
+                ..crate::ai_review::AiAdjudicated::default()
+            })));
+        }
+        let client = crate::ai_review::client(&deployment, &plan.model).map_err(|e| {
+            precondition(format!(
+                "building the model client: {}",
+                crate::errfmt::chain(&e)
+            ))
+        })?;
+        // The pod's work is otherwise synchronous DuckDB; the model client is
+        // async, so it gets a runtime of its own for the calls.
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .map_err(|e| precondition(format!("building the call runtime: {e}")))?;
+        let cancel = ctx.cancel;
+        let fence = ctx.fence;
+        let stop = || cancel.is_canceled() || fence.load(std::sync::atomic::Ordering::SeqCst);
+        let mut out = runtime
+            .block_on(crate::ai_review::judge(
+                &client,
+                &candidates,
+                &records,
+                &stop,
+            ))
+            .map_err(|e| match e {
+                crate::ai_review::JudgeError::KeyRefused { .. } => {
+                    precondition(crate::errfmt::chain(&e))
+                }
+                crate::ai_review::JudgeError::Call(_) => TaskError::Failed(
+                    er_errors::ErError::stage_failure(crate::errfmt::chain(&e))
+                        .with_class(er_errors::ErrorClass::TransientIo),
+                ),
+            })?;
+        // Pairs judged are no longer left; the pod read `left` past the whole
+        // candidate list, so a job that stopped early adds back what it did
+        // not reach.
+        let unreached = i64::try_from(candidates.len() - out.judged.len()).unwrap_or(0);
+        out.left = left + unreached;
+        let counters = serde_json::json!({
+            "judged": out.judged.len(),
+            "left": out.left,
+            "stopped": out.stopped,
+        });
+        Ok(Outcome::Done(Plan(out), er_dag::Counters(counters)))
+    }
+}
+
 /// Write one export artifact (#1230): every golden record or duplicate group
 /// of the dataset at the snapshot the API pinned at enqueue, to
 /// `<lake>/exports/<job id>.<ext>`. Read-only on the lake, so no
