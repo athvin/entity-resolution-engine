@@ -3,7 +3,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { and, eq, isNotNull, isNull, sql } from "drizzle-orm";
 import { ulid } from "ulidx";
 
-import { db, schema } from "@/lib/db";
+import { db, schema, type Db } from "@/lib/db";
 import { env } from "@/lib/env";
 import { BffFailure } from "./proxy";
 
@@ -275,6 +275,22 @@ export async function acceptInvite(
     }
     userId = existingId;
   }
+  await applyInvite(database, invite, userId);
+  return { user_id: userId, org: invite.org, created_account: createdAccount };
+}
+
+/**
+ * What accepting an invite writes, shared by every way of accepting one — the
+ * link with a password (`acceptInvite`) and Join after Google sign-in (#1400,
+ * `src/lib/auth/join.ts`): the membership at the invite's role, and the invite
+ * marked used. Idempotent on the membership, so a double submit cannot add a
+ * second one.
+ */
+export async function applyInvite(
+  database: Pick<Db, "insert" | "update">,
+  invite: { id: string; org: string; role: Membership["role"]; invitedBy: string },
+  userId: string,
+): Promise<void> {
   await database
     .insert(schema.orgMembers)
     .values({ userId, org: invite.org, role: invite.role, addedBy: invite.invitedBy })
@@ -283,7 +299,6 @@ export async function acceptInvite(
     .update(schema.invites)
     .set({ acceptedAt: new Date() })
     .where(eq(schema.invites.id, invite.id));
-  return { user_id: userId, org: invite.org, created_account: createdAccount };
 }
 
 export async function createPasswordReset(

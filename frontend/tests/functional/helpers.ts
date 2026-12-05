@@ -1,4 +1,4 @@
-import { expect, type Page, type Request } from "@playwright/test";
+import { expect, type BrowserContext, type Page, type Request } from "@playwright/test";
 
 /** Fixture identities installed by ERWEB_TEST_FIXTURES=1 (see src/lib/db/test-fixtures.ts). */
 export const USERS = {
@@ -271,4 +271,39 @@ export function trackRecordPairReads(page: Page): { settled: () => Promise<void>
       await expect.poll(() => pending.size).toBe(0);
     },
   };
+}
+
+/** Who the mock IdP's account chooser picks (tests/mock-erserver/oidc.mjs), plus
+ * the tamper knobs its negative cases use. */
+export interface ChosenAccount {
+  sub?: string;
+  email?: string;
+  email_verified?: boolean;
+  hd?: string;
+  name?: string;
+  aud?: string;
+  nonce?: string;
+  exp_offset?: number;
+  state?: string;
+}
+
+/**
+ * Choose the Google account for this browser context (#1399): the mock reads a
+ * `mock_oidc` cookie on localhost. Per context, because the device projects
+ * share one mock server. `null` is the person cancelling at the chooser.
+ */
+export async function chooseGoogleAccount(
+  context: BrowserContext,
+  account: ChosenAccount | null,
+): Promise<void> {
+  await context.clearCookies({ name: "mock_oidc" });
+  if (account === null) return;
+  await context.addCookies([
+    {
+      name: "mock_oidc",
+      value: Buffer.from(JSON.stringify(account)).toString("base64url"),
+      domain: "localhost",
+      path: "/",
+    },
+  ]);
 }

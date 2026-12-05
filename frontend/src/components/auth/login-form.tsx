@@ -28,6 +28,10 @@ const ERRORS: Record<string, string> = {
   sso_disabled: "this account is disabled — ask your admin to restore it",
   sso_unavailable: "Google sign-in isn't available right now — try again, or use your password",
   sso_no_access: "there's no workspace for this Google account yet — ask your admin for an invite",
+  sso_password_account:
+    "this email has a password account — sign in with it, then link Google in Settings → Profile",
+  sso_invite_email:
+    "that invitation is for a different email — continue with the Google account it was sent to",
 };
 
 function errorFromParam(param: string | null): string | null {

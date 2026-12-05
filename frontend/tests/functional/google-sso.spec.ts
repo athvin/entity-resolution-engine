@@ -1,6 +1,6 @@
 import { expect, test, type BrowserContext, type Page } from "@playwright/test";
 
-import { DS, login, ORG, USERS } from "./helpers";
+import { chooseGoogleAccount, DS, login, ORG, USERS, type ChosenAccount } from "./helpers";
 
 /**
  * Sign in with Google (#1399), end to end against the mock IdP
@@ -11,31 +11,6 @@ import { DS, login, ORG, USERS } from "./helpers";
  * chooser reads it. Each subject carries the project name, because the device
  * projects run in parallel against the same fixture users and one shared mock.
  */
-
-interface ChosenAccount {
-  sub?: string;
-  email?: string;
-  email_verified?: boolean;
-  hd?: string;
-  name?: string;
-  aud?: string;
-  nonce?: string;
-  exp_offset?: number;
-  state?: string;
-}
-
-async function chooseGoogleAccount(context: BrowserContext, account: ChosenAccount | null) {
-  await context.clearCookies({ name: "mock_oidc" });
-  if (account === null) return; // no choice made: the person cancelled
-  await context.addCookies([
-    {
-      name: "mock_oidc",
-      value: Buffer.from(JSON.stringify(account)).toString("base64url"),
-      domain: "localhost",
-      path: "/",
-    },
-  ]);
-}
 
 function subject(label: string): string {
   return `${label}-${test.info().project.name}`;
@@ -131,8 +106,10 @@ test.describe("Sign in with Google", () => {
     await chooseGoogleAccount(context, { sub: subject("takeover"), email: USERS.admin });
     await page.goto("/login");
     await page.getByTestId("login-google").click();
-    await expect(page).toHaveURL(/\/login\?error=sso_no_access$/);
-    await expect(page.getByTestId("login-error")).toContainText("ask your admin for an invite");
+    await expect(page).toHaveURL(/\/login\?error=sso_password_account$/);
+    await expect(page.getByTestId("login-error")).toContainText(
+      "this email has a password account",
+    );
     expect(await hasSession(context)).toBe(false);
     expect((await page.request.get("/api/auth/session")).status()).toBe(401);
   });
@@ -165,7 +142,8 @@ test.describe("Sign in with Google", () => {
     });
     await chooseGoogleAccount(context, { sub: subject("replay"), email: "replay@acme.dev" });
     await page.goto("/api/auth/sso/google/start");
-    await expect(page).toHaveURL(/\/login\?error=sso_no_access$/);
+    // An unmatched account is a founder (#1400), offered /welcome.
+    await expect(page).toHaveURL(/\/welcome$/);
     expect(callback).toBeDefined();
     await page.goto(callback ?? "/");
     await expect(page).toHaveURL(/\/login\?error=sso_state$/);

@@ -18,6 +18,12 @@ const PUBLIC_PATHS = [
   // the callback is how a session is created. Both answer 404 while the
   // feature flag is off, and `start?intent=link` checks its own session.
   "/api/auth/sso",
+  // The first-sign-in router's two destinations and Join (#1400). Signed out
+  // by definition — they exist to create the session — and each reads the
+  // sealed pending-identity cookie only the Google callback can write.
+  "/join",
+  "/welcome",
+  "/api/auth/join",
   // CSP violation reports: the browser posts these with no credentials, and the
   // ones from the login page — before any session exists — are the most useful.
   "/api/csp-report",

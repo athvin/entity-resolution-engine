@@ -162,6 +162,9 @@ export default defineConfig({
         ERWEB_OIDC_GOOGLE_ISSUER: "http://localhost:8010/oidc",
         ERWEB_OIDC_GOOGLE_CLIENT_ID: "mock-google-client",
         ERWEB_OIDC_GOOGLE_CLIENT_SECRET: "mock-google-secret",
+        // The founder path (#1400): with it on, an unmatched Google account is
+        // offered /welcome; the "ask your admin" branch is unit-tested.
+        ERWEB_SELF_SERVE_SIGNUP_ENABLED: "1",
       },
     },
   ],
