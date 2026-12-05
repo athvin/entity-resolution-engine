@@ -49,7 +49,7 @@ export function InteractiveStory() {
             </option>
           ))}
         </select>
-        <p>{active.rule}</p>
+        <p>{active.grainLine}</p>
       </div>
       <div className="story-source-picker">
         <span id={`${id}-sources-label`}>Sources for {active.name}</span>

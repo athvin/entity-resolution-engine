@@ -92,7 +92,30 @@ test.describe("interactive marketing", () => {
     await expect(page.getByTestId("marketing-usage")).toContainText("10,000,000");
     await page.locator("#usage-dataset").selectOption("1");
     await expect(page.locator("#flow-dataset")).toHaveValue("1");
-    await expect(page.getByTestId("usage-flow")).toContainText("Operations");
+    await expect(page.getByTestId("usage-flow")).toContainText("Customers");
+  });
+
+  test("each dataset names its grain, and the golden record and evidence follow it", async ({
+    page,
+  }) => {
+    await page.goto("/#dataset");
+    const flow = page.getByTestId("marketing-flow");
+    // Hydration gate (see the volume test below): a click before it is lost.
+    await expect(flow.getByRole("button", { name: "Inspect a record" })).toBeEnabled();
+    const choices = flow.getByRole("group", { name: "Example dataset" }).getByRole("button");
+    await expect(choices).toHaveText([
+      /Companies.*Accounts.*One golden record per account/,
+      /People.*Customers.*One golden record per customer/,
+      /Companies.*Suppliers.*One golden record per supplier/,
+    ]);
+    const golden = flow.locator('[data-node="golden"]');
+    await expect(golden).toContainText("Meridian Supply");
+    await choices.nth(1).click();
+    await expect(choices.nth(1)).toHaveAttribute("aria-pressed", "true");
+    await expect(golden).toContainText("Nora Ellison");
+    await expect(page.getByTestId("trail-dedupe-panel")).toContainText("Dedupe · Customers");
+    await flow.getByRole("button", { name: "Inspect a record" }).click();
+    await expect(page.getByRole("dialog")).toContainText("nora.ellison@mail.example");
   });
 
   test("volume scrubs continuously on a quadratic scale with keyboard control", async ({
