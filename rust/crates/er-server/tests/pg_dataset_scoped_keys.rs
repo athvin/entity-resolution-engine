@@ -281,14 +281,17 @@ async fn lake_local_keys_are_unique_per_dataset_not_per_org() {
     // A store that recorded the expand release's catalog, still carrying
     // every index the contract removes (phase 4 already restored one), and
     // whose ledger has not run 0013 yet: the shape every live store is in
-    // when this release first boots against it.
+    // when this release first boots against it. Phases 2 and 3 left a
+    // collision in both tables that an org-scoped unique cannot be built
+    // over; a live store never holds one, because the index was always there.
     client
         .batch_execute(&format!(
-            "CREATE UNIQUE INDEX s3_ingest_cursors_org_source \
+            "DELETE FROM public.s3_ingest_cursors; DELETE FROM public.entity_links; \
+             CREATE UNIQUE INDEX IF NOT EXISTS s3_ingest_cursors_org_source \
                ON public.s3_ingest_cursors (org_id, source); \
-             CREATE UNIQUE INDEX entity_links_org_pair_kind \
+             CREATE UNIQUE INDEX IF NOT EXISTS entity_links_org_pair_kind \
                ON public.entity_links (org_id, parent_entity_id, child_entity_id, kind); \
-             CREATE INDEX s3_ingest_cursors_dataset \
+             CREATE INDEX IF NOT EXISTS s3_ingest_cursors_dataset \
                ON public.s3_ingest_cursors (dataset_id, source); \
              DELETE FROM public.fixups WHERE name = '{CONTRACT}'; \
              INSERT INTO public.schema_migrations (id, catalog_hash, kind, applied_by) \
