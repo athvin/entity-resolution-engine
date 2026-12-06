@@ -541,5 +541,171 @@ async fn connections_are_one_object_for_every_provider() {
     assert_eq!(adopted[0]["api_version"], "v61.0");
     assert!(!text.contains(SECRET));
 
+    // ---- the confused deputy (#1767) ----
+    // The external id is what stops one tenant making this system assume
+    // another tenant's role, and it only does that while THIS SYSTEM chooses
+    // it. So no caller may set one, and a role is assumed only with an id this
+    // system generated and no other connection holds.
+    let victim_body = json!({
+        "name": "victim",
+        "provider": "s3",
+        "settings": {
+            "bucket": "acme-victim",
+            "region": "us-east-1",
+            "role_arn": "arn:aws:iam::210987654321:role/acme-ingest",
+        },
+    });
+    let (status, text) = call(
+        &app,
+        "POST",
+        "/v1/orgs/acme/connections",
+        &admin,
+        Some(victim_body.clone()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{text}");
+    let victim = parse(&text);
+    let victim_id = victim["id"].as_str().unwrap().to_string();
+    let victim_external = victim["settings"]["external_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    // Another tenant names the victim's role AND the victim's external id.
+    // Refused, naming the field, and nothing is created.
+    let mut copycat_body = victim_body.clone();
+    copycat_body["name"] = json!("copycat");
+    copycat_body["settings"]["external_id"] = json!(victim_external);
+    let (_, before) = call(
+        &app,
+        "GET",
+        "/v1/orgs/globex/connections",
+        &globex_admin,
+        None,
+    )
+    .await;
+    let (status, text) = call(
+        &app,
+        "POST",
+        "/v1/orgs/globex/connections",
+        &globex_admin,
+        Some(copycat_body.clone()),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "a caller-supplied external id is the confused deputy: {text}"
+    );
+    assert!(text.contains("settings.external_id"), "names the field: {text}");
+    let (_, after) = call(
+        &app,
+        "GET",
+        "/v1/orgs/globex/connections",
+        &globex_admin,
+        None,
+    )
+    .await;
+    assert_eq!(before, after, "no row results from the refusal");
+
+    // A patch cannot set or change it either, even to the value it holds.
+    for supplied in [victim_external.as_str(), "er-chosen-by-the-caller"] {
+        let mut patch = victim_body["settings"].clone();
+        patch["external_id"] = json!(supplied);
+        let (status, text) = call(
+            &app,
+            "PATCH",
+            &format!("/v1/orgs/acme/connections/{victim_id}"),
+            &admin,
+            Some(json!({ "settings": patch })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{supplied}: {text}");
+        assert!(text.contains("settings.external_id"), "{text}");
+    }
+    let (_, text) = call(
+        &app,
+        "GET",
+        &format!("/v1/orgs/acme/connections/{victim_id}"),
+        &viewer,
+        None,
+    )
+    .await;
+    assert_eq!(parse(&text)["settings"]["external_id"], victim_external.as_str());
+
+    // Rows written before the API refused a caller's id: a copy of the
+    // victim's, and a short id the customer chose. Seeded directly, the way
+    // the API stored them until #1767.
+    copycat_body["settings"]
+        .as_object_mut()
+        .unwrap()
+        .remove("external_id");
+    let (status, text) = call(
+        &app,
+        "POST",
+        "/v1/orgs/globex/connections",
+        &globex_admin,
+        Some(copycat_body),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{text}");
+    let copycat_id = parse(&text)["id"].as_str().unwrap().to_string();
+    let mut weak_body = victim_body.clone();
+    weak_body["name"] = json!("weak");
+    let (status, text) = call(
+        &app,
+        "POST",
+        "/v1/orgs/acme/connections",
+        &admin,
+        Some(weak_body),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{text}");
+    let weak_id = parse(&text)["id"].as_str().unwrap().to_string();
+    for (id, external) in [
+        (copycat_id.as_str(), victim_external.as_str()),
+        (weak_id.as_str(), "acme-prod"),
+    ] {
+        client
+            .execute(
+                "UPDATE public.connections \
+                 SET settings = jsonb_set(settings, '{external_id}', to_jsonb($1::text)) \
+                 WHERE id = $2",
+                &[&external, &id],
+            )
+            .await
+            .unwrap();
+    }
+
+    // Neither is ever used to assume a role: each test is refused before STS
+    // is asked, with the reason and the way out. The victim's own connection
+    // shares the copied id, so it is refused too until it is recreated.
+    for (org, key, id, reason) in [
+        ("globex", &globex_admin, &copycat_id, "another connection"),
+        ("acme", &admin, &victim_id, "another connection"),
+        ("acme", &admin, &weak_id, "not one this system generated"),
+    ] {
+        let (status, text) = call(
+            &app,
+            "POST",
+            &format!("/v1/orgs/{org}/connections/{id}/test"),
+            key,
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{text}");
+        let tested = parse(&text);
+        assert_eq!(tested["ok"], false, "{tested}");
+        let detail = tested["detail"].as_str().unwrap_or_default();
+        assert!(
+            detail.contains(reason) && detail.contains("refused"),
+            "{org}/{id} must be refused for {reason:?} before any AWS call: {detail}"
+        );
+        assert!(
+            !detail.contains("could not list"),
+            "the role was never assumed: {detail}"
+        );
+    }
+
     let _ = std::fs::remove_dir_all(&tmp);
 }
