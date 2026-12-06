@@ -30,7 +30,7 @@ statements is read or written only through the engine's own stage SQL, not
 through a typed query function.
 
 <!-- BEGIN GENERATED: entities-index -->
-**79 entities, 410 declared statements.**
+**79 entities, 411 declared statements.**
 
 | Entity | Relation | Store | Key | Natural key | History |
 |---|---|---|---|---|---|
@@ -131,7 +131,7 @@ Declared statements per entity and operation:
 | `compute_rate` | 1 | 1 | 0 | 0 |
 | `config_version` | 1 | 2 | 1 | 0 |
 | `connection` | 2 | 3 | 3 | 0 |
-| `dataset` | 1 | 3 | 4 | 0 |
+| `dataset` | 1 | 3 | 5 | 0 |
 | `dataset_binding` | 1 | 4 | 3 | 0 |
 | `ddl_log` | 0 | 1 | 0 | 0 |
 | `entity_event` | 1 | 4 | 0 | 1 |
