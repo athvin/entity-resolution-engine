@@ -13,15 +13,16 @@ import { chooseGoogleAccount, snap } from "./helpers";
  * - The first-sign-in router to /welcome (#1400).
  * - `POST /api/auth/signup/workspace` (#1402, #1720), which puts the workspace
  *   on the free plan (`PATCH …/allowance {"plan":"free"}`).
- * - Provisioning on the real er-server and dispatcher, through the dev stack's
- *   `ER_PROVISION_*` profile.
+ * - Provisioning on the real er-server and dispatcher, through the kind
+ *   cluster's `ER_PROVISION_*` profile (values-kind-fullstack.yaml), with
+ *   every job a real Kubernetes Job (#1761).
  * - A dataset the founder creates.
  * - Deliveries through the BFF's import route.
  * - The engine's real run.
  * - The server's 402.
  *
  * Nothing is seeded for this founder, and every name is new per run, because
- * the dev stack's database outlives a run.
+ * the tier's database outlives a run.
  *
  * This is the local proof. The deployed one belongs to #1408's four-path smoke
  * test, on an environment #1722 has given a provisioning profile.
@@ -71,14 +72,23 @@ test("a founder on the free plan delivers 200 records, the 201st is refused, and
   await chooseGoogleAccount(page.context(), { sub: `sub-${email}`, email, name: "Free Founder" });
   await page.goto("/api/auth/sso/google/start");
   await expect(page).toHaveURL(/\/welcome$/);
+  // The front door's beats (#1403): who you are, the workspace's name, what it
+  // deduplicates and the terms, then provisioning, then "ready" with a button
+  // into the workspace. The same sequence the functional tier drives
+  // (front-door.spec.ts, a11y.spec.ts).
+  await page.getByTestId("welcome-continue").click();
   await page.getByTestId("welcome-name").fill(`Free ${stamp}`);
+  await page.getByTestId("welcome-name-next").click();
   await page.getByTestId("welcome-type-account").check();
   await page.getByTestId("welcome-terms").check();
   await snap(page, "founder-welcome");
   await page.getByTestId("welcome-submit").click();
   const org = `free-${stamp}`;
-  // Real provisioning: the provision job runs on the dispatcher.
-  await expect(page).toHaveURL(new RegExp(`/${org}(/|$)`), { timeout: 180_000 });
+  // Real provisioning: the `provision` job runs on the dispatcher and as
+  // Kubernetes Jobs; "ready" is the org reading `active`.
+  await expect(page.getByTestId("welcome-ready")).toBeVisible({ timeout: 180_000 });
+  await page.getByTestId("welcome-open").click();
+  await expect(page).toHaveURL(new RegExp(`/${org}(/|$)`), { timeout: 60_000 });
   await snap(page, "founder-landed");
 
   const plan = await page.request.get(`/api/orgs/${org}/record-usage`);
