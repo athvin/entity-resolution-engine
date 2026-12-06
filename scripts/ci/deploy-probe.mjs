@@ -33,7 +33,8 @@
  *              holding a page from the old colour still needs its chunks
  *   healthz    `/api/healthz` (web → er-server)
  *   v1         `/v1/…/datasets/default` with the canary key (web → er-server → Postgres)
- *   v1-lake    `/v1/…/golden-records` (… → the tenant's lake)
+ *   v1-lake    `/v1/…/stream/golden-records` (… → the tenant's lake; not the
+ *              dataset the runs write, see #1742)
  *   stream     one export download, read SLOWLY so it is still open at the
  *              flip and the retire; the `stream` dataset makes the file larger
  *              than both sockets' buffers, so the handler is genuinely mid-response
@@ -705,7 +706,12 @@ async function run() {
     }
     if (Date.now() - lastLake > 5000) {
       lastLake = Date.now();
-      record("v1-lake", "golden-records", await fresh(`${WEB}/v1/orgs/${ORG}/datasets/default/golden-records?limit=5`, { headers: auth, timeoutMs: 30_000 }));
+      // From `stream`, never `default`: on a DuckDB-file catalog (every lake
+      // in dev `ci`) a read and the probe's own runs lock each other out, so
+      // reading `default` failed reads AND runs whether or not a deploy was
+      // happening (#1742). A deploy's own lake_migrate on `stream` still
+      // meets these reads, which is the collision a customer would see.
+      record("v1-lake", "golden-records", await fresh(`${WEB}/v1/orgs/${ORG}/datasets/${STREAM_DS}/golden-records?limit=5`, { headers: auth, timeoutMs: 30_000 }));
     }
     if (Date.now() - lastLog > 30_000) {
       lastLog = Date.now();

@@ -133,7 +133,10 @@ esac
 mark flip
 say "cutting over $LIVE -> $TARGET"
 flip_start=$(date -u +%s)
-helm upgrade "$RELEASE" "$CHART" --namespace "$NS" --reuse-values \
+# --no-hooks, as deploy-cutover.py flips: the schema hooks already ran when
+# $TARGET came up, and a flip that re-ran them would measure a cutover no
+# real deploy performs.
+helm upgrade "$RELEASE" "$CHART" --namespace "$NS" --reuse-values --no-hooks \
 	--set "color.active=$TARGET" --atomic --wait --timeout 10m >/dev/null
 flip_rc=$?
 flip_end=$(date -u +%s)
