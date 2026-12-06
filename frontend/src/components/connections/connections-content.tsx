@@ -192,7 +192,7 @@ export function ConnectionsContent({ org }: { org: string }) {
                       )}
                       {s3 && !s3.host_identity && (
                         <details className="text-xs" data-testid="connection-trust">
-                          <summary className="cursor-pointer py-1 font-medium">
+                          <summary className="cursor-pointer py-3.5 font-medium lg:py-1">
                             Trust policy for this role
                           </summary>
                           <div className="pt-2">
