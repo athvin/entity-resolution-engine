@@ -2534,84 +2534,6 @@ const server = http.createServer((req, res) => {
       // payload, finds no `verdict`, and the route 502s. The system prompt is
       // the discriminator: it is the one part of the request that names the
       // task, and both callers set it from their own pure module.
-      // V8b starter: the three matching blocks only, keyed on attributes the
-      // prompt listed — so the route's "unknown attribute" refusal is exercised
-      // by what it does NOT return as much as by what it does.
-      if (body.stream !== true && String(body.system ?? "").includes("STARTING matching")) {
-        return send(res, 200, {
-          id: "msg_mock_starter",
-          type: "message",
-          role: "assistant",
-          model: String(body.model ?? "mock"),
-          content: [
-            {
-              type: "text",
-              text: JSON.stringify({
-                yaml: 'blocking:\n  - { key_type: email_exact, expr: "email" }\ncomparisons:\n  email:\n    levels: [exact]\nthresholds:\n  review_low: 0.62\n  auto_merge: 0.96\n',
-                summary: "Blocks on email, scores it exactly, conservative auto-merge at 0.96.",
-              }),
-            },
-          ],
-          stop_reason: "end_turn",
-          stop_sequence: null,
-          usage: { input_tokens: 90, output_tokens: 120 },
-        });
-      }
-      // V7 authoring: returns a COMPLETE config document. Echoes the one it was
-      // given with the review threshold nudged, because `parseDraft` refuses an
-      // unchanged document — a mock that returned the input verbatim would
-      // exercise only the decline path and never the happy one.
-      if (
-        body.stream !== true &&
-        String(body.system ?? "").includes("You edit the configuration")
-      ) {
-        const given = String(body.messages?.[0]?.content ?? "");
-        const fenced = /```yaml\n([\s\S]*?)```/.exec(given);
-        const current = fenced?.[1] ?? "entity_type: person\nsources: []\n";
-        const edited = current.includes("review_low:")
-          ? current.replace(/review_low:\s*[0-9.]+/, "review_low: 0.72")
-          : `${current.trimEnd()}\nthresholds:\n  review_low: 0.72\n  auto_merge: 0.95\n`;
-        return send(res, 200, {
-          id: "msg_mock_author",
-          type: "message",
-          role: "assistant",
-          model: String(body.model ?? "mock"),
-          content: [
-            {
-              type: "text",
-              text: JSON.stringify({
-                yaml: edited,
-                summary: "Raised the review threshold to 0.72.",
-              }),
-            },
-          ],
-          stop_reason: "end_turn",
-          stop_sequence: null,
-          usage: { input_tokens: 200, output_tokens: 300 },
-        });
-      }
-      // V7 explanation: PROSE, not structured output — this call sets no
-      // json_schema, so a JSON body here would be rendered to the reader as-is.
-      if (
-        body.stream !== true &&
-        String(body.system ?? "").includes("You explain one configuration rule")
-      ) {
-        return send(res, 200, {
-          id: "msg_mock_explain",
-          type: "message",
-          role: "assistant",
-          model: String(body.model ?? "mock"),
-          content: [
-            {
-              type: "text",
-              text: "This rule decides which record pairs are even compared. Removing it would compare every record against every other, which is the cost this block exists to bound.",
-            },
-          ],
-          stop_reason: "end_turn",
-          stop_sequence: null,
-          usage: { input_tokens: 60, output_tokens: 40 },
-        });
-      }
       // The profile narrative: prose, plus an optional trailing BLOCKING line
       // the route splits off into draft suggestions.
       //
@@ -6006,6 +5928,54 @@ const server = http.createServer((req, res) => {
       const pairs = Array.isArray(body.pairs) ? body.pairs : [];
       (state.lexicons ??= {})[match[1]] = pairs;
       return send(res, 200, { pairs, apply_job: "job_mocklexicon" });
+    }
+    // #1717: the config studio's assistants, er-server's since the model
+    // calls moved there. Shapes are er-server's `ConfigExplainOut` and
+    // `ConfigProposalOut`; nothing is stored here, exactly as there.
+    if (
+      (match = /^\/v1\/orgs\/([^/]+)\/datasets\/(?:[^/]+)\/config\/explain$/.exec(path)) &&
+      req.method === "POST"
+    ) {
+      const body = await readBody(req);
+      return send(res, 200, {
+        block: String(body.block ?? ""),
+        explanation:
+          "This rule decides which record pairs are even compared. Removing it would compare every record against every other, which is the cost this block exists to bound.",
+        abstention: null,
+        model: "claude-opus-5-5",
+      });
+    }
+    // The draft echoes the PUBLISHED config with the review threshold nudged,
+    // because er-server refuses an unchanged document as a draft — a mock that
+    // returned the input verbatim would exercise only the decline path.
+    if (
+      (match = /^\/v1\/orgs\/([^/]+)\/datasets\/(?:[^/]+)\/config\/draft$/.exec(path)) &&
+      req.method === "POST"
+    ) {
+      await readBody(req);
+      const current = String(state.configs[match[1]]?.yaml ?? "entity_type: person\nsources: []\n");
+      const edited = current.includes("review_low:")
+        ? current.replace(/review_low:\s*[0-9.]+/, "review_low: 0.72")
+        : `${current.trimEnd()}\nthresholds:\n  review_low: 0.72\n  auto_merge: 0.95\n`;
+      return send(res, 200, {
+        drafted: true,
+        yaml: edited,
+        summary: "Raised the review threshold to 0.72.",
+        model: "claude-opus-5-5",
+      });
+    }
+    // The starter: the three matching blocks only, on an attribute every
+    // fixture config maps.
+    if (
+      (match = /^\/v1\/orgs\/([^/]+)\/datasets\/(?:[^/]+)\/config\/starter$/.exec(path)) &&
+      req.method === "POST"
+    ) {
+      return send(res, 200, {
+        drafted: true,
+        yaml: 'blocking:\n  - { key_type: email_exact, expr: "email" }\ncomparisons:\n  email:\n    levels: [exact]\nthresholds:\n  review_low: 0.62\n  auto_merge: 0.96\n',
+        summary: "Blocks on email, scores it exactly, conservative auto-merge at 0.96.",
+        model: "claude-opus-5-5",
+      });
     }
     // #1617: the survivorship suggestion, scripted over the draft it is sent:
     // email moves to `recency` and phone to `source_priority` (each unless the

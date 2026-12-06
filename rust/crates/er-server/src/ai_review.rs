@@ -510,10 +510,23 @@ pub fn client(
     deployment: &Deployment,
     model: &str,
 ) -> Result<er_ai::anthropic::Client, er_ai::anthropic::CallError> {
+    client_with(deployment, model, er_ai::anthropic::Effort::Low)
+}
+
+/// The model client at a chosen effort: a config draft or a starter asks for
+/// more than a one-pair judgement (#1717).
+///
+/// # Errors
+/// The HTTP client could not be built.
+pub fn client_with(
+    deployment: &Deployment,
+    model: &str,
+    effort: er_ai::anthropic::Effort,
+) -> Result<er_ai::anthropic::Client, er_ai::anthropic::CallError> {
     let mut config = er_ai::anthropic::Config::new(deployment.api_key.clone());
     config.base_url.clone_from(&deployment.base_url);
     config.model = model.to_string();
-    config.effort = Some(er_ai::anthropic::Effort::Low);
+    config.effort = Some(effort);
     er_ai::anthropic::Client::new(config)
 }
 
