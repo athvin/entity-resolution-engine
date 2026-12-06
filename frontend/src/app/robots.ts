@@ -13,7 +13,18 @@ import { CANONICAL_ORIGIN, canonicalUrl } from "@/lib/site/routes";
 const ALLOW_AI_TRAINING: boolean = true;
 
 /** Behind the session, or there only to bounce someone into it. Never indexed. */
-const PRIVATE = ["/api/", "/admin", "/app", "/login", "/reset", "/invite"];
+const PRIVATE = [
+  "/api/",
+  "/admin",
+  "/app",
+  "/login",
+  "/reset",
+  "/invite",
+  "/join",
+  "/welcome",
+  "/widget/",
+  "/v1/",
+];
 
 /** Search engines and answer-retrieval bots: always allowed the public site. */
 const SEARCH_AND_RETRIEVAL = [

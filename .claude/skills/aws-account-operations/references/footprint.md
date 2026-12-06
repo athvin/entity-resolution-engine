@@ -109,6 +109,7 @@ Distinct `resource "aws_*"` blocks across `infra/terraform/`, by count:
    1  aws_bedrock_use_case_for_model_access
    1  aws_cloudtrail
    1  aws_cloudwatch_event_rule
+   1  aws_cloudwatch_query_definition
    1  aws_config_configuration_recorder
    1  aws_config_configuration_recorder_status
    1  aws_config_delivery_channel

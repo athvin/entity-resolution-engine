@@ -30,6 +30,8 @@ const PUBLIC_PATHS = [
   // CSP violation reports: the browser posts these with no credentials, and the
   // ones from the login page — before any session exists — are the most useful.
   "/api/csp-report",
+  // Anonymous, consent-gated counts of allowlisted marketing pages.
+  "/api/site-analytics",
   // The container's own readiness probe. A kubelet carries no session cookie, so
   // without this entry the probe gets a 401 and the pod never becomes ready —
   // and the cutover gate that reads it would be waiting on a 401 forever. Safe

@@ -4,6 +4,12 @@ import { connection } from "next/server";
 import { LoginForm } from "@/components/auth/login-form";
 import { googleSsoEnabled } from "@/lib/auth/google-sso";
 
+export const metadata = {
+  title: "Sign in",
+  robots: { index: false },
+  referrer: "no-referrer" as const,
+};
+
 /**
  * /login. A server component only so the Google button is decided where the
  * flag and the client secret live (#1399): the form itself is client-side, and

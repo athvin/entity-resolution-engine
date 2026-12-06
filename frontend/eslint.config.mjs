@@ -42,6 +42,12 @@ export default defineConfig([
           message:
             "Do not read pending_until_next_reconcile — derive staged/applied/reconciled chips from the resolve response `status` (see .claude/skills/frontend-design-system/references/frontend-design.md §4.2).",
         },
+        {
+          selector:
+            "MemberExpression[property.name=/^NEXT_PUBLIC_/], MemberExpression[property.value=/^NEXT_PUBLIC_/]",
+          message:
+            "Keep environment configuration server-side. Next inlines NEXT_PUBLIC_ values in browser assets.",
+        },
         // Colour is a closed set of semantic tokens, not a palette —
         // .claude/skills/frontend-design-system/references/frontend-design.md §3.3.
         // The app was strictly grayscale until the client-facing redesign; it

@@ -11,7 +11,17 @@ await mkdir(resolve(stage, "src/app"), { recursive: true });
 for (const name of ["components", "lib"]) {
   await cp(resolve(frontend, "src", name), resolve(stage, "src", name), { recursive: true });
 }
-for (const name of ["(marketing)", "layout.tsx", "providers.tsx", "globals.css", "icon.svg"]) {
+for (const name of [
+  "(marketing)",
+  "layout.tsx",
+  "providers.tsx",
+  "globals.css",
+  "icon.svg",
+  "favicon.ico",
+  "not-found.tsx",
+  "opengraph-image.png",
+  "opengraph-image.alt.txt",
+]) {
   await cp(resolve(frontend, "src/app", name), resolve(stage, "src/app", name), {
     recursive: true,
   });
@@ -47,7 +57,7 @@ await writeFile(
 );
 await writeFile(
   resolve(stage, "public/_redirects"),
-  "/how-it-works /product#how-it-works 301\n/app https://dupezero.com/app 302\n/login https://dupezero.com/login 302\n",
+  "/how-it-works /product#how-it-works 301\n/app https://dupezero.com/app 302\n/login https://dupezero.com/login 302\n/api/openapi https://dupezero.com/api/openapi 302\n",
 );
 const build = spawnSync(
   process.execPath,
@@ -55,7 +65,7 @@ const build = spawnSync(
   {
     cwd: stage,
     stdio: "inherit",
-    env: { ...process.env, NEXT_TELEMETRY_DISABLED: "1" },
+    env: { ...process.env, NEXT_TELEMETRY_DISABLED: "1", ERWEB_STATIC_PREVIEW: "1" },
   },
 );
 if (build.error) throw build.error;

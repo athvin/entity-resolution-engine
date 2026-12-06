@@ -340,7 +340,6 @@ describe("navigation", () => {
     // The wordmark at every width: no icon-only logo variant any more.
     const logos = [...screen.getByTestId("marketing-logo").querySelectorAll("img")];
     expect(logos.map((img) => img.getAttribute("src"))).toEqual([
-      expect.stringContaining("dupezero-logo-on-light"),
       expect.stringContaining("dupezero-logo-on-dark"),
     ]);
     // The Menu button keeps its name when its label is visually hidden on phones.

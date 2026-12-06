@@ -51,8 +51,9 @@ export default function PrivacyPage() {
       <Section id="cookies" title="Cookies">
         <p className="page-section-intro">
           We use cookies for sign-in and to remember your privacy choices. You can separately opt in
-          to remembering your dataset and to measuring interactions in the workspace. To see what
-          each option records, how long cookies last or to withdraw consent, open{" "}
+          to remembering your dataset, measuring workspace interactions and counting public page
+          visits. To see what each option records, how long cookies last or to withdraw consent,
+          open{" "}
           <Link className="story-text-link" href="/legal/cookies">
             cookies and privacy choices
           </Link>
@@ -66,7 +67,7 @@ export default function PrivacyPage() {
             "To provide DupeZero: to sign you in, resolve your organisation's records and show the results.",
             "To keep the service secure, including limiting repeated sign-in attempts and recording actions in the audit log.",
             "To send email the service needs, such as invitations and password resets.",
-            "To answer your messages and administer the service. Technical request logs, security reports and usage counts help us diagnose failures and protect accounts. Optional workspace interaction analytics helps us understand which controls people use.",
+            "To answer your messages and administer the service. Technical request logs, security reports and usage counts help us diagnose failures and protect accounts. Optional workspace interaction analytics helps us understand which controls people use. If you separately allow public page counts, we log only the page path to measure readership.",
           ]}
         />
         <p className="page-section-intro">
@@ -80,8 +81,8 @@ export default function PrivacyPage() {
           Where data protection law requires a legal basis, we process information to provide the
           service under our agreements, for our legitimate interests in answering enquiries and
           operating and protecting the service, and to meet legal obligations. We rely on your
-          choice for optional workspace analytics and dataset memory. Your organisation is
-          responsible for the legal basis for the records it submits.
+          choice for optional workspace analytics, public page counts and dataset memory. Your
+          organisation is responsible for the legal basis for the records it submits.
         </p>
       </Section>
       <Section id="processors" title="Who processes it for us">

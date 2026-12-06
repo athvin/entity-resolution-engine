@@ -16,6 +16,20 @@ resource "aws_cloudwatch_log_group" "containers" {
   log_group_class   = "INFREQUENT_ACCESS"
 }
 
+# Frontend analytics events contain only an allowlisted public route.
+resource "aws_cloudwatch_query_definition" "marketing_page_views" {
+  name            = "DupeZero/Consented marketing page views"
+  log_group_names = [aws_cloudwatch_log_group.containers.name]
+  query_string    = <<-QUERY
+    filter @logStream like /^app\..*\.er-web$/
+    | fields jsonParse(@message) as record
+    | parse record.log /^marketing\.page_view (?<page>\/[a-z0-9\/-]*)\s*$/
+    | filter ispresent(page)
+    | stats count(*) as views by page, bin(1d)
+    | sort views desc
+  QUERY
+}
+
 # The awsemf exporter's output: EMF-structured events CloudWatch extracts
 # metric data from (namespace ER/Prod). The extracted metrics live in CW
 # Metrics on their own retention; these source events are debug-tier.

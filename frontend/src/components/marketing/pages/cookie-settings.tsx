@@ -6,13 +6,15 @@ import { Button } from "@/components/ui/button";
 import {
   allowsAnalytics,
   allowsDatasetMemory,
+  allowsPageCounts,
   browserCookies,
   savePrivacyChoices,
 } from "@/lib/site/privacy-choices";
 
-export function CookieSettings() {
+export function CookieSettings({ siteCounts = true }: { siteCounts?: boolean }) {
   const [dataset, setDataset] = useState(false);
   const [analytics, setAnalytics] = useState(false);
+  const [pages, setPages] = useState(false);
   const [ready, setReady] = useState(false);
   const [status, setStatus] = useState("");
 
@@ -21,6 +23,7 @@ export function CookieSettings() {
       const cookies = browserCookies();
       setDataset(allowsDatasetMemory(cookies));
       setAnalytics(allowsAnalytics(cookies));
+      setPages(allowsPageCounts(cookies));
       setReady(true);
       setStatus("");
     };
@@ -33,10 +36,11 @@ export function CookieSettings() {
     };
   }, []);
 
-  function save(remember: boolean, measure: boolean) {
-    const ok = savePrivacyChoices(remember, measure);
+  function save(remember: boolean, measure: boolean, countPages: boolean) {
+    const ok = savePrivacyChoices(remember, measure, countPages);
     setDataset(allowsDatasetMemory(browserCookies()));
     setAnalytics(allowsAnalytics(browserCookies()));
+    setPages(allowsPageCounts(browserCookies()));
     setStatus(
       ok
         ? "Your choices have been saved in this browser."
@@ -69,12 +73,25 @@ export function CookieSettings() {
         />
         Allow workspace interaction analytics
       </label>
+      {siteCounts && (
+        <label className="flex min-h-11 items-center gap-3">
+          <input
+            type="checkbox"
+            checked={pages}
+            onChange={(event) => {
+              setPages(event.target.checked);
+              setStatus("");
+            }}
+          />
+          Count visits to public pages
+        </label>
+      )}
       <div className="flex flex-wrap gap-3">
         <Button
           variant="outline"
           type="button"
           onClick={() => {
-            save(false, false);
+            save(false, false, false);
           }}
         >
           Use necessary cookies only
@@ -83,7 +100,7 @@ export function CookieSettings() {
           variant="outline"
           type="button"
           onClick={() => {
-            save(dataset, analytics);
+            save(dataset, analytics, pages);
           }}
         >
           Save my choices

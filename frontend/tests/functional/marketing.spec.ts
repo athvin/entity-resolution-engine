@@ -179,6 +179,10 @@ test.describe("marketing", () => {
     await expect(
       page.getByTestId("pipeline-demo").getByRole("button", { name: "Pause pipeline" }),
     ).toBeDisabled();
+    // Scrolling the whole hero into the mobile screenshot can place the sticky header over it.
+    await page.addStyleTag({
+      content: '[data-testid="marketing-header"] { visibility: hidden; }',
+    });
     await expect(page.getByTestId("marketing-hero")).toHaveScreenshot("marketing-hero.png");
   });
 

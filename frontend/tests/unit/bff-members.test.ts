@@ -228,6 +228,21 @@ describe("invites", () => {
 });
 
 describe("password resets", () => {
+  it("coalesces simultaneous requests for one mailbox and permits a later retry", async () => {
+    const user = await makeUser({ email: "cooldown@acme.dev" });
+    const results = await Promise.all([
+      members.createPasswordReset(user.email),
+      members.createPasswordReset(user.email),
+    ]);
+    expect(results.filter(Boolean)).toHaveLength(1);
+    const database = await db();
+    await database
+      .update(schema.passwordResets)
+      .set({ createdAt: new Date(Date.now() - 61_000) })
+      .where(eq(schema.passwordResets.userId, user.id));
+    expect(await members.createPasswordReset(user.email)).not.toBeNull();
+  });
+
   it("round-trips: request, then confirm with the token", async () => {
     const user = await makeUser({ email: "reset@acme.dev" });
     await addMember(user.id, "viewer");
