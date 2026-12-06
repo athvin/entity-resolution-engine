@@ -409,6 +409,27 @@ test.describe("interactive marketing", () => {
     ]);
   });
 
+  test("the key lights the source being pointed at or just added", async ({ page }) => {
+    await page.goto("/#flow");
+    const flow = page.getByTestId("marketing-flow");
+    const key = page.getByTestId("ingress-key");
+    const lit = key.locator("ul li[data-highlight] [data-key-source]");
+    await expect(lit).toHaveCount(0);
+    // Adding a source lights its new entry, then lets it go.
+    await flow.getByRole("button", { name: /Shopify/ }).click();
+    await expect(lit).toHaveText("Shopify");
+    // A mouse still over the button is pointing at it; move it off first.
+    await page.mouse.move(0, 0);
+    await expect(lit).toHaveCount(0, { timeout: 5000 });
+    // Keyboard focus on a selected source lights its entry; leaving clears it.
+    await flow.getByRole("button", { name: /Salesforce/ }).focus();
+    await page.keyboard.press("Shift+Tab");
+    await page.keyboard.press("Tab");
+    await expect(lit).toHaveText("Salesforce");
+    await page.keyboard.press("Tab");
+    await expect(lit.filter({ hasText: "Salesforce" })).toHaveCount(0);
+  });
+
   test("a record mark carries its source until it becomes one golden mark", async ({ page }) => {
     await page.goto("/#flow");
     const flow = page.getByTestId("marketing-flow");

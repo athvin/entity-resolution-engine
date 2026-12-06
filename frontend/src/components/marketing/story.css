@@ -1651,6 +1651,28 @@ html:has(.marketing-story) {
   gap: 6px;
   color: var(--foreground);
 }
+/* The entry for the source the reader is pointing at, or has just added. The
+   chip rides on the source's own label, so the hue is never the only cue. */
+.trail-key ul li {
+  margin: -3px -6px;
+  padding: 3px 6px;
+  border-radius: 4px;
+  transition:
+    background-color var(--duration-base) ease,
+    color var(--duration-base) ease;
+}
+.trail-key ul li[data-highlight] {
+  background: var(--brand-subtle);
+  color: var(--brand-ink);
+}
+.trail-key ul li[data-highlight] .dz-record-mark {
+  color: var(--brand-ink);
+}
+@media (prefers-reduced-motion: reduce) {
+  .trail-key ul li {
+    transition: none;
+  }
+}
 .trail-key ol li + li::before {
   content: "→";
   margin-right: 8px;

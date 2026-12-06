@@ -155,14 +155,22 @@ function TrailNext({ href, children }: { href: string; children: ReactNode }) {
   );
 }
 
-/** The key under the picker: each selected source's mark, then the four stage shapes. */
-function TrailKey({ sources }: { sources: readonly SourceName[] }) {
+/** The key under the picker: each selected source's mark, then the four stage shapes.
+ * `highlight` is the source the reader is pointing at or has just added, so the
+ * key says which mark on the trail is theirs. */
+function TrailKey({
+  sources,
+  highlight,
+}: {
+  sources: readonly SourceName[];
+  highlight: SourceName | null;
+}) {
   return (
     <div className="trail-key" data-testid="ingress-key">
       {sources.length > 0 && (
         <ul aria-label="Each record carries its source">
           {sources.map((name) => (
-            <li key={name}>
+            <li key={name} data-highlight={name === highlight || undefined}>
               <RecordMark kind="dirty" source={name} size={22} />
               <span data-key-source>{name}</span>
             </li>
@@ -203,6 +211,10 @@ export function StoryFlow({
   onVolume: (step: number) => void;
 }) {
   const [inspect, setInspect] = useState(false);
+  // The source under the pointer or focus, and the one just added: either
+  // lights its entry in the key. A touch has no hover, so adding is the cue there.
+  const [pointing, setPointing] = useState<SourceName | null>(null);
+  const [added, setAdded] = useState<SourceName | null>(null);
   const [ready, setReady] = useState(false);
   const [reduced, setReduced] = useState(false);
   const active = DEMO_DATASETS[dataset] ?? DEMO_DATASETS[0];
@@ -211,6 +223,15 @@ export function StoryFlow({
     const name = SOURCE_NAMES[i];
     return name ? [name] : [];
   });
+  useEffect(() => {
+    if (!added) return;
+    const timer = window.setTimeout(() => {
+      setAdded(null);
+    }, 1800);
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [added]);
   useEffect(() => {
     setReady(true);
     const preference = matchMedia("(prefers-reduced-motion: reduce)");
@@ -262,7 +283,20 @@ export function StoryFlow({
                   data-node={`source-${String(i)}`}
                   data-port
                   onClick={() => {
+                    setAdded(sources.includes(i) ? null : name);
                     onSource(i);
+                  }}
+                  onPointerEnter={(event) => {
+                    if (event.pointerType === "mouse") setPointing(name);
+                  }}
+                  onPointerLeave={() => {
+                    setPointing(null);
+                  }}
+                  onFocus={(event) => {
+                    if (event.currentTarget.matches(":focus-visible")) setPointing(name);
+                  }}
+                  onBlur={() => {
+                    setPointing(null);
                   }}
                 >
                   <SourceLogo name={name} size={18} />
@@ -284,7 +318,7 @@ export function StoryFlow({
                   : "Choose a source above to start the flow."}
               </strong>
               <p>Original values and source IDs stay attached.</p>
-              <TrailKey sources={selected} />
+              <TrailKey sources={selected} highlight={pointing ?? added} />
             </div>
           </TrailDiagram>
           <TrailNext href="#dataset">Next / Give the records a dataset</TrailNext>
