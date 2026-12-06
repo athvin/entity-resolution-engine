@@ -34,7 +34,20 @@
 #                 which only the step-1 work-order loop can write. Phase 2 covers the
 #                 dispatcher restarting; this covers the SERVING tier moving
 #                 under an in-flight attempt, which is what a blue/green deploy
-#                 does (D-BLUEGREEN).
+#                 does (D-BLUEGREEN). Since #1579 the idle colour runs a
+#                 DIFFERENT digest, it comes up through an inactive-colour deploy
+#                 that also changes api.resources (as a release does), and the
+#                 flip is --no-hooks (as prod's is). The live pod must survive
+#                 that deploy: KNOWN GAP #1580 until the live manifest is frozen.
+#   6b. skew     — the dispatcher restarts onto a different structural
+#                 fingerprint while a Job is live; the run must finish.
+#                 KNOWN GAP #1590 until adoption accepts a foreign fingerprint.
+#
+# KNOWN GAPS (#1579): an assertion that fails on main today, until a named
+# zero-downtime ticket (#1576) lands, runs through `known_gap`. A gap still
+# open is logged and the probe goes on. A gap that starts to HOLD fails the
+# probe: the fix has landed, and its PR must delete the wrapper so the
+# assertion guards it instead of excusing a later regression.
 #
 # Needs `scripts/kind_env.sh up` first. Exits non-zero on the first failure.
 set -euo pipefail
@@ -63,6 +76,19 @@ echo "check_kind: er-api image IDs running: $(kubectl --context "${CTX}" -n "${N
 
 log() { echo "check_kind: $*" >&2; }
 fail() { echo "check_kind: FAIL — $*" >&2; exit 1; }
+
+# The kind registry kind_env.sh pushes to (its REG_PORT). Phase 6 pushes a
+# second er-api digest there.
+REG_PORT="${ER_KIND_REG_PORT:-5001}"
+
+GAPS_OPEN=""
+known_gap() { # ticket what held — held is 0 when the assertion HELD
+    if [ "$3" -eq 0 ]; then
+        fail "$2: this now HOLDS, but it is still wrapped as known gap #$1. The fix has landed, so delete the known_gap wrapper and let the assertion guard it (#1579)."
+    fi
+    log "KNOWN GAP #$1: $2 — does not hold yet, as expected until #$1 lands"
+    GAPS_OPEN="${GAPS_OPEN} #$1"
+}
 
 # ---- the node's CPU budget ------------------------------------------------
 # This exists because the failure it describes is UNREADABLE without it, and
@@ -279,6 +305,16 @@ wait_state() { # job_id want timeout_s
 }
 
 tasks_json() { api GET "/v1/orgs/${ORG}/datasets/${DS}/jobs/$1/tasks"; }
+
+wait_settled() { # job_id timeout_s — prints the terminal state, whatever it is
+    local id="$1" deadline=$(( $(date +%s) + ${2:-300} )) s=""
+    while [ "$(date +%s)" -lt "${deadline}" ]; do
+        s="$(job_state "${id}")"
+        case "${s}" in succeeded|failed|canceled) printf '%s\n' "${s}"; return 0 ;; esac
+        sleep 3
+    done
+    fail "job ${id} never settled (last: ${s})"
+}
 
 # The budget, before anything is enqueued: this is the steady state every
 # phase below adds a task pod to, and recording it on a GREEN run is what makes
@@ -644,14 +680,64 @@ log "live=${LIVE_COLOUR} idle=${IDLE_COLOUR}"
 # naming both figures. Raise it in step with values-kind.yaml.
 assert_cpu_room 450 "phase 6 (the idle colour, a task pod, and the pre-upgrade hook)"
 
-# Bring the idle colour up BEFORE enqueuing, so the only thing that happens
-# inside the attempt's window is the selector flip. Its image comes from
-# `images.*` through `er-platform.colorImage`'s `default` fallback, so it runs
-# the same build as the live colour — which is the real deploy's steady state
-# too, since a cutover differs from this only in the digest.
-helm_colour --set "color.${IDLE_COLOUR}.replicas=1"
+# The colour's running web-api pods, for the uid and digest checks below.
+colour_pods() { # colour — "<uid> <er-server image digest>" per pod not being deleted
+    kubectl --context "${CTX}" -n "${NS}" get pods \
+        -l "app.kubernetes.io/name=web-api,er.dupezero.com/color=$1" -o json | python3 -c '
+import json, sys
+for p in json.load(sys.stdin)["items"]:
+    if p["metadata"].get("deletionTimestamp"):
+        continue
+    ids = [c.get("imageID", "") for c in p["status"].get("containerStatuses", []) if c["name"] == "er-server"]
+    print(p["metadata"]["uid"], (ids[0] if ids else "").rpartition("@")[2])'
+}
+LIVE_POD="$(colour_pods "${LIVE_COLOUR}")"
+[ "$(printf '%s\n' "${LIVE_POD}" | grep -c .)" = 1 ] || fail "expected one ${LIVE_COLOUR} web-api pod, got: ${LIVE_POD:-none}"
+LIVE_UID="${LIVE_POD%% *}"
+LIVE_DIGEST="${LIVE_POD##* }"
+case "${LIVE_DIGEST}" in sha256:*) ;; *) fail "cannot read the live er-server image digest (got '${LIVE_DIGEST}')" ;; esac
+
+# A DIFFERENT digest for the idle colour (#1579). This phase used to run one
+# image in both colours, so it could not tell a flip from a no-op. A real
+# release flips between two builds. A label-only image on top of the live one
+# gets a new digest from its config while sharing every layer: the push is
+# cheap, and the binary is the same, so any difference in behaviour comes
+# from the flip and not from the code.
+VARIANT_TAG="localhost:${REG_PORT}/er-api:phase6-${LIVE_DIGEST:7:12}"
+printf 'FROM localhost:%s/er-api@%s\nLABEL er.dupezero.com/kind-probe="phase 6 idle colour (#1579)"\n' \
+    "${REG_PORT}" "${LIVE_DIGEST}" | docker build -q -t "${VARIANT_TAG}" - >/dev/null
+docker push -q "${VARIANT_TAG}" >/dev/null
+VARIANT_DIGEST="$(docker inspect --format '{{index .RepoDigests 0}}' "${VARIANT_TAG}" | sed 's/.*@//')"
+[ -n "${VARIANT_DIGEST}" ] && [ "${VARIANT_DIGEST}" != "${LIVE_DIGEST}" ] \
+    || fail "the idle colour's image did not get its own digest (live ${LIVE_DIGEST}, idle '${VARIANT_DIGEST}')"
+
+# The inactive-colour deploy, as deploy-inactive-colour.sh runs it: the new
+# build on the idle colour, the live colour left on what it serves, and a
+# change to the pod spec they share. A release changes resources, env or
+# probes as often as it changes code, and api.resources is the shared knob the
+# kind profile sets. Its own memory request moves by a mebibyte: enough to
+# change the rendered spec, not enough to touch the CPU budget above.
+API_MEM="$(helm --kube-context "${CTX}" -n "${NS}" get values er-platform --all -o json \
+    | python3 -c 'import json,sys; print(json.load(sys.stdin)["api"]["resources"]["requests"]["memory"])')"
+API_MEM_BUMP="513Mi"
+[ "${API_MEM}" != "${API_MEM_BUMP}" ] || API_MEM_BUMP="514Mi"
+helm_colour --set "color.${IDLE_COLOUR}.replicas=1" \
+    --set "color.${IDLE_COLOUR}.api.digest=${VARIANT_DIGEST}" \
+    --set "api.resources.requests.memory=${API_MEM_BUMP}"
 kubectl --context "${CTX}" -n "${NS}" rollout status "deploy/web-api-${IDLE_COLOUR}" --timeout=300s
-log "idle colour ${IDLE_COLOUR} is up and ready, not yet serving"
+IDLE_DIGEST="$(colour_pods "${IDLE_COLOUR}" | awk '{print $2}' | sort -u)"
+[ "${IDLE_DIGEST}" = "${VARIANT_DIGEST}" ] \
+    || fail "the idle colour runs '${IDLE_DIGEST}', not the digest it was deployed with (${VARIANT_DIGEST})"
+log "idle colour ${IDLE_COLOUR} is up on ${VARIANT_DIGEST}, not yet serving (live is ${LIVE_DIGEST})"
+
+# S1: the deploy must not have touched the pod taking traffic. Today it does:
+# only the live digest and replica count are pinned, so a change to the spec
+# both colours share re-renders the live Deployment, and `Recreate` restarts
+# it. #1580 freezes the live colour's manifest.
+NOW_LIVE="$(colour_pods "${LIVE_COLOUR}")"
+held=1
+[ "${NOW_LIVE}" = "${LIVE_POD}" ] && held=0
+known_gap 1580 "the live colour's pod survives an inactive-colour deploy that changes api.resources (was ${LIVE_UID}, now ${NOW_LIVE%% *})" "${held}"
 
 JOB6=""
 for attempt in 1 2 3; do
@@ -664,7 +750,10 @@ for attempt in 1 2 3; do
 done
 [ -n "${JOB6}" ] || fail "three jobs settled before a running task could be caught"
 
-helm_colour --set "color.active=${IDLE_COLOUR}"
+# --no-hooks, as prod's cutover is (deploy-cutover.py): the schema hooks ran
+# in the inactive-colour deploy above, and a flip must not re-run them while
+# the task is in flight.
+helm_colour --no-hooks --set "color.active=${IDLE_COLOUR}"
 NOW_COLOUR="$(svc_colour)"
 [ "${NOW_COLOUR}" = "${IDLE_COLOUR}" ] \
     || fail "cutover did not take: svc/er-api selects '${NOW_COLOUR}', wanted '${IDLE_COLOUR}'"
@@ -756,12 +845,86 @@ EOF
 # later `kind_env.sh up` does not inherit a surprising active colour. Order
 # matters: flip back FIRST, then retire — the reverse would blackhole the
 # Service for as long as the scale-down took.
-helm_colour --set "color.active=${LIVE_COLOUR}"
-helm_colour --set "color.${IDLE_COLOUR}.replicas=0"
+helm_colour --no-hooks --set "color.active=${LIVE_COLOUR}"
+helm_colour --set "color.${IDLE_COLOUR}.replicas=0" --set "color.${IDLE_COLOUR}.api.digest=" \
+    --set "api.resources.requests.memory=${API_MEM}"
 RESTORED="$(svc_colour)"
 [ "${RESTORED}" = "${LIVE_COLOUR}" ] \
     || fail "restore failed: svc/er-api selects '${RESTORED}', wanted '${LIVE_COLOUR}'"
 log "phase 6 cleanup: restored to ${LIVE_COLOUR}, ${IDLE_COLOUR} retired"
+
+# ---- phase 6b: the dispatcher restarts onto another build mid-run ---------
+# A release that changes a job graph restarts the dispatcher onto a build
+# whose structural fingerprint differs from the one that launched the Jobs
+# still running. Adoption compares each live Job's fingerprint annotation with
+# its own and, on a mismatch, tombstones the Job and fails the task
+# `build_skew` (the executor's adoption pass): the deploy kills a customer's
+# run (J1). KNOWN GAP #1590 until adoption takes a foreign fingerprint in.
+#
+# Simulated without a second build, which would cost a second Rust image: the
+# live Job's annotation is set to a fingerprint no build has, then the
+# dispatcher restarts, and the adopting process makes exactly the comparison
+# a new build would. The pod's own `--expect-structural` argument is left
+# alone, and the binary IS the one it was rendered for, so an adopted pod
+# finishes normally. What this does not reach is readiness for the run's
+# LATER tasks under a new graph (#1589); that needs a real second build.
+#
+# `hold_start` keeps the pod sleeping before exec-task, so the new dispatcher
+# meets a live Job. An empty kind lake settles a task in seconds, and a Job
+# that has finished is not adopted at all, which would let this phase report
+# a fix that never happened.
+restart_dispatcher() {
+    kubectl --context "${CTX}" -n "${NS}" rollout restart deploy/er-dispatcher >/dev/null
+    kubectl --context "${CTX}" -n "${NS}" rollout status deploy/er-dispatcher --timeout=180s >/dev/null
+}
+log "phase 6b: the dispatcher restarts onto a different structural fingerprint mid-run"
+ORG="${MAINORG}"
+helm_colour --set "executor.probeFaults=hold_start"
+restart_dispatcher
+JOB6B="$(enqueue)"
+JOBNAME6B=""
+deadline=$(( $(date +%s) + 120 ))
+while [ -z "${JOBNAME6B}" ] && [ "$(date +%s)" -lt "${deadline}" ]; do
+    JOBNAME6B="$(tasks_json "${JOB6B}" | python3 -c 'import json, sys
+ts = json.load(sys.stdin)["tasks"]
+print(next((t["k8s_job_name"] for t in ts if t["live"] and t.get("k8s_job_name") and t["state"] in ("queued", "running")), ""))' 2>/dev/null || true)"
+    [ -n "${JOBNAME6B}" ] || sleep 1
+done
+[ -n "${JOBNAME6B}" ] || fail "phase 6b: no task Job was launched for ${JOB6B} within 120s"
+kubectl --context "${CTX}" -n "${NS}" annotate job "${JOBNAME6B}" --overwrite \
+    "er.dupezero.com/structural-fingerprint=kind-probe-foreign-build" >/dev/null
+restart_dispatcher
+# The precondition, checked rather than assumed: when the new dispatcher came
+# up, the Job was still live or already gone (tombstoned by the adoption
+# pass). A Job that had already COMPLETED was never adopted, and the run's
+# success would say nothing about #1590.
+DONE6B="$(kubectl --context "${CTX}" -n "${NS}" get job "${JOBNAME6B}" -o jsonpath='{.status.succeeded}' 2>/dev/null || true)"
+[ "${DONE6B:-0}" = 0 ] || fail "phase 6b: ${JOBNAME6B} finished before the new dispatcher came up, so nothing was adopted — raise hold_start's sleep"
+log "${JOBNAME6B} carries a foreign fingerprint; the dispatcher restarted while its pod was held"
+STATE6B="$(wait_settled "${JOB6B}" 600)"
+tasks_json "${JOB6B}" > /tmp/er-kind-tasks8.json
+helm_colour --set "executor.probeFaults="
+restart_dispatcher
+log "phase 6b: ${JOB6B} settled ${STATE6B}"
+held=0
+if python3 - /tmp/er-kind-tasks8.json <<'EOF'
+import json, sys
+tasks = json.load(open(sys.argv[1]))["tasks"]
+live = [t for t in tasks if t["live"]]
+assert live, "no live task rows — the restart window caught nothing"
+# Every row, live or not: a tombstoned attempt is the one that says how it died.
+skew = [t["task_id"] for t in tasks if t.get("termination_reason") == "build_skew"]
+assert not skew, f"build_skew failed {skew}: the restart onto a different fingerprint killed the run"
+for t in live:
+    assert t["state"] == "succeeded", (t["task_id"], t["state"], t.get("termination_reason"), t.get("error_detail"))
+    assert t["launches"] == 1, (
+        f"{t['task_id']}: launches={t['launches']} — adoption must not relaunch "
+        "a live Job (a duplicate attempt is two lake writers)"
+    )
+print("phase 6b: the run survived the restart onto a different fingerprint — adopted, one launch")
+EOF
+then held=0; else held=1; fi
+known_gap 1590 "a live Job survives a dispatcher restart onto a different structural fingerprint" "${held}"
 
 # ---- phase 7: a pod that reports nothing settles from its record --------
 # The only phase that reaches classify::terminal's ApplyRecord row: in every
@@ -770,10 +933,6 @@ log "phase 6 cleanup: restored to ${LIVE_COLOUR}, ${IDLE_COLOUR} retired"
 # which the dispatcher reads at startup — hence the restart either side.
 log "phase 7: settle from the termination record (finish deliberately dropped)"
 ORG="${MAINORG}"
-restart_dispatcher() {
-    kubectl --context "${CTX}" -n "${NS}" rollout restart deploy/er-dispatcher >/dev/null
-    kubectl --context "${CTX}" -n "${NS}" rollout status deploy/er-dispatcher --timeout=180s >/dev/null
-}
 helm_colour --set "executor.probeFaults=drop_finish"
 restart_dispatcher
 JOB7="$(enqueue)"
@@ -793,4 +952,4 @@ for t in live:
 print(f"phase 7 ok: {len(live)} row(s) settled succeeded from the termination record alone")
 EOF7
 
-log "ALL PHASES PASS"
+log "ALL PHASES PASS${GAPS_OPEN:+ (known gaps still open:${GAPS_OPEN})}"

@@ -247,10 +247,12 @@ executor:
   # `make cluster-objects` because PriorityClass is cluster-scoped). Phase 2
   # renders `scheduled` into every template; the per-trigger choice
   # (interactive for UI "Run now", maintenance for lake_maintain) is Phase 3.
-  # Faults exec-task injects, for `check-kind` phase 7 ONLY (#814): a comma
-  # list, today just `drop_finish` (report nothing through the attempt
-  # channel, leaving the verdict to the termination record). Empty everywhere
-  # else; the probe sets it for one phase and restores it.
+  # Faults for the kind probe ONLY, a comma list. Empty everywhere else; the
+  # probe sets one for one phase and restores it.
+  #   drop_finish  phase 7 (#814): exec-task reports nothing through the
+  #                attempt channel, leaving the verdict to the termination record
+  #   hold_start   phase 6b (#1579): the task pod sleeps 120s before exec-task
+  #                starts, so a dispatcher restart has a live Job to adopt
   probeFaults: ""
   priorityClass:
     interactive: er-task-interactive
