@@ -1594,11 +1594,35 @@ html:has(.marketing-story) {
   .trail-ingress .trail-source-picker {
     gap: 16px;
   }
-  /* On a phone the key wraps and the delivery card grows tall, so a record
-     under its surface reads as one that vanished. Carry the marks across the
-     surface (z 2) and under the card's text (z 4), so they visibly continue
-     to the card's exit and the bridge onward. */
-  .trail-ingress > .story-wires:not(.story-transmission) {
+  /* On a phone the cards grow tall (the key wraps, the steps stack), so a
+     record under a card's surface reads as one that vanished. Carry every
+     diagram's marks across the surface (z 2) and under the card's text (z 4),
+     so they visibly continue to the card's exit and the trail onward. */
+  .trail-diagram > .story-wires:not(.story-transmission) {
+    z-index: 3;
+  }
+  /* The organization box gets the same split as the trail's cards — its fill
+     a layer under its controls — so the bridge that enters it
+     (`.trail-bridges-over`, demo/trail-bridges.tsx) crosses the fill rather
+     than sliding under an opaque box. */
+  .trail-organization {
+    z-index: auto;
+    background: transparent;
+  }
+  .trail-organization::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: 2;
+    border-radius: inherit;
+    background: var(--story-container-surface);
+    pointer-events: none;
+  }
+  .trail-organization > * {
+    position: relative;
+    z-index: 4;
+  }
+  .trail-bridges > .story-wires.trail-bridges-over {
     z-index: 3;
   }
 }
