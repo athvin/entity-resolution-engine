@@ -399,6 +399,41 @@ async fn entity_types(
         "the account starter is published as the account dataset's v1"
     );
 
+    // ...and the provision JOB finishes it with the same starter. Its
+    // `create_catalog` writes the workspace config when the request side did
+    // not, and must pick the starter by the default dataset's type rather than
+    // the person one. The file is removed first so the job has to write it.
+    if std::env::var("DEDUPE_E2E_DUCKLAKE").as_deref() == Ok("1") {
+        std::fs::remove_file(root.join("globex/config.yaml")).unwrap();
+        let queued = pg::list_jobs(client, &globex.id)
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|j| j.kind == "provision")
+            .expect("the provision job is queued");
+        let profile = Ok(Some(Profile {
+            mode: Mode::Local,
+            root: root.to_path_buf(),
+            config_template: person_template.to_path_buf(),
+            account_config_template: Some(account_template.clone()),
+            maint_dsn: None,
+            data_template: None,
+            env_extra: serde_json::Map::new(),
+        }));
+        let mut harness =
+            executor_harness::Harness::start_with_profile(dsn, root.to_path_buf(), profile).await;
+        let settled = harness
+            .run_to_settlement(client, &globex.id, &queued.id)
+            .await;
+        assert_eq!(settled, "succeeded", "the account provision job");
+        assert_eq!(
+            std::fs::read_to_string(root.join("globex/config.yaml")).unwrap(),
+            ACCOUNT_YAML,
+            "the job wrote the account starter, not the person one"
+        );
+        assert_eq!(default_type(client, "globex").await, "account");
+    }
+
     // ---- people asked for, explicitly: as if nothing were asked ------------
     let (status, detail) = post_org(&both, r#"{"name":"hooli","entity_type":"person"}"#).await;
     assert_eq!(status, StatusCode::CREATED, "{detail}");

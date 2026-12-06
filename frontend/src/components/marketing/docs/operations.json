@@ -1156,6 +1156,7 @@
       "type": "object",
       "properties": {
         "name": { "type": "string" },
+        "entity_type": { "type": "string" },
         "config_path": { "type": "string" },
         "env": { "type": "object", "additionalProperties": { "type": "string" } },
         "drop_root": { "type": "string" },

@@ -1128,6 +1128,16 @@
                       }
                     ]
                   },
+                  "entity_type": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
                   "env": {
                     "type": "object",
                     "additionalProperties": {
@@ -1186,6 +1196,9 @@
           },
           "403": {
             "$ref": "#/components/responses/Error403"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
           },
           "422": {
             "$ref": "#/components/responses/Error422"

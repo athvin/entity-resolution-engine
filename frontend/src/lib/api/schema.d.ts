@@ -6720,6 +6720,7 @@ export interface operations {
                 "application/json": {
                     config_path?: string | null;
                     drop_root?: string | null;
+                    entity_type?: string | null;
                     env?: {
                         [key: string]: string;
                     };
@@ -6732,6 +6733,7 @@ export interface operations {
         responses: {
             401: components["responses"]["Error401"];
             403: components["responses"]["Error403"];
+            409: components["responses"]["Error409"];
             422: components["responses"]["Error422"];
             500: components["responses"]["Error500"];
             501: components["responses"]["Error501"];
