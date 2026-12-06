@@ -121,6 +121,7 @@ async fn a_tenant_admin_configures_its_own_dataset() {
         mode: Mode::Local,
         root: root.clone(),
         config_template: template,
+        account_config_template: None,
         maint_dsn: None,
         data_template: None,
         env_extra: serde_json::Map::new(),

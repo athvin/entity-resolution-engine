@@ -20,6 +20,8 @@ const upstream = vi.hoisted(() => ({
   orgs: new Set<string>(),
   failNextCreate: false,
   calls: [] as string[],
+  /** Every `POST /v1/orgs` body, in order — what er-server was asked for. */
+  created: [] as Record<string, unknown>[],
 }));
 
 vi.mock("@/lib/bff/admin", async () => {
@@ -31,11 +33,12 @@ vi.mock("@/lib/bff/admin", async () => {
       upstream.calls.push(`${method} ${path}`);
       const org = /^\/v1\/orgs\/([^/]+)/.exec(path)?.[1];
       if (method === "POST" && path === "/v1/orgs") {
+        const body = (options as { body?: { name: string } }).body;
+        upstream.created.push({ ...body });
         if (upstream.failNextCreate) {
           upstream.failNextCreate = false;
           return Promise.reject(new BffFailure(502, "internal", "provisioning failed"));
         }
-        const body = (options as { body?: { name: string } }).body;
         upstream.orgs.add(body?.name ?? "");
         return Promise.resolve({ name: body?.name, state: "provisioning", job_id: "job-1" });
       }
@@ -275,5 +278,48 @@ describe("provisioning a self-serve workspace", () => {
       .from(schema.orgsRegistry)
       .where(eq(schema.orgsRegistry.org, org));
     expect(ready?.provisionState).toBe("ready");
+  });
+});
+
+describe("the founder's entity type", () => {
+  it("asks er-server for an accounts workspace when the founder chose accounts (#1721)", async () => {
+    const { org, userId } = await registerFounder(
+      founder(),
+      { displayName: "Account Co", entityType: "account" },
+      new Date("2026-12-12T10:00:00Z"),
+    );
+    upstream.created.length = 0;
+    await provisionSelfServe({ user: { email: "f@new.test" } }, { org, founderId: userId });
+    expect(upstream.created).toEqual([{ name: org, entity_type: "account" }]);
+  });
+
+  it("carries the same choice through Try again", async () => {
+    const { org, userId } = await registerFounder(
+      founder(),
+      { displayName: "Retry Accounts", entityType: "account" },
+      new Date("2026-12-13T10:00:00Z"),
+    );
+    upstream.created.length = 0;
+    upstream.failNextCreate = true;
+    await expect(
+      provisionSelfServe({ user: { email: "f@new.test" } }, { org, founderId: userId }),
+    ).rejects.toBeDefined();
+    await provisionSelfServe({ user: { email: "f@new.test" } }, { org, founderId: userId });
+    // The refused attempt and the retry asked for the same thing.
+    expect(upstream.created).toEqual([
+      { name: org, entity_type: "account" },
+      { name: org, entity_type: "account" },
+    ]);
+  });
+
+  it("asks for people when the founder chose people", async () => {
+    const { org, userId } = await registerFounder(
+      founder(),
+      { displayName: "People Co", entityType: "person" },
+      new Date("2026-12-14T10:00:00Z"),
+    );
+    upstream.created.length = 0;
+    await provisionSelfServe({ user: { email: "f@new.test" } }, { org, founderId: userId });
+    expect(upstream.created).toEqual([{ name: org, entity_type: "person" }]);
   });
 });

@@ -134,6 +134,7 @@ async fn a_tenant_configures_ingests_resolves_and_reads_back_with_its_own_key() 
         mode: Mode::Local,
         root: root.clone(),
         config_template: template.clone(),
+        account_config_template: None,
         maint_dsn: None,
         data_template: None,
         env_extra: serde_json::from_value(json!({

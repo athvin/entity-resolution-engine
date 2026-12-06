@@ -19,10 +19,59 @@
 //! behaves exactly as before, which is what keeps `pg_orgs`'s "the faithful 503"
 //! assertion meaningful: it now tests the *unconfigured* path rather than an
 //! unimplemented one.
+//!
+//! **One starter config per entity type (#1721).** A workspace resolves people
+//! or accounts, fixed for its life, and the founder chooses which at sign-up.
+//! The profile therefore names a starter per type, and provisioning copies the
+//! one asked for. The person starter is required; the account one is optional,
+//! and a profile without it refuses an account request by naming the variable
+//! rather than handing over the person starter — which is how a founder who
+//! chose accounts used to end up with a person workspace.
 
 use std::path::{Path, PathBuf};
 
+use er_config::EntityType;
 use serde_json::{Map, Value, json};
+
+/// The person starter config. Read first: the unsuffixed
+/// [`TEMPLATE_FALLBACK_VAR`] is its fallback.
+pub const TEMPLATE_PERSON_VAR: &str = "ER_PROVISION_CONFIG_TEMPLATE_PERSON";
+/// The single starter every profile named before #1721, still read as the
+/// person starter when [`TEMPLATE_PERSON_VAR`] is unset, so a deployment
+/// configured before the split provisions exactly as it did.
+pub const TEMPLATE_FALLBACK_VAR: &str = "ER_PROVISION_CONFIG_TEMPLATE";
+/// The account starter config. Optional.
+pub const TEMPLATE_ACCOUNT_VAR: &str = "ER_PROVISION_CONFIG_TEMPLATE_ACCOUNT";
+
+/// The variable naming `entity_type`'s starter — what a refusal tells the
+/// operator to set.
+#[must_use]
+pub fn template_var(entity_type: EntityType) -> &'static str {
+    match entity_type {
+        EntityType::Person => TEMPLATE_PERSON_VAR,
+        EntityType::Account => TEMPLATE_ACCOUNT_VAR,
+    }
+}
+
+/// `person` | `account`: the two models a workspace can be provisioned as,
+/// by their wire names. `None` for anything else, which the API answers 422.
+#[must_use]
+pub fn parse_entity_type(raw: &str) -> Option<EntityType> {
+    match raw {
+        "person" => Some(EntityType::Person),
+        "account" => Some(EntityType::Account),
+        _ => None,
+    }
+}
+
+/// The wire name of `entity_type`, as `datasets.entity_type` stores it.
+#[must_use]
+pub fn entity_type_name(entity_type: EntityType) -> &'static str {
+    match entity_type {
+        EntityType::Person => "person",
+        EntityType::Account => "account",
+    }
+}
 
 /// Where a provisioned tenant's lake is created.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -52,13 +101,19 @@ pub struct Profile {
     /// Root for per-tenant directories: the lake (local mode), the config file
     /// and the drop directory (both modes).
     pub root: PathBuf,
-    /// The starter config copied in as the tenant's version 1.
+    /// The PERSON starter config, copied in as a person workspace's version 1
+    /// — and so the starter of every request that names no entity type, which
+    /// is every request made before #1721.
     ///
     /// Required rather than embedded. A config this server invented would be a
     /// guess at the tenant's schema that still had to satisfy
     /// `config_reference_problems`, and getting it wrong would strand a tenant
     /// with a config they cannot run. The operator states it.
     pub config_template: PathBuf,
+    /// The ACCOUNT starter config (#1721). `None` provisions people only: an
+    /// account request is then refused with [`TEMPLATE_ACCOUNT_VAR`] named,
+    /// never handed the person starter.
+    pub account_config_template: Option<PathBuf>,
     /// `postgres` mode: the maintenance DSN used to `CREATE DATABASE`.
     pub maint_dsn: Option<String>,
     /// `postgres` mode: the data-path template, `{org}` substituted
@@ -100,20 +155,33 @@ impl Profile {
     /// means it was switched on and configured wrongly, which is worth saying
     /// out loud rather than silently treating as off.
     pub fn from_env() -> Result<Option<Self>, ProfileError> {
-        let Some(raw) = std::env::var("ER_PROVISION_MODE")
-            .ok()
-            .filter(|v| !v.trim().is_empty())
-        else {
+        Self::from_lookup(|key| std::env::var(key).ok())
+    }
+
+    /// [`Profile::from_env`] over any variable source — the seam that makes
+    /// the parsing testable, since a test cannot `set_var` (it is `unsafe`
+    /// under edition 2024 and the workspace denies `unsafe_code`).
+    ///
+    /// # Errors
+    /// [`ProfileError`] naming the variable that is wrong, when provisioning is
+    /// switched on and misconfigured.
+    pub fn from_lookup(
+        lookup: impl Fn(&str) -> Option<String>,
+    ) -> Result<Option<Self>, ProfileError> {
+        let set = |key: &str| lookup(key).filter(|v| !v.trim().is_empty());
+        let Some(raw) = set("ER_PROVISION_MODE") else {
             return Ok(None);
         };
         let mode = Mode::parse(&raw).ok_or_else(|| ProfileError::UnknownMode(raw.clone()))?;
         let required = |key: &'static str| -> Result<String, ProfileError> {
-            std::env::var(key)
-                .ok()
-                .filter(|v| !v.trim().is_empty())
-                .ok_or(ProfileError::Missing(key))
+            set(key).ok_or(ProfileError::Missing(key))
         };
-        let env_extra = match std::env::var("ER_PROVISION_ENV_JSON").ok().as_deref() {
+        let config_template = set(TEMPLATE_PERSON_VAR)
+            .or_else(|| set(TEMPLATE_FALLBACK_VAR))
+            .ok_or(ProfileError::Missing(
+                "ER_PROVISION_CONFIG_TEMPLATE_PERSON (or ER_PROVISION_CONFIG_TEMPLATE)",
+            ))?;
+        let env_extra = match lookup("ER_PROVISION_ENV_JSON").as_deref() {
             None | Some("") => Map::new(),
             Some(raw) => match serde_json::from_str::<Value>(raw) {
                 Ok(Value::Object(map)) => map,
@@ -129,7 +197,8 @@ impl Profile {
         Ok(Some(Self {
             mode,
             root: PathBuf::from(required("ER_PROVISION_ROOT")?),
-            config_template: PathBuf::from(required("ER_PROVISION_CONFIG_TEMPLATE")?),
+            config_template: PathBuf::from(config_template),
+            account_config_template: set(TEMPLATE_ACCOUNT_VAR).map(PathBuf::from),
             maint_dsn: match mode {
                 Mode::Postgres => Some(required("ER_PROVISION_MAINT_DSN")?),
                 Mode::Local => None,
@@ -140,6 +209,16 @@ impl Profile {
             },
             env_extra,
         }))
+    }
+
+    /// The starter config a workspace of `entity_type` is provisioned from, or
+    /// `None` when this profile names none for that type.
+    #[must_use]
+    pub fn config_template_for(&self, entity_type: EntityType) -> Option<&Path> {
+        match entity_type {
+            EntityType::Person => Some(&self.config_template),
+            EntityType::Account => self.account_config_template.as_deref(),
+        }
     }
 
     /// The paths and env a tenant will get. PURE — no filesystem, no database —
@@ -431,6 +510,7 @@ mod tests {
             mode,
             root: PathBuf::from("/srv/tenants"),
             config_template: PathBuf::from("/srv/starter.yaml"),
+            account_config_template: None,
             maint_dsn: Some("postgresql://postgres:pw@catalog:5432/ducklake".to_string()),
             data_template: Some("s3://lake/{org}/".to_string()),
             env_extra: Map::new(),
@@ -518,6 +598,93 @@ mod tests {
         );
         // Everything else the operator declared is kept.
         assert_eq!(plan.env["ER_DUCKDB_THREADS"], json!("4"));
+    }
+
+    /// The variables a profile is read from, as a lookup over a fixed map.
+    fn from_vars(vars: &[(&str, &str)]) -> Result<Option<Profile>, ProfileError> {
+        let vars: std::collections::HashMap<String, String> = vars
+            .iter()
+            .map(|(k, v)| ((*k).to_string(), (*v).to_string()))
+            .collect();
+        Profile::from_lookup(|key| vars.get(key).cloned())
+    }
+
+    const LOCAL: [(&str, &str); 2] = [
+        ("ER_PROVISION_MODE", "local"),
+        ("ER_PROVISION_ROOT", "/srv/tenants"),
+    ];
+
+    /// A deployment configured before #1721 named one starter. It must keep
+    /// provisioning people exactly as it did, and provision no accounts.
+    #[test]
+    fn the_unsuffixed_template_is_still_the_person_starter() {
+        let mut vars = LOCAL.to_vec();
+        vars.push(("ER_PROVISION_CONFIG_TEMPLATE", "/srv/starter.yaml"));
+        let p = from_vars(&vars).unwrap().unwrap();
+        assert_eq!(
+            p.config_template_for(EntityType::Person),
+            Some(Path::new("/srv/starter.yaml"))
+        );
+        assert_eq!(p.config_template_for(EntityType::Account), None);
+    }
+
+    #[test]
+    fn each_entity_type_reads_its_own_starter() {
+        let mut vars = LOCAL.to_vec();
+        vars.extend([
+            ("ER_PROVISION_CONFIG_TEMPLATE", "/srv/old.yaml"),
+            ("ER_PROVISION_CONFIG_TEMPLATE_PERSON", "/srv/person.yaml"),
+            ("ER_PROVISION_CONFIG_TEMPLATE_ACCOUNT", "/srv/account.yaml"),
+        ]);
+        let p = from_vars(&vars).unwrap().unwrap();
+        // The specific name wins over the fallback.
+        assert_eq!(
+            p.config_template_for(EntityType::Person),
+            Some(Path::new("/srv/person.yaml"))
+        );
+        assert_eq!(
+            p.config_template_for(EntityType::Account),
+            Some(Path::new("/srv/account.yaml"))
+        );
+    }
+
+    /// An account starter alone is not a profile: every request that names no
+    /// type is a person request, and it would have nothing to copy.
+    #[test]
+    fn a_profile_without_a_person_starter_names_both_variables() {
+        let mut vars = LOCAL.to_vec();
+        vars.push(("ER_PROVISION_CONFIG_TEMPLATE_ACCOUNT", "/srv/account.yaml"));
+        let err = from_vars(&vars).unwrap_err();
+        let said = err.to_string();
+        assert!(
+            said.contains("ER_PROVISION_CONFIG_TEMPLATE_PERSON")
+                && said.contains("ER_PROVISION_CONFIG_TEMPLATE)"),
+            "{said}"
+        );
+    }
+
+    #[test]
+    fn blank_variables_count_as_unset() {
+        assert!(from_vars(&[("ER_PROVISION_MODE", "  ")]).unwrap().is_none());
+        let mut vars = LOCAL.to_vec();
+        vars.extend([
+            ("ER_PROVISION_CONFIG_TEMPLATE_PERSON", ""),
+            ("ER_PROVISION_CONFIG_TEMPLATE", "/srv/starter.yaml"),
+            ("ER_PROVISION_CONFIG_TEMPLATE_ACCOUNT", " "),
+        ]);
+        let p = from_vars(&vars).unwrap().unwrap();
+        assert_eq!(p.config_template, PathBuf::from("/srv/starter.yaml"));
+        assert!(p.account_config_template.is_none());
+    }
+
+    #[test]
+    fn only_the_two_supported_models_parse() {
+        for t in [EntityType::Person, EntityType::Account] {
+            assert_eq!(parse_entity_type(entity_type_name(t)), Some(t));
+        }
+        for raw in ["", "Person", "organisation", "accounts"] {
+            assert_eq!(parse_entity_type(raw), None, "{raw:?}");
+        }
     }
 
     #[test]

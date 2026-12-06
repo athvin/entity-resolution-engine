@@ -108,6 +108,7 @@ async fn republishing_an_earlier_version_restores_its_results() {
         mode: Mode::Local,
         root: root.clone(),
         config_template: template.clone(),
+        account_config_template: None,
         maint_dsn: None,
         data_template: None,
         env_extra: serde_json::from_value(json!({
