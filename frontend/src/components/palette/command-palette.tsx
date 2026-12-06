@@ -33,8 +33,7 @@ import { useImpersonation, type AdminOrgRow } from "@/lib/query/admin";
 import { useOrgEntityType } from "@/lib/query/config";
 import { effectiveRole, fetchGoldenPage, useSession } from "@/lib/query/hooks";
 import { useSubmitJob } from "@/lib/query/steward";
-
-const ROLE_RANK = { viewer: 0, steward: 1, admin: 2 } as const;
+import { ROLE_RANK } from "@/lib/domain/roles";
 
 interface CommandPaletteProps {
   org: string;

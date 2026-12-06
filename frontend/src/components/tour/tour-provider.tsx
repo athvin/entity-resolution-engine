@@ -32,6 +32,8 @@ import {
   routeReached,
   skipCurrent,
   startRun,
+  applyPrepared,
+  withSteps,
   type Moved,
   type TourRun,
 } from "@/lib/tour/machine";
@@ -120,6 +122,9 @@ export function TourProvider({
   /** The step whose `skipIf` has been checked and did not hold. */
   const [checked, setChecked] = useState<string | null>(null);
   const returnFocus = useRef<HTMLElement | null>(null);
+  /** The tour whose steps are being prepared, so a second start or an exit
+   * can call it off. */
+  const preparing = useRef<AbortController | null>(null);
   /** The step whose route has been decided, and where it sent the reader
    * (`null` once they are there, or when it sent them nowhere). Decided once,
    * on entering the step: a reader who then moves on (the source wizard
@@ -145,6 +150,8 @@ export function TourProvider({
   }, []);
 
   const close = useCallback(() => {
+    preparing.current?.abort();
+    preparing.current = null;
     setRun(null);
     setAnchor(null);
     setChecked(null);
@@ -197,7 +204,35 @@ export function TourProvider({
       routed.current = null;
       setChecked(null);
       setAnchor(null);
-      setRun(fresh);
+      preparing.current?.abort();
+      preparing.current = null;
+      if (!fresh.steps.some((step) => step.prepare)) {
+        setRun(fresh);
+        return true;
+      }
+      // Each step's look at the workspace, all at once and before anything
+      // shows, so the count the reader sees is the count they will walk. A
+      // prepare that fails leaves its step out rather than showing it broken.
+      const controller = new AbortController();
+      preparing.current = controller;
+      void Promise.all(
+        fresh.steps.map((step) =>
+          step.prepare
+            ? step.prepare(contextRef.current, controller.signal).catch(() => null)
+            : Promise.resolve(undefined),
+        ),
+      ).then((results) => {
+        if (controller.signal.aborted) return;
+        preparing.current = null;
+        const steps = fresh.steps.flatMap((step, index) => {
+          const prepared = results[index];
+          if (prepared === undefined) return [step];
+          const decided = applyPrepared(step, prepared);
+          return decided ? [decided] : [];
+        });
+        const ready = withSteps(fresh, steps, options?.at);
+        if (ready) setRun(ready);
+      });
       return true;
     },
     [role, run, tours],

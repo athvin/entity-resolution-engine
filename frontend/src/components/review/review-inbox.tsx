@@ -480,6 +480,7 @@ export function ReviewInbox({ org, isSteward }: { org: string; isSteward: boolea
           <CardContent
             className="text-muted-foreground flex flex-col items-center gap-3 p-12 text-center text-sm"
             data-testid="inbox-empty"
+            data-tour="review-queue"
           >
             <span
               key={emptiedSeen}
@@ -837,8 +838,13 @@ export function ReviewInbox({ org, isSteward }: { org: string; isSteward: boolea
         )}
       </div>
 
-      {/* Mobile: one swipeable card + the accessible button bar. */}
-      <div className="flex min-h-0 flex-1 flex-col gap-3 lg:hidden">
+      {/* Mobile: one swipeable card + the accessible button bar. It is the
+          phone's decision panel, so it carries the same tour anchor; only the
+          rendered one is ever pointed at. */}
+      <div
+        className="flex min-h-0 flex-1 flex-col gap-3 lg:hidden"
+        data-tour={active ? "review-decision" : undefined}
+      >
         {active && (
           <>
             <SwipeCard key={active.id} org={org} review={active} onResolve={act} />

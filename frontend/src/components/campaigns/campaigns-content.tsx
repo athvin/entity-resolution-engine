@@ -16,8 +16,7 @@ import { useOrgEntityType } from "@/lib/query/config";
 import { effectiveRole, fetchGoldenPage, useSession } from "@/lib/query/hooks";
 import { queryKeys } from "@/lib/query/keys";
 import { useDatasetSlug } from "@/lib/use-dataset-slug";
-
-const ROLE_RANK = { viewer: 0, steward: 1, admin: 2 } as const;
+import { ROLE_RANK } from "@/lib/domain/roles";
 
 interface SegmentRow {
   id: string;

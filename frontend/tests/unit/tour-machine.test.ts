@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 
 import {
   announcement,
+  applyPrepared,
+  withSteps,
   applicableSteps,
   back,
   clickTargets,
@@ -306,5 +308,28 @@ describe("a closing card and Skip ahead", () => {
     expect(jumped.direction).toBe(1);
     expect(jumpTo(jumped, "intro", "pointer")).toBe(jumped);
     expect(jumpTo(atClick, "no-such-step", "pointer")).toBe(atClick);
+  });
+});
+
+describe("applyPrepared and withSteps", () => {
+  it("leaves a step out on null, and overrides only what was decided", () => {
+    const step = stepAt(1);
+    expect(applyPrepared(step, null)).toBeNull();
+    const decided = applyPrepared(step, { title: "Picked", route: "/acme/x", completion: null });
+    expect(decided?.title).toBe("Picked");
+    expect(decided?.body).toBe(step.body);
+    expect(decided?.completion).toBeUndefined();
+    expect(decided?.route?.({ org: "a", ds: "b", role: null, pathname: "/" })).toBe("/acme/x");
+    expect(applyPrepared(step, {})?.completion).toEqual(step.completion);
+    const waits = applyPrepared(stepAt(0), { completion: { kind: "click", anchor: "x" } });
+    expect(waits?.completion).toEqual({ kind: "click", anchor: "x" });
+  });
+
+  it("builds the run over what is left, at the step to resume when it is still there", () => {
+    const base = run();
+    const kept = [stepAt(0), stepAt(3)];
+    expect(withSteps(base, kept, "end")?.index).toBe(1);
+    expect(withSteps(base, kept, "click")?.index).toBe(0);
+    expect(withSteps(base, [], null)).toBeNull();
   });
 });

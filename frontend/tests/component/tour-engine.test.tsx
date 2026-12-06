@@ -800,3 +800,95 @@ describe("following the reader", () => {
     expect(nav.pushes).toEqual([]);
   });
 });
+
+describe("steps prepared from the workspace (#1407)", () => {
+  it("leaves out a step whose screen would be empty, and counts only what is left", async () => {
+    const prepared: TourDefinition = {
+      id: "prepared",
+      version: 1,
+      title: "Prepared",
+      steps: [
+        { id: "home", title: "Home", body: "x" },
+        { id: "empty", title: "Empty", body: "x", prepare: () => Promise.resolve(null) },
+        {
+          id: "broken",
+          title: "Broken",
+          body: "x",
+          prepare: () => Promise.reject(new Error("the read failed")),
+        },
+        { id: "who", title: "Who to ask", body: "x" },
+      ],
+    };
+    mount([prepared]);
+    await start("prepared");
+    expect(screen.getByTestId("tour-position")).toHaveTextContent("Step 1 of 2");
+    fireEvent.click(screen.getByTestId("tour-next"), { detail: 1 });
+    expect(coachmark()).toHaveAttribute("data-step", "who");
+    expect(screen.getByTestId("tour-position")).toHaveTextContent("Step 2 of 2");
+  });
+
+  it("words a step and points it at the real example it found", async () => {
+    nav.path = "/acme/default/dashboard";
+    const check = vi.fn(() => Promise.resolve(false));
+    const pointed: TourDefinition = {
+      id: "pointed",
+      version: 1,
+      title: "Pointed",
+      steps: [
+        {
+          id: "record",
+          title: "A record",
+          body: "x",
+          anchor: "records-search",
+          completion: { kind: "server", check },
+          prepare: (context) =>
+            Promise.resolve({
+              title: `${context.org}'s busiest record`,
+              route: `/${context.org}/${context.ds}/records`,
+              completion: null,
+            }),
+        },
+      ],
+    };
+    mount([pointed]);
+    fireEvent.click(screen.getByRole("button", { name: "Start pointed" }));
+    await waitFor(() => {
+      expect(coachmark()).not.toHaveClass("invisible");
+    });
+    expect(screen.getByRole("dialog", { name: "acme's busiest record" })).toBeInTheDocument();
+    expect(nav.pushes).toEqual(["/acme/default/records"]);
+    // Its wait was dropped: nothing to poll, and Next is open.
+    expect(check).not.toHaveBeenCalled();
+    expect(screen.getByTestId("tour-next")).toBeEnabled();
+  });
+
+  it("starts over at the first step when the step to resume at was left out", async () => {
+    const resumed: TourDefinition = {
+      id: "resumed",
+      version: 1,
+      title: "Resumed",
+      steps: [
+        { id: "home", title: "Home", body: "x" },
+        { id: "gone", title: "Gone", body: "x", prepare: () => Promise.resolve(null) },
+      ],
+    };
+    mount([resumed], { at: "gone" });
+    await start("resumed");
+    expect(coachmark()).toHaveAttribute("data-step", "home");
+  });
+
+  it("shows nothing when every step is left out", async () => {
+    const none: TourDefinition = {
+      id: "none",
+      version: 1,
+      title: "None",
+      steps: [{ id: "only", title: "Only", body: "x", prepare: () => Promise.resolve(null) }],
+    };
+    mount([none]);
+    fireEvent.click(screen.getByRole("button", { name: "Start none" }));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(screen.queryByTestId("tour-coachmark")).toBeNull();
+  });
+});

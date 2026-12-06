@@ -5,6 +5,7 @@ import { anchorSelector } from "@/lib/tour/anchors";
 import { stepPosition, startRun } from "@/lib/tour/machine";
 import { ENGINE_CHECK_TOUR, KIND_TOURS, tourForKind, tourRegistry } from "@/lib/tour/registry";
 import { FOUNDER_TOUR, SAMPLE_DATASET, tourDataset } from "@/lib/tour/tours/founder";
+import { MEMBER_TOUR, nameList } from "@/lib/tour/tours/member";
 
 /**
  * The tours a deployment registers, held to the rules the engine and the
@@ -72,10 +73,17 @@ describe("tourForKind", () => {
     expect(tourForKind("founder", tourRegistry({ fixtures: true }))).toBe("founder");
   });
 
+  it("finds the member tour everywhere", () => {
+    expect(tourForKind("member", tourRegistry({ fixtures: false }))).toBe("member");
+    expect(tourForKind("member", tourRegistry({ fixtures: true }))).toBe("member");
+  });
+
   it("stands the engine-check tour in for a kind with none, only beside the fixtures", () => {
-    if (KIND_TOURS.some((tour) => tour.id === "member")) return;
-    expect(tourForKind("member", tourRegistry({ fixtures: true }))).toBe("engine-check");
-    expect(tourForKind("member", tourRegistry({ fixtures: false }))).toBeNull();
+    // Every kind has a tour today, so the fallback is exercised against
+    // registries built without one: what a kind added later would meet.
+    const fixtures = new Map([[ENGINE_CHECK_TOUR.id, ENGINE_CHECK_TOUR]]);
+    expect(tourForKind("member", fixtures)).toBe("engine-check");
+    expect(tourForKind("member", new Map())).toBeNull();
   });
 });
 
@@ -126,5 +134,58 @@ describe("the founder tour", () => {
 
   it("lets a slow or failed run skip to the API", () => {
     expect(FOUNDER_TOUR.steps.find((step) => step.id === "run")?.skipAhead?.to).toBe("api");
+  });
+});
+
+describe("the member tour", () => {
+  const ids = (role: "viewer" | "steward" | "admin") => {
+    const run = startRun(MEMBER_TOUR, role);
+    if (!run) throw new Error("no run");
+    return run.steps.map((step) => step.id);
+  };
+
+  it("shows each role exactly its steps: 1, 2, 3, 5, 7 / 1–5, 7 / all seven", () => {
+    expect(ids("viewer")).toEqual([
+      "workspace",
+      "golden-record",
+      "duplicates",
+      "runs",
+      "who-to-ask",
+      "done",
+    ]);
+    expect(ids("steward")).toEqual([
+      "workspace",
+      "golden-record",
+      "duplicates",
+      "review",
+      "runs",
+      "who-to-ask",
+      "done",
+    ]);
+    expect(ids("admin")).toEqual([
+      "workspace",
+      "golden-record",
+      "duplicates",
+      "review",
+      "runs",
+      "admin-tools",
+      "who-to-ask",
+      "done",
+    ]);
+  });
+
+  it("is registered for the member kind", () => {
+    expect(tourForKind("member", tourRegistry({ fixtures: false }))).toBe("member");
+  });
+
+  it("never waits on a write: no step holds Next for an action", () => {
+    for (const step of MEMBER_TOUR.steps) expect(step.completion, step.id).toBeUndefined();
+  });
+
+  it("names the admins the way a person would", () => {
+    expect(nameList([])).toBe("");
+    expect(nameList(["Dana"])).toBe("Dana");
+    expect(nameList(["Dana", "Lee"])).toBe("Dana and Lee");
+    expect(nameList(["Dana", "Lee", "Sam"])).toBe("Dana, Lee and Sam");
   });
 });

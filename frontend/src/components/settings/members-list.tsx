@@ -44,7 +44,7 @@ export function MembersList({ org }: { org: string }) {
 
   return (
     <div className="flex w-full flex-col gap-4 lg:gap-6" data-testid="members-page">
-      <Card data-testid="members-table">
+      <Card data-testid="members-table" data-tour="members-table">
         <CardHeader className="p-4 pb-1 lg:p-6 lg:pb-2">
           <CardTitle className="text-muted-foreground text-xs font-medium tracking-wide uppercase">
             Members

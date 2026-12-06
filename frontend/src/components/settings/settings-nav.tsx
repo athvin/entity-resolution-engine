@@ -40,7 +40,7 @@ export function SettingsNav({ org }: { org: string }) {
     // silent staleness `scripts/frontend-dev/update-baselines.sh` runs
     // `--update-snapshots=all` to
     // prevent: all three baselines were rewritten, not the one CI named.
-    <nav className="flex flex-wrap gap-1" aria-label="Settings">
+    <nav className="flex flex-wrap gap-1" aria-label="Settings" data-tour="settings-nav">
       {tabs.map((tab) => (
         <Link
           key={tab.href}
