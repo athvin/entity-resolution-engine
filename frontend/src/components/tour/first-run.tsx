@@ -81,6 +81,30 @@ export function FirstRunOffer({ org, impersonating }: { org: string; impersonati
   );
 }
 
+/** A menu or the ⌘K palette, open: what asked for the tour, still closing. */
+const ASKING = '[role="menu"], [cmdk-dialog]';
+
+/**
+ * Run `start` once the menu or palette it was chosen from has gone. Both hand
+ * focus back to whatever opened them as they close, from a timer Radix sets
+ * when they unmount, and that would take focus straight back off the
+ * coachmark the tour just put it in. So wait for a frame in which neither is
+ * in the page, then one more task, which lands after that hand-back. Bounded,
+ * so a menu that never leaves cannot hold the tour forever.
+ */
+function afterAskingCloses(start: () => void): void {
+  let frames = 0;
+  const tick = () => {
+    frames += 1;
+    if (document.querySelector(ASKING) !== null && frames < 60) {
+      requestAnimationFrame(tick);
+      return;
+    }
+    window.setTimeout(start, 0);
+  };
+  requestAnimationFrame(tick);
+}
+
 /**
  * "Start tour", for ⌘K and the Help menu: the tour for this workspace's kind
  * of first run, from step 1. `null` where there is nothing to start: tours
@@ -95,6 +119,8 @@ export function useTourReplay(org: string, impersonating: boolean): (() => void)
   const tourId = tourForKind(read.data?.onboarding?.kind ?? "member", tour.tours);
   if (!tourId) return null;
   return () => {
-    tour.start(tourId, { at: null });
+    afterAskingCloses(() => {
+      tour.start(tourId, { at: null });
+    });
   };
 }
