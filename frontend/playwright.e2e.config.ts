@@ -45,21 +45,46 @@ export default defineConfig({
     },
     { name: "mobile-chrome", use: { ...devices["Pixel 7"] } },
   ],
-  webServer: {
-    command: "node_modules/.bin/next start --port 3200",
-    port: 3200,
-    reuseExistingServer: true,
-    env: {
-      // fullstack-kind.sh points this at the kind cluster's er-api.
-      ERSERVER_BASE_URL: process.env.ERSERVER_BASE_URL ?? "http://localhost:8000",
-      ERSERVER_OPERATOR_TOKEN: process.env.ERSERVER_OPERATOR_TOKEN ?? "dev-operator-token",
-      ERWEB_DATABASE_URL:
-        process.env.ERWEB_DATABASE_URL ?? "postgresql://postgres:er@localhost:5433/postgres",
-      ERWEB_SESSION_SECRET:
-        process.env.ERWEB_SESSION_SECRET ?? "dev-session-secret-dev-session-secret",
-      ERWEB_CREDENTIAL_KEY:
-        process.env.ERWEB_CREDENTIAL_KEY ?? "3q2+7wEirykuXBXRO26AY9nbZAqAnDzws76jd2GxwkE=",
-      ERWEB_INSECURE_COOKIES: "1", // plain-HTTP localhost
+  webServer: [
+    // The mock Google IdP (#1399), alone, because er-server here is the real
+    // one (#1619). A founder's journey starts at Google sign-in.
+    // fullstack-kind.sh refuses to start when :8030 is already held, for the
+    // same reason it refuses :3200: `reuseExistingServer` would adopt it.
+    {
+      command: "node tests/e2e/mock-idp.mjs",
+      port: 8030,
+      reuseExistingServer: true,
+      env: { MOCK_IDP_PORT: "8030" },
     },
-  },
+    {
+      command: "node_modules/.bin/next start --port 3200",
+      port: 3200,
+      reuseExistingServer: true,
+      env: {
+        // fullstack-kind.sh points this at the kind cluster's er-api.
+        ERSERVER_BASE_URL: process.env.ERSERVER_BASE_URL ?? "http://localhost:8000",
+        ERSERVER_OPERATOR_TOKEN: process.env.ERSERVER_OPERATOR_TOKEN ?? "dev-operator-token",
+        ERWEB_DATABASE_URL:
+          process.env.ERWEB_DATABASE_URL ?? "postgresql://postgres:er@localhost:5433/postgres",
+        ERWEB_SESSION_SECRET:
+          process.env.ERWEB_SESSION_SECRET ?? "dev-session-secret-dev-session-secret",
+        ERWEB_CREDENTIAL_KEY:
+          process.env.ERWEB_CREDENTIAL_KEY ?? "3q2+7wEirykuXBXRO26AY9nbZAqAnDzws76jd2GxwkE=",
+        ERWEB_INSECURE_COOKIES: "1", // plain-HTTP localhost
+        // Google sign-in against the mock IdP above, and self-serve signup on
+        // (#1619): the founder path signs in, founds a workspace at /welcome, and
+        // the BFF provisions it on the real er-server through the cluster's
+        // ER_PROVISION_* profile (values-kind-fullstack.yaml). The origin is what
+        // the redirect URI is built from, so it is the address the browser uses.
+        // These are runtime settings, read when the server starts; `pnpm build`
+        // never sees them.
+        ERWEB_PUBLIC_BASE_URL: "http://localhost:3200",
+        ERWEB_GOOGLE_SSO_ENABLED: "1",
+        ERWEB_OIDC_GOOGLE_ISSUER: "http://localhost:8030/oidc",
+        ERWEB_OIDC_GOOGLE_CLIENT_ID: "mock-google-client",
+        ERWEB_OIDC_GOOGLE_CLIENT_SECRET: "mock-google-secret",
+        ERWEB_SELF_SERVE_SIGNUP_ENABLED: "1",
+      },
+    },
+  ],
 });
