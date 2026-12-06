@@ -290,6 +290,8 @@ describe("anchor missing", () => {
     await act(async () => {
       await vi.advanceTimersByTimeAsync(3100);
     });
+    expect(coachmark()).not.toHaveClass("invisible");
+    expect(screen.getByTestId("tour-missing")).toBeInTheDocument();
     expect(screen.getByTestId("tour-next")).toBeEnabled();
     expect(screen.queryByTestId("tour-skip")).toBeNull();
   });
