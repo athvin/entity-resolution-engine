@@ -629,9 +629,17 @@ async fn entity_types(
     let (status, detail) = post_org(&both, r#"{"name":"globex","entity_type":"person"}"#).await;
     assert_eq!(status, StatusCode::CONFLICT, "{detail}");
     assert_eq!(default_type(client, "globex").await, "account");
-    // ...while a replay asking for the same type is the idempotent upsert.
+    // ...while a replay asking for the same type is idempotent (#1732): an org
+    // the gated phase above activated is answered as it is (200), and one
+    // still provisioning resumes (201).
+    let expected = if pg::get_org(client, "globex").await.unwrap().unwrap().state == "active" {
+        StatusCode::OK
+    } else {
+        StatusCode::CREATED
+    };
     let (status, detail) = post_org(&both, r#"{"name":"globex","entity_type":"account"}"#).await;
-    assert_eq!(status, StatusCode::CREATED, "{detail}");
+    assert_eq!(status, expected, "{detail}");
+    assert_eq!(default_type(client, "globex").await, "account");
 
     // ---- entity_type is auto-provisioning's; bring-your-own refuses it -----
     let (status, detail) = post_org(
