@@ -330,3 +330,88 @@ test("report reads its verdict from a file and its open tickets from PROBE_OPEN_
   const tickets = spawnSync(process.execPath, [script, "known-tickets"], { encoding: "utf8" });
   assert.deepEqual(tickets.stdout.trim().split("\n").map(Number).sort(), [...new Set(KNOWN_GAPS.map((k) => k.ticket))].sort());
 });
+
+// ------------------------------------------------------- the drain (#1775)
+
+/** A server that sends `first` bytes and then either ends or goes silent with the socket open. */
+async function server({ total = null, first = 64 * 1024, silent = false }) {
+  const { createServer } = await import("node:http");
+  const srv = createServer((_req, res) => {
+    res.writeHead(200, total ? { "content-length": String(total) } : {});
+    res.write(Buffer.alloc(first, 97));
+    if (!silent) res.end(Buffer.alloc((total ?? first) - first, 97));
+  });
+  await new Promise((r) => srv.listen(0, "127.0.0.1", r));
+  const close = () => {
+    srv.closeAllConnections();
+    srv.close();
+  };
+  return { url: `http://127.0.0.1:${String(srv.address().port)}/`, close };
+}
+
+test("a download that completes is ok, paced or drained", async () => {
+  const { readSlowly } = await import("./deploy-probe.mjs");
+  const srv = await server({ total: 256 * 1024 });
+  try {
+    let chunks = 0;
+    const s = await readSlowly(srv.url, { streamMs: 1000, stopping: () => true, onChunk: () => (chunks += 1) });
+    assert.equal(s.ok, true, String(s.error));
+    assert.equal(s.bytes, 256 * 1024);
+    assert.ok(chunks > 0);
+  } finally {
+    srv.close();
+  }
+});
+
+test("a silent socket fails within the drain timeout once stop arrives, not the 300s one", async () => {
+  // deploy 47635924264: the retire killed the old pod with no reset reaching
+  // the probe, and the drain sat out the full 300s idle timeout. Here the
+  // pacing timeout is 60s and the test fails long before it; only the
+  // tightened drain timeout can end the read in time.
+  const { readSlowly } = await import("./deploy-probe.mjs");
+  const srv = await server({ silent: true });
+  try {
+    const t0 = Date.now();
+    const stopping = () => Date.now() - t0 > 300;
+    const s = await Promise.race([
+      readSlowly(srv.url, { streamMs: 1000, stopping, idleMs: 60_000, drainIdleMs: 200 }),
+      new Promise((_, reject) => setTimeout(() => reject(new Error("still reading after 5s: the drain timeout never applied")), 5000)),
+    ]);
+    assert.equal(s.ok, false);
+    assert.equal(s.bytes, 64 * 1024);
+    assert.ok(s.error, "the break is recorded");
+    assert.ok(Date.now() - t0 < 3000, `took ${String(Date.now() - t0)}ms`);
+  } finally {
+    srv.close();
+  }
+});
+
+test("a refused connection and a reset mid-response both settle as broken streams", async () => {
+  const { readSlowly } = await import("./deploy-probe.mjs");
+  const { createServer } = await import("node:http");
+  const within = (p) => Promise.race([p, new Promise((_, reject) => setTimeout(() => reject(new Error("never settled")), 5000))]);
+  // No response at all: only the request's own `error` can settle this.
+  const gone = await new Promise((r) => {
+    const s = createServer().listen(0, "127.0.0.1", () => {
+      const { port } = s.address();
+      s.close(() => r(port));
+    });
+  });
+  const refused = await within(readSlowly(`http://127.0.0.1:${String(gone)}/`, { streamMs: 1000, stopping: () => true }));
+  assert.equal(refused.ok, false);
+  assert.equal(refused.error, "ECONNREFUSED");
+  // The pass-1 shape: a declared length, half sent, then the socket reset.
+  const srv = createServer((req, res) => {
+    res.writeHead(200, { "content-length": String(128 * 1024) });
+    res.write(Buffer.alloc(64 * 1024, 97), () => setTimeout(() => req.socket.resetAndDestroy(), 50));
+  });
+  await new Promise((r) => srv.listen(0, "127.0.0.1", r));
+  try {
+    const cut = await within(readSlowly(`http://127.0.0.1:${String(srv.address().port)}/`, { streamMs: 1000, stopping: () => true }));
+    assert.equal(cut.ok, false);
+    assert.ok(cut.bytes > 0 && cut.bytes < 128 * 1024, String(cut.bytes));
+    assert.ok(cut.error, "the break is recorded");
+  } finally {
+    srv.close();
+  }
+});
