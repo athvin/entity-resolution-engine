@@ -29,12 +29,13 @@ import { db, schema } from "@/lib/db";
  * `ai_schema_map` left with the web app's mapping assistant (#1614): source
  * analysis calls the model from er-server, which meters it there
  * (`ai_usage_records`, purpose `source_analysis`). Rows already written under
- * the old kind keep their label in `usageLabel`.
+ * the old kind keep their label in `usageLabel`. `ai_adjudicate` left the same
+ * way (#1716): a pair's recommendation is er-server's call, metered there as
+ * `review_adjudicate`.
  */
 export const USAGE_KINDS = [
   "ai_assistant",
   "ai_enrich",
-  "ai_adjudicate",
   "ai_config_author",
   "ai_config_explain",
   "ai_profile_narrative",
@@ -45,7 +46,6 @@ export type UsageKind = (typeof USAGE_KINDS)[number];
 export const UNIT_FOR: Record<UsageKind, string> = {
   ai_assistant: "tokens",
   ai_enrich: "tokens",
-  ai_adjudicate: "tokens",
   ai_config_author: "tokens",
   ai_config_explain: "tokens",
   ai_profile_narrative: "tokens",

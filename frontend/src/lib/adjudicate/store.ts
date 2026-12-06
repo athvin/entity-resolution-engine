@@ -2,7 +2,7 @@ import "server-only";
 import { and, eq, inArray } from "drizzle-orm";
 
 import { db, schema } from "@/lib/db";
-import type { Recommendation } from "./propose";
+import type { Recommendation } from "./verdicts";
 
 /** A stored recommendation, as the browser contract carries it. */
 export interface StoredRecommendation {

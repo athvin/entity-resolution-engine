@@ -2647,23 +2647,6 @@ const server = http.createServer((req, res) => {
           usage: { input_tokens: 420, output_tokens: 180 },
         });
       }
-      if (body.stream !== true && String(body.system ?? "").includes("adjudicator")) {
-        const recommendation = {
-          verdict: "match",
-          confidence: 0.86,
-          reasoning: "Same email and the same phone; the addresses differ only by unit formatting.",
-        };
-        return send(res, 200, {
-          id: "msg_mock_adjudicate",
-          type: "message",
-          role: "assistant",
-          model: String(body.model ?? "mock"),
-          content: [{ type: "text", text: JSON.stringify(recommendation) }],
-          stop_reason: "end_turn",
-          stop_sequence: null,
-          usage: { input_tokens: 40, output_tokens: 25 },
-        });
-      }
       if (body.stream !== true) {
         const suggestions = {
           suggestions: [
@@ -3743,6 +3726,26 @@ const server = http.createServer((req, res) => {
         updated_at: new Date().toISOString(),
       };
       return send(res, 200, state.aiSettings[match[1]]);
+    }
+    // ---- a pair's recommendation (#1618), which the inbox's "Ask AI" asks
+    // through since #1716: er-server reads the pair and asks the model. The
+    // scripted answer is the one the web app's own call used to get.
+    if (
+      req.method === "POST" &&
+      (match = /^\/v1\/orgs\/([^/]+)\/datasets\/([^/]+)\/reviews\/([^/]+)\/recommend$/.exec(path))
+    ) {
+      const reviewId = decodeURIComponent(match[3]);
+      return send(res, 200, {
+        review_id: reviewId,
+        rec_a_key: "crm:C-0902",
+        rec_b_key: "billing:B-0902",
+        match_probability: 0.81,
+        verdict: "match",
+        confidence: 0.86,
+        reasoning: "Same email and the same phone; the addresses differ only by unit formatting.",
+        abstention: null,
+        model: "claude-opus-5-5",
+      });
     }
     // ---- source analysis (#1614) ------------------------------------------
     // er-server's proposal for a source's key, change time, mapping and grain,

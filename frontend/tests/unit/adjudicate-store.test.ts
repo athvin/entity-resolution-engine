@@ -32,7 +32,7 @@ delete process.env.ERWEB_TEST_FIXTURES;
 
 const { db, schema } = await import("@/lib/db");
 const store = await import("@/lib/adjudicate/store");
-type Recommendation = import("@/lib/adjudicate/propose").Recommendation;
+type Recommendation = import("@/lib/adjudicate/verdicts").Recommendation;
 
 const ORG = "acme-dev";
 const DS = "default";
