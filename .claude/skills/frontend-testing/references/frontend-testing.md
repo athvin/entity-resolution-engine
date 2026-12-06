@@ -457,7 +457,17 @@ build (`ER_FULLSTACK_SKIP_BUILD=1` opts out).
 It is **not** on the PR path, and it is not a required check: it needs Docker,
 kind, kubectl and helm, and a cold `up` builds the release image. Treat it as a
 release gate and as the thing to reach for when a change spans BFF → er-server
-→ engine. MEASUREMENTS_PLACEHOLDER
+→ engine. On a clean GitHub runner the release image built in 25 min, and the
+seed plus every spec took about 10 more. On a laptop `up` with the image
+already built took about 5 min, and the seed about 10. A cold image build on a
+laptop is its own cost; see below.
+
+`.github/workflows/frontend-e2e.yml` runs the same command on `ubuntu-latest`.
+It runs on dispatch, which is the release button, and on pull requests that
+change the tier itself. It is never a required check. It exists because the
+specs carry 5 s expectations against real reads, and a laptop shared with other
+builds cannot judge those. The first local run had the host's load average near
+100, one metrics read took 5.6–10 s, and the failures were on time, not on data.
 
 What it stands up, and what each piece is for:
 
@@ -467,6 +477,7 @@ What it stands up, and what each piece is for:
 | a provisioning profile | `values-kind-fullstack.yaml` → `erserver.provision` | `POST /v1/orgs` with a name alone (the admin tenant-create UI, a founder's `/welcome`) and `POST …/datasets` provision for real instead of answering 503 |
 | er-api on `localhost:18080`, Postgres on `localhost:15433` | node ports, mapped by `infra/k8s/kind/cluster-fullstack.yaml` | the BFF and Playwright run on the host; a node port has nothing in it to drop, where a `kubectl port-forward` exits mid-run under the executor's launch bursts |
 | the `erweb` schema | `pnpm db:migrate` from the host, into the cluster's Postgres | the chart's own migrate hook is guarded by `web.enabled`, off on kind |
+| the seeded tenant's lake catalog in Postgres | `fullstack-kind.sh seed` creates `er_t_acme_dev`; the seed sends `ER_LAKE_CATALOG=postgres:host=er-postgres … dbname=er_t_acme_dev` | on a DuckDB-file catalog a lake read and a run lock each other out, and the run fails terminally with `open lake: database error` (#1742). The specs publish, unmerge and deliver while the page they sit on keeps reading, so on a file catalog they fail on the lock rather than on the product |
 
 The knobs are environment variables named in the script's header: the cluster
 name (`er-kind` is refused, so `down` can never delete the probe's), the
@@ -481,6 +492,34 @@ pair, so a corpus grown by repeated runs is a different corpus — which is how
 the `ingest_batches` window bug and the unmerge spec's over-strict count were
 both found, but also means an exact-count assertion over the corpus is a latent
 flake. `make frontend-e2e-down` is the clean slate.
+
+**A cold image build on a laptop.** `kind_env.sh up` builds the release image
+the way CI does, with cargo's default parallelism. On a laptop whose Docker VM
+is shared (12 GB here), that build pushed the VM into the OOM killer, and it
+killed other sessions' containers. A build bounded to two jobs (a scratch copy
+of `rust/` whose `.cargo/config.toml` adds `[build] jobs = 2`, tagged and then
+used with `ER_KIND_SKIP_BUILD=1 ER_KIND_IMAGE_TAG=<tag>`) took 73 min under
+load, with no OOM. When nothing under `rust/` has changed, reuse the image:
+`down` deletes it, so delete only the cluster
+(`kind delete cluster --name er-fullstack`) to keep it.
+
+### What the first kind runs found
+
+- **Two specs had drifted while the tier could not run.** `see-your-data`
+  looked for the raw kind `run_all` in the jobs table, which now shows labels
+  ("Full re-resolution", "Incremental run"). `fix-your-data` waited for
+  `unmerge-status`, which a success no longer renders: #1347 replaced it with a
+  receipt that follows the apply job (`unmerge-receipt-text`). Both now assert
+  what the UI says.
+- **#1742, reproduced.** On the seeded tenant's file catalog, an unmerge's
+  `apply_corrections` and a publish's `run_all_full` failed at `init` with
+  `open lake: database error`, while the page kept reading. The seed's own jobs,
+  with nothing reading, succeeded. Hence the Postgres catalog above.
+- **Postgres-mode provisioning cannot produce an attachable catalog** (recorded
+  on #1742). `Profile::plan` emits a bare `postgresql://…` URI, which DuckLake
+  opens as a file path. The same `ER_PROVISION_MAINT_DSN` also feeds
+  tokio-postgres, which refuses the `postgres:` prefix DuckLake needs. So this
+  tier's provisioning profile stays in `local` mode.
 
 ### Why kind (#1761)
 

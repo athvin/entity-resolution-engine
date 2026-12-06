@@ -94,7 +94,14 @@ async function api(method, path, body, { raw = false } = {}) {
 }
 
 // ---------------------------------------------------------------- workspace
-for (const dir of [CONFIG_DIR, DROP_DIR, LAKE_DIR, ENGINE_DIR]) {
+// The lake's catalog. A DuckDB file by default, beside its data. A tier that
+// runs jobs in other processes than its reads passes a Postgres catalog in
+// `ER_SEED_LAKE_CATALOG` instead (`postgres:<conninfo>`, the form DuckLake
+// attaches): on a file catalog a read and a run lock each other out and the run
+// fails with `open lake: database error` (#1742). The data stays on disk.
+const LAKE_CATALOG = process.env.ER_SEED_LAKE_CATALOG ?? server(join(LAKE_DIR, "catalog.ducklake"));
+
+for (const dir of [CONFIG_DIR, DROP_DIR, LAKE_DIR, join(LAKE_DIR, "data"), ENGINE_DIR]) {
   mkdirSync(dir, { recursive: true });
   share(dir, 0o777);
 }
@@ -149,7 +156,7 @@ await api("POST", "/v1/orgs", {
   drop_root: server(DROP_DIR),
   env: {
     ER_CONFIG_PATH: server(configPath),
-    ER_LAKE_CATALOG: server(join(LAKE_DIR, "catalog.ducklake")),
+    ER_LAKE_CATALOG: LAKE_CATALOG,
     ER_LAKE_DATA_PATH: server(join(LAKE_DIR, "data")),
     ER_MODEL_PATH: server(modelPath),
     ER_TF_PATH: server(tfPath),

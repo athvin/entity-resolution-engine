@@ -74,9 +74,13 @@ test("unmerge splits a real merged entity through the reconcile pipeline", async
 
   await memberBoxes.first().check();
   await page.getByTestId("unmerge-button").click();
-  await expect(page.getByTestId("unmerge-status")).toContainText(/unmerge (applied|staged)/, {
-    timeout: 30_000,
-  });
+  // A successful unmerge answers with a RECEIPT that follows its apply job
+  // (#1347, unmerge-receipt.tsx); `unmerge-status` now carries only a refusal.
+  // The functional tier asserts the receipt the same way.
+  await expect(page.getByTestId("unmerge-receipt-text")).toContainText(
+    /never-match rules? (written|wait)|Unmerge staged/,
+    { timeout: 30_000 },
+  );
   await snap(page, "real-unmerge-submitted");
 
   await waitForQuietQueue(page);

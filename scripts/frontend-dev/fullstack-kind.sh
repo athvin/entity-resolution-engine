@@ -91,7 +91,7 @@ stack_env() {
     source "${SCRIPT_DIR}/env.sh"
     cluster_exists || die "no ${CLUSTER} cluster — run: $0 up"
     local token
-    token="$(kubectl --context "${CTX}" -n "${NS}" get secret er-erserver-env \
+    token="$(kubectl --context "${CTX}" -n "${NS}" --request-timeout=60s get secret er-erserver-env \
         -o jsonpath='{.data.ERSERVER_OPERATOR_TOKEN}' | base64 -d)"
     [ -n "${token}" ] || die "er-erserver-env carries no operator token"
     export ER_OPERATOR_TOKEN="${token}"
@@ -136,7 +136,7 @@ up() {
     kind_env up
     rm -f "${CLUSTER_CONFIG}"
 
-    kubectl --context "${CTX}" apply -f "${REPO_ROOT}/infra/k8s/kind/postgres-hostport.yaml" >/dev/null
+    kubectl --context "${CTX}" --request-timeout=60s apply -f "${REPO_ROOT}/infra/k8s/kind/postgres-hostport.yaml" >/dev/null
 
     # `/readyz`, not `/healthz`: healthz is a static literal that answers while
     # Postgres is unreachable (see check_kind.sh).
@@ -166,9 +166,35 @@ up() {
     log "up: er-api http://localhost:${API_PORT} · postgres localhost:${PG_PORT} · data ${DATA_DIR}"
 }
 
+# The seeded tenant's lake catalog: a database on the cluster's Postgres, not a
+# DuckDB file (#1742). On a file catalog a `/v1` lake read and a pipeline run
+# lock each other out, and the run fails terminally with `open lake: database
+# error` — which is exactly what the tier does all day: its specs publish,
+# unmerge and deliver while the page they are on keeps reading. Postgres is how
+# a deployed lake's catalog is meant to work anyway; the data stays on the
+# shared volume. Provisioned tenants keep the profile's file catalogs: their
+# specs never read a dataset while its own run is in flight.
+SEED_DB=er_t_acme_dev
+SEED_CATALOG="postgres:host=er-postgres port=5432 user=er password=er dbname=${SEED_DB}"
+
+seed_database() {
+    local pg have
+    pg="$(kubectl --context "${CTX}" -n "${NS}" --request-timeout=60s get pods \
+        -l app.kubernetes.io/name=er-postgres -o jsonpath='{.items[0].metadata.name}')"
+    have="$(kubectl --context "${CTX}" -n "${NS}" --request-timeout=60s exec "${pg}" -- \
+        psql -U er -d er -tAc "SELECT 1 FROM pg_database WHERE datname = '${SEED_DB}'")"
+    if [ "${have}" != "1" ]; then
+        kubectl --context "${CTX}" -n "${NS}" --request-timeout=60s exec "${pg}" -- \
+            psql -U er -d er -c "CREATE DATABASE ${SEED_DB}" >/dev/null
+        log "created the seeded tenant's catalog database ${SEED_DB}"
+    fi
+}
+
 seed() {
+    seed_database
     (
         stack_env
+        export ER_SEED_LAKE_CATALOG="${SEED_CATALOG}"
         export DEV_ORG=acme-dev
         export CONFIG_DIR="${DATA_DIR}/configs"
         export DROP_DIR="${DATA_DIR}/drop/${DEV_ORG}"
