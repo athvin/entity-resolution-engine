@@ -1,16 +1,37 @@
 #!/usr/bin/env bash
 # Run the deploy probe (scripts/ci/deploy-probe.mjs, #1577) as an in-cluster
-# Job around a blue/green deploy, and report its verdict.
+# Job around a blue/green deploy, and report its verdict. deploy.yml runs it
+# around every dev deploy (#1578):
 #
-#   bash scripts/ci/deploy-probe.sh start         # before the deploy touches anything
+#   bash scripts/ci/deploy-probe.sh launch        # create the Job; returns at once
+#   … the steps that need no probe yet …
+#   bash scripts/ci/deploy-probe.sh wait          # until setup is done and it probes
 #   bash scripts/ci/deploy-probe.sh mark <phase>  # at each phase; `flip` is special
 #   … deploy inactive colour, smoke, cut over, retire …
-#   bash scripts/ci/deploy-probe.sh stop          # after the retire
+#   bash scripts/ci/deploy-probe.sh stop          # settle, drain, judge, report
+#
+# `start` is `launch` then `wait`, for a probe run by hand.
 #
 # MARKS. Each failure in the verdict is placed in the phase it happened in, and
 # a `flip` mark is what lets the verdict count the cutover as crossed when both
 # colours serve the same web build (a backend-only release reuses the er-web
-# image, so the page's build id cannot tell the colours apart).
+# image, so the page's build id cannot tell the colours apart). deploy.yml
+# marks deploy-inactive, smoke, cutover and retire; deploy-cutover.py marks
+# `flip` (and `flip-back` on a rollback) at the selector change itself.
+#
+# THE VERDICT IS JUDGED. `stop` looks up the tickets in deploy-probe.mjs's
+# KNOWN_GAPS and passes the open ones to `report`. A failure a known gap
+# covers is excused only while its ticket is open, so the deploy is red only
+# for something new, and turns red again if a fix that closed its ticket did
+# not hold. See KNOWN_GAPS for the reasoning.
+#
+# SOFT MODE (DEPLOY_PROBE_SOFT=1, set by deploy.yml). `launch`, `wait` and
+# `mark` never fail the step they run in. The probe measures a deploy and
+# must not be able to stop one: a broken probe would otherwise block the
+# release that fixes it. The failure is recorded in $GITHUB_ENV as
+# DEPLOY_PROBE_BROKEN instead, and `stop`, the verdict step at the end of the
+# job, reports it and fails. A first install, with nothing serving yet, is
+# recorded as DEPLOY_PROBE_SKIPPED, and `stop` reports the skip and passes.
 #
 # WHY A JOB IN THE NAMESPACE. Every probe request must open a NEW connection
 # to the Service so it is routed afresh — the property `kubectl port-forward`
@@ -26,8 +47,9 @@
 #
 # Inputs (env):
 #   CI_NAMESPACE     namespace to probe (default `ci`)
-#   PROBE_ID         names the Job; `start` prints it and appends it to
-#                    $GITHUB_ENV as DEPLOY_PROBE_ID; `stop` reads either
+#   PROBE_ID         names the Job (default gh-<run id>-<attempt> under GitHub
+#                    Actions, else a timestamp); `launch` appends it to
+#                    $GITHUB_ENV as DEPLOY_PROBE_ID; the other commands read either
 #   PROBE_IMAGE      image to run node in (default: the live colour's er-web)
 #   BULK_ROWS        synthetic rows behind the slow export (default 100000;
 #                    seeded once per namespace, 0 disables the stream check)
@@ -41,42 +63,91 @@
 #   SETUP_TIMEOUT    seconds to wait for setup (default 3600: the FIRST setup
 #                    in a namespace resolves the bulk corpus; later ones reuse it)
 #   STOP_TIMEOUT     seconds to wait for the drain after `stop` (default 2400)
-# Exit: 0 pass · 1 failures · 3 inconclusive (flip not observed) · 2 could not run
+#   RETIRED_COLOUR   `stop` first waits for this colour's pods to be gone, then
+#                    SETTLE_SECONDS more (default 30), so a download the retire
+#                    cut is seen before the stop turns it into a fast drain
+#   DEPLOY_PROBE_SOFT  1 = soft mode, above
+# Exit: 0 pass (or only known gaps) · 1 failures · 3 inconclusive (flip not
+# observed) · 2 could not run
 set -euo pipefail
 
+SELF="$(cd "$(dirname "$0")" && pwd)/$(basename "$0")"
 cd "$(cd "$(dirname "$0")/../.." && pwd)"
 
 NS="${CI_NAMESPACE:-ci}"
 CMD="${1:-}"
 die() {
 	printf 'deploy-probe: %s\n' "$1" >&2
+	# Soft mode reads the reason back from here (see `soft`).
+	[ -z "${DEPLOY_PROBE_DIE_FILE:-}" ] || printf '%s\n' "$1" >"$DEPLOY_PROBE_DIE_FILE"
+	[ "$CMD" != stop ] || summary "### ❌ Deploy probe: could not run" "" "$1."
 	exit 2
 }
-command -v kubectl >/dev/null || die "kubectl is not on PATH"
+# Append lines to the job summary, when there is one.
+summary() {
+	[ -z "${GITHUB_STEP_SUMMARY:-}" ] || printf '%s\n' "$@" >>"$GITHUB_STEP_SUMMARY"
+}
+env_out() {
+	[ -z "${GITHUB_ENV:-}" ] || printf '%s=%s\n' "$1" "$2" >>"$GITHUB_ENV"
+}
 
 job_name() { printf 'er-deploy-probe-%s' "$1"; }
 pod_of() {
 	kubectl -n "$NS" get pods -l "job-name=$1" -o jsonpath='{.items[0].metadata.name}' 2>/dev/null || true
 }
 
-start() {
+probe_id() {
+	if [ -n "${PROBE_ID:-}" ]; then
+		printf '%s' "$PROBE_ID"
+	elif [ -n "${GITHUB_RUN_ID:-}" ]; then
+		printf 'gh-%s-%s' "$GITHUB_RUN_ID" "${GITHUB_RUN_ATTEMPT:-1}"
+	else
+		date -u +%Y%m%d%H%M%S
+	fi
+}
+
+# The id `launch` chose. Within one `start` it is LAUNCHED_ID; across steps,
+# DEPLOY_PROBE_ID from $GITHUB_ENV.
+current_id() { printf '%s' "${LAUNCHED_ID:-${PROBE_ID:-${DEPLOY_PROBE_ID:-}}}"; }
+
+launch() {
 	command -v node >/dev/null || die "node is not on PATH"
 	# The detector's own test first: a probe that cannot see a page's assets or
 	# build id would report a clean deploy it never measured.
 	node --test scripts/ci/deploy-probe.test.mjs >/dev/null || die "deploy-probe.test.mjs failed; not launching a probe that cannot see"
 
-	local id="${PROBE_ID:-$(date -u +%Y%m%d%H%M%S)}"
-	local job
-	job="$(job_name "$id")"
 	local image="${PROBE_IMAGE:-}"
 	if [ -z "$image" ]; then
 		local live
-		live="$(kubectl -n "$NS" get svc er-web -o jsonpath='{.spec.selector.er\.dupezero\.com/color}')"
-		[ -n "$live" ] || die "cannot read the live colour from svc/er-web"
+		live="$(kubectl -n "$NS" get svc er-web -o jsonpath='{.spec.selector.er\.dupezero\.com/color}' 2>/dev/null || true)"
+		if [ -z "$live" ]; then
+			# The same reading deploy-read-colour.sh takes as a first install:
+			# nothing serves yet, so there is no cutover to measure.
+			printf 'deploy-probe: nothing is serving in %s yet (first install); no probe\n' "$NS"
+			env_out DEPLOY_PROBE_SKIPPED "first install: nothing was serving in $NS to probe"
+			return 0
+		fi
 		image="$(kubectl -n "$NS" get "deploy/web-api-$live" -o jsonpath='{.spec.template.spec.containers[?(@.name=="er-web")].image}')"
 	fi
 	[ -n "$image" ] || die "no image to run the probe in"
 
+	# A deploy that was cancelled or timed out never ran its `stop`, and its
+	# probe would run on beside this one — two sets of runs on one canary
+	# dataset, and a verdict nobody reads. deploy.yml's concurrency group
+	# allows one deploy at a time, so any CI-launched probe still active
+	# now is such an orphan. Probes started by hand are left alone.
+	local orphan
+	for orphan in $(kubectl -n "$NS" get jobs -l "app.kubernetes.io/name=er-deploy-probe,er.dupezero.com/probe-origin=github-actions" \
+		-o jsonpath='{range .items[?(@.status.active)]}{.metadata.name}{" "}{end}' 2>/dev/null || true); do
+		printf 'deploy-probe: deleting %s, left running by an earlier deploy\n' "$orphan"
+		kubectl -n "$NS" delete job "$orphan" --ignore-not-found >/dev/null || true
+		kubectl -n "$NS" delete configmap "$orphan" --ignore-not-found >/dev/null || true
+	done
+
+	local id job origin=manual
+	id="$(probe_id)"
+	job="$(job_name "$id")"
+	[ "${GITHUB_ACTIONS:-}" != true ] || origin=github-actions
 	kubectl -n "$NS" create configmap "$job" \
 		--from-file=deploy-probe.mjs=scripts/ci/deploy-probe.mjs \
 		--from-file=config.yaml=rust/crates/er-cli/tests/fixtures/test.yaml \
@@ -91,10 +162,21 @@ start() {
 	local setup_timeout="${SETUP_TIMEOUT:-3600}"
 	local max="${MAX_SECONDS:-5400}"
 	local deadline=$((setup_timeout + max + ${STOP_TIMEOUT:-2400}))
-	render_job "$job" "$image" "$deadline" | kubectl -n "$NS" apply -f - >/dev/null
-	printf 'deploy-probe: started %s (image %s)\n' "$job" "$image"
-	[ -z "${GITHUB_ENV:-}" ] || printf 'DEPLOY_PROBE_ID=%s\n' "$id" >>"$GITHUB_ENV"
+	render_job "$job" "$image" "$deadline" "$origin" | kubectl -n "$NS" apply -f - >/dev/null
+	printf 'deploy-probe: launched %s (image %s)\n' "$job" "$image"
+	env_out DEPLOY_PROBE_ID "$id"
+	LAUNCHED_ID="$id"
+}
 
+wait_ready() {
+	local id
+	id="$(current_id)"
+	if [ -z "$id" ]; then
+		[ -z "${DEPLOY_PROBE_SKIPPED:-}" ] || return 0
+		die "wait needs PROBE_ID (or DEPLOY_PROBE_ID from launch)"
+	fi
+	local job setup_timeout="${SETUP_TIMEOUT:-3600}"
+	job="$(job_name "$id")"
 	# Ready = the probe container is running, i.e. setup exited 0. A probe
 	# container that has already EXITED was never probing — whatever its code,
 	# that is a failure to start, not a fast success.
@@ -128,13 +210,41 @@ start() {
 	printf '%s\n' "$id"
 }
 
+start() {
+	launch
+	[ -n "${LAUNCHED_ID:-}" ] || die "nothing is serving in $NS to probe"
+	wait_ready
+}
+
 stop() {
-	local id="${PROBE_ID:-${DEPLOY_PROBE_ID:-}}"
-	[ -n "$id" ] || die "stop needs PROBE_ID (or DEPLOY_PROBE_ID from start)"
+	local id
+	id="$(current_id)"
+	if [ -n "${DEPLOY_PROBE_BROKEN:-}" ]; then
+		# Launched and then broke, or never launched: its window is no
+		# deploy's evidence. Make sure it cannot outlive this run.
+		if [ -n "$id" ]; then
+			kubectl -n "$NS" delete job "$(job_name "$id")" --ignore-not-found >/dev/null || true
+			kubectl -n "$NS" delete configmap "$(job_name "$id")" --ignore-not-found >/dev/null || true
+		fi
+		die "$DEPLOY_PROBE_BROKEN"
+	fi
+	if [ -z "$id" ] && [ -n "${DEPLOY_PROBE_SKIPPED:-}" ]; then
+		summary "### ➖ Deploy probe: skipped" "" "${DEPLOY_PROBE_SKIPPED}."
+		printf 'deploy-probe: skipped: %s\n' "$DEPLOY_PROBE_SKIPPED"
+		return 0
+	fi
+	[ -n "$id" ] || die "stop needs PROBE_ID (or DEPLOY_PROBE_ID from launch)"
 	local job pod
 	job="$(job_name "$id")"
 	pod="$(pod_of "$job")"
 	[ -n "$pod" ] || die "no pod for $job"
+
+	# The retire scales the old colour to 0, and its pod lives on for its
+	# grace period. Stop now and the probe drains the slow download at full
+	# speed, which can finish before that pod dies and hide the cut (#1585).
+	# So wait for the pod to be gone, then a little longer.
+	[ -z "${RETIRED_COLOUR:-}" ] || settle "$RETIRED_COLOUR"
+
 	kubectl -n "$NS" exec "$pod" -c probe -- touch /work/stop || die "could not signal $pod"
 	printf 'deploy-probe: stop sent to %s; waiting for the drain\n' "$pod"
 
@@ -147,15 +257,57 @@ stop() {
 		waited=$((waited + 10))
 	done
 
-	local logs verdict
+	local logs file
 	logs="$(kubectl -n "$NS" logs "$pod" -c probe)"
-	verdict="$(printf '%s\n' "$logs" | sed -n 's/^PROBE_VERDICT //p' | tail -n 1)"
 	kubectl -n "$NS" delete configmap "$job" --ignore-not-found >/dev/null || true
-	if [ -z "$verdict" ]; then
+	file="$(mktemp "${RUNNER_TEMP:-/tmp}/deploy-probe-verdict.XXXXXX")"
+	printf '%s\n' "$logs" | sed -n 's/^PROBE_VERDICT //p' | tail -n 1 >"$file"
+	if [ ! -s "$file" ]; then
 		printf '%s\n' "$logs" | tail -n 40 >&2
 		die "the probe printed no verdict"
 	fi
-	node scripts/ci/deploy-probe.mjs report "$verdict"
+
+	# Which known gaps may excuse a failure: those whose ticket is still OPEN.
+	# A lookup that fails excuses nothing.
+	local open="" ticket state
+	for ticket in $(node scripts/ci/deploy-probe.mjs known-tickets); do
+		state="$(gh issue view "$ticket" -R "${GITHUB_REPOSITORY:-athvin/entity-resolution-engine}" --json state --jq .state 2>/dev/null || true)"
+		case "$state" in
+		OPEN) open="$open $ticket" ;;
+		CLOSED) ;;
+		*) printf '::warning::could not read the state of #%s, so its known gap excuses nothing\n' "$ticket" ;;
+		esac
+	done
+
+	local rc=0
+	PROBE_OPEN_TICKETS="$open" node scripts/ci/deploy-probe.mjs report "$file" || rc=$?
+	printf 'deploy-probe: verdict kept at %s\n' "$file"
+	if [ -n "${DEPLOY_PROBE_MARKS_MISSED:-}" ]; then
+		# A missing mark shifts failures into the wrong phase, where a known
+		# gap may excuse them or not. Either way the verdict is not one to trust.
+		summary "" "**Marks not made:** ${DEPLOY_PROBE_MARKS_MISSED}. The verdict cannot place its failures in phases, so it is not trusted."
+		printf 'deploy-probe: marks not made: %s\n' "$DEPLOY_PROBE_MARKS_MISSED" >&2
+		[ "$rc" -ne 0 ] || rc=2
+	fi
+	return "$rc"
+}
+
+# Wait until the retired colour has no pods, then SETTLE_SECONDS more. Bounded:
+# a pod stuck terminating must not hold the verdict forever, and the verdict
+# still runs after the bound.
+settle() {
+	local colour="$1" waited=0 sel
+	sel="app.kubernetes.io/name=web-api,app.kubernetes.io/instance=er-platform,er.dupezero.com/color=$colour"
+	while [ -n "$(kubectl -n "$NS" get pods -l "$sel" -o name 2>/dev/null || true)" ]; do
+		if [ "$waited" -ge 300 ]; then
+			printf 'deploy-probe: %s pods still present after 300s; stopping the probe anyway\n' "$colour"
+			break
+		fi
+		sleep 5
+		waited=$((waited + 5))
+	done
+	printf 'deploy-probe: %s retired (%ss); settling %ss\n' "$colour" "$waited" "${SETTLE_SECONDS:-30}"
+	sleep "${SETTLE_SECONDS:-30}"
 }
 
 # Tell the probe a deploy phase started, so the verdict can place each failure
@@ -164,20 +316,51 @@ stop() {
 mark() {
 	local name="${1:-}"
 	case "$name" in '' | *[!a-z0-9-]*) die "mark needs a name matching [a-z0-9-]+" ;; esac
-	local id="${PROBE_ID:-${DEPLOY_PROBE_ID:-}}"
-	[ -n "$id" ] || die "mark needs PROBE_ID (or DEPLOY_PROBE_ID from start)"
-	local pod
+	# Nothing was launched on purpose (a first install), or the probe is
+	# already recorded as broken: there is no window to mark.
+	[ -z "${DEPLOY_PROBE_BROKEN:-}" ] || return 0
+	local id
+	id="$(current_id)"
+	if [ -z "$id" ]; then
+		[ -z "${DEPLOY_PROBE_SKIPPED:-}" ] || return 0
+		die "mark needs PROBE_ID (or DEPLOY_PROBE_ID from launch)"
+	fi
+	local pod line
 	pod="$(pod_of "$(job_name "$id")")"
 	[ -n "$pod" ] || die "no probe pod for $id"
-	local t
-	t="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-	kubectl -n "$NS" exec "$pod" -c probe -- sh -c 'printf "%s %s\n" "$1" "$2" >>/work/marks' mark "$t" "$name" ||
-		die "could not mark $name on $pod"
-	printf 'deploy-probe: marked %s at %s\n' "$name" "$t"
+	# Stamped by the POD's clock, to the millisecond: the clock every failure's
+	# time comes from, so a failure a second either side of the mark lands in
+	# the right phase whatever the runner's clock says.
+	# shellcheck disable=SC2016 # node, not the shell, expands this
+	line="$(kubectl -n "$NS" exec "$pod" -c probe -- node -e '
+		const l = `${new Date().toISOString()} ${process.argv[1]}\n`;
+		require("fs").appendFileSync("/work/marks", l);
+		process.stdout.write(l);' "$name")" || die "could not mark $name on $pod"
+	printf 'deploy-probe: marked %s\n' "$line"
+}
+
+# DEPLOY_PROBE_SOFT=1: run launch, wait or mark as a child and never fail.
+# A failed launch or wait is recorded as DEPLOY_PROBE_BROKEN, a failed mark in
+# DEPLOY_PROBE_MARKS_MISSED, both for `stop` (see the header).
+soft() {
+	local rc=0 why die_file
+	die_file="$(mktemp "${RUNNER_TEMP:-/tmp}/deploy-probe-die.XXXXXX")"
+	DEPLOY_PROBE_SOFT='' DEPLOY_PROBE_DIE_FILE="$die_file" bash "$SELF" "$@" || rc=$?
+	if [ "$rc" -ne 0 ]; then
+		why="$(head -n 1 "$die_file" 2>/dev/null || true)"
+		why="$1 ${2:-}: ${why:-exited $rc}"
+		printf '::warning::deploy probe %s. The deploy goes on; the verdict step will fail.\n' "$why"
+		if [ "$1" = mark ]; then
+			env_out DEPLOY_PROBE_MARKS_MISSED "${DEPLOY_PROBE_MARKS_MISSED:+$DEPLOY_PROBE_MARKS_MISSED }${2:-?}"
+		else
+			env_out DEPLOY_PROBE_BROKEN "$why"
+		fi
+	fi
+	rm -f "$die_file"
 }
 
 render_job() {
-	local job="$1" image="$2" deadline="$3"
+	local job="$1" image="$2" deadline="$3" origin="$4"
 	# BYO (dev `ci`): the org's lake and config live on the shared volume, so
 	# SETUP — and only setup — mounts it to create them. The probe container
 	# never sees the volume. `auto` needs neither.
@@ -198,6 +381,9 @@ metadata:
   labels:
     app.kubernetes.io/name: er-deploy-probe
     app.kubernetes.io/part-of: er
+    # github-actions = launched by deploy.yml, so a later deploy may treat it
+    # as an orphan (see launch); manual = started by hand, never touched.
+    er.dupezero.com/probe-origin: $origin
 spec:
   backoffLimit: 0
   activeDeadlineSeconds: $deadline
@@ -274,9 +460,20 @@ ${efs_mount}
 EOF
 }
 
+if [ "${DEPLOY_PROBE_SOFT:-}" = 1 ]; then
+	case "$CMD" in launch | wait | mark)
+		soft "$@"
+		exit 0
+		;;
+	esac
+fi
+command -v kubectl >/dev/null || die "kubectl is not on PATH"
+
 case "$CMD" in
 start) start ;;
+launch) launch ;;
+wait) wait_ready ;;
 mark) mark "${2:-}" ;;
 stop) stop ;;
-*) die "usage: deploy-probe.sh start | mark <phase> | stop" ;;
+*) die "usage: deploy-probe.sh start | launch | wait | mark <phase> | stop" ;;
 esac

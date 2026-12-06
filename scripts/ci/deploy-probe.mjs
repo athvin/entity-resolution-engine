@@ -206,9 +206,26 @@ export function summarize({ tally, failures, builds, streams, runs, marks = [], 
     outcome = "pass";
     reason = `${flip ? "flip marked" : "no flip mark"}, ${String(builds.length)} build(s) observed, no failures`;
   }
+  // Every failure, grouped by what failed and in which phase. The raw list
+  // below is capped at 50; a held asset re-fetched every 10s passes that in
+  // a few minutes, and the known-gap judgement (`judge`) has to see ALL of
+  // them — a capped list would let an unexcused failure hide past the cap.
+  const groups = new Map();
+  for (const f of failures) {
+    const phase = f.t ? phaseAt(marks, f.t) : null;
+    const key = JSON.stringify([f.check, f.status, f.error ?? null, phase]);
+    const g = groups.get(key) ?? { check: f.check, status: f.status, error: f.error ?? null, phase, count: 0, first: f.t, last: f.t, targets: [] };
+    g.count += 1;
+    g.last = f.t;
+    if (g.targets.length < 5 && !g.targets.includes(f.target)) g.targets.push(f.target);
+    groups.set(key, g);
+  }
+  // A stream's or run's phase is where it ENDED — where a break was seen.
+  const at = (t) => phaseAt(marks, t ?? end);
   return {
     outcome,
     reason,
+    crossed,
     window: { start, end, seconds: Math.round((Date.parse(end) - Date.parse(start)) / 1000) },
     marks,
     builds,
@@ -221,19 +238,120 @@ export function summarize({ tally, failures, builds, streams, runs, marks = [], 
     tally,
     failures: failures.slice(0, 50).map((f) => ({ ...f, phase: f.t ? phaseAt(marks, f.t) : null })),
     failuresTruncated: Math.max(0, failures.length - 50),
-    streams,
-    runs,
+    failureGroups: [...groups.values()],
+    streams: streams.map((s) => ({ ...s, phase: at(s.end) })),
+    runs: runs.map((r) => ({ ...r, phase: at(r.finished) })),
   };
+}
+
+/**
+ * The deploy phases in the order deploy.yml marks them. `judge` reads "at or
+ * after" against this order; a mark not in it (a `flip-back` from a failed
+ * cutover, a manual name) is never at-or-after anything, so no known gap
+ * excuses a failure there.
+ */
+export const PHASES = ["before-deploy", "deploy-inactive", "smoke", "cutover", "flip", "retire"];
+const atOrAfter = (phase, name) => PHASES.includes(phase) && PHASES.indexOf(phase) >= PHASES.indexOf(name);
+
+/**
+ * KNOWN GAPS: failures every dev deploy is EXPECTED to show until a filed
+ * ticket fixes them (#1578). Without this list every deploy would be red
+ * until those fixes land, and a deploy that is always red teaches every
+ * reader to ignore it. deploy.yml's own header makes that argument about
+ * noise reds. Unexcused failures still turn the deploy red.
+ *
+ * An entry excuses a failure ONLY WHILE ITS TICKET IS OPEN. deploy-probe.sh
+ * looks each ticket up and passes in the open ones. When the fix merges and
+ * closes its ticket, the entry stops excusing on that merge's own deploy, so
+ * a fix that did not work turns the deploy red instead of hiding behind its
+ * own exemption. Delete the entry in the fix's PR.
+ *
+ * Each matcher sees one failure group, broken stream or failed run, with the
+ * phase it was seen in. Keep it as narrow as the measured symptom: a matcher
+ * that excuses more than it should hides a new failure.
+ */
+export const KNOWN_GAPS = [
+  {
+    ticket: 1586,
+    gap: "S4 static-asset skew",
+    why: "A page loaded from the old build asks for chunks only the old pods have; after the flip they 404 (seed-5, #1600)",
+    group: (g) => (g.check === "asset" || g.check === "held") && g.status === 404 && !g.error && atOrAfter(g.phase, "cutover"),
+  },
+  {
+    ticket: 1585,
+    gap: "S3 retire without drain",
+    // A paused socket does not read the reset until it reads again, so the
+    // break surfaces at or after the retire, never before it (pass-1, #1600).
+    why: "The old colour is scaled to 0 within a second of the cutover, cutting a download it is still serving (pass-1, #1600)",
+    stream: (s) => !s.ok && atOrAfter(s.phase, "retire"),
+  },
+];
+
+/**
+ * Judge a verdict against KNOWN_GAPS, given which of their tickets are open.
+ * Returns a new verdict: each failure group, stream and run gets `knownGap`
+ * (the ticket that matches it, or null) and `excused`. The new outcome is
+ * `known-gaps` when every failure is excused and the flip was crossed.
+ * Otherwise `summarize`'s outcome stands, with a reason naming only what no
+ * open ticket covers. A verdict without `failureGroups` excuses nothing
+ * (fail closed).
+ */
+export function judge(verdict, openTickets = []) {
+  const open = new Set(openTickets.map(Number));
+  const known = new Map();
+  const classify = (kind, item, weight) => {
+    const gap = KNOWN_GAPS.find((k) => k[kind]?.(item));
+    if (!gap) return { ...item, knownGap: null, excused: false };
+    const e = known.get(gap.ticket) ?? { ticket: gap.ticket, gap: gap.gap, why: gap.why, open: open.has(gap.ticket), failures: 0, streams: 0, runs: 0 };
+    e[kind === "group" ? "failures" : `${kind}s`] += weight;
+    known.set(gap.ticket, e);
+    return { ...item, knownGap: gap.ticket, excused: e.open };
+  };
+  const totalFailed = Object.values(verdict.tally ?? {}).reduce((n, c) => n + c.fail, 0);
+  const groups = (verdict.failureGroups ?? []).map((g) => classify("group", g, g.count));
+  const grouped = groups.reduce((n, g) => n + g.count, 0);
+  const streams = (verdict.streams ?? []).map((s) => (s.ok ? { ...s, knownGap: null, excused: false } : classify("stream", s, 1)));
+  const runs = (verdict.runs ?? []).map((r) => (r.state === "succeeded" ? { ...r, knownGap: null, excused: false } : classify("run", r, 1)));
+
+  // Failures no group accounts for (a verdict from before the groups existed)
+  // are never excused.
+  const loose = Math.max(0, totalFailed - grouped);
+  const failedLeft = groups.filter((g) => !g.excused).reduce((n, g) => n + g.count, 0) + loose;
+  const streamsLeft = streams.filter((s) => !s.ok && !s.excused).length;
+  const runsLeft = runs.filter((r) => r.state !== "succeeded" && !r.excused).length;
+  const excusedBy = [...known.values()].filter((k) => k.open).map((k) => `#${String(k.ticket)}`);
+  const crossed = verdict.crossed ?? (verdict.builds?.length >= 2 || (verdict.marks ?? []).some((m) => m.name === "flip"));
+
+  let { outcome, reason } = verdict;
+  if (outcome === "fail") {
+    if (failedLeft + streamsLeft + runsLeft === 0) {
+      outcome = crossed ? "known-gaps" : "inconclusive";
+      reason = crossed
+        ? `every failure is a known gap with an open ticket (${excusedBy.join(", ")})`
+        : `every failure is a known gap (${excusedBy.join(", ")}), but the cutover was not observed`;
+    } else {
+      reason = [
+        failedLeft ? `${String(failedLeft)} failed request(s)` : null,
+        streamsLeft ? `${String(streamsLeft)} broken stream(s)` : null,
+        runsLeft ? `${String(runsLeft)} run(s) not succeeded` : null,
+      ]
+        .filter(Boolean)
+        .join(", ");
+      reason += excusedBy.length ? ` that no open known-gap ticket covers (more excused by ${excusedBy.join(", ")})` : " that no open known-gap ticket covers";
+    }
+  }
+  return { ...verdict, outcome, reason, failureGroups: groups, streams, runs, knownGaps: [...known.values()] };
 }
 
 /** The exit code for a verdict, shared with deploy-probe.sh's reading of it. */
 export function exitCodeFor(verdict) {
-  return { pass: 0, fail: 1, inconclusive: 3 }[verdict.outcome] ?? 2;
+  return { pass: 0, "known-gaps": 0, fail: 1, inconclusive: 3 }[verdict.outcome] ?? 2;
 }
 
 /** The verdict as Markdown, for a terminal and for $GITHUB_STEP_SUMMARY. */
 export function renderReport(v) {
-  const icon = { pass: "✅", fail: "❌", inconclusive: "⚠️" }[v.outcome] ?? "❓";
+  const icon = { pass: "✅", "known-gaps": "⚠️", fail: "❌", inconclusive: "❔" }[v.outcome] ?? "❓";
+  const tag = (x) => (x.knownGap ? ` — known gap #${String(x.knownGap)}${x.excused ? "" : ", NOT excused (ticket closed)"}` : "");
   const lines = [
     `### ${icon} Deploy probe: ${v.outcome}`,
     "",
@@ -247,17 +365,29 @@ export function renderReport(v) {
     "",
     `**Builds that served documents:** ${v.builds.map((b) => `\`${b.id}\` (${String(b.documents)} docs, ${b.first} → ${String(b.last)})`).join(", ") || "none"}`,
     "",
-    `**Streams:** ${String(v.streams.length)} — ${v.streams.filter((s) => s.ok).length} complete; spanned a build change: ${v.streamSpannedFlip ? "yes" : "no"}`,
-    `**Runs:** ${String(v.runs.length)} — ${String(v.runs.filter((r) => r.state === "succeeded").length)} succeeded; one spanned a build change: ${v.runSpannedFlip ? "yes" : "no"}`,
+    `**Streams:** ${String(v.streams.length)} — ${v.streams.filter((s) => s.ok).length} complete; one spanned the flip: ${v.streamSpannedFlip ? "yes" : "no"}`,
+    `**Runs:** ${String(v.runs.length)} — ${String(v.runs.filter((r) => r.state === "succeeded").length)} succeeded; one spanned the flip: ${v.runSpannedFlip ? "yes" : "no"}`,
   ];
+  if (v.knownGaps?.length) {
+    lines.push("", "**Known gaps seen** (scripts/ci/deploy-probe.mjs `KNOWN_GAPS`):");
+    for (const k of v.knownGaps) {
+      const seen = [k.failures ? `${String(k.failures)} failed request(s)` : null, k.streams ? `${String(k.streams)} broken stream(s)` : null, k.runs ? `${String(k.runs)} failed run(s)` : null].filter(Boolean).join(", ");
+      lines.push(`- #${String(k.ticket)} ${k.gap}: ${seen}. ${k.open ? "Excused while the ticket is open." : "**Not excused: the ticket is closed, so its fix did not hold.**"} ${k.why}`);
+    }
+  }
+  const groups = v.failureGroups ?? [];
+  if (groups.length) {
+    lines.push("", "| check | result | phase | count | first → last | e.g. |", "|---|---|---|---:|---|---|");
+    for (const g of groups) lines.push(`| ${g.check} | ${[String(g.status), g.error].filter(Boolean).join(" ")}${tag(g)} | ${String(g.phase)} | ${String(g.count)} | ${String(g.first).slice(11, 19)} → ${String(g.last).slice(11, 19)} | \`${String(g.targets[0] ?? "")}\` |`);
+  }
   const badStreams = v.streams.filter((s) => !s.ok);
   const badRuns = v.runs.filter((r) => r.state !== "succeeded");
   if (v.failures.length || badStreams.length || badRuns.length) {
     lines.push("", "<details><summary>Failures</summary>", "", "```");
     for (const f of v.failures) lines.push(`${f.t ?? ""} [${f.phase ?? "?"}] ${f.check} ${f.target ?? ""} → ${String(f.status)} ${f.error ?? ""} (page build ${String(f.build)})`);
     if (v.failuresTruncated) lines.push(`… and ${String(v.failuresTruncated)} more`);
-    for (const s of badStreams) lines.push(`stream ${s.start} → ${String(s.end)}: ${String(s.bytes)}/${String(s.expected)} bytes, ${String(s.error)}`);
-    for (const r of badRuns) lines.push(`run ${String(r.job)} submitted ${r.submitted}: ${r.state} ${r.error ?? ""}`);
+    for (const s of badStreams) lines.push(`stream ${s.start} → ${String(s.end)} [${String(s.phase ?? "?")}]: ${String(s.bytes)}/${String(s.expected)} bytes, ${String(s.error)}${tag(s)}`);
+    for (const r of badRuns) lines.push(`run ${String(r.job)} submitted ${r.submitted} [${String(r.phase ?? "?")}]: ${r.state} ${r.error ?? ""}${tag(r)}`);
     lines.push("```", "", "</details>");
   }
   return `${lines.join("\n")}\n`;
@@ -470,9 +600,11 @@ async function seedCanary({ API, ORG, FIX, KEY, BULK_ROWS, datasets, yaml, deadl
     if (v.status >= 300) throw new Error(`config version on ${ds}: ${String(v.status)} ${v.text}`);
     const p = await call(API, "POST", `/v1/orgs/${ORG}/datasets/${ds}/config/versions/${String(v.json.version)}/publish`, KEY, {});
     if (p.status >= 300) throw new Error(`publish on ${ds}: ${String(p.status)} ${p.text}`);
-    // #1649: the publish keys are not dataset-scoped, so the FIRST publish on
-    // a second dataset answers with the first dataset's jobs and enqueues
-    // nothing. Keep the ones that are really this dataset's; if any were not,
+    // A guard, not a workaround any more: until #1668 fixed #1649 the publish
+    // idempotency keys were org-scoped, so the FIRST publish on an org's
+    // second dataset answered with the first dataset's jobs and enqueued
+    // nothing — a seed that waited on them settled on another dataset's work.
+    // Keep only the jobs that really are this dataset's; if any were not,
     // submit the train the publish should have, and let the seed import's own
     // run do the rebuild (the dataset is empty until then).
     const ids = [];
@@ -756,18 +888,30 @@ const invokedDirectly = (() => {
 })();
 if (invokedDirectly) {
   const mode = process.argv[2];
-  // `report <verdict-json>` runs on the CI runner (deploy-probe.sh stop), not
-  // in the cluster: print the verdict, append it to the step summary, and exit
-  // with the verdict's code.
+  // `report <verdict-file>` runs on the CI runner (deploy-probe.sh stop), not
+  // in the cluster: judge the verdict against KNOWN_GAPS with the tickets
+  // PROBE_OPEN_TICKETS names as open, print it, append it to the step
+  // summary, and exit with the judged verdict's code. A FILE, not an argv
+  // string: one argument is capped at 128 KiB on Linux, and a verdict with
+  // a long failure list passes that.
   const report = async () => {
-    const v = JSON.parse(process.argv[3] ?? "");
+    const src = process.argv[3] ?? "";
+    const raw = src.trimStart().startsWith("{") ? src : readFileSync(src, "utf8");
+    const open = (process.env.PROBE_OPEN_TICKETS ?? "").split(/[\s,]+/).filter(Boolean).map(Number);
+    const v = judge(JSON.parse(raw), open);
     const md = renderReport(v);
     process.stdout.write(md);
     if (process.env.GITHUB_STEP_SUMMARY) writeFileSync(process.env.GITHUB_STEP_SUMMARY, md, { flag: "a" });
     return exitCodeFor(v);
   };
-  const task =
-    mode === "setup" ? setup().then(() => 0) : mode === "run" ? run() : mode === "report" ? report() : Promise.reject(new Error("usage: deploy-probe.mjs setup|run|report <json>"));
+  // `known-tickets`: the tickets KNOWN_GAPS names, one per line, for
+  // deploy-probe.sh to look up.
+  const knownTickets = async () => {
+    process.stdout.write(`${[...new Set(KNOWN_GAPS.map((k) => k.ticket))].join("\n")}\n`);
+    return 0;
+  };
+  const modes = { setup: () => setup().then(() => 0), run, report, "known-tickets": knownTickets };
+  const task = modes[mode]?.() ?? Promise.reject(new Error("usage: deploy-probe.mjs setup|run|report <verdict-file>|known-tickets"));
   task.then(
     (code) => process.exit(code),
     (e) => {
