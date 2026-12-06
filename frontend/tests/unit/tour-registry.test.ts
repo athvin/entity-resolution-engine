@@ -73,10 +73,17 @@ describe("tourForKind", () => {
     expect(tourForKind("founder", tourRegistry({ fixtures: true }))).toBe("founder");
   });
 
+  it("finds the member tour everywhere", () => {
+    expect(tourForKind("member", tourRegistry({ fixtures: false }))).toBe("member");
+    expect(tourForKind("member", tourRegistry({ fixtures: true }))).toBe("member");
+  });
+
   it("stands the engine-check tour in for a kind with none, only beside the fixtures", () => {
-    if (KIND_TOURS.some((tour) => tour.id === "member")) return;
-    expect(tourForKind("member", tourRegistry({ fixtures: true }))).toBe("engine-check");
-    expect(tourForKind("member", tourRegistry({ fixtures: false }))).toBeNull();
+    // Every kind has a tour today, so the fallback is exercised against
+    // registries built without one: what a kind added later would meet.
+    const fixtures = new Map([[ENGINE_CHECK_TOUR.id, ENGINE_CHECK_TOUR]]);
+    expect(tourForKind("member", fixtures)).toBe("engine-check");
+    expect(tourForKind("member", new Map())).toBeNull();
   });
 });
 

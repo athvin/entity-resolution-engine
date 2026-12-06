@@ -100,9 +100,11 @@ test.describe("the member tour on a real workspace", () => {
       await walk(page, {
         check: async (step) => {
           if (step !== "review") return;
-          // Pointed at a real pending pair, and Next does not wait for a
-          // decision: the tour never makes one for them, or makes them make one.
-          await expect(page.getByTestId("decision-panel")).toBeVisible();
+          // Pointed at a real pending pair (the decision panel, or on a phone
+          // the swipe card), and Next does not wait for a decision: the tour
+          // never makes one for them, or makes them make one.
+          await expect(page.locator('[data-tour="review-decision"]:visible')).toHaveCount(1);
+          await expect(page.getByTestId("tour-missing")).toHaveCount(0);
           await expect(page.getByTestId("tour-next")).toBeEnabled();
         },
       }),
