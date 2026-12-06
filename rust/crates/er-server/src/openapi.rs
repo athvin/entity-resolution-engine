@@ -788,7 +788,7 @@ mod tests {
     fn the_ai_operations_are_public_with_their_refusals_declared() {
         let doc: serde_json::Value = serde_json::from_str(&openapi_json(Audience::Public)).unwrap();
         let ds = "/v1/orgs/{org}/datasets/{ds}";
-        let expected: [(&str, String, &str, &[&str]); 6] = [
+        let expected: [(&str, String, &str, &[&str]); 9] = [
             (
                 "post",
                 format!("{ds}/reviews/{{review_id}}/recommend"),
@@ -824,6 +824,24 @@ mod tests {
                 format!("{ds}/survivorship/suggest"),
                 "steward",
                 &["401", "403", "404", "409", "422"],
+            ),
+            (
+                "post",
+                format!("{ds}/config/explain"),
+                "viewer",
+                &["401", "403", "404", "409", "422", "502", "503"],
+            ),
+            (
+                "post",
+                format!("{ds}/config/draft"),
+                "admin",
+                &["401", "403", "404", "409", "422", "502", "503"],
+            ),
+            (
+                "post",
+                format!("{ds}/config/starter"),
+                "admin",
+                &["401", "403", "404", "409", "422", "502", "503"],
             ),
         ];
         for (method, path, role, statuses) in expected {

@@ -3,6 +3,7 @@
 
 mod adjudicate;
 mod anthropic;
+mod config_assist;
 mod mock;
 mod source_analysis;
 mod survivorship;

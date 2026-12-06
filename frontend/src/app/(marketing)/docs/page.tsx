@@ -630,11 +630,11 @@ curl --fail-with-body -X POST "$ER_API_ORIGIN/v1/orgs/$ER_ORG/datasets/$ER_DATAS
           <h2>AI through the API</h2>
           <p>
             Every AI feature in the app is an operation here, with your key. They all follow three
-            rules. The model sees what the operation names: statistics and value shapes, never your
-            values, except where a pair&apos;s own fields are the question. Nothing is applied: a
-            suggestion is something you accept, and a decision is something you can undo. If your
-            organization has switched AI off, each operation says so in a documented way instead of
-            failing.
+            rules. The model sees what the operation names: statistics, value shapes and config
+            text, never your values, except where a pair&apos;s own fields are the question. Nothing
+            is applied: a suggestion is something you accept, and a decision is something you can
+            undo. If your organization has switched AI off, each operation says so in a documented
+            way instead of failing.
           </p>
           <table>
             <thead>
@@ -684,6 +684,18 @@ curl --fail-with-body -X POST "$ER_API_ORIGIN/v1/orgs/$ER_ORG/datasets/$ER_DATAS
                 </td>
                 <td>
                   <code>200</code> from the statistics alone, <code>ai_status: off</code>
+                </td>
+              </tr>
+              <tr>
+                <td>What does this rule do, and can you write the change?</td>
+                <td>
+                  <code>POST …/config/explain</code> (viewer) with one rule&apos;s text;{" "}
+                  <code>POST …/config/draft</code> (admin) with a sentence, or{" "}
+                  <code>POST …/config/starter</code> (admin) for starting matching rules. Nothing is
+                  stored: send the YAML you keep to <code>POST …/config/versions</code>
+                </td>
+                <td>
+                  <code>409</code> with the reason
                 </td>
               </tr>
             </tbody>

@@ -93,6 +93,7 @@ keys.
 | Review decision / recommendation (#1613) | the two records' mapped attribute values and the matcher's probability, as today | any other record, raw source rows, tenant ids |
 | Source analysis (#1614) | column names, fill rates, type-cast rates, value *shapes* | values |
 | Survivorship suggestion (#1617) | per-source, per-attribute statistics (fill, recency, validity, agreement) | values |
+| Config assistants (#1717) | one rule's text (explain); the published config and the request (draft); the mapped attribute names (starter) | record values, profiles, any other dataset's config |
 
 Record values are untrusted data in every prompt: the adjudication system
 prompt already says so, and the port keeps it verbatim.
@@ -254,6 +255,29 @@ Every AI feature is now a public operation, through the same auth lattice:
   as `x-er-ai-key` on those operations only. er-server uses it only for an org
   it records as `own_key`, and only after its auth has matched the caller to
   the org, so a key sent for a request the server refuses is never spent.
+
+## What #1717 built
+
+The config studio's three assistants moved from the web app to er-server,
+with their prompts ported verbatim into `er_ai::config_assist`:
+
+| Operation | Role | Purpose metered | Returns |
+|---|---|---|---|
+| `POST …/config/explain` | viewer | `config_explain` | prose, or an `abstention` |
+| `POST …/config/draft` | admin | `config_author` | the whole updated YAML, or `drafted: false` with the model's reason |
+| `POST …/config/starter` | admin | `config_author` | a `blocking`/`comparisons`/`thresholds` fragment |
+
+- **Nothing is stored.** The web routes store a draft as a draft version
+  (`POST …/config/versions`), and merge a starter over the published config
+  first, as they did; publishing stays a person's act on a diff.
+- **A draft is checked with `er-config` itself**, not by key-sniffing: a
+  document that would fail at publish comes back as a 502 with the loader's
+  reason. A starter may name only blocks it is allowed and attributes the
+  sources map; blocking expressions are left to the publish-time analyser.
+- **The same refusals as #1618**: 409 with AI off, 503 with no key, an
+  own-key org's key forwarded as `x-er-ai-key` (the public pass-through's
+  `AI_OPERATIONS` includes all three). `ai_usage_records.purpose` widened by
+  fixup `0011_ai_usage_purposes_config`.
 
 ## What the prototype proves
 

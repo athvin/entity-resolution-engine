@@ -55,7 +55,7 @@ erDiagram
         varchar org_id FK
         varchar dataset_id FK
         varchar job_id
-        varchar purpose "in {review_adjudicate, source_analysis, survivorship_suggest}"
+        varchar purpose "in {config_author, config_explain, review_adjudicate, source_analysis, survivorship_suggest}"
         varchar model
         bigint calls
         bigint abstentions

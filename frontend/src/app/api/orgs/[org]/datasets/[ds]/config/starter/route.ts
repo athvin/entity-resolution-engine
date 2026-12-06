@@ -1,16 +1,16 @@
-import Anthropic from "@anthropic-ai/sdk";
 import { NextResponse } from "next/server";
 import { parse, stringify } from "yaml";
 
 import { resolveAiConfig } from "@/lib/ai/config";
-import {
-  STARTER_SCHEMA,
-  mappedAttributes,
-  parseStarter,
-  starterSystemPrompt,
-} from "@/lib/config-ai/starter";
-import { meter, tokensFrom } from "@/lib/usage/record";
 import { BffFailure, forward, requireDatasetAccess, respond } from "@/lib/bff/proxy";
+
+/** er-server's proposal (`POST …/config/starter`, #1717). */
+interface ServerProposal {
+  drafted: boolean;
+  yaml: string | null;
+  summary: string;
+  model: string;
+}
 
 /**
  * Propose a starting matching config (V8b).
@@ -20,10 +20,16 @@ import { BffFailure, forward, requireDatasetAccess, respond } from "@/lib/bff/pr
  * the studio's own editor would create one, so publishing stays a separate act
  * on a diff a human has read.
  *
+ * **The model call is er-server's** (#1717): `POST …/config/starter` sends the
+ * model only the attribute NAMES the published config's sources map, and
+ * returns a fragment of `blocking`, `comparisons` and `thresholds` it has
+ * checked names only those attributes; the call is metered (`config_author`).
+ * An own-key org's sealed key is handed over for the request (`aiKey`).
+ *
  * The proposal is MERGED over the published config rather than replacing it.
  * A starter that returned only its three blocks would, as a whole document,
- * delete `sources` and `storage` — which is why `parseStarter` refuses a
- * proposal containing them and this route supplies the rest itself.
+ * delete `sources` and `storage` — which is why er-server refuses a proposal
+ * containing them and this route supplies the rest itself.
  */
 export async function POST(
   _request: Request,
@@ -38,82 +44,35 @@ export async function POST(
       throw new BffFailure(503, "internal", `starter configs are unavailable: ${ai.reason}`);
     }
 
+    const proposal = await forward<ServerProposal>(
+      access,
+      `/v1/orgs/${org}/datasets/${ds}/config/starter`,
+      {
+        method: "POST",
+        role: "admin",
+        aiKey: ai.keySource === "org" ? ai.apiKey : undefined,
+      },
+    );
+    if (!proposal.drafted || proposal.yaml === null) {
+      throw new BffFailure(502, "internal", "the model did not return a usable starter");
+    }
+
     const current = await forward<{ yaml: string }>(
       access,
       `/v1/orgs/${org}/datasets/${ds}/config`,
     );
     const currentYaml = typeof current.yaml === "string" ? current.yaml : "";
-    const attributes = mappedAttributes(currentYaml);
-    if (attributes.length === 0) {
-      // Nothing to reason from. Refused by name rather than asked anyway: a
-      // model given an empty attribute list invents a plausible config for a
-      // tenant whose sources map nothing, and the diff looks reasonable.
-      throw new BffFailure(
-        422,
-        "validation",
-        "this tenant's sources map no attributes yet — add a source first",
-      );
-    }
-
-    const entityType = /(^|\n)entity_type:\s*account\b/.test(currentYaml) ? "account" : "person";
-
-    let message: Anthropic.Message;
-    try {
-      message = await client(ai).messages.create({
-        model: ai.model,
-        max_tokens: 4_096,
-        thinking: { type: "adaptive" },
-        output_config: {
-          effort: "medium",
-          format: { type: "json_schema", schema: STARTER_SCHEMA },
-        },
-        system: starterSystemPrompt(entityType, attributes),
-        messages: [
-          {
-            role: "user",
-            content: "Propose a starting matching configuration for this tenant.",
-          },
-        ],
-      });
-    } catch {
-      throw new BffFailure(502, "internal", "the model could not be reached");
-    }
-
-    // O12b: metered after the call succeeds, never before — a request that
-    // failed upstream consumed nothing. `meter` never throws, so a ledger
-    // outage cannot fail the feature it measures.
-    void meter(org, "ai_config_author", tokensFrom(message.usage), ai.model);
-    const text = message.content
-      .filter((block): block is Anthropic.TextBlock => block.type === "text")
-      .map((block) => block.text)
-      .join("");
-    const starter = parseStarter(text, attributes);
-    if (!starter.ok) {
-      throw new BffFailure(
-        502,
-        "internal",
-        `the model did not return a usable starter: ${starter.failure.detail}`,
-      );
-    }
-
-    // Merged over the live config: the proposal is three blocks, and a draft
-    // must still be a whole, valid document.
-    const merged = mergeBlocks(currentYaml, starter.value.yaml);
     const created = await forward<unknown>(
       access,
       `/v1/orgs/${org}/datasets/${ds}/config/versions`,
       {
         method: "POST",
         role: "admin",
-        body: { yaml: merged },
+        body: { yaml: mergeBlocks(currentYaml, proposal.yaml) },
       },
     );
-    return NextResponse.json({ summary: starter.value.summary, version: created }, { status: 201 });
+    return NextResponse.json({ summary: proposal.summary, version: created }, { status: 201 });
   });
-}
-
-function client(ai: { apiKey: string; baseUrl: string | undefined }): Anthropic {
-  return new Anthropic({ apiKey: ai.apiKey, ...(ai.baseUrl ? { baseURL: ai.baseUrl } : {}) });
 }
 
 /**

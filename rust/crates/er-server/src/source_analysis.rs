@@ -440,6 +440,21 @@ pub async fn meter(
     org_id: &str,
     dataset_id: &str,
     model: &str,
+    usage: (u64, u64, bool),
+) {
+    meter_request(client, org_id, dataset_id, PURPOSE, model, usage).await;
+}
+
+/// Meter one interactive call under `purpose`, as its own request row. Never
+/// fails the request: the person has their answer, and a metering gap is
+/// logged rather than turned into a 500. Shared by every AI operation that
+/// runs inside a request rather than a job.
+pub async fn meter_request(
+    client: &tokio_postgres::Client,
+    org_id: &str,
+    dataset_id: &str,
+    purpose: &str,
+    model: &str,
     (input, output, abstained): (u64, u64, bool),
 ) {
     if let Err(e) = er_entities::ai_usage_record::create::record(
@@ -448,7 +463,7 @@ pub async fn meter(
         org_id,
         dataset_id,
         &request_id(),
-        PURPOSE,
+        purpose,
         model,
         1,
         i64::from(abstained),
@@ -457,7 +472,7 @@ pub async fn meter(
     )
     .await
     {
-        tracing::warn!(error = %e, "metering a source analysis failed");
+        tracing::warn!(error = %e, "metering an AI call failed");
     }
 }
 

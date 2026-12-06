@@ -54,6 +54,7 @@ mod pg_boot_multi_dataset;
 mod pg_bulk_upload;
 mod pg_clear_endpoint;
 mod pg_config;
+mod pg_config_assist;
 mod pg_config_rollback;
 mod pg_connections;
 mod pg_connections_generic;

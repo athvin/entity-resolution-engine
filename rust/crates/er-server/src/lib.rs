@@ -33,6 +33,7 @@
 pub mod ai_review;
 pub mod api_check;
 pub mod bindings;
+pub mod config_assist;
 pub mod config_check;
 pub mod connections;
 pub mod cost_aws;
@@ -20842,6 +20843,497 @@ async fn analyse_source(
     (StatusCode::OK, Json(out)).into_response()
 }
 
+/// `POST …/config/explain`'s body.
+#[derive(Debug, Clone, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+struct ConfigExplainIn {
+    /// The block the rule is from: `blocking`, `comparisons`, `survivorship`,
+    /// `transforms`, `constraints`, `quality` or `thresholds`.
+    block: String,
+    /// The rule's YAML text — only this reaches the model, never the rest of
+    /// the config. 1 to 8000 characters.
+    rule: String,
+}
+
+/// `POST …/config/explain`: a rule in plain language.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+struct ConfigExplainOut {
+    block: String,
+    /// Two short paragraphs at most; null when the model abstained.
+    explanation: Option<String>,
+    /// Null, or why there is no explanation (`refused`, `truncated`,
+    /// `unusable`).
+    abstention: Option<String>,
+    model: String,
+}
+
+/// `POST …/config/draft`'s body.
+#[derive(Debug, Clone, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+struct ConfigDraftIn {
+    /// The change, in a sentence or two. 1 to 2000 characters.
+    instruction: String,
+}
+
+/// `POST …/config/draft` and `POST …/config/starter`: YAML for a person to
+/// review and store as a draft version, never published here.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+struct ConfigProposalOut {
+    /// Whether there is anything to store. False when the model left the
+    /// config unchanged — what it is asked to do with an ambiguous request —
+    /// and `summary` then says why.
+    drafted: bool,
+    /// For a draft, the whole updated document; for a starter, a fragment
+    /// holding `blocking`, `comparisons` and `thresholds` only. Null when not
+    /// drafted.
+    yaml: Option<String>,
+    summary: String,
+    model: String,
+}
+
+/// The org's AI switch and key for a config assistant, or the documented
+/// refusal: 409 with AI off, 503 with no key reaching the server.
+fn assistant_deployment(
+    state: &AppState,
+    settings: &pg::AiSettings,
+    headers: &axum::http::HeaderMap,
+) -> Result<(ai_review::Deployment, String), Box<axum::response::Response>> {
+    if !settings.enabled {
+        return Err(Box::new(detail_err(
+            StatusCode::CONFLICT,
+            "AI is switched off for this organization; an admin turns it on in the org's AI \
+             settings",
+        )));
+    }
+    let Some(deployment) = request_deployment(state, settings, headers) else {
+        return Err(Box::new(detail_err(
+            StatusCode::SERVICE_UNAVAILABLE,
+            if settings.own_key {
+                "this organization uses its own model key, which reaches the server only \
+                 through the web app; call this operation through the public API endpoint"
+            } else {
+                "no model key reaches the server on this deployment"
+            },
+        )));
+    };
+    let model = settings
+        .model
+        .clone()
+        .unwrap_or_else(|| er_ai::anthropic::DEFAULT_MODEL.to_string());
+    Ok((deployment, model))
+}
+
+/// Viewer+: explain one config rule in plain language
+/// (`POST /v1/orgs/{org}/datasets/{ds}/config/explain`, #1717).
+///
+/// Only the rule's text reaches the model, never the rest of the config. The
+/// answer says what the rule does to the data, what removing it would change,
+/// and one example — and says which part it is unsure of rather than guessing.
+/// Metered (`config_explain`).
+///
+/// 409 when AI is switched off; 503 when no model key reaches the server;
+/// 422 for an unknown block or an empty rule; 502 when the model could not be
+/// reached.
+async fn explain_config_rule(
+    principal: Principal,
+    State(state): State<AppState>,
+    Path((org, ds)): Path<(String, String)>,
+    headers: axum::http::HeaderMap,
+    Json(body): Json<ConfigExplainIn>,
+) -> impl IntoResponse {
+    if let Err(e) = guard(&principal, &org, Role::Viewer) {
+        return e.into_response();
+    }
+    let rule = body.rule.trim().to_string();
+    if rule.is_empty() || rule.chars().count() > 8_000 {
+        return detail_err(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "the rule must be 1 to 8000 characters",
+        );
+    }
+    let Some(request) = er_ai::config_assist::explain_request(&body.block, &rule) else {
+        return detail_err(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            format!(
+                "block must be one of {}",
+                er_ai::config_assist::EXPLAINABLE_BLOCKS.join(", ")
+            ),
+        );
+    };
+    let Some(dsn) = &state.dsn else {
+        return detail_err(
+            StatusCode::NOT_IMPLEMENTED,
+            "the assistants require Postgres",
+        );
+    };
+    let client = match connect_pg(dsn).await {
+        Ok(c) => c,
+        Err(r) => return *r,
+    };
+    let org_row = match org_or_404(&client, &org).await {
+        Ok(r) => r,
+        Err(r) => return *r,
+    };
+    let d = match dataset_or_404(&client, &org_row, &ds).await {
+        Ok(row) => row,
+        Err(r) => return *r,
+    };
+    let settings = match pg::ai_settings(&client, &org_row.id).await {
+        Ok(s) => s,
+        Err(e) => return pg_err(e),
+    };
+    let (deployment, model) = match assistant_deployment(&state, &settings, &headers) {
+        Ok(found) => found,
+        Err(response) => return *response,
+    };
+    let Ok(ai) = ai_review::client_with(
+        &deployment,
+        &model,
+        er_ai::config_assist::effort_for_explanation(),
+    ) else {
+        return detail_err(StatusCode::BAD_GATEWAY, "the model could not be reached");
+    };
+    let outcome = match er_ai::config_assist::ask(&ai, &request).await {
+        Ok(outcome) => outcome,
+        Err(e) => {
+            tracing::warn!(error = %errfmt::chain(&e), "the explanation call failed");
+            return detail_err(StatusCode::BAD_GATEWAY, "the model could not be reached");
+        }
+    };
+    let (out, usage, abstained) = match outcome {
+        er_ai::config_assist::Outcome::Answered {
+            json,
+            model: answered_by,
+            usage,
+        } => {
+            let explanation = er_ai::config_assist::parse_explanation(&json);
+            let abstained = explanation.is_none();
+            (
+                ConfigExplainOut {
+                    block: body.block.clone(),
+                    abstention: abstained.then(|| "unusable".to_string()),
+                    explanation,
+                    model: answered_by,
+                },
+                usage,
+                abstained,
+            )
+        }
+        er_ai::config_assist::Outcome::Abstained { why, usage } => (
+            ConfigExplainOut {
+                block: body.block.clone(),
+                explanation: None,
+                abstention: Some(why.to_string()),
+                model: model.clone(),
+            },
+            usage,
+            true,
+        ),
+    };
+    source_analysis::meter_request(
+        &client,
+        &org_row.id,
+        &d.id,
+        config_assist::PURPOSE_EXPLAIN,
+        &out.model,
+        (usage.input_tokens, usage.output_tokens, abstained),
+    )
+    .await;
+    (StatusCode::OK, Json(out)).into_response()
+}
+
+/// The dataset's published config text, or the documented refusal.
+async fn published_config_text(
+    client: &tokio_postgres::Client,
+    d: &pg::DatasetDetail,
+    ds: &str,
+) -> Result<String, Box<axum::response::Response>> {
+    let Some(version) = d.active_config_version else {
+        return Err(Box::new(detail_err(
+            StatusCode::CONFLICT,
+            format!("dataset '{ds}' has no published configuration yet"),
+        )));
+    };
+    match pg::get_config_version(client, &d.id, version).await {
+        Ok(Some(v)) => Ok(v.yaml),
+        Ok(None) => Err(Box::new(detail_err(
+            StatusCode::CONFLICT,
+            format!("dataset '{ds}' has no published configuration yet"),
+        ))),
+        Err(e) => Err(Box::new(pg_err(e))),
+    }
+}
+
+/// Admin+: draft a config change from a sentence
+/// (`POST /v1/orgs/{org}/datasets/{ds}/config/draft`, #1717).
+///
+/// The published config and the instruction reach the model, and it returns
+/// the whole updated document. That document is checked with the workspace's
+/// own config loader before it comes back, so a draft that would fail at
+/// publish is refused here, with the reason. **Nothing is stored or
+/// published**: store the YAML as a draft version (`POST …/config/versions`)
+/// and publish it once a person has read the diff. A request the model finds
+/// ambiguous comes back undrafted, with its reason. Metered (`config_author`).
+///
+/// 409 when AI is switched off or nothing is published yet; 503 when no model
+/// key reaches the server; 422 for an empty instruction; 502 when the model
+/// could not be reached or its draft does not load.
+async fn draft_config_change(
+    principal: Principal,
+    State(state): State<AppState>,
+    Path((org, ds)): Path<(String, String)>,
+    headers: axum::http::HeaderMap,
+    Json(body): Json<ConfigDraftIn>,
+) -> impl IntoResponse {
+    if let Err(e) = guard(&principal, &org, Role::Admin) {
+        return e.into_response();
+    }
+    let instruction = body.instruction.trim().to_string();
+    if instruction.is_empty() || instruction.chars().count() > 2_000 {
+        return detail_err(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "an instruction of 1 to 2000 characters is required",
+        );
+    }
+    let Some(dsn) = &state.dsn else {
+        return detail_err(
+            StatusCode::NOT_IMPLEMENTED,
+            "the assistants require Postgres",
+        );
+    };
+    let client = match connect_pg(dsn).await {
+        Ok(c) => c,
+        Err(r) => return *r,
+    };
+    let org_row = match org_or_404(&client, &org).await {
+        Ok(r) => r,
+        Err(r) => return *r,
+    };
+    let d = match dataset_or_404(&client, &org_row, &ds).await {
+        Ok(row) => row,
+        Err(r) => return *r,
+    };
+    let settings = match pg::ai_settings(&client, &org_row.id).await {
+        Ok(s) => s,
+        Err(e) => return pg_err(e),
+    };
+    let (deployment, model) = match assistant_deployment(&state, &settings, &headers) {
+        Ok(found) => found,
+        Err(response) => return *response,
+    };
+    let current = match published_config_text(&client, &d, &ds).await {
+        Ok(text) => text,
+        Err(response) => return *response,
+    };
+    let request = er_ai::config_assist::author_request(&current, &instruction);
+    let Ok(ai) = ai_review::client_with(
+        &deployment,
+        &model,
+        er_ai::config_assist::effort_for_authoring(),
+    ) else {
+        return detail_err(StatusCode::BAD_GATEWAY, "the model could not be reached");
+    };
+    let outcome = match er_ai::config_assist::ask(&ai, &request).await {
+        Ok(outcome) => outcome,
+        Err(e) => {
+            tracing::warn!(error = %errfmt::chain(&e), "the drafting call failed");
+            return detail_err(StatusCode::BAD_GATEWAY, "the model could not be reached");
+        }
+    };
+    let (json, answered_by, usage) = match outcome {
+        er_ai::config_assist::Outcome::Answered { json, model, usage } => (json, model, usage),
+        er_ai::config_assist::Outcome::Abstained { why, usage } => {
+            source_analysis::meter_request(
+                &client,
+                &org_row.id,
+                &d.id,
+                config_assist::PURPOSE_AUTHOR,
+                &model,
+                (usage.input_tokens, usage.output_tokens, true),
+            )
+            .await;
+            return detail_err(
+                StatusCode::BAD_GATEWAY,
+                format!("the model did not return a usable configuration ({why})"),
+            );
+        }
+    };
+    let parsed = er_ai::config_assist::parse_yaml_and_summary(&json);
+    source_analysis::meter_request(
+        &client,
+        &org_row.id,
+        &d.id,
+        config_assist::PURPOSE_AUTHOR,
+        &answered_by,
+        (usage.input_tokens, usage.output_tokens, parsed.is_none()),
+    )
+    .await;
+    let Some((yaml, summary)) = parsed else {
+        return detail_err(
+            StatusCode::BAD_GATEWAY,
+            "the model did not return a usable configuration: the reply carried no yaml",
+        );
+    };
+    match config_assist::check_draft(&yaml, &current) {
+        Ok(config_assist::Drafted::Changed) => (
+            StatusCode::OK,
+            Json(ConfigProposalOut {
+                drafted: true,
+                yaml: Some(yaml),
+                summary,
+                model: answered_by,
+            }),
+        )
+            .into_response(),
+        Ok(config_assist::Drafted::Unchanged) => (
+            StatusCode::OK,
+            Json(ConfigProposalOut {
+                drafted: false,
+                yaml: None,
+                summary: if summary.is_empty() {
+                    "the configuration was left unchanged".to_string()
+                } else {
+                    summary
+                },
+                model: answered_by,
+            }),
+        )
+            .into_response(),
+        Err(reason) => detail_err(
+            StatusCode::BAD_GATEWAY,
+            format!("the model did not return a usable configuration: {reason}"),
+        ),
+    }
+}
+
+/// Admin+: propose a starting matching config for the dataset's mapped
+/// attributes (`POST /v1/orgs/{org}/datasets/{ds}/config/starter`, #1717).
+///
+/// Only the attribute NAMES the sources map reach the model — no values, no
+/// counts. The answer is a fragment of `blocking`, `comparisons` and
+/// `thresholds` only, checked to name only mapped attributes. **Nothing is
+/// stored**: merge it into a draft and publish once read. Metered
+/// (`config_author`).
+///
+/// 409 when AI is switched off or nothing is published yet; 503 when no model
+/// key reaches the server; 422 when the sources map no attributes yet; 502
+/// when the model could not be reached or its fragment is not usable.
+async fn propose_starter_config(
+    principal: Principal,
+    State(state): State<AppState>,
+    Path((org, ds)): Path<(String, String)>,
+    headers: axum::http::HeaderMap,
+) -> impl IntoResponse {
+    if let Err(e) = guard(&principal, &org, Role::Admin) {
+        return e.into_response();
+    }
+    let Some(dsn) = &state.dsn else {
+        return detail_err(
+            StatusCode::NOT_IMPLEMENTED,
+            "the assistants require Postgres",
+        );
+    };
+    let client = match connect_pg(dsn).await {
+        Ok(c) => c,
+        Err(r) => return *r,
+    };
+    let org_row = match org_or_404(&client, &org).await {
+        Ok(r) => r,
+        Err(r) => return *r,
+    };
+    let d = match dataset_or_404(&client, &org_row, &ds).await {
+        Ok(row) => row,
+        Err(r) => return *r,
+    };
+    let settings = match pg::ai_settings(&client, &org_row.id).await {
+        Ok(s) => s,
+        Err(e) => return pg_err(e),
+    };
+    let (deployment, model) = match assistant_deployment(&state, &settings, &headers) {
+        Ok(found) => found,
+        Err(response) => return *response,
+    };
+    let current = match published_config_text(&client, &d, &ds).await {
+        Ok(text) => text,
+        Err(response) => return *response,
+    };
+    let attributes = match load_config_str(&current) {
+        Ok(config) => config_assist::mapped_attributes(&config),
+        Err(_) => Vec::new(),
+    };
+    if attributes.is_empty() {
+        return detail_err(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "this dataset's sources map no attributes yet — add a source first",
+        );
+    }
+    let request = er_ai::config_assist::starter_request(&d.entity_type, &attributes);
+    let Ok(ai) = ai_review::client_with(
+        &deployment,
+        &model,
+        er_ai::config_assist::effort_for_authoring(),
+    ) else {
+        return detail_err(StatusCode::BAD_GATEWAY, "the model could not be reached");
+    };
+    let outcome = match er_ai::config_assist::ask(&ai, &request).await {
+        Ok(outcome) => outcome,
+        Err(e) => {
+            tracing::warn!(error = %errfmt::chain(&e), "the starter call failed");
+            return detail_err(StatusCode::BAD_GATEWAY, "the model could not be reached");
+        }
+    };
+    let (json, answered_by, usage) = match outcome {
+        er_ai::config_assist::Outcome::Answered { json, model, usage } => (json, model, usage),
+        er_ai::config_assist::Outcome::Abstained { why, usage } => {
+            source_analysis::meter_request(
+                &client,
+                &org_row.id,
+                &d.id,
+                config_assist::PURPOSE_AUTHOR,
+                &model,
+                (usage.input_tokens, usage.output_tokens, true),
+            )
+            .await;
+            return detail_err(
+                StatusCode::BAD_GATEWAY,
+                format!("the model did not return a usable starter ({why})"),
+            );
+        }
+    };
+    let parsed = er_ai::config_assist::parse_yaml_and_summary(&json);
+    source_analysis::meter_request(
+        &client,
+        &org_row.id,
+        &d.id,
+        config_assist::PURPOSE_AUTHOR,
+        &answered_by,
+        (usage.input_tokens, usage.output_tokens, parsed.is_none()),
+    )
+    .await;
+    let Some((yaml, summary)) = parsed else {
+        return detail_err(
+            StatusCode::BAD_GATEWAY,
+            "the model did not return a usable starter: the reply carried no yaml",
+        );
+    };
+    match config_assist::check_starter(&yaml, &attributes) {
+        Ok(()) => (
+            StatusCode::OK,
+            Json(ConfigProposalOut {
+                drafted: true,
+                yaml: Some(yaml),
+                summary,
+                model: answered_by,
+            }),
+        )
+            .into_response(),
+        Err(reason) => detail_err(
+            StatusCode::BAD_GATEWAY,
+            format!("the model did not return a usable starter: {reason}"),
+        ),
+    }
+}
+
 /// `POST …/survivorship/suggest`'s body.
 #[derive(Debug, Clone, Default, Deserialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
@@ -22145,6 +22637,18 @@ fn build_routes(state: AppState) -> Router {
         .route(
             "/v1/orgs/{org}/datasets/{ds}/source-analysis",
             post(analyse_source),
+        )
+        .route(
+            "/v1/orgs/{org}/datasets/{ds}/config/explain",
+            post(explain_config_rule),
+        )
+        .route(
+            "/v1/orgs/{org}/datasets/{ds}/config/draft",
+            post(draft_config_change),
+        )
+        .route(
+            "/v1/orgs/{org}/datasets/{ds}/config/starter",
+            post(propose_starter_config),
         )
         .route(
             "/v1/orgs/{org}/datasets/{ds}/survivorship/suggest",

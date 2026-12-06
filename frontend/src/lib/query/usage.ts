@@ -38,6 +38,8 @@ export function usageLabel(kind: string): string {
     review_adjudicate: "AI review and recommendations",
     source_analysis: "Source analysis",
     survivorship_suggest: "Survivorship suggestions",
+    config_author: "Config authoring",
+    config_explain: "Rule explanations",
     ai_profile_narrative: "Profile narratives",
   };
   return named[kind] ?? kind;

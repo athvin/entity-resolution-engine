@@ -1,21 +1,22 @@
-import Anthropic from "@anthropic-ai/sdk";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 
 import { resolveAiConfig } from "@/lib/ai/config";
-import {
-  EXPLAINABLE_BLOCKS,
-  explainSystemPrompt,
-  explainUserContent,
-  parseExplanation,
-} from "@/lib/config-ai/explain";
-import { meter, tokensFrom } from "@/lib/usage/record";
-import { BffFailure, requireDatasetAccess, respond } from "@/lib/bff/proxy";
+import { EXPLAINABLE_BLOCKS } from "@/lib/config-ai/blocks";
+import { BffFailure, forward, requireDatasetAccess, respond } from "@/lib/bff/proxy";
 
 const requestSchema = z.object({
   block: z.enum(EXPLAINABLE_BLOCKS),
   rule: z.string().trim().min(1).max(8_000),
 });
+
+/** er-server's answer (`POST …/config/explain`, #1717). */
+interface ServerExplanation {
+  block: string;
+  explanation: string | null;
+  abstention: string | null;
+  model: string;
+}
 
 /**
  * Explain one config rule in plain language (V7's second half).
@@ -29,8 +30,12 @@ const requestSchema = z.object({
  * the studio explains exactly the text the reader is looking at. Today that is
  * the published block (via `extractBlock`); it also means explaining an UNSAVED
  * edit later needs no change here, which is the version someone actually wants
- * when they have just typed something. The text is bounded and framed as
- * untrusted data in the prompt.
+ * when they have just typed something.
+ *
+ * **The model call is er-server's** (#1717): it holds the prompt, asks through
+ * `er-ai`, and meters the call (`config_explain`) in the one meter. This route
+ * keeps the session's authorization and hands over an own-key org's sealed key
+ * for the request (`aiKey`).
  */
 export async function POST(
   request: Request,
@@ -53,40 +58,21 @@ export async function POST(
       throw new BffFailure(503, "internal", `rule explanation is unavailable: ${ai.reason}`);
     }
 
-    const client = new Anthropic({
-      apiKey: ai.apiKey,
-      ...(ai.baseUrl ? { baseURL: ai.baseUrl } : {}),
-    });
-
-    let message: Anthropic.Message;
-    try {
-      message = await client.messages.create({
-        model: ai.model,
-        max_tokens: 1_024,
-        thinking: { type: "adaptive" },
-        output_config: { effort: "low" },
-        system: explainSystemPrompt(parsed.data.block),
-        messages: [{ role: "user", content: explainUserContent(parsed.data.rule) }],
-      });
-    } catch {
-      throw new BffFailure(502, "internal", "the model could not be reached");
-    }
-
-    // O12b: metered after the call succeeds, never before — a request that
-    // failed upstream consumed nothing. `meter` never throws, so a ledger
-    // outage cannot fail the feature it measures.
-    void meter(org, "ai_config_explain", tokensFrom(message.usage), ai.model);
-    const explanation = parseExplanation(
-      message.content
-        .filter((block): block is Anthropic.TextBlock => block.type === "text")
-        .map((block) => block.text)
-        .join(""),
+    const answer = await forward<ServerExplanation>(
+      access,
+      `/v1/orgs/${org}/datasets/${ds}/config/explain`,
+      {
+        method: "POST",
+        role: "viewer",
+        body: parsed.data,
+        aiKey: ai.keySource === "org" ? ai.apiKey : undefined,
+      },
     );
-    if (explanation === null) {
+    if (answer.explanation === null) {
       // The safety-refusal case lands here too, and reads as "no explanation"
       // rather than as an outage.
       throw new BffFailure(502, "internal", "the model did not return an explanation");
     }
-    return NextResponse.json({ block: parsed.data.block, explanation });
+    return NextResponse.json({ block: parsed.data.block, explanation: answer.explanation });
   });
 }
