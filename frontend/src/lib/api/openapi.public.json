@@ -1979,6 +1979,16 @@
                         "type": "null"
                       }
                     ]
+                  },
+                  "sample": {
+                    "anyOf": [
+                      {
+                        "type": "boolean"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
                   }
                 }
               }
@@ -2251,7 +2261,8 @@
                       }
                     ]
                   }
-                }
+                },
+                "additionalProperties": false
               }
             }
           },
@@ -19260,6 +19271,13 @@
             ],
             "description": "Key prefix under `s3_ingest_bucket`, with one directory per config source beneath it. A column rather than a key in `env` deliberately, for the same reason as the org's: `env` is handed to the engine subprocess, while this is read by the control plane itself."
           },
+          "sample": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "True for a sample dataset loaded by the founder tour (#1787): its records are left out of the org's record allowance, up to the bundled sample's size org-wide, and any beyond that count. Set only at creation and only by the operator token, because a flag a tenant could set would be unlimited free records. NULL (every dataset before #1787, and every ordinary one) is not a sample. Nullable with no default so the reconciler adds it to a live store as a safe change."
+          },
           "state": {
             "type": "string",
             "description": "Dataset lifecycle state. The org's own state gates the whole tenant above this."
@@ -19312,7 +19330,8 @@
         "description": "One dataset's share of an org's usage.",
         "required": [
           "name",
-          "records"
+          "records",
+          "sample"
         ],
         "properties": {
           "name": {
@@ -19322,6 +19341,10 @@
             "type": "integer",
             "format": "int64",
             "description": "Connected records: standardized source records at `snapshot`."
+          },
+          "sample": {
+            "type": "boolean",
+            "description": "The founder tour's sample (#1787): these records count toward the\norg's `records` only past `SAMPLE_RECORDS`, org-wide."
           },
           "snapshot": {
             "type": [
@@ -19340,6 +19363,7 @@
           "name",
           "entity_type",
           "state",
+          "sample",
           "created_at",
           "updated_at"
         ],
@@ -19365,6 +19389,10 @@
           },
           "name": {
             "type": "string"
+          },
+          "sample": {
+            "type": "boolean",
+            "description": "True for the founder tour's sample dataset (#1787): its records are\nleft out of the org's record allowance, up to the bundled sample's\nsize. Set at creation by the operator only."
           },
           "state": {
             "type": "string"
@@ -22051,6 +22079,7 @@
         "required": [
           "unit",
           "records",
+          "exempt",
           "over_allowance",
           "at_limit",
           "datasets"
@@ -22073,6 +22102,11 @@
             "items": {
               "$ref": "#/components/schemas/DatasetUsage"
             }
+          },
+          "exempt": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Sample records (#1787) left out of `records`: what the org's sample\ndatasets hold, up to `SAMPLE_RECORDS`. Zero without a sample."
           },
           "limit": {
             "type": [
@@ -22107,7 +22141,7 @@
           },
           "unit": {
             "type": "string",
-            "description": "Always `records`: connected records, summed over every dataset."
+            "description": "Always `records`: connected records, summed over every dataset, less\n`exempt`."
           }
         }
       },

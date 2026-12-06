@@ -11,6 +11,7 @@ CREATE TABLE IF NOT EXISTS public.datasets (
   s3_ingest_prefix text,
   active_config_version bigint,
   state text NOT NULL DEFAULT 'active' CHECK (state IN ('provisioning', 'active', 'suspended', 'purging')),
+  sample boolean,
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY (id),

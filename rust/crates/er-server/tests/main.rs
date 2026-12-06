@@ -129,6 +129,7 @@ mod pg_run_all_dag;
 mod pg_run_all_pipeline;
 mod pg_s3_ingest;
 mod pg_s3_ingress_bindings;
+mod pg_sample_dataset;
 mod pg_satoken;
 mod pg_scheduler_tick;
 mod pg_schedules;

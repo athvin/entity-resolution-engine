@@ -11,6 +11,7 @@ SELECT
   s3_ingest_prefix,
   active_config_version,
   state,
+  sample,
   created_at,
   updated_at
 FROM public.datasets
