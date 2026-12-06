@@ -5817,12 +5817,10 @@ const server = http.createServer((req, res) => {
     // A destination's delivery journal and "deliver now / retry" (#1607). The
     // refusals are er-server's, in its words: an absent binding is a 404, a
     // source a 422, no succeeded run a 409, an unknown run a 404.
-    if (
-      (match = /^\/v1\/orgs\/([^/]+)\/datasets\/([^/]+)\/bindings\/([^/]+)\/deliveries$/.exec(
-        path,
-      )) &&
-      req.method === "GET"
-    ) {
+    // One line, unwrapped: er-server/tests/mock_contract.rs finds a route by
+    // its literal `$/.exec(path)`, and the wrapped form hides it from that gate.
+    // prettier-ignore
+    if ((match = /^\/v1\/orgs\/([^/]+)\/datasets\/([^/]+)\/bindings\/([^/]+)\/deliveries$/.exec(path)) && req.method === "GET") {
       const [, org, ds, id] = match;
       const binding = (state.bindings[org] ?? []).find((b) => b.id === id && b.dataset === ds);
       if (!binding) return send(res, 404, { detail: `no binding '${id}' on dataset '${ds}'` });
@@ -5841,12 +5839,10 @@ const server = http.createServer((req, res) => {
           .map((row) => deliveryItem(org, row)),
       );
     }
-    if (
-      (match = /^\/v1\/orgs\/([^/]+)\/datasets\/([^/]+)\/bindings\/([^/]+)\/deliveries$/.exec(
-        path,
-      )) &&
-      req.method === "POST"
-    ) {
+    // One line, unwrapped: er-server/tests/mock_contract.rs finds a route by
+    // its literal `$/.exec(path)`, and the wrapped form hides it from that gate.
+    // prettier-ignore
+    if ((match = /^\/v1\/orgs\/([^/]+)\/datasets\/([^/]+)\/bindings\/([^/]+)\/deliveries$/.exec(path)) && req.method === "POST") {
       const [, org, ds, id] = match;
       const body = await readBody(req);
       if (Object.keys(body).some((key) => key !== "run_id")) {
