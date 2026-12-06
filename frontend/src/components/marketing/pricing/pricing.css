@@ -38,12 +38,28 @@
 .pricing-free > div {
   max-width: 640px;
 }
+/* Whole-pixel line heights throughout: this band sits above the records
+   figure, and a fractional height here put the figure at a fractional y,
+   which made its element baseline round to 262px or 263px from run to run. */
+.pricing-free .story-eyebrow {
+  line-height: 16px;
+}
 .pricing-free h2 {
   margin: 10px 0 8px;
-  font-size: clamp(22px, 2.4vw, 30px);
+  font-size: 28px;
   font-weight: 500;
   letter-spacing: -0.03em;
-  line-height: 1.2;
+  line-height: 34px;
+}
+.pricing-free p:last-child {
+  font-size: 16px;
+  line-height: 24px;
+}
+@media (max-width: 640px) {
+  .pricing-free h2 {
+    font-size: 22px;
+    line-height: 28px;
+  }
 }
 
 .pricing-calculator {
