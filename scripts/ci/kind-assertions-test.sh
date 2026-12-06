@@ -219,6 +219,92 @@ else
     no "a phase 6 mutant was not refused — that assertion cannot fail"
 fi
 
+# ---- phase 6b: the restart onto a foreign fingerprint (#1579) ---------------
+# Today this block FAILS on every real run (build_skew, #1590) and known_gap
+# logs it. The day it passes, known_gap fails the probe so the wrapper gets
+# deleted. Both directions depend on the block telling a run that survived
+# from one that did not, so each branch is mutated here.
+if python3 - "$PROBE" "$tmp" <<'PY'
+import json, os, re, subprocess, sys
+
+probe, tmp = sys.argv[1], sys.argv[2]
+src = open(probe).read()
+m = re.search(r"python3 - /tmp/er-kind-tasks8\.json <<'EOF'\n(.*?)\nEOF\n", src, re.S)
+if not m:
+    print("  FAIL  phase 6b assertion block not found in check_kind.sh", file=sys.stderr)
+    sys.exit(2)
+blk = os.path.join(tmp, "phase6b.py")
+open(blk, "w").write(m.group(1))
+
+
+def row(**kw):
+    r = {"task_id": "maintain", "live": True, "state": "succeeded", "termination_reason": "Completed", "launches": 1, "error_detail": None}
+    r.update(kw)
+    return r
+
+
+cases = [
+    ("an adopted run that finished holds", [row()], True),
+    # What main does today: the adoption pass tombstones the Job.
+    ("REFUSES build_skew", [row(state="failed", termination_reason="build_skew")], False),
+    # A tombstoned attempt that a clear superseded is no longer live, and still
+    # says how the run died.
+    ("REFUSES build_skew on a row that is no longer live", [row(), row(task_id="old", live=False, state="failed", termination_reason="build_skew")], False),
+    ("REFUSES a relaunched attempt", [row(launches=2)], False),
+    ("REFUSES a run that did not succeed", [row(state="failed", termination_reason="fenced")], False),
+    ("REFUSES an empty live set", [row(live=False)], False),
+]
+fails = 0
+for label, tasks, want_pass in cases:
+    f = os.path.join(tmp, "t6b.json")
+    with open(f, "w") as fh:
+        json.dump({"tasks": tasks}, fh)
+    p = subprocess.run([sys.executable, blk, f], capture_output=True, text=True)
+    if (p.returncode == 0) != want_pass:
+        fails += 1
+        print(f"  FAIL  phase 6b {label}: exit {p.returncode}", file=sys.stderr)
+    else:
+        print(f"  PASS  phase 6b {label}")
+sys.exit(1 if fails else 0)
+PY
+then
+    ok "phase 6b assertions discriminate on every mutated branch"
+else
+    no "a phase 6b mutant was not refused — that assertion cannot fail"
+fi
+
+# ---- known_gap is strict in both directions (#1579) -------------------------
+# An open gap must let the probe go on; a gap that HOLDS must fail it, or a
+# fix would leave its wrapper behind to excuse the next regression. The REAL
+# function is extracted and run with log/fail stubbed.
+kg="$(python3 - "$PROBE" <<'PY'
+import re, sys
+m = re.search(r"^known_gap\(\) \{.*?^\}$", open(sys.argv[1]).read(), re.S | re.M)
+print(m.group(0) if m else "")
+PY
+)"
+if [ -z "$kg" ]; then
+    no "known_gap() not found in check_kind.sh"
+else
+    kg_run() { # held — prints the output, returns the exit
+        bash -c 'log() { echo "log: $*"; }; fail() { echo "fail: $*"; exit 1; }; GAPS_OPEN=""
+'"$kg"'
+known_gap 1580 "the live pod survives" "$1"; echo "open:${GAPS_OPEN}"' _ "$1"
+    }
+    out_open="$(kg_run 1)"; rc_open=$?
+    out_held="$(kg_run 0)"; rc_held=$?
+    if [ "$rc_open" -eq 0 ] && [[ "$out_open" == *"KNOWN GAP #1580"* ]] && [[ "$out_open" == *"open: #1580"* ]]; then
+        ok "known_gap: an open gap is logged and the probe goes on"
+    else
+        no "known_gap: an open gap did not log and continue (exit $rc_open): $out_open"
+    fi
+    if [ "$rc_held" -ne 0 ] && [[ "$out_held" == *"now HOLDS"* ]]; then
+        ok "known_gap: a gap that holds fails the probe, naming the wrapper to delete"
+    else
+        no "known_gap: a gap that holds did not fail the probe (exit $rc_held): $out_held"
+    fi
+fi
+
 # ---- every /v1 path the probe calls must be a declared route --------------
 # The probe spent two days calling `POST /v1/orgs/{org}/jobs`, which stopped
 # existing when the datasets work made every job route dataset-scoped
