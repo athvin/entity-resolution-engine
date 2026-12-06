@@ -84,6 +84,5 @@ resource "aws_cloudwatch_metric_alarm" "span_export_silence" {
 
   alarm_description = "er-${each.key} spans have been ending for 15 minutes with none exported — the #941 signature (a pod whose telemetry looks installed and exports nothing, self-healing only on restart). Check the er.telemetry.span_exports_failed counter and the pod log for 'OTLP span export batch failed'; if neither is present the wedge is in-process, between the batch processor and the wire. The divergence between the two input counters is the localization: ended>0/exported==0 = in-process, exports_failed rising = the collector or the network."
 
-  alarm_actions = [local.alerts_topic_arn]
-  ok_actions    = [local.alerts_topic_arn]
+  # No actions: dev alarms email nobody (#1637).
 }

@@ -60,8 +60,8 @@ Distinct `resource "aws_*"` blocks across `infra/terraform/`, by count:
 ```
   31  aws_iam_role_policy
   29  aws_iam_role
-  18  aws_cloudwatch_metric_alarm
   14  aws_eks_pod_identity_association
+  13  aws_cloudwatch_metric_alarm
   10  aws_s3_bucket
   10  aws_s3_bucket_public_access_block
    8  aws_iam_role_policy_attachment
@@ -85,6 +85,7 @@ Distinct `resource "aws_*"` blocks across `infra/terraform/`, by count:
    2  aws_acm_certificate
    2  aws_acm_certificate_validation
    2  aws_budgets_budget
+   2  aws_cloudwatch_dashboard
    2  aws_db_subnet_group
    2  aws_ecr_lifecycle_policy
    2  aws_ecr_repository
@@ -107,7 +108,6 @@ Distinct `resource "aws_*"` blocks across `infra/terraform/`, by count:
    1  aws_bedrock_foundation_model_agreement
    1  aws_bedrock_use_case_for_model_access
    1  aws_cloudtrail
-   1  aws_cloudwatch_dashboard
    1  aws_cloudwatch_event_rule
    1  aws_config_configuration_recorder
    1  aws_config_configuration_recorder_status
@@ -170,10 +170,10 @@ drops off this list on the next regeneration, so an absence here cannot rot.
 
 | Resource type | Declared |
 |---|---|
-| `aws_cloudwatch_metric_alarm` | 18 |
+| `aws_cloudwatch_metric_alarm` | 13 |
 | `aws_sns_topic` | 2 |
 | `aws_sns_topic_subscription` | 2 |
-| `aws_cloudwatch_dashboard` | 1 |
+| `aws_cloudwatch_dashboard` | 2 |
 | `aws_cloudwatch_log_metric_filter` | 0 |
 | `aws_budgets_budget` | 2 |
 | `aws_cloudwatch_log_group` | 4 |

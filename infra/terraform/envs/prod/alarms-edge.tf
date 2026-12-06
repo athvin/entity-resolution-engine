@@ -2,15 +2,19 @@
 # twenty hours (2026-12-04 08:47Z onward) and nothing said so.
 #
 # Two alarms, deliberately. The rule is to alarm only on what a customer would
-# notice and someone has to act on; everything else belongs on a dashboard. A
+# notice and someone has to act on; everything else belongs on a dashboard.
+# #1637 applied the same rule to every other alarm in the account; the
+# aws-account-operations skill lists what pages now. A
 # load-balancer 5xx alarm and separate bounce and complaint alarms were drafted
 # and dropped: the 5xx case overlaps the first alarm almost entirely, and one
 # reputation alarm is enough to say "look at SES".
 #
 # Delivery is a separate problem these alarms cannot fix: they publish to
-# er-alerts like every other prod alarm, and whether that topic has a confirmed
+# er-alerts like every other paging prod alarm, and whether that topic has a confirmed
 # subscriber is a live check (#1107), not something a declaration can show.
 
+# Constructed rather than read with `data "aws_sns_topic"`: a data source can
+# only read the past, and core's plan runs beside this one, not before it.
 locals {
   edge_alarm_topic_arn = "arn:aws:sns:us-east-2:${data.aws_caller_identity.current.account_id}:er-alerts"
 }
