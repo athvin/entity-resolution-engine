@@ -4,6 +4,8 @@
 mod adjudicate;
 mod anthropic;
 mod config_assist;
+mod enrich;
 mod mock;
+mod narrate;
 mod source_analysis;
 mod survivorship;

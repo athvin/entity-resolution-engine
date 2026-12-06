@@ -386,7 +386,7 @@ $er$;"#,
   org_id text NOT NULL REFERENCES orgs(id),
   dataset_id text NOT NULL REFERENCES datasets(id),
   job_id text NOT NULL,
-  purpose text NOT NULL CHECK (purpose IN ('review_adjudicate', 'source_analysis', 'survivorship_suggest', 'config_explain', 'config_author')),
+  purpose text NOT NULL CHECK (purpose IN ('review_adjudicate', 'source_analysis', 'survivorship_suggest', 'config_explain', 'config_author', 'profile_narrative', 'enrich')),
   model text NOT NULL,
   calls bigint NOT NULL,
   abstentions bigint NOT NULL,
@@ -452,7 +452,7 @@ BEGIN
     WHERE c.conrelid = 'public.ai_usage_records'::regclass AND c.contype = 'c'
       AND cardinality(c.conkey) = 1 AND a.attname = 'purpose'
   ) THEN
-    ALTER TABLE public.ai_usage_records ADD CHECK (purpose IN ('review_adjudicate', 'source_analysis', 'survivorship_suggest', 'config_explain', 'config_author')) NOT VALID;
+    ALTER TABLE public.ai_usage_records ADD CHECK (purpose IN ('review_adjudicate', 'source_analysis', 'survivorship_suggest', 'config_explain', 'config_author', 'profile_narrative', 'enrich')) NOT VALID;
     SELECT c.conname INTO added FROM pg_constraint c
     JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1]
     WHERE c.conrelid = 'public.ai_usage_records'::regclass AND c.contype = 'c'

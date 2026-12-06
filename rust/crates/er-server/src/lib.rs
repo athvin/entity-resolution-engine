@@ -62,6 +62,7 @@ pub mod openapi;
 pub mod ops;
 pub mod pg;
 pub mod preview_job;
+pub mod profile_narrative;
 pub mod profile_params;
 pub mod provision;
 pub mod purge;
@@ -21866,6 +21867,345 @@ async fn propose_starter_config(
     }
 }
 
+/// `POST …/profile/explain`'s body: which profile to narrate.
+#[derive(Debug, Clone, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+struct ProfileNarrativeIn {
+    /// The corpus stage: `raw`, `standardized` or `golden`.
+    subject: String,
+    /// The source system; required for `raw`.
+    source: Option<String>,
+    /// Profile tier, 1 or 2.
+    tier: i64,
+}
+
+/// `POST …/profile/explain`: a short briefing on a profiled corpus.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+struct ProfileNarrativeOut {
+    /// At most four short paragraphs of prose; null when the model abstained.
+    summary: Option<String>,
+    /// Draft blocking suggestions the model offered, one per entry, for a
+    /// person to review; empty when it offered none.
+    blocking: Vec<String>,
+    /// Null, or why there is no narrative (`refused`, `truncated`,
+    /// `unusable`).
+    abstention: Option<String>,
+    model: String,
+}
+
+/// Viewer+: narrate a corpus stage's latest profile
+/// (`POST /v1/orgs/{org}/datasets/{ds}/profile/explain`, #1718).
+///
+/// What reaches the model is the profile's STATISTICS — counts, rates,
+/// lengths, the top value's share, findings and candidate-key costs — read
+/// with values redacted and reduced to an allowlist, so no value can reach the
+/// prompt. The answer explains what will hurt matching and what to do, and
+/// may offer draft blocking rules. Nothing is changed. Metered
+/// (`profile_narrative`).
+///
+/// 409 when AI is switched off or nothing has profiled the corpus yet; 503
+/// when no model key reaches the server; 422 for an unknown subject or tier;
+/// 502 when the model could not be reached.
+async fn narrate_profile(
+    principal: Principal,
+    State(state): State<AppState>,
+    Path((org, ds)): Path<(String, String)>,
+    headers: axum::http::HeaderMap,
+    Json(body): Json<ProfileNarrativeIn>,
+) -> impl IntoResponse {
+    if let Err(e) = guard(&principal, &org, Role::Viewer) {
+        return e.into_response();
+    }
+    let request = match crate::profile_params::ProfileRequest::from_params(&json!({
+        "subject": body.subject,
+        "source": body.source,
+        "tier": body.tier,
+    })) {
+        Ok(r) => r,
+        Err(message) => return detail_err(StatusCode::UNPROCESSABLE_ENTITY, message),
+    };
+    let Some(dsn) = &state.dsn else {
+        return detail_err(
+            StatusCode::NOT_IMPLEMENTED,
+            "the narrative requires Postgres",
+        );
+    };
+    let client = match connect_pg(dsn).await {
+        Ok(c) => c,
+        Err(r) => return *r,
+    };
+    let org_row = match org_or_404(&client, &org).await {
+        Ok(r) => r,
+        Err(r) => return *r,
+    };
+    let d = match dataset_or_404(&client, &org_row, &ds).await {
+        Ok(row) => row,
+        Err(r) => return *r,
+    };
+    let settings = match pg::ai_settings(&client, &org_row.id).await {
+        Ok(s) => s,
+        Err(e) => return pg_err(e),
+    };
+    let (deployment, model) = match assistant_deployment(&state, &settings, &headers) {
+        Ok(found) => found,
+        Err(response) => return *response,
+    };
+    let read = with_dataset_lake(d.clone(), move |session, _dataset| {
+        let (snapshot, _) = read::page_start(session, None).map_err(|e| match e {
+            read::PageStartError::BadCursor => "invalid cursor".to_string(),
+            read::PageStartError::Lake(e) => e,
+        })?;
+        let source_system = request
+            .source
+            .clone()
+            .unwrap_or_else(|| er_cli::profile::NO_SOURCE.to_string());
+        // Values redacted whatever the caller's role: the narrative is built
+        // from statistics, and a value that is never read cannot be sent.
+        read::profile(
+            session,
+            snapshot,
+            request.subject.as_str(),
+            &source_system,
+            request.tier,
+            false,
+        )
+    })
+    .await;
+    let report = match read {
+        Ok(Ok(read::Profile::Report(report))) => report,
+        Ok(Ok(read::Profile::NotYet(_))) => {
+            return detail_err(
+                StatusCode::CONFLICT,
+                "nothing has profiled this corpus yet; profile it first",
+            );
+        }
+        Ok(Err(e)) => {
+            return detail_err(StatusCode::SERVICE_UNAVAILABLE, format!("lake read: {e}"));
+        }
+        Err(response) => return *response,
+    };
+    let narratable = profile_narrative::narratable(&report);
+    let Ok(ai) = ai_review::client(&deployment, &model) else {
+        return detail_err(StatusCode::BAD_GATEWAY, "the model could not be reached");
+    };
+    let outcome = match er_ai::ask::ask(&ai, &er_ai::narrate::request(&narratable)).await {
+        Ok(outcome) => outcome,
+        Err(e) => {
+            tracing::warn!(error = %errfmt::chain(&e), "the narrative call failed");
+            return detail_err(StatusCode::BAD_GATEWAY, "the model could not be reached");
+        }
+    };
+    let (out, usage, abstained) = match outcome {
+        er_ai::ask::Outcome::Answered {
+            json,
+            model: answered_by,
+            usage,
+        } => match er_ai::narrate::parse_narrative(&json) {
+            Some(narrative) => (
+                ProfileNarrativeOut {
+                    summary: Some(narrative.summary),
+                    blocking: narrative.blocking,
+                    abstention: None,
+                    model: answered_by,
+                },
+                usage,
+                false,
+            ),
+            None => (
+                ProfileNarrativeOut {
+                    summary: None,
+                    blocking: Vec::new(),
+                    abstention: Some("unusable".to_string()),
+                    model: answered_by,
+                },
+                usage,
+                true,
+            ),
+        },
+        er_ai::ask::Outcome::Abstained { why, usage } => (
+            ProfileNarrativeOut {
+                summary: None,
+                blocking: Vec::new(),
+                abstention: Some(why.to_string()),
+                model: model.clone(),
+            },
+            usage,
+            true,
+        ),
+    };
+    source_analysis::meter_request(
+        &client,
+        &org_row.id,
+        &d.id,
+        profile_narrative::PURPOSE,
+        &out.model,
+        (usage.input_tokens, usage.output_tokens, abstained),
+    )
+    .await;
+    (StatusCode::OK, Json(out)).into_response()
+}
+
+/// One enrichment suggestion.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+struct EnrichSuggestionOut {
+    /// The golden field: one of the fields `override_field` accepts.
+    field: String,
+    /// The proposed value; never empty and never the current one.
+    value: String,
+    reason: String,
+}
+
+/// `POST …/golden-records/{entity_id}/enrich`: proposed fills and
+/// normalizations for one golden record. Nothing is applied.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+struct EnrichOut {
+    suggestions: Vec<EnrichSuggestionOut>,
+    /// True when the model declined; `suggestions` is then empty.
+    refused: bool,
+    model: String,
+}
+
+/// Steward+: propose fills and normalizations for one golden record
+/// (`POST /v1/orgs/{org}/datasets/{ds}/golden-records/{entity_id}/enrich`,
+/// #1718).
+///
+/// The model sees exactly that record's enrichable fields — names, email,
+/// phone, birth date and address parts — and nothing else, and is told to
+/// treat them as data and never to invent an identifier. A suggestion for any
+/// other field, an empty value or the current one is dropped. **Nothing is
+/// applied**: apply an accepted one with `POST …/golden-records/{id}/override`
+/// or a mass update. Metered (`enrich`).
+///
+/// 409 when AI is switched off; 503 when no model key reaches the server; 404
+/// for an unknown entity; 502 when the model could not be reached or its
+/// answer is unreadable.
+async fn enrich_golden_record(
+    principal: Principal,
+    State(state): State<AppState>,
+    Path((org, ds, entity_id)): Path<(String, String, String)>,
+    headers: axum::http::HeaderMap,
+) -> impl IntoResponse {
+    if let Err(e) = guard(&principal, &org, Role::Steward) {
+        return e.into_response();
+    }
+    let Some(dsn) = &state.dsn else {
+        return detail_err(StatusCode::NOT_IMPLEMENTED, "enrichment requires Postgres");
+    };
+    let client = match connect_pg(dsn).await {
+        Ok(c) => c,
+        Err(r) => return *r,
+    };
+    let org_row = match org_or_404(&client, &org).await {
+        Ok(r) => r,
+        Err(r) => return *r,
+    };
+    let d = match dataset_or_404(&client, &org_row, &ds).await {
+        Ok(row) => row,
+        Err(r) => return *r,
+    };
+    let settings = match pg::ai_settings(&client, &org_row.id).await {
+        Ok(s) => s,
+        Err(e) => return pg_err(e),
+    };
+    let (deployment, model) = match assistant_deployment(&state, &settings, &headers) {
+        Ok(found) => found,
+        Err(response) => return *response,
+    };
+    let wanted = entity_id.clone();
+    let read = with_dataset_lake(d.clone(), move |session, dataset| {
+        let entity_type = match dataset.entity_type.as_str() {
+            "account" => er_config::EntityType::Account,
+            _ => er_config::EntityType::Person,
+        };
+        let snapshot = read::latest_snapshot(session)?;
+        let detail = read::entity_detail(session, entity_type, snapshot, &wanted)?;
+        Ok::<_, String>(detail.map(|found| {
+            serde_json::to_value(read::GoldenDetail::from(found))
+                .ok()
+                .and_then(|detail| detail.get("golden").and_then(Value::as_object).cloned())
+                .unwrap_or_default()
+        }))
+    })
+    .await;
+    let golden = match read {
+        Ok(Ok(Some(golden))) => golden,
+        Ok(Ok(None)) => {
+            return detail_err(StatusCode::NOT_FOUND, format!("no entity '{entity_id}'"));
+        }
+        Ok(Err(e)) => {
+            return detail_err(StatusCode::SERVICE_UNAVAILABLE, format!("lake read: {e}"));
+        }
+        Err(response) => return *response,
+    };
+    let Ok(ai) = ai_review::client(&deployment, &model) else {
+        return detail_err(StatusCode::BAD_GATEWAY, "the model could not be reached");
+    };
+    let outcome = match er_ai::ask::ask(&ai, &er_ai::enrich::request(&golden)).await {
+        Ok(outcome) => outcome,
+        Err(e) => {
+            tracing::warn!(error = %errfmt::chain(&e), "the enrichment call failed");
+            return detail_err(StatusCode::BAD_GATEWAY, "the model could not be reached");
+        }
+    };
+    // Metered as soon as the call returns, refusals included: a refusal
+    // consumed tokens.
+    let (answer, answered_by, usage, refused) = match outcome {
+        er_ai::ask::Outcome::Answered {
+            json,
+            model: answered_by,
+            usage,
+        } => (Some(json), answered_by, usage, false),
+        er_ai::ask::Outcome::Abstained { usage, .. } => (None, model.clone(), usage, true),
+    };
+    let suggestions = answer
+        .as_ref()
+        .map(|json| er_ai::enrich::parse_suggestions(json, &golden));
+    source_analysis::meter_request(
+        &client,
+        &org_row.id,
+        &d.id,
+        enrich_purpose(),
+        &answered_by,
+        (
+            usage.input_tokens,
+            usage.output_tokens,
+            refused || matches!(suggestions, Some(None)),
+        ),
+    )
+    .await;
+    let suggestions = match suggestions {
+        None => Vec::new(),
+        Some(Some(found)) => found,
+        Some(None) => {
+            return detail_err(
+                StatusCode::BAD_GATEWAY,
+                "the enrichment model returned an unreadable response",
+            );
+        }
+    };
+    (
+        StatusCode::OK,
+        Json(EnrichOut {
+            suggestions: suggestions
+                .into_iter()
+                .map(|s| EnrichSuggestionOut {
+                    field: s.field,
+                    value: s.value,
+                    reason: s.reason,
+                })
+                .collect(),
+            refused,
+            model: answered_by,
+        }),
+    )
+        .into_response()
+}
+
+/// The metering purpose of an enrichment.
+const fn enrich_purpose() -> &'static str {
+    "enrich"
+}
+
 /// `POST …/survivorship/suggest`'s body.
 #[derive(Debug, Clone, Default, Deserialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
@@ -23181,6 +23521,14 @@ fn build_routes(state: AppState) -> Router {
         .route(
             "/v1/orgs/{org}/datasets/{ds}/config/starter",
             post(propose_starter_config),
+        )
+        .route(
+            "/v1/orgs/{org}/datasets/{ds}/profile/explain",
+            post(narrate_profile),
+        )
+        .route(
+            "/v1/orgs/{org}/datasets/{ds}/golden-records/{entity_id}/enrich",
+            post(enrich_golden_record),
         )
         .route(
             "/v1/orgs/{org}/datasets/{ds}/survivorship/suggest",

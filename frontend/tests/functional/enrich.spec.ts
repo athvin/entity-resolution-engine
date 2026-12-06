@@ -22,8 +22,8 @@ test.describe("AI enrichment (steward)", () => {
     await expect(page.getByTestId("enrich-value-addr_unit")).toHaveText("Suite 410");
     await expect(page.getByTestId("enrich-current-addr_unit")).toHaveText("—");
 
-    // The birth_date suggestion matched the current value — the BFF drops no-ops,
-    // so it never reaches the UI.
+    // A suggestion that matches the current value is a no-op er-server drops
+    // (#1718, `er-ai`'s `enrich` tests), so it never reaches the UI.
     await expect(page.getByTestId("enrich-suggestion-birth_date")).toHaveCount(0);
 
     await page.getByTestId("enrich-apply-addr_unit").click();

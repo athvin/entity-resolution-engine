@@ -179,6 +179,13 @@ const FIXUPS: &[(&str, Phase, Kind)] = &[
         // `config_explain` and `config_author` (#1717). Safe for 0008's reason.
         Kind::Safe,
     ),
+    (
+        "0012_ai_usage_purposes_narrative",
+        Phase::AfterReconcile,
+        // The same re-sync for the profile narrative and enrichment,
+        // `profile_narrative` and `enrich` (#1718). Safe for 0008's reason.
+        Kind::Safe,
+    ),
 ];
 
 /// May a contract fixup run, given the catalog versions this store has recorded?
@@ -293,7 +300,8 @@ async fn run_fixup(tx: &tokio_postgres::Transaction<'_>, name: &str) -> Result<(
         }
         "0008_ai_usage_purposes"
         | "0009_ai_usage_purposes_survivorship"
-        | "0011_ai_usage_purposes_config" => {
+        | "0011_ai_usage_purposes_config"
+        | "0012_ai_usage_purposes_narrative" => {
             resync_accepted_values(tx, "ai_usage_records", "purpose").await
         }
         "0010_publish_active_starter_configs" => publish_active_starter_configs(tx).await,
@@ -932,7 +940,8 @@ mod tests {
         // the active starter configs auto-provisioning never published (#1671)
         // — Safe because it is data-only and every release picks a config by
         // the dataset's pointer, not by the version's state. 0011 is the purpose
-        // widening for the config assistants (#1717).
+        // widening for the config assistants (#1717), and 0012 for the
+        // narrative and enrichment (#1718).
         let kinds: Vec<&str> = super::FIXUPS
             .iter()
             .map(|(_, _, k)| match k {
@@ -945,7 +954,7 @@ mod tests {
             kinds,
             vec![
                 "safe", "ungated", "contract", "safe", "safe", "safe", "safe", "safe", "safe",
-                "safe"
+                "safe", "safe"
             ]
         );
     }

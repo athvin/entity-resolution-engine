@@ -160,12 +160,9 @@ test.describe("profile", () => {
     const narrative = page.getByTestId("profile-narrative");
     await expect(narrative).toBeVisible();
 
-    // The mock arm inspects the REAL prompt, built by the real `narratable`,
-    // and answers "REDACTION FAILED" naming the field if a value-bearing one
-    // reached it. So this assertion is a live check on the redaction, not a
-    // restatement of the fixture.
-    await expect(narrative).not.toContainText("REDACTION FAILED");
-
+    // The redaction is er-server's since #1718 — it reads the profile with
+    // values redacted and reduces it to an allowlist — and is pinned there
+    // (`profile_narrative`'s tests), not by this mock.
     await expect(narrative).toContainText("mostly complete");
 
     // The blocking suggestions are drafts. They must read as something to take

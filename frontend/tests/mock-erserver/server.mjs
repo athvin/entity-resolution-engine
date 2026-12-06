@@ -2534,67 +2534,6 @@ const server = http.createServer((req, res) => {
       // payload, finds no `verdict`, and the route 502s. The system prompt is
       // the discriminator: it is the one part of the request that names the
       // task, and both callers set it from their own pure module.
-      // The profile narrative: prose, plus an optional trailing BLOCKING line
-      // the route splits off into draft suggestions.
-      //
-      // This arm also ASSERTS the redaction, which is the only place in the
-      // mock tier that can: the real prompt is built here, by the real
-      // `narratable`, so if a value-bearing field ever reaches it the reply
-      // below says so and the test that reads it fails. A mock that merely
-      // returned prose would be green while the feature shipped customer data.
-      if (
-        body.stream !== true &&
-        String(body.system ?? "").includes("You are reading a data profile")
-      ) {
-        const prompt = JSON.stringify(body.messages ?? []);
-        const leaked = ["top_values", "lex_min", "lex_max", "num_min", "num_max"].filter((f) =>
-          prompt.includes(f),
-        );
-        return send(res, 200, {
-          id: "msg_mock_profile_narrative",
-          type: "message",
-          role: "assistant",
-          model: String(body.model ?? "mock"),
-          content: [
-            {
-              type: "text",
-              text:
-                leaked.length > 0
-                  ? `REDACTION FAILED: the prompt carried ${leaked.join(", ")}`
-                  : "This corpus is 800 rows across three columns and is mostly complete.\n\nTwo things will hurt matching: one postcode value covers 31% of the rows, so blocking on it would put 248 records in a single block, and the email column holds four placeholder values that compare equal to each other.\n\nMap the placeholders to NULL at standardisation, and prefer email over postcode as the blocking key.\n\nBLOCKING: email, postcode + family_name",
-            },
-          ],
-          stop_reason: "end_turn",
-          stop_sequence: null,
-          usage: { input_tokens: 420, output_tokens: 180 },
-        });
-      }
-      if (body.stream !== true) {
-        const suggestions = {
-          suggestions: [
-            {
-              field: "addr_unit",
-              value: "Suite 410",
-              reason: "Unit is empty but the street address implies a multi-unit building.",
-            },
-            {
-              field: "birth_date",
-              value: "1970-01-01",
-              reason: "Already canonical — should be dropped as a no-op.",
-            },
-          ],
-        };
-        return send(res, 200, {
-          id: "msg_mock_enrich",
-          type: "message",
-          role: "assistant",
-          model: String(body.model ?? "mock"),
-          content: [{ type: "text", text: JSON.stringify(suggestions) }],
-          stop_reason: "end_turn",
-          stop_sequence: null,
-          usage: { input_tokens: 20, output_tokens: 30 },
-        });
-      }
       const hasToolResult = messages.some(
         (message) =>
           Array.isArray(message.content) &&
@@ -5987,6 +5926,41 @@ const server = http.createServer((req, res) => {
         drafted: true,
         yaml: 'blocking:\n  - { key_type: email_exact, expr: "email" }\ncomparisons:\n  email:\n    levels: [exact]\nthresholds:\n  review_low: 0.62\n  auto_merge: 0.96\n',
         summary: "Blocks on email, scores it exactly, conservative auto-merge at 0.96.",
+        model: "claude-opus-5-5",
+      });
+    }
+    // #1718: the profile narrative and enrichment, er-server's since the model
+    // calls moved there. The redaction and the allowlist are er-server's now,
+    // pinned by its own tests (`profile_narrative`, `er-ai`'s `enrich`), so
+    // these answer as er-server does after validation.
+    if (
+      (match = /^\/v1\/orgs\/([^/]+)\/datasets\/(?:[^/]+)\/profile\/explain$/.exec(path)) &&
+      req.method === "POST"
+    ) {
+      await readBody(req);
+      return send(res, 200, {
+        summary:
+          "This corpus is 800 rows across three columns and is mostly complete.\n\nTwo things will hurt matching: one postcode value covers 31% of the rows, so blocking on it would put 248 records in a single block, and the email column holds four placeholder values that compare equal to each other.\n\nMap the placeholders to NULL at standardisation, and prefer email over postcode as the blocking key.",
+        blocking: ["email", "postcode + family_name"],
+        abstention: null,
+        model: "claude-opus-5-5",
+      });
+    }
+    if (
+      (match = /^\/v1\/orgs\/([^/]+)\/datasets\/(?:[^/]+)\/golden-records\/([^/]+)\/enrich$/.exec(
+        path,
+      )) &&
+      req.method === "POST"
+    ) {
+      return send(res, 200, {
+        suggestions: [
+          {
+            field: "addr_unit",
+            value: "Suite 410",
+            reason: "Unit is empty but the street address implies a multi-unit building.",
+          },
+        ],
+        refused: false,
         model: "claude-opus-5-5",
       });
     }

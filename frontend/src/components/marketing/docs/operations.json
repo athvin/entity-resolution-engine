@@ -1509,6 +1509,17 @@
     "response": null
   },
   {
+    "id": "post_orgs_by_org_datasets_by_ds_golden_records_by_entity_id_enrich",
+    "method": "POST",
+    "path": "/v1/orgs/{org}/datasets/{ds}/golden-records/{entity_id}/enrich",
+    "role": "steward",
+    "params": ["org", "ds", "entity_id"],
+    "body": null,
+    "needs_body": false,
+    "summary": "propose fills and normalizations for one golden record",
+    "response": null
+  },
+  {
     "id": "post_orgs_by_org_datasets_by_ds_golden_records_by_entity_id_unmerge",
     "method": "POST",
     "path": "/v1/orgs/{org}/datasets/{ds}/golden-records/{entity_id}/unmerge",
@@ -1870,6 +1881,26 @@
     "body": { "type": "object" },
     "needs_body": false,
     "summary": "profile a corpus stage",
+    "response": null
+  },
+  {
+    "id": "post_orgs_by_org_datasets_by_ds_profile_explain",
+    "method": "POST",
+    "path": "/v1/orgs/{org}/datasets/{ds}/profile/explain",
+    "role": "viewer",
+    "params": ["org", "ds"],
+    "body": {
+      "type": "object",
+      "properties": {
+        "subject": { "type": "string" },
+        "source": { "type": "string" },
+        "tier": { "type": "integer" }
+      },
+      "required": ["subject", "tier"],
+      "additionalProperties": false
+    },
+    "needs_body": false,
+    "summary": "narrate a corpus stage's latest profile",
     "response": null
   },
   {

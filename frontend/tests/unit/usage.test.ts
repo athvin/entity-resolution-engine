@@ -69,8 +69,8 @@ describe("recording usage", () => {
   it("records nothing for a zero or negative measurement", async () => {
     // A call that consumed nothing is not an event; a row of zero would make
     // the event COUNT wrong while leaving the total right.
-    await usage.meter(ORG, "ai_enrich", 0);
-    await usage.meter(ORG, "ai_enrich", -10);
+    await usage.meter(ORG, "ai_assistant", 0);
+    await usage.meter(ORG, "ai_assistant", -10);
     const database = await db();
     expect(await database.select().from(schema.usageEvents)).toHaveLength(0);
   });
@@ -95,7 +95,17 @@ describe("summing usage for a window", () => {
   beforeEach(async () => {
     await usage.meter(ORG, "ai_assistant", 100, "claude-opus-5");
     await usage.meter(ORG, "ai_assistant", 40, "claude-opus-5");
-    await usage.meter(ORG, "ai_enrich", 25, "claude-opus-5");
+    // A row of a kind this app no longer emits — enrichment moved to er-server
+    // (#1718) — written directly, as rows from before the move still are read.
+    const database = await db();
+    await database.insert(schema.usageEvents).values({
+      id: crypto.randomUUID(),
+      org: ORG,
+      kind: "ai_enrich",
+      units: 25,
+      unit: "tokens",
+      detail: "claude-opus-5",
+    });
     await usage.meter("globex-dev", "ai_assistant", 9_999, "claude-opus-5");
   });
 

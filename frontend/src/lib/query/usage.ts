@@ -40,6 +40,8 @@ export function usageLabel(kind: string): string {
     survivorship_suggest: "Survivorship suggestions",
     config_author: "Config authoring",
     config_explain: "Rule explanations",
+    enrich: "Record enrichment",
+    profile_narrative: "Profile narratives",
     ai_profile_narrative: "Profile narratives",
   };
   return named[kind] ?? kind;
