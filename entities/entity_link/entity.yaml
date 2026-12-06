@@ -68,7 +68,7 @@ indexes:
   # stacking a second row saying the same thing. Per DATASET (#1670): entity
   # ids are lake-local. An index rather than only the in-table UNIQUE so live
   # stores get it from the baseline replay; it replaces
-  # `entity_links_org_pair_kind`, which a later release's contract fixup drops.
+  # `entity_links_org_pair_kind`, which fixup 0013 drops.
   - name: entity_links_dataset_pair_kind
     columns: [dataset_id, parent_entity_id, child_entity_id, kind]
     unique: true
