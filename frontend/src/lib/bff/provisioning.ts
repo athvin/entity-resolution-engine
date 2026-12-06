@@ -65,10 +65,30 @@ async function orgExists(actor: OperatorActor, org: string): Promise<boolean> {
 }
 
 /**
+ * The founder's choice at /welcome, as recorded on their registry row — the
+ * `entity_type` er-server provisions the workspace's default dataset as
+ * (#1721). Read from the row rather than passed in, so "Try again" asks for
+ * exactly what the first attempt did. `undefined` (an operator-provisioned
+ * row, which records none) leaves the body as it always was: er-server's
+ * default, `person`.
+ */
+async function foundedEntityType(org: string): Promise<"person" | "account" | undefined> {
+  const database = await db();
+  const [row] = await database
+    .select({ entityType: schema.orgsRegistry.foundedEntityType })
+    .from(schema.orgsRegistry)
+    .where(eq(schema.orgsRegistry.org, org))
+    .limit(1);
+  const chosen = row?.entityType;
+  return chosen === "person" || chosen === "account" ? chosen : undefined;
+}
+
+/**
  * A self-serve workspace's provisioning, every step idempotent, so the first
  * attempt and every "Try again" run the same code (#1402 step 4):
  *
- *   1. the org at er-server, created only if it does not exist yet;
+ *   1. the org at er-server, created only if it does not exist yet, as the
+ *      kind of data the founder chose (people or accounts);
  *   2. the sealed service keys, minted only if any role is missing;
  *   3. the founder's admin membership — only now, so no membership can ever
  *      point at an org that does not exist;
@@ -85,9 +105,10 @@ export async function provisionSelfServe(
   const database = await db();
   try {
     if (!(await orgExists(actor, input.org))) {
+      const entityType = await foundedEntityType(input.org);
       const created = await operatorFetch<ProvisionOut>(actor, "/v1/orgs", {
         method: "POST",
-        body: { name: input.org },
+        body: entityType ? { name: input.org, entity_type: entityType } : { name: input.org },
       });
       await database
         .update(schema.orgsRegistry)

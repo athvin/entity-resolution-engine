@@ -2763,6 +2763,14 @@ const server = http.createServer((req, res) => {
       const body = await readBody(req);
       const name = String(body.name ?? "");
       if (!/^[a-z0-9][a-z0-9_-]*$/.test(name)) return send(res, 422, { detail: "bad name" });
+      // The founder's choice (#1721): the default dataset is provisioned as
+      // that type, and anything but the two supported models is refused.
+      const entityType = body.entity_type ?? "person";
+      if (entityType !== "person" && entityType !== "account") {
+        return send(res, 422, {
+          detail: `entity_type must be 'person' or 'account', not '${String(entityType)}'`,
+        });
+      }
       if (name.startsWith("flaky-") && !state.failedOnce.has(name)) {
         state.failedOnce.add(name);
         return send(res, 503, { detail: "provisioning failed (mock: first attempt)" });
@@ -2777,6 +2785,7 @@ const server = http.createServer((req, res) => {
           created_at: "2026-09-26T09:00:00Z",
           resources: { duckdb_threads: 2, duckdb_memory_limit: "4GB" },
         };
+        state.datasets[name] = [{ ...mockDataset(state.orgs[name]), entity_type: entityType }];
         state.pollsUntilActive[name] = 2;
         state.metrics[name] = {
           records: 0,
@@ -2964,6 +2973,10 @@ const server = http.createServer((req, res) => {
         state.pollsUntilActive[org.name] = left;
         if (left <= 0) {
           org.state = "active";
+          // The real activate step takes the default dataset along with the org.
+          for (const row of state.datasets[org.name] ?? []) {
+            if (row.name === "default" && row.state === "provisioning") row.state = "active";
+          }
           const provision = (state.jobs[org.name] ?? []).find((job) => job.kind === "provision");
           if (provision) {
             provision.state = "succeeded";

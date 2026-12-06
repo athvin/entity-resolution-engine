@@ -1026,54 +1026,57 @@ struct DatasetCreated {
 /// The admin key is returned ONCE and never stored in plaintext — `issue_key`
 /// stores a hash, and this response is the only time the secret exists outside
 /// the caller's hands.
+///
+/// `entity_type` is the founder's choice (#1721): it picks the starter config
+/// and is the type the default dataset is born as.
 async fn provision_org(
     principal: &Principal,
     dsn: &str,
     profile: &provision::Profile,
     name: &str,
+    entity_type: er_config::EntityType,
 ) -> axum::response::Response {
     let plan = profile.plan(name);
-    // Read the starter config BEFORE touching the database: a missing or
+    // Read and vet the starter BEFORE touching the database: a missing or
     // unreadable template is an operator error, and discovering it after the org
     // row exists would leave a half-provisioned tenant behind.
-    let yaml = match provision::starter_config(&profile.config_template) {
-        Ok(yaml) => yaml,
-        Err(e) => return detail_err(StatusCode::INTERNAL_SERVER_ERROR, e),
+    let Starter {
+        template,
+        yaml,
+        config,
+    } = match starter_for(profile, entity_type) {
+        Ok(starter) => starter,
+        Err(r) => return *r,
     };
-    // And validate it, for the same reason `create_config_version` does: a
-    // starter config that cannot load would strand every tenant provisioned
-    // from this profile.
-    let config = match load_config_str(&yaml) {
-        Ok(c) => c,
-        Err(e) => {
-            return detail_err(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                format!(
-                    "the starter config {} does not load: {}",
-                    profile.config_template.display(),
-                    errfmt::chain(&e)
-                ),
-            );
-        }
-    };
-    let problems = config_check::config_reference_problems(&config);
-    if !problems.is_empty() {
-        return detail_err(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            format!(
-                // Same correction as the publish path below: these problems are
-                // no longer only about column names.
-                "the starter config {} is not valid: {}",
-                profile.config_template.display(),
-                problems.join("; ")
-            ),
-        );
-    }
+    let wanted = provision::entity_type_name(entity_type);
 
     let client = match connect_pg(dsn).await {
         Ok(c) => c,
         Err(r) => return *r,
     };
+    // `POST /v1/orgs` is an upsert, and a replay is answered as the first call
+    // was. A replay asking for the OTHER type cannot be: the default dataset's
+    // type is fixed for its life, and re-publishing the other starter over it
+    // would leave a config that every later publish refuses. Checked before
+    // anything is written, so a refused replay changes nothing.
+    match pg::get_org(&client, name).await {
+        Ok(Some(existing)) => match pg::get_dataset(&client, &existing.id, "default").await {
+            Ok(Some(ds)) if ds.entity_type != wanted => {
+                return detail_err(
+                    StatusCode::CONFLICT,
+                    format!(
+                        "org '{name}' already exists with a `{}` default dataset; it cannot be \
+                         provisioned again as `{wanted}`",
+                        ds.entity_type
+                    ),
+                );
+            }
+            Ok(_) => {}
+            Err(e) => return pg_err(e),
+        },
+        Ok(None) => {}
+        Err(e) => return pg_err(e),
+    }
     let _ = pg::set_actor(&client, &principal.actor).await;
 
     let env = plan.env_json();
@@ -1111,8 +1114,11 @@ async fn provision_org(
     };
 
     // The org's one dataset exists from its first moment rather than at the
-    // next boot's convergence sweep, so everything below can stamp it.
-    if let Err(e) = fixups::ensure_default_dataset_by_name(&client, name).await {
+    // next boot's convergence sweep, so everything below can stamp it — and
+    // it is born AS the requested type. Deriving the type from the active
+    // config, as the sweep does, cannot work here: v1 is published below, so
+    // the lookup would find nothing and answer `person` for every tenant.
+    if let Err(e) = fixups::ensure_default_dataset_as(&client, name, wanted).await {
         return detail_err(
             StatusCode::INTERNAL_SERVER_ERROR,
             format!("creating the default dataset: {e}"),
@@ -1136,7 +1142,7 @@ async fn provision_org(
         Ok(v) => v,
         Err(e) => return pg_err(e),
     };
-    if let Err(e) = provision::create_workspace(&plan, &profile.config_template) {
+    if let Err(e) = provision::create_workspace(&plan, &template) {
         return detail_err(StatusCode::INTERNAL_SERVER_ERROR, e);
     }
     // (org_id, org_name) — the two are adjacent `&str`s, so a swap compiles and
@@ -1180,7 +1186,11 @@ async fn provision_org(
         Some(name),
         None,
         "org.provision",
-        &json!({ "job_id": job.id, "mode": format!("{:?}", profile.mode).to_lowercase() }),
+        &json!({
+            "job_id": job.id,
+            "mode": format!("{:?}", profile.mode).to_lowercase(),
+            "entity_type": wanted,
+        }),
     )
     .await;
 
@@ -1199,6 +1209,73 @@ async fn provision_org(
         .into_response()
 }
 
+/// A starter config ready to provision from: where it came from, its text, and
+/// the config it loads as.
+struct Starter {
+    template: std::path::PathBuf,
+    yaml: String,
+    config: Config,
+}
+
+/// The profile's starter for `entity_type`, read and vetted — or the refusal.
+///
+/// - **None configured for the type** is a 503 naming the variable, the same
+///   answer an unconfigured profile gets: this deployment does not provision
+///   that kind of workspace yet. Never a fallback to the other type's starter
+///   — that fallback is exactly how a founder who chose accounts got people.
+/// - **Unreadable, unloadable or invalid** is a 500: an operator error that
+///   would strand every tenant provisioned from it.
+/// - **A starter whose own `entity_type` disagrees with its slot** is a 500
+///   too. Copied in, it would be a version 1 that contradicts its dataset,
+///   which every later publish refuses.
+fn starter_for(
+    profile: &provision::Profile,
+    entity_type: er_config::EntityType,
+) -> Result<Starter, Box<axum::response::Response>> {
+    let wanted = provision::entity_type_name(entity_type);
+    let var = provision::template_var(entity_type);
+    let Some(template) = profile.config_template_for(entity_type) else {
+        return Err(Box::new(detail_err(
+            StatusCode::SERVICE_UNAVAILABLE,
+            format!(
+                "auto-provisioning has no starter config for `{wanted}` workspaces (set {var})"
+            ),
+        )));
+    };
+    let fail = |msg: String| Box::new(detail_err(StatusCode::INTERNAL_SERVER_ERROR, msg));
+    let yaml = provision::starter_config(template).map_err(fail)?;
+    let config = load_config_str(&yaml).map_err(|e| {
+        fail(format!(
+            "the starter config {} does not load: {}",
+            template.display(),
+            errfmt::chain(&e)
+        ))
+    })?;
+    let declared = provision::entity_type_name(config.entity_type);
+    if declared != wanted {
+        return Err(fail(format!(
+            "the starter config {} declares entity_type `{declared}` but is configured as the \
+             `{wanted}` starter ({var})",
+            template.display()
+        )));
+    }
+    let problems = config_check::config_reference_problems(&config);
+    if !problems.is_empty() {
+        return Err(fail(format!(
+            // Same correction as the publish path: these problems are no
+            // longer only about column names.
+            "the starter config {} is not valid: {}",
+            template.display(),
+            problems.join("; ")
+        )));
+    }
+    Ok(Starter {
+        template: template.to_path_buf(),
+        yaml,
+        config,
+    })
+}
+
 /// Org-name rule from `OrgIn` (`api.py`): 1..=128 chars, first `[a-z0-9]`, rest
 /// `[a-z0-9_-]`.
 fn valid_org_name(s: &str) -> bool {
@@ -1214,6 +1291,12 @@ fn valid_org_name(s: &str) -> bool {
 #[derive(Deserialize)]
 struct OrgIn {
     name: String,
+    /// `person` (default) or `account`: what the org's default dataset
+    /// resolves, fixed for its life, and so which starter config
+    /// auto-provisioning copies in. Auto-provisioning only — a
+    /// bring-your-own registration (`config_path`) refuses it.
+    #[serde(default)]
+    entity_type: Option<String>,
     #[serde(default)]
     config_path: Option<String>,
     #[serde(default)]
@@ -1231,9 +1314,10 @@ struct OrgIn {
 
 /// Operator: create an org (`POST /v1/orgs`). The bring-your-own-config path
 /// (a `config_path` is given) upserts the org `active` and returns `{name}`.
-/// The auto-provisioning path (no `config_path`) needs the engine seed template
-/// and dispatcher, which aren't wired in this environment, so it reports the
-/// faithful 503 that Python raises as `ProvisioningNotConfigured`.
+/// The auto-provisioning path (no `config_path`) provisions from the declared
+/// profile — the starter for the optional `entity_type` (`person` or
+/// `account`, default `person`), which the default dataset is born as — and
+/// answers 503 when no profile, or no starter for that type, is configured.
 async fn create_org(
     principal: Principal,
     State(state): State<AppState>,
@@ -1249,6 +1333,30 @@ async fn create_org(
         )
             .into_response();
     }
+    // The founder's choice (#1721). Absent is `person`, which is what every
+    // org was before the choice existed.
+    let entity_type = match body.entity_type.as_deref() {
+        None => er_config::EntityType::Person,
+        Some(raw) => match provision::parse_entity_type(raw) {
+            Some(t) => t,
+            None => {
+                return detail_err(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    format!("entity_type must be 'person' or 'account', not '{raw}'"),
+                );
+            }
+        },
+    };
+    // A bring-your-own registration names its own config and lake, and its
+    // default dataset is converged from them; accepting a type here and not
+    // applying it would discard what the caller believes they asked for.
+    if body.entity_type.is_some() && body.config_path.is_some() {
+        return detail_err(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "entity_type applies to auto-provisioning; omit it when registering an org with \
+             its own config_path",
+        );
+    }
     let Some(dsn) = &state.dsn else {
         return (
             StatusCode::NOT_IMPLEMENTED,
@@ -1261,7 +1369,9 @@ async fn create_org(
         // the 503 — that branch was the only behaviour until D8, and keeping it
         // means an operator who has not opted in sees no change.
         return match (&state.provision, &state.provision_error) {
-            (Some(profile), _) => provision_org(&principal, dsn, profile, &body.name).await,
+            (Some(profile), _) => {
+                provision_org(&principal, dsn, profile, &body.name, entity_type).await
+            }
             // Switched on and misconfigured: say which variable, rather than
             // pretending provisioning is simply off.
             (None, Some(e)) => detail_err(
@@ -1843,12 +1953,12 @@ async fn create_dataset(
         );
     }
     let entity_type = body.entity_type.as_deref().unwrap_or("person");
-    if !matches!(entity_type, "person" | "account") {
+    let Some(typed) = provision::parse_entity_type(entity_type) else {
         return detail_err(
             StatusCode::UNPROCESSABLE_ENTITY,
             format!("entity_type must be 'person' or 'account', not '{entity_type}'"),
         );
-    }
+    };
     let Some(dsn) = &state.dsn else {
         return (
             StatusCode::NOT_IMPLEMENTED,
@@ -1895,8 +2005,20 @@ async fn create_dataset(
                 format!("dataset '{}' already exists in org '{org}'", body.name),
             );
         }
+        // The starter for the dataset's own type (#1721) — an account dataset
+        // used to be seeded with the person starter, a v1 contradicting its
+        // dataset. Vetted before anything is created.
+        let Starter {
+            template,
+            yaml: starter,
+            config: starter_config,
+        } = match starter_for(profile, typed) {
+            Ok(s) => s,
+            Err(r) => return *r,
+        };
+        let starter_hash = config_hash(&starter_config);
         let plan = profile.plan_dataset(&org, &body.name);
-        if let Err(e) = provision::create_workspace(&plan, &profile.config_template) {
+        if let Err(e) = provision::create_workspace(&plan, &template) {
             return detail_err(StatusCode::INTERNAL_SERVER_ERROR, e);
         }
         if matches!(profile.mode, provision::Mode::Local)
@@ -1904,22 +2026,6 @@ async fn create_dataset(
         {
             return detail_err(StatusCode::INTERNAL_SERVER_ERROR, e);
         }
-        let starter = match provision::starter_config(&profile.config_template) {
-            Ok(yaml) => yaml,
-            Err(e) => return detail_err(StatusCode::INTERNAL_SERVER_ERROR, e),
-        };
-        let starter_hash = match load_config_str(&starter) {
-            Ok(config) => config_hash(&config),
-            Err(e) => {
-                return detail_err(
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    format!(
-                        "the starter config template does not load: {}",
-                        errfmt::chain(&e)
-                    ),
-                );
-            }
-        };
         let ds_id = er_ids::new_v7();
         let _ = pg::set_actor(&client, &principal.actor).await;
         if let Err(e) = er_entities::dataset::create::ensure(

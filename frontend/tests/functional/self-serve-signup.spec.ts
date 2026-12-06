@@ -46,6 +46,12 @@ test.describe("founding a workspace", () => {
       memberships: { org: string; role: string }[];
     };
     expect(session.memberships).toContainEqual({ org: slug, role: "admin" });
+    // The founder chose accounts, so the workspace holds accounts (#1721).
+    const datasets = await page.request.get(`/api/orgs/${slug}/datasets`);
+    expect(datasets.ok()).toBe(true);
+    expect(await datasets.json()).toContainEqual(
+      expect.objectContaining({ name: "default", entity_type: "account" }),
+    );
   });
 
   test("a failed provisioning says so, and Try again finishes the same workspace", async ({

@@ -57,11 +57,18 @@ export DROP_DIR="${STATE_DIR}/drop"
 #
 # `local` because this stack's lake is a catalog file plus a data directory;
 # the `postgres` mode (a per-tenant `er_t_<org>` catalog database plus an S3
-# prefix) is what an AWS environment sets. The starter config is the committed
-# test fixture, which is the config the seeded tenant already runs.
+# prefix) is what an AWS environment sets.
+#
+# One starter config per entity type (#1721): a founder who chooses accounts
+# at /welcome, or an admin creating an account dataset, gets the account
+# starter. The person starter is the committed test fixture, the config the
+# seeded tenant already runs; the account one is the fixture coherent with
+# the account model. `ER_PROVISION_CONFIG_TEMPLATE` (no suffix) is still read
+# as the person starter when `_PERSON` is unset.
 export ER_PROVISION_MODE="local"
 export ER_PROVISION_ROOT="${STATE_DIR}/tenants"
-export ER_PROVISION_CONFIG_TEMPLATE="${REPO_ROOT}/rust/crates/er-cli/tests/fixtures/test.yaml"
+export ER_PROVISION_CONFIG_TEMPLATE_PERSON="${REPO_ROOT}/rust/crates/er-cli/tests/fixtures/test.yaml"
+export ER_PROVISION_CONFIG_TEMPLATE_ACCOUNT="${REPO_ROOT}/fixtures/static/acct_10/config.yaml"
 export ER_PROVISION_ENV_JSON="{\"ER_DUCKDB_THREADS\":\"2\",\"ER_MODEL_PATH\":\"${STATE_DIR}/engine/model_test_v1.json\",\"ER_TF_PATH\":\"${STATE_DIR}/engine/model_test_v1.tf.csv\",\"ER_LEXICON_PATH\":\"${STATE_DIR}/engine/nickname_variants.csv\",\"ER_MODEL_VERSION\":\"v0001\",\"ER_TF_SNAPSHOT_ID\":\"01JWMDTFSNAP00000000000001\"}"
 
 # --- BFF (Next.js server side) ---------------------------------------------

@@ -1,6 +1,8 @@
 //! Tenant auto-provisioning (D8) over a real Postgres (behind `ER_TEST_PG_DSN`):
 //! the `POST /v1/orgs` auto branch, the `provision` job that finishes the work,
-//! and the unconfigured 503 that was the only behaviour before this. Run with:
+//! the unconfigured 503 that was the only behaviour before this, and the
+//! founder's choice of people or accounts reaching the default dataset
+//! (#1721). Run with:
 //!   ER_TEST_PG_DSN='host=localhost port=5433 user=er password=er dbname=er' \
 //!     cargo test -p er-server --test pg_provision
 //!
@@ -25,6 +27,9 @@ use crate::common;
 use crate::executor_harness;
 
 const TEST_YAML: &str = include_str!("../../er-cli/tests/fixtures/test.yaml");
+/// The account starter: the account fixture coherent with the account model,
+/// the same file the dev stack provisions accounts from.
+const ACCOUNT_YAML: &str = include_str!("../../../../fixtures/static/acct_10/config.yaml");
 
 fn op(method: &str, uri: &str, body: Body) -> Request<Body> {
     Request::builder()
@@ -108,6 +113,7 @@ async fn provisioning_a_tenant_end_to_end() {
             mode: Mode::Local,
             root: root.clone(),
             config_template: template.clone(),
+            account_config_template: None,
             maint_dsn: None,
             data_template: None,
             env_extra: serde_json::from_str(r#"{"ER_DUCKDB_THREADS":"2"}"#).unwrap(),
@@ -244,6 +250,7 @@ async fn provisioning_a_tenant_end_to_end() {
             mode: Mode::Local,
             root: root.clone(),
             config_template: template.clone(),
+            account_config_template: None,
             maint_dsn: None,
             data_template: None,
             env_extra: serde_json::from_str(r#"{"ER_DUCKDB_THREADS":"2"}"#).unwrap(),
@@ -304,5 +311,174 @@ async fn provisioning_a_tenant_end_to_end() {
         eprintln!("skipping the provision-job phase (set DEDUPE_E2E_DUCKLAKE=1 to run)");
     }
 
+    entity_types(&client, &dsn, &router, &root, &template).await;
+
     let _ = std::fs::remove_dir_all(&root);
+}
+
+/// POST a body to `/v1/orgs` as the operator; the status and the `detail`.
+async fn post_org(router: &axum::Router, body: &str) -> (StatusCode, String) {
+    let resp = router
+        .clone()
+        .oneshot(op("POST", "/v1/orgs", Body::from(body.to_string())))
+        .await
+        .unwrap();
+    let status = resp.status();
+    let detail = json_body(resp).await["detail"]
+        .as_str()
+        .unwrap_or_default()
+        .to_string();
+    (status, detail)
+}
+
+/// The type `org`'s default dataset was born as.
+async fn default_type(client: &tokio_postgres::Client, org: &str) -> String {
+    let row = pg::get_org(client, org).await.unwrap().unwrap();
+    pg::get_dataset(client, &row.id, "default")
+        .await
+        .unwrap()
+        .expect("the default dataset exists from the org's first moment")
+        .entity_type
+}
+
+/// #1721: the founder's choice of people or accounts reaches the default
+/// dataset. Each case gets its own org name, so none inherits another's state.
+///
+/// `person_only` is phase 3's router, whose profile names a person starter
+/// only — every profile configured before the split looks like that.
+async fn entity_types(
+    client: &tokio_postgres::Client,
+    dsn: &str,
+    person_only: &axum::Router,
+    root: &std::path::Path,
+    person_template: &std::path::Path,
+) {
+    let account_template = root.join("starter-account.yaml");
+    std::fs::write(&account_template, ACCOUNT_YAML).unwrap();
+    let profile = |account: Option<std::path::PathBuf>| {
+        app(
+            AppState::with_pg("op-secret".to_string(), dsn.to_string()).with_provision(Ok(Some(
+                Profile {
+                    mode: Mode::Local,
+                    root: root.to_path_buf(),
+                    config_template: person_template.to_path_buf(),
+                    account_config_template: account,
+                    maint_dsn: None,
+                    data_template: None,
+                    env_extra: serde_json::Map::new(),
+                },
+            ))),
+        )
+    };
+    let both = profile(Some(account_template.clone()));
+
+    // No entity_type is today's behaviour: phase 3's org is a person org.
+    assert_eq!(default_type(client, "acme").await, "person");
+
+    // ---- accounts asked for: an account dataset, from the account starter --
+    let (status, detail) = post_org(&both, r#"{"name":"globex","entity_type":"account"}"#).await;
+    assert_eq!(status, StatusCode::CREATED, "{detail}");
+    assert_eq!(
+        default_type(client, "globex").await,
+        "account",
+        "a founder who chose accounts gets an account workspace"
+    );
+    assert_eq!(
+        std::fs::read_to_string(root.join("globex/config.yaml")).unwrap(),
+        ACCOUNT_YAML,
+        "the account starter is what lands on disk"
+    );
+    let globex = pg::get_org(client, "globex").await.unwrap().unwrap();
+    let ds = pg::get_dataset(client, &globex.id, "default")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        ds.active_config_version,
+        Some(1),
+        "the account starter is published as the account dataset's v1"
+    );
+
+    // ---- people asked for, explicitly: as if nothing were asked ------------
+    let (status, detail) = post_org(&both, r#"{"name":"hooli","entity_type":"person"}"#).await;
+    assert_eq!(status, StatusCode::CREATED, "{detail}");
+    assert_eq!(default_type(client, "hooli").await, "person");
+    assert_eq!(
+        std::fs::read_to_string(root.join("hooli/config.yaml")).unwrap(),
+        TEST_YAML
+    );
+
+    // ---- an unknown type is a 422, and creates nothing ---------------------
+    let (status, detail) =
+        post_org(&both, r#"{"name":"initech","entity_type":"organisation"}"#).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{detail}");
+    assert!(detail.contains("organisation"), "{detail}");
+    assert!(pg::get_org(client, "initech").await.unwrap().is_none());
+
+    // ---- a replay asking for the other type is refused, and changes nothing
+    let (status, detail) = post_org(&both, r#"{"name":"globex","entity_type":"person"}"#).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{detail}");
+    assert_eq!(default_type(client, "globex").await, "account");
+    // ...while a replay asking for the same type is the idempotent upsert.
+    let (status, detail) = post_org(&both, r#"{"name":"globex","entity_type":"account"}"#).await;
+    assert_eq!(status, StatusCode::CREATED, "{detail}");
+
+    // ---- entity_type is auto-provisioning's; bring-your-own refuses it -----
+    let (status, detail) = post_org(
+        &both,
+        r#"{"name":"byo","entity_type":"account","config_path":"/configs/byo.yaml"}"#,
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{detail}");
+    assert!(pg::get_org(client, "byo").await.unwrap().is_none());
+
+    // ---- no account starter configured: refused, never the person one -----
+    let (status, detail) = post_org(
+        person_only,
+        r#"{"name":"umbrella","entity_type":"account"}"#,
+    )
+    .await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{detail}");
+    assert!(
+        detail.contains("ER_PROVISION_CONFIG_TEMPLATE_ACCOUNT"),
+        "the refusal names the variable to set, got {detail:?}"
+    );
+    assert!(pg::get_org(client, "umbrella").await.unwrap().is_none());
+
+    // ---- a starter in the wrong slot is the operator's error, said so ------
+    let misfiled = profile(Some(person_template.to_path_buf()));
+    let (status, detail) =
+        post_org(&misfiled, r#"{"name":"vandelay","entity_type":"account"}"#).await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{detail}");
+    assert!(
+        detail.contains("declares entity_type `person`")
+            && detail.contains("ER_PROVISION_CONFIG_TEMPLATE_ACCOUNT"),
+        "{detail}"
+    );
+    assert!(pg::get_org(client, "vandelay").await.unwrap().is_none());
+
+    // ---- a tenant admin's account dataset gets the account starter too -----
+    //
+    // The dataset auto path read the one template whatever the type, so an
+    // account dataset's v1 was the person starter. `hooli` is a person org;
+    // its account dataset must still start from accounts.
+    assert!(
+        pg::set_org_state(client, "hooli", "active", "provisioning")
+            .await
+            .unwrap()
+    );
+    let resp = both
+        .clone()
+        .oneshot(op(
+            "POST",
+            "/v1/orgs/hooli/datasets",
+            Body::from(r#"{"name":"crm","entity_type":"account"}"#),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::ACCEPTED);
+    assert_eq!(
+        std::fs::read_to_string(root.join("hooli/crm/config.yaml")).unwrap(),
+        ACCOUNT_YAML
+    );
 }

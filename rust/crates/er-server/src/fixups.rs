@@ -541,6 +541,15 @@ pub(crate) async fn ensure_default_dataset_for(
         }
         None => "person",
     };
+    ensure_default_dataset_typed(client, org, entity_type).await
+}
+
+/// The ensure itself, with the entity type decided by the caller.
+async fn ensure_default_dataset_typed(
+    client: &impl tokio_postgres::GenericClient,
+    org: &OrgSeed,
+    entity_type: &str,
+) -> Result<(), SchemaError> {
     er_entities::dataset::create::ensure(
         client,
         &er_ids::new_v7(),
@@ -557,6 +566,27 @@ pub(crate) async fn ensure_default_dataset_for(
         &org.state,
     )
     .await?;
+    Ok(())
+}
+
+/// [`ensure_default_dataset_for`] by org name, born AS `entity_type` — the
+/// auto-provisioning entry (#1721). Provisioning converges the dataset before
+/// it publishes the starter as v1, so the active-config lookup would find
+/// nothing and answer `person` for every tenant; the caller knows the type of
+/// the starter it is about to publish and says so. ON CONFLICT DO NOTHING like
+/// every ensure: an existing default dataset keeps the type it was born with.
+pub(crate) async fn ensure_default_dataset_as(
+    client: &Client,
+    name: &str,
+    entity_type: &str,
+) -> Result<(), SchemaError> {
+    if let Some(org) = er_entities::org::read::by_name(client, name)
+        .await?
+        .into_iter()
+        .next()
+    {
+        ensure_default_dataset_typed(client, &OrgSeed::from(org), entity_type).await?;
+    }
     Ok(())
 }
 

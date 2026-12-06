@@ -1038,7 +1038,30 @@ impl ControlTask<PgClient> for CreateCatalog {
             ))
         })?;
         let plan = profile.plan(&org.name);
-        crate::provision::create_workspace(&plan, &profile.config_template)
+        // The starter for the type the org's default dataset was born as
+        // (#1721), so a workspace the request side did not get to finish
+        // writing is completed with the config it published, not the person
+        // one. An org predating datasets has none and is a person org.
+        let entity_type = match crate::pg::get_dataset(ctx.client, &org.id, "default").await {
+            Ok(Some(d)) => crate::provision::parse_entity_type(&d.entity_type)
+                .unwrap_or(er_config::EntityType::Person),
+            Ok(None) => er_config::EntityType::Person,
+            Err(e) => {
+                return Err(TaskError::Failed(
+                    er_errors::ErError::stage_failure(format!("reading the default dataset: {e}"))
+                        .with_class(er_errors::ErrorClass::TransientIo),
+                ));
+            }
+        };
+        let template = profile.config_template_for(entity_type).ok_or_else(|| {
+            TaskError::Failed(er_errors::ErError::config(format!(
+                "auto-provisioning has no starter config for `{}` workspaces on this dispatcher \
+                 ({})",
+                crate::provision::entity_type_name(entity_type),
+                crate::provision::template_var(entity_type)
+            )))
+        })?;
+        crate::provision::create_workspace(&plan, template)
             .map_err(|e| TaskError::Failed(er_errors::ErError::config(e)))?;
         match profile.mode {
             crate::provision::Mode::Local => crate::provision::create_local_lake(&plan)
