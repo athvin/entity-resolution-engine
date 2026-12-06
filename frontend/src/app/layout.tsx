@@ -1,8 +1,10 @@
 import type { Metadata, Viewport } from "next";
+import { CANONICAL_ORIGIN } from "@/lib/site/routes";
 import "./globals.css";
 import { Providers } from "./providers";
 
 export const metadata: Metadata = {
+  metadataBase: new URL(CANONICAL_ORIGIN),
   title: { default: "DupeZero", template: "%s · DupeZero" },
   description: "Entity resolution, explained — golden records, duplicates, and reviews.",
 };

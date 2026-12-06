@@ -7,6 +7,12 @@ import { joinableInvites } from "@/lib/auth/join";
 import { PENDING_IDENTITY_COOKIE, readPendingIdentity } from "@/lib/auth/pending-identity";
 import { selfServeSignupEnabled } from "@/lib/auth/signup-flags";
 
+export const metadata = {
+  title: "Join a workspace",
+  robots: { index: false },
+  referrer: "no-referrer" as const,
+};
+
 /**
  * /join — a Google account joining workspaces that invited its email (#1400).
  *

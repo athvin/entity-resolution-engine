@@ -485,12 +485,16 @@ resource "aws_lb_listener" "http_redirect" {
 #     fired on a legitimate request, per #921's acceptance.
 #
 # Capacity: the ACL's 1500 WCU default ceiling against 25 (IP reputation) +
-# 700 (Common) + 200 (KnownBadInputs) + 2 apiece for the six rate rules (the
-# five paths, and the API hostname since #1527) = 937.
+# 700 (Common) + 200 (KnownBadInputs) + 2 apiece for each rate rule.
 
 locals {
   # One shape for every path rule; only name, path and limit vary.
   waf_rate_rules = {
+    site_analytics = {
+      priority = 32
+      path     = "/api/site-analytics"
+      limit    = 300
+    }
     login = {
       priority = 10
       path     = "/api/auth/login"

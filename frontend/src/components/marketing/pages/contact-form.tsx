@@ -24,7 +24,12 @@ export function ContactForm() {
   }
 
   return (
-    <form onSubmit={openDraft} className="grid max-w-xl gap-5" data-testid="contact-form">
+    <form
+      method="post"
+      onSubmit={openDraft}
+      className="grid max-w-xl gap-5"
+      data-testid="contact-form"
+    >
       <div className="grid gap-2">
         <Label htmlFor={id}>Message (optional)</Label>
         <textarea
@@ -32,7 +37,7 @@ export function ContactForm() {
           rows={5}
           maxLength={2000}
           aria-describedby={id + "-hint"}
-          className="border-muted-foreground bg-background focus-visible:ring-ring rounded-md border px-3 py-2 text-sm focus-visible:ring-2 focus-visible:outline-none"
+          className="border-muted-foreground bg-background focus-visible:ring-ring rounded-md border px-3 py-2 text-base focus-visible:ring-2 focus-visible:outline-none sm:text-sm"
         />
         <p id={id + "-hint"} className="text-muted-foreground text-sm">
           Describe what you need in up to 2,000 characters. Leave out customer records, passwords

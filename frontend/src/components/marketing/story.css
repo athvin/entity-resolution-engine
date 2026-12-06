@@ -31,6 +31,7 @@
   --story-container-surface: color-mix(in oklch, var(--muted) 30%, transparent);
   --story-corrected: #087443;
 }
+.marketing-site.dark,
 .dark .marketing-site {
   --story-glow-opacity: 0.22;
   --story-flag: #ff9b91;

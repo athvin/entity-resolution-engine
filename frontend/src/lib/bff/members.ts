@@ -1,6 +1,6 @@
 import "server-only";
 import { createHash, randomBytes } from "node:crypto";
-import { and, eq, isNotNull, isNull, sql } from "drizzle-orm";
+import { and, eq, gte, isNotNull, isNull, sql } from "drizzle-orm";
 import { ulid } from "ulidx";
 
 import { db, schema, type Db } from "@/lib/db";
@@ -305,30 +305,46 @@ export async function createPasswordReset(
   email: string,
 ): Promise<{ token: string; userId: string } | null> {
   const database = await db();
-  const rows = await database
-    .select({ id: schema.users.id })
-    .from(schema.users)
-    .where(
-      and(
-        eq(schema.users.email, email.trim().toLowerCase()),
-        isNull(schema.users.disabledAt),
-        // A Google-only account has no password to reset (#1398): no token is
-        // minted, and the caller's answer is the same 202 as for an unknown
-        // address, so the request cannot reveal which kind of account it is.
-        isNotNull(schema.users.passwordHash),
-      ),
-    )
-    .limit(1);
-  const user = rows[0];
-  if (!user) return null; // the caller still answers 202 — no account enumeration
-  const token = newToken();
-  await database.insert(schema.passwordResets).values({
-    id: ulid().toLowerCase(),
-    userId: user.id,
-    tokenHash: hashToken(token),
-    expiresAt: new Date(Date.now() + RESET_HOURS * 60 * 60 * 1000),
+  return database.transaction(async (tx) => {
+    const rows = await tx
+      .select({ id: schema.users.id })
+      .from(schema.users)
+      .where(
+        and(
+          eq(schema.users.email, email.trim().toLowerCase()),
+          isNull(schema.users.disabledAt),
+          // A Google-only account has no password to reset (#1398): no token is
+          // minted, and the caller's answer is the same 202 as for an unknown
+          // address, so the request cannot reveal which kind of account it is.
+          isNotNull(schema.users.passwordHash),
+        ),
+      )
+      .limit(1)
+      .for("update");
+    const user = rows[0];
+    if (!user) return null; // the caller still answers 202 — no account enumeration
+    // Serialize requests for the same mailbox across pods. A retry gets the
+    // usual 202 while the first link is on its way, including during the cooldown.
+    const [recent] = await tx
+      .select({ id: schema.passwordResets.id })
+      .from(schema.passwordResets)
+      .where(
+        and(
+          eq(schema.passwordResets.userId, user.id),
+          gte(schema.passwordResets.createdAt, new Date(Date.now() - 60_000)),
+        ),
+      )
+      .limit(1);
+    if (recent) return null;
+    const token = newToken();
+    await tx.insert(schema.passwordResets).values({
+      id: ulid().toLowerCase(),
+      userId: user.id,
+      tokenHash: hashToken(token),
+      expiresAt: new Date(Date.now() + RESET_HOURS * 60 * 60 * 1000),
+    });
+    return { token, userId: user.id };
   });
-  return { token, userId: user.id };
 }
 
 export function resetLink(token: string): string {

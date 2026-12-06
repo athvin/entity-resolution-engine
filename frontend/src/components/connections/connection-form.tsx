@@ -144,6 +144,7 @@ export function ConnectionForm({ org }: { org: string }) {
       </CardHeader>
       <CardContent className="p-4 pt-2 lg:p-6 lg:pt-2">
         <form
+          method="post"
           className="flex flex-col gap-4"
           onSubmit={(event) => {
             event.preventDefault();

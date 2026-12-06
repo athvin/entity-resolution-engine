@@ -100,6 +100,7 @@ export const RULES = [
 const UNAUTHENTICATED_DIRS = {
   auth: "login, logout and password reset — how a session is obtained in the first place",
   invites: "the token in the URL is the credential; a session does not exist yet",
+  "site-analytics": "accepts only a consented, same-origin count of a known public page",
   "csp-report": "the browser posts these with no credentials, and the pre-login ones matter most",
   widget: "O11's embeddable widget: a signed, record-scoped, expiring token is the credential",
   openapi:

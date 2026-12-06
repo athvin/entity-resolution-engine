@@ -3,6 +3,12 @@ import { connection } from "next/server";
 import { RequestResetForm } from "@/components/auth/request-reset-form";
 import { googleSsoEnabled } from "@/lib/auth/google-sso";
 
+export const metadata = {
+  title: "Request a password reset",
+  robots: { index: false },
+  referrer: "no-referrer" as const,
+};
+
 /**
  * /reset — request a reset link. A server component so the "Signed up with
  * Google?" line appears only where Google sign-in is actually offered (#1398,

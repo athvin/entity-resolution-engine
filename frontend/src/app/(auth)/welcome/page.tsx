@@ -9,6 +9,12 @@ import { joinableInvites } from "@/lib/auth/join";
 import { PENDING_IDENTITY_COOKIE, readPendingIdentity } from "@/lib/auth/pending-identity";
 import { selfServeSignupEnabled } from "@/lib/auth/signup-flags";
 
+export const metadata = {
+  title: "Set up your workspace",
+  robots: { index: false },
+  referrer: "no-referrer" as const,
+};
+
 /**
  * /welcome — a founder: a verified Google account with no invite and no
  * account, offered a workspace of their own (#1400; provisioning is #1402, the
