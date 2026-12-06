@@ -1,10 +1,20 @@
 # Operational metrics have closed dimensions in er-obs/src/registry.rs. OTelLib
 # is injected by awsemf even with NoDimensionRollup; every query includes it.
 locals {
+  # `page` is the #1637 rule applied per signal. A Pending runner pod past ten
+  # minutes is a customer's run stuck on capacity. The queue age is not yet a
+  # page: it counts jobs delayed on purpose (a purge's seven-day grace, a
+  # resumed job's original `created_at`), so it fires on a dataset delete
+  # (#1744). It stays declared, with no actions, until that is fixed.
   age_signals = {
-    queue   = { metric = "er.jobs.queue.oldest_age", threshold = 900, name = "queue-oldest", title = "Oldest queued job (seconds, includes backoff)", action = "Inspect dispatcher readiness, job backoff, concurrency and runner capacity." }
-    pending = { metric = "er.pods.pending.oldest_age", threshold = 600, name = "pod-pending", title = "Oldest Pending runner pod (seconds)", action = "Inspect pod scheduling, image pulls, node capacity and account vCPU quotas." }
+    queue   = { metric = "er.jobs.queue.oldest_age", threshold = 900, name = "queue-oldest", page = false, title = "Oldest queued job (seconds, includes backoff)", action = "Inspect dispatcher readiness, job backoff, concurrency and runner capacity." }
+    pending = { metric = "er.pods.pending.oldest_age", threshold = 600, name = "pod-pending", page = true, title = "Oldest Pending runner pod (seconds)", action = "Inspect pod scheduling, image pulls, node capacity and account vCPU quotas." }
   }
+
+  # Where a paging alarm publishes: er-alerts in prod, nowhere in dev. A dev
+  # alarm keeps its state and history for the console and /health-sweep, and
+  # emails nobody (#1637).
+  page_actions = var.page_topic_arn == null ? [] : [var.page_topic_arn]
   age_widgets = [for index, key in ["queue", "pending"] : {
     type = "metric", x = index * 12, y = 46, width = 12, height = 6
     properties = {
@@ -73,56 +83,19 @@ resource "aws_cloudwatch_dashboard" "operations" {
     [{ type = "metric", x = 0, y = 52, width = 24, height = 6, properties = {
       title   = "Successful managed-pod snapshots / minute (expected about 2)", region = var.region, view = "timeSeries", period = 60, stat = "Sum"
       metrics = [[var.metric_namespace, "er.pods.snapshots", "OTelLib", "er-obs"]]
+    } }],
+    [{ type = "metric", x = 0, y = 58, width = 24, height = 6, properties = {
+      title   = "EC2 Spot interruption warnings / hour (account-wide; was alarmed above 5 until #1637)", region = var.region, view = "timeSeries", period = 3600, stat = "Sum"
+      metrics = [["AWS/Events", "MatchedEvents", "RuleName", aws_cloudwatch_event_rule.spot_interruption.name]]
     } }]
   ) })
 }
 
-resource "aws_cloudwatch_metric_alarm" "queue_depth" {
-  alarm_name          = "er-${var.environment}-queue-backlog"
-  alarm_description   = "At least ${var.queue_threshold} jobs have waited for 15 minutes. Inspect dispatcher readiness, per-class concurrency, pod capacity and job backoff. Includes scheduled delays; confirm service rate before changing capacity."
-  comparison_operator = "GreaterThanOrEqualToThreshold"
-  threshold           = var.queue_threshold
-  evaluation_periods  = 3
-  datapoints_to_alarm = 3
-  treat_missing_data  = "notBreaching"
-  namespace           = var.metric_namespace
-  metric_name         = "er.jobs.queue.total"
-  dimensions          = { OTelLib = "er-obs" }
-  period              = 300
-  statistic           = "Minimum"
-  alarm_actions       = [var.alerts_topic_arn]
-  ok_actions          = [var.alerts_topic_arn]
-}
-
-resource "aws_cloudwatch_metric_alarm" "pod_failure" {
-  for_each            = toset(["oom", "evicted"])
-  alarm_name          = "er-${var.environment}-pod-${each.key}"
-  alarm_description   = "A runner ${each.key} was confirmed in the last five minutes. Inspect the task's durable termination reason and resource class; check memory, ephemeral storage and node disruption before retrying."
-  comparison_operator = "GreaterThanThreshold"
-  threshold           = 0
-  evaluation_periods  = 1
-  treat_missing_data  = "notBreaching"
-  dynamic "metric_query" {
-    for_each = { for n, class in local.classes : "p${n}" => class }
-    content {
-      id = metric_query.key
-      metric {
-        namespace   = var.metric_namespace
-        metric_name = "er.pods.failures"
-        dimensions  = { resource_class = metric_query.value, reason = each.key, OTelLib = "er-obs" }
-        period      = 300
-        stat        = "Sum"
-      }
-    }
-  }
-  metric_query {
-    id          = "total"
-    expression  = "SUM([FILL(p0,0),FILL(p1,0),FILL(p2,0),FILL(p3,0)])"
-    return_data = true
-  }
-  alarm_actions = [var.alerts_topic_arn]
-  ok_actions    = [var.alerts_topic_arn]
-}
+# Removed by #1637, both dashboard-only now: the queue backlog (100 jobs for
+# fifteen minutes, which this system has never approached; the depth chart
+# shows it) and the runner OOM and eviction alarms (a task that dies of either
+# retries, and one that keeps failing reaches attempt_failure_rate, which is
+# the signal a customer feels; the failures chart shows each one).
 
 resource "aws_cloudwatch_metric_alarm" "snapshot_missing" {
   alarm_name          = "er-${var.environment}-operational-snapshot-missing"
@@ -137,8 +110,8 @@ resource "aws_cloudwatch_metric_alarm" "snapshot_missing" {
   evaluation_periods  = 3
   datapoints_to_alarm = 3
   treat_missing_data  = "breaching"
-  alarm_actions       = [var.alerts_topic_arn]
-  ok_actions          = [var.alerts_topic_arn]
+  alarm_actions       = local.page_actions
+  ok_actions          = local.page_actions
 }
 
 
@@ -156,8 +129,8 @@ resource "aws_cloudwatch_metric_alarm" "age" {
   evaluation_periods  = 1
   datapoints_to_alarm = 1
   treat_missing_data  = "notBreaching"
-  alarm_actions       = [var.alerts_topic_arn]
-  ok_actions          = [var.alerts_topic_arn]
+  alarm_actions       = each.value.page ? local.page_actions : []
+  ok_actions          = each.value.page ? local.page_actions : []
 }
 
 resource "aws_cloudwatch_metric_alarm" "pod_snapshot_missing" {
@@ -173,11 +146,11 @@ resource "aws_cloudwatch_metric_alarm" "pod_snapshot_missing" {
   evaluation_periods  = 3
   datapoints_to_alarm = 3
   treat_missing_data  = "breaching"
-  alarm_actions       = [var.alerts_topic_arn]
-  ok_actions          = [var.alerts_topic_arn]
+  alarm_actions       = local.page_actions
+  ok_actions          = local.page_actions
 }
 
-# --- #877: the three standalone alarms that need no cost model -------------
+# --- #877: the standalone signals that need no cost model -----------------
 
 # Attempt failure rate: failed / (failed + done) over an hour, summed across
 # classes. Ten is the alarm's metric-query ceiling, which is why no_op and
@@ -211,35 +184,24 @@ resource "aws_cloudwatch_metric_alarm" "attempt_failure_rate" {
     expression  = "IF((FILL(f0,0)+FILL(f1,0)+FILL(f2,0)+FILL(f3,0)+FILL(d0,0)+FILL(d1,0)+FILL(d2,0)+FILL(d3,0)) >= ${var.failure_rate_min_attempts}, (FILL(f0,0)+FILL(f1,0)+FILL(f2,0)+FILL(f3,0)) / (FILL(f0,0)+FILL(f1,0)+FILL(f2,0)+FILL(f3,0)+FILL(d0,0)+FILL(d1,0)+FILL(d2,0)+FILL(d3,0)), 0)"
     return_data = true
   }
-  alarm_actions = [var.alerts_topic_arn]
-  ok_actions    = [var.alerts_topic_arn]
+  alarm_actions = local.page_actions
+  ok_actions    = local.page_actions
 }
 
 # Spot interruptions: the account's EC2 Spot interruption warnings, counted by
 # the rule's own MatchedEvents. Every spot instance here is a Karpenter runner
 # node, so this is how "spot is cheap enough to tolerate" gets checked rather
 # than trusted. The rule needs no target; matching is what is measured.
+#
+# Charted on the dashboard, not alarmed (#1637). A runner task survives an
+# interruption, so a high rate is a NodePool tuning question for whoever reads
+# the chart, not something a customer notices. The rule matches account-wide,
+# so dev's and prod's charts show the same events.
 resource "aws_cloudwatch_event_rule" "spot_interruption" {
   name        = "er-${var.environment}-spot-interruption"
-  description = "EC2 Spot interruption warnings, counted for the spot-interruption alarm."
+  description = "EC2 Spot interruption warnings, counted for the operations dashboard's spot chart."
   event_pattern = jsonencode({
     source        = ["aws.ec2"]
     "detail-type" = ["EC2 Spot Instance Interruption Warning"]
   })
-}
-
-resource "aws_cloudwatch_metric_alarm" "spot_interruptions" {
-  alarm_name          = "er-${var.environment}-spot-interruptions"
-  alarm_description   = "More than ${var.spot_interruptions_threshold} EC2 Spot interruption warnings in an hour. Runner tasks survive one (do-not-disrupt pods are reclaimed under, then relaunched), but a sustained rate means the spot pools are a poor fit: widen the NodePools' instance families or move a class to on-demand."
-  namespace           = "AWS/Events"
-  metric_name         = "MatchedEvents"
-  dimensions          = { RuleName = aws_cloudwatch_event_rule.spot_interruption.name }
-  statistic           = "Sum"
-  period              = 3600
-  comparison_operator = "GreaterThanThreshold"
-  threshold           = var.spot_interruptions_threshold
-  evaluation_periods  = 1
-  treat_missing_data  = "notBreaching"
-  alarm_actions       = [var.alerts_topic_arn]
-  ok_actions          = [var.alerts_topic_arn]
 }

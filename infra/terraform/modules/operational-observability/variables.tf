@@ -7,13 +7,10 @@ variable "region" {
 variable "metric_namespace" {
   type = string
 }
-variable "alerts_topic_arn" {
-  type = string
-}
-variable "queue_threshold" {
-  type        = number
-  default     = 100
-  description = "Page on this many waiting jobs sustained for 15 minutes; tune against observed arrival and service rates."
+variable "page_topic_arn" {
+  type        = string
+  default     = null
+  description = "The SNS topic a paging alarm publishes to: er-alerts in prod. Null in dev, where every alarm keeps its state and emails nobody (#1637)."
 }
 variable "failure_rate_threshold" {
   type        = number
@@ -24,9 +21,4 @@ variable "failure_rate_min_attempts" {
   type        = number
   default     = 4
   description = "Finished attempts an hour must hold before the failure rate can page, so one failure out of one never does."
-}
-variable "spot_interruptions_threshold" {
-  type        = number
-  default     = 5
-  description = "Page when more EC2 Spot interruption warnings than this arrive in an hour."
 }

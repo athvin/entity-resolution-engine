@@ -166,6 +166,15 @@ cannot drift that way again.
 
 What the shape of that table means, which is the part worth carrying:
 
+- **An alarm emails someone only if a customer would notice and someone has
+  to act (#1637).** Prod alarms that pass that rule publish to `er-alerts`.
+  Every dev alarm, and the prod alarms that fail it but still earn a history
+  (the span-export wedge detectors, and the queue age until #1744), have **no
+  actions at all**: their state is for the console and `health-sweep`. Signals
+  that are neither, like the cost roll-up's five scalars, are charts (the
+  `er-cost` dashboard), not alarms. So the table counts alarms, not pages.
+  Read what pages live, rather than from a list here:
+  `aws cloudwatch describe-alarms --query 'MetricAlarms[?length(AlarmActions)>`0`].AlarmName'`.
 - **There are two notification paths, not one, and they are deliberately not
   merged.** Metric alarms publish to an SNS topic with an email subscription;
   the Budgets email the same address directly. `alerts.tf` explains why they stay
