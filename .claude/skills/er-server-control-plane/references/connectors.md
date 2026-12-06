@@ -197,8 +197,10 @@ no approval, and Salesforce is never a file destination.
   queued row whose job died reads as failed in the journal.
 - **Identity.** The pod assumes the customer's role with the connection's
   external id through `connections::s3_client`. A host-identity connection
-  (#1606's operator ingest) is refused as a destination. Until #1662 grants
-  the deployed roles `sts:AssumeRole`, every real delivery fails `access`.
+  (#1606's operator ingest) is refused as a destination. The deployed runner
+  roles hold `sts:AssumeRole` on another account's role, only with an
+  external id (#1662, `envs/<env>/pod_identity.tf`), so a delivery reaches a
+  role whose trust policy names this deployment. Otherwise it fails `access`.
 - **Transports.** `Transport` (head / put / copy / delete) is the seam SFTP
   (#1015) or HTTPS implement; keys, journal, manifest and protocol are shared.
   The S3 transport is proven against RustFS in `tests/s3_delivery.rs`.
