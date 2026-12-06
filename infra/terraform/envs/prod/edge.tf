@@ -460,6 +460,11 @@ resource "aws_lb_listener" "http_redirect" {
 #                        admin onboarding a team.
 #   - sso              — the login rule's twin: a sign-in is two requests here
 #                        (start, callback), so the same budget per address.
+#   - signup           — each request can create a tenant (#1402). The create
+#                        route only: the founder then polls /signup/status
+#                        once a second, and counting that would block them
+#                        mid-provisioning. 20 per 5 minutes is a person's
+#                        retries, not a factory.
 #
 # Managed rule groups (#921), in two grades:
 #
@@ -480,8 +485,8 @@ resource "aws_lb_listener" "http_redirect" {
 #     fired on a legitimate request, per #921's acceptance.
 #
 # Capacity: the ACL's 1500 WCU default ceiling against 25 (IP reputation) +
-# 700 (Common) + 200 (KnownBadInputs) + 2 apiece for the five rate rules (the
-# four paths, and the API hostname since #1527) = 935.
+# 700 (Common) + 200 (KnownBadInputs) + 2 apiece for the six rate rules (the
+# five paths, and the API hostname since #1527) = 937.
 
 locals {
   # One shape for every path rule; only name, path and limit vary.
@@ -505,6 +510,11 @@ locals {
       priority = 15
       path     = "/api/auth/sso/"
       limit    = 100
+    }
+    signup = {
+      priority = 25
+      path     = "/api/auth/signup/workspace"
+      limit    = 20
     }
   }
 }

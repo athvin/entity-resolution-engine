@@ -175,14 +175,28 @@ export const passwordResets = erweb.table(
 
 /** Every org provisioned or registered through the UI; the super-admin directory joins
  * this with erserver's GET /v1/orgs. */
-export const orgsRegistry = erweb.table("orgs_registry", {
-  org: text("org").primaryKey(),
-  displayName: text("display_name").notNull(),
-  provisionedByUser: text("provisioned_by_user"),
-  provisionJobId: text("provision_job_id"),
-  registeredAt: timestamp("registered_at", { withTimezone: true }).notNull().defaultNow(),
-  notes: text("notes"),
-});
+export const orgsRegistry = erweb.table(
+  "orgs_registry",
+  {
+    org: text("org").primaryKey(),
+    displayName: text("display_name").notNull(),
+    provisionedByUser: text("provisioned_by_user"),
+    provisionJobId: text("provision_job_id"),
+    registeredAt: timestamp("registered_at", { withTimezone: true }).notNull().defaultNow(),
+    notes: text("notes"),
+    /** Self-serve signup (#1402): the Google `sub` that founded this workspace.
+     * NULL for every workspace an operator provisioned. Unique, which is what
+     * holds "one self-serve workspace per person" against concurrent submits. */
+    foundedBySubject: text("founded_by_subject"),
+    /** What the founder chose to resolve: `person` or `account`. */
+    foundedEntityType: text("founded_entity_type"),
+    /** Self-serve provisioning's own state: `provisioning` until every step is
+     * done, `failed` when one did not finish (and "Try again" re-runs them),
+     * `ready` after. NULL for operator-provisioned workspaces. */
+    provisionState: text("provision_state"),
+  },
+  (table) => [uniqueIndex("orgs_registry_founded_by_subject_idx").on(table.foundedBySubject)],
+);
 
 /** AES-256-GCM-encrypted erserver API keys the BFF mints per org and role.
  * The one-time admin key from provisioning is displayed once and never stored. */

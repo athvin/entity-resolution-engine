@@ -17,9 +17,19 @@ export async function requireSuperAdmin(): Promise<Identity> {
   return identity;
 }
 
-/** Call erserver with the operator token (console reads/writes only). */
+/**
+ * Who an operator-token call is made on behalf of: a signed-in identity (the
+ * console), or — for self-serve signup (#1402), where no session exists yet —
+ * the founder's verified email. Only the email travels, as `x-acting-user`.
+ */
+export interface OperatorActor {
+  readonly user: { readonly email: string };
+}
+
+/** Call erserver with the operator token (console reads/writes, and self-serve
+ * provisioning's server-side steps). */
 export async function operatorFetch<T>(
-  identity: Identity,
+  identity: OperatorActor,
   path: string,
   options: { method?: string; body?: unknown; searchParams?: URLSearchParams } = {},
 ): Promise<T> {
@@ -60,7 +70,7 @@ export async function operatorFetch<T>(
  * Mint the BFF's three service keys for an org and seal them into the vault.
  * The one-time admin key from provisioning is never stored — these are ours.
  */
-export async function mintServiceKeys(identity: Identity, org: string): Promise<void> {
+export async function mintServiceKeys(identity: OperatorActor, org: string): Promise<void> {
   const database = await db();
   const key = Buffer.from(env().ERWEB_CREDENTIAL_KEY, "base64");
   for (const role of ["viewer", "steward", "admin"] as const) {

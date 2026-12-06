@@ -3,7 +3,8 @@ import { redirect } from "next/navigation";
 import { connection } from "next/server";
 
 import { AuthFrame } from "@/components/shell/auth-frame";
-import { Card, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { WelcomeForm } from "@/components/auth/welcome-form";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { joinableInvites } from "@/lib/auth/join";
 import { PENDING_IDENTITY_COOKIE, readPendingIdentity } from "@/lib/auth/pending-identity";
 import { selfServeSignupEnabled } from "@/lib/auth/signup-flags";
@@ -32,9 +33,12 @@ export default async function WelcomePage() {
         <CardHeader className="space-y-2 text-center">
           <CardTitle className="text-2xl">Set up your workspace</CardTitle>
           <CardDescription data-testid="welcome-email">
-            Signed in with Google as {identity.email}.
+            Free for up to 200 records. Signed in as {identity.email}.
           </CardDescription>
         </CardHeader>
+        <CardContent>
+          <WelcomeForm email={identity.email} />
+        </CardContent>
       </Card>
     </AuthFrame>
   );
