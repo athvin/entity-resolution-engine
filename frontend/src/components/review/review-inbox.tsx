@@ -272,11 +272,13 @@ export function ReviewInbox({ org, isSteward }: { org: string; isSteward: boolea
   });
   // Constant for a snapshot, so the first page is the answer.
   const unscoredHidden = inbox.data?.pages[0]?.unscored_hidden ?? 0;
-  const resolve = useResolveReview(org, ds);
   const bulk = useBulkResolve(org, ds);
   const [cursor, setCursor] = useState(0);
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
   const [lastResult, setLastResult] = useState<{ applyJob: string | null } | null>(null);
+  const resolve = useResolveReview(org, ds, () => {
+    setLastResult({ applyJob: null });
+  });
   const [selectingAll, setSelectingAll] = useState<number | null>(null);
   const [selectionNote, setSelectionNote] = useState<string | null>(null);
   const [pendingBulk, setPendingBulk] = useState<Resolution | null>(null);
@@ -387,14 +389,7 @@ export function ReviewInbox({ org, isSteward }: { org: string; isSteward: boolea
       // button carrying the attribute as well would count one press twice.
       // After the early return, so a disabled-path press records nothing.
       recordAction(REVIEW_ACTIONS[resolution], source);
-      resolve.mutate(
-        { reviewId: active.id, resolution },
-        {
-          onSuccess: () => {
-            setLastResult({ applyJob: null });
-          },
-        },
-      );
+      resolve.mutate({ reviewId: active.id, resolution });
       setCursor((position) => Math.max(0, Math.min(position, rows.length - 2)));
     },
     [active, isSteward, resolve, rows.length],

@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Route } from "@playwright/test";
 
 import { DS, login, ORG, PASSWORD, USERS } from "./helpers";
 
@@ -41,23 +41,27 @@ test.describe("authentication", () => {
   test("a stalled sign-in times out and lets the user retry", async ({ page }) => {
     await page.goto("/login");
     await page.clock.install();
-    let attempts = 0;
-    await page.route("**/api/auth/login", (route) => {
-      attempts += 1;
-      if (attempts === 1) return;
-      return route.continue();
-    });
+    const stalled = Promise.withResolvers<Route>();
+    await page.route(
+      "**/api/auth/login",
+      (route) => {
+        stalled.resolve(route);
+      },
+      { times: 1 },
+    );
     await page.getByLabel("Email").fill(USERS.steward);
     await page.getByLabel("Password").fill(PASSWORD);
-    const request = page.waitForRequest("**/api/auth/login");
     await page.getByTestId("login-submit").click();
-    await request;
+    const firstAttempt = await stalled.promise;
     await expect(page.getByTestId("login-submit")).toHaveText("Signing in…");
     await page.clock.fastForward(15_001);
     await expect(page.getByTestId("login-error")).toHaveText("sign-in timed out — try again");
     await expect(page.getByTestId("login-submit")).toBeEnabled();
+    await firstAttempt.abort();
     await page.clock.resume();
+    const retry = page.waitForResponse("**/api/auth/login");
     await page.getByTestId("login-submit").click();
+    expect((await retry).status()).toBe(200);
     await expect(page).toHaveURL(new RegExp(`/${ORG}/${DS}/dashboard$`));
   });
 

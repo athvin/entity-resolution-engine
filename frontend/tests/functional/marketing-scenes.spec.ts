@@ -5,6 +5,11 @@ import { CHAPTERS } from "../../src/components/marketing/chapters";
 import { framesSettled } from "./helpers";
 import { recordAnimations, seenAnimations } from "./motion";
 
+// macOS WebKit uses Option-Tab to include links and buttons in keyboard navigation.
+function nextControlKey(browserName: string) {
+  return browserName === "webkit" && process.platform === "darwin" ? "Alt+Tab" : "Tab";
+}
+
 test.describe("marketing scenes and cuts", () => {
   // The next-chapter button walks CHAPTERS, and a section the list forgets is
   // skipped without a sound. So the list is held to the page: every story
@@ -529,7 +534,7 @@ test.describe("/features/matching", () => {
       expect(await deskHeight(page)).toBe(height);
     });
 
-    test("maps from the keyboard alone", async ({ page }) => {
+    test("maps from the keyboard alone", async ({ page, browserName }) => {
       await page.goto("/features/matching");
       const desk = page.getByTestId("mapping-desk");
       const web = desk.getByRole("button", { name: /^Web,/ });
@@ -542,7 +547,7 @@ test.describe("/features/matching", () => {
       const domain = desk.getByRole("button", { name: /^Domain:/ });
       for (let step = 0; step < 20; step += 1) {
         if (await domain.evaluate((node) => node === document.activeElement)) break;
-        await page.keyboard.press("Tab");
+        await page.keyboard.press(nextControlKey(browserName));
       }
       await expect(domain).toBeFocused();
       await page.keyboard.press("Enter");
@@ -1736,6 +1741,7 @@ test.describe("the home audit", () => {
   // Focus follows the work, so nothing strands the keyboard.
   test("AI decides within the policy, the person decides the rest, all from the keyboard", async ({
     page,
+    browserName,
   }) => {
     await page.goto("/");
     const audit = page.getByTestId("marketing-audit");
@@ -1757,9 +1763,9 @@ test.describe("the home audit", () => {
 
     const merge = audit.getByRole("button", { name: "Merge", exact: true });
     const keep = audit.getByRole("button", { name: "Keep separate" });
-    await page.keyboard.press("Tab");
+    await page.keyboard.press(nextControlKey(browserName));
     await expect(merge).toBeFocused();
-    await page.keyboard.press("Tab");
+    await page.keyboard.press(nextControlKey(browserName));
     await expect(keep).toBeFocused();
     await page.keyboard.press("Enter");
     await expect(audit).toHaveAttribute("data-scene", "called");
