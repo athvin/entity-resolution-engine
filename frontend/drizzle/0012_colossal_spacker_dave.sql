@@ -1,0 +1,1 @@
+ALTER TABLE "erweb"."sessions" ADD COLUMN "absolute_expiry" boolean DEFAULT false NOT NULL;

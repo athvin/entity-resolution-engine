@@ -79,6 +79,10 @@ export interface GoogleClaims {
   /** The Workspace domain, or null for a consumer account. */
   readonly hd: string | null;
   readonly name: string | null;
+  /** Always true here — an unverified address is refused before claims exist —
+   * and carried anyway so the staff test (#1401) checks it itself rather than
+   * trusting every caller to have. */
+  readonly emailVerified: boolean;
 }
 
 export type SsoOutcome =
@@ -263,6 +267,7 @@ export async function completeGoogleSignIn(
       email: claims.email.trim().toLowerCase(),
       hd: typeof claims.hd === "string" && claims.hd ? claims.hd.toLowerCase() : null,
       name: typeof claims.name === "string" && claims.name.trim() ? claims.name.trim() : null,
+      emailVerified: claims.email_verified,
     },
   };
 }

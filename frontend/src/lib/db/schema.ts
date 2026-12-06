@@ -105,6 +105,10 @@ export const sessions = erweb.table(
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     lastSeenAt: timestamp("last_seen_at", { withTimezone: true }).notNull().defaultNow(),
     expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    /** The expiry never slides (#1401). Set on a session a `google_domain`
+     * super admin rides, so it dies a fixed time after it was created however
+     * active it is — Google does not tell us when someone leaves. */
+    absoluteExpiry: boolean("absolute_expiry").notNull().default(false),
     // Impersonation state lives on the session row so it is enforced on every
     // proxied request, not just at render time (design doc §2.3).
     impersonatingOrg: text("impersonating_org"),

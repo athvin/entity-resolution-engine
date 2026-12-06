@@ -171,7 +171,9 @@ signup (#1402). Nothing else in §2.2 moves.
 > workspace (#1402). A member is recognised by an invite link **or** by a verified email
 > matching a **pending invite** — never by matching an existing account, so the
 > no-auto-linking rule below stands unchanged. Staff is a verified Google account whose `hd`
-> claim and email domain are both `dupezero.com` (#1401). The first-sign-in router (#1400)
+> claim and email domain are both `dupezero.com` (#1401): granted only to a password-less
+> account, re-checked on every Google sign-in, and ridden on a 12-hour absolute session — see
+> the security skill's `authn-session.md`. The first-sign-in router (#1400)
 > applies these in a fixed order. Where the list below says "no auto-provisioning", read it
 > through this amendment.
 
