@@ -2,13 +2,19 @@
 # is injected by awsemf even with NoDimensionRollup; every query includes it.
 locals {
   # `page` is the #1637 rule applied per signal. A Pending runner pod past ten
-  # minutes is a customer's run stuck on capacity. The queue age is not yet a
-  # page: it counts jobs delayed on purpose (a purge's seven-day grace, a
-  # resumed job's original `created_at`), so it fires on a dataset delete
-  # (#1744). It stays declared, with no actions, until that is fixed.
+  # minutes is a customer's run stuck on capacity. A job the dispatcher could
+  # claim but has not for fifteen minutes is a customer's run that never
+  # starts (#1744): the gauge counts only due jobs held by neither the writer
+  # lock nor the org cap, so a purge's grace or a job waiting its turn adds
+  # nothing.
+  #
+  # `minutes` is how many consecutive breaching minutes page. The queue needs
+  # three because a job released from a hold shows its whole held time for
+  # the one snapshot before the next claim takes it: snapshots are 30s apart,
+  # claims at most 5s, so a real stall persists and a release does not.
   age_signals = {
-    queue   = { metric = "er.jobs.queue.oldest_age", threshold = 900, name = "queue-oldest", page = false, title = "Oldest queued job (seconds, includes backoff)", action = "Inspect dispatcher readiness, job backoff, concurrency and runner capacity." }
-    pending = { metric = "er.pods.pending.oldest_age", threshold = 600, name = "pod-pending", page = true, title = "Oldest Pending runner pod (seconds)", action = "Inspect pod scheduling, image pulls, node capacity and account vCPU quotas." }
+    queue   = { metric = "er.jobs.queue.oldest_age", threshold = 900, minutes = 3, name = "queue-oldest", page = true, title = "Oldest claimable job, since due (seconds)", action = "Inspect dispatcher readiness and claim errors; a job held only by an unreleased remote attempt means reconciliation is stuck." }
+    pending = { metric = "er.pods.pending.oldest_age", threshold = 600, minutes = 1, name = "pod-pending", page = true, title = "Oldest Pending runner pod (seconds)", action = "Inspect pod scheduling, image pulls, node capacity and account vCPU quotas." }
   }
 
   # Where a paging alarm publishes: er-alerts in prod, nowhere in dev. A dev
@@ -118,7 +124,7 @@ resource "aws_cloudwatch_metric_alarm" "snapshot_missing" {
 resource "aws_cloudwatch_metric_alarm" "age" {
   for_each            = local.age_signals
   alarm_name          = "er-${var.environment}-${each.value.name}"
-  alarm_description   = "${each.value.title} exceeds ${each.value.threshold} seconds. ${each.value.action} Require the matching snapshot heartbeat before treating a quiet chart as healthy."
+  alarm_description   = "${each.value.title} exceeds ${each.value.threshold} seconds for ${each.value.minutes} consecutive minute(s). ${each.value.action} Require the matching snapshot heartbeat before treating a quiet chart as healthy."
   namespace           = var.metric_namespace
   metric_name         = each.value.metric
   dimensions          = { OTelLib = "er-obs" }
@@ -126,8 +132,8 @@ resource "aws_cloudwatch_metric_alarm" "age" {
   period              = 60
   comparison_operator = "GreaterThanThreshold"
   threshold           = each.value.threshold
-  evaluation_periods  = 1
-  datapoints_to_alarm = 1
+  evaluation_periods  = each.value.minutes
+  datapoints_to_alarm = each.value.minutes
   treat_missing_data  = "notBreaching"
   alarm_actions       = each.value.page ? local.page_actions : []
   ok_actions          = each.value.page ? local.page_actions : []
