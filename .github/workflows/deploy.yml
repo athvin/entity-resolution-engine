@@ -163,7 +163,7 @@ jobs:
           # that always abstains, which is worse than no check because it
           # looks like one.
           fetch-depth: 0
-      - uses: aws-actions/configure-aws-credentials@61815dcd50bd041e203e49132bacad1fd04d2708 # v5.1.1
+      - uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
         with:
           # The OIDC subject is pinned to `ref:refs/heads/main`
           # (infra/terraform/modules/github-oidc). A `workflow_run` workflow
@@ -351,7 +351,7 @@ jobs:
           ref: ${{ env.DEPLOY_SHA }}
           # Full history for the staleness guard — same reason as dev.
           fetch-depth: 0
-      - uses: aws-actions/configure-aws-credentials@61815dcd50bd041e203e49132bacad1fd04d2708 # v5.1.1
+      - uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
         with:
           # er-ci-deploy-prod, created by envs/prod/ci-deploy.tf (#929) and
           # applied BEFORE this job first ran — the ordering dev set. The OIDC

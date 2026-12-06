@@ -23,7 +23,7 @@ const envSchema = z.object({
   ERWEB_DATABASE_URL: z.string().min(1),
   ERWEB_SESSION_SECRET: z.string().min(32),
   ERWEB_CREDENTIAL_KEY: z.string().refine((value) => Buffer.from(value, "base64").length === 32, {
-    message: "ERWEB_CREDENTIAL_KEY must be 32 bytes of base64 (openssl rand -base64 32)",
+    error: "ERWEB_CREDENTIAL_KEY must be 32 bytes of base64 (openssl rand -base64 32)",
   }),
   ANTHROPIC_API_KEY: z.string().optional(),
   /** Test seam: the mock tier points this at a scripted /v1/messages. */

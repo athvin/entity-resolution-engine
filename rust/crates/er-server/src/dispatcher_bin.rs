@@ -48,6 +48,13 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
     // an in-cluster identity. Absent, this dispatcher does not claim — there
     // is nothing left to execute a job with (#645).
     let (executor, watch_frames) = crate::executor::from_env(&dsn).await;
-    dispatcher::run_loop(&client, &http, &term, executor, watch_frames).await?;
+    Box::pin(dispatcher::run_loop(
+        &client,
+        &http,
+        &term,
+        executor,
+        watch_frames,
+    ))
+    .await?;
     Ok(())
 }

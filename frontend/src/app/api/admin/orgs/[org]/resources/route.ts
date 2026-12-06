@@ -13,7 +13,7 @@ const resourcesSchema = z
       .optional(),
   })
   .refine((body) => body.duckdb_threads !== undefined || body.duckdb_memory_limit !== undefined, {
-    message: "provide duckdb_threads and/or duckdb_memory_limit",
+    error: "provide duckdb_threads and/or duckdb_memory_limit",
   });
 
 interface Resources {

@@ -12,7 +12,7 @@ const verifySchema = z
     attribute: z.string().min(1).optional(),
   })
   .refine((v) => (v.record_key ?? "") !== "" || (v.record_keys?.length ?? 0) > 0, {
-    message: "record_key or a non-empty record_keys is required",
+    error: "record_key or a non-empty record_keys is required",
   });
 
 /** Steward: retract a verification — the row or cell stops counting as
