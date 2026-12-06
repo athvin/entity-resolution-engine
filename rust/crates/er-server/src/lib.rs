@@ -1953,14 +1953,15 @@ async fn create_dataset(
             Ok(v) => v,
             Err(e) => return pg_err(e),
         };
+        // Published on THIS dataset (#1671). This called the statement
+        // directly with the ORG id in the dataset slot: two adjacent `&str`s,
+        // so it compiled, matched no row, and the discarded row count hid it —
+        // every auto-provisioned dataset's active starter stayed a draft with
+        // no `published_at`. The shared helper is what the org path uses; it
+        // repoints the dataset in the same call, and leaves the org's mirror
+        // alone because this is never the default dataset.
         if let Err(e) =
-            er_entities::config_version::update::publish(&client, Some("C"), &org_row.id, version)
-                .await
-        {
-            return pg_err(e);
-        }
-        if let Err(e) =
-            er_entities::dataset::update::set_active_config(&client, version, &ds_id).await
+            pg::publish_config_version(&client, &org, &ds_id, version, Some("C"), false).await
         {
             return pg_err(e);
         }
