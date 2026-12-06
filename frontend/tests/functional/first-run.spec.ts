@@ -22,10 +22,12 @@ function project(): string {
   return test.info().project.name;
 }
 
-/** Unique to the project and to the attempt: a CI retry that reused an
- * address would find that person already a member, and fail on that. */
+/** Unique to the project and to the attempt (a CI retry, or a local
+ * `--repeat-each`): one that reused an address would find that person
+ * already a member, and fail on that rather than on the journey. */
 function attempt(): string {
-  return `${project()}.r${String(test.info().retry)}`;
+  const { retry, repeatEachIndex } = test.info();
+  return `${project()}.r${String(retry)}.e${String(repeatEachIndex)}`;
 }
 
 function address(label: string): string {
@@ -134,12 +136,14 @@ test.describe("the first-run offer", () => {
     const second = await elsewhere.newPage();
     const email = address("skipper");
     await chooseGoogleAccount(elsewhere, { sub: `sub-${email}`, email, name: "skipper" });
-    await second.goto("/api/auth/sso/google/start");
-    // The shell's own read of the state, in this browser: dismissed.
+    // One navigation, straight back to the workspace, so the shell's read in
+    // this browser is the only one and nothing navigates away from it.
     const read = second.waitForResponse((response) =>
       response.url().includes(`/api/me/onboarding?org=${org}`),
     );
-    await second.goto(`/${org}/${DS}/dashboard`);
+    await second.goto(
+      `/api/auth/sso/google/start?next=${encodeURIComponent(`/${org}/${DS}/dashboard`)}`,
+    );
     expect(((await (await read).json()) as Read).onboarding?.dismissedAt).toBeTruthy();
     await expect(second.getByTestId("dashboard")).toBeVisible();
     await expect(offer(second)).toHaveCount(0);
