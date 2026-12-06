@@ -110,6 +110,11 @@ export default function ProductPage() {
           morph
           items={[
             {
+              title: "Data prep",
+              body: "Profiles every delivery as it lands and finds the values that will trip matching. Try cleanup rules on the real values, and see what each one changes before you publish it.",
+              href: "/features/data-prep",
+            },
+            {
               title: "Matching",
               body: "Tidies names, emails, phone numbers and addresses, then compares the fields you choose, with rules you control and a model that learns from your data.",
               href: "/features/matching",

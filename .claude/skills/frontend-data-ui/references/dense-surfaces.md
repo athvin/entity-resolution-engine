@@ -45,7 +45,7 @@ surface can be linked, bookmarked or restored by the back button:
 
 ### Semantic tables
 
-Files under `frontend/src` rendering a `<table>` element: **34**.
+Files under `frontend/src` rendering a `<table>` element: **35**.
 Tabular data gets a real `<table>`; the records browser's grid-of-rows is
 what virtualization costs, not the house pattern to copy by default.
 <!-- END GENERATED: dense-surface-facts -->

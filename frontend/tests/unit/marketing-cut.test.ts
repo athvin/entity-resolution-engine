@@ -27,7 +27,7 @@ describe("the card that opens into its page", () => {
   // transition: the grid's cards must each lead somewhere different.
   it("gives every /product card its own name", () => {
     const links = productCardLinks();
-    expect(links).toHaveLength(4);
+    expect(links).toHaveLength(5);
     expect(new Set(links.map(morphName)).size).toBe(links.length);
   });
 

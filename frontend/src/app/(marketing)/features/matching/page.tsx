@@ -1,3 +1,5 @@
+import Link from "next/link";
+
 import {
   Bullets,
   CardGrid,
@@ -144,7 +146,14 @@ export default function MatchingPage() {
         id="cleanup"
         title="Clean the values before comparing them."
         intro={
-          <p>Each record keeps its original values. The cleaned copies are used to compare.</p>
+          <p>
+            Each record keeps its original values. The cleaned copies are used to compare. Where a
+            source needs more, write your own cleanup rules and try them on its values first:{" "}
+            <Link className="story-text-link" href="/features/data-prep">
+              Data prep
+            </Link>
+            .
+          </p>
         }
       >
         <Bullets
@@ -243,6 +252,7 @@ export default function MatchingPage() {
       />
       <Related
         links={[
+          { href: "/features/data-prep", label: "Data prep" },
           { href: "/features/review", label: "Review" },
           { href: "/features/golden-records", label: "Golden records" },
           { href: "/resources/matching-rules-explained", label: "Matching rules, explained" },

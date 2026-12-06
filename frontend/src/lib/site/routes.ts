@@ -49,6 +49,7 @@ export const CANONICAL_ORIGIN = "https://dupezero.com";
 export const MARKETING_PATHS: readonly string[] = [
   "/",
   "/product",
+  "/features/data-prep",
   "/features/matching",
   "/features/review",
   "/features/golden-records",

@@ -78,6 +78,14 @@ const SCREENS: {
     },
   },
   {
+    name: "feature-data-prep",
+    path: "/features/data-prep",
+    anonymous: true,
+    ready: async (page) => {
+      await expect(page.getByTestId("prep-desk")).toBeVisible();
+    },
+  },
+  {
     name: "feature-matching",
     path: "/features/matching",
     anonymous: true,
