@@ -96,12 +96,6 @@ job instead — `terraform plan` is the worked example.
 |---|---|---|---|
 | `regenerate` | regenerate visual baselines | 45 | `always` |
 
-### `frontend-e2e.yml`
-
-| Job | Status-check context | Timeout | Condition |
-|---|---|---|---|
-| `tier` | full-stack tier (kind) | 120 | `always` |
-
 ### `frontend-experiments.yml`
 
 | Job | Status-check context | Timeout | Condition |

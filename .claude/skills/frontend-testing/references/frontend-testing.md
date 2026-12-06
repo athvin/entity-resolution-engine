@@ -462,12 +462,11 @@ seed plus every spec took about 10 more. On a laptop `up` with the image
 already built took about 5 min, and the seed about 10. A cold image build on a
 laptop is its own cost; see below.
 
-`.github/workflows/frontend-e2e.yml` runs the same command on `ubuntu-latest`.
-It runs on dispatch, which is the release button, and on pull requests that
-change the tier itself. It is never a required check. It exists because the
-specs carry 5 s expectations against real reads, and a laptop shared with other
-builds cannot judge those. The first local run had the host's load average near
-100, one metrics read took 5.6–10 s, and the failures were on time, not on data.
+Running the same command in CI on dispatch is #1795. It would be the release
+button, and a clean place to judge the specs' 5 s expectations against real
+reads, which a laptop shared with other builds cannot do. The first local run
+had the host's load average near 100, one metrics read took 5.6–10 s, and the
+failures were on time, not on data.
 
 What it stands up, and what each piece is for:
 
@@ -875,3 +874,13 @@ unexpected file in that diff is itself a finding.
   on the dependabot branches and on main. A side effect of this program, fixed
   here rather than by raising the timeout. npm stays at 5 — those PRs do not
   compile Rust.
+- 2026-12-06 — **The full-stack tier runs on kind** (#1761). Since #645 the
+  host stack ran no job, so the seed never settled and all five specs were
+  blocked. `make frontend-e2e` now stands the er-platform chart up in its own
+  kind cluster (`scripts/frontend-dev/fullstack-kind.sh`, through
+  `scripts/kind_env.sh`), seeds it, builds the app and runs the specs from the
+  host. Four spec assertions were updated. Two follow UI that changed while
+  the tier was dark. Two are cold first reads, given the budget their specs
+  already used for the same reason. The seeded tenant's catalog moved to
+  Postgres to route around #1742. Gate: on a fresh cluster, 24 passed, 0
+  failed, 8 skipped, each skip naming its reason.
