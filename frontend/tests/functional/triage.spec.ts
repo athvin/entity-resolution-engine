@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page, type Route } from "@playwright/test";
 
 import { DS, login, triageOrg, USERS } from "./helpers";
 import { recordAnimations, seenAnimations } from "./motion";
@@ -18,6 +18,27 @@ test.describe("steward triage", () => {
     await openInbox(page, testInfo.project.name);
     await expect(page.getByTestId("decision-panel")).toBeVisible();
 
+    // Hold the first two writes so the first response lands after the next
+    // keyboard decision is already pending.
+    const saved = new Set<string>();
+    page.on("response", (response) => {
+      if (
+        response.ok() &&
+        response.request().method() === "POST" &&
+        response.url().endsWith("/resolve")
+      ) {
+        saved.add(response.url());
+      }
+    });
+    const first = Promise.withResolvers<Route>();
+    const second = Promise.withResolvers<Route>();
+    let received = 0;
+    const resolutions = "**/reviews/*/resolve";
+    await page.route(resolutions, (route) => {
+      if (received++ === 0) first.resolve(route);
+      else second.resolve(route);
+    });
+
     for (let index = 0; index < 20; index += 1) {
       const active = await page
         .getByTestId("review-list")
@@ -34,7 +55,15 @@ test.describe("steward triage", () => {
           .getAttribute("data-testid");
         expect(current).not.toBe(active);
       }).toPass({ timeout: 5_000 });
+      if (index === 1) {
+        const [earlier, later] = await Promise.all([first.promise, second.promise]);
+        await earlier.continue();
+        await expect(page.getByTestId("last-resolution-chip")).toBeVisible();
+        await later.continue();
+        await page.unroute(resolutions);
+      }
     }
+    await expect.poll(() => saved.size, { timeout: 15_000 }).toBe(20);
     await expect(page.getByTestId("last-resolution-chip")).toBeVisible();
   });
 

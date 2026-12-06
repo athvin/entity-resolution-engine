@@ -51,7 +51,7 @@ export function TopBar({ org, user, memberships, impersonating, onOpenPalette }:
   }
 
   return (
-    <header className="bg-background/95 sticky top-0 z-40 flex h-14 items-center gap-2 border-b px-4 backdrop-blur">
+    <header className="bg-background/95 sticky top-0 z-40 flex h-14 items-center gap-2 border-b px-4 backdrop-blur max-[360px]:gap-1 max-[360px]:px-2">
       {/* Org switcher (or a plain label when the user belongs to just this org). */}
       {memberships.length > 1 ? (
         <DropdownMenu>
@@ -59,12 +59,13 @@ export function TopBar({ org, user, memberships, impersonating, onOpenPalette }:
             <Button
               variant="ghost"
               size="sm"
-              className="gap-2 font-semibold"
+              className="min-w-11 gap-2 font-semibold"
+              aria-label={`Switch workspace, ${org}`}
               data-testid="org-switcher"
             >
               <Building2 className="size-4" />
-              {org}
-              <ChevronsUpDown className="text-muted-foreground size-3" />
+              <span className="truncate">{org}</span>
+              <ChevronsUpDown className="text-muted-foreground size-3 max-[360px]:hidden" />
             </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="start">
@@ -85,11 +86,11 @@ export function TopBar({ org, user, memberships, impersonating, onOpenPalette }:
         </DropdownMenu>
       ) : (
         <span
-          className="flex items-center gap-2 px-2 text-sm font-semibold"
+          className="flex min-w-0 items-center gap-2 px-2 text-sm font-semibold"
           data-testid="org-label"
         >
           <Building2 className="size-4" />
-          {org}
+          <span className="truncate">{org}</span>
         </span>
       )}
 
@@ -104,12 +105,13 @@ export function TopBar({ org, user, memberships, impersonating, onOpenPalette }:
           <Button
             variant="ghost"
             size="sm"
-            className="gap-2 font-medium"
+            className="min-w-11 gap-2 font-medium"
+            aria-label={`Switch dataset, ${ds}`}
             data-testid="dataset-switcher"
           >
             <Layers className="size-4" />
-            {ds}
-            <ChevronsUpDown className="text-muted-foreground size-3" />
+            <span className="truncate">{ds}</span>
+            <ChevronsUpDown className="text-muted-foreground size-3 max-[360px]:hidden" />
           </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="start">
@@ -164,6 +166,7 @@ export function TopBar({ org, user, memberships, impersonating, onOpenPalette }:
       <Button
         variant="ghost"
         size="icon"
+        className="shrink-0"
         aria-label="Toggle theme"
         onClick={() => {
           setTheme(resolvedTheme === "dark" ? "light" : "dark");
@@ -175,7 +178,13 @@ export function TopBar({ org, user, memberships, impersonating, onOpenPalette }:
 
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
-          <Button variant="ghost" size="icon" aria-label="Account" data-testid="user-menu">
+          <Button
+            variant="ghost"
+            size="icon"
+            className="shrink-0"
+            aria-label="Account"
+            data-testid="user-menu"
+          >
             <span className="bg-primary text-primary-foreground flex size-7 items-center justify-center rounded-full text-xs font-semibold">
               {user.displayName.slice(0, 1).toUpperCase()}
             </span>

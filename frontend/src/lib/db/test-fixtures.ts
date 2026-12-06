@@ -147,6 +147,7 @@ export async function installTestFixtures(db: Db): Promise<void> {
     },
     { email: TEST_USERS.admin, displayName: "Ada Admin", isSuperAdmin: false },
     { email: TEST_USERS.steward, displayName: "Sam Steward", isSuperAdmin: false },
+    { email: "password-only@acme.dev", displayName: "Password Only", isSuperAdmin: false },
     { email: TEST_USERS.viewer, displayName: "Vic Viewer", isSuperAdmin: false },
   ].map((user) => ({ ...user, id: ulid().toLowerCase(), passwordHash }));
   await db.insert(schema.users).values(users);

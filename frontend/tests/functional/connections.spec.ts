@@ -71,6 +71,11 @@ test.describe("connections", () => {
     await login(page, USERS.admin);
     await page.goto(`/${org}/settings/connections`);
 
+    // A long workspace name must fit alongside the header controls. Page
+    // overflow shifts the phone's visual viewport when an input gets focus.
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+      await page.evaluate(() => document.documentElement.clientWidth),
+    );
     const form = page.getByTestId("connection-new");
     await expect(page.getByTestId("connection-provider-s3")).toBeChecked();
     await page.getByTestId("connection-name").fill(name);
