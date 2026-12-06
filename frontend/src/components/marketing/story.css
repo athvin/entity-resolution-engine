@@ -1594,6 +1594,13 @@ html:has(.marketing-story) {
   .trail-ingress .trail-source-picker {
     gap: 16px;
   }
+  /* On a phone the key wraps and the delivery card grows tall, so a record
+     under its surface reads as one that vanished. Carry the marks across the
+     surface (z 2) and under the card's text (z 4), so they visibly continue
+     to the card's exit and the bridge onward. */
+  .trail-ingress > .story-wires:not(.story-transmission) {
+    z-index: 3;
+  }
 }
 
 /* The key: which mark is which source, and the four stage shapes. */
