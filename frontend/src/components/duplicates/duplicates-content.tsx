@@ -26,8 +26,7 @@ import { PreMergeReport } from "./pre-merge-report";
 import { ClusterSizeStrip } from "./cluster-size-strip";
 import { ScoreBandBrowser } from "./score-band-browser";
 import { useDatasetSlug } from "@/lib/use-dataset-slug";
-
-const ROLE_RANK = { viewer: 0, steward: 1, admin: 2 } as const;
+import { ROLE_RANK } from "@/lib/domain/roles";
 
 const TABS = [
   { id: "groups", label: "Groups" },
@@ -44,10 +43,10 @@ function sourceOf(memberKey: string): string {
   return memberKey.split(":")[0] ?? memberKey;
 }
 
-function GroupsTab({ org }: { org: string }) {
+function GroupsTab({ org, member }: { org: string; member: string }) {
   const ds = useDatasetSlug();
-  const [filters, setFilters] = useState<GroupFilters>({ ...EMPTY_GROUP_FILTERS });
-  const [memberDraft, setMemberDraft] = useState("");
+  const [filters, setFilters] = useState<GroupFilters>({ ...EMPTY_GROUP_FILTERS, member });
+  const [memberDraft, setMemberDraft] = useState(member);
   const query = useDuplicates(org, ds, filters);
   const tags = useTags(org);
   const entityType = useOrgEntityType(org, ds);
@@ -428,7 +427,7 @@ function GroupsTab({ org }: { org: string }) {
 
 /** What the engine merged on its own (design §5.3): the groups, and — under
  * "By score" — the per-pair evidence those merges rest on. */
-export function DuplicatesContent({ org }: { org: string }) {
+export function DuplicatesContent({ org, member = "" }: { org: string; member?: string }) {
   const [tab, setTab] = useState<(typeof TABS)[number]["id"]>("groups");
   const session = useSession();
   const role = effectiveRole(session.data, org);
@@ -477,7 +476,7 @@ export function DuplicatesContent({ org }: { org: string }) {
           {isSteward && <MatchPreviewCard org={org} />}
           <PreMergeReport org={org} />
           <ClusterSizeStrip org={org} />
-          <GroupsTab org={org} />
+          <GroupsTab org={org} member={member} />
         </div>
       ) : (
         <ScoreBandBrowser org={org} isSteward={isSteward} />

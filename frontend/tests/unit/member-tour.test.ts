@@ -22,7 +22,7 @@ vi.mock("@/lib/api/client", () => ({
   },
 }));
 
-const { MEMBER_TOUR, memberDataset } = await import("@/lib/tour/tours/member");
+const { MEMBER_TOUR, largestGroup, memberDataset } = await import("@/lib/tour/tours/member");
 
 const context = (ds = "default"): TourContext => ({
   org: "acme",
@@ -62,8 +62,11 @@ function workspaceWithData() {
     snapshot: 1,
     next_cursor: null,
   });
-  answers.set("/api/orgs/acme/datasets/default/duplicates?limit=1", {
-    items: [{ entity_id: "E-1", member_count: 3, members: [] }],
+  answers.set("/api/orgs/acme/datasets/default/duplicates?limit=200", {
+    items: [
+      { entity_id: "E-1", member_count: 3, members: ["crm:1"] },
+      { entity_id: "E-2", member_count: 5, members: ["crm:2", "web:7"] },
+    ],
     snapshot: 1,
     next_cursor: null,
   });
@@ -108,6 +111,9 @@ describe("the member tour, prepared", () => {
     const golden = byId.get("golden-record");
     expect(golden?.route?.(context())).toBe("/acme/default/records/E-1");
     expect(golden?.body).toContain("3 source records");
+    const groups = byId.get("duplicates");
+    expect(groups?.route?.(context())).toBe("/acme/default/duplicates?member=crm%3A2");
+    expect(groups?.body).toContain("largest group: 5 records");
     expect(byId.get("review")?.anchor).toBe("review-decision");
     expect(byId.get("runs")?.body).toContain("merged 12 pairs on its own");
     expect(byId.get("who-to-ask")?.body).toContain("Dana and Lee are the admins here");
@@ -157,7 +163,7 @@ describe("the member tour, prepared", () => {
       snapshot: 1,
       next_cursor: null,
     });
-    answers.set("/api/orgs/acme/datasets/default/duplicates?limit=1", {
+    answers.set("/api/orgs/acme/datasets/default/duplicates?limit=200", {
       items: [],
       snapshot: 1,
       next_cursor: null,
@@ -165,6 +171,54 @@ describe("the member tour, prepared", () => {
     const ids = (await prepared()).map((step) => step.id);
     expect(ids).not.toContain("golden-record");
     expect(ids).not.toContain("duplicates");
+  });
+});
+
+describe("largestGroup", () => {
+  it("asks for a bigger group past the first page until none comes back", async () => {
+    workspaceWithData();
+    answers.set("/api/orgs/acme/datasets/default/duplicates?limit=200", {
+      items: [{ entity_id: "E-1", member_count: 3, members: ["crm:1"] }],
+      snapshot: 1,
+      next_cursor: "more",
+    });
+    answers.set("/api/orgs/acme/datasets/default/duplicates?min_members=4&limit=1", {
+      items: [{ entity_id: "E-9", member_count: 9, members: ["crm:9"] }],
+      snapshot: 1,
+      next_cursor: "more",
+    });
+    answers.set("/api/orgs/acme/datasets/default/duplicates?min_members=10&limit=1", {
+      items: [],
+      snapshot: 1,
+      next_cursor: null,
+    });
+    const group = await largestGroup(context(), "default", new AbortController().signal);
+    expect(group?.entity_id).toBe("E-9");
+    expect(requests.map((request) => request.url)).toEqual([
+      "/api/orgs/acme/datasets/default/duplicates?limit=200",
+      "/api/orgs/acme/datasets/default/duplicates?min_members=4&limit=1",
+      "/api/orgs/acme/datasets/default/duplicates?min_members=10&limit=1",
+    ]);
+  });
+
+  it("stops after a bounded number of reads", async () => {
+    let size = 2;
+    answers.set("/api/orgs/acme/datasets/default/duplicates?limit=200", {
+      items: [{ entity_id: "E-2", member_count: 2, members: ["crm:2"] }],
+      snapshot: 1,
+      next_cursor: "more",
+    });
+    for (let i = 3; i < 40; i += 1) {
+      answers.set(`/api/orgs/acme/datasets/default/duplicates?min_members=${String(i)}&limit=1`, {
+        items: [{ entity_id: `E-${String(i)}`, member_count: i, members: [`crm:${String(i)}`] }],
+        snapshot: 1,
+        next_cursor: "more",
+      });
+      size = i;
+    }
+    const group = await largestGroup(context(), "default", new AbortController().signal);
+    expect(requests).toHaveLength(9);
+    expect(group?.member_count).toBeLessThan(size);
   });
 });
 

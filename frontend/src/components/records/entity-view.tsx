@@ -51,8 +51,7 @@ import { FieldHistory } from "./field-history";
 import { EnrichPanel } from "./enrich-panel";
 import { MergeRecordsDialog } from "./merge-records-dialog";
 import { useDatasetSlug } from "@/lib/use-dataset-slug";
-
-const ROLE_RANK = { viewer: 0, steward: 1, admin: 2 } as const;
+import { ROLE_RANK } from "@/lib/domain/roles";
 
 /**
  * Entity detail (design §5.2): the golden record, its members side by side,

@@ -2,7 +2,7 @@ import { bffFetch } from "@/lib/api/client";
 import { TOUR_VERSIONS } from "@/lib/domain/onboarding";
 import { rolesAtLeast } from "@/lib/domain/roles";
 import type { DatasetSummary } from "@/lib/query/datasets";
-import type { DuplicatesPage } from "@/lib/query/duplicates";
+import type { DuplicateGroup, DuplicatesPage } from "@/lib/query/duplicates";
 import type { RunRow } from "@/lib/query/hooks";
 import type { MemberRow } from "@/lib/query/members";
 import type { ReviewPage } from "@/lib/query/reviews";
@@ -45,6 +45,40 @@ export async function memberDataset(
   const all = await datasets(context, signal);
   if (all.some((dataset) => dataset.name === context.ds)) return context.ds;
   return all[0]?.name ?? null;
+}
+
+/** How many "is there a bigger one?" reads `largestGroup` makes at most. */
+const LARGEST_PROBES = 8;
+
+/**
+ * The workspace's largest duplicate group. The read has no size order (it
+ * pages by entity id), so: the biggest of one page, then "at least one member
+ * more than that" until nothing comes back. Every answer is strictly bigger
+ * than the last, so this ends in a read or two; the cap only bounds a
+ * pathological spread of sizes. `null` when there are no groups.
+ */
+export async function largestGroup(
+  context: TourContext,
+  ds: string,
+  signal: AbortSignal,
+): Promise<DuplicateGroup | null> {
+  const base = `/api/orgs/${context.org}/datasets/${ds}/duplicates`;
+  const page = await bffFetch<DuplicatesPage>(`${base}?limit=200`, { signal });
+  let largest = page.items.reduce<DuplicateGroup | null>(
+    (best, group) => (best === null || group.member_count > best.member_count ? group : best),
+    null,
+  );
+  if (largest === null || page.next_cursor === null) return largest;
+  for (let probe = 0; probe < LARGEST_PROBES; probe += 1) {
+    const bigger: DuplicatesPage = await bffFetch<DuplicatesPage>(
+      `${base}?min_members=${String(largest.member_count + 1)}&limit=1`,
+      { signal },
+    );
+    const next = bigger.items[0];
+    if (!next) break;
+    largest = next;
+  }
+  return largest;
 }
 
 /** "Dana", "Dana and Lee", "Dana, Lee and Sam". */
@@ -102,16 +136,20 @@ export const MEMBER_TOUR: TourDefinition = {
     {
       id: "duplicates",
       title: "How duplicates were found",
-      body: "Each group is records that resolved to one entity, largest first. Its card says which fields matched and how sure the match was.",
+      body: "A group is the records that resolved to one entity. Its card says which fields matched and how sure the match was.",
       anchor: "duplicate-group",
       prepare: async (context, signal) => {
         const ds = await memberDataset(context, signal);
         if (!ds) return null;
-        const page = await bffFetch<DuplicatesPage>(
-          `/api/orgs/${context.org}/datasets/${ds}/duplicates?limit=1`,
-          { signal },
-        );
-        return page.items.length === 0 ? null : { route: `/${context.org}/${ds}/duplicates` };
+        const group = await largestGroup(context, ds, signal);
+        const key = group?.members[0];
+        if (!group || !key) return null;
+        return {
+          // Filtered to that one group, through the filter bar's own member
+          // filter, so the reader can clear it and see the rest.
+          route: `/${context.org}/${ds}/duplicates?member=${encodeURIComponent(key)}`,
+          body: `This workspace's largest group: ${String(group.member_count)} records that resolved to one entity. Its card says which fields matched and how sure the match was.`,
+        };
       },
     },
     {

@@ -133,6 +133,12 @@ test.describe("the member tour on a real workspace", () => {
           if (step === "golden-record") {
             await expect(page).toHaveURL(new RegExp(`/${ORG}/${DS}/records/[^/]+$`));
           }
+          if (step === "duplicates") {
+            // Opened on the largest group alone, through the filter bar's own
+            // member filter, which the reader can clear.
+            await expect(page).toHaveURL(new RegExp(`/${ORG}/${DS}/duplicates\\?member=`));
+            await expect(page.locator('[data-tour="duplicate-group"]')).toHaveCount(1);
+          }
           if (step === "who-to-ask") {
             await expect(coachmark(page)).toContainText("Ada Admin is the admin here");
           }

@@ -60,6 +60,17 @@ export function groupFiltersActive(filters: GroupFilters): boolean {
 }
 
 /** The query string for `GET .../duplicates` — empty dimensions omitted. */
+/** The longest record key the `?member=` link carries; anything longer is not
+ * a key and the filter is left empty. */
+const MEMBER_PARAM_MAX = 512;
+
+/** A `?member=` search param fit to seed the member filter, or `""`. */
+export function memberFilterParam(value: string | string[] | undefined): string {
+  if (typeof value !== "string") return "";
+  const trimmed = value.trim();
+  return trimmed.length <= MEMBER_PARAM_MAX ? trimmed : "";
+}
+
 export function groupFiltersParams(filters: GroupFilters): Record<string, string> {
   const params: Record<string, string> = {};
   if (filters.member !== "") params.member = filters.member;

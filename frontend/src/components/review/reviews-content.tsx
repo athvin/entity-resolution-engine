@@ -5,11 +5,11 @@ import { useState } from "react";
 import { PageHeader } from "@/components/ui/page-header";
 import { effectiveRole, useSession } from "@/lib/query/hooks";
 import { cn } from "@/lib/utils";
+import { ROLE_RANK } from "@/lib/domain/roles";
 import { AiDecisions } from "./ai-decisions";
 import { AssertionLibrary } from "./assertion-library";
 import { ReviewInbox } from "./review-inbox";
 
-const ROLE_RANK = { viewer: 0, steward: 1, admin: 2 } as const;
 const TABS = [
   { id: "inbox", label: "Inbox" },
   { id: "ai", label: "Decided by AI" },
