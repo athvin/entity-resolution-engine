@@ -19,7 +19,7 @@ export const metadata = pageMetadata({
   path: "/features/golden-records",
   title: "Golden records",
   description:
-    "One record per person or company, built by field rules you choose, traceable to every source record behind it, written back into Salesforce and exported anywhere else.",
+    "One record per person or company, built by field rules you choose or accept from a suggestion based on your data's quality, traceable to every source record behind it, written back into Salesforce and exported anywhere else.",
 });
 
 export default function GoldenRecordsPage() {
@@ -43,13 +43,22 @@ export default function GoldenRecordsPage() {
           eyebrow="Set the rules"
           title="One golden record, built by your rules."
           intro={
-            <p>
-              Salesforce, a CSV upload and the API each hold Meridian Supply, and they disagree.
-              Pick a rule for each field and drag the sources into the order you trust them. The
-              golden record rebuilds value by value, each value marked with the source it came from,
-              and beside it is the configuration that does the same through the API. The records are
-              illustrative.
-            </p>
+            <>
+              <p>
+                Salesforce, a CSV upload and the API each hold Meridian Supply, and they disagree.
+                Pick a rule for each field and drag the sources into the order you trust them. The
+                golden record rebuilds value by value, each value marked with the source it came
+                from, and beside it is the configuration that does the same through the API.
+              </p>
+              <p>
+                Or ask which rule should win each field and which source to trust most. The
+                suggestion comes from how full, valid and consistent each source&apos;s values are,
+                with a reason in numbers, shown beside your rules. Accept any part, and the record
+                shows what it does before anything is published. The model sees statistics, never
+                values, and only when AI is on for your organisation; otherwise the suggestion comes
+                from the statistics alone. The records and the statistics are illustrative.
+              </p>
+            </>
           }
         >
           <RuleDesk />

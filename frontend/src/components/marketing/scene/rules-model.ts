@@ -28,8 +28,14 @@
  * name and an address as their winning record wrote them, and a domain and a
  * phone number cleaned, as `MERIDIAN_GOLDEN` does.
  *
- * AI-suggested rules wait on #1617. `diffRules` is the shape such a
- * suggestion would arrive in; nothing on the page shows one yet.
+ * **A suggestion (#1617) is er-ai's survivorship `baseline`, ported**: from
+ * the dataset's statistics (how often each source agrees with another, how
+ * often the newest record carries the agreed value), a chain per field only
+ * where the numbers support a change, and a trust order only when it should
+ * change, each with the product's own reason. It is a diff over the visitor's
+ * draft, accepted part by part, and an accepted chain is kept whole: a field
+ * holds a rule the visitor picked, or a chain the suggestion proposed. A unit
+ * test reads `er-ai/src/survivorship.rs` for the thresholds and sentences.
  */
 import {
   MERIDIAN_ENTITY,
@@ -41,6 +47,8 @@ import {
 
 export type FieldKey = "company_name" | "domain" | "phone_e164" | "address";
 export type RuleKey = "recency" | "most_common" | "completeness" | "source_priority";
+/** A field's rules in order, as the config writes them (without the terminal tiebreak). */
+export type Chain = readonly RuleKey[];
 
 /** The four rules, in the product's tokens and the page's words. */
 export const RULES: readonly { key: RuleKey; label: string; phrase: string }[] = [
@@ -92,18 +100,24 @@ export function sourceOf(key: MeridianSourceKey): MeridianSource {
   return source;
 }
 
-export type Rules = Readonly<Record<FieldKey, RuleKey>>;
+/** Per field: a rule the visitor picked, or a whole chain accepted from a suggestion. */
+export type Choice = RuleKey | Chain;
+export type Rules = Readonly<Record<FieldKey, Choice>>;
 /** Most trusted first. */
 export type Trust = readonly MeridianSourceKey[];
 
-/** The page's story so far: one of each rule, Salesforce trusted most. */
+/**
+ * The page's story so far: one of each rule, Salesforce trusted most, and the
+ * live API trusted over the spreadsheet, as a team that wired the API up
+ * second might rank it. The suggestion's statistics disagree with that.
+ */
 export const DEFAULT_RULES: Rules = {
   company_name: "source_priority",
   domain: "recency",
   phone_e164: "most_common",
   address: "completeness",
 };
-export const DEFAULT_TRUST: Trust = ["salesforce", "csv", "api"];
+export const DEFAULT_TRUST: Trust = ["salesforce", "api", "csv"];
 
 export type Candidate = {
   source: MeridianSourceKey;
@@ -120,8 +134,9 @@ export type Candidate = {
 
 export type Decision = {
   field: FieldKey;
+  /** The chain's first rule: the one the field is said to follow. */
   rule: RuleKey;
-  chain: readonly RuleKey[];
+  chain: Chain;
   /** Best first, by the chain. */
   ranked: readonly Candidate[];
   winner: Candidate;
@@ -131,8 +146,27 @@ export type Decision = {
   decidedBy: RuleKey;
 };
 
-export function chainOf(rule: RuleKey): RuleKey[] {
-  return rule === "source_priority" ? ["source_priority"] : [rule, "source_priority"];
+/** The chain a choice runs: a picked rule with trust after it, or the accepted chain. */
+export function chainOf(choice: Choice): RuleKey[] {
+  if (typeof choice !== "string") return [...choice];
+  return choice === "source_priority" ? ["source_priority"] : [choice, "source_priority"];
+}
+
+/** The rule a choice is said to follow: its chain's first. */
+export function headOf(choice: Choice): RuleKey {
+  return chainOf(choice)[0] ?? "source_priority";
+}
+
+/** Whether two choices run the same chain. */
+export function sameChain(a: Choice, b: Choice): boolean {
+  return chainOf(a).join() === chainOf(b).join();
+}
+
+/** A chain in the page's words: "Trusted source, then Most recent". */
+export function chainWords(choice: Choice): string {
+  return chainOf(choice)
+    .map((rule) => ruleOf(rule).label)
+    .join(", then ");
 }
 
 /** One rule's ordering, as its ORDER BY term: negative puts `a` first. */
@@ -164,8 +198,9 @@ export function candidatesFor(field: FieldKey, trust: Trust): Candidate[] {
   }));
 }
 
-export function decide(field: FieldKey, rule: RuleKey, trust: Trust): Decision {
-  const chain = chainOf(rule);
+export function decide(field: FieldKey, choice: Choice, trust: Trust): Decision {
+  const chain = chainOf(choice);
+  const rule = headOf(choice);
   const ranked = [...candidatesFor(field, trust)].sort((a, b) => {
     for (const step of chain) {
       const order = compare(step, a, b);
@@ -313,16 +348,185 @@ export function describeChange(
 
 /* ── A suggestion, when there is one (#1617) ───────────────────────────── */
 
-export type RuleChange = { field: FieldKey; from: RuleKey; to: RuleKey };
+export type RuleChange = { field: FieldKey; from: Chain; to: Chain };
 
 /** What applying `proposed` over `current` would change, field by field. */
 export function diffRules(current: Rules, proposed: Rules): RuleChange[] {
-  return FIELDS.filter((field) => current[field.key] !== proposed[field.key]).map((field) => ({
-    field: field.key,
-    from: current[field.key],
-    to: proposed[field.key],
-  }));
+  return FIELDS.filter((field) => !sameChain(current[field.key], proposed[field.key])).map(
+    (field) => ({
+      field: field.key,
+      from: chainOf(current[field.key]),
+      to: chainOf(proposed[field.key]),
+    }),
+  );
 }
+
+/**
+ * What the suggestion reads: the Accounts dataset's statistics per field and
+ * source. Counts and rates, never a value, which is all `POST
+ * …/survivorship/suggest` lets a model see. The numbers are illustrative, for a
+ * dataset Meridian Supply is one account of, and they say what Meridian's own
+ * records say: its names agree once cleaned (too few contests anywhere to
+ * suggest a rule), and the API, its newest record, carries the domain the
+ * other two do not share.
+ */
+export type FieldContest = {
+  field: FieldKey;
+  /** Entities whose sources carry two or more different values. */
+  contested: number;
+  /** Of those, how often the newest record carries the value the others agree on. */
+  newestAgrees: number;
+};
+
+export type SourceFieldStats = {
+  field: FieldKey;
+  source: MeridianSourceKey;
+  /** Entities where this source and another both carry the field. */
+  shared: number;
+  /** Of those, how often this source's value equals another source's. */
+  agreement: number;
+  /** The share of values marked valid, for a field with a validity flag (the phone). */
+  valid: number | null;
+};
+
+export const DATASET_CONTESTS: readonly FieldContest[] = [
+  { field: "company_name", contested: 2, newestAgrees: 0.5 },
+  { field: "domain", contested: 38, newestAgrees: 0.34 },
+  { field: "phone_e164", contested: 26, newestAgrees: 0.62 },
+  { field: "address", contested: 31, newestAgrees: 0.55 },
+];
+
+export const DATASET_STATS: readonly SourceFieldStats[] = [
+  { field: "company_name", source: "salesforce", shared: 2, agreement: 0.5, valid: null },
+  { field: "company_name", source: "csv", shared: 2, agreement: 0.5, valid: null },
+  { field: "company_name", source: "api", shared: 2, agreement: 0.5, valid: null },
+  { field: "domain", source: "salesforce", shared: 212, agreement: 0.93, valid: null },
+  { field: "domain", source: "csv", shared: 180, agreement: 0.89, valid: null },
+  { field: "domain", source: "api", shared: 164, agreement: 0.41, valid: null },
+  { field: "phone_e164", source: "salesforce", shared: 205, agreement: 0.81, valid: 0.97 },
+  { field: "phone_e164", source: "csv", shared: 176, agreement: 0.79, valid: 0.96 },
+  { field: "phone_e164", source: "api", shared: 158, agreement: 0.7, valid: 0.94 },
+  { field: "address", source: "salesforce", shared: 198, agreement: 0.74, valid: null },
+  { field: "address", source: "csv", shared: 171, agreement: 0.66, valid: null },
+  { field: "address", source: "api", shared: 150, agreement: 0.71, valid: null },
+];
+
+/** er-ai's thresholds (`survivorship.rs`). */
+export const MIN_CONTESTED = 3;
+export const RECENCY_AGREES = 0.7;
+export const AGREEMENT_GAP = 0.2;
+export const VALID_GAP = 0.1;
+
+function pct(rate: number): string {
+  return `${String(Math.round(rate * 100))}%`;
+}
+
+/** Rust's `max_by`: the last of equals. */
+function maxBy<T>(items: readonly T[], key: (item: T) => number): T | undefined {
+  let best: T | undefined;
+  for (const item of items) if (best === undefined || key(item) >= key(best)) best = item;
+  return best;
+}
+
+/** Rust's `min_by`: the first of equals. */
+function minBy<T>(items: readonly T[], key: (item: T) => number): T | undefined {
+  let worst: T | undefined;
+  for (const item of items) if (worst === undefined || key(item) < key(worst)) worst = item;
+  return worst;
+}
+
+export type RuleSuggestion = { field: FieldKey; current: Chain; suggested: Chain; reason: string };
+export type TrustPlace = { source: MeridianSourceKey; rank: number; now: number };
+export type TrustSuggestion = { order: readonly TrustPlace[]; reason: string };
+export type Suggestion = { rules: readonly RuleSuggestion[]; trust: TrustSuggestion | null };
+
+/**
+ * What `POST …/survivorship/suggest` answers from the statistics over the
+ * visitor's draft: er-ai's `baseline`, ported. A chain only where the numbers
+ * support a change, each with its reason, and a trust order only when it
+ * should change. Empty is an answer: nothing worth changing.
+ */
+export function suggest(rules: Rules, trust: Trust): Suggestion {
+  const out: RuleSuggestion[] = [];
+  const evidence = new Map<MeridianSourceKey, number[]>();
+  const trustReasons: string[] = [];
+  for (const contest of DATASET_CONTESTS) {
+    const attribute = contest.field;
+    const current = chainOf(rules[attribute]);
+    const judged = DATASET_STATS.filter((s) => s.field === attribute && s.shared >= MIN_CONTESTED);
+    const valid = DATASET_STATS.filter((s) => s.field === attribute && s.valid !== null);
+    const bestValid = maxBy(valid, (s) => s.valid ?? 0);
+    const worstValid = minBy(valid, (s) => s.valid ?? 0);
+    // A validity flag that separates the sources would lead with `validated`,
+    // a rule this desk does not offer; these statistics never reach it, and
+    // the unit test holds them to that.
+    if (
+      valid.length >= 2 &&
+      bestValid &&
+      worstValid &&
+      (bestValid.valid ?? 0) - (worstValid.valid ?? 0) >= VALID_GAP
+    )
+      throw new Error(`${attribute}: validity separates the sources`);
+
+    const contested = contest.contested >= MIN_CONTESTED;
+    const recencyWorks = contested && contest.newestAgrees >= RECENCY_AGREES;
+    const best = maxBy(judged, (s) => s.agreement);
+    const worst = minBy(judged, (s) => s.agreement);
+    const spread = best && worst ? best.agreement - worst.agreement : 0;
+
+    let chain: RuleKey[] = [];
+    let reason = "";
+    if (recencyWorks) {
+      chain = ["recency", "source_priority"];
+      reason = `Where sources disagree on ${attribute} (${String(contest.contested)} entities), the most recent record carries the value the other sources agree on ${pct(contest.newestAgrees)} of the time.`;
+    } else if (contested && spread >= AGREEMENT_GAP && best && worst) {
+      chain = ["source_priority", "recency"];
+      const named = (s: SourceFieldStats) => SOURCE_TOKEN[s.source];
+      reason = `${named(best)}'s ${attribute} agrees with another source ${pct(best.agreement)} of the time and ${named(worst)}'s ${pct(worst.agreement)}, and the most recent record carries it only ${pct(contest.newestAgrees)}: trust the source, not the date.`;
+      for (const s of judged)
+        evidence.set(s.source, [...(evidence.get(s.source) ?? []), s.agreement]);
+      trustReasons.push(
+        `${attribute}: ${named(best)} ${pct(best.agreement)} against ${named(worst)} ${pct(worst.agreement)}`,
+      );
+    }
+    if (chain.length === 0 || chain.join() === current.join()) continue;
+    out.push({ field: attribute, current, suggested: chain, reason });
+  }
+
+  let trustOut: TrustSuggestion | null = null;
+  if (evidence.size > 0) {
+    const score = (source: MeridianSourceKey): number | null => {
+      const values = evidence.get(source);
+      return values ? values.reduce((a, b) => a + b, 0) / values.length : null;
+    };
+    // Judged sources by their agreement, best first; the rest keep their
+    // places after them. A stable sort, as Rust's is.
+    const order = [...trust].sort((a, b) => {
+      const x = score(a);
+      const y = score(b);
+      if (x !== null && y !== null) return y - x;
+      if (x !== null) return -1;
+      if (y !== null) return 1;
+      return 0;
+    });
+    if (order.join() !== trust.join())
+      trustOut = {
+        order: order.map((source, index) => ({
+          source,
+          rank: index + 1,
+          now: trust.indexOf(source) + 1,
+        })),
+        reason: `Ordered by how often each source's values agree with another source where source trust decides (${trustReasons.join("; ")}).`,
+      };
+  }
+  return { rules: out, trust: trustOut };
+}
+
+/** The operation that asks for a suggestion over a draft. */
+export const SUGGEST_CALL = {
+  method: "POST",
+  operation: "/v1/orgs/{org}/datasets/{ds}/survivorship/suggest",
+} as const;
 
 /** Move a source one place up (-1) or down (+1) the trust order. */
 export function moveSource(trust: Trust, source: MeridianSourceKey, by: -1 | 1): Trust {
