@@ -129,11 +129,13 @@ test.describe("the first-run offer", () => {
     const email = address("skipper");
     await chooseGoogleAccount(elsewhere, { sub: `sub-${email}`, email, name: "skipper" });
     await second.goto("/api/auth/sso/google/start");
-    await second.goto(`/${org}/${DS}/records`);
-    await expect(second.getByTestId("records-list")).toBeVisible();
-    await expect
-      .poll(async () => (await stateIn(second, org)).onboarding?.dismissedAt)
-      .toBeTruthy();
+    // The shell's own read of the state, in this browser: dismissed.
+    const read = second.waitForResponse((response) =>
+      response.url().includes(`/api/me/onboarding?org=${org}`),
+    );
+    await second.goto(`/${org}/${DS}/dashboard`);
+    expect(((await (await read).json()) as Read).onboarding?.dismissedAt).toBeTruthy();
+    await expect(second.getByTestId("dashboard")).toBeVisible();
     await expect(offer(second)).toHaveCount(0);
     await elsewhere.close();
   });
