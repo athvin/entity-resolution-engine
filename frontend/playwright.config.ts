@@ -37,6 +37,45 @@ process.env.MOCK_WRITE_LOG = MOCK_WRITE_LOG;
  */
 const artifactsDir = process.env.PLAYWRIGHT_ARTIFACTS_DIR;
 
+/** The environment the functional tier's Next server runs with. */
+const NEXT_SERVER_ENV = {
+  ERSERVER_BASE_URL: "http://localhost:8010",
+  ERSERVER_OPERATOR_TOKEN: "mock-operator-token",
+  // PGlite: the real session/auth/vault code paths, no Docker.
+  ERWEB_DATABASE_URL: "pglite://memory",
+  ERWEB_TEST_FIXTURES: "1",
+  ERWEB_SESSION_SECRET: "mock-session-secret-mock-session-secret",
+  ERWEB_CREDENTIAL_KEY: "3q2+7wEirykuXBXRO26AY9nbZAqAnDzws76jd2GxwkE=",
+  ERWEB_INSECURE_COOKIES: "1", // plain-HTTP localhost
+  // The scripted Anthropic endpoint: the REAL tool loop, deterministic frames.
+  ANTHROPIC_API_KEY: "mock-anthropic-key",
+  ANTHROPIC_BASE_URL: "http://localhost:8010/anthropic",
+  // Google sign-in against the mock IdP (#1399, tests/mock-erserver/oidc.mjs).
+  // The origin is what the redirect URI is built from, so it must be the
+  // address the browser uses; it also makes invite links absolute here,
+  // which is what production does too.
+  ERWEB_PUBLIC_BASE_URL: "http://localhost:3100",
+  ERWEB_GOOGLE_SSO_ENABLED: "1",
+  ERWEB_OIDC_GOOGLE_ISSUER: "http://localhost:8010/oidc",
+  ERWEB_OIDC_GOOGLE_CLIENT_ID: "mock-google-client",
+  ERWEB_OIDC_GOOGLE_CLIENT_SECRET: "mock-google-secret",
+  // The founder path (#1400): with it on, an unmatched Google account is
+  // offered /welcome; the "ask your admin" branch is unit-tested.
+  ERWEB_SELF_SERVE_SIGNUP_ENABLED: "1",
+};
+
+/**
+ * Locally the server is built before it starts, and that build must not see
+ * NEXT_SERVER_ENV. CI builds in its own step with none of it (frontend.yml's
+ * `pnpm build`), and a value a build bakes into a prerendered route then
+ * differs from CI's: `ERWEB_PUBLIC_BASE_URL` made `robots.ts` prerender
+ * `Disallow: /`, and the robots.txt spec failed on every machine but CI's
+ * (#1730). `env -u` is in both BSD and GNU env.
+ */
+const LOCAL_BUILD = `env ${Object.keys(NEXT_SERVER_ENV)
+  .map((key) => `-u ${key}`)
+  .join(" ")} node_modules/.bin/next build`;
+
 export default defineConfig({
   testDir: "./tests/functional",
   // Refuses to run against a server that is serving code older than the
@@ -118,9 +157,9 @@ export default defineConfig({
     {
       // Built here when running locally, because `next start` serves whatever
       // `.next/` already holds: a direct `pnpm test:e2e` after editing source
-      // otherwise tests the previous bundle and passes. `make frontend` and CI
-      // both build before this point, so they take the plain `start` branch and
-      // pay for no second build.
+      // otherwise tests the previous bundle and passes. CI builds in its own step
+      // and takes the plain `start` branch; `make frontend` sets no `CI`, so it
+      // builds here again.
       //
       // This closes the stale-*bundle* half only. `reuseExistingServer` means a
       // server already listening on 3100 is adopted as-is and this command never
@@ -132,40 +171,19 @@ export default defineConfig({
       // reader to remember this paragraph: a stale server fails the run with
       // the remedy named, because the old symptom was tests that disagree with
       // CI for no visible reason.
+      //
+      // The local build runs without NEXT_SERVER_ENV (LOCAL_BUILD), so it builds
+      // what CI builds; only `next start` gets the server's environment.
       command: process.env.CI
         ? "node_modules/.bin/next start --port 3100"
-        : "node_modules/.bin/next build && node_modules/.bin/next start --port 3100",
+        : `${LOCAL_BUILD} && node_modules/.bin/next start --port 3100`,
       port: 3100,
       reuseExistingServer: !process.env.CI,
       // The default is 60s, which a cold `next build` exceeds. CI keeps the
       // default: there the command is `start` alone, and a start that needs
       // minutes is a failure worth surfacing as one.
       ...(process.env.CI ? {} : { timeout: 300_000 }),
-      env: {
-        ERSERVER_BASE_URL: "http://localhost:8010",
-        ERSERVER_OPERATOR_TOKEN: "mock-operator-token",
-        // PGlite: the real session/auth/vault code paths, no Docker.
-        ERWEB_DATABASE_URL: "pglite://memory",
-        ERWEB_TEST_FIXTURES: "1",
-        ERWEB_SESSION_SECRET: "mock-session-secret-mock-session-secret",
-        ERWEB_CREDENTIAL_KEY: "3q2+7wEirykuXBXRO26AY9nbZAqAnDzws76jd2GxwkE=",
-        ERWEB_INSECURE_COOKIES: "1", // plain-HTTP localhost
-        // The scripted Anthropic endpoint: the REAL tool loop, deterministic frames.
-        ANTHROPIC_API_KEY: "mock-anthropic-key",
-        ANTHROPIC_BASE_URL: "http://localhost:8010/anthropic",
-        // Google sign-in against the mock IdP (#1399, tests/mock-erserver/oidc.mjs).
-        // The origin is what the redirect URI is built from, so it must be the
-        // address the browser uses; it also makes invite links absolute here,
-        // which is what production does too.
-        ERWEB_PUBLIC_BASE_URL: "http://localhost:3100",
-        ERWEB_GOOGLE_SSO_ENABLED: "1",
-        ERWEB_OIDC_GOOGLE_ISSUER: "http://localhost:8010/oidc",
-        ERWEB_OIDC_GOOGLE_CLIENT_ID: "mock-google-client",
-        ERWEB_OIDC_GOOGLE_CLIENT_SECRET: "mock-google-secret",
-        // The founder path (#1400): with it on, an unmatched Google account is
-        // offered /welcome; the "ask your admin" branch is unit-tested.
-        ERWEB_SELF_SERVE_SIGNUP_ENABLED: "1",
-      },
+      env: NEXT_SERVER_ENV,
     },
   ],
 });
