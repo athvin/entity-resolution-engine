@@ -473,7 +473,7 @@ What it stands up, and what each piece is for:
 | Piece | Where | Why |
 |---|---|---|
 | the cluster, its registry, the image, Postgres, the chart | `scripts/kind_env.sh`, the kind probe's own script | one way to stand the chart up in kind, not two; parameterised so this cluster is `er-fullstack` with registry port 5002, beside the probe's `er-kind` |
-| a provisioning profile | `values-kind-fullstack.yaml` → `erserver.provision` | `POST /v1/orgs` with a name alone (the admin tenant-create UI, a founder's `/welcome`) and `POST …/datasets` provision for real instead of answering 503 |
+| a provisioning profile, in Postgres mode | `values-kind-fullstack.yaml` → `erserver.provision` | `POST /v1/orgs` with a name alone (the admin tenant-create UI, a founder's `/welcome`) and `POST …/datasets` provision for real instead of answering 503. Each tenant's catalog is a database on the cluster's Postgres (`er_t_<org>`, a dataset a schema in it) and its data a directory on the shared volume: #1722's recommended layout, and no #1742 lock |
 | er-api on `localhost:18080`, Postgres on `localhost:15433` | node ports, mapped by `infra/k8s/kind/cluster-fullstack.yaml` | the BFF and Playwright run on the host; a node port has nothing in it to drop, where a `kubectl port-forward` exits mid-run under the executor's launch bursts |
 | the `erweb` schema | `pnpm db:migrate` from the host, into the cluster's Postgres | the chart's own migrate hook is guarded by `web.enabled`, off on kind |
 | the seeded tenant's lake catalog in Postgres | `fullstack-kind.sh seed` creates `er_t_acme_dev`; the seed sends `ER_LAKE_CATALOG=postgres:host=er-postgres … dbname=er_t_acme_dev` | on a DuckDB-file catalog a lake read and a run lock each other out, and the run fails terminally with `open lake: database error` (#1742). The specs publish, unmerge and deliver while the page they sit on keeps reading, so on a file catalog they fail on the lock rather than on the product |
@@ -515,11 +515,13 @@ load, with no OOM. When nothing under `rust/` has changed, reuse the image:
   `apply_corrections` and a publish's `run_all_full` failed at `init` with
   `open lake: database error`, while the page kept reading. The seed's own jobs,
   with nothing reading, succeeded. Hence the Postgres catalog above.
-- **Postgres-mode provisioning cannot produce an attachable catalog** (recorded
-  on #1742). `Profile::plan` emits a bare `postgresql://…` URI, which DuckLake
-  opens as a file path. The same `ER_PROVISION_MAINT_DSN` also feeds
-  tokio-postgres, which refuses the `postgres:` prefix DuckLake needs. So this
-  tier's provisioning profile stays in `local` mode.
+- **Postgres-mode provisioning could not produce an attachable catalog**, fixed
+  in #1796. `Profile::plan` emitted a bare `postgresql://…` URI, which DuckLake
+  opens as a file path, while the same `ER_PROVISION_MAINT_DSN` feeds
+  tokio-postgres, which refuses the `postgres:` prefix DuckLake needs. The
+  catalog is now derived as `postgres:` + that DSN re-pointed at the tenant
+  database, its query kept. #1796 also made task pods attach a named dataset's
+  metadata schema. The tier's profile has been Postgres mode since.
 
 ### Why kind (#1761)
 
@@ -895,3 +897,12 @@ unexpected file in that diff is itself a finding.
   It was seen failing first, with the BFF's `{"plan":"free"}` call removed: the
   org came up with no plan. This is the local proof. The deployed proof is
   still #1408's four-path smoke test.
+- 2026-12-06 — **The tier provisions in Postgres mode** (#1796). Postgres-mode
+  provisioning now derives an attachable catalog from the one maintenance
+  DSN, and task pods attach a named dataset's metadata schema. So the kind
+  profile switched to `postgres`, #1722's recommended layout, which also keeps
+  provisioned tenants clear of #1742's lock. The password-login specs now open
+  the front door's password form (#1403): it had landed on `main` before #1762
+  did, while #1762's fresh-cluster green came from a base without it. Gate: on
+  a cluster freshly provisioned and seeded in Postgres mode, 25 passed, 0
+  failed, 9 skipped, each skip naming its reason.

@@ -174,8 +174,9 @@ up() {
 # error` — which is exactly what the tier does all day: its specs publish,
 # unmerge and deliver while the page they are on keeps reading. Postgres is how
 # a deployed lake's catalog is meant to work anyway; the data stays on the
-# shared volume. Provisioned tenants keep the profile's file catalogs: their
-# specs never read a dataset while its own run is in flight.
+# shared volume. Provisioned tenants get the same through the profile, which is
+# in Postgres mode since #1796; the seed's tenant is registered directly (BYO),
+# so it names its catalog here.
 SEED_DB=er_t_acme_dev
 SEED_CATALOG="postgres:host=er-postgres port=5432 user=er password=er dbname=${SEED_DB}"
 
