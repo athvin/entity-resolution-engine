@@ -296,7 +296,7 @@ impl<'a> Provenance<'a> {
 /// Propagates the insert/select error (incl. the FK violation for an unknown org).
 #[allow(clippy::too_many_arguments)] // mirrors the statement's parameter list
 pub async fn enqueue(
-    client: &Client,
+    client: &impl tokio_postgres::GenericClient,
     org_id: &str,
     dataset_id: Option<&str>,
     kind: &str,
@@ -1934,7 +1934,7 @@ pub const CORRECTION_PASS_SOURCE: &str = "config:correction_pass";
 /// # Errors
 /// Propagates the insert/update error.
 pub async fn ensure_correction_schedule(
-    client: &Client,
+    client: &impl tokio_postgres::GenericClient,
     org_id: &str,
     dataset_id: Option<&str>,
     cadence: &str,
@@ -2383,7 +2383,7 @@ pub async fn delete_connection(
 /// # Errors
 /// Propagates either update error.
 pub async fn publish_config_version(
-    client: &Client,
+    client: &impl tokio_postgres::GenericClient,
     org_name: &str,
     dataset_id: &str,
     version: i64,

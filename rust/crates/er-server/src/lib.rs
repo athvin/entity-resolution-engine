@@ -5057,7 +5057,7 @@ async fn publish_config_version(
     let Some(dsn) = &state.dsn else {
         return config_registry_unavailable();
     };
-    let client = match connect_pg(dsn).await {
+    let mut client = match connect_pg(dsn).await {
         Ok(c) => c,
         Err(r) => return *r,
     };
@@ -5192,11 +5192,23 @@ async fn publish_config_version(
         )
             .into_response();
     }
-    // History images record the acting principal (er.actor).
+    // History images record the acting principal (er.actor). Session-scoped,
+    // so it holds inside the transaction below.
     let _ = pg::set_actor(&client, &principal.actor).await;
-    if let Err(e) =
-        pg::publish_config_version(&client, &org, &d.id, version, tier, is_default).await
-    {
+    // The publish and the jobs it owes commit TOGETHER (#1672). Apart, a
+    // failed enqueue left the version published with nothing queued, and the
+    // retry could not recover it: the retry classifies against the active
+    // config, which by then IS this version, so it saw no change, enqueued
+    // nothing and answered 200 over a lake still built from the old config.
+    // In one transaction a failure rolls the publish back too, so the retry
+    // is the same first publish (same prior, same keys) and queues the jobs.
+    // An early return drops `tx`, and with it the connection, which rolls
+    // back.
+    let tx = match client.transaction().await {
+        Ok(tx) => tx,
+        Err(e) => return pg_err(e),
+    };
+    if let Err(e) = pg::publish_config_version(&tx, &org, &d.id, version, tier, is_default).await {
         return pg_err(e);
     }
     // The published document's `correction_pass.cadence` becomes a real
@@ -5204,7 +5216,7 @@ async fn publish_config_version(
     // so the periodic correction pass it describes never ran.
     if let Ok(config) = load_config_str(&detail.yaml)
         && let Err(e) = pg::ensure_correction_schedule(
-            &client,
+            &tx,
             &org_row.id,
             Some(d.id.as_str()),
             &config.correction_pass.cadence,
@@ -5221,7 +5233,7 @@ async fn publish_config_version(
         Some("C") => {
             let train_key = format!("publish:{}:{publish_event}:train", d.id);
             match pg::enqueue(
-                &client,
+                &tx,
                 &org_row.id,
                 Some(d.id.as_str()),
                 "train",
@@ -5236,7 +5248,7 @@ async fn publish_config_version(
                 Err(e) => return pg_err(e),
             }
             match pg::enqueue(
-                &client,
+                &tx,
                 &org_row.id,
                 Some(d.id.as_str()),
                 "run_all_full",
@@ -5252,7 +5264,7 @@ async fn publish_config_version(
             }
         }
         Some("A" | "B") => match pg::enqueue(
-            &client,
+            &tx,
             &org_row.id,
             Some(d.id.as_str()),
             "run_all_full",
@@ -5267,6 +5279,9 @@ async fn publish_config_version(
             Err(e) => return pg_err(e),
         },
         _ => {}
+    }
+    if let Err(e) = tx.commit().await {
+        return pg_err(e);
     }
 
     let _ = pg::audit(
