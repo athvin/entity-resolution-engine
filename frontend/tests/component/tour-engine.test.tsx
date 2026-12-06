@@ -382,7 +382,12 @@ describe("completion conditions", () => {
     await waitFor(() => {
       expect(check).toHaveBeenCalledTimes(1);
     });
-    expect(check.mock.calls[0]?.[0]).toEqual({ org: "acme", ds: "default", role: "steward" });
+    expect(check.mock.calls[0]?.[0]).toEqual({
+      org: "acme",
+      ds: "default",
+      role: "steward",
+      pathname: "/acme/default/dashboard",
+    });
     expect(screen.getByTestId("tour-next")).toBeDisabled();
     ready = true;
     act(() => {

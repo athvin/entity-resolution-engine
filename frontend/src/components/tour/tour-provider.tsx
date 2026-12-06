@@ -104,7 +104,10 @@ export function TourProvider({
   const router = useRouter();
   const pathname = usePathname();
   const ds = useDatasetSlug();
-  const context = useMemo<TourContext>(() => ({ org, ds, role }), [org, ds, role]);
+  const context = useMemo<TourContext>(
+    () => ({ org, ds, role, pathname }),
+    [org, ds, role, pathname],
+  );
   const contextRef = useRef(context);
   contextRef.current = context;
   const progressRef = useRef(onProgress);

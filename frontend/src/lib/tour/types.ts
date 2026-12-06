@@ -20,6 +20,9 @@ export interface TourContext {
   /** The reader's role in this org. `null` for a super admin reaching it
    * without a membership: a role-gated step is then left out. */
   role: OrgRole | null;
+  /** The page the reader is on. A step whose route depends on it (a flow that
+   * is already carrying the reader to the step's place) reads it here. */
+  pathname: string;
 }
 
 /**

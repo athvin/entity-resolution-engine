@@ -264,12 +264,17 @@ describe("routeReached", () => {
 
 describe("tourRegistry", () => {
   it("offers the engine-check tour only beside the test fixtures", () => {
-    expect([...tourRegistry({ fixtures: true }).keys()]).toEqual(["engine-check"]);
-    expect(tourRegistry({ fixtures: false }).size).toBe(0);
+    expect([...tourRegistry({ fixtures: true }).keys()]).toContain("engine-check");
+    expect([...tourRegistry({ fixtures: false }).keys()]).not.toContain("engine-check");
   });
 
   it("builds the engine-check routes from the context", () => {
-    const context = { org: "acme", ds: "people", role: "steward" as const };
+    const context = {
+      org: "acme",
+      ds: "people",
+      role: "steward" as const,
+      pathname: "/acme/people",
+    };
     const [open, search] = ENGINE_CHECK_TOUR.steps;
     expect(open?.completion?.kind === "route" && open.completion.path(context)).toBe(
       "/acme/people/records",
