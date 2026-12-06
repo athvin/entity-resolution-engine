@@ -203,6 +203,11 @@ test.describe("connections", () => {
     await expect(row(page, "Acme drop bucket").getByTestId("connection-health")).toContainText(
       "AccessDenied",
     );
+    // The short fixture names both fit, including on the phone projects.
+    for (const control of ["org-switcher", "dataset-switcher"]) {
+      const label = page.getByTestId(control).locator("span.truncate");
+      expect(await label.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
+    }
     await expect(page).toHaveScreenshot("connections.png", { fullPage: true });
   });
 });
