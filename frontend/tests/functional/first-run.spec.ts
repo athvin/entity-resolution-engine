@@ -14,8 +14,9 @@ import { chooseGoogleAccount, DS, login, ORG, triageOrg, USERS, wizardOrg } from
  * BFF's own routes where #1403 is restyling the screens around them, so this
  * spec tests what is stored and offered, not that markup.
  *
- * The founder and member tours are #1406 and #1407; until they exist the test
- * fixtures stand the engine-check tour (#1405) in for both kinds.
+ * A founder's Start runs the founder tour (#1406), walked end to end in
+ * founder-tour.spec.ts. The member tour is #1407; until it exists the test
+ * fixtures stand the engine-check tour (#1405) in for the member kind.
  */
 
 function project(): string {
@@ -109,7 +110,7 @@ test.describe("the first-run offer", () => {
     await page.getByTestId("tour-offer-start").click();
     await expect(offer(page)).toHaveCount(0);
     await expect(coachmark(page)).toBeVisible();
-    await expect(coachmark(page)).toHaveAttribute("data-step", "open-records");
+    await expect(coachmark(page)).toHaveAttribute("data-step", "workspace");
     await expect.poll(async () => (await stateIn(page, org)).onboarding?.startedAt).toBeTruthy();
   });
 

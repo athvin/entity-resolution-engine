@@ -197,7 +197,7 @@ export function RunsContent({ org }: { org: string }) {
 
       {isSteward && <RunCost org={org} />}
 
-      <Card data-testid="jobs-table">
+      <Card data-testid="jobs-table" data-tour="run-status">
         <CardHeader className="p-4 pb-1 lg:p-6 lg:pb-2">
           <CardTitle className="text-muted-foreground text-xs font-medium tracking-wide uppercase">
             Jobs

@@ -230,6 +230,70 @@ function firstRun(id) {
   };
 }
 
+/**
+ * A tour founder (#1406): an org founded at test time whose name starts
+ * `tour-` (or `tourfail-`, whose sample run fails). The founder tour loads the
+ * Meridian sample through the real source wizard; here its upload's run
+ * advances one task per poll of its ledger, as a watch org's jobs do, and
+ * lands results when it finishes. A `tourfail-` run ends failed instead, with
+ * the reason a real engine failure carries.
+ */
+function isTourOrg(org) {
+  return org.startsWith("tour-") || org.startsWith("tourfail-");
+}
+
+/** What the founder tour's sample run leaves behind (#1406): about the 198
+ * records the sample holds, folded into groups, with close calls to decide. */
+function tourResults(state, org, id) {
+  state.golden[org] = Array.from({ length: 9 }, (_, index) => goldenRecord(index));
+  state.reviews[org] = Array.from({ length: 3 }, (_, index) => ({
+    id: `01jmtour${org.replace(/[^a-z0-9]/g, "").slice(-8)}r${String(index)}`
+      .padEnd(26, "0")
+      .slice(0, 26),
+    subject_type: "pair",
+    rec_a_key: `meridian_sample:A-000${String(index + 1)}`,
+    rec_b_key: `meridian_sample:A-000${String(index + 3)}`,
+    entity_id: null,
+    reason: "gray_band",
+    match_probability: 0.72 + index * 0.04,
+    waterfall: { gamma_phone: 1, mw_phone: 1.4, mw_domain: -0.6, match_weight: 0.8 },
+    status: "open",
+    first_seen_run_id: id,
+    last_seen_run_id: id,
+    resolved_by: null,
+    resolved_at: null,
+  }));
+  state.metrics[org] = {
+    records: 198,
+    entities: 171,
+    duplicate_groups: 24,
+    records_in_duplicate_groups: 51,
+    open_reviews: 3,
+    snapshot: 2,
+  };
+  state.runs[org] = [firstRun(id)];
+}
+
+/**
+ * The configuration a real org is provisioned with: er-server seeds a starter
+ * configuration as version 1 (the public guide's "seeds a starter
+ * configuration"), so the source wizard has a base to add a source to. Until
+ * #1406 the mock seeded nothing for an org created at runtime, which no real
+ * org can be.
+ */
+function starterConfig(org) {
+  return {
+    version: 1,
+    yaml: `tenant: ${org}\nthresholds:\n  auto_merge: 0.95\n  review_low: 0.60\n`,
+    config_hash: `starter-${org}`,
+    state: "published",
+    tier: null,
+    created_by: "operator",
+    created_at: "2026-09-21T12:00:00Z",
+    published_at: "2026-09-21T12:00:00Z",
+  };
+}
+
 /** A first-run org's fixture job id: the org's letters, padded to 26. */
 function firstJobId(org, tag) {
   return `01jmfirst${org.replace(/[^a-z0-9]/g, "")}${tag}`.padEnd(26, "0").slice(0, 26);
@@ -831,6 +895,9 @@ export function initialState() {
     // Orgs whose first `POST /v1/orgs` fails, to exercise "Try again" (#1402):
     // any name starting `flaky-` fails once, then provisions normally.
     failedOnce: new Set(),
+    // Jobs whose run ends failed when it finishes (a `tourfail-` founder's
+    // sample run, #1406).
+    failing: new Set(),
     // The org AI switch (`GET`/`PUT /v1/orgs/{org}/ai-settings`, #1613): empty
     // means every org inherits, as a real org that never chose does.
     aiSettings: {},
@@ -3032,8 +3099,13 @@ const server = http.createServer((req, res) => {
           entities: 0,
           duplicate_groups: 0,
           records_in_duplicate_groups: 0,
+          // Zero, not absent: a review decision decrements it.
+          open_reviews: 0,
           snapshot: 1,
         };
+        state.configs[name] = starterConfig(name);
+        state.configVersions[name] = [{ ...state.configs[name] }];
+        if (isTourOrg(name)) WATCH_ORGS.add(name);
         state.golden[name] = [];
         state.runs[name] = [];
         state.reviews[name] = [];
@@ -4142,6 +4214,14 @@ const server = http.createServer((req, res) => {
         job.state = state.advancing[job.id] >= stages.length ? "succeeded" : "running";
         job.run_id = job.id;
         job.attempt = 1;
+        // A run marked to fail ends failed at its last task, with the reason
+        // and class a real engine failure reports (#1406).
+        if (job.state === "succeeded" && state.failing.has(job.id)) {
+          job.state = "failed";
+          job.error_class = "engine";
+          job.error_detail =
+            "standardize: column 'phone' has 0 parseable values in source 'meridian_sample'";
+        }
         // A steward write's apply job: its change lands when the job does.
         const apply = state.pendingApplies[job.id];
         if (job.state === "succeeded" && apply) {
@@ -5521,23 +5601,30 @@ const server = http.createServer((req, res) => {
         });
       }
       // Succeeds instantly, like mock train, so job-detail's success CTA renders
-      // on the first refetch instead of the suite simulating a dispatcher.
+      // on the first refetch instead of the suite simulating a dispatcher. A
+      // tour founder's sample run is the exception: it runs, to be watched.
+      const tour = isTourOrg(org);
       const job = {
         id: `01jmimport${String(Object.values(state.jobs).flat().length).padStart(4, "0")}`,
         org_id: org,
         kind: "run_all_incremental",
         params: { source },
-        state: "succeeded",
+        state: tour ? "queued" : "succeeded",
         priority: 0,
         idempotency_key: `import:${source}`,
         run_id: null,
-        attempt: 1,
+        attempt: tour ? 0 : 1,
         max_attempts: 3,
         error_class: null,
         error_detail: null,
         ...jobTimestamps(),
       };
       (state.jobs[org] ??= []).unshift(job);
+      if (tour) {
+        state.advancing[job.id] = -1;
+        if (org.startsWith("tourfail-")) state.failing.add(job.id);
+        else state.pendingApplies[job.id] = (id) => tourResults(state, org, id);
+      }
       return send(res, 202, { delivery_id: `mockdelivery-${source}`, job });
     }
     // ---- connections (#1604) and dataset bindings (#1605) --------------

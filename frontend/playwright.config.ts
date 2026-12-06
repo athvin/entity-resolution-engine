@@ -65,6 +65,10 @@ const NEXT_SERVER_ENV = {
   // First-run tours (#1405): the engine is mounted, and with the fixtures on
   // the throwaway engine-check tour can be opened by `?tour=engine-check`.
   ERWEB_TOURS_ENABLED: "1",
+  // The founder journeys found a workspace each, across three projects and
+  // CI's retries; the default daily cap of 25 would refuse the later ones.
+  // The cap itself is unit-tested (self-serve-signup.test.ts).
+  ERWEB_SIGNUP_DAILY_CAP: "500",
 };
 
 /**

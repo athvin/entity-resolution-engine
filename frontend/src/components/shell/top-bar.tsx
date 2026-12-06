@@ -112,6 +112,7 @@ export function TopBar({ org, user, memberships, impersonating, onOpenPalette }:
             className="min-w-11 gap-2 font-medium max-[360px]:gap-1 max-[360px]:px-1 max-sm:h-11 max-sm:px-2"
             aria-label={`Switch dataset, ${ds}`}
             data-testid="dataset-switcher"
+            data-tour="dataset-switcher"
           >
             <Layers className="size-4" />
             <span className="truncate">{ds}</span>
