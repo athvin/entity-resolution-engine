@@ -70,6 +70,13 @@ export ER_PROVISION_ROOT="${STATE_DIR}/tenants"
 export ER_PROVISION_CONFIG_TEMPLATE_PERSON="${REPO_ROOT}/rust/crates/er-cli/tests/fixtures/test.yaml"
 export ER_PROVISION_CONFIG_TEMPLATE_ACCOUNT="${REPO_ROOT}/fixtures/static/acct_10/config.yaml"
 export ER_PROVISION_ENV_JSON="{\"ER_DUCKDB_THREADS\":\"2\",\"ER_MODEL_PATH\":\"${STATE_DIR}/engine/model_test_v1.json\",\"ER_TF_PATH\":\"${STATE_DIR}/engine/model_test_v1.tf.csv\",\"ER_LEXICON_PATH\":\"${STATE_DIR}/engine/nickname_variants.csv\",\"ER_MODEL_VERSION\":\"v0001\",\"ER_TF_SNAPSHOT_ID\":\"01JWMDTFSNAP00000000000001\"}"
+# The shared env's engine settings (model, TF, lexicon) are the PERSON
+# engine's, and an account workspace never inherits them (#1731): these are
+# its own, the committed account model and its term frequencies. Without this
+# variable an account workspace with no trained model refuses its first run
+# and names the missing key, rather than scoring companies with the person
+# model.
+export ER_PROVISION_ENV_JSON_ACCOUNT="{\"ER_MODEL_PATH\":\"${REPO_ROOT}/fixtures/static/acct_model_v1.json\",\"ER_TF_PATH\":\"${REPO_ROOT}/fixtures/static/acct_model_v1.tf.csv\",\"ER_MODEL_VERSION\":\"acct_v1\",\"ER_TF_SNAPSHOT_ID\":\"ACCTTFSNAP0000000000000001\"}"
 
 # --- BFF (Next.js server side) ---------------------------------------------
 #

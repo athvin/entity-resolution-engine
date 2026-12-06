@@ -117,6 +117,7 @@ async fn a_deleted_dataset_and_a_purged_org_lose_their_data() {
             "ER_TF_SNAPSHOT_ID": "01JWMDTFSNAP00000000000001",
         }))
         .unwrap(),
+        account_env_extra: serde_json::Map::new(),
     };
     let state = AppState::with_pg("op-secret".to_string(), dsn.clone())
         .with_provision(Ok(Some(profile.clone())));

@@ -1053,7 +1053,9 @@ async fn provision_org(
     name: &str,
     entity_type: er_config::EntityType,
 ) -> axum::response::Response {
-    let plan = profile.plan(name);
+    // Typed: an account workspace never inherits the shared env's person
+    // engine settings (#1731).
+    let plan = profile.plan_as(name, entity_type);
     // Read and vet the starter BEFORE touching the database: a missing or
     // unreadable template is an operator error, and discovering it after the org
     // row exists would leave a half-provisioned tenant behind.
@@ -2134,7 +2136,8 @@ async fn create_dataset(
             Err(r) => return *r,
         };
         let starter_hash = config_hash(&starter_config);
-        let plan = profile.plan_dataset(&org, &body.name);
+        // Typed, for the reason `provision_org`'s plan is (#1731).
+        let plan = profile.plan_dataset_as(&org, &body.name, typed);
         if let Err(e) = provision::create_workspace(&plan, &template) {
             return detail_err(StatusCode::INTERNAL_SERVER_ERROR, e);
         }
@@ -6533,8 +6536,15 @@ async fn attempt_work_order(
     // the lake env and params into everything a stage needs, and the legacy
     // in-process arm calls the same function with the same rows — so the two
     // executors cannot disagree about what a job means.
+    //
+    // By the job's DATASET id (#1731). This passed the ORG id: the statement
+    // takes its scope as a bare `&str` named `dataset_id`, so it compiled and
+    // matched nothing, every order carried no models, and every run fell back
+    // to the env's `ER_MODEL_PATH`, even for a dataset whose own model was
+    // active. An org-level job (no dataset) scores nothing.
+    let model_scope = job.dataset_id.as_deref().unwrap_or(&current.org_id);
     let models: Vec<crate::runctx::ActiveModelSpec> =
-        match pg::active_models(&client, &current.org_id).await {
+        match pg::active_models(&client, model_scope).await {
             Ok(rows) => rows
                 .into_iter()
                 .map(|m| crate::runctx::ActiveModelSpec {
