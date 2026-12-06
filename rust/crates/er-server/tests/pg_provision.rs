@@ -448,9 +448,9 @@ async fn replays(client: &tokio_postgres::Client, router: &axum::Router, root: &
     );
 
     // ---- a PROVISIONING org whose provision job failed is retried --------
-    let (status, first) = replay(router, "initech").await;
+    let (status, first) = replay(router, "replayco").await;
     assert_eq!(status, StatusCode::CREATED, "{first}");
-    let initech = pg::get_org(client, "initech").await.unwrap().unwrap();
+    let replayco = pg::get_org(client, "replayco").await.unwrap().unwrap();
     let failed = first["job_id"].as_str().unwrap().to_string();
     client
         .execute(
@@ -459,8 +459,8 @@ async fn replays(client: &tokio_postgres::Client, router: &axum::Router, root: &
         )
         .await
         .unwrap();
-    let versions = count_for(client, "config_versions", &initech.id).await;
-    let (status, retried) = replay(router, "initech").await;
+    let versions = count_for(client, "config_versions", &replayco.id).await;
+    let (status, retried) = replay(router, "replayco").await;
     assert_eq!(
         status,
         StatusCode::CREATED,
@@ -473,30 +473,34 @@ async fn replays(client: &tokio_postgres::Client, router: &axum::Router, root: &
         "handing back the failed job would leave the org provisioning for good"
     );
     assert_eq!(
-        count_for(client, "config_versions", &initech.id).await,
+        count_for(client, "config_versions", &replayco.id).await,
         versions,
         "the starter the first attempt published is kept, not stacked"
     );
     // ...and a replay of THAT finds the retry rather than queueing a third.
-    let (status, again) = replay(router, "initech").await;
+    let (status, again) = replay(router, "replayco").await;
     assert_eq!(status, StatusCode::CREATED, "{again}");
     assert_eq!(again["job_id"], retry.as_str(), "{again}");
 
     // ---- a SUSPENDED org is refused, and nothing is written --------------
     assert!(
-        pg::set_org_state(client, "initech", "suspended", "provisioning")
+        pg::set_org_state(client, "replayco", "suspended", "provisioning")
             .await
             .unwrap()
     );
-    let keys = count_for(client, "api_keys", &initech.id).await;
-    let (status, refused) = replay(router, "initech").await;
+    let keys = count_for(client, "api_keys", &replayco.id).await;
+    let (status, refused) = replay(router, "replayco").await;
     assert_eq!(status, StatusCode::CONFLICT, "{refused}");
     assert_eq!(
-        pg::get_org(client, "initech").await.unwrap().unwrap().state,
+        pg::get_org(client, "replayco")
+            .await
+            .unwrap()
+            .unwrap()
+            .state,
         "suspended"
     );
     assert_eq!(
-        count_for(client, "api_keys", &initech.id).await,
+        count_for(client, "api_keys", &replayco.id).await,
         keys,
         "no key for an org an operator stopped"
     );
