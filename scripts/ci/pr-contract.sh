@@ -95,6 +95,14 @@ pr_contract_exemption() {
 #
 # A per-line test would see the tick and the annotation separately and could not
 # tell whether the deferral names a ticket.
+#
+# A deferral is the ANNOTATION, not the word. `deferred` counts only where an
+# annotation starts: at the start of the box text, or after a separator (`:`,
+# `;`, `(`, `,`, a dash, a backtick, the `**` closing a label, the box's `]`),
+# with spaces or markdown emphasis between. The template's own follow-ups
+# prompt reads "open for everything deferred here", so a word match flagged
+# every ticked `n/a` box as a loose deferral (#1756); prose like "nothing was
+# deferred" sits after a word and is not an annotation either.
 pr_ledger_scan() {
 	awk -v b="$PR_LEDGER_BEGIN" -v e="$PR_LEDGER_END" '
 		function flush() {
@@ -103,7 +111,7 @@ pr_ledger_scan() {
 			# WORDS. `deferred` ticks the box, so without this the annotation
 			# would be a hole in the one mechanism the ledger has: work that
 			# is neither done, nor inapplicable, nor tracked anywhere.
-			if (ticked && item ~ /[Dd]eferred/ && item !~ /#[0-9]+/) loose++
+			if (ticked && item ~ /(^|[]:;(,*`-]|—|–)[[:space:]*_`]*[Dd]eferred/ && item !~ /#[0-9]+/) loose++
 			item = ""
 		}
 		index($0, b) && !bl { bl = NR; inblock = 1; next }
