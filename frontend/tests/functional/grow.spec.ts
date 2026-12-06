@@ -575,18 +575,13 @@ test.describe("new-source wizard", () => {
     // Draft → publish → upload, then straight onto the import job's page.
     await page.waitForURL(/\/runs\//);
     await expect(page.getByTestId("job-detail")).toContainText("Incremental run");
-    // The activation card opens into the run page's header (#1524) when the
-    // run page renders in the navigation's first commit. That is best-effort,
-    // as every pushed morph is: under three parallel projects it paired in
-    // about three runs of four, for reasons not pinned down (motion.md). So
-    // the journey records whether it did, by count rather than by sampling
-    // (Linux WebKit's frame stalls hide sampled animations), and gates only on
-    // landing, and on the card being in view while it works (above).
-    await page.waitForTimeout(500);
-    testInfo.annotations.push({
-      type: "morph",
-      description: (await viewTransitions(page)) - before === 1 ? "paired" : "cut",
-    });
+    // The activation card opens into the run page's header (#1524): exactly
+    // one view transition, counted rather than sampled (Linux WebKit's frame
+    // stalls hide sampled animations). It used to pair about three runs in
+    // four, because the push rode a transition type an unrelated commit could
+    // claim while the navigation suspended (#1645); the wizard now marks the
+    // run instead (#1685), measured at 308/308 in #1712 (motion.md).
+    await expect.poll(async () => (await viewTransitions(page)) - before).toBe(1);
 
     // The mock's jobs succeed instantly, so the results CTA is already up. It
     // used to read "Run complete — see how your data clusters"; it now states
