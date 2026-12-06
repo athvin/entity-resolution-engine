@@ -619,3 +619,105 @@ describe("skipIf", () => {
     expect(coachmark()).toHaveAttribute("data-layout", "centred");
   });
 });
+
+describe("steps that span a flow (#1406)", () => {
+  it("moves on by itself when a step's completing click takes the reader elsewhere", async () => {
+    const flow: TourDefinition = {
+      id: "flow",
+      version: 1,
+      title: "Flow",
+      steps: [
+        {
+          id: "go",
+          title: "Open Records",
+          body: "x",
+          anchor: "nav-records",
+          completion: { kind: "click" },
+          advance: "auto",
+        },
+        // No route: the click above is what brings the reader here.
+        { id: "there", title: "Search", body: "x", anchor: "records-search", route: () => null },
+      ],
+    };
+    mount([flow]);
+    await start("flow");
+    fireEvent.click(screen.getByRole("button", { name: "Records" }), { detail: 1 });
+    await waitFor(() => {
+      expect(coachmark()).toHaveAttribute("data-step", "there");
+    });
+    // It followed the link rather than pushing a route of its own.
+    expect(nav.pushes).toEqual([]);
+    await waitFor(() => {
+      expect(coachmark()).not.toHaveClass("invisible");
+    });
+  });
+
+  it("counts a click on any of the anchors a step names", async () => {
+    const either: TourDefinition = {
+      id: "either",
+      version: 1,
+      title: "Either",
+      steps: [
+        {
+          id: "pick",
+          title: "Pick one",
+          body: "x",
+          anchor: "new-dataset",
+          completion: { kind: "click", anchor: ["nav-records", "new-dataset"] },
+        },
+        { id: "end", title: "End", body: "x" },
+      ],
+    };
+    mount([either]);
+    await start("either");
+    expect(screen.getByTestId("tour-next")).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Records" }));
+    expect(screen.getByTestId("tour-next")).toHaveTextContent("Done — next");
+  });
+
+  it("offers Skip ahead while a step waits, and jumps to the step it names", async () => {
+    const slow: TourDefinition = {
+      id: "slow",
+      version: 1,
+      title: "Slow",
+      steps: [
+        {
+          id: "run",
+          title: "Watch the run",
+          body: "x",
+          anchor: "new-dataset",
+          completion: { kind: "server", check: () => Promise.resolve(false), intervalMs: 60_000 },
+          skipAhead: { to: "api", label: "Skip ahead to the API" },
+        },
+        { id: "review", title: "Review", body: "x" },
+        { id: "api", title: "Use the API", body: "x" },
+        { id: "done", title: "You've done the whole loop", body: "x", closing: true },
+      ],
+    };
+    mount([slow]);
+    await start("slow");
+    expect(screen.getByTestId("tour-position")).toHaveTextContent("Step 1 of 3");
+    fireEvent.click(screen.getByTestId("tour-skip-ahead"), { detail: 1 });
+    expect(coachmark()).toHaveAttribute("data-step", "api");
+    expect(screen.queryByTestId("tour-skip-ahead")).toBeNull();
+    fireEvent.click(screen.getByTestId("tour-next"), { detail: 1 });
+    // The closing card says no position, and its announcement is its title.
+    expect(coachmark()).toHaveAttribute("data-step", "done");
+    expect(screen.queryByTestId("tour-position")).toBeNull();
+    expect(screen.getByTestId("tour-announcer")).toHaveTextContent("You've done the whole loop");
+    expect(screen.getByTestId("tour-next")).toHaveTextContent("Finish");
+  });
+
+  it("stays put for a route that answers null", async () => {
+    const stay: TourDefinition = {
+      id: "stay",
+      version: 1,
+      title: "Stay",
+      steps: [{ id: "here", title: "Here", body: "x", anchor: "new-dataset", route: () => null }],
+    };
+    mount([stay]);
+    await start("stay");
+    expect(nav.pushes).toEqual([]);
+    expect(coachmark()).toHaveAttribute("data-step", "here");
+  });
+});

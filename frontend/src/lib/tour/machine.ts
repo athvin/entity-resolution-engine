@@ -118,9 +118,23 @@ export function skipCurrent(run: TourRun): Moved {
   return { kind: "run", run: { ...run, index: run.index - 1 } };
 }
 
-/** "Step 3 of 7". */
+/** "Step 3 of 7". A closing card is not a step: it is not counted, and on
+ * one `n` is past `of`, which the coachmark takes as "say no position". */
 export function stepPosition(run: TourRun): { n: number; of: number } {
-  return { n: run.index + 1, of: run.steps.length };
+  const counted = run.steps.filter((step) => !step.closing);
+  const before = run.steps.slice(0, run.index).filter((step) => !step.closing).length;
+  return { n: before + 1, of: counted.length };
+}
+
+/**
+ * Jump forward to the step called `to` (a step's "Skip ahead"). Unknown or
+ * not ahead of the reader: the same run back, so a jump can never go
+ * backwards or nowhere.
+ */
+export function jumpTo(run: TourRun, to: string, input: TourInput): TourRun {
+  const index = run.steps.findIndex((step) => step.id === to);
+  if (index <= run.index) return run;
+  return { ...run, index, direction: 1, input };
 }
 
 /** What the forward button says. A step that waited says it is done. */
@@ -133,18 +147,29 @@ export function nextLabel(run: TourRun): string {
 
 /** What the polite live region says when a step comes up. */
 export function announcement(run: TourRun): string {
+  const step = currentStep(run);
+  if (step.closing) return step.title;
   const { n, of } = stepPosition(run);
-  return `Step ${String(n)} of ${String(of)}: ${currentStep(run).title}`;
+  return `Step ${String(n)} of ${String(of)}: ${step.title}`;
 }
 
-/** The step whose `data-tour` id a click completion listens for. */
-export function clickTarget(step: TourStep): string | null {
-  if (step.completion?.kind !== "click") return null;
-  return step.completion.anchor ?? step.anchor ?? null;
+/** The `data-tour` ids a click completion listens for: the condition's own,
+ * else the step's anchor. Empty for a step that does not wait on a click. */
+export function clickTargets(step: TourStep): readonly string[] {
+  if (step.completion?.kind !== "click") return [];
+  const named = step.completion.anchor ?? step.anchor;
+  if (named === undefined) return [];
+  return typeof named === "string" ? [named] : named;
 }
 
-/** Whether `pathname` is `target` or a page under it. */
-export function routeReached(pathname: string, target: string): boolean {
-  const base = target.endsWith("/") ? target.slice(0, -1) : target;
-  return pathname === base || pathname.startsWith(`${base}/`);
+/**
+ * Whether `pathname` is `target` or a page under it; with `below`, only a page
+ * under it. The target's query and fragment are not part of the comparison,
+ * since a pathname never carries them.
+ */
+export function routeReached(pathname: string, target: string, below = false): boolean {
+  const path = target.split(/[?#]/, 1)[0] ?? target;
+  const base = path.endsWith("/") ? path.slice(0, -1) : path;
+  if (pathname.startsWith(`${base}/`) && pathname.length > base.length + 1) return true;
+  return !below && pathname === base;
 }
