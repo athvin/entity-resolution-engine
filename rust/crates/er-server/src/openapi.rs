@@ -211,6 +211,7 @@ pub struct ApiDoc;
     crate::SalesforceConnectionItem,
     crate::ConnectionItem,
     crate::ConnectionTested,
+    crate::AwsPrincipalItem,
     crate::BindingItem,
     crate::LastDelivery,
     crate::DeliveryFailureSummary,

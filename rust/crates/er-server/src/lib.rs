@@ -175,6 +175,12 @@ pub struct AppState {
     /// the variable. On the state rather than read in the handler for the
     /// reason `provision` is: a test has to set it.
     anthropic: Option<ai_review::Deployment>,
+    /// The AWS principal an S3 connection's role must trust (#1662), from
+    /// `ER_CONNECTION_PRINCIPAL_ARN_LIKE`. `Ok(None)` when the deployment
+    /// configures none and `Err` when it configures one wrongly: both answer
+    /// 503 with what is missing, never a guessed account. On the state for the
+    /// reason `provision` is: a test has to set it.
+    aws_principal: Result<Option<connections::AwsPrincipal>, String>,
 }
 
 impl AppState {
@@ -194,6 +200,7 @@ impl AppState {
             sa_verifier: None,
             duckfleet_reads: None,
             anthropic: None,
+            aws_principal: Ok(None),
         }
     }
 
@@ -215,6 +222,7 @@ impl AppState {
             sa_verifier: None,
             duckfleet_reads: None,
             anthropic: None,
+            aws_principal: Ok(None),
         }
     }
 
@@ -267,6 +275,16 @@ impl AppState {
     #[must_use]
     pub fn with_anthropic(mut self, deployment: Option<ai_review::Deployment>) -> Self {
         self.anthropic = deployment;
+        self
+    }
+
+    /// The AWS principal an S3 connection's role must trust (#1662).
+    #[must_use]
+    pub fn with_aws_principal(
+        mut self,
+        principal: Result<Option<connections::AwsPrincipal>, String>,
+    ) -> Self {
+        self.aws_principal = principal;
         self
     }
 
@@ -17019,6 +17037,21 @@ struct ConnectionTested {
     detail: String,
 }
 
+/// `GET /v1/orgs/{org}/connections/aws-principal`: who an S3 connection's
+/// role must trust. The trust policy allows `sts:AssumeRole` to `principal`
+/// when `sts:ExternalId` equals the connection's `external_id` and
+/// `aws:PrincipalArn` is like `principal_arn_like`.
+#[derive(Debug, PartialEq, Serialize, utoipa::ToSchema)]
+struct AwsPrincipalItem {
+    /// The trust policy's `Principal.AWS`: this deployment's AWS account, as
+    /// `arn:aws:iam::<account>:root`.
+    principal: String,
+    /// The `aws:PrincipalArn` the trust policy accepts (`ArnLike`): only this
+    /// deployment's own roles in that account, e.g.
+    /// `arn:aws:iam::<account>:role/er-prod-*`.
+    principal_arn_like: String,
+}
+
 /// The REST version a Salesforce connection gets when the caller does not pin one.
 const DEFAULT_SF_API_VERSION: &str = "v62.0";
 
@@ -17453,6 +17486,47 @@ async fn connections_index(
         )
         .into_response(),
         Err(e) => pg_err(e),
+    }
+}
+
+/// Viewer+: the AWS principal an S3 connection's role must trust
+/// (`GET /v1/orgs/{org}/connections/aws-principal`).
+///
+/// This system reads an S3 connection's bucket by assuming the customer's
+/// role with the connection's external id. The role's trust policy allows
+/// `sts:AssumeRole` to `principal` (this deployment's AWS account) on two
+/// conditions: `sts:ExternalId` equals the connection's `external_id`, and
+/// `aws:PrincipalArn` is like `principal_arn_like` (only this deployment's
+/// own roles). With those three values a trust policy can be written from the
+/// API alone. 503 when this deployment is not configured to assume a
+/// customer's role: an S3 connection there cannot be tested or used, and no
+/// account is guessed.
+async fn connections_aws_principal(
+    principal: Principal,
+    State(state): State<AppState>,
+    Path(org): Path<String>,
+) -> impl IntoResponse {
+    if let Err(e) = guard(&principal, &org, Role::Viewer) {
+        return e.into_response();
+    }
+    match &state.aws_principal {
+        Ok(Some(aws)) => Json(AwsPrincipalItem {
+            principal: aws.principal.clone(),
+            principal_arn_like: aws.principal_arn_like.clone(),
+        })
+        .into_response(),
+        Ok(None) => detail_err(
+            StatusCode::SERVICE_UNAVAILABLE,
+            format!(
+                "this deployment is not configured to assume a customer's role ({} is unset), \
+                 so an S3 connection here cannot be tested or used",
+                connections::AWS_PRINCIPAL_ENV
+            ),
+        ),
+        Err(why) => detail_err(
+            StatusCode::SERVICE_UNAVAILABLE,
+            format!("this deployment's AWS principal is misconfigured: {why}"),
+        ),
     }
 }
 
@@ -23922,6 +23996,10 @@ fn build_routes(state: AppState) -> Router {
             get(connections_index).post(create_connection),
         )
         .route(
+            "/v1/orgs/{org}/connections/aws-principal",
+            get(connections_aws_principal),
+        )
+        .route(
             "/v1/orgs/{org}/connections/{connection_id}/writeback-authorization",
             get(get_writeback_authorization)
                 .post(start_writeback_authorization)
@@ -24072,6 +24150,15 @@ pub async fn state_from_env() -> AppState {
         .with_mail(mail::Mailer::from_env().await)
         .with_provision(provision::Profile::from_env())
         .with_anthropic(ai_review::Deployment::from_env())
+        .with_aws_principal({
+            let principal = connections::AwsPrincipal::from_env_value(
+                std::env::var(connections::AWS_PRINCIPAL_ENV).ok().as_deref(),
+            );
+            if let Err(why) = &principal {
+                tracing::error!(reason = %why, "the AWS principal is misconfigured; S3 connections will report it");
+            }
+            principal
+        })
         .with_salesforce_redirects(
             std::env::var("ER_SF_OAUTH_REDIRECT_URIS")
                 .unwrap_or_default()

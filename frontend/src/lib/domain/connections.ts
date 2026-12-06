@@ -105,6 +105,45 @@ export function s3Settings(
   };
 }
 
+/**
+ * Who an S3 connection's role must trust (#1662), as er-server serves it at
+ * `GET …/connections/aws-principal`: this deployment's AWS account, narrowed
+ * to its own roles.
+ */
+export interface AwsPrincipal {
+  /** `Principal.AWS`: `arn:aws:iam::<account>:root`. */
+  principal: string;
+  /** The `aws:PrincipalArn` the policy accepts, e.g. `arn:aws:iam::<account>:role/er-prod-*`. */
+  principal_arn_like: string;
+}
+
+/**
+ * The trust policy an S3 connection's role needs: `sts:AssumeRole` for this
+ * deployment's account, only from its own roles and only with this
+ * connection's external ID. Pretty-printed, because it is pasted into the
+ * IAM console as it stands.
+ */
+export function trustPolicy(aws: AwsPrincipal, externalId: string): string {
+  return JSON.stringify(
+    {
+      Version: "2012-10-17",
+      Statement: [
+        {
+          Effect: "Allow",
+          Principal: { AWS: aws.principal },
+          Action: "sts:AssumeRole",
+          Condition: {
+            StringEquals: { "sts:ExternalId": externalId },
+            ArnLike: { "aws:PrincipalArn": aws.principal_arn_like },
+          },
+        },
+      ],
+    },
+    null,
+    2,
+  );
+}
+
 /** The host of a URL, or the text itself when it is not one. */
 export function hostOf(url: string): string {
   try {

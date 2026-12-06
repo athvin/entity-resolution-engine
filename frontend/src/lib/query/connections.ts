@@ -3,7 +3,12 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { bffFetch } from "@/lib/api/client";
-import type { Connection, ConnectionBody, ConnectionTested } from "@/lib/domain/connections";
+import type {
+  AwsPrincipal,
+  Connection,
+  ConnectionBody,
+  ConnectionTested,
+} from "@/lib/domain/connections";
 import { queryKeys } from "./keys";
 
 /** One connection as er-server lists it, every provider: never its credentials. */
@@ -15,6 +20,22 @@ export function useConnections(org: string, enabled = true) {
     queryKey: queryKeys.connections(org),
     queryFn: () => bffFetch<ConnectionRow[]>(`/api/orgs/${org}/connections`),
     enabled,
+  });
+}
+
+/**
+ * Who an S3 connection's role must trust (#1662). Deployment configuration,
+ * so it does not change under a session: read once, and not retried when
+ * the deployment answers that it has none, because asking again will not
+ * make one.
+ */
+export function useAwsPrincipal(org: string, enabled = true) {
+  return useQuery({
+    queryKey: queryKeys.awsPrincipal(org),
+    queryFn: () => bffFetch<AwsPrincipal>(`/api/orgs/${org}/connections/aws-principal`),
+    enabled,
+    staleTime: Infinity,
+    retry: false,
   });
 }
 

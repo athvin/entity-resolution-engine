@@ -5554,6 +5554,19 @@ const server = http.createServer((req, res) => {
         (state.connections[match[1]] ?? []).filter((c) => c.active),
       );
     }
+    // Who an S3 connection's role trusts (#1662): the deployment's account,
+    // narrowed to its roles. Before the `{connection_id}` route below, which
+    // would otherwise read `aws-principal` as an id — er-server's router
+    // prefers the static segment the same way.
+    if (
+      (match = /^\/v1\/orgs\/([^/]+)\/connections\/aws-principal$/.exec(path)) &&
+      req.method === "GET"
+    ) {
+      return send(res, 200, {
+        principal: "arn:aws:iam::123456789012:root",
+        principal_arn_like: "arn:aws:iam::123456789012:role/er-dev-*",
+      });
+    }
     if ((match = /^\/v1\/orgs\/([^/]+)\/connections$/.exec(path)) && req.method === "POST") {
       const org = match[1];
       const body = await readBody(req);
