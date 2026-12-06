@@ -76,7 +76,27 @@ export interface TourStep {
   /** Leave the step out when this holds on arrival, for example on a screen
    * that has nothing to show yet (#1407). Checked each time it is reached. */
   skipIf?: ((context: TourContext) => boolean | Promise<boolean>) | undefined;
+  /**
+   * A look at the real workspace before the tour starts (#1407): pick the
+   * step's example and point the step at it, word its copy with real names,
+   * drop its wait, or leave the step out (`null`) when its screen would be
+   * empty. Every step is prepared when the tour starts, so "Step n of m"
+   * counts only the steps this reader will see. Read-only by contract: a
+   * prepare only ever makes GET requests.
+   */
+  prepare?: ((context: TourContext, signal: AbortSignal) => Promise<StepPrepared>) | undefined;
 }
+
+/** What a step's `prepare` decided: `null` leaves it out; otherwise the parts
+ * it changes. A `route` here is fixed; `completion: null` drops the wait. */
+export type StepPrepared = null | {
+  title?: string | undefined;
+  body?: string | undefined;
+  route?: string | null | undefined;
+  anchor?: string | undefined;
+  completion?: TourCompletion | null | undefined;
+  waiting?: string | undefined;
+};
 
 export interface TourDefinition {
   id: string;

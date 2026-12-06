@@ -1,5 +1,5 @@
 import type { OrgRole } from "@/lib/auth/types";
-import type { TourDefinition, TourInput, TourStep } from "./types";
+import type { StepPrepared, TourDefinition, TourInput, TourStep } from "./types";
 
 /**
  * A tour in progress, as plain data: which steps apply, where the reader is,
@@ -51,6 +51,35 @@ export function startRun(
     direction: 1,
     input: "start",
   };
+}
+
+/** A step as its `prepare` decided it, or `null` to leave it out. */
+export function applyPrepared(step: TourStep, prepared: StepPrepared): TourStep | null {
+  if (prepared === null) return null;
+  const { route, completion, ...rest } = prepared;
+  const next: TourStep = { ...step };
+  for (const [key, value] of Object.entries(rest)) {
+    if (value !== undefined) Object.assign(next, { [key]: value });
+  }
+  if (route !== undefined) next.route = () => route;
+  if (completion === null) delete next.completion;
+  else if (completion !== undefined) next.completion = completion;
+  return next;
+}
+
+/**
+ * The run over its prepared steps (each through `applyPrepared`, the left-out
+ * ones removed), at the step called `at` when it is still there. `null` when
+ * nothing is left to show.
+ */
+export function withSteps(
+  run: TourRun,
+  steps: readonly TourStep[],
+  at?: string | null,
+): TourRun | null {
+  if (steps.length === 0) return null;
+  const resumed = at ? steps.findIndex((step) => step.id === at) : -1;
+  return { ...run, steps, index: Math.max(resumed, 0) };
 }
 
 /** The step on screen. */
