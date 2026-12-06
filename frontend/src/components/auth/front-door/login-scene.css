@@ -30,7 +30,9 @@
   --card-w: min(380px, 74cqw);
   --golden-y: 44px;
   --step: 30px;
-  --spread: 1;
+  /* How far the scatter reaches sideways: far enough to read as three
+     records, short of the column's edge, so the held frame cuts no card. */
+  --spread: 0.6;
   position: absolute;
   top: 50%;
   left: 50%;
