@@ -507,11 +507,20 @@ export function readSlowly(url, { headers = {}, streamMs, stopping, onChunk = ()
         done();
       });
     });
-    req.setTimeout(idleMs, () => req.destroy(new Error(`stream idle ${String(idleMs / 1000)}s`)));
+    // ONE handler, its message chosen when it fires. `req.setTimeout(ms, cb)`
+    // ADDS a listener, so a second callback for the drain left the first one
+    // in front, and a break the 30s drain timeout caught was recorded as
+    // "stream idle 300s" (#1781, deploy 47642200152). Tightening only changes
+    // the duration.
+    let drained = false;
+    req.setTimeout(idleMs, () =>
+      req.destroy(new Error(drained ? `stream idle ${String(drainIdleMs / 1000)}s after stop` : `stream idle ${String(idleMs / 1000)}s`)),
+    );
     tighten = setInterval(() => {
       if (!stopping()) return;
       clearInterval(tighten);
-      req.setTimeout(drainIdleMs, () => req.destroy(new Error(`stream idle ${String(drainIdleMs / 1000)}s after stop`)));
+      drained = true;
+      req.setTimeout(drainIdleMs);
     }, 250);
     req.on("error", (e) => {
       s.error ??= e.code ?? e.message;
