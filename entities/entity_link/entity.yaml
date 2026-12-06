@@ -65,12 +65,15 @@ columns:
     description: "When it was last changed."
 indexes:
   # The natural-key upsert target: re-asserting a link corrects it rather than
-  # stacking a second row saying the same thing.
-  - name: entity_links_org_pair_kind
-    columns: [org_id, parent_entity_id, child_entity_id, kind]
+  # stacking a second row saying the same thing. Per DATASET (#1670): entity
+  # ids are lake-local. An index rather than only the in-table UNIQUE so live
+  # stores get it from the baseline replay; it replaces
+  # `entity_links_org_pair_kind`, which a later release's contract fixup drops.
+  - name: entity_links_dataset_pair_kind
+    columns: [dataset_id, parent_entity_id, child_entity_id, kind]
     unique: true
   # "what is linked to this entity", from the child's side. The parent's side is
-  # served by the unique index above, which leads with org_id + parent.
+  # served by the unique index above, which leads with dataset_id + parent.
   - name: entity_links_org_child
     columns: [org_id, child_entity_id]
   # V17: the dataset-scoped read path.

@@ -3,7 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 
-/// A human (or model) verdict on one candidate pair — the training signal the engine has always been able to learn from and never had. One row per (org, pair): a re-label corrects the previous verdict rather than stacking another.
+/// A human (or model) verdict on one candidate pair — the training signal the engine has always been able to learn from and never had. One row per (dataset, pair) — record keys are lake-local — and a re-label corrects the previous verdict rather than stacking another.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PairLabel {
     /// UUIDv7, minted by the application.
@@ -34,7 +34,7 @@ pub struct PairLabel {
     pub updated_at: ::chrono::DateTime<::chrono::Utc>,
 }
 
-/// A human (or model) verdict on one candidate pair — the training signal the engine has always been able to learn from and never had. One row per (org, pair): a re-label corrects the previous verdict rather than stacking another.
+/// A human (or model) verdict on one candidate pair — the training signal the engine has always been able to learn from and never had. One row per (dataset, pair) — record keys are lake-local — and a re-label corrects the previous verdict rather than stacking another.
 #[derive(Debug, Clone, PartialEq, Serialize, ::utoipa::ToSchema)]
 #[schema(as = PairLabel)]
 pub struct PairLabelWire {
@@ -140,8 +140,7 @@ pub mod create {
 VALUES
   ($1, $2, $3, $4, $5, $6, $7, $8,
    $9, $10, $11)
-ON CONFLICT (org_id, rec_a_key, rec_b_key) DO UPDATE SET
-  dataset_id = EXCLUDED.dataset_id,
+ON CONFLICT (dataset_id, rec_a_key, rec_b_key) DO UPDATE SET
   verdict = EXCLUDED.verdict,
   origin = EXCLUDED.origin,
   labeled_by = EXCLUDED.labeled_by,
@@ -224,7 +223,7 @@ RETURNING id, org_id, dataset_id, rec_a_key, rec_b_key, verdict, origin, labeled
 VALUES
   ($1, $2, $3, $4, $5, $6, $7, $8,
    $9, $10, $11)
-ON CONFLICT (org_id, rec_a_key, rec_b_key) DO NOTHING
+ON CONFLICT (dataset_id, rec_a_key, rec_b_key) DO NOTHING
 RETURNING id, org_id, dataset_id, rec_a_key, rec_b_key, verdict, origin, labeled_by,
           model_version, score_at_label, note, created_at, updated_at
 ";

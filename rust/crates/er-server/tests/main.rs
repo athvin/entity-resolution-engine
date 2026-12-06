@@ -62,6 +62,7 @@ mod pg_dataset_bindings;
 mod pg_dataset_concurrency;
 mod pg_dataset_config;
 mod pg_dataset_isolation;
+mod pg_dataset_scoped_keys;
 mod pg_dataset_sweep;
 mod pg_datasets;
 mod pg_ddl_log;

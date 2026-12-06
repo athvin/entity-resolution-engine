@@ -4,8 +4,7 @@ INSERT INTO public.pair_labels
 VALUES
   ($label_id, $org_id, $dataset_id, $rec_a_key, $rec_b_key, $verdict, $origin, $labeled_by,
    $model_version, $score_at_label, $note)
-ON CONFLICT (org_id, rec_a_key, rec_b_key) DO UPDATE SET
-  dataset_id = EXCLUDED.dataset_id,
+ON CONFLICT (dataset_id, rec_a_key, rec_b_key) DO UPDATE SET
   verdict = EXCLUDED.verdict,
   origin = EXCLUDED.origin,
   labeled_by = EXCLUDED.labeled_by,
