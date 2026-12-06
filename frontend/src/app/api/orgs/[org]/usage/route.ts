@@ -21,6 +21,8 @@ interface ServerAiUsage {
 const MOVED_TO_SERVER: Readonly<Record<string, string>> = {
   ai_schema_map: "source_analysis",
   ai_adjudicate: "review_adjudicate",
+  ai_config_author: "config_author",
+  ai_config_explain: "config_explain",
 };
 
 /** Sum rows that are the same use in the same unit. */

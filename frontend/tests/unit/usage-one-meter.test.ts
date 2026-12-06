@@ -87,12 +87,14 @@ describe("the usage panel's one meter", () => {
     vi.mocked(usageSince).mockResolvedValueOnce([
       { kind: "ai_assistant", unit: "tokens", units: 1200, events: 3 },
       { kind: "ai_adjudicate", unit: "tokens", units: 300, events: 2 },
+      { kind: "ai_config_explain", unit: "tokens", units: 40, events: 1 },
     ]);
     const body = await read();
     expect(body.rows).toEqual([
       { kind: "review_adjudicate", unit: "tokens", units: 2000, events: 7 },
       { kind: "ai_assistant", unit: "tokens", units: 1200, events: 3 },
       { kind: "source_analysis", unit: "tokens", units: 500, events: 1 },
+      { kind: "config_explain", unit: "tokens", units: 40, events: 1 },
     ]);
   });
 

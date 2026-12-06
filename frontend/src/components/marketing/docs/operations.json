@@ -1343,6 +1343,49 @@
     "response": null
   },
   {
+    "id": "post_orgs_by_org_datasets_by_ds_config_draft",
+    "method": "POST",
+    "path": "/v1/orgs/{org}/datasets/{ds}/config/draft",
+    "role": "admin",
+    "params": ["org", "ds"],
+    "body": {
+      "type": "object",
+      "properties": { "instruction": { "type": "string" } },
+      "required": ["instruction"],
+      "additionalProperties": false
+    },
+    "needs_body": false,
+    "summary": "draft a config change from a sentence",
+    "response": null
+  },
+  {
+    "id": "post_orgs_by_org_datasets_by_ds_config_explain",
+    "method": "POST",
+    "path": "/v1/orgs/{org}/datasets/{ds}/config/explain",
+    "role": "viewer",
+    "params": ["org", "ds"],
+    "body": {
+      "type": "object",
+      "properties": { "block": { "type": "string" }, "rule": { "type": "string" } },
+      "required": ["block", "rule"],
+      "additionalProperties": false
+    },
+    "needs_body": false,
+    "summary": "explain one config rule in plain language",
+    "response": null
+  },
+  {
+    "id": "post_orgs_by_org_datasets_by_ds_config_starter",
+    "method": "POST",
+    "path": "/v1/orgs/{org}/datasets/{ds}/config/starter",
+    "role": "admin",
+    "params": ["org", "ds"],
+    "body": null,
+    "needs_body": false,
+    "summary": "propose a starting matching config for the dataset's mapped attributes",
+    "response": null
+  },
+  {
     "id": "post_orgs_by_org_datasets_by_ds_config_validate",
     "method": "POST",
     "path": "/v1/orgs/{org}/datasets/{ds}/config/validate",
