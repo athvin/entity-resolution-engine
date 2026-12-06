@@ -1,6 +1,6 @@
 # Cost attribution (#667): the `er-cost-roll` CronJob — `er-server cost-roll`
 # on the er-api ServiceAccount — reads the CUR through Athena and publishes
-# five aggregate scalars, which the alarms below watch.
+# five aggregate scalars, charted on the account's er-cost dashboard.
 #
 # The policy is read-only on billing data and write-only to one metric
 # namespace:
@@ -66,72 +66,10 @@ resource "aws_iam_role_policy" "er_api_cost_roll" {
   policy = data.aws_iam_policy_document.er_api_cost_roll.json
 }
 
-# --- The five alarms (P17) ----------------------------------------------------
-# Aggregate scalars with no tenant dimension; the tenant is in the roll-up's
-# report (the CronJob's log), never a label. The roll runs daily, so each
-# alarm evaluates one-day periods; missing data is not breaching (a day the
-# roll did not run is the CronJob's own failure, visible in `kubectl get jobs`).
-
-locals {
-  cost_alarms = {
-    "max-tenant-spend-share" = {
-      metric      = "MaxTenantSpendShare"
-      threshold   = 0.5
-      operator    = "GreaterThanThreshold"
-      periods     = 1
-      datapoints  = 1
-      description = "One org is more than half of the period's runner spend. Read the er-cost-roll job's report for which org; a single tenant dominating cost is a pricing or runaway-job signal."
-    }
-    "max-tenant-disproportion" = {
-      metric      = "MaxTenantDisproportion"
-      threshold   = 3
-      operator    = "GreaterThanOrEqualToThreshold"
-      periods     = 3
-      datapoints  = 2
-      description = "A dataset's share of spend is at least 3x its share of records on 2 of the last 3 days: a small tenant costing like a big one. The report names the (org, dataset)."
-    }
-    "failed-run-spend-share" = {
-      metric      = "FailedRunSpendShare"
-      threshold   = 0.2
-      operator    = "GreaterThanThreshold"
-      periods     = 1
-      datapoints  = 1
-      description = "More than 20% of runner spend went to attempts that failed, timed out or were retried. Check the failing task class and its error_class."
-    }
-    "cost-per-million-mom" = {
-      metric      = "MaxCostPerMillionMoMChange"
-      threshold   = 0.5
-      operator    = "GreaterThanThreshold"
-      periods     = 2
-      datapoints  = 2
-      description = "A dataset's cost per million records rose more than 50% month over month on two consecutive rolls. Per dataset, not per org: an org's blend hides the degrading dataset."
-    }
-    "cur-staleness" = {
-      metric      = "CurStalenessHours"
-      threshold   = 48
-      operator    = "GreaterThanThreshold"
-      periods     = 1
-      datapoints  = 1
-      description = "The CUR's newest line is more than 48h old: billed_usd is going stale and attribution is falling back to allocated. Check the core/cur.tf export."
-    }
-  }
-}
-
-resource "aws_cloudwatch_metric_alarm" "cost" {
-  for_each = local.cost_alarms
-
-  alarm_name          = "er-dev-cost-${each.key}"
-  namespace           = "ER/Cost"
-  metric_name         = each.value.metric
-  dimensions          = { Environment = "dev" }
-  statistic           = "Maximum"
-  period              = 86400
-  evaluation_periods  = each.value.periods
-  datapoints_to_alarm = each.value.datapoints
-  threshold           = each.value.threshold
-  comparison_operator = each.value.operator
-  treat_missing_data  = "notBreaching"
-  alarm_description   = each.value.description
-  alarm_actions       = [local.alerts_topic_arn]
-  ok_actions          = [local.alerts_topic_arn]
-}
+# --- The five roll-up scalars are charted, not alarmed (#1637) ----------------
+# They were five alarms. All five are monthly business signals rather than
+# incidents: no customer notices a tenant's share of spend or a stale CUR line,
+# and one of them (MaxTenantSpendShare) is 1.0 by construction while there is
+# one tenant, so it sat in ALARM from its first roll. The series and the old
+# thresholds are on the account's `er-cost` dashboard (envs/core/cost-dashboard.tf),
+# which draws dev and prod side by side.
