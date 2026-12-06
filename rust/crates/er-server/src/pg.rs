@@ -1054,6 +1054,9 @@ pub struct DatasetDetail {
     pub s3_ingest_prefix: Option<String>,
     pub active_config_version: Option<i64>,
     pub state: String,
+    /// The founder tour's sample (#1787): its records count against the
+    /// allowance only past `crate::SAMPLE_RECORDS`, org-wide.
+    pub sample: bool,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -1073,10 +1076,21 @@ impl From<er_entities::dataset::Dataset> for DatasetDetail {
             s3_ingest_prefix: d.s3_ingest_prefix,
             active_config_version: d.active_config_version,
             state: d.state,
+            sample: d.sample == Some(true),
             created_at: ts(&d.created_at),
             updated_at: ts(&d.updated_at),
         }
     }
+}
+
+/// Flag a just-created dataset as the founder tour's sample (#1787). The
+/// caller has created the row itself and holds the operator token; nothing
+/// unsets the flag. `false` when no row of that id is in that org.
+///
+/// # Errors
+/// Propagates the query error.
+pub async fn mark_sample(client: &Client, id: &str, org_id: &str) -> Result<bool, PgError> {
+    Ok(er_entities::dataset::update::mark_sample(client, id, org_id).await? == 1)
 }
 
 /// An org's datasets, name-ordered.

@@ -140,6 +140,7 @@ erDiagram
         varchar s3_ingest_prefix
         bigint active_config_version
         varchar state "in {active, provisioning, purging, suspended}"
+        boolean sample
         timestamp created_at
         timestamp updated_at
     }

@@ -3,6 +3,7 @@ import { TOUR_VERSIONS } from "@/lib/domain/onboarding";
 import type { JobRow, Metrics } from "@/lib/query/hooks";
 import type { ReviewPage } from "@/lib/query/reviews";
 import type { TourContext, TourDefinition } from "../types";
+import { SAMPLE_DATASET } from "@/lib/domain/sample-dataset";
 
 /**
  * The founder tour, "build it" (#1406): someone who has just founded a
@@ -16,7 +17,7 @@ import type { TourContext, TourDefinition } from "../types";
  */
 
 /** What step 2 suggests the sample's dataset be called. */
-export const SAMPLE_DATASET = "meridian-sample";
+export { SAMPLE_DATASET };
 
 /**
  * The dataset the tour is building in: the one the reader is in, or, from an

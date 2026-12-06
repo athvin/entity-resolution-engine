@@ -3518,6 +3518,8 @@ export interface components {
             s3_ingest_bucket?: string | null;
             /** @description Key prefix under `s3_ingest_bucket`, with one directory per config source beneath it. A column rather than a key in `env` deliberately, for the same reason as the org's: `env` is handed to the engine subprocess, while this is read by the control plane itself. */
             s3_ingest_prefix?: string | null;
+            /** @description True for a sample dataset loaded by the founder tour (#1787): its records are left out of the org's record allowance, up to the bundled sample's size org-wide, and any beyond that count. Set only at creation and only by the operator token, because a flag a tenant could set would be unlimited free records. NULL (every dataset before #1787, and every ordinary one) is not a sample. Nullable with no default so the reconciler adds it to a live store as a safe change. */
+            sample?: boolean | null;
             /** @description Dataset lifecycle state. The org's own state gates the whole tenant above this. */
             state: string;
             /**
@@ -3546,6 +3548,11 @@ export interface components {
              */
             records: number;
             /**
+             * @description The founder tour's sample (#1787): these records count toward the
+             *     org's `records` only past `SAMPLE_RECORDS`, org-wide.
+             */
+            sample: boolean;
+            /**
              * Format: int64
              * @description The lake snapshot counted; null for a dataset with no lake yet.
              */
@@ -3562,6 +3569,12 @@ export interface components {
             display_name?: string | null;
             entity_type: string;
             name: string;
+            /**
+             * @description True for the founder tour's sample dataset (#1787): its records are
+             *     left out of the org's record allowance, up to the bundled sample's
+             *     size. Set at creation by the operator only.
+             */
+            sample: boolean;
             state: string;
             updated_at: string;
         };
@@ -4687,6 +4700,12 @@ export interface components {
             datasets: components["schemas"]["DatasetUsage"][];
             /**
              * Format: int64
+             * @description Sample records (#1787) left out of `records`: what the org's sample
+             *     datasets hold, up to `SAMPLE_RECORDS`. Zero without a sample.
+             */
+            exempt: number;
+            /**
+             * Format: int64
              * @description Where new deliveries start to be refused: the allowance plus its
              *     soft buffer (`ALLOWANCE_BUFFER_PERCENT`), or the allowance itself on
              *     the free plan. Null when unlimited.
@@ -4711,7 +4730,10 @@ export interface components {
              * @description `allowance - records`, never negative; null when unlimited.
              */
             remaining?: number | null;
-            /** @description Always `records`: connected records, summed over every dataset. */
+            /**
+             * @description Always `records`: connected records, summed over every dataset, less
+             *     `exempt`.
+             */
             unit: string;
         };
         /** @description An org's detail: the body of `GET /v1/orgs/{org}`. */
@@ -7935,6 +7957,7 @@ export interface operations {
                     name: string;
                     s3_ingest_bucket?: string | null;
                     s3_ingest_prefix?: string | null;
+                    sample?: boolean | null;
                 };
             };
         };

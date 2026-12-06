@@ -13,7 +13,7 @@ import { BffRequestError } from "@/lib/api/client";
 import { ProvisionMark, useProvisionWatched } from "@/components/shell/provision-mark";
 import { goldenRecordLabel } from "@/lib/domain/grain";
 import { useCreateDataset, useDataset, useDatasets, type EntityType } from "@/lib/query/datasets";
-import { SAMPLE_DATASET } from "@/lib/tour/tours/founder";
+import { SAMPLE_DATASET } from "@/lib/domain/sample-dataset";
 import { cn } from "@/lib/utils";
 
 const ENTITY_TYPES: { value: EntityType; label: string; blurb: string }[] = [
@@ -155,6 +155,9 @@ export function NewDatasetWizard({
               // `exactOptionalPropertyTypes`, so an explicitly-undefined
               // optional field is a type error, not an omitted one.
               ...(displayName === "" ? {} : { display_name: displayName }),
+              // The tour's sample, kept out of the allowance (#1787) — only
+              // under the name the tour suggested.
+              ...(suggestSample && name === SAMPLE_DATASET ? { sample: true as const } : {}),
             },
             {
               onSuccess: (result) => {

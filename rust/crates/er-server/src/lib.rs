@@ -1024,6 +1024,10 @@ struct DatasetView {
     entity_type: String,
     state: String,
     active_config_version: Option<i64>,
+    /// True for the founder tour's sample dataset (#1787): its records are
+    /// left out of the org's record allowance, up to the bundled sample's
+    /// size. Set at creation by the operator only.
+    sample: bool,
     created_at: String,
     updated_at: String,
 }
@@ -1975,6 +1979,7 @@ impl From<&pg::DatasetDetail> for DatasetView {
             entity_type: d.entity_type.clone(),
             state: d.state.clone(),
             active_config_version: d.active_config_version,
+            sample: d.sample,
             created_at: d.created_at.clone(),
             updated_at: d.updated_at.clone(),
         }
@@ -2050,6 +2055,11 @@ struct DatasetIn {
     s3_ingest_bucket: Option<String>,
     #[serde(default)]
     s3_ingest_prefix: Option<String>,
+    /// `true` makes this the founder tour's sample dataset (#1787), whose
+    /// records stay out of the allowance up to `SAMPLE_RECORDS`. Operator
+    /// only, and only here: no route sets or clears it afterwards.
+    #[serde(default)]
+    sample: Option<bool>,
 }
 
 /// Admin+ (operator for a bring-your-own `config_path`): create a dataset
@@ -2059,7 +2069,9 @@ struct DatasetIn {
 /// 202 with the `dataset_provision` job to poll; the dataset is usable once that
 /// job succeeds. Supplying `config_path` (and the lake `env`, `drop_root` and
 /// S3 fields) points the dataset at operator-managed paths and needs the
-/// operator token; a tenant key sending them is refused.
+/// operator token; a tenant key sending them is refused. So does `sample:
+/// true` (#1787): a sample dataset's records are free up to the bundled
+/// sample's size, so a tenant able to flag one could mint free records.
 async fn create_dataset(
     principal: Principal,
     State(state): State<AppState>,
@@ -2070,7 +2082,8 @@ async fn create_dataset(
     // point a dataset at arbitrary paths, which is operator power. The
     // auto-provisioning path derives everything, so a tenant admin may use it
     // — it is the create-dataset wizard's whole mechanism.
-    if body.config_path.is_some() {
+    let sample = body.sample == Some(true);
+    if body.config_path.is_some() || sample {
         if let Err(e) = operator_only(&principal) {
             return e.into_response();
         }
@@ -2185,6 +2198,9 @@ async fn create_dataset(
         {
             return pg_err(e);
         }
+        if sample && let Err(e) = pg::mark_sample(&client, &ds_id, &org_row.id).await {
+            return pg_err(e);
+        }
         let version = match pg::create_config_version(
             &client,
             &org_row.id,
@@ -2232,7 +2248,12 @@ async fn create_dataset(
             Some(&org),
             Some(&body.name),
             "dataset.provision",
-            &json!({ "dataset": body.name, "entity_type": entity_type, "job_id": job.id }),
+            &json!({
+                "dataset": body.name,
+                "entity_type": entity_type,
+                "job_id": job.id,
+                "sample": sample,
+            }),
         )
         .await;
         return (
@@ -2292,13 +2313,32 @@ async fn create_dataset(
     .await
     {
         Ok(true) => {
+            // The row is this request's own (`ensure` inserted it), so its id
+            // read back by name is the one to flag.
+            if sample {
+                let flagged = match pg::get_dataset(&client, &org_row.id, &body.name).await {
+                    Ok(Some(d)) => pg::mark_sample(&client, &d.id, &org_row.id).await,
+                    Ok(None) => Ok(false),
+                    Err(e) => Err(e),
+                };
+                match flagged {
+                    Ok(true) => {}
+                    Ok(false) => {
+                        return detail_err(
+                            StatusCode::INTERNAL_SERVER_ERROR,
+                            "the dataset was created but could not be flagged as a sample",
+                        );
+                    }
+                    Err(e) => return pg_err(e),
+                }
+            }
             let _ = pg::audit(
                 &client,
                 &principal.actor,
                 Some(&org),
                 Some(&body.name),
                 "dataset.create",
-                &json!({ "dataset": body.name, "entity_type": entity_type }),
+                &json!({ "dataset": body.name, "entity_type": entity_type, "sample": sample }),
             )
             .await;
             (
@@ -2348,7 +2388,10 @@ async fn get_dataset_route(
     }
 }
 
+/// Unknown fields are refused, not ignored: a `{"sample": true}` here is a
+/// 422, so nobody can mistake a silent no-op for a flag that took (#1787).
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct DatasetPatch {
     /// The only mutable display field; `null` clears it. The `name` is the
     /// routing handle and never changes.
@@ -7495,6 +7538,9 @@ struct DatasetUsage {
     name: String,
     /// Connected records: standardized source records at `snapshot`.
     records: i64,
+    /// The founder tour's sample (#1787): these records count toward the
+    /// org's `records` only past `SAMPLE_RECORDS`, org-wide.
+    sample: bool,
     /// The lake snapshot counted; null for a dataset with no lake yet.
     snapshot: Option<i64>,
 }
@@ -7502,9 +7548,13 @@ struct DatasetUsage {
 /// `GET /v1/orgs/{org}/usage`: the org's consumption of its allowance.
 #[derive(Serialize, utoipa::ToSchema)]
 struct OrgUsage {
-    /// Always `records`: connected records, summed over every dataset.
+    /// Always `records`: connected records, summed over every dataset, less
+    /// `exempt`.
     unit: &'static str,
     records: i64,
+    /// Sample records (#1787) left out of `records`: what the org's sample
+    /// datasets hold, up to `SAMPLE_RECORDS`. Zero without a sample.
+    exempt: i64,
     /// The org's plan: `free` (#1619), or null for an operator-set
     /// allowance or none.
     plan: Option<String>,
@@ -7557,6 +7607,31 @@ pub const FREE_PLAN: &str = "free";
 /// `frontend/src/lib/pricing/config.ts`'s `FREE_PLAN_RECORDS` is the same
 /// figure for the pricing page, and a frontend unit test holds them equal.
 pub const FREE_PLAN_RECORDS: i64 = 200;
+
+/// The founder tour's bundled sample, in records (#1787): what a sample
+/// dataset may hold without it counting against the allowance, ORG-WIDE.
+/// Records past it count, however many sample datasets hold them, so the flag
+/// is worth one sample at most. It is the row count of
+/// `frontend/public/samples/meridian-sample-{person,account}.csv`, and a test
+/// reads those files to keep it so.
+pub const SAMPLE_RECORDS: i64 = 198;
+
+/// Records that count against the allowance, given what an org's ordinary
+/// datasets hold (`regular`) and what its sample datasets hold (`sample`):
+/// the ordinary ones in full, the samples only past `SAMPLE_RECORDS`.
+#[must_use]
+pub fn counted_records(regular: i64, sample: i64) -> i64 {
+    regular.saturating_add(sample.saturating_sub(SAMPLE_RECORDS).max(0))
+}
+
+/// How many counted records adding `add` (ordinary, sample) to `base` would
+/// add: what a delivery into either kind of dataset costs the allowance.
+#[must_use]
+pub fn counted_increase(base: (i64, i64), add: (i64, i64)) -> i64 {
+    let before = counted_records(base.0, base.1);
+    let after = counted_records(base.0.saturating_add(add.0), base.1.saturating_add(add.1));
+    after.saturating_sub(before).max(0)
+}
 
 /// Where a free workspace asks for more. There is no billing, so upgrading is
 /// a conversation: the pricing page's `SALES_URL`.
@@ -7748,9 +7823,61 @@ mod source_priority_tier_tests {
 #[cfg(test)]
 mod allowance_buffer_tests {
     use super::{
-        FREE_PLAN, FREE_PLAN_RECORDS, allowance_refusal_detail, delivery_refusal_detail,
-        plan_refusal_limit, refusal_limit,
+        FREE_PLAN, FREE_PLAN_RECORDS, SAMPLE_RECORDS, allowance_refusal_detail, counted_increase,
+        counted_records, delivery_refusal_detail, plan_refusal_limit, refusal_limit,
     };
+
+    #[test]
+    fn a_sample_is_free_up_to_the_bundled_samples_size_and_no_further() {
+        assert_eq!(counted_records(50, 0), 50);
+        assert_eq!(counted_records(50, SAMPLE_RECORDS), 50);
+        assert_eq!(counted_records(50, SAMPLE_RECORDS + 7), 57);
+        // Org-wide, not per sample dataset: two samples share one exemption.
+        assert_eq!(counted_records(0, 2 * SAMPLE_RECORDS), SAMPLE_RECORDS);
+        assert_eq!(counted_records(i64::MAX, i64::MAX), i64::MAX);
+    }
+
+    #[test]
+    fn a_delivery_costs_what_it_adds_past_the_exemption() {
+        // The tour's own sample, into an empty workspace: nothing counted.
+        assert_eq!(counted_increase((0, 0), (0, SAMPLE_RECORDS)), 0);
+        // Ten more sample records than the bundle: those ten count.
+        assert_eq!(counted_increase((0, 0), (0, SAMPLE_RECORDS + 10)), 10);
+        // A sample already full: every further sample record counts.
+        assert_eq!(counted_increase((0, SAMPLE_RECORDS), (0, 3)), 3);
+        // Part-way: only what passes the bundle counts.
+        assert_eq!(counted_increase((0, SAMPLE_RECORDS - 2), (0, 5)), 3);
+        // Ordinary records always count, whatever the samples hold.
+        assert_eq!(counted_increase((0, SAMPLE_RECORDS), (4, 0)), 4);
+        assert_eq!(counted_increase((10, 0), (4, 2)), 4);
+    }
+
+    /// `SAMPLE_RECORDS` is the founder tour's bundled sample, read from the
+    /// files the browser loads. A bigger sample would otherwise turn its extra
+    /// records into charged ones the tour put there; a smaller one would let a
+    /// sample dataset hold free records the tour never gave it.
+    #[test]
+    fn the_exemption_is_the_bundled_samples_size() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../frontend/public/samples");
+        for kind in ["person", "account"] {
+            let path = dir.join(format!("meridian-sample-{kind}.csv"));
+            let text = std::fs::read_to_string(&path)
+                .unwrap_or_else(|e| panic!("reading {}: {e}", path.display()));
+            let mut reader = csv::Reader::from_reader(text.as_bytes());
+            let mut rows: i64 = 0;
+            for record in reader.records() {
+                record.unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+                rows += 1;
+            }
+            assert_eq!(
+                rows,
+                SAMPLE_RECORDS,
+                "{} has {rows} records",
+                path.display()
+            );
+        }
+    }
 
     #[test]
     fn a_delivery_past_the_free_plan_is_refused_in_the_plans_words() {
@@ -7850,7 +7977,9 @@ mod allowance_buffer_tests {
 
 /// Count every dataset's connected records. A dataset whose lake cannot be
 /// opened — still provisioning, or not yet attached — counts zero and says so
-/// with a null snapshot, rather than failing the whole report.
+/// with a null snapshot, rather than failing the whole report. The org's
+/// `records` leaves out up to `SAMPLE_RECORDS` of its sample datasets'
+/// records (#1787): `counted_records`.
 async fn measure_usage(
     client: &tokio_postgres::Client,
     org_row: &pg::OrgDetail,
@@ -7861,6 +7990,7 @@ async fn measure_usage(
     let mut out = Vec::with_capacity(datasets.len());
     for d in datasets {
         let name = d.name.clone();
+        let sample = d.sample;
         let account = d.entity_type == "account";
         let counted = with_dataset_lake(d, move |session, _| {
             read::connected_records(session, account)
@@ -7877,16 +8007,20 @@ async fn measure_usage(
         out.push(DatasetUsage {
             name,
             records,
+            sample,
             snapshot,
         });
     }
-    let records = out.iter().map(|d| d.records).sum::<i64>();
+    let (regular, samples) = usage_split(&out);
+    let records = counted_records(regular, samples);
+    let exempt = regular.saturating_add(samples).saturating_sub(records);
     let allowance = org_row.record_allowance;
     let plan = org_row.plan.as_deref();
     let limit = allowance.map(|a| plan_refusal_limit(plan, a));
     Ok(OrgUsage {
         unit: "records",
         records,
+        exempt,
         plan: org_row.plan.clone(),
         allowance,
         remaining: allowance.map(|a| (a - records).max(0)),
@@ -7895,6 +8029,19 @@ async fn measure_usage(
         at_limit: limit.is_some_and(|l| records >= l),
         datasets: out,
     })
+}
+
+/// What an org's ordinary datasets hold, and what its sample datasets hold.
+fn usage_split(datasets: &[DatasetUsage]) -> (i64, i64) {
+    datasets
+        .iter()
+        .fold((0_i64, 0_i64), |(regular, sample), d| {
+            if d.sample {
+                (regular, sample.saturating_add(d.records))
+            } else {
+                (regular.saturating_add(d.records), sample)
+            }
+        })
 }
 
 /// The 402 a delivery gets once its org has reached its refusal limit
@@ -8093,6 +8240,10 @@ async fn delivered_keys(
 /// whole, never partly accepted, because it is one immutable file consumed by
 /// one run.
 ///
+/// A sample dataset's new records (#1787) are free until the org's samples
+/// hold `SAMPLE_RECORDS`; past that they count like any other
+/// (`counted_increase`).
+///
 /// Rows bound what the files can add, so the key lookups run only when that
 /// bound passes the limit. Fails open — usage that cannot be measured, or a
 /// file that is not the source's CSV, never blocks a customer's data; the run
@@ -8160,19 +8311,31 @@ pub(crate) async fn allowance_verdict(
             .1
             .extend(keys);
     }
-    let mut in_flight: i64 = 0;
-    let mut with_this: i64 = 0;
+    // New keys, split (ordinary, sample): a sample dataset's are free until
+    // the org's samples hold `SAMPLE_RECORDS` (#1787).
+    let bucket = |acc: &mut (i64, i64), sample: bool, n: i64| {
+        if sample {
+            acc.1 = acc.1.saturating_add(n);
+        } else {
+            acc.0 = acc.0.saturating_add(n);
+        }
+    };
+    let mut pending_add = (0_i64, 0_i64);
+    let mut with_this_add = (0_i64, 0_i64);
     for (id, (dataset, keys)) in &by_dataset {
-        let pending_new = len_i64(keys) - held_keys(dataset, keys).await;
-        in_flight = in_flight.saturating_add(pending_new.max(0));
+        let pending_new = (len_i64(keys) - held_keys(dataset, keys).await).max(0);
+        bucket(&mut pending_add, dataset.sample, pending_new);
         if *id == d.id {
             let all: BTreeSet<String> = keys.union(&own).cloned().collect();
-            let all_new = len_i64(&all) - held_keys(dataset, &all).await;
-            with_this = with_this.saturating_add(all_new.max(0));
+            let all_new = (len_i64(&all) - held_keys(dataset, &all).await).max(0);
+            bucket(&mut with_this_add, dataset.sample, all_new);
         } else {
-            with_this = with_this.saturating_add(pending_new.max(0));
+            bucket(&mut with_this_add, dataset.sample, pending_new);
         }
     }
+    let held = usage_split(&usage.datasets);
+    let in_flight = counted_increase(held, pending_add);
+    let with_this = counted_increase(held, with_this_add);
     let adding = with_this.saturating_sub(in_flight).max(0);
     passes_limit(usage.records, in_flight.saturating_add(adding), limit).then(|| {
         delivery_refusal_detail(
@@ -24845,13 +25008,14 @@ mod response_shape_tests {
             s3_ingest_prefix: None,
             active_config_version: Some(2),
             state: "active".into(),
+            sample: false,
             created_at: "c".into(),
             updated_at: "u".into(),
         };
         assert_eq!(
             json!({
                 "name": "default", "display_name": "Default", "entity_type": "person",
-                "state": "active", "active_config_version": 2,
+                "state": "active", "active_config_version": 2, "sample": false,
                 "created_at": "c", "updated_at": "u",
             }),
             json!(DatasetView::from(&detail))

@@ -7,6 +7,9 @@ import { queryKeys } from "./keys";
 export interface DatasetRecordUsage {
   name: string;
   records: number;
+  /** The founder tour's sample (#1787): its records count toward the org's
+   * only past the bundled sample's size. */
+  sample?: boolean;
   /** The lake snapshot counted; null for a dataset with no lake yet. */
   snapshot: number | null;
 }
@@ -14,7 +17,11 @@ export interface DatasetRecordUsage {
 /** `GET /v1/orgs/{org}/usage` (er-server `OrgUsage`), through the BFF. */
 export interface RecordUsage {
   unit: "records";
+  /** Records that count against the allowance: every dataset's, less `exempt`. */
   records: number;
+  /** The tour's sample records left out of `records` (#1787), up to the
+   * bundled sample's size. Zero without a sample. */
+  exempt?: number;
   /**
    * `free`: the free plan (#1619), whose allowance is held exactly — no soft
    * buffer, so `limit` equals `allowance`. Null: an operator-set allowance, or none.

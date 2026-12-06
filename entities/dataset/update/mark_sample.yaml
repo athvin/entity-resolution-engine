@@ -1,0 +1,8 @@
+kind: statement
+operation: update
+mode: partial
+description: "Flag a dataset as the founder tour's sample (#1787), so its records stay out of the record allowance up to the bundled sample's size. Run once, straight after the dataset's row is created and only on the operator token's request; nothing unsets it. Matched by the new row's id, not its name, so a concurrent create of the same name can never be the row flagged."
+params:
+  - { name: id, type: varchar }
+  - { name: org_id, type: varchar }
+returns: none
