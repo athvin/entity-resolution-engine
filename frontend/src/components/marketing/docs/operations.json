@@ -1297,7 +1297,8 @@
         "env": { "type": "object", "additionalProperties": { "type": "string" } },
         "drop_root": { "type": "string" },
         "s3_ingest_bucket": { "type": "string" },
-        "s3_ingest_prefix": { "type": "string" }
+        "s3_ingest_prefix": { "type": "string" },
+        "sample": { "type": "boolean" }
       },
       "required": ["name"],
       "additionalProperties": false
