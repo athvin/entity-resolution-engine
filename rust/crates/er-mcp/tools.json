@@ -19,6 +19,7 @@
     { "name": "get_orgs", "method": "GET", "path": "/v1/orgs", "role": "operator", "params": [], "needs_body": false, "body": null, "summary": "list all orgs" },
     { "name": "get_orgs_by_org", "method": "GET", "path": "/v1/orgs/{org}", "role": "viewer", "params": ["org"], "needs_body": false, "body": null, "summary": "an org's detail" },
     { "name": "get_orgs_by_org_ai_settings", "method": "GET", "path": "/v1/orgs/{org}/ai-settings", "role": "viewer", "params": ["org"], "needs_body": false, "body": null, "summary": "the org's AI switch" },
+    { "name": "get_orgs_by_org_ai_usage", "method": "GET", "path": "/v1/orgs/{org}/ai-usage", "role": "viewer", "params": ["org"], "needs_body": false, "body": null, "summary": "the org's model calls er-server made, summed per purpose over the last `days`" },
     { "name": "get_orgs_by_org_api_keys", "method": "GET", "path": "/v1/orgs/{org}/api-keys", "role": "admin", "params": ["org"], "needs_body": false, "body": null, "summary": "list the org's API keys" },
     { "name": "get_orgs_by_org_audit", "method": "GET", "path": "/v1/orgs/{org}/audit", "role": "admin", "params": ["org"], "needs_body": false, "body": null, "summary": "an org's audit feed" },
     { "name": "get_orgs_by_org_connections", "method": "GET", "path": "/v1/orgs/{org}/connections", "role": "viewer", "params": ["org"], "needs_body": false, "body": null, "summary": "list an org's active connections, every provider" },

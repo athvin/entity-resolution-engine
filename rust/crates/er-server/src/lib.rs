@@ -8122,6 +8122,91 @@ struct AiSettingsIn {
     own_key: bool,
 }
 
+/// `GET /v1/orgs/{org}/ai-usage`'s query.
+#[derive(Debug, Clone, Default, Deserialize)]
+struct AiUsageQuery {
+    /// How far back to sum, in days: 1 to 366, default 30.
+    days: Option<String>,
+}
+
+/// One purpose's model calls in the window.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+struct AiUsageRowOut {
+    /// What the calls were for: `review_adjudicate`, `source_analysis`,
+    /// `survivorship_suggest`.
+    purpose: String,
+    /// Calls that reached the model, answered or not.
+    calls: i64,
+    /// Of those, the calls that produced nothing usable.
+    abstentions: i64,
+    /// Tokens in and out together.
+    tokens: i64,
+}
+
+/// `GET /v1/orgs/{org}/ai-usage`.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+struct AiUsageOut {
+    days: i64,
+    /// The window's start (RFC 3339).
+    since: String,
+    rows: Vec<AiUsageRowOut>,
+}
+
+/// Viewer+: the org's model calls er-server made, summed per purpose over the
+/// last `days` (`GET /v1/orgs/{org}/ai-usage`, #1696) — every AI review job's,
+/// source analysis' and survivorship suggestion's call, an abstention
+/// included. Metering, not billing: tokens, not prices.
+async fn ai_usage(
+    principal: Principal,
+    State(state): State<AppState>,
+    Path(org): Path<String>,
+    Query(query): Query<AiUsageQuery>,
+) -> impl IntoResponse {
+    if let Err(e) = guard(&principal, &org, Role::Viewer) {
+        return e.into_response();
+    }
+    let days = match query.days.as_deref().map(str::parse::<i64>) {
+        None => 30,
+        Some(Ok(d)) if (1..=366).contains(&d) => d,
+        Some(_) => {
+            return detail_err(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "days must be an integer from 1 to 366",
+            );
+        }
+    };
+    let Some(dsn) = &state.dsn else {
+        return detail_err(StatusCode::NOT_IMPLEMENTED, "AI usage requires Postgres");
+    };
+    let client = match connect_pg(dsn).await {
+        Ok(c) => c,
+        Err(r) => return *r,
+    };
+    let org_row = match org_or_404(&client, &org).await {
+        Ok(r) => r,
+        Err(r) => return *r,
+    };
+    let since = chrono::Utc::now() - chrono::Duration::days(days);
+    let since_text = since.to_rfc3339();
+    match er_entities::ai_usage_record::read::since(&client, &org_row.id, &since_text).await {
+        Ok(rows) => Json(AiUsageOut {
+            days,
+            since: since_text,
+            rows: rows
+                .into_iter()
+                .map(|r| AiUsageRowOut {
+                    purpose: r.purpose,
+                    calls: r.calls.unwrap_or(0),
+                    abstentions: r.abstentions.unwrap_or(0),
+                    tokens: r.tokens.unwrap_or(0),
+                })
+                .collect(),
+        })
+        .into_response(),
+        Err(e) => pg_err(e),
+    }
+}
+
 /// The longest model id accepted. No allowlist: a wrong id is a loud failure
 /// on the first call, and an allowlist would refuse a newly released model.
 const AI_MODEL_MAX_LEN: usize = 200;
@@ -21857,6 +21942,7 @@ fn build_routes(state: AppState) -> Router {
             "/v1/orgs/{org}/ai-settings",
             get(get_ai_settings).put(set_ai_settings),
         )
+        .route("/v1/orgs/{org}/ai-usage", get(ai_usage))
         .route(
             "/v1/orgs/{org}/allowance",
             axum::routing::patch(set_allowance),

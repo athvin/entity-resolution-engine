@@ -212,6 +212,17 @@
     "response": { "envelope": "scalar" }
   },
   {
+    "id": "get_orgs_by_org_ai_usage",
+    "method": "GET",
+    "path": "/v1/orgs/{org}/ai-usage",
+    "role": "viewer",
+    "params": ["org"],
+    "body": null,
+    "needs_body": false,
+    "summary": "the org's model calls er-server made, summed per purpose over the last `days`",
+    "response": { "envelope": "record", "keys": ["days", "since", "rows"] }
+  },
+  {
     "id": "get_orgs_by_org_api_keys",
     "method": "GET",
     "path": "/v1/orgs/{org}/api-keys",

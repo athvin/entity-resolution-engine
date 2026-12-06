@@ -3703,6 +3703,17 @@ const server = http.createServer((req, res) => {
     // The org's AI switch (#1613), in the server's `AiSettingsOut` shape. An
     // org that never chose inherits — on, no model, `configured: false` — and
     // a PUT replaces the whole choice, as the real handler does.
+    // er-server's AI meter (#1696): the calls it made, summed per purpose. One
+    // AI review job's worth, an abstention among them, so the usage panel has
+    // a server-metered row beside the web app's own.
+    if ((match = /^\/v1\/orgs\/([^/]+)\/ai-usage$/.exec(path)) && req.method === "GET") {
+      const days = Number(url.searchParams.get("days") ?? "30");
+      return send(res, 200, {
+        days,
+        since: new Date(Date.now() - days * 86_400_000).toISOString(),
+        rows: [{ purpose: "review_adjudicate", calls: 4, abstentions: 1, tokens: 3200 }],
+      });
+    }
     if ((match = /^\/v1\/orgs\/([^/]+)\/ai-settings$/.exec(path)) && req.method === "GET") {
       return send(
         res,
