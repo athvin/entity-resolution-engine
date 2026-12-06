@@ -248,7 +248,10 @@ every score a scene prints comes from `scene/score.ts`, so a number on one
 page cannot contradict the bars drawn on another. The owner chose the grammar
 (2026-11-26, epic #1253): below the fold, scenes are **pinned and scrubbed by
 scroll position**; the hero plays itself; new scenes stay grayscale (the
-audit's red/green stays the audit's).
+audit's red/green stays the audit's). **A company is matched only on what an
+Account dataset holds** (`ACCOUNT_CANONICAL_ATTRIBUTES`: name, domain, phone,
+address), never an email or an account number; a person keeps an email
+(#1675). `marketing-scene-examples.test.ts` fails on a company that has one.
 
 `scene/scroll-scene.tsx` is the primitive: a tall track with a view timeline,
 a sticky `aria-hidden` stage, and the beats as ordinary copy that scrolls past.

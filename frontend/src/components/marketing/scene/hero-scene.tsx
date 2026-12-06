@@ -31,7 +31,7 @@ const SOURCE_LABEL: Record<MeridianSourceKey, string> = {
 
 /** The two values the payoff shows: from two different sources, each named. */
 const PAYOFF = MERIDIAN_GOLDEN.filter(
-  (value) => value.field === "Email" || value.field === "Address",
+  (value) => value.field === "Domain" || value.field === "Address",
 );
 
 /**
@@ -79,11 +79,11 @@ export function HeroScene() {
               }
               fields={[
                 {
-                  label: "Account",
+                  label: "Domain",
                   value: (
                     <span className="hero-scene-roll">
-                      <span>{source.raw.account || "—"}</span>
-                      <span>{source.clean.account || "—"}</span>
+                      <span>{source.raw.domain}</span>
+                      <span>{source.clean.domain}</span>
                     </span>
                   ),
                 },

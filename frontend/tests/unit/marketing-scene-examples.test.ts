@@ -54,8 +54,17 @@ function holds(level: string, field: string, a: ExampleSource, b: ExampleSource)
       return (x === "") !== (y === "");
     case "different":
       return x !== "" && y !== "" && x !== y;
-    case "similar spelling":
-      return x !== "" && y !== "" && x !== y && x.split(" ")[0] === y.split(" ")[0];
+    case "similar spelling": {
+      // A shared first word ("kestrel"), or the same letters once punctuation
+      // goes ("meridiansupply" and "meridian-supply").
+      const letters = (v: string) => v.replace(/[^a-z0-9]/g, "");
+      return (
+        x !== "" &&
+        y !== "" &&
+        x !== y &&
+        (x.split(" ")[0] === y.split(" ")[0] || letters(x) === letters(y))
+      );
+    }
     case "same domain, different name": {
       const [xName, xDomain] = x.split("@");
       const [yName, yDomain] = y.split("@");
@@ -140,6 +149,22 @@ describe.each(EXAMPLES.map((example) => [example.name, example] as const))(
           expect(value.held.length, value.field).toBeGreaterThan(1);
         }
       }
+    });
+
+    // An Account dataset holds a name, a domain, a phone and an address
+    // (ACCOUNT_CANONICAL_ATTRIBUTES): a company is never matched on an email,
+    // shown one, or given one (#1675). A person keeps theirs.
+    it("matches, shows and holds only what its grain's dataset holds", () => {
+      if (example.kind !== "company") return;
+      const compared = [...example.pairs.close.comparisons, ...example.pairs.clear.comparisons];
+      for (const field of ["Email", "Account ID"])
+        expect(
+          compared.map((c) => c.field),
+          field,
+        ).not.toContain(field);
+      expect(example.shown.map((f) => f.key)).not.toContain("email");
+      for (const s of example.sources) expect(Object.keys(s.raw), s.key).not.toContain("email");
+      expect(example.golden.map((g) => g.field)).not.toContain("Email");
     });
 
     it("uses only fictional contact details", () => {

@@ -579,8 +579,7 @@ function AuditShot({
                     <span className="audit-flag-mark" aria-hidden="true">
                       ⚑
                     </span>
-                    Doesn’t belong: the account number, name and email agree, but it is a different
-                    company.
+                    Doesn’t belong: the name and domain agree, but it is a different company.
                   </span>
                   <span className="audit-applied" aria-hidden={!leaving}>
                     <span>

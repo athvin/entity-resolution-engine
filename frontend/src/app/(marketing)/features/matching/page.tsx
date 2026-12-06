@@ -36,8 +36,9 @@ const SCORED_BEATS = [
     title: "Clean the values first.",
     body: (
       <>
-        Emails lose their capitals and plus tags, US and Canadian phone numbers take one format, and
-        a legal suffix you chose to ignore is dropped. The originals stay.{" "}
+        A website becomes its domain, emails lose their capitals and plus tags, US and Canadian
+        phone numbers take one format, and a legal suffix you chose to ignore is dropped. The
+        originals stay.{" "}
         <a className="story-text-link" href="#cleanup">
           How values are cleaned
         </a>
@@ -59,8 +60,8 @@ const SCORED_BEATS = [
     title: "Settle the rules before the score.",
     body: (
       <>
-        A rule no score can override is checked first. This one keeps records with different account
-        IDs apart; here it does not apply.{" "}
+        A rule no score can override is checked first. This one keeps records at different addresses
+        apart; here it does not apply.{" "}
         <a className="story-text-link" href="#rules">
           Rules
         </a>
@@ -159,6 +160,7 @@ export default function MatchingPage() {
         <Bullets
           items={[
             "Emails are lower-cased, plus tags are removed, and placeholder addresses are ignored.",
+            "Websites are reduced to their domain: no scheme, no www, no capitals.",
             "US and Canadian phone numbers are put in one format.",
             "Names are normalised, and common nicknames are recognised, so Bob can match Robert.",
             "Addresses are split into parts, such as number and street, so they can be compared part by part.",

@@ -80,8 +80,7 @@ export function Reviewer() {
               source={source.label}
               title={source.raw.name}
               fields={[
-                { label: "Account", value: source.raw.account || "—" },
-                { label: "Email", value: source.raw.email },
+                { label: "Domain", value: source.raw.domain },
                 { label: "Phone", value: source.raw.phone },
                 { label: "Address", value: source.raw.address },
               ]}
