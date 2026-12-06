@@ -36,13 +36,22 @@
   left: 50%;
 }
 /* The phone band: a short stage, so the cards narrow, the scatter stays on
-   screen and each record keeps only its source and name. */
+   screen and each record keeps only its source and name, tight enough that
+   three of them stand apart while they hold — no name under another card —
+   and the settled stack clears both edges (film.mjs --gate at 390). */
 @container (max-height: 300px) {
   .login-scene-stage > * {
-    --card-w: min(290px, 80cqw);
-    --golden-y: 34px;
-    --step: 22px;
+    --card-w: min(280px, 78cqw);
+    --golden-y: 26px;
+    --step: 18px;
     --spread: 0.45;
+  }
+  .login-scene-record {
+    gap: 4px;
+    padding: 8px 12px;
+  }
+  .login-scene-record .scene-record-title {
+    font-size: 15px;
   }
   .login-scene-record .scene-record-fields,
   .login-scene-golden [data-field="Address"] {
@@ -84,7 +93,8 @@
 }
 
 /* Drift in scattered, hold long enough to read three spellings of one
-   company, line up, then stack behind the golden record. */
+   company, line up, then stack — settled before the golden record arrives,
+   so the two never move at once. */
 @keyframes login-record {
   0% {
     opacity: 0;
@@ -96,23 +106,25 @@
     opacity: 1;
     transform: translate(calc(var(--x0) * var(--spread)), var(--y0)) rotate(var(--r0));
   }
-  62% {
+  58% {
     transform: translate(0, var(--y1)) rotate(0deg);
   }
-  84%,
+  74%,
   100% {
     opacity: 1;
     transform: translateY(calc(var(--stack) * var(--step))) scale(var(--s2));
   }
 }
 
+/* The payoff arrives over the settled stack in a short fade (about 0.2s), so
+   no frame parks two half-faded titles over each other. */
 @keyframes login-golden {
   0%,
-  72% {
+  78% {
     opacity: 0;
-    transform: translateY(var(--golden-y)) scale(0.94);
+    transform: translateY(calc(var(--golden-y) + 10px)) scale(0.96);
   }
-  88%,
+  83%,
   100% {
     opacity: 1;
     transform: translateY(var(--golden-y)) scale(1);

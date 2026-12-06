@@ -20,9 +20,9 @@ import "./login-scene.css";
  * again with `--spread`.
  */
 const PATHS = [
-  { x0: "-30cqw", y0: "-26cqh", r0: "-8deg", y1: "-24cqh", stack: "-3", s: "0.9" },
-  { x0: "26cqw", y0: "-4cqh", r0: "6deg", y1: "0cqh", stack: "-2", s: "0.94" },
-  { x0: "-16cqw", y0: "28cqh", r0: "-4deg", y1: "24cqh", stack: "-1", s: "0.98" },
+  { x0: "-30cqw", y0: "-28cqh", r0: "-6deg", y1: "-26cqh", stack: "-3", s: "0.9" },
+  { x0: "26cqw", y0: "0cqh", r0: "5deg", y1: "0cqh", stack: "-2", s: "0.94" },
+  { x0: "-16cqw", y0: "28cqh", r0: "-3deg", y1: "26cqh", stack: "-1", s: "0.98" },
 ] as const;
 
 const SOURCE_LABEL: Record<MeridianSourceKey, string> = {
