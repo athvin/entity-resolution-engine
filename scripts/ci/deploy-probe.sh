@@ -348,7 +348,7 @@ soft() {
 	DEPLOY_PROBE_SOFT='' DEPLOY_PROBE_DIE_FILE="$die_file" bash "$SELF" "$@" || rc=$?
 	if [ "$rc" -ne 0 ]; then
 		why="$(head -n 1 "$die_file" 2>/dev/null || true)"
-		why="$1 ${2:-}: ${why:-exited $rc}"
+		why="$*: ${why:-exited $rc}"
 		printf '::warning::deploy probe %s. The deploy goes on; the verdict step will fail.\n' "$why"
 		if [ "$1" = mark ]; then
 			env_out DEPLOY_PROBE_MARKS_MISSED "${DEPLOY_PROBE_MARKS_MISSED:+$DEPLOY_PROBE_MARKS_MISSED }${2:-?}"
