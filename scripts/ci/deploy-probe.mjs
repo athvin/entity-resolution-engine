@@ -43,7 +43,7 @@
  *
  * Env (both modes): WEB_URL, API_URL, CANARY_ORG, WORK_DIR, FIXTURE_DIR.
  *   setup: OPERATOR_TOKEN, BULK_ROWS, CANARY_MODE ("byo"|"auto"), CANARY_BYO_ROOT
- *   run:   MAX_SECONDS, ROUND_MS, DOC_PATHS, STREAM_SECONDS, RUNS ("on"|"off")
+ *   run:   MAX_SECONDS, ROUND_MS, DOC_PATHS, STREAM_SECONDS, DRAIN_IDLE_SECONDS, RUNS ("on"|"off")
  * Exit (run): 0 pass · 1 failures · 3 inconclusive (no flip observed).
  */
 import http from "node:http";
@@ -451,6 +451,76 @@ function multipartCsv(filename, content) {
   return { body, type: `multipart/form-data; boundary=${boundary}` };
 }
 
+/**
+ * One export download, read SLOWLY (paced so the whole body would take about
+ * `streamMs`) until `stopping()` turns true, then at full speed. Resolves to
+ * {start, end, status, bytes, expected, ok, error} and never rejects;
+ * `onChunk` runs on every chunk.
+ *
+ * TWO IDLE TIMEOUTS. While pacing it is `idleMs` (300s): the probe pauses the
+ * socket itself, so a quiet one may only be slow. Once stopping it is
+ * `drainIdleMs`: the probe now reads as fast as the server sends, so a socket
+ * that stays silent is dead. The retire kills the old pod's connections
+ * without a reset reaching the client, and waiting out 300s for one cost
+ * every dev deploy five minutes (#1775, deploy 47635924264).
+ */
+export function readSlowly(url, { headers = {}, streamMs, stopping, onChunk = () => {}, idleMs = 300_000, drainIdleMs = 30_000 }) {
+  const s = { start: now(), end: null, status: null, bytes: 0, expected: null, ok: false, error: null };
+  return new Promise((resolve) => {
+    let tighten = null;
+    const done = () => {
+      clearInterval(tighten);
+      s.end ??= now();
+      resolve(s);
+    };
+    const req = http.request(url, { agent: false, headers: { connection: "close", ...headers } }, (res) => {
+      s.status = res.statusCode;
+      s.expected = Number(res.headers["content-length"] ?? 0) || null;
+      const rate = Math.max(16 * 1024, (s.expected ?? 8 * 1024 * 1024) / (streamMs / 1000));
+      res.on("data", (chunk) => {
+        s.bytes += chunk.length;
+        onChunk();
+        if (!stopping()) {
+          res.pause();
+          setTimeout(() => res.resume(), (chunk.length / rate) * 1000);
+        }
+      });
+      res.on("end", () => {
+        s.end = now();
+        s.ok = res.statusCode === 200 && res.complete && (s.expected === null || s.bytes === s.expected);
+        if (!s.ok) s.error ??= `incomplete: ${String(s.bytes)}/${String(s.expected)} bytes, status ${String(res.statusCode)}`;
+        done();
+      });
+      res.on("aborted", () => {
+        s.error ??= "aborted mid-response";
+      });
+      res.on("error", (e) => {
+        s.error ??= e.code ?? e.message;
+      });
+      // A safety net. `close` always follows, so a response that ends with
+      // neither `end` nor the request's `error` still settles. On Node 22
+      // every break the tests can make (a reset, a destroy, the drain
+      // timeout) also reaches the request's `error`. Without the net, a
+      // case that did not would hang the drain until STOP_TIMEOUT.
+      res.on("close", () => {
+        if (!res.complete) s.error ??= "closed mid-response";
+        done();
+      });
+    });
+    req.setTimeout(idleMs, () => req.destroy(new Error(`stream idle ${String(idleMs / 1000)}s`)));
+    tighten = setInterval(() => {
+      if (!stopping()) return;
+      clearInterval(tighten);
+      req.setTimeout(drainIdleMs, () => req.destroy(new Error(`stream idle ${String(drainIdleMs / 1000)}s after stop`)));
+    }, 250);
+    req.on("error", (e) => {
+      s.error ??= e.code ?? e.message;
+      done();
+    });
+    req.end();
+  });
+}
+
 const TERMINAL = new Set(["succeeded", "failed", "canceled"]);
 
 async function settle(base, token, org, ds, ids, deadlineMs, label) {
@@ -697,6 +767,7 @@ async function run() {
   const ROUND_MS = Number(env("ROUND_MS", "1000"));
   const DOCS = env("DOC_PATHS", "/login,/").split(",").filter(Boolean);
   const STREAM_MS = Number(env("STREAM_SECONDS", "1200")) * 1000;
+  const DRAIN_IDLE_MS = Number(env("DRAIN_IDLE_SECONDS", "30")) * 1000;
   const RUNS = env("RUNS", "on") === "on";
   const { org: ORG, key: KEY, keyId, exportId } = JSON.parse(readFileSync(join(WORK, "probe.json"), "utf8"));
   const auth = { authorization: `Bearer ${KEY}` };
@@ -723,42 +794,12 @@ async function run() {
     if (!exportId) return;
     const url = `${WEB}/v1/orgs/${ORG}/datasets/${STREAM_DS}/exports/${exportId}/download`;
     while (!stopping()) {
-      const s = { start: now(), end: null, bytes: 0, expected: null, ok: false, error: null, builds: currentBuild ? [currentBuild] : [] };
-      streams.push(s);
-      await new Promise((resolve) => {
-        const req = http.request(url, { agent: false, headers: { connection: "close", ...auth } }, (res) => {
-          s.status = res.statusCode;
-          s.expected = Number(res.headers["content-length"] ?? 0) || null;
-          const rate = Math.max(16 * 1024, (s.expected ?? 8 * 1024 * 1024) / (STREAM_MS / 1000));
-          res.on("data", (chunk) => {
-            s.bytes += chunk.length;
-            if (currentBuild && !s.builds.includes(currentBuild)) s.builds.push(currentBuild);
-            if (!stopping()) {
-              res.pause();
-              setTimeout(() => res.resume(), (chunk.length / rate) * 1000);
-            }
-          });
-          res.on("end", () => {
-            s.end = now();
-            s.ok = res.statusCode === 200 && res.complete && (s.expected === null || s.bytes === s.expected);
-            if (!s.ok) s.error ??= `incomplete: ${String(s.bytes)}/${String(s.expected)} bytes, status ${String(res.statusCode)}`;
-            resolve();
-          });
-          res.on("aborted", () => {
-            s.error = "aborted mid-response";
-          });
-          res.on("error", (e) => {
-            s.error = e.code ?? e.message;
-          });
-        });
-        req.setTimeout(300_000, () => req.destroy(new Error("stream idle 300s")));
-        req.on("error", (e) => {
-          s.end = now();
-          s.error = e.code ?? e.message;
-          resolve();
-        });
-        req.end();
-      });
+      const builds = currentBuild ? [currentBuild] : [];
+      const onChunk = () => {
+        if (currentBuild && !builds.includes(currentBuild)) builds.push(currentBuild);
+      };
+      const s = await readSlowly(url, { headers: auth, streamMs: STREAM_MS, stopping, onChunk, drainIdleMs: DRAIN_IDLE_MS });
+      streams.push({ ...s, builds });
       if (!s.ok) await sleep(2000);
     }
   })();
