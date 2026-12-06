@@ -881,8 +881,8 @@ test.describe("/features/golden-records", () => {
     // Name follows the source trusted most: now the API's spelling.
     await expect(golden(page, "Name")).toContainText("Meridian Supply Co");
     const lines = page.getByTestId("rules-api").locator(".rules-api-line");
-    await expect(lines.nth(4)).toHaveText(/^\s*api:$/);
-    await expect(lines.nth(5)).toHaveText(/priority_rank: 1$/);
+    await expect(lines.nth(6)).toHaveText(/^\s*api:$/);
+    await expect(lines.nth(7)).toHaveText(/priority_rank: 1$/);
 
     // Every source holds the same name once cleaned, so trust decides.
     await desk.getByRole("group", { name: "Name" }).getByText("Most common").click();
@@ -912,6 +912,68 @@ test.describe("/features/golden-records", () => {
     await expect(golden(page, "Name")).toContainText("Meridian Supply Co");
   });
 
+  // #1709: the suggestion arrives as a diff, each part accepted on its own
+  // from the keyboard, and the record and the config follow each acceptance.
+  test("Suggest with AI is a diff, accepted part by part", async ({ page }) => {
+    await page.goto("/features/golden-records");
+    const desk = page.getByTestId("rules-desk");
+    await desk.scrollIntoViewIfNeeded();
+    const height = await deskHeight(page);
+    const api = page.getByTestId("rules-api");
+    await expect(api.getByTestId("rules-api-suggest")).toHaveText(
+      "POST /v1/orgs/{org}/datasets/accounts/survivorship/suggest",
+    );
+    await expect(golden(page, "Domain")).toContainText("meridian-supply.example");
+
+    await page.getByTestId("rules-suggest-ask").click();
+    await expect(status(page)).toHaveText(
+      "Suggested from the statistics: a rule for Domain and a trust order, each with its reason. Accept any part; nothing is published.",
+    );
+    const domain = page.getByTestId("rules-suggest-domain");
+    await expect(domain).toContainText("Now recency › source_priority");
+    await expect(domain).toContainText("Suggested source_priority › recency");
+    await expect(domain).toContainText("the most recent record carries it only 34%");
+    const order = page.getByTestId("rules-suggest-trust");
+    await expect(order.locator("li")).toHaveText([
+      "1. salesforce",
+      "2. csv_upload (now 3)",
+      "3. api (now 2)",
+    ]);
+    expect(await deskHeight(page)).toBe(height);
+
+    // The domain part alone: the record changes, the trust order does not.
+    const accept = page.getByRole("button", { name: "Accept the suggestion for Domain" });
+    await accept.focus();
+    await page.keyboard.press("Enter");
+    await expect(status(page)).toHaveText(
+      "Accepted for Domain: Trusted source, then Most recent. Domain is now meridiansupply.example, from Salesforce.",
+    );
+    await expect(golden(page, "Domain")).toContainText("meridiansupply.example");
+    await expect(golden(page, "Domain")).toContainText(
+      "from Salesforce · the source you trust most",
+    );
+    await expect(domain).toContainText("In your draft");
+    await expect(desk.locator(".rules-source").nth(1)).toContainText("API");
+    await expect(api.locator('[data-changed="true"]')).toHaveText([
+      "domain: [source_priority, recency]",
+    ]);
+
+    // Then the trust order, on its own.
+    await page.getByRole("button", { name: "Accept the suggested trust order" }).click();
+    await expect(status(page)).toHaveText(
+      "Accepted the trust order: Salesforce, CSV upload, API. The golden record is unchanged.",
+    );
+    await expect(desk.locator(".rules-source")).toHaveText([/Salesforce/, /CSV upload/, /API/]);
+    await expect(order).toContainText("In your draft");
+    expect(await deskHeight(page)).toBe(height);
+
+    // Asked again, over the draft as it now is, there is nothing to change.
+    await page.getByTestId("rules-suggest-ask").click();
+    await expect(page.getByTestId("rules-suggest-field-none")).toBeVisible();
+    await expect(page.getByTestId("rules-suggest-trust-none")).toBeVisible();
+    expect(await deskHeight(page)).toBe(height);
+  });
+
   // The poster: the page's own rules, what reduced motion, no JavaScript and
   // the axe sweep all see.
   test("rule desk visual baseline @visual", async ({ page }) => {
@@ -921,6 +983,20 @@ test.describe("/features/golden-records", () => {
       content: '[data-testid="marketing-header"] { visibility: hidden; }',
     });
     await expect(page.getByTestId("rules-desk")).toHaveScreenshot("marketing-rules-desk.png");
+  });
+
+  // #1709: the suggestion as it arrives, before any part is accepted.
+  test("rule desk suggestion visual baseline @visual", async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.goto("/features/golden-records");
+    await page.addStyleTag({
+      content: '[data-testid="marketing-header"] { visibility: hidden; }',
+    });
+    await page.getByTestId("rules-suggest-ask").click();
+    await expect(page.getByTestId("rules-suggest-trust")).toBeVisible();
+    await expect(page.getByTestId("rules-desk")).toHaveScreenshot(
+      "marketing-rules-desk-suggested.png",
+    );
   });
 
   // The trace explorer names every source holding a value: two for the phone.

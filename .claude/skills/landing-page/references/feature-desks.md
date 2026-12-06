@@ -65,4 +65,31 @@ never rests on one.
 ## The rule desk (`scene/rules-model.ts`)
 
 It ranks as `er-golden` does, over an account's keys: Meridian has a domain, no
-email.
+email. A field holds a rule the visitor picked, whose chain is that rule then
+trust, or a whole chain accepted from the suggestion (`Choice`), so the config
+panel writes an accepted `[source_priority, recency]` exactly as suggested.
+
+**"Suggest with AI" is er-ai's survivorship `baseline`, ported** (#1617). It
+reads `DATASET_CONTESTS` and `DATASET_STATS`, illustrative statistics for the
+Accounts dataset that say what Meridian's records say: the names agree once
+cleaned (too few contests to suggest a name rule), and the API, the newest
+record, carries the domain the other two do not share. So it suggests
+`domain: [source_priority, recency]` and a trust order of Salesforce, CSV
+upload, API, each with the product's own reason, which names sources by their
+config names. The page's default trust ranks the API over the CSV upload for
+that reason; it changes no value of the golden record. The test reads
+`er-ai/src/survivorship.rs` for the thresholds, the chains and the sentences.
+The desk offers no `validated` rule, and the model's `suggest` throws if the
+statistics ever call for one.
+
+The suggestion is over the draft as it is when asked, a diff accepted part by
+part: the field part and the trust part each have their own Accept, and the
+golden record and the config follow each. The panel draws its two parts in
+every state (placeholders before asking, "no field to change" after both are
+accepted), each reserving the answered height, so nothing moves.
+
+| Claim on the desk or the page | Row in `docs/feature-inventory.md` |
+|---|---|
+| asks which rule should win each field and which source to trust most, from how full, valid and consistent each source's values are, with a reason in numbers, beside the current rules, accepted one part at a time; the golden record shows what it does before anything is published | Suggested golden-record rules; Preview golden-record rules |
+| a suggestion only, nothing published; the model sees statistics, never values, and only with the org's AI on, on its own key or on ours once we switch it on; otherwise the statistics alone | Suggested golden-record rules; AI through the public API; the deployment key's date in AI review policy |
+| `POST …/survivorship/suggest` is a public operation | AI through the public API (and `openapi.public.json`, which the test reads) |

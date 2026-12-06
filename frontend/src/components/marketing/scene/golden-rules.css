@@ -4,8 +4,9 @@
    what is held while dragging and the config lines a choice changed.
 
    Its height never changes: every field row has the same structure in every
-   state, the candidates reserve their line, and the golden record's values
-   swap in place. Motion is the house rise-in on a value that changed. */
+   state, the candidates reserve their line, the suggestion draws its two
+   parts in every state, and the golden record's values swap in place. Motion
+   is the house rise-in on a value that changed. */
 
 .rules-desk {
   display: grid;
@@ -325,4 +326,116 @@
 /* A line the visitor's choices changed, beside the page's own rules. */
 .rules-api-line[data-changed="true"] {
   border-left-color: var(--brand);
+}
+
+/* ── The suggestion (#1617) ───────────────────────────────────────────── */
+
+/* Across the top of the desk, so Accept sits just above the golden record it
+   changes. Two parts in every state (what each will hold before it is asked,
+   then the answer), each a fixed cell that reserves its longest content, so
+   asking and accepting move nothing below. An accepted part says so in words
+   ("In your draft") beside a tick, and takes the foreground border. */
+.rules-suggest {
+  display: grid;
+  grid-column: 1 / -1;
+  gap: 12px;
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--card);
+}
+.rules-suggest-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  align-items: start;
+  justify-content: space-between;
+}
+.rules-suggest-head .rules-title {
+  margin: 0;
+}
+.rules-suggest-parts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.rules-suggest-part {
+  display: grid;
+  grid-template-rows: auto auto 1fr;
+  gap: 6px;
+  /* The answered part's height on desktop, the taller of the two. */
+  min-height: 11rem;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.rules-suggest[data-state="idle"] .rules-suggest-part {
+  border-style: dashed;
+}
+.rules-suggest-part[data-accepted="true"] {
+  border-color: var(--foreground);
+}
+.rules-suggest-row {
+  display: flex;
+  min-height: 44px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.rules-suggest-diff,
+.rules-suggest-order {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  color: var(--muted-foreground);
+  font-size: 12px;
+  list-style: none;
+}
+.rules-suggest-chain,
+.rules-suggest-order code {
+  color: var(--foreground);
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+.rules-suggest-order li {
+  color: var(--foreground);
+  font-variant-numeric: tabular-nums;
+}
+.rules-suggest-now,
+.rules-suggest-idle {
+  color: var(--muted-foreground);
+  font-size: 12px;
+}
+.rules-suggest-done {
+  display: inline-flex;
+  min-height: 44px;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  font-weight: 600;
+}
+.rules-suggest-done svg {
+  width: 14px;
+  height: 14px;
+}
+.rules-suggest-reason,
+.rules-suggest-source {
+  margin: 0;
+  color: var(--muted-foreground);
+  font-size: 12px;
+}
+@media (max-width: 900px) {
+  .rules-suggest-parts {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  /* Stacked, each part reserves the trust order's answer on a 360px phone. */
+  .rules-suggest-part {
+    min-height: 13rem;
+  }
 }
