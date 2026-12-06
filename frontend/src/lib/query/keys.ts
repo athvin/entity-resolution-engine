@@ -65,6 +65,9 @@ export const queryKeys = {
   // Dataset-rooted: a binding attaches an org's connection to ONE dataset, so
   // a cache hit from the dataset viewed before would draw its pipeline here.
   bindings: (org: string, dataset: string) => [...ds(org, dataset), "bindings"] as const,
+  // Under its binding, so reading the bindings again reads the journals too.
+  deliveries: (org: string, dataset: string, bindingId: string) =>
+    [...ds(org, dataset), "bindings", bindingId, "deliveries"] as const,
   // One source's newest delivery receipt — the Pipeline's "last landed" line.
   sourceReceipt: (org: string, dataset: string, source: string) =>
     [...ds(org, dataset), "receipts", "source", source] as const,

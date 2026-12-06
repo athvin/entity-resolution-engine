@@ -778,6 +778,51 @@ function s3Connection(id, name, extra = {}) {
   };
 }
 
+/**
+ * A destination's delivery journal row (#1607), as `result_deliveries` holds
+ * it: one result kind of one run. Rendered into er-server's `DeliveryItem` by
+ * `deliveryItem`, which composes `location` and `manifest` from the bucket.
+ */
+function journalRow(binding, run_id, kind, fields = {}) {
+  return {
+    id: `01jmdeliv${binding.id.slice(-6)}${run_id.slice(-6)}${kind.slice(0, 5).padEnd(5, "0")}`,
+    dataset_binding_id: binding.id,
+    connection_id: binding.connection_id,
+    run_id,
+    kind,
+    format: binding.format,
+    snapshot: 3,
+    config_version: 1,
+    delivery_trigger: "after_run",
+    state: "queued",
+    attempts: 0,
+    job_id: null,
+    object_key: `tenants/acme/${binding.dataset}/${run_id}/${kind}.${binding.format}`,
+    manifest_key: null,
+    rows: null,
+    bytes: null,
+    sha256: null,
+    error_class: null,
+    error_detail: null,
+    sent_at: null,
+    created_at: "2026-09-22T09:05:00Z",
+    updated_at: "2026-09-22T09:05:00Z",
+    ...fields,
+  };
+}
+
+/** What an STS refusal reads as once er-server keeps one line of it. */
+const ACCESS_DENIED =
+  "AccessDenied: User: arn:aws:sts::111122223333:assumed-role/er-api/er-server is not authorized to perform: sts:AssumeRole on resource: arn:aws:iam::123456789012:role/er-ingest";
+
+/** acme-dev's destination: golden records and duplicate groups as Parquet. */
+const ACME_DESTINATION = {
+  id: "01jmbind000000000000000002",
+  dataset: "default",
+  connection_id: "01jmconn000000000000000004",
+  format: "parquet",
+};
+
 export function initialState() {
   const state = {
     // `PATCH /v1/orgs/{org}/allowance` (#1651): org -> {plan, record_allowance}.
@@ -1610,6 +1655,57 @@ export function initialState() {
         },
       ],
     },
+    // Result delivery journals (#1607), as `result_deliveries` rows keyed by
+    // org. acme-dev's destination delivered run ...01 and was refused on run
+    // ...02: its bucket's role stopped trusting this system, which is what
+    // the connection's own failed check (AccessDenied) already says, and what
+    // every real cross-account delivery reads as until #1662.
+    resultDeliveries: {
+      "acme-dev": [
+        journalRow(ACME_DESTINATION, "01jm0000000000000000000002", "golden", {
+          state: "failed",
+          attempts: 1,
+          job_id: "01jmdeliverjob000000000002",
+          error_class: "access",
+          error_detail: ACCESS_DENIED,
+          created_at: "2026-09-24T06:04:00Z",
+          updated_at: "2026-09-24T06:04:05Z",
+        }),
+        journalRow(ACME_DESTINATION, "01jm0000000000000000000002", "duplicates", {
+          state: "failed",
+          attempts: 1,
+          job_id: "01jmdeliverjob000000000002",
+          error_class: "access",
+          error_detail: ACCESS_DENIED,
+          created_at: "2026-09-24T06:04:00Z",
+          updated_at: "2026-09-24T06:04:05Z",
+        }),
+        journalRow(ACME_DESTINATION, "01jm0000000000000000000001", "golden", {
+          state: "sent",
+          attempts: 1,
+          job_id: "01jmdeliverjob000000000001",
+          manifest_key: `tenants/acme/default/01jm0000000000000000000001/golden.parquet.manifest.json`,
+          rows: 1204,
+          bytes: 88412,
+          sha256: "9f2c4e1b7a63d05e8c41f2a9b6d3e7c05a18f4b2c9d6e3a70b15c8f2e4d9a6b1",
+          sent_at: "2026-09-23T06:04:09Z",
+          created_at: "2026-09-23T06:04:00Z",
+          updated_at: "2026-09-23T06:04:09Z",
+        }),
+        journalRow(ACME_DESTINATION, "01jm0000000000000000000001", "duplicates", {
+          state: "sent",
+          attempts: 1,
+          job_id: "01jmdeliverjob000000000001",
+          manifest_key: `tenants/acme/default/01jm0000000000000000000001/duplicates.parquet.manifest.json`,
+          rows: 310,
+          bytes: 19877,
+          sha256: "4b8e2d6a1c9f3e7b05d4a2c8e6f1b3d9a7c5e2f0b4d8a6c1e3f9b7d5a2c4e6f8",
+          sent_at: "2026-09-23T06:04:11Z",
+          created_at: "2026-09-23T06:04:00Z",
+          updated_at: "2026-09-23T06:04:11Z",
+        }),
+      ],
+    },
     // Subscriptions and the delivery log. `events` is an array of catalogued
     // names, exactly as the webhook entity's jsonb column stores it.
     // API keys per org, as `ApiKeyWire` rows: no `key_hash`, no plaintext.
@@ -2084,6 +2180,26 @@ export function initialState() {
       s3Connection(`01jmconnp${device.padEnd(7, "0")}00000003`, "pipeline-drops"),
     ];
     state.bindings[pipe] = [];
+    state.resultDeliveries[pipe] = [];
+    // One finished run, so a destination added here has something to deliver.
+    state.jobs[pipe] = [
+      {
+        id: `01jmrunp${device.padEnd(7, "0")}00000000001`,
+        org_id: pipe,
+        kind: "run_all_incremental",
+        params: {},
+        state: "succeeded",
+        priority: 0,
+        idempotency_key: null,
+        run_id: `01jmrunp${device.padEnd(7, "0")}00000000001`,
+        attempt: 1,
+        max_attempts: 3,
+        error_class: null,
+        error_detail: null,
+        created_at: "2026-09-24T06:00:00Z",
+        updated_at: "2026-09-24T06:03:00Z",
+      },
+    ];
     state.configs[pipe] = {
       ...state.configs[pipe],
       yaml: [
@@ -2300,6 +2416,120 @@ let scheduleSeq = 0;
 let connectionSeq = 0;
 let bindingSeq = 0;
 let landSeq = 0;
+let deliverSeq = 0;
+
+/** The job kinds whose success is a run a destination can deliver. */
+const DELIVERABLE_RUNS = ["run_all_full", "run_all_incremental", "correct", "apply_corrections"];
+
+/**
+ * A journal row's state as er-server reads it: a `queued` row whose job
+ * already ended reads as failed, `internal` (`list_for_binding`,
+ * `latest_by_binding`).
+ */
+function journalState(org, row) {
+  if (row.state !== "queued") return row;
+  const job = (state.jobs[org] ?? []).find((j) => j.id === row.job_id);
+  if (!job || !["failed", "canceled"].includes(job.state)) return row;
+  return {
+    ...row,
+    state: "failed",
+    error_class: "internal",
+    error_detail:
+      job.error_detail ?? `the delivery job was ${job.state} before it recorded an outcome`,
+  };
+}
+
+/** A journal row as `GET …/deliveries` serves it (`DeliveryItem`). */
+function deliveryItem(org, stored) {
+  const row = journalState(org, stored);
+  const bucket = (state.connections[org] ?? []).find((c) => c.id === row.connection_id)?.settings
+    ?.bucket;
+  const uri = (key) => (key && bucket ? `s3://${bucket}/${key}` : null);
+  return {
+    id: row.id,
+    binding_id: row.dataset_binding_id,
+    connection_id: row.connection_id,
+    run_id: row.run_id,
+    kind: row.kind,
+    format: row.format,
+    snapshot: row.snapshot,
+    config_version: row.config_version,
+    trigger: row.delivery_trigger,
+    state: row.state,
+    attempts: row.attempts,
+    job_id: row.job_id,
+    key: row.object_key,
+    location: uri(row.object_key),
+    manifest: uri(row.manifest_key),
+    rows: row.rows,
+    bytes: row.bytes,
+    sha256: row.sha256,
+    error_class: row.error_class,
+    error_detail: row.error_detail,
+    sent_at: row.sent_at,
+    created_at: row.created_at,
+    updated_at: row.updated_at,
+  };
+}
+
+/** A destination's journal, newest first, as the server orders it. */
+function journalFor(org, bindingId) {
+  return (state.resultDeliveries[org] ?? [])
+    .filter((row) => row.dataset_binding_id === bindingId)
+    .sort((a, b) =>
+      a.created_at === b.created_at
+        ? b.id.localeCompare(a.id)
+        : b.created_at.localeCompare(a.created_at),
+    );
+}
+
+/**
+ * `BindingItem.last_delivery`: every kind of the destination's most recent
+ * run, summarised as er-server's `last_deliveries` does — `failed` when any
+ * kind failed, else `queued` while any is on its way, else `sent`.
+ */
+function lastDelivery(org, binding) {
+  if (binding.direction !== "egress") return null;
+  const rows = journalFor(org, binding.id);
+  const latest = rows[0];
+  if (!latest) return null;
+  const summary = {
+    run_id: latest.run_id,
+    state: "sent",
+    sent: [],
+    failed: [],
+    at: latest.updated_at,
+  };
+  for (const stored of rows
+    .filter((row) => row.run_id === latest.run_id)
+    .sort((a, b) => a.kind.localeCompare(b.kind))) {
+    const row = journalState(org, stored);
+    if (row.updated_at > summary.at) summary.at = row.updated_at;
+    if (row.state === "sent") summary.sent.push(row.kind);
+    else if (row.state === "failed") {
+      summary.state = "failed";
+      summary.failed.push({ kind: row.kind, error_class: row.error_class });
+    } else if (summary.state !== "failed") summary.state = "queued";
+  }
+  return summary;
+}
+
+/** Where a kind of a run lands: the connection's prefix, then the rendered template. */
+function deliveryKey(prefix, binding, runId, kind) {
+  const rendered = String(binding.path_template ?? "{dataset}/{run_id}/{kind}.{format}")
+    .replaceAll("{dataset}", binding.dataset)
+    .replaceAll("{run_id}", runId)
+    .replaceAll("{kind}", kind)
+    .replaceAll("{format}", binding.format)
+    .replaceAll("{snapshot}", "3")
+    .replaceAll("{date}", new Date().toISOString().slice(0, 10));
+  return prefix ? `${String(prefix).replace(/\/+$/, "")}/${rendered}` : rendered;
+}
+
+/** A binding as er-server serves it: the stored row plus its last delivery. */
+function bindingView(org, binding) {
+  return { ...binding, last_delivery: lastDelivery(org, binding) };
+}
 /** `SCHEDULABLE_KINDS` in rust/crates/er-server/src/lib.rs. */
 const SCHEDULABLE_KINDS = [
   "run_all_full",
@@ -2685,6 +2915,77 @@ const server = http.createServer((req, res) => {
       };
       (state.receipts[org] ??= []).push(receipt);
       return send(res, 200, receipt);
+    }
+    // Test-only: play the dispatcher for an org's queued `deliver` jobs
+    // (#1607). Each writes its run's kinds — those not already sent — as
+    // `outcome` (`sent`, or `failed` with `error_class`/`error_detail`), and
+    // settles as er-server's settle does: succeeded when every kind went,
+    // failed (with the summary line) when any did not.
+    if (path === "/__deliver" && req.method === "POST") {
+      const body = await readBody(req);
+      const org = String(body.org ?? "");
+      const outcome = body.outcome === "failed" ? "failed" : "sent";
+      const errorClass = String(body.error_class ?? "access");
+      const errorDetail = String(body.error_detail ?? ACCESS_DENIED);
+      const jobs = (state.jobs[org] ?? []).filter(
+        (job) => job.kind === "deliver" && job.state === "queued",
+      );
+      for (const job of jobs) {
+        const binding = (state.bindings[org] ?? []).find((b) => b.id === job.params.binding_id);
+        if (!binding) continue;
+        const bucket = (state.connections[org] ?? []).find((c) => c.id === binding.connection_id);
+        const rows = (state.resultDeliveries[org] ??= []);
+        const now = new Date().toISOString();
+        const failures = [];
+        for (const kind of binding.result_kinds ?? []) {
+          let row = rows.find(
+            (r) =>
+              r.dataset_binding_id === binding.id &&
+              r.run_id === job.params.run_id &&
+              r.kind === kind,
+          );
+          if (row?.state === "sent") continue;
+          if (!row) {
+            row = journalRow(binding, job.params.run_id, kind, {
+              delivery_trigger: job.params.trigger,
+              object_key: deliveryKey(bucket?.settings?.prefix, binding, job.params.run_id, kind),
+              created_at: now,
+            });
+            rows.push(row);
+          }
+          Object.assign(row, {
+            state: outcome,
+            attempts: row.attempts + 1,
+            job_id: job.id,
+            updated_at: now,
+          });
+          if (outcome === "sent") {
+            Object.assign(row, {
+              manifest_key: `${row.object_key}.manifest.json`,
+              rows: 1204,
+              bytes: 88412,
+              sha256: "9f2c4e1b7a63d05e8c41f2a9b6d3e7c05a18f4b2c9d6e3a70b15c8f2e4d9a6b1",
+              error_class: null,
+              error_detail: null,
+              sent_at: now,
+            });
+          } else {
+            Object.assign(row, { error_class: errorClass, error_detail: errorDetail });
+            failures.push(`${kind} (${errorClass}): ${errorDetail}`);
+          }
+        }
+        Object.assign(job, {
+          state: failures.length === 0 ? "succeeded" : "failed",
+          attempt: 1,
+          error_class: failures.length === 0 ? null : "precondition",
+          error_detail:
+            failures.length === 0
+              ? null
+              : `${String(failures.length)} of ${String((binding.result_kinds ?? []).length)} result kind(s) were not delivered: ${failures.join("; ")}`,
+          updated_at: now,
+        });
+      }
+      return send(res, 200, { settled: jobs.length });
     }
 
     // Everything below requires a bearer, mirroring erserver's uniform 401.
@@ -5381,7 +5682,9 @@ const server = http.createServer((req, res) => {
       return send(
         res,
         200,
-        (state.bindings[match[1]] ?? []).filter((b) => b.dataset === match[2]),
+        (state.bindings[match[1]] ?? [])
+          .filter((b) => b.dataset === match[2])
+          .map((b) => bindingView(match[1], b)),
       );
     }
     if (
@@ -5489,6 +5792,12 @@ const server = http.createServer((req, res) => {
             "a salesforce connection cannot be a file destination; Salesforce writeback is configured through writeback policies",
           );
         }
+        if (body.format === "csv" && (body.result_kinds ?? []).includes("duplicates")) {
+          return refuse(
+            422,
+            "duplicates are delivered as jsonl or parquet: a group's member list does not flatten into CSV; choose another format, or deliver duplicates to their own destination",
+          );
+        }
         row = {
           ...base,
           result_kinds: body.result_kinds,
@@ -5503,14 +5812,97 @@ const server = http.createServer((req, res) => {
         );
       }
       rows.push(row);
-      return send(res, 201, row);
+      return send(res, 201, bindingView(org, row));
+    }
+    // A destination's delivery journal and "deliver now / retry" (#1607). The
+    // refusals are er-server's, in its words: an absent binding is a 404, a
+    // source a 422, no succeeded run a 409, an unknown run a 404.
+    if (
+      (match = /^\/v1\/orgs\/([^/]+)\/datasets\/([^/]+)\/bindings\/([^/]+)\/deliveries$/.exec(
+        path,
+      )) &&
+      req.method === "GET"
+    ) {
+      const [, org, ds, id] = match;
+      const binding = (state.bindings[org] ?? []).find((b) => b.id === id && b.dataset === ds);
+      if (!binding) return send(res, 404, { detail: `no binding '${id}' on dataset '${ds}'` });
+      if (binding.direction !== "egress") {
+        return send(res, 422, {
+          detail: `binding '${id}' is a source; deliveries go to a destination`,
+        });
+      }
+      const raw = Number.parseInt(url.searchParams.get("limit") ?? "", 10);
+      const limit = Math.min(Math.max(Number.isNaN(raw) ? 50 : raw, 1), 200);
+      return send(
+        res,
+        200,
+        journalFor(org, id)
+          .slice(0, limit)
+          .map((row) => deliveryItem(org, row)),
+      );
+    }
+    if (
+      (match = /^\/v1\/orgs\/([^/]+)\/datasets\/([^/]+)\/bindings\/([^/]+)\/deliveries$/.exec(
+        path,
+      )) &&
+      req.method === "POST"
+    ) {
+      const [, org, ds, id] = match;
+      const body = await readBody(req);
+      if (Object.keys(body).some((key) => key !== "run_id")) {
+        return send(res, 422, { detail: "unknown field in the delivery request" });
+      }
+      const binding = (state.bindings[org] ?? []).find((b) => b.id === id && b.dataset === ds);
+      if (!binding) return send(res, 404, { detail: `no binding '${id}' on dataset '${ds}'` });
+      if (binding.direction !== "egress") {
+        return send(res, 422, {
+          detail: `binding '${id}' is a source; deliveries go to a destination`,
+        });
+      }
+      // The run is pinned now: the latest succeeded as of this request.
+      const runId = typeof body.run_id === "string" ? body.run_id : null;
+      const run = (state.jobs[org] ?? []).find(
+        (job) =>
+          job.state === "succeeded" &&
+          DELIVERABLE_RUNS.includes(job.kind) &&
+          (runId === null || job.id === runId),
+      );
+      if (!run) {
+        return runId === null
+          ? send(res, 409, {
+              detail: `no run has succeeded on dataset '${ds}' yet; there is nothing to deliver`,
+            })
+          : send(res, 404, { detail: `no succeeded run '${runId}' on dataset '${ds}'` });
+      }
+      deliverSeq += 1;
+      // Queued, and nothing journaled yet: the job writes its rows when it
+      // runs, which `/__deliver` plays.
+      const job = {
+        id: `01jmdeliver${String(deliverSeq).padStart(15, "0")}`,
+        org_id: org,
+        kind: "deliver",
+        params: { binding_id: binding.id, run_id: run.id, trigger: "manual" },
+        state: "queued",
+        priority: 0,
+        idempotency_key: null,
+        run_id: null,
+        attempt: 0,
+        max_attempts: 3,
+        error_class: null,
+        error_detail: null,
+        ...jobTimestamps(),
+      };
+      (state.jobs[org] ??= []).unshift(job);
+      return send(res, 202, { job_id: job.id, run_id: run.id, state: job.state });
     }
     if ((match = /^\/v1\/orgs\/([^/]+)\/datasets\/([^/]+)\/bindings\/([^/]+)$/.exec(path))) {
       const [, org, ds, id] = match;
       const rows = state.bindings[org] ?? [];
       const row = rows.find((b) => b.id === id && b.dataset === ds);
       if (req.method === "GET") {
-        return row ? send(res, 200, row) : send(res, 404, { detail: "binding not found" });
+        return row
+          ? send(res, 200, bindingView(org, row))
+          : send(res, 404, { detail: "binding not found" });
       }
       if (req.method === "PATCH") {
         if (!row) return send(res, 404, { detail: "binding not found" });
@@ -5528,7 +5920,7 @@ const server = http.createServer((req, res) => {
         // A cadence change retargets the same schedule.
         const owned = (state.schedules[org] ?? []).find((sc) => sc.id === row.schedule_id);
         if (owned && typeof body.cadence === "string") owned.cron = body.cadence;
-        return send(res, 200, row);
+        return send(res, 200, bindingView(org, row));
       }
       if (req.method === "DELETE") {
         const index = rows.findIndex((b) => b.id === id && b.dataset === ds);

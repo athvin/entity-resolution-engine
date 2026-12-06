@@ -15,7 +15,10 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const state = vi.hoisted(() => ({
   guards: [] as { guard: string; args: unknown[] }[],
-  forwarded: [] as { path: string; options: Record<string, unknown> }[],
+  forwarded: [] as {
+    path: string;
+    options: Record<string, unknown> & { searchParams?: URLSearchParams };
+  }[],
 }));
 
 vi.mock("@/lib/bff/proxy", () => {
@@ -58,6 +61,8 @@ const connection = await import("@/app/api/orgs/[org]/connections/[connectionId]
 const connectionTest = await import("@/app/api/orgs/[org]/connections/[connectionId]/test/route");
 const bindings = await import("@/app/api/orgs/[org]/datasets/[ds]/bindings/route");
 const binding = await import("@/app/api/orgs/[org]/datasets/[ds]/bindings/[bindingId]/route");
+const deliveries =
+  await import("@/app/api/orgs/[org]/datasets/[ds]/bindings/[bindingId]/deliveries/route");
 
 function request(body?: unknown): Request {
   return new Request("http://local/api", {
@@ -220,6 +225,44 @@ describe("the bindings routes", () => {
     ]) {
       expect((await binding.PATCH(request(identity), bound)).status).toBe(422);
     }
+    expect(state.forwarded).toHaveLength(0);
+  });
+});
+
+describe("a destination's deliveries route (#1607)", () => {
+  it("reads the journal as a viewer and delivers as a steward, through the dataset guard", async () => {
+    const read = await deliveries.GET(new Request("http://local/api?limit=20&state=sent"), bound);
+    expect(read.status).toBe(200);
+    expect((await deliveries.POST(request({}), bound)).status).toBe(202);
+    expect((await deliveries.POST(request({ run_id: "r1" }), bound)).status).toBe(202);
+
+    expect(state.guards.map((g) => [g.guard, g.args[1], g.args[2]])).toEqual([
+      ["dataset", "default", "viewer"],
+      ["dataset", "default", "steward"],
+      ["dataset", "default", "steward"],
+    ]);
+    const path = "/v1/orgs/acme-dev/datasets/default/bindings/b%2F1/deliveries";
+    expect(
+      state.forwarded.map((f) => [
+        f.options.method ?? "GET",
+        f.path,
+        f.options.role,
+        f.options.body,
+        f.options.searchParams?.toString(),
+      ]),
+    ).toEqual([
+      // Only `limit` is passed on; er-server clamps it.
+      ["GET", path, undefined, undefined, "limit=20"],
+      ["POST", path, "steward", {}, undefined],
+      ["POST", path, "steward", { run_id: "r1" }, undefined],
+    ]);
+  });
+
+  it("refuses a body that is not a delivery request before er-server sees it", async () => {
+    for (const body of [{ run_id: "" }, { run_id: 7 }, { kind: "golden" }, null]) {
+      expect((await deliveries.POST(request(body), bound)).status).toBe(422);
+    }
+    expect((await deliveries.POST(request(), bound)).status).toBe(422);
     expect(state.forwarded).toHaveLength(0);
   });
 });

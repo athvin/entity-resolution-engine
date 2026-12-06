@@ -2,22 +2,19 @@
 
 import { useMemo, useState } from "react";
 import Link from "next/link";
-import { FileOutput, Plus, Trash2, Webhook } from "lucide-react";
+import { Plus, Webhook } from "lucide-react";
 
+import { FileDestinationRow } from "@/components/pipeline/file-destination";
 import { CronBuilder } from "@/components/schedules/cron-builder";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { StatusChip } from "@/components/ui/status-chip";
 import { BffRequestError } from "@/lib/api/client";
 import {
   AFTER_RUN,
   DEFAULT_PATH_TEMPLATE,
   FORMATS,
   RESULT_KINDS,
-  bindingCaveat,
-  describeKinds,
-  describeTrigger,
   destinationBody,
   type Binding,
   type Offer,
@@ -29,7 +26,7 @@ import {
   hostOf,
   type Connection,
 } from "@/lib/domain/connections";
-import { useCreateBinding, useDeleteBinding } from "@/lib/query/bindings";
+import { useCreateBinding } from "@/lib/query/bindings";
 import {
   useCreateWebhook,
   useWebhookEvents,
@@ -313,9 +310,10 @@ function AddFile({
 }
 
 /**
- * Where this dataset's results go: file destinations (bindings, #1605) and
- * the signed webhooks its events reach (#1609). Reading golden records over
- * the API needs no setup, and the column ends by saying so.
+ * Where this dataset's results go: file destinations (bindings, #1605), each
+ * with how its last delivery went (#1607), and the signed webhooks its events
+ * reach (#1609). Reading golden records over the API needs no setup, and the
+ * column ends by saying so.
  *
  * A destination added or removed while the reader watches rises in or folds
  * away when the list is read again; a first render is still.
@@ -329,6 +327,8 @@ export function DestinationsPanel({
   offers,
   live,
   isAdmin,
+  canDeliver,
+  now,
   open,
   onOpen,
 }: {
@@ -342,11 +342,12 @@ export function DestinationsPanel({
   offers: readonly Offer[];
   live: PipelineLive;
   isAdmin: boolean;
+  /** Steward or admin: may deliver now and retry a failed delivery. */
+  canDeliver: boolean;
+  now: Date;
   open: DestinationForm | null;
   onOpen: (form: DestinationForm | null) => void;
 }) {
-  const remove = useDeleteBinding(org, ds);
-  const [error, setError] = useState<string | null>(null);
   // Memoised on the two queries' data, so the list keeps one identity while
   // neither changes: `useLeaving` compares identities, and a list rebuilt on
   // every render would read as a change on every render.
@@ -369,7 +370,11 @@ export function DestinationsPanel({
       {rows.length === 0 ? (
         <p className="text-muted-foreground p-4 text-sm" data-testid="pipeline-destinations-empty">
           No destinations yet —{" "}
-          {isAdmin ? "add a signed webhook below." : "an admin adds them here."}
+          {isAdmin
+            ? live.delivery
+              ? "add a file destination or a signed webhook below."
+              : "add a signed webhook below."
+            : "an admin adds them here."}
         </p>
       ) : (
         <ul className="divide-y">
@@ -412,82 +417,23 @@ export function DestinationsPanel({
               );
             }
             const binding = item.binding;
-            const connection = connections.find((c) => c.id === binding.connection_id) ?? null;
-            const caveat = bindingCaveat(binding, live);
-            const confirming = open === `remove:${binding.id}`;
             return (
-              <li
+              <FileDestinationRow
                 key={item.key}
-                className={cn("flex flex-col gap-1.5 p-4", motion)}
+                org={org}
+                ds={ds}
+                binding={binding}
+                connection={connections.find((c) => c.id === binding.connection_id) ?? null}
+                live={live}
+                isAdmin={isAdmin}
+                canDeliver={canDeliver}
+                now={now}
+                leaving={leaving}
+                confirming={open === `remove:${binding.id}`}
+                onOpen={onOpen}
+                className={motion}
                 onAnimationEnd={onAnimationEnd}
-                data-testid={`pipeline-destination-${binding.id}`}
-              >
-                <p className="flex items-center gap-1.5 text-sm">
-                  <FileOutput className="text-muted-foreground size-4 shrink-0" aria-hidden />
-                  <span className="font-medium">
-                    {connection ? connectionLabel(connection) : "A connection no longer listed"}
-                  </span>
-                  <span className="text-muted-foreground text-xs uppercase">{binding.format}</span>
-                </p>
-                <p className="text-xs">{describeKinds(binding.result_kinds)}</p>
-                <p className="text-muted-foreground font-mono text-xs break-all">
-                  {connection ? connectionTarget(connection) : ""}
-                  {binding.path_template}
-                </p>
-                <p className="text-xs">{describeTrigger(binding.trigger)}</p>
-                {caveat ? (
-                  <span className="flex flex-wrap items-center gap-2 text-xs">
-                    <StatusChip tone={caveat.tone}>{caveat.label}</StatusChip>
-                    <span className="text-muted-foreground">{caveat.detail}</span>
-                  </span>
-                ) : (
-                  <p className="text-muted-foreground text-xs">Nothing delivered yet</p>
-                )}
-                {isAdmin && !leaving && !confirming && (
-                  <div>
-                    <Button
-                      variant="ghost"
-                      data-testid="pipeline-destination-remove"
-                      onClick={() => {
-                        setError(null);
-                        onOpen(`remove:${binding.id}`);
-                      }}
-                    >
-                      <Trash2 /> Remove
-                    </Button>
-                  </div>
-                )}
-                {confirming && (
-                  <div className="flex flex-wrap items-center gap-2 border-t pt-3">
-                    <span className="text-sm">Stop delivering here?</span>
-                    <Button
-                      variant="destructive"
-                      data-testid="pipeline-destination-remove-confirm"
-                      disabled={remove.isPending}
-                      onClick={() => {
-                        remove
-                          .mutateAsync(binding.id)
-                          .then(() => {
-                            onOpen(null);
-                          })
-                          .catch((cause: unknown) => {
-                            setError(errorText(cause));
-                          });
-                      }}
-                    >
-                      Remove
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      onClick={() => {
-                        onOpen(null);
-                      }}
-                    >
-                      Keep it
-                    </Button>
-                  </div>
-                )}
-              </li>
+              />
             );
           })}
         </ul>
@@ -500,7 +446,6 @@ export function DestinationsPanel({
               variant="outline"
               data-testid="pipeline-add-webhook-open"
               onClick={() => {
-                setError(null);
                 onOpen("webhook");
               }}
             >
@@ -511,7 +456,6 @@ export function DestinationsPanel({
                 variant="outline"
                 data-testid="pipeline-add-file-open"
                 onClick={() => {
-                  setError(null);
                   onOpen("file");
                 }}
               >
@@ -560,11 +504,6 @@ export function DestinationsPanel({
           )}
           .
         </p>
-        {error && (
-          <p className="text-negative text-sm" role="alert">
-            {error}
-          </p>
-        )}
       </div>
     </div>
   );

@@ -13,6 +13,15 @@ import { carries, type Connection } from "@/lib/domain/connections";
 /** One binding as er-server lists it. */
 export type Binding = components["schemas"]["BindingItem"];
 
+/** A destination's most recent delivery, summarised over its result kinds (#1607). */
+export type LastDelivery = components["schemas"]["LastDelivery"];
+
+/** One row of a destination's delivery journal: one result kind of one run. */
+export type DeliveryRow = components["schemas"]["DeliveryItem"];
+
+/** What `POST …/deliveries` answers: the `deliver` job it queued. */
+export type DeliveryQueued = components["schemas"]["DeliveryQueued"];
+
 /**
  * What this build can honestly offer, and the seam for what it cannot yet.
  *
@@ -26,7 +35,9 @@ export type Binding = components["schemas"]["BindingItem"];
  *   `[<dir>/]{source}/*.csv` on its cadence. Off, an S3 connection is listed
  *   in the source picker but not choosable, with the reason.
  * - `delivery` — pushing results to a destination after each run or on a
- *   schedule (#1607). Off: adding a file destination is not offered.
+ *   schedule (#1607). On since that merged (1906f24b): a destination gets a
+ *   `deliver` job after each run or on its cron, and reports how its last
+ *   delivery went. Off, adding a file destination is not offered.
  *
  * Bindings made through the API before their machinery lands are still
  * shown, with a state that says nothing acts on them yet. Turning a flag on
@@ -38,7 +49,7 @@ export interface PipelineLive {
   readonly delivery: boolean;
 }
 
-export const PIPELINE_LIVE: PipelineLive = { s3Ingress: true, delivery: false };
+export const PIPELINE_LIVE: PipelineLive = { s3Ingress: true, delivery: true };
 
 /** The cadence meaning "poll on every dispatcher tick" — er-server's `CONTINUOUS`. */
 export const CONTINUOUS = "continuous";
@@ -335,6 +346,15 @@ export function destinationBody(fields: DestinationFields): BodyResult<Destinati
   const kinds = RESULT_KINDS.map((k) => k.key).filter((k) => fields.result_kinds.includes(k));
   if (kinds.length === 0) return { ok: false, error: "Choose at least one result to deliver." };
   if (!FORMATS.includes(fields.format)) return { ok: false, error: "Choose a file format." };
+  // er-server refuses this pairing at save time (`kinds_in_format`); saying
+  // so here saves the round trip.
+  if (fields.format === "csv" && kinds.includes("duplicates")) {
+    return {
+      ok: false,
+      error:
+        "Duplicate groups are delivered as JSONL or Parquet — a group's member list does not flatten into CSV.",
+    };
+  }
   const trigger = fields.trigger.trim();
   if (!trigger) return { ok: false, error: "Choose when to deliver." };
   const template = fields.path_template.trim();
@@ -389,4 +409,173 @@ export function lakeInstant(text: string): string {
   return /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(\.\d+)?$/.test(text)
     ? `${text.replace(" ", "T")}Z`
     : text;
+}
+
+/** A state a delivery can be in, as the chip that says it. */
+export type DeliveryTone = "positive" | "negative" | "brand";
+
+/**
+ * Why a kind was not delivered, in words: er-server's `FailureClass`. Each
+ * says what happened and what to do; `access` is the one a customer meets
+ * first, when the connection's role does not let this system write.
+ */
+const FAILURE_CLASSES: Readonly<Record<string, { label: string; detail: string }>> = {
+  access: {
+    label: "Access refused",
+    detail:
+      "The connection's role refused this system: it could not be assumed, or it may not write to the bucket. Check the role's trust policy and its permissions, then retry.",
+  },
+  transient: {
+    label: "Network or service error",
+    detail: "The bucket did not answer in time. A retry usually goes through.",
+  },
+  conflict: {
+    label: "Key already taken",
+    detail:
+      "Another delivery's file already holds this key, and a delivered file is never overwritten.",
+  },
+  precondition: {
+    label: "Cannot be delivered as set up",
+    detail: "This run's results cannot be written with the destination's settings.",
+  },
+  internal: {
+    label: "Stopped on our side",
+    detail: "The delivery job stopped before it finished. Retry; the job's log says why.",
+  },
+};
+
+/**
+ * A failure class in words. A class this list has not met keeps its own
+ * name and gains no invented meaning.
+ */
+export function failureReason(errorClass: string | null | undefined): {
+  label: string;
+  detail: string | null;
+} {
+  if (!errorClass) return { label: "Not delivered", detail: null };
+  const known = FAILURE_CLASSES[errorClass];
+  return known ?? { label: errorClass, detail: null };
+}
+
+/** What a destination's last delivery says, as a chip and the words beside it. */
+export interface DeliverySummary {
+  tone: DeliveryTone;
+  /** The state, in one word: the chip. */
+  label: string;
+  /** Which results it concerns: "Golden records, lineage". */
+  summary: string;
+  /** For a failure, why: the first failed kind's class, in words. */
+  reason: { label: string; detail: string | null } | null;
+}
+
+/**
+ * A destination's last delivery in words, or `null` when it has delivered
+ * nothing yet. `sent` means every kind arrived; `failed` that at least one
+ * did not, with why; `queued` that a delivery job is on its way.
+ */
+export function deliverySummary(last: LastDelivery | null | undefined): DeliverySummary | null {
+  if (!last) return null;
+  if (last.state === "failed") {
+    const failed = last.failed.map((f) => f.kind);
+    const classes = new Set(last.failed.map((f) => f.error_class ?? null));
+    const first = last.failed[0]?.error_class ?? null;
+    return {
+      tone: "negative",
+      label: "Failed",
+      summary:
+        last.sent.length > 0
+          ? `${describeKinds(last.sent)} sent; ${describeKinds(failed).toLowerCase()} not`
+          : `${describeKinds(failed)} not delivered`,
+      reason:
+        classes.size > 1
+          ? { label: "Several reasons", detail: "Open the deliveries to read each one." }
+          : failureReason(first),
+    };
+  }
+  if (last.state === "queued") {
+    return {
+      tone: "brand",
+      label: "Delivering",
+      summary: last.sent.length > 0 ? `${describeKinds(last.sent)} sent so far` : "Under way",
+      reason: null,
+    };
+  }
+  return { tone: "positive", label: "Sent", summary: describeKinds(last.sent), reason: null };
+}
+
+/**
+ * Whether any destination's delivery is still on its way — when the
+ * Pipeline reads its bindings again sooner, so the outcome lands promptly.
+ */
+export function deliveryInFlight(bindings: readonly Binding[] | undefined): boolean {
+  return (bindings ?? []).some((binding) => binding.last_delivery?.state === "queued");
+}
+
+/**
+ * The one delivery action a destination offers a steward: retry the run that
+ * failed (only its undelivered kinds are written again), or deliver the
+ * latest succeeded run. `null` while a delivery is on its way.
+ */
+export function deliveryAction(
+  last: LastDelivery | null | undefined,
+): { label: string; body: { run_id?: string } } | null {
+  if (last?.state === "queued") return null;
+  if (last?.state === "failed") return { label: "Retry", body: { run_id: last.run_id } };
+  return { label: "Deliver now", body: {} };
+}
+
+/** What first queued a delivery, in words (`after_run`, `schedule`, `manual`). */
+export function deliveryTriggerLabel(trigger: string): string {
+  if (trigger === "after_run") return "after the run";
+  if (trigger === "schedule") return "on schedule";
+  if (trigger === "manual") return "by hand";
+  return trigger;
+}
+
+/** A file's size: "812 bytes", "2.4 KB", "18.1 MB". */
+export function describeSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes.toLocaleString("en-US")} byte${bytes === 1 ? "" : "s"}`;
+  const units = ["KB", "MB", "GB", "TB"];
+  let value = bytes / 1024;
+  let unit = 0;
+  while (value >= 1024 && unit < units.length - 1) {
+    value /= 1024;
+    unit += 1;
+  }
+  return `${value.toFixed(1)} ${units[unit] ?? "TB"}`;
+}
+
+/** One run's rows of a destination's journal. */
+export interface JournalRun {
+  run_id: string;
+  /** What queued the run's delivery first. */
+  trigger: string;
+  /** When the journal last changed for this run. */
+  at: string;
+  /** One row per result kind, in er-server's kind order. */
+  rows: DeliveryRow[];
+}
+
+/**
+ * A destination's journal — one row per kind per run, newest first — as one
+ * entry per run, newest first, each with its kinds in the order a
+ * destination lists them.
+ */
+export function journalRuns(rows: readonly DeliveryRow[]): JournalRun[] {
+  const order = (kind: string) => {
+    const index = RESULT_KINDS.findIndex((k) => k.key === kind);
+    return index < 0 ? RESULT_KINDS.length : index;
+  };
+  const runs: JournalRun[] = [];
+  for (const row of rows) {
+    let run = runs.find((r) => r.run_id === row.run_id);
+    if (!run) {
+      run = { run_id: row.run_id, trigger: row.trigger, at: row.updated_at, rows: [] };
+      runs.push(run);
+    }
+    run.rows.push(row);
+    if (Date.parse(row.updated_at) > Date.parse(run.at)) run.at = row.updated_at;
+  }
+  for (const run of runs) run.rows.sort((a, b) => order(a.kind) - order(b.kind));
+  return runs;
 }

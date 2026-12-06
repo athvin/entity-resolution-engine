@@ -67,12 +67,39 @@ test.describe("pipeline", () => {
     await expect(page.getByTestId("pipeline-run-latest")).toContainText("running");
     await expect(page.getByTestId("pipeline-run-latest")).toContainText("Incremental run");
 
-    // The file destination is listed and honest that nothing delivers to it yet.
+    // The file destination says how its last delivery went (#1607): refused,
+    // because the bucket's role does not trust this system — what every real
+    // cross-account delivery reads as until #1662 — said as a failure with its
+    // reason, the way the connection's own check says it.
     const destination = page.getByTestId("pipeline-destination-01jmbind000000000000000002");
     await expect(destination).toContainText("Acme drop bucket");
     await expect(destination).toContainText("Golden records, duplicate groups");
     await expect(destination).toContainText("After every run");
-    await expect(destination).toContainText("Not delivering yet");
+    const delivery = destination.getByTestId("pipeline-destination-delivery");
+    await expect(delivery).toHaveAttribute("data-state", "failed");
+    await expect(delivery).toContainText("Failed");
+    await expect(delivery).toContainText("Golden records, duplicate groups not delivered");
+    await expect(destination.getByTestId("pipeline-destination-reason")).toContainText(
+      "Access refused — The connection's role refused this system",
+    );
+    await expect(delivery).toContainText("Last delivery 24 Sep 2026 · run 00000002");
+    await expect(delivery).toHaveAttribute("data-watched", "false");
+
+    // The journal, one entry per run: the refused one, then the one before it
+    // that went through, with where each file landed.
+    await destination.getByTestId("pipeline-destination-journal-toggle").click();
+    const runs = destination
+      .getByTestId("pipeline-destination-journal")
+      .getByTestId("pipeline-journal-run");
+    await expect(runs).toHaveCount(2);
+    await expect(runs.nth(0)).toContainText("Run 00000002 · after the run");
+    await expect(runs.nth(0).locator('[data-state="failed"]')).toHaveCount(2);
+    await expect(runs.nth(0)).toContainText("not authorized to perform: sts:AssumeRole");
+    await expect(runs.nth(1).locator('[data-state="sent"]')).toHaveCount(2);
+    await expect(runs.nth(1)).toContainText("1,204 rows · 86.3 KB");
+    await expect(runs.nth(1)).toContainText(
+      "s3://acme-tenant-drops/tenants/acme/default/01jm0000000000000000000001/golden.parquet",
+    );
     await expect(page.getByTestId("pipeline-webhook-01jmwh00000000000000000001")).toContainText(
       "Every dataset's events",
     );
@@ -85,7 +112,9 @@ test.describe("pipeline", () => {
       "pipeline-source-change-cadence",
       "pipeline-source-remove",
       "pipeline-destination-remove",
+      "pipeline-destination-deliver",
       "pipeline-add-webhook-open",
+      "pipeline-add-file-open",
     ]) {
       await expect(page.getByTestId(control)).toHaveCount(0);
     }
@@ -189,11 +218,9 @@ test.describe("pipeline", () => {
     await expect(page.getByTestId("page-header")).toContainText(
       "2 sources · 2 pulled · 2 destinations",
     );
-    // The file destination is not offered: delivery has not shipped (#1607).
-    await expect(page.getByTestId("pipeline-add-file-open")).toHaveCount(0);
-    await expect(page.getByTestId("pipeline-delivery-pending")).toContainText(
-      "not switched on yet",
-    );
+    // File destinations are offered now that delivery has shipped (#1607).
+    await expect(page.getByTestId("pipeline-add-file-open")).toBeVisible();
+    await expect(page.getByTestId("pipeline-delivery-pending")).toHaveCount(0);
 
     // Change crm's cadence; its schedule follows on the server.
     await crm.getByTestId("pipeline-source-change-cadence").click();
@@ -208,6 +235,124 @@ test.describe("pipeline", () => {
     await billing.getByTestId("pipeline-source-remove-confirm").click();
     await expect(billing).toHaveAttribute("data-bound", "false");
     await expect(billing).toContainText("By upload or API push");
+  });
+
+  test("an admin adds an S3 destination; its delivery is refused for access, retried, and sent", async ({
+    page,
+  }, testInfo) => {
+    // A mutating journey with two dispatcher turns; the Chromium projects,
+    // phone layout included, cover it, as the long flow above does.
+    test.skip(testInfo.project.name === "mobile-safari", "long mutating flow; Chromium covers it");
+    test.setTimeout(90_000);
+    const org = pipelineOrg(testInfo.project.name);
+    await login(page, USERS.admin);
+    await resetPipeline(page, org);
+    await page.goto(`/${org}/${DS}/pipeline`);
+
+    // Golden records and lineage, as JSON Lines, after every run.
+    await page.getByTestId("pipeline-add-file-open").click();
+    const form = page.getByTestId("pipeline-add-file");
+    await expect(form.getByLabel("Deliver to").locator("option")).toHaveText([
+      "pipeline-drops · s3://acme-tenant-drops/tenants/acme/",
+    ]);
+    const connectionId = await form.getByLabel("Deliver to").inputValue();
+    await form.getByLabel("Lineage").check();
+    await form.getByLabel("Format").selectOption("jsonl");
+    const created = page.waitForRequest(
+      (request) => request.method() === "POST" && request.url().endsWith("/bindings"),
+    );
+    await form.getByRole("button", { name: "Add destination" }).click();
+    expect((await created).postDataJSON()).toEqual({
+      connection_id: connectionId,
+      direction: "egress",
+      result_kinds: ["golden", "lineage"],
+      format: "jsonl",
+      trigger: "after_run",
+    });
+    const destination = page
+      .getByTestId("pipeline-destinations")
+      .locator('[data-testid^="pipeline-destination-01jm"]');
+    await expect(destination).toContainText("Golden records, lineage");
+    const delivery = destination.getByTestId("pipeline-destination-delivery");
+    await expect(delivery).toContainText(
+      "Nothing delivered yet — the next successful run sends the first.",
+    );
+    await expect(delivery).toHaveAttribute("data-state", "none");
+
+    // Deliver now: the latest succeeded run. It reads as delivering until its
+    // job runs — the journal does not move before then.
+    const deliver = destination.getByTestId("pipeline-destination-deliver");
+    await expect(deliver).toHaveText("Deliver now");
+    const queued = page.waitForResponse(
+      (response) =>
+        response.request().method() === "POST" && response.url().endsWith("/deliveries"),
+    );
+    await deliver.click();
+    const first = await queued;
+    expect(first.status()).toBe(202);
+    expect(first.request().postDataJSON()).toEqual({});
+    const { run_id: runId } = (await first.json()) as { run_id: string };
+    await expect(delivery).toHaveAttribute("data-state", "pending");
+    await expect(delivery).toContainText("Delivering");
+    // Pressing the button moved nothing; only an outcome does.
+    await expect(delivery).toHaveAttribute("data-watched", "false");
+
+    // The dispatcher runs it, and the bucket's role refuses this system.
+    const refused = await page.request.post(`${MOCK}/__deliver`, {
+      data: { org, outcome: "failed", error_class: "access" },
+    });
+    expect(refused.ok()).toBe(true);
+    await expect(delivery).toHaveAttribute("data-state", "failed", { timeout: 15_000 });
+    await expect(delivery).toContainText("Golden records, lineage not delivered");
+    await expect(destination.getByTestId("pipeline-destination-reason")).toContainText(
+      "Access refused",
+    );
+    // It landed while the reader watched, so it rises in.
+    await expect(delivery).toHaveAttribute("data-watched", "true");
+    await expect(delivery).toHaveClass(/animate-rise-in/);
+
+    await destination.getByTestId("pipeline-destination-journal-toggle").click();
+    const journal = destination.getByTestId("pipeline-destination-journal");
+    await expect(
+      journal.locator('[data-testid="pipeline-journal-row"][data-state="failed"]'),
+    ).toHaveCount(2);
+    await expect(journal).toContainText("by hand");
+    await expect(journal).toContainText("sts:AssumeRole");
+
+    // Retry: the same run, only what did not go.
+    await expect(deliver).toHaveText("Retry");
+    const retried = page.waitForResponse(
+      (response) =>
+        response.request().method() === "POST" && response.url().endsWith("/deliveries"),
+    );
+    await deliver.click();
+    const second = await retried;
+    expect(second.status()).toBe(202);
+    expect(second.request().postDataJSON()).toEqual({ run_id: runId });
+    await expect(delivery).toHaveAttribute("data-state", "pending");
+
+    const sent = await page.request.post(`${MOCK}/__deliver`, {
+      data: { org, outcome: "sent" },
+    });
+    expect(sent.ok()).toBe(true);
+    await expect(delivery).toHaveAttribute("data-state", "sent", { timeout: 15_000 });
+    await expect(delivery).toContainText("Sent");
+    await expect(delivery).toContainText("Golden records, lineage");
+    await expect(delivery).toHaveClass(/animate-rise-in/);
+    await expect(
+      journal.locator('[data-testid="pipeline-journal-row"][data-state="sent"]'),
+    ).toHaveCount(2);
+    await expect(journal).toContainText("after 2 attempts");
+    await expect(journal).toContainText(
+      `s3://acme-tenant-drops/tenants/acme/default/${runId}/golden.jsonl`,
+    );
+    await expect(deliver).toHaveText("Deliver now");
+
+    // Opened afterwards, the same delivery is a still picture.
+    await page.reload();
+    await expect(delivery).toHaveAttribute("data-state", "sent");
+    await expect(delivery).toHaveAttribute("data-watched", "false");
+    await expect(delivery).not.toHaveClass(/animate-rise-in/);
   });
 
   test("a pull that lands while the reader watches rises in; one opened afterwards is still", async ({
@@ -251,6 +396,20 @@ test.describe("pipeline", () => {
     await page.goto(`/${ORG}/${DS}/pipeline`);
     await expect(page.getByTestId("pipeline-source-crm")).toContainText("300 unchanged");
     await expect(page.getByTestId("pipeline-run-latest")).toContainText("running");
+    await expect(page.getByTestId("pipeline-destination-reason")).toContainText("Access refused");
+    await expect(page.getByTestId("pipeline-destination-deliver")).toHaveText("Retry");
     await expect(page).toHaveScreenshot("pipeline.png", { fullPage: true });
+  });
+
+  test("pipeline delivery journal visual baseline @visual", async ({ page }) => {
+    await login(page, USERS.admin);
+    await page.goto(`/${ORG}/${DS}/pipeline`);
+    const destination = page.getByTestId("pipeline-destination-01jmbind000000000000000002");
+    await destination.getByTestId("pipeline-destination-journal-toggle").click();
+    await expect(destination.getByTestId("pipeline-journal-run")).toHaveCount(2);
+    await expect(destination).toContainText("1,204 rows");
+    await expect(page.getByTestId("pipeline-destinations")).toHaveScreenshot(
+      "pipeline-journal.png",
+    );
   });
 });
