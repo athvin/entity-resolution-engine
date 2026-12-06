@@ -104,12 +104,15 @@ test.describe("the login door", () => {
     await page.goto("/login");
     const stage = page.locator("#login-scene-stage");
     await expect(page.getByTestId("login-scene-stage-replay")).toBeVisible();
-    // It finishes rather than loops: every animation on the stage ends.
+    // It finishes rather than loops: every animation on the stage ends. The
+    // scene is 4.4s; CI's WebKit can start it late, so allow it twice that.
     await expect
-      .poll(() =>
-        stage.evaluate((element) =>
-          element.getAnimations({ subtree: true }).every((a) => a.playState === "finished"),
-        ),
+      .poll(
+        () =>
+          stage.evaluate((element) =>
+            element.getAnimations({ subtree: true }).every((a) => a.playState === "finished"),
+          ),
+        { timeout: 10_000 },
       )
       .toBe(true);
     await page.getByTestId("login-scene-stage-replay").click();

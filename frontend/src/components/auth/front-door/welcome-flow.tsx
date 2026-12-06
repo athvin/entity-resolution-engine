@@ -78,7 +78,9 @@ export function WelcomeFlow({ email, name: personName }: { email: string; name: 
   const [pending, setPending] = useState(false);
   const [hydrated, setHydrated] = useState(false);
   const [takingLong, setTakingLong] = useState(false);
-  const [pollNudge, setPollNudge] = useState(0);
+  // Advances after every poll's answer, kept or dropped: the poll re-arms on
+  // it, so a phase that stays the same for many polls is still asked about.
+  const [pollTick, setPollTick] = useState(0);
   const modality = useInputModality();
   const motionAllowed = useMotionAllowed();
   const heading = useRef<HTMLHeadingElement>(null);
@@ -138,18 +140,18 @@ export function WelcomeFlow({ email, name: personName }: { email: string; name: 
       () => {
         bffFetch<Status>(`/api/auth/signup/status?org=${encodeURIComponent(org)}`)
           .then((status) => {
-            if (!cancelled) {
-              dispatchStatus({
-                type: "status",
-                org: status.org,
-                phase: status.phase,
-                failed: status.failed,
-              });
-            }
+            if (cancelled) return;
+            dispatchStatus({
+              type: "status",
+              org: status.org,
+              phase: status.phase,
+              failed: status.failed,
+            });
+            setPollTick((tick) => tick + 1);
           })
           .catch(() => {
-            // Ask again next tick: re-arm by nudging the poll counter.
-            if (!cancelled) setPollNudge((n) => n + 1);
+            // A dropped poll is not a failed workspace: ask again next tick.
+            if (!cancelled) setPollTick((tick) => tick + 1);
           });
       },
       slow ? SLOW_POLL_MS : POLL_MS,
@@ -158,9 +160,10 @@ export function WelcomeFlow({ email, name: personName }: { email: string; name: 
       cancelled = true;
       window.clearTimeout(timer);
     };
-    // `phase` re-arms the poll after every answer, `pollNudge` after a dropped
-    // one; neither is read inside, which is the point.
-  }, [state.beat, state.org, state.failed, state.phase, pollNudge, dispatchStatus]);
+    // `pollTick` re-arms the poll after every answer; it is not read inside,
+    // which is the point. (Re-arming on `phase` alone stalled on a slow phase:
+    // the same answer twice changed nothing, and polling stopped.)
+  }, [state.beat, state.org, state.failed, pollTick, dispatchStatus]);
 
   async function create(withSlug: string | undefined) {
     setPending(true);

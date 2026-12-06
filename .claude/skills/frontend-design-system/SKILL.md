@@ -20,7 +20,10 @@ drifted into emerald, red and amber, each picking its own shade. Colour reaches
 a component only through a semantic token.
 
 The marketing site keeps its own additions on top (the audit film's accents,
-third-party source colours), scoped in `story.css`. See `landing-page`.
+third-party source colours), scoped in `story.css`. See `landing-page`. That
+look also reaches the front door — `/login` with Google sign-in on, `/welcome`,
+`/join` and the tour intro card — through `.marketing-site`, and stops there:
+in-app coachmarks and every other app screen stay on the closed set above.
 
 ## Restraint is still the brief
 
@@ -195,6 +198,7 @@ thing was being written slightly differently on every screen.
 | what a job is called | `jobKindLabel(kind)` (`lib/domain/run-kinds.ts`) | the label the "Run now" menu uses, so a run has one name where it is started and where it is watched. The raw kind stays in a `title`; an unknown kind is made readable, never renamed |
 | a writeback status | `writebackTone(status)` (`writeback/writeback-content.tsx`) with `StatusChip` | the chip prints the server's own word. A status the mapping has not met stays neutral |
 | sign in, invite, reset | `AuthFrame` (`shell/auth-frame.tsx`) | the form beside the marketing site's words and its golden record from `lg`; the form alone below it |
+| the front door: /login with Google on, /welcome, /join | `FrontDoorFrame` (`auth/front-door/front-door-frame.tsx`) | inside `.marketing-site`; the scene column from `lg`, a compact band or nothing below it; one DOM at every width |
 
 A name, a relative time and a plain label come before an identifier, a
 timestamp and a column name. The raw value is never removed, only moved one

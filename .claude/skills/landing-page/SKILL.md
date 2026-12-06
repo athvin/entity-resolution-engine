@@ -155,6 +155,18 @@ palette-utility lint rule remain unchanged.
   throughout the demo (`demo/source-logo.tsx`). Keep evidence of permission
   and any required attribution with a third-party image before publishing it.
 
+**Where the marketing look reaches beyond the site: the front door.** The
+owner extended it on 2026-11-28 (epic #1396, #1403) to exactly four places:
+`/login` while Google sign-in is on, `/welcome`, `/join`, and the tour intro
+card (#1404). They render inside `.marketing-site` through
+`components/auth/front-door/front-door-frame.tsx`, so `story.css` and the
+scene marks apply, and they tell the Meridian story onward (the login poster,
+the founder's ground, the workspace that makes room). The same three
+exceptions above are all the colour they get, and nothing is added to
+`globals.css`. **In-app coachmarks (#1405) stay on the app's palette**, and so
+does every other app screen. With Google sign-in off, `/login` is today's
+`AuthFrame` card, untouched.
+
 The header shows the logo, with both theme variants in the markup from
 `public/brand/`; the favicon `src/app/icon.svg` is the mark on a solid tile.
 
@@ -196,7 +208,9 @@ resources, about, contact) are built from `components/marketing/pages/page-kit.t
 **Their copy may describe only what `docs/feature-inventory.md` marks VERIFIED
 or the owner has confirmed** (the AppExchange app and API connections, dated in
 the inventory), including writing clean records back to the source systems,
-which has no write path in this repo; no sign-up, no certification. Where a fact is
+which has no write path in this repo; no sign-up (Google signup is built behind
+`ERWEB_SELF_SERVE_SIGNUP_ENABLED` and is off in production until #1408), no
+certification. Where a fact is
 missing (a founding year, a customer quote), write the copy so it does not need
 one; never invent it. Product screens are the app's own desktop visual
 baselines (rendered in CI with fixture data), copied to `public/screenshots/`
