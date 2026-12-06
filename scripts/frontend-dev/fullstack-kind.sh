@@ -32,7 +32,7 @@
 # ER_FULLSTACK_REGISTRY_PORT (5002), ER_FULLSTACK_API_PORT (18080),
 # ER_FULLSTACK_PG_PORT (15433), ER_FULLSTACK_DATA_DIR (/tmp/er-fullstack/srv),
 # ER_FULLSTACK_SKIP_BUILD=1 (reuse .next), ER_KIND_SKIP_BUILD=1 (reuse the image),
-# ER_FULLSTACK_REUSE_WEB=1 (let Playwright adopt a server already on :3200).
+# ER_FULLSTACK_REUSE_WEB=1 (let Playwright adopt servers already on :3200/:8030).
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -47,8 +47,10 @@ PG_PORT="${ER_FULLSTACK_PG_PORT:-15433}"
 DATA_DIR="${ER_FULLSTACK_DATA_DIR:-/tmp/er-fullstack/srv}"
 # Where the chart mounts the shared volume in every pod (`efs.mountPath`).
 SERVER_ROOT=/srv/er
-# playwright.e2e.config.ts serves the built app here.
+# playwright.e2e.config.ts serves the built app here, and the mock Google IdP
+# the founder's sign-in uses (#1619) beside it.
 WEB_PORT=3200
+IDP_PORT=8030
 SEEDED="${DATA_DIR}/.seeded"
 
 log() { echo "fullstack-kind: $*" >&2; }
@@ -207,11 +209,13 @@ seed() {
 }
 
 e2e() {
-    if [ -z "${ER_FULLSTACK_REUSE_WEB:-}" ] && port_held "${WEB_PORT}"; then
-        # Playwright's `reuseExistingServer` would adopt it and test whatever
-        # build that process serves — another session's, quite possibly.
-        die "port ${WEB_PORT} is already held; stop that server (or set ER_FULLSTACK_REUSE_WEB=1 if it is this checkout's)"
-    fi
+    for port in "${WEB_PORT}" "${IDP_PORT}"; do
+        if [ -z "${ER_FULLSTACK_REUSE_WEB:-}" ] && port_held "${port}"; then
+            # Playwright's `reuseExistingServer` would adopt it and test whatever
+            # that process serves — another session's, quite possibly.
+            die "port ${port} is already held; stop that server (or set ER_FULLSTACK_REUSE_WEB=1 if it is this checkout's)"
+        fi
+    done
     (cd "${REPO_ROOT}/frontend" && corepack pnpm install --frozen-lockfile >/dev/null)
     if [ -z "${ER_FULLSTACK_SKIP_BUILD:-}" ]; then
         # `next start` serves whatever is in .next, so an unbuilt change would

@@ -438,7 +438,7 @@ component state. The functional tier still drives these components behaviorally.
 
 ## The full-stack tier
 
-`tests/e2e/` (5 specs, 16 cases) runs against a real stack: the er-platform
+`tests/e2e/` (6 specs, 17 cases) runs against a real stack: the er-platform
 chart in a local **kind** cluster — er-server, er-dispatcher, a Postgres, a
 local DuckLake on the shared volume, and every job as a real Kubernetes Job —
 with the Next.js app built and served on `:3200` on the host. One command:
@@ -482,7 +482,8 @@ The knobs are environment variables named in the script's header: the cluster
 name (`er-kind` is refused, so `down` can never delete the probe's), the
 registry, API and Postgres ports, and the host data directory
 (`/tmp/er-fullstack/srv`, the node's `/mnt/er`, every pod's `/srv/er`). `up`
-refuses ports already held, and `e2e` refuses a server already on `:3200`,
+refuses ports already held, and `e2e` refuses a server already on `:3200` or
+`:8030` (the mock Google IdP `free-plan-founder` signs in through),
 because Playwright's `reuseExistingServer` would otherwise test whatever build
 another process serves.
 
@@ -884,3 +885,13 @@ unexpected file in that diff is itself a finding.
   already used for the same reason. The seeded tenant's catalog moved to
   Postgres to route around #1742. Gate: on a fresh cluster, 24 passed, 0
   failed, 8 skipped, each skip naming its reason.
+- 2026-12-06 — **A founder's free plan, end to end** (#1619).
+  `free-plan-founder.spec.ts` does the whole journey on real jobs:
+  - Google sign-in through the mock IdP on `:8030`, then /welcome's beats.
+  - Real provisioning, then a dataset the founder creates.
+  - 200 records delivered and run, then the 201st refused with the plan's 402.
+  - Reads afterwards.
+
+  It was seen failing first, with the BFF's `{"plan":"free"}` call removed: the
+  org came up with no plan. This is the local proof. The deployed proof is
+  still #1408's four-path smoke test.
