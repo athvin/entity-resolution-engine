@@ -98,6 +98,17 @@ test("summarize fails on a failed request, a broken stream, or a run that did no
   assert.equal(failedOneBuild.outcome, "fail");
 });
 
+test("a stream opened before the first page read did not span a build change", () => {
+  // pass-1 in dev `ci`: the stream opened while no page had been read, so its
+  // builds were [null, "ArC9…"] and the report said it spanned a change that
+  // one build and no flip mark cannot show.
+  const oneBuild = { ...base, builds: [base.builds[0]] };
+  const v = summarize({ ...oneBuild, streams: [{ ok: false, builds: [null, "old"] }], runs: [{ state: "succeeded", builds: [null, "old"] }] });
+  assert.equal(v.streamSpannedFlip, false);
+  assert.equal(v.runSpannedFlip, false);
+  assert.equal(summarize({ ...oneBuild, streams: [{ ok: true, builds: [null, "old", "new"] }] }).streamSpannedFlip, true);
+});
+
 test("summarize caps the failure list and says how many it dropped", () => {
   const failures = Array.from({ length: 75 }, (_, i) => ({ i }));
   const v = summarize({ ...base, tally: { doc: { ok: 0, fail: 75 } }, failures });

@@ -158,6 +158,11 @@ export function phaseAt(marks, t) {
   return phase;
 }
 
+/** Whether a stream or run was open while two different builds served pages. */
+function sawTwoBuilds(builds) {
+  return new Set((builds ?? []).filter(Boolean)).size >= 2;
+}
+
 /** Whether [from, to) contains the flip — `to` null means still open. */
 function spans(flip, from, to) {
   if (!flip || !from) return false;
@@ -209,8 +214,10 @@ export function summarize({ tally, failures, builds, streams, runs, marks = [], 
     builds,
     // Whether the long-lived checks were actually open across the flip — a
     // stream or run that never spanned it proves nothing about it.
-    streamSpannedFlip: streams.some((s) => (s.builds ?? []).length >= 2 || spans(flip, s.start, s.end)),
-    runSpannedFlip: runs.some((r) => (r.builds ?? []).length >= 2 || spans(flip, r.submitted, r.finished)),
+    // A null build is "no page read yet", not a build: counting it made a
+    // stream opened before the first round "span a build change" (pass-1).
+    streamSpannedFlip: streams.some((s) => sawTwoBuilds(s.builds) || spans(flip, s.start, s.end)),
+    runSpannedFlip: runs.some((r) => sawTwoBuilds(r.builds) || spans(flip, r.submitted, r.finished)),
     tally,
     failures: failures.slice(0, 50).map((f) => ({ ...f, phase: f.t ? phaseAt(marks, f.t) : null })),
     failuresTruncated: Math.max(0, failures.length - 50),
@@ -584,7 +591,7 @@ async function run() {
     if (!exportId) return;
     const url = `${WEB}/v1/orgs/${ORG}/datasets/${STREAM_DS}/exports/${exportId}/download`;
     while (!stopping()) {
-      const s = { start: now(), end: null, bytes: 0, expected: null, ok: false, error: null, builds: [currentBuild] };
+      const s = { start: now(), end: null, bytes: 0, expected: null, ok: false, error: null, builds: currentBuild ? [currentBuild] : [] };
       streams.push(s);
       await new Promise((resolve) => {
         const req = http.request(url, { agent: false, headers: { connection: "close", ...auth } }, (res) => {
@@ -639,7 +646,7 @@ async function run() {
         await sleep(10_000);
         continue;
       }
-      const rec = { job: r.json.job.id, submitted: now(), state: "queued", error: null, finished: null, builds: [currentBuild] };
+      const rec = { job: r.json.job.id, submitted: now(), state: "queued", error: null, finished: null, builds: currentBuild ? [currentBuild] : [] };
       runs.push(rec);
       const deadline = Date.now() + 1_800_000;
       for (;;) {
