@@ -1054,6 +1054,7 @@ export function initialState() {
             entity_type: "person",
             state: "active",
             active_config_version: 1,
+            sample: false,
             created_at: "2026-09-23T12:00:00Z",
             updated_at: "2026-09-23T12:00:00Z",
           },
@@ -1063,6 +1064,7 @@ export function initialState() {
             entity_type: "account",
             state: "active",
             active_config_version: 3,
+            sample: false,
             created_at: "2026-09-25T09:30:00Z",
             updated_at: "2026-09-25T09:30:00Z",
           },
@@ -2780,6 +2782,7 @@ const mockDataset = (org) => ({
   entity_type: org.name === "orgs-dev" ? "account" : "person",
   state: org.state === "provisioning" ? "provisioning" : org.state,
   active_config_version: org.active_config_version ?? 1,
+  sample: false,
   created_at: org.created_at,
   updated_at: org.created_at,
 });
@@ -3211,6 +3214,12 @@ const server = http.createServer((req, res) => {
       const body = await readBody(req);
       const name = String(body.name ?? "").trim();
       if (name === "") return send(res, 422, { detail: "name is required" });
+      // A sample dataset (#1787) is free records up to the bundle's size, so
+      // the real server takes `sample: true` from the operator token alone.
+      const sample = body.sample === true;
+      if (sample && auth !== "Bearer mock-operator-token") {
+        return send(res, 403, { detail: "operator token required" });
+      }
       if (rows.some((d) => d.name === name)) {
         return send(res, 409, { detail: `dataset '${name}' already exists in org '${match[1]}'` });
       }
@@ -3218,6 +3227,7 @@ const server = http.createServer((req, res) => {
         name,
         display_name: body.display_name ?? null,
         entity_type: body.entity_type === "account" ? "account" : "person",
+        sample,
         // Born provisioning, exactly as the real create does: the wizard
         // polls the detail endpoint from here. `pollsUntilActive` lets a spec
         // watch the pending state before it flips.
@@ -3257,6 +3267,12 @@ const server = http.createServer((req, res) => {
       const row = rows?.find((d) => d.name === match[2]);
       if (!row) return send(res, 404, { detail: "not found" });
       const body = await readBody(req);
+      // Unknown fields are a 422, as the real PATCH refuses them: `sample`
+      // above all, which no PATCH may set (#1787).
+      const unknown = Object.keys(body).filter((key) => key !== "display_name");
+      if (unknown.length > 0) {
+        return send(res, 422, { detail: `unknown field \`${unknown[0]}\`` });
+      }
       row.display_name = body.display_name ?? null;
       return send(res, 200, row);
     }
@@ -4191,7 +4207,8 @@ const server = http.createServer((req, res) => {
         over_allowance: allowance !== null && records > allowance,
         limit,
         at_limit: limit !== null && records >= limit,
-        datasets: [{ name: "default", records, snapshot: set ? 0 : 12 }],
+        exempt: 0,
+        datasets: [{ name: "default", records, sample: false, snapshot: set ? 0 : 12 }],
       });
     }
     // The task ledger: one row per task per try (batch-orchestration-design

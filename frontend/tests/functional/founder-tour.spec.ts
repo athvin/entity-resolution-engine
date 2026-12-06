@@ -96,6 +96,13 @@ async function walkToRun(page: Page, org: string, check?: (step: string) => Prom
   await page.getByTestId("create-dataset").click();
   // Its own link moves the tour on, into the new dataset's source wizard.
   await page.getByTestId("add-first-source").click();
+  // Created as the tour's sample (#1787), through the BFF's operator path,
+  // so its records stay out of the free plan's 200.
+  const listed = (await (await page.request.get(`/api/orgs/${org}/datasets`)).json()) as {
+    name: string;
+    sample?: boolean;
+  }[];
+  expect(listed.find((dataset) => dataset.name === "meridian-sample")?.sample).toBe(true);
 
   // 3. The sample, through the real wizard.
   await expect(coachmark(page)).toHaveAttribute("data-step", "add-source");
@@ -132,6 +139,12 @@ test.describe("the founder tour", () => {
     await context.grantPermissions(["clipboard-read", "clipboard-write"]);
     const org = await found(page, "Tour", "loop");
     await walkToRun(page, org, (step) => axeClean(page, step));
+    // The flag is the tour's sample's alone: any other name is refused, and
+    // an ordinary dataset is never one.
+    const refused = await page.request.post(`/api/orgs/${org}/datasets`, {
+      data: { name: "not-the-sample", sample: true },
+    });
+    expect(refused.status()).toBe(422);
 
     // Next waits on the run itself, which the run page is following.
     await expect(next(page)).toHaveText("Done — next", { timeout: 30_000 });

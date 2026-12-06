@@ -156,11 +156,20 @@ export function RecordUsageBody({ usage }: { usage: RecordUsage }) {
         <ul className="text-muted-foreground flex flex-col gap-0.5 text-xs tabular-nums">
           {usage.datasets.map((dataset) => (
             <li key={dataset.name} className="flex justify-between gap-4">
-              <span className="font-mono">{dataset.name}</span>
+              <span>
+                <span className="font-mono">{dataset.name}</span>
+                {dataset.sample ? " · sample" : ""}
+              </span>
               <span>{count(dataset.records)}</span>
             </li>
           ))}
         </ul>
+      )}
+      {(usage.exempt ?? 0) > 0 && (
+        <p className="text-muted-foreground text-xs" data-testid="record-usage-exempt">
+          {count(usage.exempt ?? 0)} records from the tour&apos;s sample don&apos;t count toward
+          this total.
+        </p>
       )}
     </>
   );

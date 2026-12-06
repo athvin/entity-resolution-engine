@@ -1,7 +1,10 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 
+import { operatorFetch } from "@/lib/bff/admin";
 import { BffFailure, DATASET_SLUG, forward, requireOrgAccess, respond } from "@/lib/bff/proxy";
+import { SAMPLE_DATASET } from "@/lib/domain/sample-dataset";
+import { env } from "@/lib/env";
 
 /** The slug rules erserver enforces, checked here so the message names the
  * rule rather than arriving as a bare upstream 422. `datasets` and `settings`
@@ -12,6 +15,7 @@ const createSchema = z.object({
   name: z.string().trim().min(1).max(64),
   display_name: z.string().trim().min(1).max(200).optional(),
   entity_type: z.enum(["person", "account"]).optional(),
+  sample: z.literal(true).optional(),
 });
 
 /**
@@ -64,6 +68,26 @@ export async function POST(
     }
     if (RESERVED.has(name)) {
       throw new BffFailure(422, "validation", `"${name}" is reserved — pick another name`);
+    }
+    if (parsed.data.sample) {
+      // The founder tour's sample (#1787). Its records are free up to the
+      // bundled sample's size, so erserver takes the flag from the operator
+      // token alone; this is the one place that token is spent on it. The
+      // caller has been checked as an admin of the org above, and the name
+      // and the tours flag fence the rest: one sample per workspace, and none
+      // while the tour is off.
+      if (!env().ERWEB_TOURS_ENABLED || name !== SAMPLE_DATASET) {
+        throw new BffFailure(
+          422,
+          "validation",
+          `only the tour's sample dataset, "${SAMPLE_DATASET}", can be a sample`,
+        );
+      }
+      const created = await operatorFetch<unknown>(access.identity, `/v1/orgs/${org}/datasets`, {
+        method: "POST",
+        body: parsed.data,
+      });
+      return NextResponse.json(created, { status: 202 });
     }
     const created = await forward<unknown>(access, `/v1/orgs/${org}/datasets`, {
       method: "POST",
