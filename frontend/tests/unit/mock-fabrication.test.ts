@@ -62,6 +62,23 @@ const ROW_THRESHOLD = 4;
  * real. `key` is `<best-matching entity>.<field>`.
  */
 const EXPLAINED: Record<string, string> = {
+  // Connections (#1604) and dataset bindings (#1605): the response structs
+  // compose and rename. ConnectionItem keeps the pre-#1604 Salesforce fields
+  // at the top level, read from the provider-detail table, not the entity.
+  "connection.instance_url":
+    "ConnectionItem composes it from salesforce_connections, null for s3 (er-server/src/lib.rs)",
+  "connection.auth_kind":
+    "ConnectionItem composes it from salesforce_connections, null for s3 (er-server/src/lib.rs)",
+  "connection.api_version":
+    "ConnectionItem composes it from salesforce_connections, null for s3 (er-server/src/lib.rs)",
+  "dataset_binding.dataset":
+    "BindingItem names the dataset rather than its dataset_id (er-server/src/lib.rs)",
+  "dataset_binding.provider":
+    "BindingItem composes the connection's provider (er-server/src/lib.rs)",
+  "dataset_binding.read": "BindingItem renames read_spec (er-server/src/lib.rs)",
+  "dataset_binding.trigger": "BindingItem renames delivery_trigger (er-server/src/lib.rs)",
+  "webhook.dataset":
+    "WebhookItem names the dataset rather than its dataset_id, null when org-wide (#1609, er-server/src/lib.rs)",
   // Writeback review (#997): the server's response structs rename and compose.
   "merge_preview.connection_id":
     "MergePreviewSummary renames salesforce_connection_id (er-server/src/lib.rs)",

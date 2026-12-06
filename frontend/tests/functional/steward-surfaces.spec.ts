@@ -311,14 +311,16 @@ test.describe("schedules", () => {
     await expect(page.getByTestId("schedule-profile")).toHaveCount(0);
   });
 
-  test("with no Salesforce connection, a pull says how to register one", async ({ page }) => {
+  test("with no Salesforce connection, a pull says where to add one", async ({ page }) => {
     await login(page, USERS.admin);
     // A read-only org with no connection registered.
     await page.goto(`/orgs-dev/${DS}/runs/schedules`);
     await page.getByTestId("schedule-kind").selectOption("extract");
-    await expect(page.getByTestId("schedule-no-connection")).toContainText(
-      "POST /v1/orgs/orgs-dev/connections",
-    );
+    // The Connections page (#1608) registers one now; before it, the only
+    // answer was the public API.
+    await expect(
+      page.getByTestId("schedule-no-connection").getByRole("link", { name: /Connections/ }),
+    ).toHaveAttribute("href", "/orgs-dev/settings/connections");
     await expect(page.getByTestId("schedule-create")).toBeDisabled();
   });
 

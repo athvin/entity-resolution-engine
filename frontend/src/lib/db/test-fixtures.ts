@@ -125,6 +125,15 @@ export const TRIAGE_ORGS = [
   "morph-dev",
   "morph-ios",
   "morph-android",
+  // The Connections page and the dataset Pipeline (#1608): registering,
+  // retiring and binding connections all mutate the org, so each surface
+  // gets one org per device project.
+  "connections-dev",
+  "connections-ios",
+  "connections-android",
+  "pipeline-dev",
+  "pipeline-ios",
+  "pipeline-android",
 ] as const;
 
 export async function installTestFixtures(db: Db): Promise<void> {

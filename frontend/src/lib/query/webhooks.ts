@@ -20,6 +20,11 @@ export interface WebhookRow {
   url: string;
   events: string[];
   active: boolean;
+  /**
+   * The dataset whose events it receives, by name (#1609); `null` receives
+   * every dataset's events and the org-level ones.
+   */
+  dataset?: string | null;
 }
 
 /** The create response — the only time the signing `secret` is returned. */
@@ -88,6 +93,8 @@ export interface WebhookInput {
   url: string;
   events: string[];
   secret?: string;
+  /** Scope the subscription to one dataset's events (#1609); omitted, every dataset's. */
+  dataset?: string;
 }
 
 export function useCreateWebhook(org: string) {

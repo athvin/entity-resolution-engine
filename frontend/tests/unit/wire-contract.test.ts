@@ -175,7 +175,12 @@ const PAIRS = {
     "duplicate_rate" | "records_per_entity"
   >,
 
-  webhook: true satisfies NoUndeclaredFields<WebhookRow, Webhook>,
+  /**
+   * `dataset` is COMPOSED by `webhooks_index` (#1609): the entity stores
+   * `dataset_id`, and the index answers with the dataset's name — the same
+   * spelling every route takes — or null for an org-wide subscription.
+   */
+  webhook: true satisfies NoUndeclaredFields<WebhookRow, Webhook, "dataset">,
 
   webhookDelivery: true satisfies NoUndeclaredFields<WebhookDeliveryRow, WebhookDelivery>,
 

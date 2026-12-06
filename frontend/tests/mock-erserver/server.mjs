@@ -725,6 +725,59 @@ function seedMergePreviews() {
   );
 }
 
+/**
+ * A Salesforce connection as `ConnectionItem` lists it: the settings er-server
+ * builds from its provider-detail row, mirrored at the top level where the
+ * pre-#1604 listing served them. Never the client id or secret.
+ */
+function sfConnection(id, name, host, extra = {}) {
+  const instance_url = `https://${host}`;
+  return {
+    id,
+    name,
+    display_name: null,
+    provider: "salesforce",
+    directions: ["ingress", "egress"],
+    settings: { instance_url, auth_kind: "client_credentials", api_version: "v62.0" },
+    active: true,
+    created_at: "2026-09-21T09:00:00Z",
+    last_checked_at: null,
+    last_check_ok: null,
+    last_check_detail: null,
+    instance_url,
+    auth_kind: "client_credentials",
+    api_version: "v62.0",
+    ...extra,
+  };
+}
+
+/** An S3 connection: non-secret settings only; the Salesforce fields are null. */
+function s3Connection(id, name, extra = {}) {
+  return {
+    id,
+    name,
+    display_name: null,
+    provider: "s3",
+    directions: ["ingress", "egress"],
+    settings: {
+      bucket: "acme-tenant-drops",
+      prefix: "tenants/acme",
+      region: "us-east-1",
+      role_arn: "arn:aws:iam::123456789012:role/er-ingest",
+      external_id: `er-${id.slice(-12)}`,
+    },
+    active: true,
+    created_at: "2026-09-21T09:30:00Z",
+    last_checked_at: null,
+    last_check_ok: null,
+    last_check_detail: null,
+    instance_url: null,
+    auth_kind: null,
+    api_version: null,
+    ...extra,
+  };
+}
+
 export function initialState() {
   const state = {
     // `PATCH /v1/orgs/{org}/allowance` (#1651): org -> {plan, record_allowance}.
@@ -1430,42 +1483,130 @@ export function initialState() {
           last_enqueued_at: null,
           params: {},
         },
+        // The cadence of acme-dev's Salesforce source binding (#1605): a
+        // binding on a cron owns one `extract` schedule, `source: binding`.
+        {
+          id: "01jmsched00000000000000009",
+          kind: "extract",
+          cron: "15 * * * *",
+          enabled: true,
+          source: "binding",
+          last_enqueued_at: "2026-09-24T06:15:00Z",
+          params: {
+            connection_id: "01jmconn000000000000000001",
+            object: "Contact",
+            source: "crm",
+            mode: "incremental",
+          },
+        },
       ],
       "mutable-dev": [],
       "merge-dev": [],
     },
-    // Salesforce connections, as `SalesforceConnectionItem` rows: never the
-    // client id or secret, which er-server does not list. Org-scoped — one
-    // connection feeds any dataset — and only the orgs the Schedules specs
-    // read are seeded; every other org has none, which is a state the pull
-    // picker has to render too.
+    // Connections (#1604), as `ConnectionItem` rows: every provider, never a
+    // credential (er-server stores a Salesforce secret and returns it from no
+    // endpoint; an S3 connection holds none). The Salesforce fields
+    // (`instance_url`, `auth_kind`, `api_version`) stay at the top level, where
+    // the pre-#1604 listing served them, and are null for S3 — as on the
+    // server. Org-scoped: one connection feeds any dataset. Only the orgs the
+    // Schedules, Connections and Pipeline specs read are seeded; every other
+    // org has none, which is a state each surface has to render too.
     connections: {
       "acme-dev": [
-        {
-          id: "01jmconn000000000000000001",
-          name: "Acme production",
-          instance_url: "https://acme.my.salesforce.com",
-          auth_kind: "client_credentials",
-          api_version: "v62.0",
-          active: true,
-        },
+        sfConnection("01jmconn000000000000000001", "Acme production", "acme.my.salesforce.com", {
+          last_checked_at: "2026-09-24T05:00:00Z",
+          last_check_ok: true,
+          last_check_detail:
+            "obtained a client-credentials token from https://acme.my.salesforce.com",
+        }),
+        s3Connection("01jmconn000000000000000004", "acme-drops", {
+          display_name: "Acme drop bucket",
+          last_checked_at: "2026-09-24T05:05:00Z",
+          last_check_ok: false,
+          last_check_detail:
+            "could not list s3://acme-tenant-drops/tenants/acme as arn:aws:iam::123456789012:role/er-ingest: AccessDenied",
+        }),
+        // The operator's S3 ingest configuration, converged into a connection
+        // by the dispatcher (#1606): this system's own identity, ingress only,
+        // named and labelled as `converge_operator_s3` names it.
+        s3Connection("01jmconn000000000000000006", "s3-ingest", {
+          display_name: "S3 ingest (operator)",
+          directions: ["ingress"],
+          settings: {
+            bucket: "acme-tenant-drops",
+            prefix: "tenants/acme",
+            region: "us-east-1",
+            identity: "host",
+          },
+        }),
       ],
       "mutable-dev": [
+        sfConnection("01jmconn000000000000000002", "Acme production", "acme.my.salesforce.com"),
+        sfConnection(
+          "01jmconn000000000000000003",
+          "Acme sandbox",
+          "acme--uat.sandbox.my.salesforce.com",
+        ),
+        // An S3 connection beside the two Salesforce ones: the Schedules
+        // screen's pull picker must leave it out (a pull reads Salesforce).
+        s3Connection("01jmconn000000000000000005", "mutable-drops"),
+      ],
+    },
+    // Dataset bindings (#1605), as `BindingItem` rows, keyed by org (every
+    // fixture org has one dataset, `default`). acme-dev, the pixel-compared
+    // org, pulls `crm` from Salesforce hourly and names one file destination;
+    // `billing` and `webforms` are bound to nothing — fed by upload or API.
+    bindings: {
+      "acme-dev": [
         {
-          id: "01jmconn000000000000000002",
-          name: "Acme production",
-          instance_url: "https://acme.my.salesforce.com",
-          auth_kind: "client_credentials",
-          api_version: "v62.0",
-          active: true,
+          id: "01jmbind000000000000000001",
+          dataset: "default",
+          connection_id: "01jmconn000000000000000001",
+          provider: "salesforce",
+          direction: "ingress",
+          source: "crm",
+          read: { object: "Contact", mode: "incremental" },
+          cadence: "15 * * * *",
+          schedule_id: "01jmsched00000000000000009",
+          result_kinds: null,
+          format: null,
+          trigger: null,
+          path_template: null,
+          created_at: "2026-09-22T09:00:00Z",
+        },
+        // The converge's `continuous` binding for a source the operator's
+        // prefix feeds (#1606): polled on every dispatcher tick.
+        {
+          id: "01jmbind000000000000000003",
+          dataset: "default",
+          connection_id: "01jmconn000000000000000006",
+          provider: "s3",
+          direction: "ingress",
+          source: "webforms",
+          read: { key_pattern: "{source}/*.csv" },
+          cadence: "continuous",
+          schedule_id: null,
+          result_kinds: null,
+          format: null,
+          trigger: null,
+          path_template: null,
+          created_at: "2026-09-22T09:02:00Z",
         },
         {
-          id: "01jmconn000000000000000003",
-          name: "Acme sandbox",
-          instance_url: "https://acme--uat.sandbox.my.salesforce.com",
-          auth_kind: "client_credentials",
-          api_version: "v62.0",
-          active: true,
+          id: "01jmbind000000000000000002",
+          dataset: "default",
+          connection_id: "01jmconn000000000000000004",
+          provider: "s3",
+          direction: "egress",
+          source: null,
+          read: null,
+          cadence: null,
+          schedule_id: null,
+          result_kinds: ["golden", "duplicates"],
+          format: "parquet",
+          trigger: "after_run",
+          path_template: "{dataset}/{run_id}/{kind}.{format}",
+          created_at: "2026-09-22T09:05:00Z",
         },
       ],
     },
@@ -1749,6 +1890,17 @@ export function initialState() {
     "morph-dev",
     "morph-ios",
     "morph-android",
+    // The Connections page (#1608): registering, testing and retiring all
+    // mutate the org's list, so one org per device project.
+    "connections-dev",
+    "connections-ios",
+    "connections-android",
+    // The Pipeline (#1608): attaching and removing bindings mutates the
+    // dataset's pipeline, so one org per device project. Re-seeded below
+    // with two mapped sources and three connections.
+    "pipeline-dev",
+    "pipeline-ios",
+    "pipeline-android",
   ]) {
     state.orgs[org] = {
       id: `uuid-${org}`,
@@ -1879,6 +2031,80 @@ export function initialState() {
       created_by: "operator",
       created_at: "2026-09-21T12:00:00Z",
       published_at: "2026-09-21T12:00:00Z",
+    };
+  }
+  // The Connections and Pipeline orgs (#1608). Each Connections org starts
+  // with one Salesforce connection that a binding uses (so retiring it is the
+  // server's 409) and one S3 connection nothing uses. Each Pipeline org
+  // publishes TWO mapped sources, so an admin can build a pipeline of two
+  // pulls, and holds two Salesforce connections and an S3 one to pull from.
+  for (const device of ["dev", "ios", "android"]) {
+    const conns = `connections-${device}`;
+    state.connections[conns] = [
+      sfConnection(
+        `01jmconnc${device.padEnd(7, "0")}00000001`,
+        "Acme production",
+        "acme.my.salesforce.com",
+      ),
+      s3Connection(`01jmconnc${device.padEnd(7, "0")}00000002`, "old-drops", {
+        display_name: "Old drop bucket",
+        directions: ["ingress"],
+      }),
+    ];
+    state.bindings[conns] = [
+      {
+        id: `01jmbindc${device.padEnd(7, "0")}00000001`,
+        dataset: "default",
+        connection_id: `01jmconnc${device.padEnd(7, "0")}00000001`,
+        provider: "salesforce",
+        direction: "ingress",
+        source: "crm",
+        read: { object: "Contact", mode: "incremental" },
+        cadence: "0 * * * *",
+        schedule_id: null,
+        result_kinds: null,
+        format: null,
+        trigger: null,
+        path_template: null,
+        created_at: "2026-09-22T09:00:00Z",
+      },
+    ];
+    const pipe = `pipeline-${device}`;
+    state.connections[pipe] = [
+      sfConnection(
+        `01jmconnp${device.padEnd(7, "0")}00000001`,
+        "Acme production",
+        "acme.my.salesforce.com",
+      ),
+      sfConnection(
+        `01jmconnp${device.padEnd(7, "0")}00000002`,
+        "Acme EMEA",
+        "acme-emea.my.salesforce.com",
+      ),
+      s3Connection(`01jmconnp${device.padEnd(7, "0")}00000003`, "pipeline-drops"),
+    ];
+    state.bindings[pipe] = [];
+    state.configs[pipe] = {
+      ...state.configs[pipe],
+      yaml: [
+        "tenant: pipeline",
+        "thresholds:",
+        "  auto_merge: 0.95",
+        "  review_low: 0.60",
+        "survivorship:",
+        "  email: [validated, recency]",
+        "sources:",
+        "  crm:",
+        "    priority_rank: 1",
+        "    columns:",
+        "      given_name: fname",
+        "      email: email_address",
+        "  billing:",
+        "    priority_rank: 2",
+        "    columns:",
+        "      given_name: first",
+        "      email: mail",
+      ].join("\n"),
     };
   }
   // The select-all journey needs a queue deeper than one 50-row page AND past
@@ -2070,6 +2296,10 @@ function scheduleParamsView(kind, params) {
 
 /** Mints schedule ids; never reset, so an id is never reused. */
 let scheduleSeq = 0;
+// Counters for minted connection and binding ids, for the same reason.
+let connectionSeq = 0;
+let bindingSeq = 0;
+let landSeq = 0;
 /** `SCHEDULABLE_KINDS` in rust/crates/er-server/src/lib.rs. */
 const SCHEDULABLE_KINDS = [
   "run_all_full",
@@ -2582,6 +2812,35 @@ const server = http.createServer((req, res) => {
     if (path === "/__reset" && req.method === "POST") {
       state = initialState();
       return send(res, 200, { reset: true });
+    }
+    // Test control (#1608): a delivery lands in one source, as a pull's run
+    // would land it, so the Pipeline spec can watch a pull arrive. The
+    // receipt is the shape `/imports/recent` serves, stamped now; its id
+    // sorts after every fixture's, so it is the source's newest.
+    if (path === "/__land" && req.method === "POST") {
+      const body = await readBody(req);
+      const org = String(body.org ?? "");
+      const source = String(body.source ?? "");
+      landSeq += 1;
+      const receipt = {
+        id: `01jmbatchland${String(landSeq).padStart(13, "0")}`,
+        run_id: "01jm0000000000000000000002",
+        source_system: source,
+        path: `/drop/${source}.csv`,
+        new_count: Number(body.new_count ?? 0),
+        changed_count: Number(body.changed_count ?? 0),
+        unchanged_count: 0,
+        tombstone_count: 0,
+        resurrected_count: 0,
+        full_refresh_keys: false,
+        matched_count: null,
+        review_count: null,
+        unmatched_count: null,
+        screened_at: null,
+        created_at: new Date().toISOString(),
+      };
+      (state.receipts[org] ??= []).push(receipt);
+      return send(res, 200, receipt);
     }
 
     // Everything below requires a bearer, mirroring erserver's uniform 401.
@@ -5092,6 +5351,12 @@ const server = http.createServer((req, res) => {
       (state.jobs[org] ??= []).unshift(job);
       return send(res, 202, { delivery_id: `mockdelivery-${source}`, job });
     }
+    // ---- connections (#1604) and dataset bindings (#1605) --------------
+    //
+    // Each refusal is er-server's, in its words: the specs assert the reason
+    // reaches the screen, so a mock that refused differently would test a
+    // screen the real server never produces.
+    //
     // A bare array, like `/webhooks` (`envelopes.json`: `bare`).
     if ((match = /^\/v1\/orgs\/([^/]+)\/connections$/.exec(path)) && req.method === "GET") {
       return send(
@@ -5099,6 +5364,295 @@ const server = http.createServer((req, res) => {
         200,
         (state.connections[match[1]] ?? []).filter((c) => c.active),
       );
+    }
+    if ((match = /^\/v1\/orgs\/([^/]+)\/connections$/.exec(path)) && req.method === "POST") {
+      const org = match[1];
+      const body = await readBody(req);
+      const refuse = (status, detail) => send(res, status, { detail });
+      const name = String(body.name ?? "").trim();
+      if (!name) return refuse(422, "name is required");
+      if (body.provider !== "s3" && body.provider !== "salesforce") {
+        return refuse(
+          422,
+          `provider ${JSON.stringify(body.provider)} is not supported; this system connects to s3 and salesforce`,
+        );
+      }
+      const directions = body.directions ?? ["ingress", "egress"];
+      if (!Array.isArray(directions) || directions.length === 0) {
+        return refuse(422, "directions, when given, names at least one of ingress, egress");
+      }
+      const rows = (state.connections[org] ??= []);
+      if (rows.some((c) => c.active && c.name === name)) {
+        return refuse(409, `a connection named ${JSON.stringify(name)} already exists`);
+      }
+      connectionSeq += 1;
+      const id = `01jmconnnew${String(connectionSeq).padStart(15, "0")}`;
+      const display_name = String(body.display_name ?? "").trim() || null;
+      const ordered = ["ingress", "egress"].filter((d) => directions.includes(d));
+      let row;
+      if (body.provider === "s3") {
+        const settings = body.settings ?? {};
+        for (const key of ["bucket", "region", "role_arn"]) {
+          if (!String(settings[key] ?? "").trim()) {
+            return refuse(422, `settings.${key} is required for an s3 connection`);
+          }
+        }
+        if (!/^arn:aws:iam::\d{12}:role\/[\w+=,.@\/-]+$/.test(settings.role_arn)) {
+          return refuse(
+            422,
+            `settings.role_arn ${JSON.stringify(settings.role_arn)} is not an IAM role ARN like arn:aws:iam::123456789012:role/er-ingest`,
+          );
+        }
+        row = s3Connection(id, name, {
+          display_name,
+          directions: ordered,
+          created_at: new Date().toISOString(),
+          settings: {
+            bucket: settings.bucket.trim(),
+            prefix: String(settings.prefix ?? "").trim(),
+            region: settings.region.trim(),
+            role_arn: settings.role_arn.trim(),
+            external_id: `er-${id.slice(-24)}`,
+          },
+        });
+      } else {
+        for (const key of ["instance_url", "client_id", "client_secret"]) {
+          if (!String(body[key] ?? "").trim()) return refuse(422, `${key} is required`);
+        }
+        let host;
+        try {
+          host = new URL(body.instance_url).host;
+        } catch {
+          return refuse(422, `${body.instance_url} is not a URL`);
+        }
+        // The client id and secret are accepted and dropped: no endpoint ever
+        // returns them, so the mock has nowhere it would need them.
+        row = sfConnection(id, name, host, {
+          display_name,
+          directions: ordered,
+          created_at: new Date().toISOString(),
+        });
+      }
+      rows.push(row);
+      return send(res, 201, row);
+    }
+    if (
+      (match = /^\/v1\/orgs\/([^/]+)\/connections\/([^/]+)\/test$/.exec(path)) &&
+      req.method === "POST"
+    ) {
+      const row = (state.connections[match[1]] ?? []).find((c) => c.id === match[2] && c.active);
+      if (!row) return send(res, 404, { detail: "connection not found" });
+      // The S3 test assumes the customer's role, which this mock can never
+      // do: it fails the way the real one does before the trust policy names
+      // this system. The Salesforce test passes.
+      const ok = row.provider === "salesforce";
+      const detail = ok
+        ? `obtained a client-credentials token from ${row.instance_url}`
+        : `could not list s3://${row.settings.bucket}/${row.settings.prefix} as ${row.settings.role_arn}: AccessDenied`;
+      row.last_checked_at = new Date().toISOString();
+      row.last_check_ok = ok;
+      row.last_check_detail = detail;
+      return send(res, 200, { id: row.id, ok, detail });
+    }
+    if ((match = /^\/v1\/orgs\/([^/]+)\/connections\/([^/]+)$/.exec(path))) {
+      const [, org, id] = match;
+      const row = (state.connections[org] ?? []).find((c) => c.id === id && c.active);
+      if (req.method === "GET") {
+        return row ? send(res, 200, row) : send(res, 404, { detail: "connection not found" });
+      }
+      if (req.method === "PATCH") {
+        if (!row) return send(res, 404, { detail: "connection not found" });
+        const body = await readBody(req);
+        if (typeof body.display_name === "string") {
+          row.display_name = body.display_name.trim() || null;
+        }
+        if (Array.isArray(body.directions)) row.directions = body.directions;
+        return send(res, 200, row);
+      }
+      if (req.method === "DELETE") {
+        if (!row) return send(res, 200, { deleted: false });
+        const uses = (state.bindings[org] ?? [])
+          .filter((b) => b.connection_id === id)
+          .map(
+            (b) =>
+              `${b.direction === "ingress" ? "source" : "destination"} binding ${b.id} on dataset '${b.dataset}'`,
+          );
+        if (uses.length > 0) {
+          return send(res, 409, {
+            detail: `connection ${id} is in use by ${uses.join("; ")}; remove those first`,
+          });
+        }
+        row.active = false;
+        return send(res, 200, { deleted: true });
+      }
+    }
+    if (
+      (match = /^\/v1\/orgs\/([^/]+)\/datasets\/([^/]+)\/bindings$/.exec(path)) &&
+      req.method === "GET"
+    ) {
+      return send(
+        res,
+        200,
+        (state.bindings[match[1]] ?? []).filter((b) => b.dataset === match[2]),
+      );
+    }
+    if (
+      (match = /^\/v1\/orgs\/([^/]+)\/datasets\/([^/]+)\/bindings$/.exec(path)) &&
+      req.method === "POST"
+    ) {
+      const [, org, ds] = match;
+      const body = await readBody(req);
+      const refuse = (status, detail) => send(res, status, { detail });
+      const connection = (state.connections[org] ?? []).find(
+        (c) => c.id === body.connection_id && c.active,
+      );
+      if (!connection) {
+        return refuse(404, `no connection '${String(body.connection_id)}' in org '${org}'`);
+      }
+      if (!connection.directions.includes(body.direction)) {
+        return refuse(
+          422,
+          `connection '${connection.name}' does not carry ${String(body.direction)}; its directions are ${JSON.stringify(connection.directions)}`,
+        );
+      }
+      bindingSeq += 1;
+      const base = {
+        id: `01jmbindnew${String(bindingSeq).padStart(15, "0")}`,
+        dataset: ds,
+        connection_id: connection.id,
+        provider: connection.provider,
+        direction: body.direction,
+        source: null,
+        read: null,
+        cadence: null,
+        schedule_id: null,
+        result_kinds: null,
+        format: null,
+        trigger: null,
+        path_template: null,
+        created_at: new Date().toISOString(),
+      };
+      const rows = (state.bindings[org] ??= []);
+      let row;
+      if (body.direction === "ingress") {
+        const source = String(body.source ?? "").trim();
+        const known = sourceNames(state.configs[org]?.yaml);
+        if (!known.includes(source)) {
+          return refuse(
+            422,
+            `source '${source}' is not in the dataset's published config (it declares ${known.join(", ") || "no sources"})`,
+          );
+        }
+        if (connection.provider === "salesforce" && body.cadence === "continuous") {
+          return refuse(
+            422,
+            "a salesforce source needs a cron cadence (each pull is an extract job); `continuous` polling is for object storage",
+          );
+        }
+        if (connection.provider === "salesforce" && !String(body.read?.object ?? "").trim()) {
+          return refuse(422, 'read is required for a salesforce source: {"object": "Contact"}');
+        }
+        if (
+          rows.some((b) => b.dataset === ds && b.direction === "ingress" && b.source === source)
+        ) {
+          return refuse(
+            409,
+            `source '${source}' already has a binding; one binding feeds a source`,
+          );
+        }
+        const pattern = body.read?.key_pattern ?? "{source}/*.csv";
+        if (connection.provider === "s3" && !/^([^{}*]+\/)?\{source\}\/\*\.csv$/.test(pattern)) {
+          return refuse(
+            422,
+            `read.key_pattern ${JSON.stringify(pattern)} must have the shape [<dir>/]{source}/*.csv`,
+          );
+        }
+        row = {
+          ...base,
+          source,
+          read: connection.provider === "salesforce" ? body.read : { key_pattern: pattern },
+          cadence: body.cadence,
+          schedule_id:
+            body.cadence === "continuous"
+              ? null
+              : `01jmschedbind${String(bindingSeq).padStart(13, "0")}`,
+        };
+        // A source on a cron owns one `extract` schedule, written with it —
+        // the cadence rides on the scheduler, never a second one.
+        if (row.schedule_id && connection.provider === "salesforce") {
+          (state.schedules[org] ??= []).push({
+            id: row.schedule_id,
+            kind: "extract",
+            cron: row.cadence,
+            enabled: true,
+            source: "binding",
+            last_enqueued_at: null,
+            params: scheduleParamsView("extract", {
+              connection_id: connection.id,
+              source,
+              ...row.read,
+            }),
+          });
+        }
+      } else if (body.direction === "egress") {
+        if (connection.provider !== "s3") {
+          return refuse(
+            422,
+            "a salesforce connection cannot be a file destination; Salesforce writeback is configured through writeback policies",
+          );
+        }
+        row = {
+          ...base,
+          result_kinds: body.result_kinds,
+          format: body.format,
+          trigger: body.trigger,
+          path_template: body.path_template ?? "{dataset}/{run_id}/{kind}.{format}",
+        };
+      } else {
+        return refuse(
+          422,
+          `direction ${JSON.stringify(body.direction)} is neither ingress nor egress`,
+        );
+      }
+      rows.push(row);
+      return send(res, 201, row);
+    }
+    if ((match = /^\/v1\/orgs\/([^/]+)\/datasets\/([^/]+)\/bindings\/([^/]+)$/.exec(path))) {
+      const [, org, ds, id] = match;
+      const rows = state.bindings[org] ?? [];
+      const row = rows.find((b) => b.id === id && b.dataset === ds);
+      if (req.method === "GET") {
+        return row ? send(res, 200, row) : send(res, 404, { detail: "binding not found" });
+      }
+      if (req.method === "PATCH") {
+        if (!row) return send(res, 404, { detail: "binding not found" });
+        const body = await readBody(req);
+        for (const key of [
+          "read",
+          "cadence",
+          "result_kinds",
+          "format",
+          "trigger",
+          "path_template",
+        ]) {
+          if (body[key] !== undefined) row[key] = body[key];
+        }
+        // A cadence change retargets the same schedule.
+        const owned = (state.schedules[org] ?? []).find((sc) => sc.id === row.schedule_id);
+        if (owned && typeof body.cadence === "string") owned.cron = body.cadence;
+        return send(res, 200, row);
+      }
+      if (req.method === "DELETE") {
+        const index = rows.findIndex((b) => b.id === id && b.dataset === ds);
+        if (index >= 0) {
+          const [gone] = rows.splice(index, 1);
+          // The schedule goes with the binding that owns it.
+          state.schedules[org] = (state.schedules[org] ?? []).filter(
+            (sc) => sc.id !== gone.schedule_id,
+          );
+        }
+        return send(res, 200, { deleted: index >= 0 });
+      }
     }
     if (
       (match = /^\/v1\/orgs\/([^/]+)\/datasets\/(?:[^/]+)\/schedules$/.exec(path)) &&
@@ -5263,6 +5817,9 @@ const server = http.createServer((req, res) => {
           url: w.url,
           events: w.events,
           active: w.active,
+          // `WebhookItem.dataset` (#1609): the dataset by name, or null for a
+          // subscription that receives every dataset's events.
+          dataset: w.dataset ?? null,
         })),
       );
     }
@@ -5284,6 +5841,7 @@ const server = http.createServer((req, res) => {
         url: target,
         events: Array.isArray(body.events) ? body.events.map(String) : [],
         active: true,
+        dataset: typeof body.dataset === "string" && body.dataset ? body.dataset : null,
       };
       rows.push(made);
       // The signing secret is returned once and never listed again.
