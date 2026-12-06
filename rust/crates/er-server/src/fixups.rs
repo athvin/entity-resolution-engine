@@ -186,6 +186,28 @@ const FIXUPS: &[(&str, Phase, Kind)] = &[
         // `profile_narrative` and `enrich` (#1718). Safe for 0008's reason.
         Kind::Safe,
     ),
+    (
+        "0013_drop_org_scoped_unique_keys",
+        Phase::AfterReconcile,
+        // The contract half of #1670. Drops `pair_labels_org_pair`,
+        // `s3_ingest_cursors_org_source` and `entity_links_org_pair_kind`: the
+        // org-scoped uniques that let a second dataset's row take the first's.
+        // A CONTRACT, not Safe like 0006/0007, because releases before the
+        // expand half named these indexes as their `ON CONFLICT` arbiter, so a
+        // pod of such a release fails every upsert once they are gone. The
+        // expand half (#1699, merged as 76306d09) re-pointed every upsert at
+        // the per-dataset uniques, and `after` is ITS catalog. Until a store
+        // has recorded that catalog, an older pod may still be serving.
+        //
+        // Also drops `s3_ingest_cursors_dataset`, a non-unique index on the
+        // exact columns of the new `s3_ingest_cursors_dataset_source` unique.
+        // Nothing names an index in a query, so no release relies on it, and
+        // its removal from the catalog is also what gives this release a
+        // catalog of its own to contract from.
+        Kind::Contract {
+            after: "e25bfd292b19ea03d2c44d74853fc2861bd7aa4b50b9c29ca9688c07603046c0",
+        },
+    ),
 ];
 
 /// May a contract fixup run, given the catalog versions this store has recorded?
@@ -305,6 +327,16 @@ async fn run_fixup(tx: &tokio_postgres::Transaction<'_>, name: &str) -> Result<(
             resync_accepted_values(tx, "ai_usage_records", "purpose").await
         }
         "0010_publish_active_starter_configs" => publish_active_starter_configs(tx).await,
+        "0013_drop_org_scoped_unique_keys" => {
+            tx.batch_execute(
+                "DROP INDEX IF EXISTS public.pair_labels_org_pair;\n\
+                 DROP INDEX IF EXISTS public.s3_ingest_cursors_org_source;\n\
+                 DROP INDEX IF EXISTS public.entity_links_org_pair_kind;\n\
+                 DROP INDEX IF EXISTS public.s3_ingest_cursors_dataset;",
+            )
+            .await?;
+            Ok(())
+        }
         // Reaching this is a FIXUPS entry without a body — a bug in this
         // module, not in any database.
         other => unreachable!("fixup {other} is listed but has no body"),
@@ -941,7 +973,10 @@ mod tests {
         // — Safe because it is data-only and every release picks a config by
         // the dataset's pointer, not by the version's state. 0011 is the purpose
         // widening for the config assistants (#1717), and 0012 for the
-        // narrative and enrichment (#1718).
+        // narrative and enrichment (#1718). 0013 drops the
+        // org-scoped uniques the per-dataset ones replaced (#1670) — a
+        // Contract, gated on the expand half's catalog, because releases
+        // before it named them as their ON CONFLICT arbiter.
         let kinds: Vec<&str> = super::FIXUPS
             .iter()
             .map(|(_, _, k)| match k {
@@ -954,7 +989,7 @@ mod tests {
             kinds,
             vec![
                 "safe", "ungated", "contract", "safe", "safe", "safe", "safe", "safe", "safe",
-                "safe", "safe"
+                "safe", "safe", "contract"
             ]
         );
     }

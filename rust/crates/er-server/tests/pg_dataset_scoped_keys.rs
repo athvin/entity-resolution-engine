@@ -16,7 +16,11 @@
 //!   4. a store that still carries the org-scoped index from the previous
 //!      release (the window before the contract half drops it) refuses the
 //!      cross-dataset write with a unique violation. It never moves the other
-//!      dataset's row.
+//!      dataset's row;
+//!   5. the contract half (fixup 0013) drops the org-scoped indexes from a
+//!      store that recorded the expand release, and the collision becomes two
+//!      datasets' own rows;
+//!   6. a store that skipped the expand release refuses the contract.
 //!
 //! ONE test with sequential phases (the file-level rule `pg_serial.rs` checks).
 //!   ER_TEST_PG_DSN='host=localhost port=5432 user=er password=er dbname=er' \
@@ -273,5 +277,96 @@ async fn lake_local_keys_are_unique_per_dataset_not_per_org() {
         "the refused write left the other dataset's label where it was"
     );
 
+    // --- 5. The contract half drops the org-scoped indexes (#1670) ----------
+    // A store that recorded the expand release's catalog, still carrying
+    // every index the contract removes (phase 4 already restored one), and
+    // whose ledger has not run 0013 yet: the shape every live store is in
+    // when this release first boots against it. Phases 2 and 3 left a
+    // collision in both tables that an org-scoped unique cannot be built
+    // over; a live store never holds one, because the index was always there.
+    client
+        .batch_execute(&format!(
+            "DELETE FROM public.s3_ingest_cursors; DELETE FROM public.entity_links; \
+             CREATE UNIQUE INDEX IF NOT EXISTS s3_ingest_cursors_org_source \
+               ON public.s3_ingest_cursors (org_id, source); \
+             CREATE UNIQUE INDEX IF NOT EXISTS entity_links_org_pair_kind \
+               ON public.entity_links (org_id, parent_entity_id, child_entity_id, kind); \
+             CREATE INDEX IF NOT EXISTS s3_ingest_cursors_dataset \
+               ON public.s3_ingest_cursors (dataset_id, source); \
+             DELETE FROM public.fixups WHERE name = '{CONTRACT}'; \
+             INSERT INTO public.schema_migrations (id, catalog_hash, kind, applied_by) \
+               VALUES ('{}', '{EXPAND_CATALOG}', 'verified', 'pg_dataset_scoped_keys');",
+            er_ids::new_v7()
+        ))
+        .await
+        .unwrap();
+    pg::ensure_schema(&mut client).await.unwrap();
+    for index in RETIRED_INDEXES {
+        assert!(
+            !index_exists(&client, index).await,
+            "{index} is dropped once the store has recorded the expand release"
+        );
+    }
+    for index in [
+        "pair_labels_dataset_pair",
+        "s3_ingest_cursors_dataset_source",
+        "entity_links_dataset_pair_kind",
+    ] {
+        assert!(index_exists(&client, index).await, "{index} stays");
+    }
+    // ...and the collision phase 4 refused is now two datasets' own labels.
+    label("web", "no_match").await;
+    assert_eq!(
+        labels_on(&client, "crm:1", "crm:2").await,
+        [
+            ("default".to_owned(), "match".to_owned()),
+            ("web".to_owned(), "no_match".to_owned()),
+        ]
+    );
+
+    // --- 6. ...and only then -------------------------------------------------
+    // The control for phase 5: a store whose history skipped the expand
+    // release (a jump from an older catalog) refuses the contract rather than
+    // dropping an index an older pod may still name as its ON CONFLICT target.
+    client
+        .batch_execute(&format!(
+            "DELETE FROM public.fixups WHERE name = '{CONTRACT}'; \
+             DELETE FROM public.schema_migrations WHERE catalog_hash = '{EXPAND_CATALOG}'; \
+             INSERT INTO public.schema_migrations (id, catalog_hash, kind, applied_by) \
+               VALUES ('{}', '{}', 'verified', 'pg_dataset_scoped_keys');",
+            er_ids::new_v7(),
+            "0".repeat(64)
+        ))
+        .await
+        .unwrap();
+    match pg::ensure_schema(&mut client).await {
+        Err(pg::SchemaError::ContractNotReady { fixup, after }) => {
+            assert_eq!(fixup, CONTRACT);
+            assert_eq!(after, EXPAND_CATALOG);
+        }
+        other => panic!("a store that skipped the expand release must refuse: {other:?}"),
+    }
+
     let _ = std::fs::remove_dir_all(&root);
+}
+
+/// The contract half's fixup, and the catalog of the expand release it waits
+/// for (#1699, merged as 76306d09).
+const CONTRACT: &str = "0013_drop_org_scoped_unique_keys";
+const EXPAND_CATALOG: &str = "e25bfd292b19ea03d2c44d74853fc2861bd7aa4b50b9c29ca9688c07603046c0";
+
+/// The indexes the contract half removes from a live store.
+const RETIRED_INDEXES: [&str; 4] = [
+    "pair_labels_org_pair",
+    "s3_ingest_cursors_org_source",
+    "entity_links_org_pair_kind",
+    "s3_ingest_cursors_dataset",
+];
+
+async fn index_exists(client: &tokio_postgres::Client, name: &str) -> bool {
+    client
+        .query_one("SELECT to_regclass('public.' || $1) IS NOT NULL", &[&name])
+        .await
+        .unwrap()
+        .get(0)
 }

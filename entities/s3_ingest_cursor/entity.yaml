@@ -60,11 +60,12 @@ columns:
     default: now()
     description: "When it was last auto-ingested."
 indexes:
-  # The natural-key upsert target, per DATASET (#1670): two datasets may each
-  # have a source named `crm`. An index rather than only the in-table UNIQUE so
-  # live stores get it from the baseline replay; it replaces
-  # `s3_ingest_cursors_org_source`, which a later release's contract fixup
-  # drops.
+  # The natural-key upsert target, per DATASET (#1670), and V17's
+  # dataset-scoped read path: two datasets may each have a source named `crm`.
+  # An index rather than only the in-table UNIQUE so live stores get it from
+  # the baseline replay. It replaced `s3_ingest_cursors_org_source` and the
+  # non-unique `s3_ingest_cursors_dataset` on the same columns; fixup 0013
+  # drops both from live stores.
   - name: s3_ingest_cursors_dataset_source
     columns: [dataset_id, source]
     unique: true
@@ -73,6 +74,3 @@ indexes:
   # `CREATE INDEX IF NOT EXISTS` under its name would keep that one.
   - name: s3_ingest_cursors_org
     columns: [org_id, source]
-  # V17: the dataset-scoped read path.
-  - name: s3_ingest_cursors_dataset
-    columns: [dataset_id, source]

@@ -74,7 +74,7 @@ indexes:
   # Declared as an index although the natural key's in-table UNIQUE says the
   # same, because the baseline replay creates an index on a live store and
   # never rewrites an existing table's UNIQUE. It replaces
-  # `pair_labels_org_pair`, which a later release's contract fixup drops.
+  # `pair_labels_org_pair`, which fixup 0013 drops.
   - name: pair_labels_dataset_pair
     columns: [dataset_id, rec_a_key, rec_b_key]
     unique: true

@@ -1368,7 +1368,7 @@ indexes:
   # stacking a second row saying the same thing. Per DATASET (#1670): entity
   # ids are lake-local. An index rather than only the in-table UNIQUE so live
   # stores get it from the baseline replay; it replaces
-  # `entity_links_org_pair_kind`, which a later release's contract fixup drops.
+  # `entity_links_org_pair_kind`, which fixup 0013 drops.
   - name: entity_links_dataset_pair_kind
     columns: [dataset_id, parent_entity_id, child_entity_id, kind]
     unique: true
@@ -3407,7 +3407,7 @@ indexes:
   # Declared as an index although the natural key's in-table UNIQUE says the
   # same, because the baseline replay creates an index on a live store and
   # never rewrites an existing table's UNIQUE. It replaces
-  # `pair_labels_org_pair`, which a later release's contract fixup drops.
+  # `pair_labels_org_pair`, which fixup 0013 drops.
   - name: pair_labels_dataset_pair
     columns: [dataset_id, rec_a_key, rec_b_key]
     unique: true
@@ -4443,11 +4443,12 @@ columns:
     default: now()
     description: "When it was last auto-ingested."
 indexes:
-  # The natural-key upsert target, per DATASET (#1670): two datasets may each
-  # have a source named `crm`. An index rather than only the in-table UNIQUE so
-  # live stores get it from the baseline replay; it replaces
-  # `s3_ingest_cursors_org_source`, which a later release's contract fixup
-  # drops.
+  # The natural-key upsert target, per DATASET (#1670), and V17's
+  # dataset-scoped read path: two datasets may each have a source named `crm`.
+  # An index rather than only the in-table UNIQUE so live stores get it from
+  # the baseline replay. It replaced `s3_ingest_cursors_org_source` and the
+  # non-unique `s3_ingest_cursors_dataset` on the same columns; fixup 0013
+  # drops both from live stores.
   - name: s3_ingest_cursors_dataset_source
     columns: [dataset_id, source]
     unique: true
@@ -4456,9 +4457,6 @@ indexes:
   # `CREATE INDEX IF NOT EXISTS` under its name would keep that one.
   - name: s3_ingest_cursors_org
     columns: [org_id, source]
-  # V17: the dataset-scoped read path.
-  - name: s3_ingest_cursors_dataset
-    columns: [dataset_id, source]
 "#,
     ),
     (

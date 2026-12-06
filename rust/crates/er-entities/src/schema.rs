@@ -3557,7 +3557,6 @@ $er$;"#,
 );
 CREATE UNIQUE INDEX IF NOT EXISTS s3_ingest_cursors_dataset_source ON public.s3_ingest_cursors (dataset_id, source);
 CREATE INDEX IF NOT EXISTS s3_ingest_cursors_org ON public.s3_ingest_cursors (org_id, source);
-CREATE INDEX IF NOT EXISTS s3_ingest_cursors_dataset ON public.s3_ingest_cursors (dataset_id, source);
 DO $er$
 DECLARE added name;
 BEGIN
