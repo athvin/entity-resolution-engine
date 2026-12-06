@@ -1,6 +1,6 @@
 -- When the oldest job the dispatcher could claim right now became due: a
--- delayed job (a purge's grace, a retry's backoff) is not due yet, and a
--- resumed or reopened job is due from its resume, not its first enqueue.
+-- delayed job (a purge's seven-day grace) is not due yet, and a resumed or
+-- reopened job is due from its resume, not its first enqueue.
 SELECT min(COALESCE(j.not_before, j.created_at)) AS oldest_due_at
 FROM public.jobs j
 WHERE j.state = 'queued' AND (j.not_before IS NULL OR j.not_before <= now())

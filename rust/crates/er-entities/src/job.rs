@@ -981,19 +981,77 @@ FOR UPDATE
             .collect())
     }
 
-    /// The dispatcher's operational queue gauge, aggregated across tenants; no tenant identity leaves this query. Includes delayed jobs because they still occupy the waiting queue.
+    /// The dispatcher's queue-wait gauge: when the oldest claimable job became due, aggregated across tenants; no tenant identity leaves this query. Excludes jobs not yet due and jobs behind claim's writer lock or org cap; counts a job held only by an unreleased remote attempt.
+    #[derive(Debug, Clone, PartialEq, ::serde::Serialize)]
+    pub struct OperationalOldestDueRow {
+        pub oldest_due_at: Option<::chrono::DateTime<::chrono::Utc>>,
+    }
+
+    pub async fn operational_oldest_due(
+        client: &impl ::tokio_postgres::GenericClient,
+        default_cap: i64,
+    ) -> ::std::result::Result<Vec<OperationalOldestDueRow>, ::tokio_postgres::Error> {
+        const SQL: &str =
+            "-- When the oldest job the dispatcher could claim right now became due: a
+-- delayed job (a purge's seven-day grace) is not due yet, and a resumed or
+-- reopened job is due from its resume, not its first enqueue.
+SELECT min(COALESCE(j.not_before, j.created_at)) AS oldest_due_at
+FROM public.jobs j
+WHERE j.state = 'queued' AND (j.not_before IS NULL OR j.not_before <= now())
+  -- The two holds claim.sql applies by design, copied from it. A job behind
+  -- its dataset's writer lock or its org's concurrency cap is waiting its
+  -- turn, not stuck, and nobody has to act on it.
+  AND NOT EXISTS (
+    SELECT 1 FROM public.jobs a
+    WHERE a.state IN ('dispatching', 'running', 'canceling')
+      AND ((j.dataset_id IS NOT NULL
+              AND (a.dataset_id = j.dataset_id
+                     OR (a.org_id = j.org_id AND a.dataset_id IS NULL)))
+        OR (j.dataset_id IS NULL AND a.org_id = j.org_id)))
+  AND (SELECT count(*) FROM public.jobs c
+       WHERE c.org_id = j.org_id
+         AND c.state IN ('dispatching', 'running', 'canceling'))
+      < coalesce((SELECT o.max_concurrent_jobs FROM public.orgs o
+                  WHERE o.id = j.org_id), $1)
+  -- claim.sql's third hold, an unreleased remote attempt, is deliberately NOT
+  -- copied. That fence lasts until reconciliation establishes the attempt's
+  -- outcome; one that outlives its job by fifteen minutes is reconciliation
+  -- stuck and the dataset wedged, which is someone's to act on.
+";
+        let __span = ::er_span::sql_span(
+            ::er_span::Store::Control,
+            "job",
+            "read",
+            "operational_oldest_due",
+            "jobs",
+            SQL,
+        );
+        let __result = ::er_span::instrument(&__span, client.query(SQL, &[&default_cap])).await;
+        let __entered = __span.enter();
+        let rows = ::er_span::check(&__span, __result)?;
+        ::er_span::rows(&__span, rows.len() as u64);
+        let decoded = rows
+            .iter()
+            .map(|row| {
+                Ok(OperationalOldestDueRow {
+                    oldest_due_at: row.try_get("oldest_due_at")?,
+                })
+            })
+            .collect();
+        ::er_span::check(&__span, decoded)
+    }
+
+    /// The dispatcher's operational queue depth, aggregated across tenants; no tenant identity leaves this query. Includes delayed jobs because they still occupy the waiting queue. How long a job has waited is operational_oldest_due's.
     #[derive(Debug, Clone, PartialEq, ::serde::Serialize)]
     pub struct OperationalQueueRow {
         pub resource_class: Option<String>,
         pub depth: Option<i64>,
-        pub oldest_created_at: Option<::chrono::DateTime<::chrono::Utc>>,
     }
 
     pub async fn operational_queue(
         client: &impl ::tokio_postgres::GenericClient,
     ) -> ::std::result::Result<Vec<OperationalQueueRow>, ::tokio_postgres::Error> {
-        const SQL: &str =
-            "SELECT resource_class, count(*) AS depth, min(created_at) AS oldest_created_at
+        const SQL: &str = "SELECT resource_class, count(*) AS depth
 FROM public.jobs
 WHERE state = 'queued'
 GROUP BY resource_class
@@ -1016,7 +1074,6 @@ GROUP BY resource_class
                 Ok(OperationalQueueRow {
                     resource_class: row.try_get("resource_class")?,
                     depth: row.try_get("depth")?,
-                    oldest_created_at: row.try_get("oldest_created_at")?,
                 })
             })
             .collect();
