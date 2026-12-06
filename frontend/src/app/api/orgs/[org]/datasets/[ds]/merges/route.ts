@@ -12,7 +12,7 @@ const overrideSchema = z
     clear: z.boolean().optional(),
   })
   .refine((o) => o.clear === true || typeof o.value === "string", {
-    message: "an override needs a value or clear: true",
+    error: "an override needs a value or clear: true",
   });
 
 const mergeSchema = z
@@ -24,10 +24,10 @@ const mergeSchema = z
     apply_now: z.boolean().optional(),
   })
   .refine((body) => body.records.includes(body.master), {
-    message: "master must be one of records",
+    error: "master must be one of records",
   })
   .refine((body) => new Set(body.records).size === body.records.length, {
-    message: "records must be distinct",
+    error: "records must be distinct",
   });
 
 export async function POST(

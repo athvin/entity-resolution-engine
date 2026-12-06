@@ -239,7 +239,8 @@ async fn remove_dataset_storage(
                 report.removed.push(format!("schema {schema}"));
             }
             if let Some((bucket, prefix)) = data_path.and_then(parse_s3) {
-                delete_s3_prefix(&bucket, &prefix, report).await?;
+                // Only an S3 purge needs to carry the AWS SDK futures in the control task.
+                Box::pin(delete_s3_prefix(&bucket, &prefix, report)).await?;
             } else if let Some(data) = data_path {
                 remove_path(Path::new(data), report)?;
             }

@@ -18,7 +18,7 @@ const profileSchema = z
     tier: z.union([z.literal(1), z.literal(2)]),
   })
   .refine((v) => v.subject !== "raw" || (v.source ?? "") !== "", {
-    message: "source is required when subject is raw",
+    error: "source is required when subject is raw",
   });
 
 /**
