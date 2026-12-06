@@ -390,13 +390,28 @@ describe("completion conditions", () => {
     });
     expect(screen.getByTestId("tour-next")).toBeDisabled();
     ready = true;
+    // Whether the subscription was still registered at the first moment the
+    // coachmark said the step was done (#1789). A MutationObserver runs right
+    // after the commit that writes the text, before React's passive effects:
+    // reading `poke` any later only tells whether that flush happened to win
+    // the race with waitFor's own drain, which is how this case flaked on CI.
+    const atDone: unknown[] = [];
+    const watch = new MutationObserver(() => {
+      if (atDone.length === 0 && screen.queryByTestId("tour-next")?.textContent === "Done — next") {
+        atDone.push(poke);
+      }
+    });
+    watch.observe(document.body, { subtree: true, childList: true, characterData: true });
     act(() => {
       poke?.();
     });
     await waitFor(() => {
       expect(screen.getByTestId("tour-next")).toHaveTextContent("Done — next");
     });
-    // Done: the poll and the subscription are torn down.
+    watch.disconnect();
+    // Done: the poll and the subscription were torn down before the step
+    // said so, not at some later effect flush.
+    expect(atDone).toEqual([null]);
     expect(poke).toBeNull();
   });
 });

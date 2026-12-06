@@ -345,17 +345,25 @@ export function TourProvider({
         .catch(() => false)
         .then((ok) => {
           inFlight = false;
-          if (ok && !controller.signal.aborted) complete(stepId);
+          if (!ok || controller.signal.aborted) return;
+          stop();
+          complete(stepId);
         });
     };
-    probe();
     const timer = setInterval(probe, intervalMs);
-    const unsubscribe = subscribe?.(contextRef.current, probe);
-    return () => {
+    let unsubscribe = subscribe?.(contextRef.current, probe);
+    // Torn down the moment the condition holds, before the step is marked
+    // done, not later in this effect's cleanup: that cleanup runs only when
+    // React next flushes passive effects, so between the two a done step was
+    // still polling and still subscribed (#1789).
+    function stop() {
       controller.abort();
       clearInterval(timer);
       unsubscribe?.();
-    };
+      unsubscribe = undefined;
+    }
+    probe();
+    return stop;
   }, [waiting, step, complete]);
 
   // A tour can be opened by link: `?tour=<id>` (and `&tour_step=<id>` to
