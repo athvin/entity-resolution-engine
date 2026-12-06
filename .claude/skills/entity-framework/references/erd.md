@@ -1095,6 +1095,18 @@ erDiagram
         text unit
         double units
     }
+    user_onboarding {
+        timestamptz completed_at
+        timestamptz created_at
+        timestamptz dismissed_at
+        text last_step
+        timestamptz offered_at
+        text org PK
+        timestamptz started_at
+        tour_kind tour_kind PK "in {founder, member}"
+        integer tour_version
+        text user_id PK, FK
+    }
     users {
         timestamptz created_at
         timestamptz disabled_at
@@ -1110,6 +1122,7 @@ erDiagram
     org_members }o--|| users : "user_id → id, on delete cascade"
     password_resets }o--|| users : "user_id → id, on delete cascade"
     sessions }o--|| users : "user_id → id, on delete cascade"
+    user_onboarding }o--|| users : "user_id → id, on delete cascade"
 ```
 
 ## Data plane — DuckLake `lake.main`

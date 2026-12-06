@@ -74,6 +74,17 @@ export const RULES = [
       "operator token.",
   },
   {
+    // The signed-in user's own state (#1404's first-run state). Keyed by the
+    // session's user id, so there is nobody else's row to reach; a handler
+    // that takes an org also checks the session's membership of it.
+    dir: path.join("src", "app", "api", "me"),
+    required: "requireIdentity",
+    hint:
+      "Call requireIdentity() first, and key every read and write by " +
+      "identity.user.id. Anything scoped to an org must also check the " +
+      "session holds a membership of it, answering 404 when it does not.",
+  },
+  {
     dir: path.join("src", "app", "api", "impersonation"),
     // EITHER guard. Starting an impersonation is a super-admin act; ENDING one
     // needs only that you are the person inside it, so a plain identity check
