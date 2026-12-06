@@ -480,6 +480,7 @@ export function ReviewInbox({ org, isSteward }: { org: string; isSteward: boolea
           <CardContent
             className="text-muted-foreground flex flex-col items-center gap-3 p-12 text-center text-sm"
             data-testid="inbox-empty"
+            data-tour="review-queue"
           >
             <span
               key={emptiedSeen}

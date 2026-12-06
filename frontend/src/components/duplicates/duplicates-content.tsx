@@ -346,7 +346,10 @@ function GroupsTab({ org }: { org: string }) {
         <div className="grid gap-3 lg:grid-cols-2" data-testid="duplicate-groups">
           {visible.map((group: DuplicateGroup) => (
             <Link key={group.entity_id} href={`/${org}/${ds}/records/${group.entity_id}`}>
-              <Card className="hover:border-primary/40 h-full transition-colors">
+              <Card
+                className="hover:border-primary/40 h-full transition-colors"
+                data-tour="duplicate-group"
+              >
                 <CardContent className="flex flex-col gap-2 p-4">
                   <div className="flex items-center gap-2">
                     <GitMerge className="text-muted-foreground size-4" />

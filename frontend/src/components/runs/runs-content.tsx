@@ -250,7 +250,7 @@ export function RunsContent({ org }: { org: string }) {
         </CardContent>
       </Card>
 
-      <Card data-testid="runs-table">
+      <Card data-testid="runs-table" data-tour="latest-run">
         <CardHeader className="p-4 pb-1 lg:p-6 lg:pb-2">
           <CardTitle className="text-muted-foreground text-xs font-medium tracking-wide uppercase">
             Run history (lake)
