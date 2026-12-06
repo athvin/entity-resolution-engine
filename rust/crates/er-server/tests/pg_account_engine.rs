@@ -266,25 +266,34 @@ async fn an_account_workspace_never_scores_with_the_person_model() {
     let person_model = std::fs::read_to_string(fixture("model_test_v1.json")).unwrap();
     let account_model = std::fs::read_to_string(fixture("acct_model_v1.json")).unwrap();
 
+    // Which document a resolution picked, by name, so a failure says "the
+    // person model" rather than printing two settings documents.
+    let named = |scored: &Result<String, String>| -> String {
+        match scored {
+            Ok(s) if *s == person_model => "the PERSON model".to_string(),
+            Ok(s) if *s == account_model => "the account model".to_string(),
+            Ok(_) => "some other model".to_string(),
+            Err(refusal) => format!("a refusal ({refusal})"),
+        }
+    };
+    // Every phase records what went wrong rather than stopping at the first,
+    // so one run against the old code shows each defect on its own line.
+    let mut problems: Vec<String> = Vec::new();
+
     // --- 1. shared engine settings only: the account run refuses -----------
     let router = app(AppState::with_pg("op-secret".to_string(), dsn.clone())
         .with_provision(Ok(Some(profile(&root, None)))));
     let (org_id, ds_id) = provisioned(&client, &router, "acctco", "account").await;
     let order = work_order(&mut client, &router, &org_id, &ds_id, "tok-1731-a").await;
-    match scores_with(&order) {
-        Ok(settings) => {
-            assert_ne!(
-                settings, person_model,
-                "an account workspace was handed the PERSON model through the shared \
-                 provisioning env: {}",
-                order["lake_env"]
-            );
-            panic!("with no account model configured or trained, the run must refuse");
-        }
-        Err(refusal) => assert!(
-            refusal.contains("ER_TF_PATH") || refusal.contains("ER_MODEL_PATH"),
-            "the refusal names what to set: {refusal}"
-        ),
+    let scored = scores_with(&order);
+    match &scored {
+        Err(refusal) if refusal.contains("ER_TF_PATH") || refusal.contains("ER_MODEL_PATH") => {}
+        other => problems.push(format!(
+            "phase 1: an account workspace with only the shared provisioning env scored with \
+             {} (its env names ER_MODEL_PATH={}); it must refuse and name what to set",
+            named(other),
+            order["lake_env"]["ER_MODEL_PATH"]
+        )),
     }
 
     // --- 2. the dataset's own active model is what scores ------------------
@@ -306,22 +315,24 @@ async fn an_account_workspace_never_scores_with_the_person_model() {
         .await
         .unwrap();
     let order = work_order(&mut client, &router, &org_id, &ds_id, "tok-1731-b").await;
-    let carried = models_from_order(&order["models"]);
-    assert_eq!(
-        carried.len(),
-        1,
-        "the work order carries the dataset's active model: {}",
-        order["models"]
-    );
+    let carried = models_from_order(&order["models"]).len();
+    if carried != 1 {
+        problems.push(format!(
+            "phase 2: the work order carried {carried} models; the dataset has one ACTIVE \
+             account model, and an order without it falls back to the env"
+        ));
+    }
     // The TF snapshot still comes from a file; point this dataset at the
     // account one, which is what ER_PROVISION_ENV_JSON_ACCOUNT does below.
     let mut with_tf = order.clone();
     with_tf["lake_env"]["ER_TF_PATH"] = json!(path_str(&fixture("acct_model_v1.tf.csv")));
-    assert_eq!(
-        scores_with(&with_tf).as_deref(),
-        Ok(account_model.as_str()),
-        "the dataset's own model scores, not the env's"
-    );
+    let scored = scores_with(&with_tf);
+    if scored.as_deref() != Ok(account_model.as_str()) {
+        problems.push(format!(
+            "phase 2: a dataset whose own account model is ACTIVE scored with {}",
+            named(&scored)
+        ));
+    }
 
     // --- 3. per-type engine settings: the account model from the first run --
     let account_env = json!({
@@ -334,21 +345,29 @@ async fn an_account_workspace_never_scores_with_the_person_model() {
         .with_provision(Ok(Some(profile(&root, Some(&account_env))))));
     let (org_id, ds_id) = provisioned(&client, &router, "acctco2", "account").await;
     let order = work_order(&mut client, &router, &org_id, &ds_id, "tok-1731-c").await;
-    assert_eq!(
-        scores_with(&order).as_deref(),
-        Ok(account_model.as_str()),
-        "with account engine settings, the first run scores with the account model: {}",
-        order["lake_env"]
-    );
-    assert_eq!(
-        order["lake_env"]["ER_DUCKDB_THREADS"], "2",
-        "shared settings still apply"
-    );
+    let scored = scores_with(&order);
+    if scored.as_deref() != Ok(account_model.as_str()) {
+        problems.push(format!(
+            "phase 3: with ER_PROVISION_ENV_JSON_ACCOUNT set, a fresh account workspace \
+             scored with {}",
+            named(&scored)
+        ));
+    }
+    if order["lake_env"]["ER_DUCKDB_THREADS"] != "2" {
+        problems.push("phase 3: the shared non-engine settings were dropped".to_string());
+    }
 
     // --- 4. a person workspace keeps the shared settings ---------------------
     let (org_id, ds_id) = provisioned(&client, &router, "personco", "person").await;
     let order = work_order(&mut client, &router, &org_id, &ds_id, "tok-1731-d").await;
-    assert_eq!(scores_with(&order).as_deref(), Ok(person_model.as_str()));
+    let scored = scores_with(&order);
+    if scored.as_deref() != Ok(person_model.as_str()) {
+        problems.push(format!(
+            "phase 4: a person workspace scored with {}",
+            named(&scored)
+        ));
+    }
 
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
     let _ = std::fs::remove_dir_all(&root);
 }
