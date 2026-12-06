@@ -35,11 +35,7 @@ import { db, schema } from "@/lib/db";
  * (#1717): the config studio's assistants are er-server's calls, metered there
  * as `config_author` and `config_explain`.
  */
-export const USAGE_KINDS = [
-  "ai_assistant",
-  "ai_enrich",
-  "ai_profile_narrative",
-] as const;
+export const USAGE_KINDS = ["ai_assistant", "ai_enrich", "ai_profile_narrative"] as const;
 export type UsageKind = (typeof USAGE_KINDS)[number];
 
 /** What `units` counts for a kind. Tokens for a model call; nothing else yet. */
