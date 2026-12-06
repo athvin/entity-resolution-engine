@@ -76,10 +76,12 @@ do not reinterpret a retained termination reason as a new pod failure. A process
 commit and export can lose an observation, so these are not accounting counters.
 
 The Terraform `operational-observability` module provides the dashboard and
-SNS-backed backlog, snapshot-silence, OOM and eviction alarms, plus the
-standalone set (#877): queue-oldest > 900 s, pod-pending > 600 s, attempt failure
-rate > 25 %/h (failed ÷ (failed + done), ≥ 4 attempts), spot interruptions
-> 5/h (the `aws.ec2` interruption-warning rule's `MatchedEvents`). Impersonation
+the alarms: both snapshot heartbeats, queue-oldest > 900 s for three minutes,
+pod-pending > 600 s, and attempt failure rate > 25 %/h (failed ÷ (failed +
+done), ≥ 4 attempts). Backlog, OOM, eviction and spot interruptions are charts,
+not alarms (#1637), and only prod's page. The queue age counts only jobs the
+dispatcher could claim, from when each became due, so a delayed or waiting job
+adds nothing (#1744). Impersonation
 volume is NOT alarmed yet: the containers log group is Infrequent-Access class,
 which refuses metric filters (#1301). The BFF already prints the identity-free
 `er.audit.impersonation` line it will count. Dev is wired to

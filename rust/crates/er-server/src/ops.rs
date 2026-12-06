@@ -10,10 +10,18 @@ use er_obs::operational::{self, Class, Outcome};
 
 /// Publish a complete queue/concurrency sample without tenant dimensions.
 ///
+/// Depth counts every queued job, delayed ones included. The age is how long
+/// the oldest job the dispatcher could claim has been due, so a purge's grace
+/// and a job waiting its turn behind its dataset's writer or its org's cap add
+/// nothing, and a resumed job counts from its resume (#1744).
+/// The cap is read from the same place the claim reads it.
+///
 /// # Errors
 /// Returns a failed database read; the dispatcher logs it and retries next tick.
 pub async fn snapshot(client: &tokio_postgres::Client) -> Result<(), tokio_postgres::Error> {
     let queued = er_entities::job::read::operational_queue(client).await?;
+    let due =
+        er_entities::job::read::operational_oldest_due(client, crate::pg::org_job_cap()).await?;
     let active = er_entities::task_instance::read::operational_active(client).await?;
     for class in Class::ALL {
         let depth = queued
@@ -33,9 +41,8 @@ pub async fn snapshot(client: &tokio_postgres::Client) -> Result<(), tokio_postg
             .iter()
             .map(|r| u64::try_from(r.depth.unwrap_or_default()).unwrap_or_default())
             .sum(),
-        queued
-            .iter()
-            .filter_map(|r| r.oldest_created_at)
+        due.iter()
+            .filter_map(|r| r.oldest_due_at)
             .min()
             .map_or(0, |at| {
                 elapsed_seconds(chrono::Utc::now().timestamp(), at.timestamp())
