@@ -85,6 +85,13 @@
       "when": 1796511666066,
       "tag": "0011_slim_santa_claus",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1796546249825,
+      "tag": "0012_colossal_spacker_dave",
+      "breakpoints": true
     }
   ]
 }

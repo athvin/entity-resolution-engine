@@ -8,6 +8,8 @@ import { env } from "@/lib/env";
 import type { GoogleClaims, PendingSso } from "./google-sso";
 import type { SignInResult } from "./google-signin";
 import { sealPendingIdentity } from "./pending-identity";
+import { createSession } from "./session";
+import { createStaffUser, isStaffAccount, STAFF_SESSION_MS } from "./staff";
 
 /**
  * The first-sign-in router (#1400): the ONE place that decides what a verified
@@ -20,13 +22,14 @@ import { sealPendingIdentity } from "./pending-identity";
  * fixed order and the first match wins (epic #1396):
  *
  *   1. an identity already exists      — never reaches here; asserted
- *   2. the staff domain                 — the staff rule (#1401)
+ *   2. the staff domain                 — super admin, the staff rule (#1401)
  *   3. an invite link in the attempt    — /join, for that invite
  *   4. pending invites for the email    — /join, every one of them
  *   5. an account with the same email   — refused; never auto-linked
  *   6. anyone else                      — /welcome, or "ask your admin"
  *
- * Nothing here creates a user. The verified claims go into the sealed
+ * Only staff is created here (there is nothing to commit to: the domain IS the
+ * decision). Everyone else's verified claims go into the sealed
  * pending-identity cookie and the row is written only when the person commits
  * (Join, or finishing /welcome), so abandoning either leaves nothing behind.
  *
@@ -50,12 +53,6 @@ export type FirstSignInPath =
 export interface RoutedSignIn extends SignInResult {
   readonly pendingIdentity?: string;
   readonly path: FirstSignInPath;
-}
-
-/** Staff: Google's `hd` AND the email's domain are the staff domain (#1401). */
-export function isStaffAccount(claims: GoogleClaims, staffDomain: string): boolean {
-  const emailDomain = claims.email.slice(claims.email.lastIndexOf("@") + 1);
-  return claims.hd === staffDomain && emailDomain === staffDomain;
 }
 
 async function audit(path: FirstSignInPath, org: string | null): Promise<void> {
@@ -95,11 +92,23 @@ export async function firstSignIn(
     .limit(1);
   if (known.length > 0) throw new Error("first-sign-in router reached with a known identity");
 
-  // 2. Staff. The grant itself is #1401's; until it lands a staff account is
-  //    neither a member nor a founder, so it is turned away rather than
-  //    offered a workspace.
+  // 2. Staff (#1401): a password-less super admin granted by the domain, on a
+  //    12-hour session that never slides, landing in the operator console.
+  //    An account that already has the address is refused exactly as step 5
+  //    refuses it — the domain is no licence to auto-link.
   if (isStaffAccount(claims, env().ERWEB_STAFF_GOOGLE_DOMAIN)) {
-    return routed("staff", "/login?error=sso_no_access", null, null);
+    const userId = await createStaffUser(claims);
+    if (userId === null) {
+      return routed("password_conflict", "/login?error=sso_password_account", null, null);
+    }
+    await audit("staff", null);
+    const sessionToken = await createSession(userId, { absoluteMs: STAFF_SESSION_MS });
+    return {
+      target: "/admin",
+      path: "staff",
+      sessionToken,
+      sessionMaxAgeSeconds: STAFF_SESSION_MS / 1000,
+    };
   }
 
   // 3. The invite link the person arrived with.

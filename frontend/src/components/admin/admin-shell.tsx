@@ -16,7 +16,16 @@ const TABS = [
 ];
 
 /** The operator console's own shell — deliberately distinct from tenant space. */
-export function AdminShell({ user, children }: { user: SessionUser; children: React.ReactNode }) {
+export function AdminShell({
+  user,
+  staffDomain = null,
+  children,
+}: {
+  user: SessionUser;
+  /** Set when the super admin's grant is the staff domain's (#1401). */
+  staffDomain?: string | null;
+  children: React.ReactNode;
+}) {
   const pathname = usePathname();
   const router = useRouter();
 
@@ -67,7 +76,14 @@ export function AdminShell({ user, children }: { user: SessionUser; children: Re
           </Button>
         </div>
       </header>
-      <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-6 lg:px-8">{children}</main>
+      <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-6 lg:px-8">
+        {staffDomain ? (
+          <p className="text-muted-foreground mb-4 text-xs" data-testid="staff-source">
+            Signed in as staff through {staffDomain} Google Workspace
+          </p>
+        ) : null}
+        {children}
+      </main>
     </div>
   );
 }

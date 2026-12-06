@@ -4,6 +4,7 @@ What's strong here (argon2id, opaque tokens, AAD-bound vault) and the few places
 
 ## Contents
 - What's already strong (don't "fix" it)
+- The staff rule: super admin from a Google Workspace domain
 - Login brute-force
 - CSRF and cookie posture
 - API-key hashing (deliberate non-standard)
@@ -14,7 +15,8 @@ What's strong here (argon2id, opaque tokens, AAD-bound vault) and the few places
 
 - **Passwords** — argon2id at OWASP params (`frontend/src/lib/auth/password.ts`).
 - **Sessions** — 256-bit opaque token, sha256 at rest, 30d sliding, `httpOnly` + `sameSite: "lax"` +
-  `secure` unless `ERWEB_INSECURE_COOKIES=1` (`frontend/src/lib/auth/session.ts`).
+  `secure` unless `ERWEB_INSECURE_COOKIES=1` (`frontend/src/lib/auth/session.ts`). The exception is
+  a session a **staff-domain super admin** rides: 12 hours from creation, never sliding (below).
 - **Credential vault** — AES-256-GCM with `org\0role` as AAD, so a stolen row can't be replayed onto
   another org (`frontend/src/lib/db/crypto.ts`). This is a *positive invariant* — lock it with a test
   that decryption fails when the AAD org/role is swapped, so no refactor silently drops the binding.
@@ -22,6 +24,24 @@ What's strong here (argon2id, opaque tokens, AAD-bound vault) and the few places
 
 A security review that proposes replacing any of these is over-engineering. The job is to add the
 *missing* brakes below, not to churn the working ones.
+
+## The staff rule: super admin from a Google Workspace domain
+
+`frontend/src/lib/auth/staff.ts` (#1401) is the only path that grants super admin without a human.
+Three properties carry it, and each has a regression test (harness-map row 21):
+
+- **The test is Google's assertion about the organisation, not the address.** `hd` must equal
+  `ERWEB_STAFF_GOOGLE_DOMAIN`, the email's domain must equal it exactly (no subdomain), and
+  `email_verified` must be true — checked inside `isStaffAccount`, not trusted from the caller. A
+  consumer Google account registered on an @dupezero.com address has no `hd` and never passes.
+- **Re-checked on every Google sign-in, because Google never tells us someone left.** A
+  `google_domain` grant that fails is revoked and every session the user holds is deleted. A
+  `manual` grant (NULL reads as manual) is never touched — `admin@dupezone.com` keeps its password.
+- **Bounded by the session, not by revocation alone.** A domain grant rides only a 12h absolute
+  session; `identityFromToken` withholds the power from any other session. Only password-less
+  accounts are granted, because a password session never passes through Google and so could be
+  neither re-checked nor bounded. A first sign-in whose address already has an account is refused,
+  never auto-linked.
 
 ## Login brute-force
 

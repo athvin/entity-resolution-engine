@@ -30,7 +30,13 @@ const pending = {
   intent: "login" as const,
   linkUserId: null as string | null,
 };
-const claims = (sub: string, email: string) => ({ sub, email, hd: null, name: null });
+const claims = (sub: string, email: string) => ({
+  sub,
+  email,
+  hd: null,
+  name: null,
+  emailVerified: true,
+});
 const neverRouted = () => Promise.reject(new Error("the router must not be reached"));
 
 function identityOf(userId: string) {
