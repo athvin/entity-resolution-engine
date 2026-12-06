@@ -26,7 +26,7 @@ export const FAQ_ITEMS: readonly FaqItem[] = [
   },
   {
     q: "Will it merge records without asking?",
-    a: "Only above the confidence score you set. Pairs in the band below it wait in a review queue for a person, and pairs under that band stay separate.",
+    a: "Pairs above your automatic merge threshold can merge without a person reviewing them. Pairs in the review band normally wait for a reviewer. If you enable automatic AI decisions for a dataset, AI can decide eligible pairs there too.",
     link: { href: "/features/review", label: "How review works" },
   },
   {
@@ -48,12 +48,12 @@ export const FAQ_ITEMS: readonly FaqItem[] = [
   },
   {
     q: "Who can see and change our data?",
-    a: "Only members of your organisation, by role. Viewers can read, stewards can review and correct, and admins can change the rules and manage members.",
+    a: "Workspace roles control member access. Viewers can read, stewards can review and correct, and admins can change the rules and manage members. A DupeZero platform administrator can also enter a workspace under a time-limited role. Starting that access creates an audit entry.",
     link: { href: "/security", label: "Security and data handling" },
   },
   {
     q: "How is pricing worked out?",
-    a: "Pricing is based on the total number of records you connect, added together across every system, in tiers by record count. Every tier has every feature and unlimited users. The pricing page has the tiers and a calculator.",
+    a: "Pricing is based on the total number of records you connect, added together across every system, in tiers by record count. Paid tiers include all product features and unlimited users. The pricing page has the tiers and a calculator.",
     link: { href: "/pricing", label: "See pricing" },
   },
   {

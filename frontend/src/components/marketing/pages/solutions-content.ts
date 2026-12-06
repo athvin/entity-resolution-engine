@@ -344,8 +344,8 @@ export const ROLES: readonly Solution[] = [
       },
     ],
     note: {
-      title: "What we do not offer yet",
-      body: "Sign-in is by email and password. Single sign-on and multi-factor sign-in are not available, and DupeZero holds no security certification today.",
+      title: "Sign-in options",
+      body: "Sign in with a password or, where enabled, a verified Google account. Ask about your security requirements before connecting data.",
     },
     scene: {
       records: [

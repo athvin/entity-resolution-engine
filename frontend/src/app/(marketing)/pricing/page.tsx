@@ -34,7 +34,7 @@ export const metadata: Metadata = {
     card: "summary_large_image",
     title: "DupeZero pricing",
     description: PRICING.metaDescription,
-    images: [SHARE_IMAGE.url],
+    images: [{ url: SHARE_IMAGE.url, alt: SHARE_IMAGE.alt }],
   },
 };
 

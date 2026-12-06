@@ -414,15 +414,15 @@ test.describe("interactive marketing", () => {
     const flow = page.getByTestId("marketing-flow");
     await expect(flow.getByRole("button", { name: "Inspect a record" })).toBeEnabled();
     const ingress = page.getByTestId("trail-ingress");
-    // Salesforce opens selected: its records carry its logo glyph.
+    // The selected Salesforce records carry their source identifier.
     const salesforce = ingress.locator('[data-source="source-1"] [data-packet]').first();
     await expect(salesforce).toHaveAttribute("data-mark-source", "Salesforce");
     await expect(salesforce.locator('[data-glyph="Salesforce"]')).toHaveCount(1);
-    // SFTP has no logo of its own, so its marks carry a two-letter badge.
+    // SFTP has its own text identifier.
     await flow.getByRole("button", { name: /SFTP/ }).click();
     await expect(
       ingress.locator('[data-source="source-2"] [data-packet] [data-glyph]').first(),
-    ).toHaveText("SF");
+    ).toHaveText("FT");
     // From reconcile on, the trail carries one golden mark, a tick per source:
     // the opening four and SFTP.
     const golden = page.getByTestId("trail-bridges").locator('[data-packet][data-kind="golden"]');

@@ -71,12 +71,13 @@ export default function SecurityPage() {
 
       <Section
         id="not-yet"
-        title="What we do not claim"
+        title="Sign-in and security requirements"
         intro={
           <>
             <p>
-              We hold no security certification today, and this page does not imply one. Single
-              sign-on and multi-factor sign-in are not available yet.
+              If you need a security certification or a particular sign-in method, ask us before
+              connecting your data. Google sign-in is available in deployments where it has been
+              enabled.
             </p>
           </>
         }

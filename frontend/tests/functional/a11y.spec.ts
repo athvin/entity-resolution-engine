@@ -214,6 +214,30 @@ const SCREENS: {
     },
   },
   {
+    name: "legal-terms",
+    path: "/legal/terms",
+    anonymous: true,
+    ready: async (page) => {
+      await expect(page.getByRole("heading", { name: "Terms of service" })).toBeVisible();
+    },
+  },
+  {
+    name: "legal-cookies",
+    path: "/legal/cookies",
+    anonymous: true,
+    ready: async (page) => {
+      await expect(page.getByRole("button", { name: "Save my choices" })).toBeVisible();
+    },
+  },
+  {
+    name: "legal-refunds",
+    path: "/legal/refunds",
+    anonymous: true,
+    ready: async (page) => {
+      await expect(page.getByRole("heading", { name: "Refund policy" })).toBeVisible();
+    },
+  },
+  {
     name: "dashboard",
     path: `/${ORG}/${DS}/dashboard`,
     ready: async (page) => {

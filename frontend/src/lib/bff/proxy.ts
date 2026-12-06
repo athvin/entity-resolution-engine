@@ -2,6 +2,7 @@ import "server-only";
 import { NextResponse } from "next/server";
 
 import { identityFromCookies, type Identity, type Membership } from "@/lib/auth/session";
+import { allowsAnalytics } from "@/lib/site/privacy-choices";
 import type { BffError, BffErrorCode } from "./errors";
 import { upstreamFetch } from "./upstream";
 
@@ -365,7 +366,9 @@ export async function respond(run: () => Promise<NextResponse>): Promise<NextRes
   const { ACTION_HEADER, isUiAction } = await import("@/lib/telemetry/actions");
   const claimed = requestHeaders.get(ACTION_HEADER);
   const context =
-    claimed !== null && isUiAction(claimed) ? { ...resolved, action: claimed } : resolved;
+    claimed !== null && isUiAction(claimed) && allowsAnalytics(requestHeaders.get("cookie") ?? "")
+      ? { ...resolved, action: claimed }
+      : resolved;
 
   return withRequestContext(context, async () => {
     try {

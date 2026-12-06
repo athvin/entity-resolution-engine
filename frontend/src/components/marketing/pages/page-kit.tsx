@@ -45,7 +45,7 @@ export function pageMetadata({
       card: "summary_large_image",
       title: `${title} · DupeZero`,
       description,
-      images: [SHARE_IMAGE.url],
+      images: [{ url: SHARE_IMAGE.url, alt: SHARE_IMAGE.alt }],
     },
     ...(unlisted ? { robots: { index: false, follow: true } } : {}),
   };

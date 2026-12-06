@@ -4,6 +4,7 @@ import { useEffect } from "react";
 import { useRouter } from "next/navigation";
 
 import { Skeleton } from "@/components/ui/skeleton";
+import { browserCookies } from "@/lib/site/privacy-choices";
 import { readLastDataset } from "@/lib/last-dataset";
 import { useDatasets, type DatasetSummary } from "@/lib/query/datasets";
 
@@ -27,7 +28,7 @@ export function DatasetDispatcher({ org }: { org: string }) {
 
   useEffect(() => {
     if (!rows) return;
-    router.replace(`/${org}${destinationFor(rows, readCookie(), org)}`);
+    router.replace(`/${org}${destinationFor(rows, browserCookies(), org)}`);
   }, [rows, org, router]);
 
   // The list is one request against the control plane, so this is brief. An
@@ -44,10 +45,6 @@ export function DatasetDispatcher({ org }: { org: string }) {
       <span className="sr-only">Opening your workspace…</span>
     </div>
   );
-}
-
-function readCookie(): string {
-  return typeof document === "undefined" ? "" : document.cookie;
 }
 
 /**

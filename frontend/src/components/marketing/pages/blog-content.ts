@@ -40,7 +40,7 @@ export const POSTS: readonly Post[] = [
       {
         heading: "Start with time",
         paragraphs: [
-          "The largest cost is usually people's time: searching for the right record, reconciling two histories, calling a lead a colleague already called, or fixing a report that counted a customer twice.",
+          "One cost is staff time spent searching for the right record, reconciling two histories, calling a lead a colleague already called, or fixing a report that counted a customer twice.",
           "Estimate how many people touch customer records, what a year of their time costs, and what share of it goes on working around bad data. Be conservative. If a small share of a large team's year is lost, the result is still large.",
         ],
       },

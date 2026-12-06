@@ -143,6 +143,7 @@ describe("per-page metadata", () => {
       const og = m.openGraph?.images;
       expect(JSON.stringify(og), path).toContain(SHARE_IMAGE.url);
       expect(JSON.stringify(m.twitter), path).toContain(SHARE_IMAGE.url);
+      expect(JSON.stringify(m.twitter), path).toContain(SHARE_IMAGE.alt);
     }
   });
 });

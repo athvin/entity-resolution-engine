@@ -501,7 +501,14 @@ export function PricingCalculator() {
           onboarding, which is free on prepaid terms. The number of systems, connectors or orgs
           never changes the price.
         </li>
-        <li>Every tier includes every feature and unlimited users.</li>
+        <li>Paid tiers include all product features and unlimited users.</li>
+        <li>
+          See the{" "}
+          <Link className="story-text-link" href="/legal/refunds">
+            refund policy
+          </Link>{" "}
+          for billing questions.
+        </li>
         <li>Prices are in {CONFIG.currency} and subject to change.</li>
       </ul>
     </div>

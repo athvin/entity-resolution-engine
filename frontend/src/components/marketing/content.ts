@@ -54,7 +54,7 @@ export const PRICING = {
   eyebrow: "Pricing",
   heading: "Pricing that follows your records.",
   intro:
-    "Priced on the total records you connect, across every system. Every tier has every feature and unlimited users.",
+    "Priced on the total records you connect, across every system. Paid tiers include all product features and unlimited users.",
   metaDescription:
-    "Estimate DupeZero pricing: priced only on the total records you connect across every system, with every feature and unlimited users on every tier, and monthly, yearly and multi-year billing.",
+    "Estimate DupeZero pricing: priced only on the total records you connect across every system. Compare monthly, yearly and multi-year billing.",
 };

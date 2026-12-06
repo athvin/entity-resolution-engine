@@ -23,7 +23,7 @@
   --brand-shopify: #7ab55c;
   --brand-hubspot: #ff7a59;
   /* ZoomInfo's own logomark red; dark ink is only 4.3:1 on it, so it takes
-     white (4.6:1) when filled. */
+     white (4.50:1) when filled. */
   --brand-zoominfo: #ea1b15;
   --brand-on-fill: #0b0b0b;
   --story-glow-opacity: 0.18;
@@ -1456,13 +1456,6 @@ html:has(.marketing-story) {
 .trail-source-picker button[data-brand][aria-pressed="true"] .source-logo,
 .story-source-picker button[data-brand][aria-pressed="true"] .source-logo {
   color: var(--source-on-fill, var(--brand-on-fill));
-}
-/* A knocked-out mark (ZoomInfo's "Z") takes the button's own fill behind it. */
-.source-logo-knockout {
-  fill: #ffffff;
-}
-[aria-pressed="true"] .source-logo-knockout {
-  fill: var(--source-brand);
 }
 .source-logo {
   flex: none;

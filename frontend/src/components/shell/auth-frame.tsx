@@ -1,3 +1,4 @@
+import Link from "next/link";
 import type { ReactNode } from "react";
 
 /**
@@ -53,7 +54,23 @@ export function AuthFrame({ children }: { children: ReactNode }) {
           Resolve. Review. Reconcile. Every connection has a reason.
         </p>
       </section>
-      <div className="bg-muted/40 flex items-center justify-center p-4">{children}</div>
+      <div className="bg-muted/40 flex flex-col items-center justify-center gap-3 p-4">
+        {children}
+        <nav
+          aria-label="Legal"
+          className="text-muted-foreground flex flex-wrap justify-center gap-x-4 text-sm"
+        >
+          <Link className="inline-flex min-h-11 items-center underline" href="/legal/privacy">
+            Privacy policy
+          </Link>
+          <Link className="inline-flex min-h-11 items-center underline" href="/legal/terms">
+            Terms and conditions
+          </Link>
+          <Link className="inline-flex min-h-11 items-center underline" href="/legal/cookies">
+            Cookie choices
+          </Link>
+        </nav>
+      </div>
     </main>
   );
 }

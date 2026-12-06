@@ -121,7 +121,9 @@ export const FOOTER_COLUMNS: readonly FooterColumn[] = [
       { href: "/contact", label: "Contact" },
       { href: "/security", label: "Security" },
       { href: "/legal/privacy", label: "Privacy" },
-      { href: "/legal/terms", label: "Terms" },
+      { href: "/legal/terms", label: "Terms and conditions" },
+      { href: "/legal/cookies", label: "Cookies and privacy choices" },
+      { href: "/legal/refunds", label: "Refund policy" },
     ],
   },
 ];

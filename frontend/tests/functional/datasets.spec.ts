@@ -161,6 +161,17 @@ test.describe("the org home decides where you land", () => {
     await page.goto(`/${MULTI}`);
     await expect(page).toHaveURL(new RegExp(`/${MULTI}/datasets$`));
 
+    await page.goto(`/${MULTI}/accounts/dashboard`);
+    await expect(page.getByTestId("dashboard")).toBeVisible();
+    expect(
+      (await page.context().cookies()).some((cookie) => cookie.name.startsWith("er_last_ds_")),
+    ).toBe(false);
+    await page.goto("/legal/cookies");
+    const memory = page.getByRole("checkbox", { name: /Remember my last dataset/ });
+    await memory.check();
+    await page.getByRole("button", { name: "Save my choices" }).click();
+    await expect(page.getByRole("status").filter({ hasText: "saved" })).toBeVisible();
+
     // Visiting one teaches the home where to go next time. Wait for the
     // cookie itself, not for the paint: it is written from an effect, which
     // runs AFTER the dashboard becomes visible, so navigating on the paint
@@ -172,6 +183,13 @@ test.describe("the org home decides where you land", () => {
       .toContain(`er_last_ds_${MULTI}=accounts`);
     await page.goto(`/${MULTI}`);
     await expect(page).toHaveURL(new RegExp(`/${MULTI}/accounts/dashboard$`));
+    await page.goto("/legal/cookies");
+    await expect(memory).toBeChecked();
+    await page.getByRole("button", { name: "Use necessary cookies only" }).click();
+    await expect(memory).not.toBeChecked();
+    expect(
+      (await page.context().cookies()).some((cookie) => cookie.name.startsWith("er_last_ds_")),
+    ).toBe(false);
   });
 });
 
