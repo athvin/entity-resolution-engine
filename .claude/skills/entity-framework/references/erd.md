@@ -1074,6 +1074,7 @@ erDiagram
         timestamptz updated_at
     }
     sessions {
+        boolean absolute_expiry
         timestamptz created_at
         timestamptz expires_at
         text id PK
