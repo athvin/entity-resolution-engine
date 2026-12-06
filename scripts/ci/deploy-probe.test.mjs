@@ -379,7 +379,7 @@ test("a silent socket fails within the drain timeout once stop arrives, not the 
     ]);
     assert.equal(s.ok, false);
     assert.equal(s.bytes, 64 * 1024);
-    assert.ok(s.error, "the break is recorded");
+    assert.equal(s.error, "stream idle 0.2s after stop", "the break names the timeout that caught it");
     assert.ok(Date.now() - t0 < 3000, `took ${String(Date.now() - t0)}ms`);
   } finally {
     srv.close();
