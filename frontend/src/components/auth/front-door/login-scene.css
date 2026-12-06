@@ -1,0 +1,120 @@
+/* The login poster (login-scene.tsx).
+
+   The unconditioned rules are the settled picture — the golden record in
+   front, its three sources stacked behind it with their labels showing — so
+   reduced motion, the axe sweep and the visual baseline all see it. The play
+   is layered on only under `prefers-reduced-motion: no-preference`.
+
+   Transform and opacity only, five keyframes for a record and two stops for
+   the golden record: WebKit re-resolves every keyframe on every frame
+   (#1220), so a handful per element is the budget. Record text is
+   `--foreground`, so its short entrance fade never takes muted text below the
+   AA floor. Container-unit lengths go through custom properties, because the
+   CSS minifier silently drops a `translate` whose calc holds `min(…cqw)`. */
+
+.login-scene {
+  display: grid;
+  flex: 1;
+  grid-template-rows: minmax(0, 1fr) auto;
+  gap: 12px;
+  min-height: 0;
+  margin: 0;
+}
+
+.login-scene-stage {
+  position: relative;
+  min-height: 0;
+  container-type: size;
+}
+.login-scene-stage > * {
+  --card-w: min(330px, 70cqw);
+  --golden-y: 40px;
+  --step: 28px;
+  --spread: 1;
+  position: absolute;
+  top: 50%;
+  left: 50%;
+}
+/* The phone band: a short stage, so the cards narrow, the scatter stays on
+   screen and each record keeps only its source and name. */
+@container (max-height: 300px) {
+  .login-scene-stage > * {
+    --card-w: min(290px, 80cqw);
+    --golden-y: 26px;
+    --step: 16px;
+    --spread: 0.45;
+  }
+  .login-scene-record .scene-record-fields,
+  .login-scene-golden [data-field="Address"] {
+    display: none;
+  }
+}
+
+/* `translate` centres; `transform` is left free for the animation. */
+.login-scene-record {
+  width: var(--card-w);
+  translate: -50% -50%;
+  transform: translateY(calc(var(--stack) * var(--step))) scale(var(--s2));
+}
+.login-scene-golden {
+  z-index: 2;
+  width: var(--card-w);
+  translate: -50% -50%;
+  transform: translateY(var(--golden-y));
+}
+/* Labels above values, so a long value never breaks mid-word on a phone. */
+.login-scene-golden .scene-golden-fields > div {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .login-scene-record {
+    animation: login-record 4.2s var(--motion-ease-emphasized) both;
+  }
+  .login-scene-record[data-index="1"] {
+    animation-delay: 120ms;
+  }
+  .login-scene-record[data-index="2"] {
+    animation-delay: 240ms;
+  }
+  .login-scene-golden {
+    animation: login-golden 4.2s var(--motion-ease-emphasized) both;
+  }
+}
+
+/* Drift in scattered, hold long enough to read three spellings of one
+   company, line up, then stack behind the golden record. */
+@keyframes login-record {
+  0% {
+    opacity: 0;
+    transform: translate(calc(var(--x0) * var(--spread) * 1.25), calc(var(--y0) * 1.25))
+      rotate(var(--r0));
+  }
+  16%,
+  42% {
+    opacity: 1;
+    transform: translate(calc(var(--x0) * var(--spread)), var(--y0)) rotate(var(--r0));
+  }
+  62% {
+    transform: translate(0, var(--y1)) rotate(0deg);
+  }
+  84%,
+  100% {
+    opacity: 1;
+    transform: translateY(calc(var(--stack) * var(--step))) scale(var(--s2));
+  }
+}
+
+@keyframes login-golden {
+  0%,
+  72% {
+    opacity: 0;
+    transform: translateY(var(--golden-y)) scale(0.94);
+  }
+  88%,
+  100% {
+    opacity: 1;
+    transform: translateY(var(--golden-y)) scale(1);
+  }
+}
