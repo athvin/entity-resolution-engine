@@ -726,3 +726,30 @@ describe("steps that span a flow (#1406)", () => {
     expect(coachmark()).toHaveAttribute("data-step", "here");
   });
 });
+
+describe("a sheet on a phone", () => {
+  it("pads the page by its height while open, so nothing stays under it", async () => {
+    Object.defineProperty(window, "innerWidth", { configurable: true, value: 390 });
+    Object.defineProperty(window, "innerHeight", { configurable: true, value: 844 });
+    const height = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "offsetHeight");
+    Object.defineProperty(HTMLElement.prototype, "offsetHeight", {
+      configurable: true,
+      get(this: HTMLElement) {
+        return this.dataset.testid === "tour-coachmark" ? 180 : 0;
+      },
+    });
+    try {
+      mount([TOUR]);
+      screen
+        .getByRole("button", { name: "New dataset" })
+        .setAttribute("data-rect", "200,40,140,36");
+      await start();
+      expect(coachmark()).toHaveAttribute("data-layout", "sheet-bottom");
+      expect(document.body.style.paddingBottom).toBe("180px");
+      fireEvent.click(screen.getByTestId("tour-exit"));
+      expect(document.body.style.paddingBottom).toBe("");
+    } finally {
+      if (height) Object.defineProperty(HTMLElement.prototype, "offsetHeight", height);
+    }
+  });
+});

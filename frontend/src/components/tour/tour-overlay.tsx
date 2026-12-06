@@ -172,6 +172,22 @@ export function TourOverlay({
     : null;
   const visible = settled && layout !== null;
 
+  // A sheet is fixed across the screen's edge, so whatever the page has under
+  // it could never be scrolled clear: on a phone, the source wizard's own
+  // buttons sat under it for good (#1406). While a sheet is open the page is
+  // padded by the sheet's height on that edge, so everything can be reached.
+  const sheetEdge = layout?.mode === "sheet" && visible ? layout.edge : null;
+  const sheetHeight = geometry?.card.height ?? 0;
+  useLayoutEffect(() => {
+    if (sheetEdge === null || sheetHeight === 0) return;
+    const side = sheetEdge === "bottom" ? "paddingBottom" : "paddingTop";
+    const before = document.body.style[side];
+    document.body.style[side] = `${String(sheetHeight)}px`;
+    return () => {
+      document.body.style[side] = before;
+    };
+  }, [sheetEdge, sheetHeight]);
+
   // The spotlight's move between two anchors: FLIP, by transform alone, and
   // only when a pointer asked for the step and motion is allowed.
   const lastShown = useRef<{ key: string; box: Box } | null>(null);
