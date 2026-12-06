@@ -245,8 +245,13 @@ async fn a_run_is_delivered_once_per_destination_and_a_refusal_is_visible() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    // A first publish rebuilds nothing; a job here would race the run below.
-    assert_eq!(body["jobs_enqueued"], json!([]), "{body}");
+    // A first publish queues a train and a rebuild. This test runs its own
+    // run, so those are canceled rather than left for the harness to claim.
+    for job in body["jobs_enqueued"].as_array().unwrap() {
+        pg::mark(&client, job.as_str().unwrap(), "canceled")
+            .await
+            .unwrap();
+    }
 
     let (status, connection) = call(
         &app,
@@ -468,7 +473,7 @@ async fn a_run_is_delivered_once_per_destination_and_a_refusal_is_visible() {
             );
             if format == "jsonl" {
                 assert_eq!(
-                    i64::try_from(bytes.iter().filter(|b| **b == b'\n').count()).unwrap(),
+                    i64::try_from(String::from_utf8_lossy(&bytes).lines().count()).unwrap(),
                     artifact.rows,
                     "{kind}: one line per row"
                 );
@@ -722,10 +727,10 @@ async fn a_run_is_delivered_once_per_destination_and_a_refusal_is_visible() {
     );
     let rows = journal(&client, &nightly_id).await;
     assert_eq!(rows.len(), 1, "{rows:?}");
-    let date = run.finished_at.unwrap().format("%Y-%m-%d").to_string();
+    let run_date = run.finished_at.unwrap().format("%Y-%m-%d").to_string();
     assert_eq!(
         rows[0].6,
-        format!("er/nightly/{date}/{run_id}.parquet"),
+        format!("er/nightly/{run_date}/{run_id}.parquet"),
         "the RUN's date, so a retry renders the same key"
     );
     assert_eq!(rows[0].5, "schedule");
@@ -751,14 +756,14 @@ async fn a_run_is_delivered_once_per_destination_and_a_refusal_is_visible() {
     .await;
     assert_eq!(status, StatusCode::OK, "{patched}");
     let new_schedule = patched["schedule_id"].as_str().unwrap().to_string();
-    let schedules = er_entities::schedule::read::list(&client, &ds)
+    let retargeted = er_entities::schedule::read::list(&client, &ds)
         .await
         .unwrap();
     assert!(
-        !schedules.iter().any(|s| s.id == nightly_schedule),
+        !retargeted.iter().any(|s| s.id == nightly_schedule),
         "the old one is gone"
     );
-    let owned = schedules.iter().find(|s| s.id == new_schedule).unwrap();
+    let owned = retargeted.iter().find(|s| s.id == new_schedule).unwrap();
     assert_eq!(
         (owned.kind.as_str(), owned.cron.as_str()),
         ("deliver", "30 1 * * *")
@@ -772,11 +777,11 @@ async fn a_run_is_delivered_once_per_destination_and_a_refusal_is_visible() {
     )
     .await;
     assert_eq!(status, StatusCode::OK);
-    let schedules = er_entities::schedule::read::list(&client, &ds)
+    let left = er_entities::schedule::read::list(&client, &ds)
         .await
         .unwrap();
     assert!(
-        !schedules.iter().any(|s| s.id == new_schedule),
+        !left.iter().any(|s| s.id == new_schedule),
         "removed with its destination"
     );
     let (status, _) = call(

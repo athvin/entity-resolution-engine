@@ -1409,7 +1409,7 @@ impl Task<Session> for DeliverResults {
                     failure: failure.clone(),
                 }
             } else {
-                let session = &*ctx.session;
+                let session = ctx.session;
                 let delivered = runtime.block_on(deliver(&transport, &plan, item, || {
                     write_artifact(
                         session,

@@ -4714,6 +4714,216 @@
         ]
       }
     },
+    "/v1/orgs/{org}/datasets/{ds}/bindings/{binding_id}/deliveries": {
+      "get": {
+        "summary": "a destination's delivery journal, newest first",
+        "operationId": "get_orgs_by_org_datasets_by_ds_bindings_by_binding_id_deliveries",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "ds",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "binding_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Maximum items to return; an integer, clamped to the endpoint's range when out of it.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "2XX": {
+            "description": "Successful response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/DeliveryItem"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "501": {
+            "$ref": "#/components/responses/Error501"
+          },
+          "default": {
+            "description": "Application error. Request-extractor or infrastructure rejections may use a different body.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "detail"
+                  ],
+                  "properties": {
+                    "detail": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": [
+              "viewer"
+            ]
+          }
+        ]
+      },
+      "post": {
+        "summary": "deliver a run to a destination now, or retry what failed",
+        "operationId": "post_orgs_by_org_datasets_by_ds_bindings_by_binding_id_deliveries",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "ds",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "binding_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "run_id": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "2XX": {
+            "description": "Successful response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeliveryQueued"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "501": {
+            "$ref": "#/components/responses/Error501"
+          },
+          "default": {
+            "description": "Application error. Request-extractor or infrastructure rejections may use a different body.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "detail"
+                  ],
+                  "properties": {
+                    "detail": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": [
+              "steward"
+            ]
+          }
+        ]
+      }
+    },
     "/v1/orgs/{org}/datasets/{ds}/blocking-estimate": {
       "get": {
         "summary": "what a run would cost before it runs",
@@ -19102,6 +19312,17 @@
           "id": {
             "type": "string"
           },
+          "last_delivery": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/LastDelivery",
+                "description": "Destination: how its most recent delivery went (#1607), or null when\nit has delivered nothing yet. The journal is\n`GET …/bindings/{binding_id}/deliveries`."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "path_template": {
             "type": [
               "string",
@@ -20439,6 +20660,188 @@
           }
         }
       },
+      "DeliveryFailureSummary": {
+        "type": "object",
+        "description": "One kind a delivery did not deliver.",
+        "required": [
+          "kind"
+        ],
+        "properties": {
+          "error_class": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "kind": {
+            "type": "string"
+          }
+        }
+      },
+      "DeliveryItem": {
+        "type": "object",
+        "description": "One row of a destination's delivery journal (#1607): one result kind of one\nrun, at most once per destination.",
+        "required": [
+          "id",
+          "binding_id",
+          "connection_id",
+          "run_id",
+          "kind",
+          "format",
+          "snapshot",
+          "trigger",
+          "state",
+          "attempts",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "attempts": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Settled attempts, sent or failed."
+          },
+          "binding_id": {
+            "type": "string"
+          },
+          "bytes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "config_version": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The dataset's published config version when the delivery was queued."
+          },
+          "connection_id": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "error_class": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why the last attempt failed: `access` (the destination refused this\nsystem — the connection's health says so too), `transient`,\n`conflict` (another delivery's object holds the key; it is never\noverwritten), `precondition` or `internal`."
+          },
+          "error_detail": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "format": {
+            "type": "string",
+            "description": "`csv`, `jsonl` or `parquet`."
+          },
+          "id": {
+            "type": "string",
+            "description": "The journal row's id. The object it wrote carries it in its metadata\n(`x-amz-meta-er-delivery-id`), and so does its manifest."
+          },
+          "job_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The `deliver` job that last tried it."
+          },
+          "key": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The key under the connection's bucket."
+          },
+          "kind": {
+            "type": "string",
+            "description": "`golden`, `duplicates`, `lineage` or `entity_events`."
+          },
+          "location": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`s3://<bucket>/<key>`."
+          },
+          "manifest": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`s3://<bucket>/<key>.manifest.json`, once sent: the run, snapshot,\nconfig version, row count and SHA-256 of the object."
+          },
+          "rows": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "run_id": {
+            "type": "string",
+            "description": "The run delivered (its job id)."
+          },
+          "sent_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sha256": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Hex SHA-256 of the object, once sent."
+          },
+          "snapshot": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The lake snapshot every delivered row is as of."
+          },
+          "state": {
+            "type": "string",
+            "description": "`queued`, `sent` (terminal: the object and its manifest are in place)\nor `failed` (retry with `POST …/deliveries`)."
+          },
+          "trigger": {
+            "type": "string",
+            "description": "What first queued it: `after_run`, `schedule` or `manual`."
+          },
+          "updated_at": {
+            "type": "string"
+          }
+        }
+      },
+      "DeliveryQueued": {
+        "type": "object",
+        "description": "A delivery accepted.",
+        "required": [
+          "job_id",
+          "run_id",
+          "state"
+        ],
+        "properties": {
+          "job_id": {
+            "type": "string",
+            "description": "The `deliver` job; `GET …/jobs/{job_id}` follows it."
+          },
+          "run_id": {
+            "type": "string",
+            "description": "The run it delivers."
+          },
+          "state": {
+            "type": "string"
+          }
+        }
+      },
       "EmailAccepted": {
         "type": "object",
         "description": "`202` from `POST /v1/email`: queued for delivery. Deliberately empty."
@@ -21565,6 +21968,45 @@
             "type": "integer",
             "format": "int64",
             "description": "Rows carrying this key value. Reported beside the pairs because the two\nanswer different questions — how much work, and how lopsided the data —\nand because `pairs` is quadratic in `rows`, which is the whole reason one\nvalue can dominate a run."
+          }
+        }
+      },
+      "LastDelivery": {
+        "type": "object",
+        "description": "A destination's most recent delivery, summarised over its result kinds.",
+        "required": [
+          "run_id",
+          "state",
+          "sent",
+          "failed",
+          "at"
+        ],
+        "properties": {
+          "at": {
+            "type": "string",
+            "description": "When the journal last changed for this run."
+          },
+          "failed": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DeliveryFailureSummary"
+            },
+            "description": "The kinds not delivered, each with why: `access`, `transient`,\n`conflict`, `precondition` or `internal`."
+          },
+          "run_id": {
+            "type": "string",
+            "description": "The run delivered."
+          },
+          "sent": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The kinds delivered."
+          },
+          "state": {
+            "type": "string",
+            "description": "`sent` when every kind reached the destination, `failed` when any did\nnot, `queued` while a delivery job is on its way."
           }
         }
       },

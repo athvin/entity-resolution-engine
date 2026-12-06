@@ -702,7 +702,7 @@ fn classify<E>(e: &aws_sdk_s3::error::SdkError<E>) -> (FailureClass, String)
 where
     E: aws_sdk_s3::error::ProvideErrorMetadata + std::error::Error + 'static,
 {
-    use aws_sdk_s3::error::{ProvideErrorMetadata as _, SdkError};
+    use aws_sdk_s3::error::SdkError;
     let text = one_line(&aws_sdk_s3::error::DisplayErrorContext(e).to_string());
     let lowered = text.to_ascii_lowercase();
     // Credentials are resolved when the request is signed, so a role that
@@ -746,12 +746,13 @@ where
 
 /// A key as `copy_source` wants it: percent-encoded, `/` kept.
 fn encode_key(key: &str) -> String {
+    use std::fmt::Write as _;
     let mut out = String::with_capacity(key.len());
     for b in key.bytes() {
         if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~' | b'/') {
             out.push(char::from(b));
         } else {
-            out.push_str(&format!("%{b:02X}"));
+            let _ = write!(out, "%{b:02X}");
         }
     }
     out
@@ -1344,48 +1345,48 @@ mod tests {
     }
 
     impl Transport for Memory {
-        async fn head(&self, key: &str) -> Result<Held, Failure> {
+        fn head(&self, key: &str) -> impl Future<Output = Result<Held, Failure>> + Send {
             self.calls.lock().unwrap().push(format!("head {key}"));
-            Ok(self
+            std::future::ready(Ok(self
                 .objects
                 .lock()
                 .unwrap()
                 .get(key)
-                .map_or(Held::Free, |(_, s)| Held::Taken(s.clone())))
+                .map_or(Held::Free, |(_, s)| Held::Taken(s.clone()))))
         }
-        async fn put_file(
+        fn put_file(
             &self,
             key: &str,
             path: &Path,
             _content_type: &str,
             stamp: &Stamp,
-        ) -> Result<(), Failure> {
+        ) -> impl Future<Output = Result<(), Failure>> + Send {
             self.calls.lock().unwrap().push(format!("put {key}"));
             let body = std::fs::read(path).unwrap();
             self.objects
                 .lock()
                 .unwrap()
                 .insert(key.to_string(), (body, stamp.clone()));
-            Ok(())
+            std::future::ready(Ok(()))
         }
-        async fn put_bytes(
+        fn put_bytes(
             &self,
             key: &str,
             body: Vec<u8>,
             _content_type: &str,
             stamp: &Stamp,
-        ) -> Result<(), Failure> {
+        ) -> impl Future<Output = Result<(), Failure>> + Send {
             self.calls.lock().unwrap().push(format!("put {key}"));
             self.objects
                 .lock()
                 .unwrap()
                 .insert(key.to_string(), (body, stamp.clone()));
-            Ok(())
+            std::future::ready(Ok(()))
         }
-        async fn copy(&self, from: &str, to: &str) -> Result<(), Failure> {
+        fn copy(&self, from: &str, to: &str) -> impl Future<Output = Result<(), Failure>> + Send {
             self.calls.lock().unwrap().push(format!("copy {to}"));
             if *self.fail_copy.lock().unwrap() {
-                return Err(Failure::new(FailureClass::Transient, "copy: 503"));
+                return std::future::ready(Err(Failure::new(FailureClass::Transient, "copy: 503")));
             }
             let mut objects = self.objects.lock().unwrap();
             assert!(
@@ -1394,12 +1395,12 @@ mod tests {
             );
             let object = objects.get(from).cloned().unwrap();
             objects.insert(to.to_string(), object);
-            Ok(())
+            std::future::ready(Ok(()))
         }
-        async fn delete(&self, key: &str) -> Result<(), Failure> {
+        fn delete(&self, key: &str) -> impl Future<Output = Result<(), Failure>> + Send {
             self.calls.lock().unwrap().push(format!("delete {key}"));
             self.objects.lock().unwrap().remove(key);
-            Ok(())
+            std::future::ready(Ok(()))
         }
     }
 

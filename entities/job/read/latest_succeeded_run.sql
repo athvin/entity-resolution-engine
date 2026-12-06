@@ -8,6 +8,6 @@ JOIN public.task_instances AS t ON t.job_id = j.id AND t.task_id = 'finish' AND 
 WHERE j.dataset_id = $dataset_id
   AND j.state = 'succeeded'
   AND j.kind IN ('run_all_full', 'run_all_incremental', 'correct', 'apply_corrections')
-  AND ($run_id IS NULL OR j.id = $run_id)
+  AND ($run_id::text IS NULL OR j.id = $run_id)
 ORDER BY j.finished_at DESC, j.id DESC
 LIMIT 1
