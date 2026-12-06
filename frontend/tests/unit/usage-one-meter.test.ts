@@ -8,10 +8,13 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
  * failure.
  */
 
-const state = vi.hoisted(() => {
-  const server: { rows: unknown[] } | null = { rows: [] };
-  return { server, calls: [] as { path: string; days: string | null }[] };
-});
+interface State {
+  /** er-server's meter; null is an er-server with no meter (no Postgres). */
+  server: { rows: unknown[] } | null;
+  calls: { path: string; days: string | null }[];
+}
+
+const state = vi.hoisted((): State => ({ server: { rows: [] }, calls: [] }));
 
 vi.mock("@/lib/bff/proxy", () => {
   class BffFailure extends Error {
