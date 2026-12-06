@@ -100,47 +100,124 @@ fn expand_alternations(shape: &str) -> Vec<String> {
     out
 }
 
-/// Parse the routes the mock answers, from its
-/// `/^…$/.exec(path)) && req.method === "M"` guards (the method check wraps onto
-/// the following line in ~13 of them, so a window is scanned, not a line).
-fn mock_routes(src: &str) -> Routes {
-    const EXEC: &str = "$/.exec(path)";
-    let mut out: Routes = BTreeMap::new();
-    let mut i = 0usize;
-    while let Some(rel) = src[i..].find(EXEC) {
-        let at = i + rel;
-        i = at + EXEC.len();
-        // Walk back to this literal's `/^` opener.
-        let Some(open) = src[..at].rfind("/^") else {
-            continue;
-        };
-        let pattern = &src[open + 2..at];
-        // The method is the next `req.method === "…"` within the guard.
-        const NEEDLE: &str = "req.method === \"";
-        let window_end = (i + 200).min(src.len());
-        let Some(m_rel) = src[i..window_end].find(NEEDLE) else {
-            continue;
-        };
-        let m_start = i + m_rel + NEEDLE.len();
-        let Some(m_len) = src[m_start..].find('"') else {
-            continue;
-        };
-        let method = src[m_start..m_start + m_len].to_string();
+/// A route guard in the mock, in every spelling prettier leaves it in: the
+/// `if (` at the start of a line, an optional `req.method === "M" &&` before
+/// the match, the `/^…$/` literal (prettier never splits a regex literal), and
+/// the `.exec(path)` call, whose argument moves onto a line of its own, with a
+/// trailing comma, once the guard outgrows the print width. Anchoring on a
+/// line that starts with `if (` is also what keeps a comment that quotes a
+/// guard from reading as one.
+const GUARD: &str = r#"(?m)^(?P<indent>[ \t]*)if \(\s*(?:req\.method === "[A-Z]+" &&\s*)?\(match =\s*/\^(?P<pattern>[^\n]*?)\$/\.exec\(\s*path\s*,?\s*\)"#;
 
-        for shape in expand_alternations(&pattern.replace("\\/", "/")) {
+/// A method a guard's statement checks.
+const METHOD: &str = r#"req\.method === "([A-Z]+)""#;
+
+/// Every `.exec(path` call on a route literal, read or not.
+const CALL_SITE: &str = r"\$/\.exec\(\s*path\b";
+
+/// What the parser made of the mock: the routes it answers, and every call
+/// site it could not read as a guard, each with its line and why.
+struct MockParse {
+    routes: Routes,
+    unread: Vec<String>,
+}
+
+/// The 1-based line holding byte `at`.
+fn line_of(src: &str, at: usize) -> usize {
+    src[..at].matches('\n').count() + 1
+}
+
+/// Whether byte `at` sits on a comment line: one whose text starts `//`, `/*`
+/// or `*` (a block comment's continuation).
+fn on_comment_line(src: &str, at: usize) -> bool {
+    let start = src[..at].rfind('\n').map_or(0, |n| n + 1);
+    let head = src[start..at].trim_start();
+    head.starts_with("//") || head.starts_with("/*") || head.starts_with('*')
+}
+
+/// Parse the routes the mock answers from its guards, and say which call
+/// sites it could not read. A guard's methods are every `req.method === "M"`
+/// in its statement — before the match, after it, or dispatched inside its
+/// block — which runs to the `}` at the guard's own indentation, or to the
+/// next guard.
+fn parse_mock(src: &str) -> MockParse {
+    let guard = regex_lite::Regex::new(GUARD).expect("GUARD is a valid pattern");
+    let method = regex_lite::Regex::new(METHOD).expect("METHOD is a valid pattern");
+    let call_site = regex_lite::Regex::new(CALL_SITE).expect("CALL_SITE is a valid pattern");
+
+    let guards: Vec<regex_lite::Captures<'_>> = guard.captures_iter(src).collect();
+    let mut routes: Routes = BTreeMap::new();
+    let mut unread = Vec::new();
+    for (k, caps) in guards.iter().enumerate() {
+        let whole = caps.get(0).expect("group 0 always matches");
+        let close = format!("\n{}}}", &caps["indent"]);
+        let next = guards
+            .get(k + 1)
+            .and_then(|c| c.get(0))
+            .map_or(src.len(), |m| m.start());
+        let end = src[whole.end()..]
+            .find(&close)
+            .map_or(src.len(), |rel| whole.end() + rel)
+            .min(next);
+        let methods: BTreeSet<String> = method
+            .captures_iter(&src[whole.start()..end])
+            .map(|m| m[1].to_string())
+            .collect();
+        if methods.is_empty() {
+            unread.push(format!(
+                "line {}: a guard whose statement checks no `req.method`",
+                line_of(src, whole.start())
+            ));
+            continue;
+        }
+        for shape in expand_alternations(&caps["pattern"].replace("\\/", "/")) {
             // The server accepts the BFF's `{id}:action` spelling by rewriting it
             // before routing, so normalize through the real rule.
             let shape = er_server::rewrite_action_path(&shape).unwrap_or(shape);
-            out.entry(shape).or_default().insert(method.clone());
+            routes
+                .entry(shape)
+                .or_default()
+                .extend(methods.iter().cloned());
         }
     }
-    out
+
+    // Every call site outside a comment must be one of the guards read above.
+    // One that is not is a route this gate would otherwise skip in silence.
+    for site in call_site.find_iter(src) {
+        let at = site.start();
+        let read = guards
+            .iter()
+            .filter_map(|c| c.get(0))
+            .any(|m| m.start() <= at && at < m.end());
+        if !read && !on_comment_line(src, at) {
+            unread.push(format!(
+                "line {}: a `.exec(path)` the parser cannot read as a guard",
+                line_of(src, at)
+            ));
+        }
+    }
+    MockParse { routes, unread }
 }
 
 #[test]
 fn the_mock_serves_no_route_the_router_lacks() {
     let router = router_routes(ROUTER_SRC);
-    let mock = mock_routes(MOCK_SRC);
+    let MockParse {
+        routes: mock,
+        unread,
+    } = parse_mock(MOCK_SRC);
+
+    // A call site the parser cannot read is a route this gate would skip
+    // without a word — the defect #1745 found sixteen of.
+    assert!(
+        unread.is_empty(),
+        "frontend/tests/mock-erserver/server.mjs has {} route call site(s) this gate \
+         cannot read, so it would check nothing about them:\n  {}\n\nWrite the guard \
+         as `if ((match = /^…$/.exec(path)) && req.method === \"M\")` (prettier may \
+         wrap it), or teach `GUARD` the new spelling and add it to `GUARD_FIXTURE`.",
+        unread.len(),
+        unread.join("\n  ")
+    );
 
     // Guard the parsers themselves: a silent regression to zero would make this
     // gate vacuous, which is the failure mode it exists to prevent.
@@ -179,5 +256,112 @@ fn the_mock_serves_no_route_the_router_lacks() {
          frontend/tests/mock-erserver/server.mjs.",
         violations.len(),
         violations.join("\n  ")
+    );
+}
+
+/// Every spelling a route guard takes in the mock, as prettier leaves it, plus
+/// the two comments that once fooled the parser. Each guard here has a twin in
+/// `server.mjs`; a spelling missing from this fixture is one the gate may skip.
+const GUARD_FIXTURE: &str = r#"
+    if ((match = /^\/v1\/orgs\/([^/]+)\/one$/.exec(path)) && req.method === "GET") {
+      return send(res, 200, {});
+    }
+    if (
+      (match = /^\/v1\/orgs\/([^/]+)\/datasets\/(?:[^/]+)\/two\/([^/]+)\/wrapped$/.exec(
+        path,
+      )) &&
+      req.method === "POST"
+    ) {
+      return send(res, 202, {});
+    }
+    if (
+      (match =
+        /^\/v1\/orgs\/([^/]+)\/datasets\/(?:[^/]+)\/three\/(apply|unapply)$/.exec(
+          path,
+        )) &&
+      req.method === "PUT"
+    ) {
+      return send(res, 200, {});
+    }
+    if (
+      req.method === "POST" &&
+      (match = /^\/v1\/orgs\/([^/]+)\/datasets\/([^/]+)\/four$/.exec(path))
+    ) {
+      return send(res, 200, {});
+    }
+    // A comment that quotes a guard's literal, `$/.exec(path)`, is not a guard,
+    // and neither is this: if ((match = /^\/ghost$/.exec(path)) && req.method === "DELETE") {
+    if ((match = /^\/v1\/orgs\/([^/]+)\/things\/([^/]+)$/.exec(path))) {
+      const row = rows.find((r) => r.id === match[2]);
+      if (req.method === "GET") return send(res, 200, row);
+      if (req.method === "PATCH") {
+        return send(res, 200, row);
+      }
+    }
+    if ((match = /^\/v1\/orgs\/([^/]+)\/reviews\/([^/:]+):resolve$/.exec(path)) && req.method === "POST") {
+      return send(res, 200, {});
+    }
+"#;
+
+/// The shapes and methods `GUARD_FIXTURE` serves.
+fn fixture_routes() -> Routes {
+    [
+        ("/v1/orgs/{}/one", &["GET"][..]),
+        ("/v1/orgs/{}/datasets/{}/two/{}/wrapped", &["POST"]),
+        ("/v1/orgs/{}/datasets/{}/three/apply", &["PUT"]),
+        ("/v1/orgs/{}/datasets/{}/three/unapply", &["PUT"]),
+        ("/v1/orgs/{}/datasets/{}/four", &["POST"]),
+        ("/v1/orgs/{}/things/{}", &["GET", "PATCH"]),
+        ("/v1/orgs/{}/reviews/{}/resolve", &["POST"]),
+    ]
+    .into_iter()
+    .map(|(shape, methods)| {
+        (
+            shape.to_string(),
+            methods.iter().map(|m| (*m).to_string()).collect(),
+        )
+    })
+    .collect()
+}
+
+/// The gate is only as good as its parser, and a parser that misses a
+/// spelling reports nothing about it: the routes simply drop out, which reads
+/// as a mock that agrees with the router. Sixteen guards prettier had wrapped
+/// went unchecked that way (#1745), and a comment quoting the parser's own
+/// literal produced two routes nobody served.
+#[test]
+fn the_parser_reads_every_guard_spelling_and_no_comment() {
+    let parsed = parse_mock(GUARD_FIXTURE);
+    assert_eq!(parsed.routes, fixture_routes());
+    assert!(parsed.unread.is_empty(), "{:?}", parsed.unread);
+}
+
+/// And a spelling it cannot read fails the gate by line, rather than
+/// dropping the route the way the old parser dropped sixteen.
+#[test]
+fn the_parser_names_a_call_site_it_cannot_read() {
+    let src = format!(
+        "{GUARD_FIXTURE}    const hit = /^\\/v1\\/orgs\\/([^/]+)\\/odd$/.exec(path);\n    \
+         if (hit && req.method === \"GET\") {{}}\n    \
+         if ((match = /^\\/v1\\/orgs\\/([^/]+)\\/silent$/.exec(path))) {{\n      \
+         return send(res, 200, {{}});\n    }}\n"
+    );
+    let parsed = parse_mock(&src);
+    assert_eq!(parsed.routes, fixture_routes());
+    let lines = GUARD_FIXTURE.lines().count();
+    assert_eq!(
+        parsed.unread,
+        [
+            // The appended lines start at `lines + 1`: the fixture opens
+            // with a newline, so `lines()` counts one empty line first.
+            format!(
+                "line {}: a guard whose statement checks no `req.method`",
+                lines + 3
+            ),
+            format!(
+                "line {}: a `.exec(path)` the parser cannot read as a guard",
+                lines + 1
+            ),
+        ]
     );
 }
