@@ -295,6 +295,13 @@ possible contrast with Cloudingo's most-cited complaint ("a lot going on", deep 
     cards, evidence bars, mono eyebrow labels and the "from Salesforce, the source you trust
     most" provenance sentence are shared objects, and a person's name, a relative time and a
     plain field label come before an identifier.
+  - **Exceptions, each scoped and none in `globals.css`.** The marketing site's own
+    additions (the audit film's flag red and corrected green, third-party source colours)
+    live in `story.css` under `.marketing-site`. **The front door** (owner, 2026-11-28, epic
+    #1396 / #1403) carries that look one step further, to exactly `/login` while Google
+    sign-in is on, `/welcome`, `/join` and the tour intro card (#1404): those pages render
+    inside `.marketing-site` and tell the Meridian story onward. In-app coachmarks (#1405)
+    and every other app surface keep this section's closed set.
 - **Explain, don't gate.** Where Cloudingo has no embedded help, every score, tier label, and
   state chip in our UI is hoverable/expandable to a plain-language explanation ("0.93 — just
   below your auto-merge threshold of 0.95; that's why it's asking you").

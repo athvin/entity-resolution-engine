@@ -1,5 +1,7 @@
 import { expect, test } from "@playwright/test";
 
+import { openPasswordForm } from "./helpers";
+
 test.describe("login screen", () => {
   // `/` is the public landing page now, so the invariant this protects moved
   // with the dispatcher to `/app`: the signed-in entry point must not be
@@ -18,9 +20,14 @@ test.describe("login screen", () => {
     await expect(page.getByTestId("marketing-hero")).toBeVisible();
   });
 
-  test("renders the sign-in form", async ({ page }) => {
+  test("renders the front door: Google first, the password form one press away", async ({
+    page,
+  }) => {
     await page.goto("/login");
     await expect(page.getByTestId("login-card")).toBeVisible();
+    await expect(page.getByTestId("login-google")).toBeVisible();
+    await expect(page.getByLabel("Email")).toBeHidden();
+    await openPasswordForm(page);
     await expect(page.getByLabel("Email")).toBeVisible();
     await expect(page.getByLabel("Password")).toBeVisible();
     await expect(page.getByTestId("login-submit")).toBeVisible();
@@ -40,11 +47,5 @@ test.describe("login screen", () => {
   test("deep links carry a next parameter through the redirect", async ({ page }) => {
     await page.goto("/acme/default/dashboard");
     await expect(page).toHaveURL(/\/login\?next=%2Facme%2Fdefault%2Fdashboard$/);
-  });
-
-  test("login page visual baseline @visual", async ({ page }) => {
-    await page.goto("/login");
-    await expect(page.getByTestId("login-card")).toBeVisible();
-    await expect(page).toHaveScreenshot("login.png", { fullPage: true });
   });
 });

@@ -1,5 +1,7 @@
 import { expect, test } from "@playwright/test";
 
+import { openPasswordForm } from "./helpers";
+
 // The password-reset flow is unauthenticated (the token in the URL is the
 // credential), so these run without a session. No @visual baselines yet — this
 // spec asserts behaviour only.
@@ -14,6 +16,7 @@ test.describe("password reset", () => {
 
   test("the login page links to it", async ({ page }) => {
     await page.goto("/login");
+    await openPasswordForm(page);
     await page.getByTestId("login-forgot").click();
     await expect(page).toHaveURL(/\/reset$/);
     await expect(page.getByTestId("reset-request-card")).toBeVisible();

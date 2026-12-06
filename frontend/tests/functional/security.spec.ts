@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 
-import { DS, login, ORG, PASSWORD, USERS } from "./helpers";
+import { DS, login, openPasswordForm, ORG, PASSWORD, USERS } from "./helpers";
 
 /** An org the fixtures do not contain. A tenant user must not be able to tell
  * this apart from one that exists but is not theirs. */
@@ -126,6 +126,7 @@ test("a hostile ?next= cannot redirect off-origin after login", async ({ page, b
 
   for (const hostile of ["https://evil.example/phish", "//evil.example/phish"]) {
     await page.goto(`/login?next=${encodeURIComponent(hostile)}`);
+    await openPasswordForm(page);
     await page.getByLabel("Email").fill(USERS.admin);
     await page.getByLabel("Password").fill(PASSWORD);
     await page.getByTestId("login-submit").click();
@@ -171,6 +172,7 @@ test("a hostile ?next= cannot redirect off-origin after login", async ({ page, b
 test("a legitimate ?next= deep link still works", async ({ page }) => {
   // The fix must not break the flow the proxy and the tenant layout depend on.
   await page.goto(`/login?next=${encodeURIComponent(`/${ORG}/${DS}/records`)}`);
+  await openPasswordForm(page);
   await page.getByLabel("Email").fill(USERS.admin);
   await page.getByLabel("Password").fill(PASSWORD);
   await page.getByTestId("login-submit").click();

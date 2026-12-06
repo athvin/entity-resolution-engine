@@ -23,8 +23,11 @@ async function arriveAsFounder(page: Page, label: string): Promise<string> {
   return email;
 }
 
+/** Walk /welcome's beats (#1403): identity, name, what it resolves, create. */
 async function createWorkspace(page: Page, name: string) {
+  await page.getByTestId("welcome-continue").click();
   await page.getByTestId("welcome-name").fill(name);
+  await page.getByTestId("welcome-name-next").click();
   await page.getByTestId("welcome-type-account").check();
   await page.getByTestId("welcome-terms").check();
   await page.getByTestId("welcome-submit").click();
@@ -37,7 +40,10 @@ test.describe("founding a workspace", () => {
     await createWorkspace(page, name);
     await expect(page.getByTestId("welcome-progress")).toBeVisible();
     const slug = `founder-${project()}`;
-    await expect(page).toHaveURL(new RegExp(`/${slug}(/|$)`), { timeout: 20_000 });
+    // The ready beat holds until the founder chooses to go in (#1403).
+    await expect(page.getByTestId("welcome-ready")).toBeVisible({ timeout: 20_000 });
+    await page.getByTestId("welcome-open").click();
+    await expect(page).toHaveURL(new RegExp(`/${slug}(/|$)`));
 
     const usage = await page.request.get(`/api/orgs/${slug}/record-usage`);
     expect(usage.ok()).toBe(true);
@@ -69,7 +75,9 @@ test.describe("founding a workspace", () => {
     expect(before.memberships.map((m) => m.org)).not.toContain(slug);
 
     await page.getByTestId("welcome-retry").click();
-    await expect(page).toHaveURL(new RegExp(`/${slug}(/|$)`), { timeout: 20_000 });
+    await expect(page.getByTestId("welcome-ready")).toBeVisible({ timeout: 20_000 });
+    await page.getByTestId("welcome-open").click();
+    await expect(page).toHaveURL(new RegExp(`/${slug}(/|$)`));
   });
 
   test("a reserved address is refused with a suggestion", async ({ page }) => {

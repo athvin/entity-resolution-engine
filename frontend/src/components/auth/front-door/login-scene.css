@@ -1,0 +1,144 @@
+/* The login poster (login-scene.tsx).
+
+   The unconditioned rules are the settled picture — the golden record in
+   front, its three sources stacked behind it with their labels showing — so
+   reduced motion, the axe sweep and the visual baseline all see it. The play
+   is layered on only under `prefers-reduced-motion: no-preference`.
+
+   Transform and opacity only, five keyframes for a record and two stops for
+   the golden record: WebKit re-resolves every keyframe on every frame
+   (#1220), so a handful per element is the budget. Record text is
+   `--foreground`, so its short entrance fade never takes muted text below the
+   AA floor. Container-unit lengths go through custom properties, because the
+   CSS minifier silently drops a `translate` whose calc holds `min(…cqw)`. */
+
+.login-scene {
+  display: grid;
+  flex: 1;
+  grid-template-rows: minmax(0, 1fr) auto;
+  gap: 12px;
+  min-height: 0;
+  margin: 0;
+}
+
+.login-scene-stage {
+  position: relative;
+  min-height: 0;
+  container-type: size;
+}
+.login-scene-stage > * {
+  --card-w: min(380px, 74cqw);
+  --golden-y: 44px;
+  --step: 30px;
+  /* How far the scatter reaches sideways: far enough to read as three
+     records, short of the column's edge, so the held frame cuts no card. */
+  --spread: 0.6;
+  /* Where the golden record fades in: below the settled stack, so it is
+     opaque before it covers any record's text. */
+  --golden-rise: 96px;
+  position: absolute;
+  top: 50%;
+  left: 50%;
+}
+/* The phone band: a short stage, so the cards narrow, the scatter stays on
+   screen and each record keeps only its source and name, tight enough that
+   three of them stand apart while they hold — no name under another card —
+   and the settled stack clears both edges (film.mjs --gate at 390). */
+@container (max-height: 300px) {
+  .login-scene-stage > * {
+    --card-w: min(280px, 78cqw);
+    --golden-y: 26px;
+    --step: 18px;
+    --spread: 0.45;
+    --golden-rise: 64px;
+  }
+  .login-scene-record {
+    gap: 4px;
+    padding: 8px 12px;
+  }
+  .login-scene-record .scene-record-title {
+    font-size: 15px;
+  }
+  .login-scene-record .scene-record-fields,
+  .login-scene-golden [data-field="Address"] {
+    display: none;
+  }
+}
+
+/* `translate` centres; `transform` is left free for the animation. */
+.login-scene-record {
+  width: var(--card-w);
+  translate: -50% -50%;
+  transform: translateY(calc(var(--stack) * var(--step))) scale(var(--s2));
+}
+.login-scene-golden {
+  z-index: 2;
+  width: var(--card-w);
+  translate: -50% -50%;
+  transform: translateY(var(--golden-y));
+}
+/* Labels above values, so a long value never breaks mid-word on a phone. */
+.login-scene-golden .scene-golden-fields > div {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .login-scene-record {
+    animation: login-record 4.2s var(--motion-ease-emphasized) both;
+  }
+  .login-scene-record[data-index="1"] {
+    animation-delay: 120ms;
+  }
+  .login-scene-record[data-index="2"] {
+    animation-delay: 240ms;
+  }
+  .login-scene-golden {
+    animation: login-golden 4.2s var(--motion-ease-emphasized) both;
+  }
+}
+
+/* Drift in scattered, hold long enough to read three spellings of one
+   company, line up, then stack — settled before the golden record arrives,
+   so the two never move at once. */
+@keyframes login-record {
+  0% {
+    opacity: 0;
+    transform: translate(calc(var(--x0) * var(--spread) * 1.25), calc(var(--y0) * 1.25))
+      rotate(var(--r0));
+  }
+  16%,
+  42% {
+    opacity: 1;
+    transform: translate(calc(var(--x0) * var(--spread)), var(--y0)) rotate(var(--r0));
+  }
+  58% {
+    transform: translate(0, var(--y1)) rotate(0deg);
+  }
+  74%,
+  100% {
+    opacity: 1;
+    transform: translateY(calc(var(--stack) * var(--step))) scale(var(--s2));
+  }
+}
+
+/* The payoff fades in below the settled stack, where nothing lies under it,
+   then rises into place already opaque — so no frame shows a half-faded
+   golden record over a record's title (the 1280 film caught one when it
+   faded in place). */
+@keyframes login-golden {
+  0%,
+  74% {
+    opacity: 0;
+    transform: translateY(calc(var(--golden-y) + var(--golden-rise))) scale(0.96);
+  }
+  79% {
+    opacity: 1;
+    transform: translateY(calc(var(--golden-y) + var(--golden-rise))) scale(0.96);
+  }
+  90%,
+  100% {
+    opacity: 1;
+    transform: translateY(var(--golden-y)) scale(1);
+  }
+}

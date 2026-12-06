@@ -1,10 +1,11 @@
 import { expect, test, type Route } from "@playwright/test";
 
-import { DS, login, ORG, PASSWORD, USERS } from "./helpers";
+import { DS, login, openPasswordForm, ORG, PASSWORD, USERS } from "./helpers";
 
 test.describe("authentication", () => {
   test("rejects a wrong password with one generic message", async ({ page }) => {
     await page.goto("/login");
+    await openPasswordForm(page);
     await page.getByLabel("Email").fill(USERS.steward);
     await page.getByLabel("Password").fill("wrong-password");
     await page.getByTestId("login-submit").click();
@@ -14,6 +15,7 @@ test.describe("authentication", () => {
 
   test("signs a steward in through the form and lands on the dashboard", async ({ page }) => {
     await page.goto("/login");
+    await openPasswordForm(page);
     await page.getByLabel("Email").fill(USERS.steward);
     await page.getByLabel("Password").fill(PASSWORD);
     await page.getByTestId("login-submit").click();
@@ -23,6 +25,7 @@ test.describe("authentication", () => {
 
   test("sign-in reaches the portal even when client navigation is stalled", async ({ page }) => {
     await page.goto("/login?next=%2Fapp");
+    await openPasswordForm(page);
     // Hold only the portal's client-router request. A document navigation can
     // still reach it with the newly issued session cookie.
     await page.route("**/app?*", (route) => {
@@ -40,6 +43,7 @@ test.describe("authentication", () => {
 
   test("a stalled sign-in times out and lets the user retry", async ({ page }) => {
     await page.goto("/login");
+    await openPasswordForm(page);
     await page.clock.install();
     const stalled = Promise.withResolvers<Route>();
     await page.route(

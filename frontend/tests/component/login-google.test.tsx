@@ -1,13 +1,17 @@
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { LoginDoorCard } from "@/components/auth/front-door/login-door";
 import { LoginForm } from "@/components/auth/login-form";
 import { RequestResetForm } from "@/components/auth/request-reset-form";
 
 /**
  * The Google button exists only where the server says Google sign-in is
- * offered (#1399): with the flag off it is not in the page at all, which is
- * what keeps production unchanged until the release ticket (#1408).
+ * offered (#1399): with the flag off `/login` renders today's card, which has
+ * no Google button at all — that is what keeps production unchanged until the
+ * release ticket (#1408). With it on, the page renders the front door's card
+ * (#1403), whose first action is Google and whose password form is one press
+ * away.
  */
 
 let search = "";
@@ -22,13 +26,13 @@ afterEach(() => {
 
 describe("the login card", () => {
   it("has no Google button when Google sign-in is off", () => {
-    render(<LoginForm google={false} />);
+    render(<LoginForm />);
     expect(screen.queryByTestId("login-google")).toBeNull();
     expect(screen.queryByText("Continue with Google")).toBeNull();
   });
 
   it("links the Google button to the start route", () => {
-    render(<LoginForm google />);
+    render(<LoginDoorCard signupEnabled={false} />);
     expect(screen.getByRole("link", { name: "Continue with Google" })).toHaveAttribute(
       "href",
       "/api/auth/sso/google/start",
@@ -37,7 +41,7 @@ describe("the login card", () => {
 
   it("carries next through to the start route, which sanitizes it", () => {
     search = "next=%2Facme%2Fdefault%2Frecords";
-    render(<LoginForm google />);
+    render(<LoginDoorCard signupEnabled={false} />);
     expect(screen.getByRole("link", { name: "Continue with Google" })).toHaveAttribute(
       "href",
       "/api/auth/sso/google/start?next=%2Facme%2Fdefault%2Frecords",
@@ -61,14 +65,45 @@ describe("the login card", () => {
     ],
   ])("says what to do next for ?error=%s", (code, copy) => {
     search = `error=${code}`;
-    render(<LoginForm google />);
+    render(<LoginDoorCard signupEnabled={false} />);
     expect(screen.getByTestId("login-error")).toHaveTextContent(copy);
   });
 
   it("shows nothing for an error code it does not know", () => {
     search = "error=constructor";
-    render(<LoginForm google />);
+    render(<LoginDoorCard signupEnabled={false} />);
     expect(screen.queryByTestId("login-error")).toBeNull();
+  });
+
+  it("keeps the same password form one press away, behind a native disclosure", () => {
+    render(<LoginDoorCard signupEnabled={false} />);
+    const disclosure = screen.getByTestId("login-password");
+    expect(disclosure.tagName).toBe("DETAILS");
+    expect(disclosure).not.toHaveAttribute("open");
+    expect(screen.getByTestId("login-password-toggle")).toHaveTextContent("Use email and password");
+    expect(screen.getByTestId("login-submit")).toBeInTheDocument();
+  });
+
+  it("asks to create a workspace for intent=signup, only while signup is on", () => {
+    search = "intent=signup";
+    render(<LoginDoorCard signupEnabled />);
+    expect(screen.getByTestId("login-headline")).toHaveTextContent("Create your workspace");
+    cleanup();
+    render(<LoginDoorCard signupEnabled={false} />);
+    expect(screen.getByTestId("login-headline")).toHaveTextContent("Sign in to your workspace");
+  });
+
+  it("is the plain sign-in card for anyone arriving without intent=signup", () => {
+    render(<LoginDoorCard signupEnabled />);
+    expect(screen.getByTestId("login-headline")).toHaveTextContent("Sign in to your workspace");
+  });
+
+  it("shows today's ?error= line on the card when Google sign-in is off", () => {
+    search = "error=no-workspace";
+    render(<LoginForm />);
+    expect(screen.getByTestId("login-error")).toHaveTextContent(
+      "this account has no workspace yet — ask an admin for an invite",
+    );
   });
 });
 
