@@ -59,6 +59,7 @@ vi.mock("@/lib/bff/proxy", () => {
 const connections = await import("@/app/api/orgs/[org]/connections/route");
 const connection = await import("@/app/api/orgs/[org]/connections/[connectionId]/route");
 const connectionTest = await import("@/app/api/orgs/[org]/connections/[connectionId]/test/route");
+const awsPrincipal = await import("@/app/api/orgs/[org]/connections/aws-principal/route");
 const bindings = await import("@/app/api/orgs/[org]/datasets/[ds]/bindings/route");
 const binding = await import("@/app/api/orgs/[org]/datasets/[ds]/bindings/[bindingId]/route");
 const deliveries =
@@ -125,6 +126,14 @@ describe("the connections routes", () => {
     for (const write of state.forwarded.filter((f) => f.options.method !== undefined)) {
       expect(write.options.role).toBe("admin");
     }
+  });
+
+  it("reads the deployment's AWS principal as a viewer (#1662)", async () => {
+    expect((await awsPrincipal.GET(request(), org)).status).toBe(200);
+    expect(state.guards.map((g) => [g.guard, g.args[1]])).toEqual([["org", "viewer"]]);
+    expect(state.forwarded.map((f) => [f.options.method ?? "GET", f.path])).toEqual([
+      ["GET", "/v1/orgs/acme-dev/connections/aws-principal"],
+    ]);
   });
 
   it("forwards a Salesforce registration with its secret, and an S3 one with its settings", async () => {

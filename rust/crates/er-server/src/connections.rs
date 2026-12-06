@@ -144,6 +144,97 @@ impl S3Settings {
     }
 }
 
+/// The variable naming the roles this deployment assumes a customer's role
+/// from (#1662), as an `aws:PrincipalArn` pattern; the chart sets it.
+pub const AWS_PRINCIPAL_ENV: &str = "ER_CONNECTION_PRINCIPAL_ARN_LIKE";
+
+/// The AWS principal an S3 connection's role must trust (#1662).
+///
+/// Three processes assume a customer's role, each under its own Pod Identity
+/// role: the API's connection test, the dispatcher's ingress poll and a
+/// runner's result delivery. So the trust policy cannot name one role. It
+/// names this deployment's account as the principal and narrows it, with an
+/// `aws:PrincipalArn` condition, to this deployment's own roles. The
+/// account's guard denies keep any other environment from minting a role
+/// that matches. Which of those roles may actually call `sts:AssumeRole` is
+/// this system's IAM, and every such grant also requires an external id.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AwsPrincipal {
+    /// `Principal.AWS`: `arn:<partition>:iam::<account>:root`.
+    pub principal: String,
+    /// The `aws:PrincipalArn` the trust policy accepts (`ArnLike`), e.g.
+    /// `arn:aws:iam::123456789012:role/er-prod-*`.
+    pub principal_arn_like: String,
+}
+
+impl AwsPrincipal {
+    /// Read [`AWS_PRINCIPAL_ENV`]'s value. Unset or blank is `Ok(None)`: this
+    /// deployment does not assume customer roles, and says so rather than
+    /// guessing an account.
+    ///
+    /// # Errors
+    /// The value is set but is not a role ARN pattern [`Self::parse`] accepts.
+    pub fn from_env_value(value: Option<&str>) -> Result<Option<Self>, String> {
+        match value.map(str::trim) {
+            None | Some("") => Ok(None),
+            Some(v) => Self::parse(v).map(Some),
+        }
+    }
+
+    /// Parse a role ARN pattern, `arn:<partition>:iam::<account>:role/<name>`,
+    /// where `<name>` may end in `*`. The account's root becomes the
+    /// principal.
+    ///
+    /// # Errors
+    /// Not an IAM role ARN, a wildcard anywhere but the end, or a pattern
+    /// that matches every role in the account — a condition that narrows
+    /// nothing is refused rather than published.
+    pub fn parse(arn_like: &str) -> Result<Self, String> {
+        let shape = || {
+            format!(
+                "{AWS_PRINCIPAL_ENV} {arn_like:?} is not a role ARN pattern like \
+                 arn:aws:iam::123456789012:role/er-prod-*"
+            )
+        };
+        let rest = arn_like.strip_prefix("arn:").ok_or_else(shape)?;
+        let mut parts = rest.splitn(5, ':');
+        let partition = parts.next().unwrap_or_default();
+        let service = parts.next().unwrap_or_default();
+        let region = parts.next().unwrap_or_default();
+        let account = parts.next().unwrap_or_default();
+        let resource = parts.next().unwrap_or_default();
+        let name = resource.strip_prefix("role/").ok_or_else(shape)?;
+        if !matches!(partition, "aws" | "aws-us-gov" | "aws-cn")
+            || service != "iam"
+            || !region.is_empty()
+            || account.len() != 12
+            || !account.chars().all(|c| c.is_ascii_digit())
+            || name.is_empty()
+            || name.len() > 512
+            || !name
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || "+=,.@_-/*".contains(c))
+        {
+            return Err(shape());
+        }
+        let stem = name.strip_suffix('*').unwrap_or(name);
+        if stem.contains('*') {
+            return Err(format!(
+                "{AWS_PRINCIPAL_ENV} {arn_like:?} may only end in a wildcard"
+            ));
+        }
+        if stem.is_empty() {
+            return Err(format!(
+                "{AWS_PRINCIPAL_ENV} {arn_like:?} matches every role in the account; name this deployment's roles"
+            ));
+        }
+        Ok(Self {
+            principal: format!("arn:{partition}:iam::{account}:root"),
+            principal_arn_like: arn_like.to_string(),
+        })
+    }
+}
+
 /// A fresh external id: 24 random bytes, hex. This system generates it, as
 /// AWS recommends for a third party assuming a customer's role — the customer
 /// puts it in the role's trust policy, which is why it is shown, not hidden:
@@ -578,6 +669,57 @@ mod tests {
         let mut v = base();
         v.as_object_mut().unwrap().remove("role_arn");
         assert!(s3(v).unwrap_err().contains("required"));
+    }
+
+    #[test]
+    fn the_aws_principal_is_the_account_narrowed_to_its_own_roles() {
+        let p = AwsPrincipal::parse("arn:aws:iam::123456789012:role/er-prod-*").unwrap();
+        assert_eq!(p.principal, "arn:aws:iam::123456789012:root");
+        assert_eq!(
+            p.principal_arn_like,
+            "arn:aws:iam::123456789012:role/er-prod-*"
+        );
+        // An exact role is a pattern too, and the partition carries over.
+        let gov = AwsPrincipal::parse("arn:aws-us-gov:iam::123456789012:role/er-api").unwrap();
+        assert_eq!(gov.principal, "arn:aws-us-gov:iam::123456789012:root");
+        // Unset or blank is "not configured", never a guess.
+        assert_eq!(AwsPrincipal::from_env_value(None), Ok(None));
+        assert_eq!(AwsPrincipal::from_env_value(Some("  ")), Ok(None));
+        assert!(
+            AwsPrincipal::from_env_value(Some(" arn:aws:iam::123456789012:role/er-dev-* "))
+                .unwrap()
+                .is_some()
+        );
+    }
+
+    #[test]
+    fn an_aws_principal_that_narrows_nothing_or_is_not_a_role_is_refused() {
+        for (value, expect) in [
+            ("arn:aws:iam::123456789012:role/*", "every role"),
+            (
+                "arn:aws:iam::123456789012:role/er-*-api",
+                "only end in a wildcard",
+            ),
+            ("arn:aws:iam::123456789012:root", "not a role ARN pattern"),
+            (
+                "arn:aws:iam::12345:role/er-prod-*",
+                "not a role ARN pattern",
+            ),
+            ("arn:aws:s3:::er-prod-*", "not a role ARN pattern"),
+            (
+                "arn:aws:iam:us-east-1:123456789012:role/x",
+                "not a role ARN pattern",
+            ),
+            (
+                "arn:aws:iam::123456789012:role/er prod",
+                "not a role ARN pattern",
+            ),
+            ("er-prod-*", "not a role ARN pattern"),
+        ] {
+            let err = AwsPrincipal::parse(value).unwrap_err();
+            assert!(err.contains(expect), "{value:?} → {err}");
+            assert!(err.contains(AWS_PRINCIPAL_ENV), "names the variable: {err}");
+        }
     }
 
     #[test]

@@ -11,6 +11,7 @@
   "GET /v1/orgs/{org}/api-keys": { "envelope": "wrapped", "key": "keys" },
   "GET /v1/orgs/{org}/audit": { "envelope": "bare" },
   "GET /v1/orgs/{org}/connections": { "envelope": "bare" },
+  "GET /v1/orgs/{org}/connections/aws-principal": { "envelope": "record", "keys": ["principal", "principal_arn_like"] },
   "GET /v1/orgs/{org}/connections/{connection_id}": { "envelope": "scalar" },
   "GET /v1/orgs/{org}/connections/{connection_id}/writeback-authorization": { "envelope": "scalar" },
   "GET /v1/orgs/{org}/datasets": { "envelope": "bare" },
