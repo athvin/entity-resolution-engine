@@ -24,6 +24,7 @@ import {
 } from "@/lib/pricing/calculator";
 import { DEMO_PATH } from "@/components/marketing/site-links";
 import { PRICING_CONFIG as CONFIG } from "@/lib/pricing/config";
+import { SIGNUP_ENTRY_PATH } from "@/lib/site/routes";
 
 import { RollingFigure } from "./rolling-figure";
 import { SavingsCalculator } from "./savings-calculator";
@@ -143,7 +144,7 @@ function FreePanel({ capRecords }: { capRecords: number }) {
         start.
       </p>
       <Button asChild className="mt-4">
-        <Link href={CONFIG.FREE_SIGNUP_URL}>Start free</Link>
+        <Link href={SIGNUP_ENTRY_PATH}>Start free</Link>
       </Button>
     </div>
   );

@@ -131,6 +131,16 @@ export const MARKETING_PUBLIC_PATHS: readonly string[] = [
  */
 export const PORTAL_ENTRY_PATH = "/app";
 
+/**
+ * The way into a free account (#1632): the front door's signup intent (#1403),
+ * where "Continue with Google" founds a workspace on the free plan. Like
+ * PORTAL_ENTRY_PATH it is an app route, not a marketing page, so the static
+ * marketing preview rewrites it to an absolute link
+ * (scripts/build-marketing-preview.mjs) rather than let Next prefetch a route
+ * the export deliberately leaves out.
+ */
+export const SIGNUP_ENTRY_PATH = "/login?intent=signup";
+
 /** Absolute URL for a marketing path, for sitemap entries and JSON-LD. */
 export function canonicalUrl(path: string): string {
   return new URL(path, CANONICAL_ORIGIN).toString();

@@ -1,4 +1,5 @@
 import { PRICING_CONFIG } from "@/lib/pricing/config";
+import { SIGNUP_ENTRY_PATH } from "@/lib/site/routes";
 
 /**
  * The /faq page's questions. The visible list and the FAQPage JSON-LD are both
@@ -66,6 +67,6 @@ export const FAQ_ITEMS: readonly FaqItem[] = [
   {
     q: "Can we try it?",
     a: `Yes. Creating an account is free: continue with Google and your workspace holds up to ${String(PRICING_CONFIG.FREE_PLAN_RECORDS)} records at no cost, with no card. When you need more, the tier for your total records applies. If you would rather see it first, request a demo and we will walk through a cleanup with a sample of your data.`,
-    link: { href: "/login?intent=signup", label: "Start free" },
+    link: { href: SIGNUP_ENTRY_PATH, label: "Start free" },
   },
 ];

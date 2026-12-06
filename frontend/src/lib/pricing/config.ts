@@ -96,12 +96,12 @@ export const PRICING_CONFIG = {
   DEFAULT_RECORDS: 750_000,
 
   /**
-   * Calls to action. The free account starts at the front door: Google
-   * sign-up (#1403, live in production with #1408) founds a workspace on the
-   * free plan. Larger volumes still book a demo or talk to sales.
+   * Calls to action. The free account starts at the front door
+   * (`SIGNUP_ENTRY_PATH` in src/lib/site/routes.ts): Google sign-up (#1403,
+   * live in production with #1408) founds a workspace on the free plan.
+   * Larger volumes still book a demo or talk to sales.
    */
   SALES_URL: "mailto:sales@dupezero.com",
-  FREE_SIGNUP_URL: "/login?intent=signup",
 
   /** Footnote figures. */
   SOFT_BUFFER_BP: 1_000,
