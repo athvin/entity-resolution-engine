@@ -1,6 +1,6 @@
 import { mkdirSync } from "node:fs";
 import path from "node:path";
-import type { Page } from "@playwright/test";
+import type { BrowserContext, Page } from "@playwright/test";
 
 /** Every org lands with one dataset named `default`; the tier works inside it. */
 export const DS = "default";
@@ -26,4 +26,32 @@ export async function snap(page: Page, name: string): Promise<void> {
     path: path.join(walkthroughDir, `${prefix}-${name}-${project}.png`),
     fullPage: true,
   });
+}
+
+/** Who the mock IdP's account chooser picks (tests/mock-erserver/oidc.mjs). */
+export interface GoogleAccount {
+  sub: string;
+  email: string;
+  name?: string;
+}
+
+/**
+ * Choose the Google account for this browser context (#1399, #1619): the mock
+ * IdP (served on this tier by `mock-idp.mjs`) reads a `mock_oidc` cookie on
+ * localhost. The same mechanism as the functional tier's helper of the same
+ * name, which is not imported because that module carries that tier's fixtures.
+ */
+export async function chooseGoogleAccount(
+  context: BrowserContext,
+  account: GoogleAccount,
+): Promise<void> {
+  await context.clearCookies({ name: "mock_oidc" });
+  await context.addCookies([
+    {
+      name: "mock_oidc",
+      value: Buffer.from(JSON.stringify(account)).toString("base64url"),
+      domain: "localhost",
+      path: "/",
+    },
+  ]);
 }

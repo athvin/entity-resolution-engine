@@ -26,7 +26,16 @@ import { createHash, generateKeyPairSync, randomBytes, sign } from "node:crypto"
 
 export const MOCK_CLIENT_ID = "mock-google-client";
 export const MOCK_CLIENT_SECRET = "mock-google-secret";
-const REDIRECT_URIS = new Set(["http://localhost:3100/api/auth/sso/google/callback"]);
+/**
+ * The callbacks this client has registered, as a Google client lists its
+ * authorized redirect URIs: the functional tier's app (:3100) and the
+ * full-stack tier's (:3200), which serves this provider from
+ * `tests/e2e/mock-idp.mjs` (#1619). Anything else is `redirect_uri_mismatch`.
+ */
+const REDIRECT_URIS = new Set([
+  "http://localhost:3100/api/auth/sso/google/callback",
+  "http://localhost:3200/api/auth/sso/google/callback",
+]);
 const CODE_TTL_MS = 60_000;
 
 const { privateKey, publicKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
