@@ -710,6 +710,48 @@ WHERE org_id = $1 AND idempotency_key = $2
             .collect())
     }
 
+    /// An org's ingest runs that are queued or running, with the params that pin each one's delivery: the deliveries accepted but not yet landed, which count against the record allowance alongside what the lake already holds (#1687).
+    #[derive(Debug, Clone, PartialEq, ::serde::Serialize)]
+    pub struct InflightDeliveriesRow {
+        pub dataset_id: Option<String>,
+        pub params: ::serde_json::Value,
+    }
+
+    pub async fn inflight_deliveries(
+        client: &impl ::tokio_postgres::GenericClient,
+        org_id: &str,
+    ) -> ::std::result::Result<Vec<InflightDeliveriesRow>, ::tokio_postgres::Error> {
+        const SQL: &str = "SELECT dataset_id, params
+FROM public.jobs
+WHERE org_id = $1
+  AND kind = 'run_all_incremental'
+  AND state IN ('queued', 'running')
+ORDER BY id
+";
+        let __span = ::er_span::sql_span(
+            ::er_span::Store::Control,
+            "job",
+            "read",
+            "inflight_deliveries",
+            "jobs",
+            SQL,
+        );
+        let __result = ::er_span::instrument(&__span, client.query(SQL, &[&org_id])).await;
+        let __entered = __span.enter();
+        let rows = ::er_span::check(&__span, __result)?;
+        ::er_span::rows(&__span, rows.len() as u64);
+        let decoded = rows
+            .iter()
+            .map(|row| {
+                Ok(InflightDeliveriesRow {
+                    dataset_id: row.try_get("dataset_id")?,
+                    params: row.try_get("params")?,
+                })
+            })
+            .collect();
+        ::er_span::check(&__span, decoded)
+    }
+
     /// The queue view, newest first, optionally filtered by org and/or state (the operator console).
     pub async fn list(
         client: &impl ::tokio_postgres::GenericClient,

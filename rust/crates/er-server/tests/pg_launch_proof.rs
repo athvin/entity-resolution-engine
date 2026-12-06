@@ -1119,7 +1119,10 @@ async fn a_tenant_configures_ingests_resolves_and_reads_back_with_its_own_key() 
         }));
         out
     };
-    let headroom = er_server::FREE_PLAN_RECORDS - records;
+    // The NEW1 push above was accepted and has not run: its one record is in
+    // flight, and in-flight records count against the plan too (#1687).
+    let in_flight = 1;
+    let headroom = er_server::FREE_PLAN_RECORDS - records - in_flight;
     let queued_uri = format!("{base}/jobs?state=queued");
     let (status, jobs) = json_call(&router, "GET", &queued_uri, &key, None).await;
     assert_eq!(status, StatusCode::OK, "{jobs}");
@@ -1142,6 +1145,10 @@ async fn a_tenant_configures_ingests_resolves_and_reads_back_with_its_own_key() 
     assert!(
         detail.contains(&format!("would add {} more", headroom + 1)),
         "the re-sent records are not counted as new: {over}"
+    );
+    assert!(
+        detail.contains(&format!("not yet run will add {in_flight},")),
+        "the record still in flight is counted and named: {over}"
     );
     // A file import is judged the same way, once its bytes have streamed in.
     let crm_csv = std::fs::read_to_string(fixture("base_10/base/crm.csv")).unwrap();

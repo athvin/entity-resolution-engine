@@ -1,0 +1,8 @@
+kind: statement
+operation: read
+description: "An org's ingest runs that are queued or running, with the params that pin each one's delivery: the deliveries accepted but not yet landed, which count against the record allowance alongside what the lake already holds (#1687)."
+params:
+  - { name: org_id, type: varchar }
+returns:
+  - { name: dataset_id, type: varchar }
+  - { name: params, type: json, nullable: false }

@@ -812,13 +812,15 @@ Content-Type: application/json
             Each organization has a record allowance from its plan and, outside the free plan, a
             soft buffer of 10% above it. Past the allowance, deliveries are still accepted and the
             usage read reports <code>over_allowance</code> and the <code>limit</code> where refusals
-            start. A delivery — a JSON push, a file import or a completed upload — that would take
-            the total past that limit is refused whole with <strong>402</strong> and a{" "}
-            <code>detail</code> naming the total, what the delivery would add and the limit, and
-            nothing is queued. A delivery is judged by the records it would add: one the dataset
-            already holds counts once, however often it is re-delivered. Nothing else stops: reads,
-            reviews, corrections and exports continue, and data already accepted keeps resolving.
-            Raising the allowance restores deliveries at once.
+            start. A delivery that would take the total past that limit is refused whole, and
+            nothing is queued: a JSON push, a file import or a completed upload with{" "}
+            <strong>402</strong> and a <code>detail</code> naming the total, what the delivery would
+            add and the limit; an S3 object stays in its bucket until there is room; a Salesforce
+            extract fails with the same reason. A delivery is judged by the records it would add,
+            counting those in deliveries accepted but not yet run: a record the dataset already
+            holds, or one already on its way, counts once however often it is re-delivered. Nothing
+            else stops: reads, reviews, corrections and exports continue, and data already accepted
+            keeps resolving. Raising the allowance restores deliveries at once.
           </p>
           <p>
             The free plan has no buffer. A workspace on it holds {FREE_PLAN_RECORDS} records, its{" "}
