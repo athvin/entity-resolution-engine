@@ -1,8 +1,9 @@
 //! Tenant auto-provisioning (D8) over a real Postgres (behind `ER_TEST_PG_DSN`):
 //! the `POST /v1/orgs` auto branch, the `provision` job that finishes the work,
-//! the unconfigured 503 that was the only behaviour before this, and the
+//! the unconfigured 503 that was the only behaviour before this, the
 //! founder's choice of people or accounts reaching the default dataset
-//! (#1721). Run with:
+//! (#1721), and what a replay does to an active, a failed and a suspended org
+//! (#1732). Run with:
 //!   ER_TEST_PG_DSN='host=localhost port=5433 user=er password=er dbname=er' \
 //!     cargo test -p er-server --test pg_provision
 //!
@@ -311,6 +312,7 @@ async fn provisioning_a_tenant_end_to_end() {
         eprintln!("skipping the provision-job phase (set DEDUPE_E2E_DUCKLAKE=1 to run)");
     }
 
+    replays(&client, &router, &root).await;
     entity_types(&client, &dsn, &router, &root, &template).await;
 
     let _ = std::fs::remove_dir_all(&root);
@@ -329,6 +331,179 @@ async fn post_org(router: &axum::Router, body: &str) -> (StatusCode, String) {
         .unwrap_or_default()
         .to_string();
     (status, detail)
+}
+
+/// Rows of `table` belonging to `org_id`. The table name is a literal at
+/// every call site.
+async fn count_for(client: &tokio_postgres::Client, table: &str, org_id: &str) -> i64 {
+    client
+        .query_one(
+            &format!("SELECT count(*) FROM public.{table} WHERE org_id = $1"),
+            &[&org_id],
+        )
+        .await
+        .unwrap()
+        .get(0)
+}
+
+/// POST `{"name": org}` as the operator; the status and the body.
+async fn replay(router: &axum::Router, org: &str) -> (StatusCode, serde_json::Value) {
+    let resp = router
+        .clone()
+        .oneshot(op(
+            "POST",
+            "/v1/orgs",
+            Body::from(serde_json::json!({ "name": org }).to_string()),
+        ))
+        .await
+        .unwrap();
+    (resp.status(), json_body(resp).await)
+}
+
+/// #1732: what a replay of `POST /v1/orgs` does at each point of an org's
+/// provisioning.
+async fn replays(client: &tokio_postgres::Client, router: &axum::Router, root: &std::path::Path) {
+    // ---- an ACTIVE org is answered as it is, and nothing is written ------
+    // Phase 5 activated acme when the lake tier ran; otherwise do what its
+    // `activate` step does, so this phase runs on every Postgres tier.
+    let org = pg::get_org(client, "acme").await.unwrap().unwrap();
+    if org.state != "active" {
+        client
+            .execute(
+                "UPDATE public.jobs SET state = 'succeeded' WHERE org_id = $1 AND kind = 'provision'",
+                &[&org.id],
+            )
+            .await
+            .unwrap();
+        assert!(
+            pg::set_org_state(client, "acme", "active", "provisioning")
+                .await
+                .unwrap()
+        );
+        client
+            .execute(
+                "UPDATE public.datasets SET state = 'active' WHERE org_id = $1",
+                &[&org.id],
+            )
+            .await
+            .unwrap();
+    }
+    let provision_job = pg::list_jobs(client, &org.id)
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|j| j.kind == "provision")
+        .unwrap()
+        .id;
+    // The tenant has made the workspace its own since.
+    let config_path = root.join("acme/config.yaml");
+    let customised = format!(
+        "{}\n# the tenant's own edit\n",
+        std::fs::read_to_string(&config_path).unwrap()
+    );
+    std::fs::write(&config_path, &customised).unwrap();
+    let keys = count_for(client, "api_keys", &org.id).await;
+    let versions = count_for(client, "config_versions", &org.id).await;
+
+    let (status, body) = replay(router, "acme").await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "a replay of a provisioned org answers it as it is, not as a new provisioning: {body}"
+    );
+    assert_eq!(body["state"], "active", "{body}");
+    assert_eq!(body["job_id"], provision_job.as_str(), "{body}");
+    assert_eq!(body["config_version"], 1, "{body}");
+    assert!(
+        body.get("admin_key").is_none(),
+        "no second one-time key: {body}"
+    );
+    let after = pg::get_org(client, "acme").await.unwrap().unwrap();
+    assert_eq!(
+        after.state, "active",
+        "the replay used to step the org back to provisioning, where nothing promotes it again"
+    );
+    assert_eq!(
+        pg::get_dataset(client, &org.id, "default")
+            .await
+            .unwrap()
+            .unwrap()
+            .state,
+        "active"
+    );
+    assert_eq!(
+        count_for(client, "api_keys", &org.id).await,
+        keys,
+        "no key minted"
+    );
+    assert_eq!(
+        count_for(client, "config_versions", &org.id).await,
+        versions,
+        "the starter is not published again over the tenant's config"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&config_path).unwrap(),
+        customised,
+        "the workspace is not rewritten from the template"
+    );
+
+    // ---- a PROVISIONING org whose provision job failed is retried --------
+    let (status, first) = replay(router, "replayco").await;
+    assert_eq!(status, StatusCode::CREATED, "{first}");
+    let replayco = pg::get_org(client, "replayco").await.unwrap().unwrap();
+    let failed = first["job_id"].as_str().unwrap().to_string();
+    client
+        .execute(
+            "UPDATE public.jobs SET state = 'failed' WHERE id = $1",
+            &[&failed],
+        )
+        .await
+        .unwrap();
+    let versions = count_for(client, "config_versions", &replayco.id).await;
+    let (status, retried) = replay(router, "replayco").await;
+    assert_eq!(
+        status,
+        StatusCode::CREATED,
+        "a resumed provisioning: {retried}"
+    );
+    assert_eq!(retried["state"], "provisioning", "{retried}");
+    let retry = retried["job_id"].as_str().unwrap().to_string();
+    assert_ne!(
+        retry, failed,
+        "handing back the failed job would leave the org provisioning for good"
+    );
+    assert_eq!(
+        count_for(client, "config_versions", &replayco.id).await,
+        versions,
+        "the starter the first attempt published is kept, not stacked"
+    );
+    // ...and a replay of THAT finds the retry rather than queueing a third.
+    let (status, again) = replay(router, "replayco").await;
+    assert_eq!(status, StatusCode::CREATED, "{again}");
+    assert_eq!(again["job_id"], retry.as_str(), "{again}");
+
+    // ---- a SUSPENDED org is refused, and nothing is written --------------
+    assert!(
+        pg::set_org_state(client, "replayco", "suspended", "provisioning")
+            .await
+            .unwrap()
+    );
+    let keys = count_for(client, "api_keys", &replayco.id).await;
+    let (status, refused) = replay(router, "replayco").await;
+    assert_eq!(status, StatusCode::CONFLICT, "{refused}");
+    assert_eq!(
+        pg::get_org(client, "replayco")
+            .await
+            .unwrap()
+            .unwrap()
+            .state,
+        "suspended"
+    );
+    assert_eq!(
+        count_for(client, "api_keys", &replayco.id).await,
+        keys,
+        "no key for an org an operator stopped"
+    );
 }
 
 /// The type `org`'s default dataset was born as.
@@ -454,9 +629,17 @@ async fn entity_types(
     let (status, detail) = post_org(&both, r#"{"name":"globex","entity_type":"person"}"#).await;
     assert_eq!(status, StatusCode::CONFLICT, "{detail}");
     assert_eq!(default_type(client, "globex").await, "account");
-    // ...while a replay asking for the same type is the idempotent upsert.
+    // ...while a replay asking for the same type is idempotent (#1732): an org
+    // the gated phase above activated is answered as it is (200), and one
+    // still provisioning resumes (201).
+    let expected = if pg::get_org(client, "globex").await.unwrap().unwrap().state == "active" {
+        StatusCode::OK
+    } else {
+        StatusCode::CREATED
+    };
     let (status, detail) = post_org(&both, r#"{"name":"globex","entity_type":"account"}"#).await;
-    assert_eq!(status, StatusCode::CREATED, "{detail}");
+    assert_eq!(status, expected, "{detail}");
+    assert_eq!(default_type(client, "globex").await, "account");
 
     // ---- entity_type is auto-provisioning's; bring-your-own refuses it -----
     let (status, detail) = post_org(

@@ -72,6 +72,7 @@ pub struct ApiDoc;
     crate::ResumeAccepted,
     crate::ClearAccepted,
     crate::OrgProvisioned,
+    crate::OrgAlreadyProvisioned,
     crate::OrgCreated,
     crate::OrgItem,
     crate::OrgView,

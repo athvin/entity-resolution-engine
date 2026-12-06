@@ -21820,6 +21820,43 @@
           }
         }
       },
+      "OrgAlreadyProvisioned": {
+        "type": "object",
+        "description": "`POST /v1/orgs` replayed for an org whose provisioning already finished:\nthe org as it is (#1732). Nothing was written, so no admin key is minted.\nThe first call's key was the one-time key, and a lost one is replaced by\nissuing a new key, not by re-provisioning.",
+        "required": [
+          "name",
+          "state"
+        ],
+        "properties": {
+          "config_version": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The default dataset's active config version."
+          },
+          "job_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The provision job that finished the org, when it was auto-provisioned."
+          },
+          "name": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          },
+          "tenant": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
       "OrgCreated": {
         "type": "object",
         "description": "An org registered without auto-provisioning: the other body of `POST /v1/orgs`.",
