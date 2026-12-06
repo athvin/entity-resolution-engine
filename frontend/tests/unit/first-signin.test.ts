@@ -20,7 +20,8 @@ process.env.ERWEB_SELF_SERVE_SIGNUP_ENABLED = "1";
 delete process.env.ERWEB_TEST_FIXTURES;
 
 const { db, schema } = await import("@/lib/db");
-const { firstSignIn, isStaffAccount } = await import("@/lib/auth/first-signin");
+const { firstSignIn } = await import("@/lib/auth/first-signin");
+const { isStaffAccount } = await import("@/lib/auth/staff");
 const { joinInvites, joinableInvites } = await import("@/lib/auth/join");
 const { readPendingIdentity } = await import("@/lib/auth/pending-identity");
 const { createInvite } = await import("@/lib/bff/members");
@@ -37,7 +38,13 @@ const pending = {
 let seq = 0;
 function claims(email: string, hd: string | null = null) {
   seq += 1;
-  return { sub: `sub-${String(seq)}`, email, hd, name: `Person ${String(seq)}` };
+  return {
+    sub: `sub-${String(seq)}`,
+    email,
+    hd,
+    name: `Person ${String(seq)}`,
+    emailVerified: true,
+  };
 }
 
 async function expire(inviteId: string) {
@@ -70,10 +77,20 @@ beforeEach(() => {
 });
 
 describe("the first-sign-in router, in order", () => {
-  it("turns away the staff domain until the staff rule exists, and holds no identity", async () => {
-    const result = await firstSignIn(claims("ops@dupezero.com", "dupezero.com"), pending);
-    expect(result).toMatchObject({ path: "staff", target: "/login?error=sso_no_access" });
+  it("makes the staff domain a super admin on a session, holding no pending identity", async () => {
+    // The whole rule is tests/unit/staff-rule.test.ts; this pins its place in
+    // the order — before any invite, and before founding.
+    const invite = await createInvite("acme", "ops@dupezero.com", "viewer", "dana@acme.test");
+    const result = await firstSignIn(claims("ops@dupezero.com", "dupezero.com"), {
+      ...pending,
+      invite: invite.token,
+    });
+    expect(result).toMatchObject({ path: "staff", target: "/admin" });
+    expect(result.sessionToken).toBeTruthy();
     expect(result.pendingIdentity).toBeUndefined();
+    expect(await usersWith("ops@dupezero.com")).toMatchObject([
+      { isSuperAdmin: true, superAdminSource: "google_domain", passwordHash: null },
+    ]);
   });
 
   it("sends an invite link for this email to /join for that invite", async () => {
@@ -162,7 +179,7 @@ describe("isStaffAccount", () => {
     ["hd alone", "a@gmail.com", "dupezero.com", false],
     ["a look-alike domain", "a@dupezone.com", "dupezone.com", false],
   ])("%s", (_label, email, hd, expected) => {
-    expect(isStaffAccount({ sub: "s", email, hd, name: null }, "dupezero.com")).toBe(expected);
+    expect(isStaffAccount({ email, hd, emailVerified: true }, "dupezero.com")).toBe(expected);
   });
 });
 

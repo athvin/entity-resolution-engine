@@ -4,10 +4,12 @@ import { ulid } from "ulidx";
 
 import { writeAnonymousAudit, writeAudit } from "@/lib/bff/audit";
 import { db, schema } from "@/lib/db";
+import { env } from "@/lib/env";
 import type { GoogleClaims, PendingSso, SsoFailureReason } from "./google-sso";
 import { landingPath } from "./landing";
 import { safeNextPath } from "./redirect";
 import { createSession, type Identity } from "./session";
+import { recheckStaff, STAFF_SESSION_MS } from "./staff";
 
 /**
  * What a verified Google account means to the product (#1399).
@@ -16,7 +18,9 @@ import { createSession, type Identity } from "./session";
  * exactly two:
  *
  * - **Sign in.** The Google subject is already linked to a user → a session,
- *   landing where password login would. Keyed on `(google, sub)` only.
+ *   landing where password login would. Keyed on `(google, sub)` only. The
+ *   staff rule is re-run first (#1401), so a super admin granted by the
+ *   domain who has left it loses the grant before any session exists.
  * - **Link.** A signed-in user attaches a Google account to themselves, from
  *   Settings → Profile.
  *
@@ -33,6 +37,8 @@ export interface SignInResult {
   readonly target: string;
   /** Set only when a session was created. */
   readonly sessionToken?: string;
+  /** The session cookie's Max-Age, when the session is absolute (#1401). */
+  readonly sessionMaxAgeSeconds?: number;
   /** The sealed pending identity, when the first-sign-in router holds one. */
   readonly pendingIdentity?: string;
 }
@@ -70,19 +76,27 @@ export async function signInWithGoogle(
     .update(schema.identities)
     .set({ lastLoginAt: new Date() })
     .where(eq(schema.identities.id, found.identityId));
-  const sessionToken = await createSession(user.id);
+  const standing = await recheckStaff(user, claims, env().ERWEB_STAFF_GOOGLE_DOMAIN);
+  const sessionToken = await createSession(
+    user.id,
+    standing.staffSession ? { absoluteMs: STAFF_SESSION_MS } : {},
+  );
   await database.insert(schema.audit).values({
     id: ulid().toLowerCase(),
     userId: user.id,
-    actingRole: user.isSuperAdmin ? "super_admin" : "user",
+    actingRole: standing.isSuperAdmin ? "super_admin" : "user",
     action: "auth.login",
     detail: { method: "google" },
   });
   // Arrived from an invite link: back to that invite, now signed in, where
   // accepting it adds the membership and nothing else (#1400 step 5).
   const fromInvite = pending.invite ? `/invite/${pending.invite}` : null;
-  const target = safeNextPath(pending.next, origin) ?? fromInvite ?? (await landingPath(user));
-  return { target, sessionToken };
+  const landing = standing.staffSession
+    ? "/admin"
+    : await landingPath({ id: user.id, isSuperAdmin: standing.isSuperAdmin });
+  const target = safeNextPath(pending.next, origin) ?? fromInvite ?? landing;
+  if (!standing.staffSession) return { target, sessionToken };
+  return { target, sessionToken, sessionMaxAgeSeconds: STAFF_SESSION_MS / 1000 };
 }
 
 function withQuery(path: string, name: string, value: string, origin: string): string {

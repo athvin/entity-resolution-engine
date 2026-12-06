@@ -7,7 +7,7 @@ import { operatorFetch } from "@/lib/bff/admin";
 import { BffFailure } from "@/lib/bff/proxy";
 import { db, schema } from "@/lib/db";
 import { env } from "@/lib/env";
-import { isStaffAccount } from "./first-signin";
+import { isStaffAccount } from "./staff";
 import type { PendingIdentity } from "./pending-identity";
 import { isUsableSlug, slugFor } from "./workspace-slug";
 
@@ -75,7 +75,8 @@ async function suggestionFor(slug: string): Promise<string | null> {
 
 /** Refuse anything the router would not have sent to /welcome. */
 async function assertFounder(identity: PendingIdentity): Promise<void> {
-  if (isStaffAccount(identity, env().ERWEB_STAFF_GOOGLE_DOMAIN)) {
+  // A pending identity is only ever sealed from verified claims (#1400).
+  if (isStaffAccount({ ...identity, emailVerified: true }, env().ERWEB_STAFF_GOOGLE_DOMAIN)) {
     throw new BffFailure(403, "forbidden", "staff accounts do not found workspaces");
   }
   const database = await db();

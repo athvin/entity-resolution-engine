@@ -35,6 +35,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
 
   let target: string;
   let sessionToken: string | undefined;
+  let sessionMaxAgeSeconds: number | undefined;
   let pendingIdentity: string | undefined;
   if (!outcome.ok) {
     await writeAnonymousAudit(
@@ -51,7 +52,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
       origin,
     ));
   } else {
-    ({ target, sessionToken, pendingIdentity } = await signInWithGoogle(
+    ({ target, sessionToken, sessionMaxAgeSeconds, pendingIdentity } = await signInWithGoogle(
       outcome.claims,
       outcome.pending,
       origin,
@@ -61,7 +62,9 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
 
   const response = redirectWithinApp(target);
   clearAttemptCookie(response);
-  if (sessionToken) response.cookies.set(SESSION_COOKIE, sessionToken, sessionCookieOptions());
+  if (sessionToken) {
+    response.cookies.set(SESSION_COOKIE, sessionToken, sessionCookieOptions(sessionMaxAgeSeconds));
+  }
   // Always replaced: a held identity from an earlier attempt must not outlive
   // this one and be read by /join or /welcome as if it were the new account.
   response.cookies.set(
