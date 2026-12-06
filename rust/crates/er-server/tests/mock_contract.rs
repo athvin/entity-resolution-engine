@@ -174,7 +174,10 @@ fn parse_mock(src: &str) -> MockParse {
             // The server accepts the BFF's `{id}:action` spelling by rewriting it
             // before routing, so normalize through the real rule.
             let shape = er_server::rewrite_action_path(&shape).unwrap_or(shape);
-            routes.entry(shape).or_default().extend(methods.iter().cloned());
+            routes
+                .entry(shape)
+                .or_default()
+                .extend(methods.iter().cloned());
         }
     }
 
@@ -351,7 +354,10 @@ fn the_parser_names_a_call_site_it_cannot_read() {
         [
             // The appended lines start at `lines + 1`: the fixture opens
             // with a newline, so `lines()` counts one empty line first.
-            format!("line {}: a guard whose statement checks no `req.method`", lines + 3),
+            format!(
+                "line {}: a guard whose statement checks no `req.method`",
+                lines + 3
+            ),
             format!(
                 "line {}: a `.exec(path)` the parser cannot read as a guard",
                 lines + 1
