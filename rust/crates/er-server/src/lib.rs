@@ -946,6 +946,21 @@ struct OrgProvisioned {
     admin_key: String,
 }
 
+/// `POST /v1/orgs` replayed for an org whose provisioning already finished:
+/// the org as it is (#1732). Nothing was written, so no admin key is minted.
+/// The first call's key was the one-time key, and a lost one is replaced by
+/// issuing a new key, not by re-provisioning.
+#[derive(Serialize, utoipa::ToSchema)]
+struct OrgAlreadyProvisioned {
+    name: String,
+    tenant: Option<String>,
+    /// The default dataset's active config version.
+    config_version: Option<i64>,
+    state: &'static str,
+    /// The provision job that finished the org, when it was auto-provisioned.
+    job_id: Option<String>,
+}
+
 /// An org registered without auto-provisioning: the other body of `POST /v1/orgs`.
 #[derive(Serialize, utoipa::ToSchema)]
 struct OrgCreated {
@@ -1056,26 +1071,56 @@ async fn provision_org(
         Ok(c) => c,
         Err(r) => return *r,
     };
-    // `POST /v1/orgs` is an upsert, and a replay is answered as the first call
-    // was. A replay asking for the OTHER type cannot be: the default dataset's
+    // `POST /v1/orgs` may be replayed: an operator retrying a timed-out create,
+    // a founder's "Try again". What a replay does depends on how far the first
+    // call got, and every branch is decided before anything is written:
+    //
+    // - **no org**: the first call never committed, so this is the first call.
+    // - **`active`**: provisioning finished. The org is answered AS IT IS (200,
+    //   `OrgAlreadyProvisioned`), with no write at all (#1732). The replay used
+    //   to step it back to `provisioning`, where nothing ever promotes it
+    //   again because the provision job it re-enqueued had already succeeded.
+    //   It also re-published the starter over the tenant's config, minted
+    //   another admin key and rewrote the workspace.
+    // - **`provisioning`**: a partial or failed first attempt, or one still in
+    //   flight. The replay resumes it: the steps below are idempotent, a
+    //   starter already published is not published again, a fresh admin key is
+    //   issued (the first call's answer may never have arrived), and a
+    //   provision job that FAILED is retried rather than handed back.
+    // - **`suspended` / `purging`**: refused (409). Provisioning must not
+    //   resurrect an org an operator stopped, nor mint a key for one being
+    //   purged.
+    //
+    // A replay asking for the OTHER type is refused too: the default dataset's
     // type is fixed for its life, and re-publishing the other starter over it
-    // would leave a config that every later publish refuses. Checked before
-    // anything is written, so a refused replay changes nothing.
+    // would leave a config that every later publish refuses.
     match pg::get_org(&client, name).await {
-        Ok(Some(existing)) => match pg::get_dataset(&client, &existing.id, "default").await {
-            Ok(Some(ds)) if ds.entity_type != wanted => {
-                return detail_err(
-                    StatusCode::CONFLICT,
-                    format!(
-                        "org '{name}' already exists with a `{}` default dataset; it cannot be \
-                         provisioned again as `{wanted}`",
-                        ds.entity_type
-                    ),
-                );
+        Ok(Some(existing)) => {
+            match pg::get_dataset(&client, &existing.id, "default").await {
+                Ok(Some(ds)) if ds.entity_type != wanted => {
+                    return detail_err(
+                        StatusCode::CONFLICT,
+                        format!(
+                            "org '{name}' already exists with a `{}` default dataset; it cannot \
+                             be provisioned again as `{wanted}`",
+                            ds.entity_type
+                        ),
+                    );
+                }
+                Ok(_) => {}
+                Err(e) => return pg_err(e),
             }
-            Ok(_) => {}
-            Err(e) => return pg_err(e),
-        },
+            match existing.state.as_str() {
+                "active" => return already_provisioned(&client, &plan, &existing).await,
+                "provisioning" => {}
+                other => {
+                    return detail_err(
+                        StatusCode::CONFLICT,
+                        format!("org '{name}' is {other}; it cannot be provisioned again"),
+                    );
+                }
+            }
+        }
         Ok(None) => {}
         Err(e) => return pg_err(e),
     }
@@ -1100,8 +1145,8 @@ async fn provision_org(
     }
     // `upsert_byo` inserts `active`; a provisioned tenant is not usable until
     // its lake exists, so step it back to `provisioning` and let the job
-    // promote it. Expected-state guarded, so a replay of this call on an
-    // already-active tenant leaves it alone.
+    // promote it. Only a freshly inserted row is `active` here: a replay on an
+    // active org returned above, and one on a provisioning org is a no-op.
     let _ = pg::set_org_state(&client, name, "provisioning", "active").await;
 
     let org_row = match pg::get_org(&client, name).await {
@@ -1130,19 +1175,31 @@ async fn provision_org(
 
     // The starter config as version 1, published so the tenant has an active
     // config from the start — the wizard and the upload path both require one.
+    // A resumed provisioning whose first attempt got this far keeps the
+    // version it published rather than stacking another copy of the starter.
+    let already = match ds.as_deref() {
+        Some(ds_id) => match pg::get_dataset_by_id(&client, ds_id).await {
+            Ok(row) => row.and_then(|d| d.active_config_version),
+            Err(e) => return pg_err(e),
+        },
+        None => None,
+    };
     let hash = config_hash(&config);
-    let version = match pg::create_config_version(
-        &client,
-        &org_row.id,
-        ds.as_deref(),
-        &yaml,
-        &hash,
-        &principal.actor,
-    )
-    .await
-    {
-        Ok(v) => v,
-        Err(e) => return pg_err(e),
+    let version = match already {
+        Some(v) => v,
+        None => match pg::create_config_version(
+            &client,
+            &org_row.id,
+            ds.as_deref(),
+            &yaml,
+            &hash,
+            &principal.actor,
+        )
+        .await
+        {
+            Ok(v) => v,
+            Err(e) => return pg_err(e),
+        },
     };
     if let Err(e) = provision::create_workspace(&plan, &template) {
         return detail_err(StatusCode::INTERNAL_SERVER_ERROR, e);
@@ -1155,7 +1212,9 @@ async fn provision_org(
             "the default dataset was just converged yet cannot be read back",
         );
     };
-    if let Err(e) = pg::publish_config_version(&client, name, ds_id, version, Some("C"), true).await
+    if already.is_none()
+        && let Err(e) =
+            pg::publish_config_version(&client, name, ds_id, version, Some("C"), true).await
     {
         return pg_err(e);
     }
@@ -1165,22 +1224,38 @@ async fn provision_org(
         Err(e) => return pg_err(e),
     };
 
-    let idem = format!("provision:{name}");
-    // Org-level by design: the provision job creates the tenant itself.
-    let job = match pg::enqueue(
-        &client,
-        &org_row.id,
-        None,
-        "provision",
-        0,
-        Some(&idem),
-        None,
-        principal.provenance(),
-    )
-    .await
-    {
+    // Org-level by design: the provision job creates the tenant itself. A
+    // replay hands back the job already under way (the idempotency key), but
+    // a FAILED or canceled one is retried under a key naming the attempt it
+    // follows, because handing it back would leave the org provisioning for
+    // good. A replay of that replay then finds the retry.
+    let latest = match latest_provision_job(&client, &org_row.id).await {
         Ok(job) => job,
         Err(e) => return pg_err(e),
+    };
+    let job = match latest {
+        Some(job) if !matches!(job.state.as_str(), "failed" | "canceled") => job,
+        latest => {
+            let idem = match &latest {
+                Some(failed) => format!("provision:{name}:after:{}", failed.id),
+                None => format!("provision:{name}"),
+            };
+            match pg::enqueue(
+                &client,
+                &org_row.id,
+                None,
+                "provision",
+                0,
+                Some(&idem),
+                None,
+                principal.provenance(),
+            )
+            .await
+            {
+                Ok(job) => job,
+                Err(e) => return pg_err(e),
+            }
+        }
     };
     let _ = pg::audit(
         &client,
@@ -1206,6 +1281,46 @@ async fn provision_org(
             job_id: job.id,
             admin_key_id,
             admin_key,
+        }),
+    )
+        .into_response()
+}
+
+/// The org's newest `provision` job, if it has one.
+async fn latest_provision_job(
+    client: &tokio_postgres::Client,
+    org_id: &str,
+) -> Result<Option<Job>, tokio_postgres::Error> {
+    // Newest first; org-level jobs carry no dataset.
+    Ok(pg::list_jobs(client, org_id)
+        .await?
+        .into_iter()
+        .find(|j| j.kind == "provision" && j.dataset_id.is_none()))
+}
+
+/// The answer to a replay of `POST /v1/orgs` for an org that is already
+/// active: read-only.
+async fn already_provisioned(
+    client: &tokio_postgres::Client,
+    plan: &provision::Plan,
+    org: &pg::OrgDetail,
+) -> axum::response::Response {
+    let config_version = match pg::get_dataset(client, &org.id, "default").await {
+        Ok(ds) => ds.and_then(|d| d.active_config_version),
+        Err(e) => return pg_err(e),
+    };
+    let job_id = match latest_provision_job(client, &org.id).await {
+        Ok(job) => job.map(|j| j.id),
+        Err(e) => return pg_err(e),
+    };
+    (
+        StatusCode::OK,
+        Json(OrgAlreadyProvisioned {
+            name: org.name.clone(),
+            tenant: plan.tenant.clone(),
+            config_version,
+            state: "active",
+            job_id,
         }),
     )
         .into_response()
@@ -5794,7 +5909,7 @@ async fn dataset_job(
     org_id: &str,
     dataset_id: &str,
     job_id: &str,
-) -> Result<Option<er_entities::job::Job>, tokio_postgres::Error> {
+) -> Result<Option<Job>, tokio_postgres::Error> {
     Ok(pg::get_job(client, org_id, job_id)
         .await?
         .filter(|job| job.dataset_id.as_deref().is_none_or(|id| id == dataset_id)))
