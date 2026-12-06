@@ -472,6 +472,17 @@ jobs:
       - name: CI selection, setup and measurement self-tests
         working-directory: ${{ github.workspace }}
         run: python3 -m unittest discover -s scripts/ci -p 'test_ci_*.py'
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: 22
+      - name: the deploy probe still sees, and still judges
+        # The dev deploy runs this same self-test before it launches the probe
+        # (#1578) and records a failure as a broken probe, so a change that
+        # breaks it would first show as a red deploy AFTER the merge. Here it
+        # fails the pull request instead. Ungated, because the probe's files
+        # are scripts that `detect` does not count as code.
+        working-directory: ${{ github.workspace }}
+        run: node --test scripts/ci/deploy-probe.test.mjs
       - name: the `detect` path classifier still classifies
         # Lives in this job because it must be UNGATED. `detect` decides whether
         # the compile jobs run, so a test for it placed in a job that `detect`

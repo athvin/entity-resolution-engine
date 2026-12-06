@@ -135,9 +135,16 @@ jobs:
     permissions:
       contents: read
       id-token: write # OIDC exchange for er-ci-deploy-dev
+      # The deploy probe's verdict reads whether each known-gap ticket is
+      # still open (scripts/ci/deploy-probe.sh stop).
+      issues: read
     env:
       CI_NAMESPACE: ci
       CLUSTER: er-dev
+      # The deploy probe (#1578) can never fail a deploy step: launch, wait
+      # and mark record their failures, and only "Deploy probe verdict" fails.
+      # See "Start the deploy probe".
+      DEPLOY_PROBE_SOFT: "1"
       # The cost roll-up CronJob (#667); its IAM exists only for dev's `ci`.
       COST_ROLL: "true"
       AWS_REGION: us-east-2
@@ -187,6 +194,28 @@ jobs:
         run: bash scripts/ci/install-helm.sh
       - name: kubeconfig
         run: aws eks update-kubeconfig --name "$CLUSTER" --region "$AWS_REGION"
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          # The deploy probe's self-test and verdict run on the runner (the
+          # probe itself runs in the cluster, in er-web's image). Pinned to the
+          # frontend's engine (`node >=22`) rather than whatever the runner
+          # image ships.
+          node-version: 22
+      - name: Start the deploy probe
+        # #1578: an in-cluster Job that measures what a customer sees across
+        # this deploy. Every request is a fresh connection through the live
+        # Services, one slow export download is held open, and small runs go
+        # back to back. "Deploy probe verdict" judges it at the end of the job.
+        # It is launched here, before anything below touches the namespace, so
+        # the provisioning and chart steps are measured too; its setup runs
+        # while they do.
+        #
+        # DEPLOY_PROBE_SOFT (job env) means a failure to launch, wait or mark
+        # is recorded and the deploy goes on. A broken probe must not hold
+        # back the release that fixes it, and the verdict step still fails.
+        # The mechanics are in the header of scripts/ci/deploy-probe.sh.
+        id: probe
+        run: bash scripts/ci/deploy-probe.sh launch
       - name: Provision the namespace's EFS access point and secrets
         # Same script `make dev-up` uses, so CI and a human provision a
         # namespace identically rather than by two drifting paths. Idempotent:
@@ -250,11 +279,22 @@ jobs:
         id: colour
         run: bash scripts/ci/deploy-read-colour.sh
 
+      - name: Wait for the deploy probe
+        # Phase 1 must not begin before the probe is measuring, or the window
+        # opens late. Setup (the canary org, its seed, a fresh export) takes
+        # about a minute once the org exists. 15 minutes is the cold bound,
+        # and past it the probe is recorded as broken, not waited on.
+        env:
+          SETUP_TIMEOUT: "900"
+        run: bash scripts/ci/deploy-probe.sh wait
+
       - name: Deploy the inactive colour
         # Phase 1 of the cutover: traffic does NOT move here. The schema gate
         # is the `er-schema-migrate` helm hook, and the live colour is pinned
         # to what it already serves — both explained in
-        # scripts/ci/deploy-inactive-colour.sh with the code.
+        # scripts/ci/deploy-inactive-colour.sh with the code. Every phase from
+        # here on is marked on the deploy probe, so its verdict can place each
+        # failure in the phase it happened in.
         env:
           LIVE: ${{ steps.colour.outputs.live }}
           TARGET: ${{ steps.colour.outputs.target }}
@@ -265,7 +305,9 @@ jobs:
           NEW_WEB: ${{ steps.digests.outputs.er_web }}
           FS: ${{ steps.env.outputs.fs }}
           AP: ${{ steps.env.outputs.ap }}
-        run: bash scripts/ci/deploy-inactive-colour.sh
+        run: |
+          bash scripts/ci/deploy-probe.sh mark deploy-inactive
+          bash scripts/ci/deploy-inactive-colour.sh
 
       - name: Say why the deploy failed
         # A failed helm hook's job outlives the rollback until the next deploy
@@ -284,12 +326,16 @@ jobs:
         if: steps.colour.outputs.first != 'true'
         env:
           TARGET: ${{ steps.colour.outputs.target }}
-        run: bash scripts/ci/deploy-smoke-preview.sh
+        run: |
+          bash scripts/ci/deploy-probe.sh mark smoke
+          bash scripts/ci/deploy-smoke-preview.sh
 
       - name: Cut over
         # Phase 2: stage ALB target health where configured, then verify
         # public readiness before retirement. Failure restores the old colour;
-        # selector-only upgrades do not repeat the migration hooks.
+        # selector-only upgrades do not repeat the migration hooks. The probe's
+        # `flip` (or `flip-back`) mark is made inside deploy-cutover.py, at the
+        # selector change itself.
         if: steps.colour.outputs.first != 'true'
         env:
           LIVE: ${{ steps.colour.outputs.live }}
@@ -300,17 +346,41 @@ jobs:
           NEW_WEB: ${{ steps.digests.outputs.er_web }}
           FS: ${{ steps.env.outputs.fs }}
           AP: ${{ steps.env.outputs.ap }}
-        run: bash scripts/ci/deploy-cutover.sh
+        run: |
+          bash scripts/ci/deploy-probe.sh mark cutover
+          bash scripts/ci/deploy-cutover.sh
 
       - name: Retire the old colour
         # Phase 3, and the one step deliberately NOT --atomic-coupled to the
         # cutover. Why that is the harmless direction, and why the Deployment
         # is scaled to zero rather than deleted, is in
         # scripts/ci/deploy-retire-colour.sh.
+        id: retire
         if: steps.colour.outputs.first != 'true'
         env:
           LIVE: ${{ steps.colour.outputs.live }}
-        run: bash scripts/ci/deploy-retire-colour.sh
+        run: |
+          bash scripts/ci/deploy-probe.sh mark retire
+          bash scripts/ci/deploy-retire-colour.sh
+
+      - name: Deploy probe verdict
+        # #1578. Waits for the retired colour's pod to be gone, plus a short
+        # settle, so a download the retire cut is seen as cut. Then it stops
+        # the probe, writes its verdict to this job's summary, and FAILS the
+        # job on any failure that no open known-gap ticket covers
+        # (KNOWN_GAPS in scripts/ci/deploy-probe.mjs: excused only while the
+        # ticket is open, so a fix that did not hold turns this red). A probe
+        # that could not run, or a missed phase mark, fails it too.
+        #
+        # It runs after a failed deploy as well. The verdict then says what
+        # customers saw while it failed, and the probe Job must not outlive
+        # the run.
+        if: always() && steps.probe.outcome != 'skipped'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RETIRED_COLOUR: ${{ steps.retire.outcome == 'success' && steps.colour.outputs.live || '' }}
+          STOP_TIMEOUT: "900"
+        run: bash scripts/ci/deploy-probe.sh stop
 
   deploy-prod:
     name: deploy prod (app namespace)
