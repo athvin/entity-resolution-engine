@@ -107,9 +107,36 @@ describe("the brief's Professional cases (A = $4,500)", () => {
   });
 });
 
+describe("the free plan comes first (#1632)", () => {
+  it.each([1, 150, PRICING_CONFIG.FREE_PLAN_RECORDS])(
+    "%i records is free, whatever the term or support",
+    (records) => {
+      for (const term of ["monthly", "yearly", "twoYear", "threeYear"] as const) {
+        expect(calculate({ records, term, support: true })).toEqual({
+          status: "free",
+          records,
+          capRecords: PRICING_CONFIG.FREE_PLAN_RECORDS,
+          selected: term,
+        });
+      }
+    },
+  );
+
+  it("the first record past it is priced at the first paid tier", () => {
+    const result = priced(
+      calculate({ records: PRICING_CONFIG.FREE_PLAN_RECORDS + 1, term: "yearly", support: false }),
+    );
+    expect(result.tier.name).toBe("Standard");
+  });
+
+  it("is the server's free plan: 200 records", () => {
+    expect(PRICING_CONFIG.FREE_PLAN_RECORDS).toBe(200);
+  });
+});
+
 describe("tier selection, with inclusive boundaries", () => {
   it.each([
-    [1, "Standard"],
+    [201, "Standard"],
     [250_000, "Standard"],
     [300_000, "Standard"],
     [300_001, "Professional"],
@@ -291,9 +318,10 @@ describe("the logarithmic slider", () => {
 });
 
 describe("the reference grid", () => {
-  it("lists every tier and the 5M, 10M and 25M examples", () => {
+  it("lists the free plan first, every tier and the 5M, 10M and 25M examples", () => {
     const rows = referenceGrid({ support: false, metric: "perYear" });
     expect(rows.map((r) => r.label)).toEqual([
+      "Free",
       "Standard",
       "Professional",
       "Enterprise",
@@ -301,7 +329,12 @@ describe("the reference grid", () => {
       "10M records",
       "25M records",
     ]);
-    expect(rows[1]?.cells).toEqual({
+    expect(rows[0]).toEqual({
+      label: "Free",
+      records: PRICING_CONFIG.FREE_PLAN_RECORDS,
+      cells: { monthly: 0, yearly: 0, twoYear: 0, threeYear: 0 },
+    });
+    expect(rows[2]?.cells).toEqual({
       monthly: 540_000,
       yearly: 450_000,
       twoYear: 450_000,
@@ -311,16 +344,18 @@ describe("the reference grid", () => {
 
   it("shows 'Contact us' (null) for custom rows while estimates are off", () => {
     const rows = referenceGrid({ support: false, metric: "dueAtSignup" });
-    expect(rows[3]?.cells.yearly).toBeNull();
+    expect(rows[4]?.cells.yearly).toBeNull();
     const shown = referenceGrid({ support: false, metric: "dueAtSignup" }, WITH_ESTIMATE);
-    expect(shown[5]?.cells.yearly).toBe(2_400_000);
+    expect(shown[6]?.cells.yearly).toBe(2_400_000);
   });
 
   it("respects the support toggle and the chosen metric", () => {
     const due = referenceGrid({ support: true, metric: "dueAtSignup" });
-    expect(due[1]?.cells.monthly).toBe(96_750);
+    expect(due[2]?.cells.monthly).toBe(96_750);
     const month = referenceGrid({ support: true, metric: "perMonth" });
-    expect(month[1]?.cells.monthly).toBe(51_750);
+    expect(month[2]?.cells.monthly).toBe(51_750);
+    // The free row stays free with support on: there is nothing to add it to.
+    expect(due[0]?.cells.monthly).toBe(0);
   });
 });
 

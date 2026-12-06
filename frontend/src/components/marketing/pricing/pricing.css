@@ -23,6 +23,45 @@
   line-height: 1.6;
 }
 
+/* The free account (#1632): said before any price, in one band. */
+.pricing-free {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px 32px;
+  margin-bottom: 40px;
+  padding: 24px;
+  border: 1px solid var(--border);
+  border-radius: calc(var(--radius) + 4px);
+}
+.pricing-free > div {
+  max-width: 640px;
+}
+/* Whole-pixel line heights throughout: this band sits above the records
+   figure, and a fractional height here put the figure at a fractional y,
+   which made its element baseline round to 262px or 263px from run to run. */
+.pricing-free .story-eyebrow {
+  line-height: 16px;
+}
+.pricing-free h2 {
+  margin: 10px 0 8px;
+  font-size: 28px;
+  font-weight: 500;
+  letter-spacing: -0.03em;
+  line-height: 34px;
+}
+.pricing-free p:last-child {
+  font-size: 16px;
+  line-height: 24px;
+}
+@media (max-width: 640px) {
+  .pricing-free h2 {
+    font-size: 22px;
+    line-height: 28px;
+  }
+}
+
 .pricing-calculator {
   display: grid;
   grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);

@@ -44,6 +44,14 @@ or seat returns to user-facing copy or the pricing code.
 Its `EXCEPTIONS` list, at the top of that file, is where a deliberate
 exception goes, with the reason.
 
+## The free plan comes first
+
+A record count at or under `FREE_PLAN_RECORDS` is `{ status: "free" }` from
+`calculate`, before any tier is looked up: no price, no card, the way in is
+`SIGNUP_ENTRY_PATH` (an app route, so the static preview links it absolutely). `referenceGrid` lists it as its first row, at $0 on every
+term. It is not one of `tiers`, so the paid tiers, the records ruler and home's
+price crescendo are unchanged by it (#1632).
+
 ## Changing a price
 
 Edit `PRICING_CONFIG` in `config.ts`, then run
@@ -65,6 +73,7 @@ there. That is intended: a price change should be a reviewed diff.
 | Where estimates stop ("Contact sales") | `MAX_ESTIMATE_RECORDS`                                              |
 | Footnote figures                       | `SOFT_BUFFER_BP`                                                    |
 | The free plan's records (200)          | `FREE_PLAN_RECORDS`, and er-server's constant of the same name      |
+| The free account's link ("Start free") | `SIGNUP_ENTRY_PATH` in `src/lib/site/routes.ts`                     |
 | Sales link                             | `SALES_URL` (the demo button uses `DEMO_PATH` from `site-links.ts`) |
 
 ## Flags

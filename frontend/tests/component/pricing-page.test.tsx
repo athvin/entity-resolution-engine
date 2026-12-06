@@ -26,6 +26,38 @@ describe("the /pricing page", () => {
     expect(screen.getByTestId("pricing-selected")).toHaveTextContent("$4,500");
   });
 
+  it("says first that an account is free, with up to 200 records, and links to signup", () => {
+    render(<PricingPage />);
+    const line = screen.getByTestId("pricing-free-line");
+    expect(within(line).getByRole("heading", { level: 2 })).toHaveTextContent(
+      "Create an account free — your first 200 records are on us.",
+    );
+    expect(line).toHaveTextContent("needs no card");
+    expect(screen.getByTestId("pricing-start-free")).toHaveAttribute(
+      "href",
+      "/login?intent=signup",
+    );
+    // Said before any price: the free line precedes the calculator in the page.
+    const calculator = screen.getByTestId("pricing-calculator");
+    expect(
+      line.compareDocumentPosition(calculator) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
+
+  it("prices a count at or under 200 records as Free, and 201 as Standard", () => {
+    render(<PricingPage />);
+    const input = screen.getByTestId("pricing-records");
+    fireEvent.change(input, { target: { value: "150" } });
+    expect(screen.getByTestId("pricing-free")).toHaveTextContent("Up to 200 records at no cost");
+    expect(within(screen.getByTestId("pricing-free")).getByRole("link")).toHaveAttribute(
+      "href",
+      "/login?intent=signup",
+    );
+    fireEvent.change(input, { target: { value: "201" } });
+    expect(screen.queryByTestId("pricing-free")).toBeNull();
+    expect(screen.getByTestId("pricing-tier")).toHaveTextContent("Standard");
+  });
+
   it("re-prices as the record count changes, and flags bad input inline", () => {
     render(<PricingPage />);
     const input = screen.getByTestId("pricing-records");
