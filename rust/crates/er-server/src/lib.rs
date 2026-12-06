@@ -10898,7 +10898,7 @@ const RESOLVE_SESSIONS_MAX: usize = 32;
 
 /// Whether a resolve session may be kept open between requests: only over a
 /// catalog many processes can hold at once: Postgres, which every deployed lake
-/// uses (`ducklake:postgres:…` from provisioning, or a bare `postgres:`). A DuckDB-file catalog takes a process-wide lock, so a cached session
+/// uses (`postgres:` + the libpq DSN, which is what provisioning writes since #1796; or `ducklake:postgres:`). A DuckDB-file catalog takes a process-wide lock, so a cached session
 /// would shut the run that writes the lake out ("open lake: database error");
 /// such a lake opens per request, as before.
 fn resolve_session_cacheable(env: &Value) -> bool {
@@ -10920,6 +10920,10 @@ mod resolve_session_tests {
         let env = |catalog: &str| serde_json::json!({ "ER_LAKE_CATALOG": catalog });
         assert!(resolve_session_cacheable(&env(
             "postgres:dbname=lake host=pg"
+        )));
+        // What Postgres-mode provisioning writes since #1796.
+        assert!(resolve_session_cacheable(&env(
+            "postgres:postgresql://u:p@pg:5432/er_t_acme?sslmode=require"
         )));
         // What provisioning actually writes. #1476 missed it, so er-dev never
         // cached (#1429).

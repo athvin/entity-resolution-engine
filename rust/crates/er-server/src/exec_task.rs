@@ -707,6 +707,16 @@ fn open_order_session(order: &WorkOrder) -> Result<dedupe_core::Session, String>
     let data_path = order.lake_env["ER_LAKE_DATA_PATH"]
         .as_str()
         .ok_or("the work order's lake env is missing ER_LAKE_DATA_PATH")?;
+    // A named dataset in a Postgres catalog shares its org's database and is
+    // separated from the other datasets ONLY by this schema
+    // (`provision::Profile::plan_dataset`). The read path (`read.rs`) and the
+    // CLI already pass it; without it here a task pod attached the DEFAULT
+    // dataset's metadata under this dataset's data path, and DuckLake refused
+    // the mismatch, so a Postgres-mode dataset could not run a task (#1796).
+    let metadata_schema = order.lake_env["ER_LAKE_CATALOG_SCHEMA"]
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned);
     let mut options = dedupe_core::session::SessionOptions::deterministic().with_baked_extensions();
     if let Some(threads) = env_var("ER_DUCKDB_THREADS").and_then(|v| v.parse::<u32>().ok()) {
         options = options.with_threads(threads);
@@ -720,6 +730,7 @@ fn open_order_session(order: &WorkOrder) -> Result<dedupe_core::Session, String>
         .attach_ducklake(&dedupe_core::session::ducklake::DuckLakeConfig {
             metadata: catalog.to_string(),
             data_path: Some(data_path.to_string()),
+            metadata_schema,
             ..dedupe_core::session::ducklake::DuckLakeConfig::default()
         })
         .map_err(|e| format!("open lake: {e:#}"))?;

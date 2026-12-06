@@ -1082,7 +1082,10 @@ pub(crate) async fn drop_tenant_database(maint_dsn: &str, database: &str) -> Res
 /// [`crate::provision::dataset_schema`], folded to `[a-z0-9_]`, and quoted
 /// anyway.
 pub(crate) async fn drop_catalog_schema(catalog_dsn: &str, schema: &str) -> Result<(), String> {
-    let client = pg::connect(catalog_dsn).await.map_err(|e| {
+    // The org env holds the catalog in the form DuckLake attaches
+    // (`postgres:` + the DSN, #1796); tokio-postgres takes the DSN alone.
+    let dsn = crate::provision::catalog_connection_dsn(catalog_dsn);
+    let client = pg::connect(dsn).await.map_err(|e| {
         format!(
             "connect to the tenant catalog: {}",
             crate::errfmt::chain(&e)
