@@ -131,6 +131,24 @@ function optionNote(option: OptionResult): string {
   return `${billing} ${onboarding} ${support}`;
 }
 
+/** At or under the free plan's records: no price, no card, and the way in. */
+function FreePanel({ capRecords }: { capRecords: number }) {
+  return (
+    <div className="pricing-contact" data-testid="pricing-free">
+      <p className="pricing-tier-name" data-testid="pricing-tier">
+        Free
+      </p>
+      <p className="story-muted">
+        Up to {formatRecords(capRecords)} records at no cost, with no card. Create an account to
+        start.
+      </p>
+      <Button asChild className="mt-4">
+        <Link href={CONFIG.FREE_SIGNUP_URL}>Start free</Link>
+      </Button>
+    </div>
+  );
+}
+
 function ContactPanel({ title, body }: { title: string; body: string }) {
   return (
     <div className="pricing-contact" data-testid="pricing-contact">
@@ -149,6 +167,9 @@ function liveSummary(result: Calculation | null): string {
     return `Above ${formatRecords(CONFIG.MAX_ESTIMATE_RECORDS)} records: contact sales.`;
   }
   if (result.status === "contact-us") return "Contact us for pricing at this record count.";
+  if (result.status === "free") {
+    return `Free: up to ${formatRecords(result.capRecords)} records, no card.`;
+  }
   const o = result.options[result.selected];
   return `${result.tier.name}, ${TERM_LABELS[result.selected]}: ${formatUsd(
     o.perYearCents,
@@ -288,6 +309,7 @@ export function PricingCalculator() {
           {liveSummary(result)}
         </p>
         {!result && <p className="story-muted">Enter a record count to see pricing.</p>}
+        {result?.status === "free" && <FreePanel capRecords={result.capRecords} />}
         {result?.status === "contact-sales" && (
           <ContactPanel
             title="Contact sales"

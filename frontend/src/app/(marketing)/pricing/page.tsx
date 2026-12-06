@@ -13,6 +13,7 @@ import {
 import { PRICING_CONFIG } from "@/lib/pricing/config";
 import { canonicalUrl } from "@/lib/site/routes";
 import { PricingCalculator } from "@/components/marketing/pricing/pricing-calculator";
+import { FreeAccountLine } from "@/components/marketing/pricing/free-account";
 import { RecordsPool } from "@/components/marketing/pricing/records-pool";
 import "@/components/marketing/pricing/pricing.css";
 import { MarketingCut } from "@/components/marketing/cut";
@@ -39,10 +40,10 @@ export const metadata: Metadata = {
 };
 
 /**
- * The tiers' annual list prices, as the page's own table shows them (cents to
- * dollars). Built from PRICING_CONFIG, so the offer cannot drift from the page.
+ * The annual list prices the page shows, free plan first (#1632), in dollars.
+ * Built from PRICING_CONFIG, so the offer cannot drift from the page.
  */
-const annual = PRICING_CONFIG.tiers.map((t) => t.annualCents / 100);
+const annual = [0, ...PRICING_CONFIG.tiers.map((t) => t.annualCents / 100)];
 
 /** The page inside its cut: see cut.tsx. */
 export default function PricingPage() {
@@ -82,6 +83,7 @@ function PricingPageContent() {
         <p className="story-muted">{PRICING.intro}</p>
         <LastUpdated iso={PAGE_UPDATED["/pricing"] ?? ""} />
       </header>
+      <FreeAccountLine />
       <RecordsPool />
       <PricingCalculator />
     </div>

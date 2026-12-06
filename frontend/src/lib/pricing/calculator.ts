@@ -56,6 +56,14 @@ export type Calculation =
       competitor: CompetitorComparison | null;
     }
   | {
+      /** At or under the free plan's records (#1632): no price, no card. */
+      status: "free";
+      records: number;
+      /** The free plan's cap, `FREE_PLAN_RECORDS`. */
+      capRecords: number;
+      selected: Term;
+    }
+  | {
       /** Above the largest tier with custom estimates switched off. */
       status: "contact-us";
       records: number;
@@ -234,6 +242,11 @@ export function calculate(
   config: PricingConfig = PRICING_CONFIG,
 ): Calculation {
   assertRecords(records);
+  // The free plan comes before every paid tier: an account holding this many
+  // records costs nothing (er-server enforces the cap, with no buffer).
+  if (records <= config.FREE_PLAN_RECORDS) {
+    return { status: "free", records, capRecords: config.FREE_PLAN_RECORDS, selected: term };
+  }
   if (records > config.MAX_ESTIMATE_RECORDS) {
     return { status: "contact-sales", records, selected: term };
   }
@@ -317,7 +330,14 @@ export function referenceGrid(
     ) as Record<Term, number | null>;
     return { label, records, cells };
   };
+  // Free first: $0 on every term, whatever the metric.
+  const free: GridRow = {
+    label: "Free",
+    records: config.FREE_PLAN_RECORDS,
+    cells: Object.fromEntries(TERMS.map((t) => [t, 0])) as Record<Term, number | null>,
+  };
   return [
+    free,
     ...config.tiers.map((t) => row(t.name, t.maxRecords)),
     ...GRID_CUSTOM_EXAMPLES.map((r) => row(`${formatCompactRecords(r)} records`, r)),
   ];

@@ -96,11 +96,12 @@ export const PRICING_CONFIG = {
   DEFAULT_RECORDS: 750_000,
 
   /**
-   * Calls to action. There is no self-serve sign-up (accounts are created by
-   * invitation), so the primary action books a demo rather than promising a
-   * trial nothing can start.
+   * Calls to action. The free account starts at the front door: Google
+   * sign-up (#1403, live in production with #1408) founds a workspace on the
+   * free plan. Larger volumes still book a demo or talk to sales.
    */
   SALES_URL: "mailto:sales@dupezero.com",
+  FREE_SIGNUP_URL: "/login?intent=signup",
 
   /** Footnote figures. */
   SOFT_BUFFER_BP: 1_000,
@@ -109,8 +110,8 @@ export const PRICING_CONFIG = {
    * The free plan (#1619): records a workspace on it may hold, with no soft
    * buffer — the next delivery is refused. er-server enforces it as
    * `FREE_PLAN_RECORDS` (rust/crates/er-server/src/lib.rs), and
-   * tests/unit/free-plan.test.ts holds the two equal. Not on the pricing page
-   * yet (#1632).
+   * tests/unit/free-plan.test.ts holds the two equal. The pricing page offers
+   * it first (#1632): a record count at or under it prices as Free.
    */
   FREE_PLAN_RECORDS: 200,
 
