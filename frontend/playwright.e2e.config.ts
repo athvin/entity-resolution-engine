@@ -2,9 +2,11 @@ import { defineConfig, devices } from "@playwright/test";
 
 /**
  * The full-stack tier ("actually works end to end"): Playwright against the real
- * seeded dev stack. Gated on FRONTEND_E2E=1 (mirrors the server's ERSERVER_E2E
+ * seeded stack — the er-platform chart in a local kind cluster, so jobs really
+ * run (#1761). Gated on FRONTEND_E2E=1 (mirrors the server's ERSERVER_E2E
  * convention) and never runs on the PR path — `make frontend-e2e` is the
- * documented release gate. Requires `make frontend-dev` + `make frontend-seed`.
+ * documented release gate, and it stands the cluster up, seeds it and sets the
+ * environment this file reads (scripts/frontend-dev/fullstack-kind.sh).
  *
  * No visual comparison here (pixels depend on live data); every journey step
  * saves a full-page screenshot via the snap() helper instead.
@@ -48,7 +50,8 @@ export default defineConfig({
     port: 3200,
     reuseExistingServer: true,
     env: {
-      ERSERVER_BASE_URL: "http://localhost:8000",
+      // fullstack-kind.sh points this at the kind cluster's er-api.
+      ERSERVER_BASE_URL: process.env.ERSERVER_BASE_URL ?? "http://localhost:8000",
       ERSERVER_OPERATOR_TOKEN: process.env.ERSERVER_OPERATOR_TOKEN ?? "dev-operator-token",
       ERWEB_DATABASE_URL:
         process.env.ERWEB_DATABASE_URL ?? "postgresql://postgres:er@localhost:5433/postgres",

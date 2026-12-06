@@ -64,7 +64,11 @@ test("unmerge splits a real merged entity through the reconcile pipeline", async
   // Pick a merged group with ≥2 members from the duplicates read model.
   await page.goto(`/${ORG}/${DS}/duplicates`);
   const firstGroup = page.getByTestId("duplicate-groups").locator("a").first();
-  await expect(firstGroup).toBeVisible();
+  // The first hit of /duplicates on a fresh `next start`, over a real lake read:
+  // it missed the default 5 s once on a loaded laptop and once on a clean CI
+  // runner, and passed in other runs (#1761). The cold-route budget
+  // see-your-data gives its first read.
+  await expect(firstGroup).toBeVisible({ timeout: 60_000 });
   await firstGroup.click();
   await expect(page.getByTestId("entity-members")).toBeVisible();
   const memberBoxes = page.locator("[data-testid^=mark-]");
@@ -74,9 +78,13 @@ test("unmerge splits a real merged entity through the reconcile pipeline", async
 
   await memberBoxes.first().check();
   await page.getByTestId("unmerge-button").click();
-  await expect(page.getByTestId("unmerge-status")).toContainText(/unmerge (applied|staged)/, {
-    timeout: 30_000,
-  });
+  // A successful unmerge answers with a RECEIPT that follows its apply job
+  // (#1347, unmerge-receipt.tsx); `unmerge-status` now carries only a refusal.
+  // The functional tier asserts the receipt the same way.
+  await expect(page.getByTestId("unmerge-receipt-text")).toContainText(
+    /never-match rules? (written|wait)|Unmerge staged/,
+    { timeout: 30_000 },
+  );
   await snap(page, "real-unmerge-submitted");
 
   await waitForQuietQueue(page);

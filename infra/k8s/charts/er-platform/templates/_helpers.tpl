@@ -246,6 +246,20 @@ capabilities:
      deployment without AI is a real one — the key is absent, the job refuses
      naming this variable, and nothing else changes. Never in the task
      template, which carries no secret by design. */}}
+{{/* The self-serve provisioning profile (#1722) from `erserver.provision`, a
+     map of variable -> value; nothing when it is empty. On er-api and the
+     dispatcher only: the cron, migrate and task pods never provision. A key
+     outside `ER_PROVISION_*` fails the render rather than shipping. */}}
+{{- define "er-platform.provisionEnv" -}}
+{{- range $name, $value := .Values.erserver.provision }}
+{{- if not (hasPrefix "ER_PROVISION_" $name) }}
+{{- fail (printf "erserver.provision.%s: only ER_PROVISION_* variables belong in the provisioning profile" $name) }}
+{{- end }}
+- name: {{ $name }}
+  value: {{ $value | toString | quote }}
+{{- end }}
+{{- end }}
+
 {{- define "er-platform.anthropicEnv" -}}
 - name: ER_ANTHROPIC_API_KEY
   valueFrom:

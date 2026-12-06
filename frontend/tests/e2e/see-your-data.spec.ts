@@ -33,7 +33,12 @@ test("a steward browses real golden records with provenance and history", async 
   await expect(page).toHaveURL(new RegExp(`/${org}/${DS}/dashboard$`));
 
   await page.goto(`/${org}/${DS}/records`);
-  await expect(page.getByTestId("snapshot-indicator")).toBeVisible();
+  // A cold route over a real lake read, the case the jobs-table wait below
+  // explains: no earlier spec visits /records, so this is its first hit on a
+  // fresh `next start`, and the golden-records page behind it is a real DuckLake
+  // read (~1.2-1.5 s each on kind, measured 2026-12-06). It failed at the
+  // default 5 s on a fresh cluster and passed in 11.7 s warm (#1761).
+  await expect(page.getByTestId("snapshot-indicator")).toBeVisible({ timeout: 60_000 });
   const rows = page.getByTestId("records-list").locator("a");
   await expect(rows.first()).toBeVisible();
   await snap(page, "records-real");
@@ -57,7 +62,13 @@ test("a steward browses real golden records with provenance and history", async 
   // markup carries no text, so the card's whole content was its own title and
   // the failure read as "element not found". The data itself is already in
   // Postgres by the time the seed finishes.
-  await expect(page.getByTestId("jobs-table")).toContainText("run_all", {
+  //
+  // The table shows a job's LABEL, not its kind (`JOB_KIND_LABELS`,
+  // src/lib/domain/run-kinds.ts): `run_all_full` reads "Full re-resolution"
+  // and `run_all_incremental` "Incremental run". This asserted the raw kind
+  // `run_all` until the tier ran again on kind (#1761), after the labels had
+  // replaced it.
+  await expect(page.getByTestId("jobs-table")).toContainText(/Full re-resolution|Incremental run/, {
     timeout: 60_000,
   });
   await expect(page.getByTestId("runs-table")).toContainText("succeeded");

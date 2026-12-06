@@ -59,5 +59,5 @@ so a divergence shows up as a diff in this file:
 | component | `frontend/tests/component/` | `pnpm test` |
 | functional | `frontend/tests/functional/` | `pnpm test:e2e` |
 | driver | `frontend/tests/driver/` | `pnpm test:driver` — needs a real PostgreSQL; outside `vitest.config.ts`'s `include` |
-| e2e | `frontend/tests/e2e/` | `make frontend-e2e` — release gate, needs Docker (~10 min) |
+| e2e | `frontend/tests/e2e/` | `make frontend-e2e` — release gate; the chart in a local kind cluster, needs Docker + kind |
 <!-- END GENERATED: tiers-and-thresholds -->

@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := check
-.PHONY: check-duckfleet-task check-duckfleet-reads check-duckfleet-compat build fmt lint doc test check check-e2e entities-check skills-check agent-bridge-check scripts-home-check workflow-shell-check piped-grep-q-check api-launch-gate-check tf-static-credentials-check frontend frontend-audit frontend-coverage run frontend-dev frontend-e2e frontend-baselines frontend-dev-reset image-api cluster-objects nodepools kind-up kind-down check-kind measure-runner-startup dev-up dev-suspend dev-resume dev-down obs-up clean symposium
+.PHONY: check-duckfleet-task check-duckfleet-reads check-duckfleet-compat build fmt lint doc test check check-e2e entities-check skills-check agent-bridge-check scripts-home-check workflow-shell-check piped-grep-q-check api-launch-gate-check tf-static-credentials-check frontend frontend-audit frontend-coverage run frontend-dev frontend-e2e frontend-e2e-down frontend-baselines frontend-dev-reset image-api cluster-objects nodepools kind-up kind-down check-kind measure-runner-startup dev-up dev-suspend dev-resume dev-down obs-up clean symposium
 
 # --- Rust backend: the application (engine, CLI, control plane) lives in rust/ ---
 #
@@ -192,17 +192,26 @@ frontend-dev:
 	bash scripts/frontend-dev/up.sh
 
 # Seed the demo tenant: org, api keys, published config, base_10 resolved, logins.
-# Needs `make frontend-dev` running in another terminal.
+# Against the HOST stack (`make frontend-dev`), which since #645 runs no job: the
+# seed stops within two minutes and says so. The full-stack tier seeds its kind
+# stack itself (`make frontend-e2e`).
 frontend-seed:
 	@bash -c 'set -euo pipefail; \
 	  export REPO_ROOT="$$PWD"; \
 	  source scripts/frontend-dev/env.sh; \
 	  node frontend/dev/seed.mjs'
 
-# The full-stack tier: Playwright against the real stack. Needs `make frontend-dev`
-# and `make frontend-seed`. Not on the PR path — this is the release gate.
+# The full-stack tier, one command (#1761): the er-platform chart in a local kind
+# cluster so jobs really run, the seed, the app built, then Playwright from the
+# host. Not on the PR path — this is the release gate. Re-running reuses the
+# cluster and its seed; `frontend-e2e-down` deletes the cluster, its registry,
+# its images and its data. Steps one at a time:
+# scripts/frontend-dev/fullstack-kind.sh up|seed|e2e|down.
 frontend-e2e:
-	cd frontend && FRONTEND_E2E=1 corepack pnpm test:e2e:full
+	bash scripts/frontend-dev/fullstack-kind.sh
+
+frontend-e2e-down:
+	bash scripts/frontend-dev/fullstack-kind.sh down
 
 # Regenerate visual baselines inside the pinned Playwright Linux image so they
 # are stable across contributor machines.
