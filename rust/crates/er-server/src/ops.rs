@@ -20,8 +20,8 @@ use er_obs::operational::{self, Class, Outcome};
 /// Returns a failed database read; the dispatcher logs it and retries next tick.
 pub async fn snapshot(client: &tokio_postgres::Client) -> Result<(), tokio_postgres::Error> {
     let queued = er_entities::job::read::operational_queue(client).await?;
-    let due = er_entities::job::read::operational_oldest_due(client, crate::pg::org_job_cap())
-        .await?;
+    let due =
+        er_entities::job::read::operational_oldest_due(client, crate::pg::org_job_cap()).await?;
     let active = er_entities::task_instance::read::operational_active(client).await?;
     for class in Class::ALL {
         let depth = queued

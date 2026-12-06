@@ -237,7 +237,10 @@ async fn snapshots_count_live_pod_claims_and_queued_jobs() {
     let (res_org, res_ds) = org_with_dataset(&client, "wait_resumed").await;
     let resumed = job_created_at(&client, &res_org, &res_ds, ago(8000)).await;
     client
-        .execute("UPDATE jobs SET state = 'failed' WHERE id = $1", &[&resumed])
+        .execute(
+            "UPDATE jobs SET state = 'failed' WHERE id = $1",
+            &[&resumed],
+        )
         .await
         .unwrap();
     assert!(pg::resume_job(&client, &res_org, &resumed).await.unwrap());
@@ -275,7 +278,10 @@ async fn snapshots_count_live_pod_claims_and_queued_jobs() {
     let (fence_org, fence_ds) = org_with_dataset(&client, "wait_fenced").await;
     let earlier = job_created_at(&client, &fence_org, &fence_ds, ago(3000)).await;
     client
-        .execute("UPDATE jobs SET state = 'failed' WHERE id = $1", &[&earlier])
+        .execute(
+            "UPDATE jobs SET state = 'failed' WHERE id = $1",
+            &[&earlier],
+        )
         .await
         .unwrap();
     client.execute(
