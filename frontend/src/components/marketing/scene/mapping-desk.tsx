@@ -674,7 +674,8 @@ export function MappingDesk() {
         <p className="map-ai-privacy">
           The record id and the grain check come from the file&apos;s statistics, with or without
           AI. The model is sent column names, fill rates and value shapes ({shapesOf("Web")[0]},{" "}
-          {shapesOf("Ph#")[0]}), never a value, and only when AI is on for your organisation.
+          {shapesOf("Ph#")[0]}), never a value, and only when AI is on for your organisation: on its
+          own AI key, or on ours once we switch it on.
         </p>
         <p className="map-status" role="status" data-testid="mapping-status">
           {statusOf(state)}

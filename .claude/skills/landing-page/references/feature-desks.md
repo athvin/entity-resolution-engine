@@ -41,7 +41,7 @@ What it may claim, and the inventory row each rests on:
 | a contacts file in an account dataset is flagged, naming the repeating column and the person columns; it warns, never blocks | Dataset grain, checked per source |
 | a repeated or blank record id stops the source | Dataset grain, checked per source (and the wizard's file check) |
 | the analysis proposes the record key, the mapping and the grain fit; nothing is applied | AI source analysis |
-| statistics always; the model only with the org's AI on; names, fill rates and value shapes, never values | Source setup wizard with suggested mapping |
+| statistics always; the model only with the org's AI on, on its own key or on ours once we switch it on; names, fill rates and value shapes, never values | Source setup wizard with suggested mapping; AI through the public API; the deployment key's date in AI review policy |
 
 The analysis returns a confidence for each proposal; the desk prints the reason
 and no figure, as the wizard does for a mapped attribute. Do not add one.
