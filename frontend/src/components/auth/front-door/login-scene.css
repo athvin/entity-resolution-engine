@@ -33,6 +33,9 @@
   /* How far the scatter reaches sideways: far enough to read as three
      records, short of the column's edge, so the held frame cuts no card. */
   --spread: 0.6;
+  /* Where the golden record fades in: below the settled stack, so it is
+     opaque before it covers any record's text. */
+  --golden-rise: 96px;
   position: absolute;
   top: 50%;
   left: 50%;
@@ -47,6 +50,7 @@
     --golden-y: 26px;
     --step: 18px;
     --spread: 0.45;
+    --golden-rise: 64px;
   }
   .login-scene-record {
     gap: 4px;
@@ -118,15 +122,21 @@
   }
 }
 
-/* The payoff arrives over the settled stack in a short fade (about 0.2s), so
-   no frame parks two half-faded titles over each other. */
+/* The payoff fades in below the settled stack, where nothing lies under it,
+   then rises into place already opaque — so no frame shows a half-faded
+   golden record over a record's title (the 1280 film caught one when it
+   faded in place). */
 @keyframes login-golden {
   0%,
-  78% {
+  74% {
     opacity: 0;
-    transform: translateY(calc(var(--golden-y) + 10px)) scale(0.96);
+    transform: translateY(calc(var(--golden-y) + var(--golden-rise))) scale(0.96);
   }
-  83%,
+  79% {
+    opacity: 1;
+    transform: translateY(calc(var(--golden-y) + var(--golden-rise))) scale(0.96);
+  }
+  90%,
   100% {
     opacity: 1;
     transform: translateY(var(--golden-y)) scale(1);
