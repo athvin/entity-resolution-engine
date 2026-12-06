@@ -1,0 +1,8 @@
+kind: statement
+operation: read
+mode: partial
+description: "How many S3 connections, in any org and active or retired, hold this external id (#1767). More than one means a caller supplied it as a copy of another connection's id, which is the confused deputy, so no connection holding it is used to assume a role. Counted across orgs and retired rows on purpose: a connection is never hard-deleted, so every id this system ever stored is here."
+params:
+  - { name: external_id, type: varchar }
+returns:
+  - { name: holders, type: bigint }

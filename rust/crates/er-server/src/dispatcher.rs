@@ -275,12 +275,31 @@ pub async fn s3_poll_tick(client: &tokio_postgres::Client) -> Result<usize, toki
         };
         let listing_prefix =
             crate::bindings::s3_listing_prefix(&settings.prefix, binding.read_spec.as_ref());
+        // An id a caller chose, or one another connection holds, is never
+        // used to assume a role (#1767). The refusal is the connection's
+        // health, like a refused listing, and the binding is stepped over.
+        if let Some(refusal) = crate::pg::assume_refusal(client, &settings).await? {
+            tracing::warn!(er.binding_id = %binding.binding_id, "s3 ingress refused to assume the connection's role; recorded on the connection");
+            let _ = er_entities::connection::update::record_check(
+                client,
+                false,
+                &refusal,
+                &binding.org_id,
+                &binding.connection_id,
+            )
+            .await;
+            continue;
+        }
         let watcher = match watchers.entry(binding.connection_id.clone()) {
             std::collections::hash_map::Entry::Occupied(e) => e.into_mut(),
             std::collections::hash_map::Entry::Vacant(e) => {
-                e.insert(crate::s3_ingest::Watcher::with_client(
-                    crate::connections::s3_client(&settings, "er-s3-ingress").await,
-                ))
+                match crate::connections::s3_client(&settings, "er-s3-ingress").await {
+                    Ok(s3) => e.insert(crate::s3_ingest::Watcher::with_client(s3)),
+                    Err(refusal) => {
+                        tracing::warn!(er.binding_id = %binding.binding_id, reason = %refusal, "s3 ingress refused to build a client");
+                        continue;
+                    }
+                }
             }
         };
         if poll_binding(

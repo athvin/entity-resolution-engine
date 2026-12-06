@@ -16955,8 +16955,10 @@ struct ConnectionIn {
     /// A subset of `ingress`, `egress`; omitted, everything the provider carries.
     #[serde(default)]
     directions: Option<Vec<String>>,
-    /// The provider's non-secret settings. S3: `bucket`, `prefix`, `region`,
-    /// `role_arn` and optionally `external_id` (generated when omitted).
+    /// The provider's non-secret settings. S3: `bucket`, `prefix`, `region` and
+    /// `role_arn`. This system generates the `external_id` and answers it in
+    /// the response; a body that supplies one is refused (422), because an id
+    /// a caller can choose could be another customer's (#1767).
     /// Salesforce takes its settings as the top-level fields below.
     #[serde(default)]
     settings: Option<Value>,
@@ -16988,9 +16990,10 @@ struct ConnectionPatchIn {
     /// connection's bindings.
     #[serde(default)]
     directions: Option<Vec<String>>,
-    /// Replacement provider settings (s3 only), validated whole. An omitted
-    /// `external_id` keeps the current one, because the customer's trust
-    /// policy already names it.
+    /// Replacement provider settings (s3 only), validated whole. The external
+    /// id is kept, because the customer's trust policy names it; a body that
+    /// names `external_id` is refused (422), even with the value held (#1767).
+    /// There is no rotation: a fresh id is a new connection.
     #[serde(default)]
     settings: Option<Value>,
 }
@@ -17723,7 +17726,16 @@ async fn test_connection(
     };
     let outcome = match connections::Provider::parse(&row.provider) {
         Ok(connections::Provider::S3) => match connections::s3_settings_stored(&row.settings) {
-            Ok(settings) => connections::check_s3(&settings).await,
+            // An id a caller chose, or one another connection holds, is
+            // refused before anything leaves the process (#1767).
+            Ok(settings) => match pg::assume_refusal(&client, &settings).await {
+                Ok(Some(refusal)) => connections::CheckOutcome {
+                    ok: false,
+                    detail: refusal,
+                },
+                Ok(None) => connections::check_s3(&settings).await,
+                Err(e) => return pg_err(e),
+            },
             Err(msg) => connections::CheckOutcome {
                 ok: false,
                 detail: format!("the stored settings are invalid: {msg}"),

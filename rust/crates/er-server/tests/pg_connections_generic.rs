@@ -597,7 +597,10 @@ async fn connections_are_one_object_for_every_provider() {
         StatusCode::UNPROCESSABLE_ENTITY,
         "a caller-supplied external id is the confused deputy: {text}"
     );
-    assert!(text.contains("settings.external_id"), "names the field: {text}");
+    assert!(
+        text.contains("settings.external_id"),
+        "names the field: {text}"
+    );
     let (_, after) = call(
         &app,
         "GET",
@@ -620,7 +623,11 @@ async fn connections_are_one_object_for_every_provider() {
             Some(json!({ "settings": patch })),
         )
         .await;
-        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{supplied}: {text}");
+        assert_eq!(
+            status,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "{supplied}: {text}"
+        );
         assert!(text.contains("settings.external_id"), "{text}");
     }
     let (_, text) = call(
@@ -631,7 +638,10 @@ async fn connections_are_one_object_for_every_provider() {
         None,
     )
     .await;
-    assert_eq!(parse(&text)["settings"]["external_id"], victim_external.as_str());
+    assert_eq!(
+        parse(&text)["settings"]["external_id"],
+        victim_external.as_str()
+    );
 
     // Rows written before the API refused a caller's id: a copy of the
     // victim's, and a short id the customer chose. Seeded directly, the way

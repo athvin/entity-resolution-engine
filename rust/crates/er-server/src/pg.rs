@@ -2258,6 +2258,36 @@ pub async fn adopt_salesforce_connections(
     er_entities::connection::create::adopt_salesforce(client).await
 }
 
+/// Why this system will not assume a customer's role with `settings`, or
+/// `None` when it may (#1767). First the pure check,
+/// [`crate::connections::assume_refusal`]: the id is one this system
+/// generated. Then the one that needs every connection: no other connection,
+/// in any org and active or retired, holds the same id. A copy can only have
+/// come from a caller, and either holder may be the role's rightful owner, so
+/// both are refused. Called wherever the connection test, the ingress poll and
+/// delivery planning decide to assume.
+///
+/// # Errors
+/// Propagates the count query's error.
+pub async fn assume_refusal(
+    client: &impl tokio_postgres::GenericClient,
+    settings: &crate::connections::S3Settings,
+) -> Result<Option<String>, PgError> {
+    if let Some(refusal) = crate::connections::assume_refusal(settings) {
+        return Ok(Some(refusal));
+    }
+    if settings.host_identity {
+        return Ok(None);
+    }
+    let holders = er_entities::connection::read::external_id_holders(client, &settings.external_id)
+        .await?
+        .into_iter()
+        .next()
+        .and_then(|row| row.holders)
+        .unwrap_or(0);
+    Ok((holders > 1).then(|| crate::connections::EXTERNAL_ID_SHARED.to_string()))
+}
+
 /// What would break if `connection_id` were retired, one sentence each: the
 /// dataset bindings that use it (#1605) and any other
 /// extract schedules that pull through it, in whichever of the org's datasets

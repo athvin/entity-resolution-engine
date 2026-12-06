@@ -214,6 +214,43 @@ WHERE org_id = $1 AND id = $2 AND active
             .collect())
     }
 
+    /// How many S3 connections, in any org and active or retired, hold this external id (#1767). More than one means a caller supplied it as a copy of another connection's id, which is the confused deputy, so no connection holding it is used to assume a role. Counted across orgs and retired rows on purpose: a connection is never hard-deleted, so every id this system ever stored is here.
+    #[derive(Debug, Clone, PartialEq, ::serde::Serialize)]
+    pub struct ExternalIdHoldersRow {
+        pub holders: Option<i64>,
+    }
+
+    pub async fn external_id_holders(
+        client: &impl ::tokio_postgres::GenericClient,
+        external_id: &str,
+    ) -> ::std::result::Result<Vec<ExternalIdHoldersRow>, ::tokio_postgres::Error> {
+        const SQL: &str = "SELECT count(*) AS holders
+FROM public.connections
+WHERE provider = 's3' AND settings ->> 'external_id' = $1
+";
+        let __span = ::er_span::sql_span(
+            ::er_span::Store::Control,
+            "connection",
+            "read",
+            "external_id_holders",
+            "connections",
+            SQL,
+        );
+        let __result = ::er_span::instrument(&__span, client.query(SQL, &[&external_id])).await;
+        let __entered = __span.enter();
+        let rows = ::er_span::check(&__span, __result)?;
+        ::er_span::rows(&__span, rows.len() as u64);
+        let decoded = rows
+            .iter()
+            .map(|row| {
+                Ok(ExternalIdHoldersRow {
+                    holders: row.try_get("holders")?,
+                })
+            })
+            .collect();
+        ::er_span::check(&__span, decoded)
+    }
+
     /// An org's active connections, oldest first.
     pub async fn list_active(
         client: &impl ::tokio_postgres::GenericClient,
