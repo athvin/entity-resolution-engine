@@ -698,6 +698,27 @@ curl --fail-with-body -X POST "$ER_API_ORIGIN/v1/orgs/$ER_ORG/datasets/$ER_DATAS
                   <code>409</code> with the reason
                 </td>
               </tr>
+              <tr>
+                <td>What does this profile mean for matching?</td>
+                <td>
+                  <code>POST …/profile/explain</code> (viewer) with the <code>subject</code>,{" "}
+                  <code>source</code> and <code>tier</code> of a stored profile: prose, and draft
+                  blocking rules to review
+                </td>
+                <td>
+                  <code>409</code> with the reason
+                </td>
+              </tr>
+              <tr>
+                <td>Can this golden record be filled in or tidied?</td>
+                <td>
+                  <code>POST …/golden-records/{"{entity_id}"}/enrich</code> (steward): suggested
+                  values for its fields; apply one you accept as an override
+                </td>
+                <td>
+                  <code>409</code> with the reason
+                </td>
+              </tr>
             </tbody>
           </table>
           <CodeExample label="Ask about one pair">{`curl --fail-with-body -X POST \

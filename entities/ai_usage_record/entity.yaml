@@ -30,7 +30,7 @@ columns:
   - name: purpose
     type: varchar
     nullable: false
-    accepted_values: [review_adjudicate, source_analysis, survivorship_suggest, config_explain, config_author]
+    accepted_values: [review_adjudicate, source_analysis, survivorship_suggest, config_explain, config_author, profile_narrative, enrich]
     description: "What the calls were for. Closed: a use nobody records is a line on a usage panel that always reads zero. Widening it on a live store needs a fixup (`0008_ai_usage_purposes` is the pattern): the reconciler does not compare CHECK constraints."
   - name: model
     type: varchar

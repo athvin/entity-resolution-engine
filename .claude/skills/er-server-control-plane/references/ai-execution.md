@@ -94,6 +94,8 @@ keys.
 | Source analysis (#1614) | column names, fill rates, type-cast rates, value *shapes* | values |
 | Survivorship suggestion (#1617) | per-source, per-attribute statistics (fill, recency, validity, agreement) | values |
 | Config assistants (#1717) | one rule's text (explain); the published config and the request (draft); the mapped attribute names (starter) | record values, profiles, any other dataset's config |
+| Profile narrative (#1718) | the stored profile's statistics, read with values redacted and reduced to an allowlist: rates, lengths, the top value's share, findings, candidate-key costs | `top_values`' values, `lex_*`, `num_*`, a finding's `detail` |
+| Enrichment (#1718) | one golden record's enrichable fields (names, email, phone, birth date, address parts) | any other field or record |
 
 Record values are untrusted data in every prompt: the adjudication system
 prompt already says so, and the port keeps it verbatim.
@@ -278,6 +280,33 @@ with their prompts ported verbatim into `er_ai::config_assist`:
   own-key org's key forwarded as `x-er-ai-key` (the public pass-through's
   `AI_OPERATIONS` includes all three). `ai_usage_records.purpose` widened by
   fixup `0011_ai_usage_purposes_config`.
+
+## What #1696 moved
+
+The web app's direct model calls moved to er-server, one child at a time,
+each with its prompt ported verbatim into `er-ai` and the TypeScript copy
+deleted:
+
+| Use | er-server operation | Purpose metered | Child |
+|---|---|---|---|
+| A pair's recommendation, single and bulk | `POST …/reviews/{review_id}/recommend` | `review_adjudicate` | #1716 |
+| Explain a rule, draft a change, propose a starter | `POST …/config/{explain,draft,starter}` | `config_explain`, `config_author` | #1717 |
+| The profile narrative | `POST …/profile/explain` | `profile_narrative` | #1718 |
+| Record enrichment | `POST …/golden-records/{entity_id}/enrich` | `enrich` | #1718 |
+
+- **One meter** (#1715): `GET /v1/orgs/{org}/ai-usage` sums er-server's
+  calls per purpose, and the usage panel shows them beside the web app's own
+  events, folding the retired web kinds into the purpose that replaced them.
+- **The web routes keep their shapes.** Each checks the session and the org's
+  AI settings as before, forwards with the org's sealed key when it brought
+  its own (`aiKey` → `x-er-ai-key`), and answers its screen as it did.
+- **Data boundaries are unchanged.** The narrative is built server-side from
+  the profile read with values redacted, then reduced to an allowlist
+  (`profile_narrative::narratable`); enrichment sends exactly one record's
+  enrichable fields.
+- **What stays in the web app:** the interactive assistant chat (streaming,
+  tool use, E32's generated UI), by #1611's decision. It is metered there as
+  `ai_assistant`.
 
 ## What the prototype proves
 

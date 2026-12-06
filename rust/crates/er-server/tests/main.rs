@@ -107,6 +107,7 @@ mod pg_migrate_plan;
 mod pg_migrate_tenants;
 mod pg_model_per_dataset;
 mod pg_model_registry;
+mod pg_narrative_enrich;
 mod pg_operational;
 mod pg_orgs;
 mod pg_param_types;

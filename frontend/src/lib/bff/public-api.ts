@@ -109,6 +109,8 @@ export const AI_OPERATIONS: ReadonlySet<string> = new Set([
   "/v1/orgs/{org}/datasets/{ds}/config/explain",
   "/v1/orgs/{org}/datasets/{ds}/config/draft",
   "/v1/orgs/{org}/datasets/{ds}/config/starter",
+  "/v1/orgs/{org}/datasets/{ds}/profile/explain",
+  "/v1/orgs/{org}/datasets/{ds}/golden-records/{entity_id}/enrich",
 ]);
 
 /** The org's own key for an AI operation, or nothing. A lookup that fails is
