@@ -18,7 +18,7 @@ export default function ContactPage() {
       <PageIntro
         eyebrow="Contact"
         title="Request a demo, or ask us anything."
-        lead="Tell us a little about your records and what you want to fix. We will reply by email."
+        lead="Ask about a demo, a billing or privacy request, or an accessibility issue. For an accessibility issue, include the page and what you were trying to do."
       />
       <ResolutionFigure id="contact-resolution" scene={CONTACT_SCENE} />
       <Section id="form" title="Send us a message">

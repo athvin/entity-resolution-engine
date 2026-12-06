@@ -10,11 +10,6 @@ import {
 
 export const dynamic = "force-static";
 
-/**
- * Plain-language terms written from how the product works today (accounts by
- * invitation, suspension rather than deletion, AI off by default). Not
- * reviewed by counsel, so the page stays unlisted and noindex.
- */
 export const metadata = pageMetadata({
   path: "/legal/terms",
   title: "Terms of service",
@@ -27,7 +22,7 @@ export default function TermsPage() {
   return (
     <Page testId="page-legal-terms" crumb={{ path: "/legal/terms", label: "Terms of service" }}>
       <PageIntro
-        eyebrow="Legal · Last updated 20 November 2026"
+        eyebrow="Legal · Last updated 5 December 2026"
         title="Terms of service"
         lead="These terms apply when you or your organisation use DupeZero. If your organisation has signed a separate agreement with us, that agreement applies where it differs from these terms."
       />
@@ -35,7 +30,7 @@ export default function TermsPage() {
       <Section id="accounts" title="Accounts">
         <Bullets
           items={[
-            "Accounts are created by invitation. Your organisation's admins decide who is invited and which role each person has.",
+            "Your organisation manages invitations and member roles. Where self-service registration is available, you can create a workspace using Google sign-in.",
             "Keep your password to yourself. You are responsible for what is done with your account.",
             "Tell us straight away if you think someone else has used your account.",
           ]}
@@ -68,19 +63,22 @@ export default function TermsPage() {
 
       <Section id="ai" title="AI features">
         <p className="page-section-intro">
-          AI features are off until your organisation turns them on. An AI recommendation is a
-          suggestion for a person to accept or reject; DupeZero never merges records on an AI
-          recommendation alone. Check suggestions before relying on them.
+          Your organisation chooses whether to enable AI. Its dataset review policy determines
+          whether AI may recommend a match or decide eligible review pairs. Your organisation can
+          inspect those decisions and undo them.
         </p>
       </Section>
 
       <Section id="fees" title="Fees">
         <p className="page-section-intro">
-          DupeZero is priced per Salesforce org, with tiers by the number of records included and
-          every feature in every tier. The fees for your organisation are the ones in your order
-          with us; current tiers are on our{" "}
+          Our published tiers use the total number of records connected across systems. Your order
+          sets your fees and subscription term. See our{" "}
           <Link href="/pricing" className="story-text-link">
             pricing page
+          </Link>{" "}
+          and our{" "}
+          <Link href="/legal/refunds" className="story-text-link">
+            refund policy
           </Link>
           .
         </p>

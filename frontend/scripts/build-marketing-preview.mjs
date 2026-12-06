@@ -43,7 +43,7 @@ await writeFile(resolve(stage, "tsconfig.json"), JSON.stringify(tsconfig, null, 
 await writeFile(resolve(stage, "public/robots.txt"), "User-agent: *\nDisallow: /\n");
 await writeFile(
   resolve(stage, "public/_headers"),
-  "/*\n  X-Robots-Tag: noindex, nofollow\n  X-Content-Type-Options: nosniff\n  Referrer-Policy: strict-origin-when-cross-origin\n",
+  "/*\n  X-Robots-Tag: noindex, nofollow\n  X-Content-Type-Options: nosniff\n  Referrer-Policy: strict-origin-when-cross-origin\n  Content-Security-Policy: frame-src 'none'; object-src 'none'\n",
 );
 await writeFile(
   resolve(stage, "public/_redirects"),

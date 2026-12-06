@@ -86,11 +86,15 @@ export function AcceptInvite({ token, google }: { token: string; google: boolean
               Go to sign in
             </Button>
           ) : preview ? (
-            <form className="flex flex-col gap-4" onSubmit={(event) => void accept(event)}>
+            <form
+              method="post"
+              className="flex flex-col gap-4"
+              onSubmit={(event) => void accept(event)}
+            >
               {preview.needs_account && (
                 <>
                   <div className="grid gap-1.5">
-                    <Label htmlFor="display_name">Your name</Label>
+                    <Label htmlFor="display_name">Display name (optional)</Label>
                     <Input
                       id="display_name"
                       name="display_name"
@@ -106,10 +110,13 @@ export function AcceptInvite({ token, google }: { token: string; google: boolean
                       type="password"
                       required
                       minLength={12}
+                      aria-describedby="invite-password-hint"
                       autoComplete="new-password"
                       data-testid="invite-password"
                     />
-                    <p className="text-muted-foreground text-xs">At least 12 characters.</p>
+                    <p id="invite-password-hint" className="text-muted-foreground text-xs">
+                      At least 12 characters.
+                    </p>
                   </div>
                 </>
               )}

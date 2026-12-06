@@ -36,8 +36,16 @@ export const metadata: Metadata = {
 export default function MarketingLayout({ children }: { children: React.ReactNode }) {
   return (
     <div className="marketing-site flex min-h-dvh flex-col">
+      <a
+        href="#marketing-main"
+        className="focus:bg-background sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50 focus:px-4 focus:py-3 focus:underline"
+      >
+        Skip to main content
+      </a>
       <MarketingHeader />
-      <main className="flex-1">{children}</main>
+      <main id="marketing-main" tabIndex={-1} className="flex-1 scroll-mt-16">
+        {children}
+      </main>
       <MarketingFooter />
     </div>
   );

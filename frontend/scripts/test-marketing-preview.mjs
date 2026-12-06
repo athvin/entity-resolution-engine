@@ -72,6 +72,13 @@ try {
   const page = await browser.newPage();
   page.setDefaultTimeout(15_000);
   const errors = [];
+  const external = new Set();
+  page.on("request", (request) => {
+    const url = new URL(request.url());
+    if (["http:", "https:"].includes(url.protocol) && url.origin !== origin) {
+      external.add(url.origin);
+    }
+  });
   page.on("pageerror", (error) => errors.push(error.message));
   page.on("response", (response) => {
     if (response.status() >= 400) errors.push(`${response.status()} ${response.url()}`);
@@ -96,6 +103,16 @@ try {
       .evaluateAll((images) =>
         images.filter((img) => !img.complete || img.naturalWidth === 0).map((img) => img.src),
       );
+    assert.equal(
+      await page.locator("img:not([alt])").count(),
+      0,
+      `Missing image alternative: ${route}`,
+    );
+    assert.equal(
+      await page.locator("iframe, embed, object").count(),
+      0,
+      `Unexpected embed: ${route}`,
+    );
     assert.deepEqual(brokenImages, [], `Broken images: ${route}`);
   }
   await page.goto(origin);
@@ -129,6 +146,7 @@ try {
   for (const path of ["/api/health", "/login", "/app", "/admin"]) {
     assert.equal((await fetch(origin + path)).status, 404, `App route exposed: ${path}`);
   }
+  assert.deepEqual([...external], [], "Unexpected third-party request");
   assert.deepEqual(errors, [], "Browser errors or missing assets");
   console.log(
     `Verified ${routes.length} static marketing routes, assets, dark theme and client navigation.`,

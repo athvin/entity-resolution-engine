@@ -156,7 +156,7 @@ export function LoginForm({ google }: { google: boolean }) {
               </div>
             </div>
           )}
-          <form onSubmit={(event) => void onSubmit(event)} className="grid gap-4">
+          <form method="post" onSubmit={(event) => void onSubmit(event)} className="grid gap-4">
             <div className="grid gap-2">
               <Label htmlFor="email">Email</Label>
               <Input

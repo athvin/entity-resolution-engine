@@ -31,7 +31,8 @@ import { MarketingFooter } from "@/components/marketing/marketing-footer";
 import { MarketingHeader } from "@/components/marketing/marketing-header";
 import { MarketingNav } from "@/components/marketing/marketing-nav";
 import { POSTS } from "@/components/marketing/pages/blog-content";
-import { validateContact } from "@/components/marketing/pages/contact-form";
+import CookiesPage, { metadata as cookiesMeta } from "@/app/(marketing)/legal/cookies/page";
+import RefundsPage, { metadata as refundsMeta } from "@/app/(marketing)/legal/refunds/page";
 import { formatPostDate } from "@/components/marketing/pages/post-date";
 import { FAQ_ITEMS } from "@/components/marketing/pages/faq-content";
 import {
@@ -93,10 +94,12 @@ describe("the content pages", () => {
     for (const [path, Page, meta] of [
       ["/legal/privacy", PrivacyPage, privacyMeta],
       ["/legal/terms", TermsPage, termsMeta],
+      ["/legal/cookies", CookiesPage, cookiesMeta],
+      ["/legal/refunds", RefundsPage, refundsMeta],
     ] as const) {
       const { unmount } = render(<Page />);
       expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
-      expect(document.body).toHaveTextContent("Last updated 20 November 2026");
+      expect(document.body).toHaveTextContent("Last updated 5 December 2026");
       expect(document.body).not.toHaveTextContent("TODO");
       expect(meta.robots).toEqual({ index: false, follow: true });
       expect(MARKETING_UNLISTED_PATHS).toContain(path);
@@ -356,38 +359,27 @@ describe("navigation", () => {
 });
 
 describe("the contact form", () => {
-  it("validates name, email and message length", () => {
-    expect(validateContact({ name: "", email: "", message: "" })).toEqual({
-      name: "Enter your name.",
-      email: "Enter your work email.",
-    });
-    expect(validateContact({ name: "A", email: "not-an-email", message: "" }).email).toMatch(
-      /like name@company.com/,
+  it("requires permission to reply before opening a draft and asks for the message only", () => {
+    render(<ContactPage />);
+    const form = screen.getByTestId<HTMLFormElement>("contact-form");
+    const permission = within(form).getByRole("checkbox", { name: /contacted about this enquiry/ });
+    expect(permission).not.toBeChecked();
+    expect(form.checkValidity()).toBe(false);
+    expect(within(form).getAllByRole("textbox")).toEqual([
+      within(form).getByLabelText("Message (optional)"),
+    ]);
+    expect(within(form).getByRole("link", { name: "privacy policy" })).toHaveAttribute(
+      "href",
+      "/legal/privacy",
     );
-    expect(validateContact({ name: "A", email: "a@b.co", message: "x".repeat(2_001) })).toEqual({
-      message: "Keep the message under 2,000 characters.",
-    });
-    expect(validateContact({ name: "A", email: "a@b.co", message: "hi" })).toEqual({});
-  });
-
-  it("shows errors inline and focuses the first one", () => {
-    render(<ContactPage />);
-    fireEvent.click(screen.getByTestId("contact-submit"));
-    const name = screen.getByTestId("contact-name");
-    expect(name).toHaveAttribute("aria-invalid", "true");
-    expect(name).toHaveFocus();
-    expect(screen.getByText("Enter your work email.")).toBeInTheDocument();
-    expect(screen.getByTestId("contact-status")).toHaveTextContent("");
-  });
-
-  it("hands a valid message to the email app and says so", () => {
-    render(<ContactPage />);
-    fireEvent.change(screen.getByTestId("contact-name"), { target: { value: "Sam" } });
-    fireEvent.change(screen.getByTestId("contact-email"), { target: { value: "sam@co.com" } });
-    // No "What can we help with?" options any more; the message carries the topic.
-    expect(screen.queryByRole("radio")).toBeNull();
-    fireEvent.click(screen.getByTestId("contact-submit"));
-    expect(screen.getByTestId("contact-status")).toHaveTextContent("write to sales@dupezero.com");
+    fireEvent.click(within(form).getByRole("button", { name: "Open email draft" }));
+    expect(screen.getByTestId("contact-status")).toBeEmptyDOMElement();
+    fireEvent.click(permission);
+    expect(form.checkValidity()).toBe(true);
+    fireEvent.click(within(form).getByRole("button", { name: "Open email draft" }));
+    expect(screen.getByTestId("contact-status")).toHaveTextContent(
+      "Send the draft from your email app",
+    );
   });
 });
 

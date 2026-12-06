@@ -35,6 +35,7 @@ export function MarketingHeader() {
         <Link
           href="/"
           className="inline-flex min-h-11 shrink-0 items-center"
+          aria-label="DupeZero home"
           data-testid="marketing-logo"
         >
           <Image

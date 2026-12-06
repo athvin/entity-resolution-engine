@@ -17,7 +17,7 @@ function dataset(name: string, state: DatasetSummary["state"] = "active"): Datas
 }
 
 const ORG = "acme-dev";
-const cookie = (ds: string) => `${lastDatasetCookie(ORG)}=${ds}`;
+const cookie = (ds: string) => `er_privacy_v1=dataset; ${lastDatasetCookie(ORG)}=${ds}`;
 
 describe("where /{org} goes", () => {
   it("prefers the dataset you were last in", () => {
@@ -62,21 +62,20 @@ describe("where /{org} goes", () => {
 
 describe("the remembered-dataset cookie", () => {
   it("reads its own org's value out of a crowded header", () => {
-    const header = `theme=dark; ${lastDatasetCookie(ORG)}=accounts; er_session=abc`;
+    const header = `er_privacy_v1=dataset; theme=dark; ${lastDatasetCookie(ORG)}=accounts; er_session=abc`;
     expect(readLastDataset(header, ORG)).toBe("accounts");
   });
 
   it("round-trips a name that needed encoding", () => {
     // Slugs cannot contain these, but a hand-written cookie can, and the
     // reader must not throw on a navigation nobody asked anything of.
-    expect(readLastDataset(`${lastDatasetCookie(ORG)}=${encodeURIComponent("a b")}`, ORG)).toBe(
-      "a b",
-    );
+    expect(readLastDataset(cookie(encodeURIComponent("a b")), ORG)).toBe("a b");
     expect(readLastDataset(`${lastDatasetCookie(ORG)}=%E0%A4%A`, ORG)).toBeNull();
   });
 
   it("answers null for absent and empty", () => {
     expect(readLastDataset("", ORG)).toBeNull();
+    expect(readLastDataset(`${lastDatasetCookie(ORG)}=accounts`, ORG)).toBeNull();
     expect(readLastDataset(`${lastDatasetCookie(ORG)}=`, ORG)).toBeNull();
     expect(readLastDataset("er_last_ds_acme-devious=x", ORG)).toBeNull();
   });

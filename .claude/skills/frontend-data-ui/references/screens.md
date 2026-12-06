@@ -106,7 +106,10 @@ false the moment a screen renders different markup below `lg`.
 - `/firstdone-dev/[ds]/dashboard`
 - `/integrations`
 - `/join`
+- `/legal/cookies`
 - `/legal/privacy`
+- `/legal/refunds`
+- `/legal/terms`
 - `/login`
 - `/pricing`
 - `/product`
@@ -135,7 +138,6 @@ for the three categories that legitimately sit outside the sweep.
 - `/app`
 - `/blog/[slug]`
 - `/invite/[token]`
-- `/legal/terms`
 - `/reset/[token]`
 - `/resources/[slug]`
 - `/solutions/industries/[slug]`

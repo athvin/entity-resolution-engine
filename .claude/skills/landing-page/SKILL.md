@@ -148,18 +148,12 @@ palette-utility lint rule remain unchanged.
   redefines them. Eyebrows, story links, focus rings, primary buttons and the
   next-chapter button carry it; everything else stays grayscale. One accent,
   no gradients, no second hue.
-- **Source logos on the home page's source buttons** (`demo/source-logo.tsx`).
-  Google Sheets, Salesforce, S3, Shopify and HubSpot carry their Simple Icons
-  marks (CC0, inlined as path data); ZoomInfo carries its own logomark. Each has
-  a `--brand-<key>` colour: a tint when off, the solid colour under
-  `--brand-on-fill` ink when on (5.6:1 or better; ZoomInfo's red takes white).
-  Scoped to those two pickers by `data-brand`; SFTP and Custom API stay
-  grayscale. A brand colour used anywhere else is a new exception to ask for.
-  **The record marks stay grayscale** (owner decision, #1623): a mark carries
-  its source as that source's monochrome glyph (`SourceGlyph`, the same path
-  data, in the mark's ink) or a two-letter badge (SF, CA) inside the stage
-  shape, so source and stage read without hue. Tinting marks by source was
-  offered and declined.
+- **Source colours on the home page's source buttons.** The two pickers use
+  `data-brand` and the scoped `--brand-<key>` tokens. SFTP and Custom API
+  stay grayscale. Each button shows its source name and a decorative text
+  abbreviation. The same abbreviation identifies records in monochrome
+  throughout the demo (`demo/source-logo.tsx`). Keep evidence of permission
+  and any required attribution with a third-party image before publishing it.
 
 The header shows the logo, with both theme variants in the markup from
 `public/brand/`; the favicon `src/app/icon.svg` is the mark on a solid tile.

@@ -57,6 +57,8 @@ const SECURITY_HEADERS = [
   { key: "Strict-Transport-Security", value: "max-age=63072000; includeSubDomains" },
   // This app asks for none of these; say so rather than leaving it to the default.
   { key: "Permissions-Policy", value: "camera=(), microphone=(), geolocation=()" },
+  // Pages serve their own demos. Block embedded frames and plug-ins before they can contact a provider.
+  { key: "Content-Security-Policy", value: "frame-src 'none'; object-src 'none'" },
   { key: "Reporting-Endpoints", value: 'csp-endpoint="/api/csp-report"' },
   { key: "Content-Security-Policy-Report-Only", value: CSP_REPORT_ONLY },
 ];

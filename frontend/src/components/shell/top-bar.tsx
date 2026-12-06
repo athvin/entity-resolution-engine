@@ -195,6 +195,9 @@ export function TopBar({ org, user, memberships, impersonating, onOpenPalette }:
               </Link>
             </DropdownMenuItem>
           )}
+          <DropdownMenuItem asChild>
+            <Link href="/legal/cookies">Cookies and privacy choices</Link>
+          </DropdownMenuItem>
           <DropdownMenuItem onSelect={() => void signOut()} data-testid="sign-out">
             <LogOut />
             Sign out
