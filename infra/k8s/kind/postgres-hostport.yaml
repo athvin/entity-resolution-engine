@@ -1,0 +1,20 @@
+# The frontend full-stack tier only (#1761): er-postgres (postgres.yaml) on a
+# node port, which cluster-fullstack.yaml maps to a loopback port on the host.
+#
+# The BFF runs on the host and its `erweb` schema lives in this database beside
+# the control plane's tables — the same one-Postgres shape as the host dev
+# stack, where both share the compose container. The kind probe's cluster does
+# not apply this file; there, nothing outside the cluster reads the database.
+apiVersion: v1
+kind: Service
+metadata:
+  name: er-postgres-host
+  namespace: er-kind
+spec:
+  type: NodePort
+  selector:
+    app.kubernetes.io/name: er-postgres
+  ports:
+    - port: 5432
+      targetPort: 5432
+      nodePort: 30432

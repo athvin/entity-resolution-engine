@@ -102,6 +102,9 @@ spec:
           env:
             {{- include "er-platform.erserverEnv" $ | nindent 12 }}
             {{- include "er-platform.anthropicEnv" $ | nindent 12 }}
+            {{- with (include "er-platform.provisionEnv" $) }}
+            {{- . | nindent 12 }}
+            {{- end }}
           envFrom:
             - secretRef:
                 name: er-erserver-env

@@ -81,7 +81,7 @@ setup (how to run things, the dev substrate) stays in
 | **component** — `tests/component/` | yes, per-PR | yes, per-PR | Branchy *render* logic: a component whose output derives from data (bar widths, chips, diffs). **Not** screens. |
 | **functional** — `tests/functional/` | `pnpm test:e2e` | yes, per-PR | Every screen and flow against the mock erserver, on three device projects, plus the visual baselines and the axe a11y sweep. This is the bulk of the coverage. |
 | **driver** — `tests/driver/` | `pnpm test:driver` | yes, per-PR | The postgres.js contract against a **real** PostgreSQL. Nothing else — see below. |
-| **full-stack** — `tests/e2e/` | `make frontend-e2e` | **no — release gate** | The real journey against a seeded dev stack (Docker, ~10 min). See [The full-stack tier](#the-full-stack-tier). |
+| **full-stack** — `tests/e2e/` | `make frontend-e2e` | **no — release gate** | The real journey against the chart in a local kind cluster, where jobs really run (Docker + kind). See [The full-stack tier](#the-full-stack-tier). |
 
 **Which tier does a change need?** If it is logic with branches, a unit test. If
 it is a component whose markup depends on data, a component test. If it is a
@@ -438,41 +438,68 @@ component state. The functional tier still drives these components behaviorally.
 
 ## The full-stack tier
 
-`tests/e2e/` (5 specs, 16 cases) runs against a real stack: one Postgres, a local
-DuckLake, `er-server`, and the Next.js app built and served on `:3200`.
+`tests/e2e/` (5 specs, 16 cases) runs against a real stack: the er-platform
+chart in a local **kind** cluster — er-server, er-dispatcher, a Postgres, a
+local DuckLake on the shared volume, and every job as a real Kubernetes Job —
+with the Next.js app built and served on `:3200` on the host. One command:
 
 ```
-make frontend-dev     # container + erweb migrations + er-server on :8000, blocks
-make frontend-seed    # org, api keys, published config, base_10 resolved, logins
-cd frontend && corepack pnpm build
-make frontend-e2e     # the tier
+make frontend-e2e        # cluster + image + chart, seed, pnpm build, the specs
+make frontend-e2e-down   # delete the cluster, its registry, its images, its data
 ```
 
-It is **not** on the PR path — it is slow (~10 min) and needs Docker. Treat it as
-a release gate and as the thing to reach for when a change spans
-BFF → er-server → engine.
+That is `scripts/frontend-dev/fullstack-kind.sh`, whose steps also run one at a
+time (`up`, `seed`, `e2e [playwright args]`, `down`). A re-run reuses the
+cluster and its seed, and always rebuilds the app, because `next start` serves
+whatever is in `.next` and an unbuilt change would be tested as the previous
+build (`ER_FULLSTACK_SKIP_BUILD=1` opts out).
 
-The control-plane Postgres binds **5433**, which is also the port the engine's
-own lake-E2E instructions use, so a machine already running one of those gets
-`Bind for 0.0.0.0:5433 failed: port is already allocated` and nothing else.
-Export `ER_DEV_PG_PORT` on all four commands to move it — `env.sh` threads it
-into both DSNs and `playwright.e2e.config.ts` reads `ERWEB_DATABASE_URL` from
-the environment before falling back, so the override reaches every consumer:
+It is **not** on the PR path, and it is not a required check: it needs Docker,
+kind, kubectl and helm, and a cold `up` builds the release image. Treat it as a
+release gate and as the thing to reach for when a change spans BFF → er-server
+→ engine. MEASUREMENTS_PLACEHOLDER
 
-```
-ER_DEV_PG_PORT=5470 make frontend-dev
-ER_DEV_PG_PORT=5470 make frontend-seed
-ER_DEV_PG_PORT=5470 ERWEB_DATABASE_URL=postgresql://postgres:er@localhost:5470/postgres \
-  make frontend-e2e
-```
+What it stands up, and what each piece is for:
 
-Two things to know before trusting a result. `next start` serves whatever is in
-`.next`, so **rebuild after every source change** or the tier silently tests the
-previous build. And the tier is stateful: each wizard pass adds a source
-carrying its own duplicate pair, so a corpus grown by repeated runs is a
-different corpus — which is how the `ingest_batches` window bug and the unmerge
-spec's over-strict count were both found, but also means an exact-count
-assertion over the corpus is a latent flake.
+| Piece | Where | Why |
+|---|---|---|
+| the cluster, its registry, the image, Postgres, the chart | `scripts/kind_env.sh`, the kind probe's own script | one way to stand the chart up in kind, not two; parameterised so this cluster is `er-fullstack` with registry port 5002, beside the probe's `er-kind` |
+| a provisioning profile | `values-kind-fullstack.yaml` → `erserver.provision` | `POST /v1/orgs` with a name alone (the admin tenant-create UI, a founder's `/welcome`) and `POST …/datasets` provision for real instead of answering 503 |
+| er-api on `localhost:18080`, Postgres on `localhost:15433` | node ports, mapped by `infra/k8s/kind/cluster-fullstack.yaml` | the BFF and Playwright run on the host; a node port has nothing in it to drop, where a `kubectl port-forward` exits mid-run under the executor's launch bursts |
+| the `erweb` schema | `pnpm db:migrate` from the host, into the cluster's Postgres | the chart's own migrate hook is guarded by `web.enabled`, off on kind |
+
+The knobs are environment variables named in the script's header: the cluster
+name (`er-kind` is refused, so `down` can never delete the probe's), the
+registry, API and Postgres ports, and the host data directory
+(`/tmp/er-fullstack/srv`, the node's `/mnt/er`, every pod's `/srv/er`). `up`
+refuses ports already held, and `e2e` refuses a server already on `:3200`,
+because Playwright's `reuseExistingServer` would otherwise test whatever build
+another process serves.
+
+The tier is stateful: each wizard pass adds a source carrying its own duplicate
+pair, so a corpus grown by repeated runs is a different corpus — which is how
+the `ingest_batches` window bug and the unmerge spec's over-strict count were
+both found, but also means an exact-count assertion over the corpus is a latent
+flake. `make frontend-e2e-down` is the clean slate.
+
+### Why kind (#1761)
+
+Since #645 a dispatcher claims nothing without an executor, and the executor's
+only route to a pod is an in-cluster Kubernetes identity. #638 decided that
+anything needing real job execution points at kind, and §13 of
+[batch-orchestration-design.md](../../er-engine-ops/references/batch-orchestration-design.md)
+refuses a local or in-process executor. So the host dev stack
+(`make frontend-dev`) serves the API and runs **no job at all** — not a
+provision, not a run, not a train.
+
+The estimate recorded when #645 landed was that four of the five specs would
+survive it, because they read rows or assert a refusal. That rested on the seed
+finishing, and it never did: the seed's first publish enqueues `train` and
+`run_all_full`, so `make frontend-seed` waited fifteen minutes and threw before
+it created the logins every spec signs in with. All five were blocked, and a
+release gate that cannot run reads exactly like one that is not needed. The
+seed now names the cause within two minutes when nothing claims a job, which is
+what `make frontend-seed` (and so `make run`) reports on the host stack.
 
 ### What it was, and what revived it (W0.5b)
 
@@ -492,36 +519,14 @@ catalog will not be caught here; neither local gate caught those before either
 (`make check-e2e`'s lake tests are also local), and the real AWS environment
 covers them.
 
-`up.sh` starts **two** host processes, `er-server` and `er-dispatcher`, which is
-the topology the Helm chart runs. It used to be one process with the dispatcher
-in-process under `ER_DISPATCH_IN_PROCESS=1`; that variable was assigned nowhere
-in the tree for some time and is now deleted along with the arm (#645). So the half-up state the old `run.sh` had to detect — a
-live API with nothing draining the queue — is reachable again, and `up.sh`
-checks for it (it fails the boot if `er-dispatcher` exits).
-
-**What Phase 4 of the batch-orchestration plan costs this tier.** Deleting the
-legacy in-process arm leaves a host dispatcher able to claim a job and execute
-nothing, because the executor's only route to a `PodApi` is an in-cluster
-Kubernetes identity (decided in #638, recorded beside Phase 4 in
-[batch-orchestration-design.md](../../er-engine-ops/references/batch-orchestration-design.md)). Four of the five
-specs here survive that, because they read rows or assert a refusal:
-
-| Spec | What it needs |
-|---|---|
-| `login-dashboard` | a `succeeded` row in `last-run-strip` |
-| `see-your-data` | `runs-table` contains `succeeded` |
-| `fix-your-data` | `GET …/jobs?limit=10` returns rows |
-| `run-the-business` | `jobs/submit` **refused** with 409 while suspended |
-| **`grow-your-data`** | **three jobs actually executed** — it creates a source at runtime, then asserts `["run_all_incremental", "run_all_full", "train"]` are all `succeeded` |
-
-That last one has no row-seeding equivalent: the source does not exist until the
-spec creates it. After Phase 4 it needs a cluster, which is tracked separately
-rather than folded into the Phase 4 deletion.
+On kind that shape is kept: the cluster's one Postgres holds the control plane
+and the `erweb` schema, and every lake is a catalog file plus a data directory
+on the shared volume.
 
 ### The seeding order is forced, not chosen
 
-`frontend/dev/seed.mjs` resolves the first corpus through the `er` **CLI**, before
-publishing a config. Both alternatives are closed:
+`frontend/dev/seed.mjs` resolves the first corpus with an **operator
+`run_all_full`**, before publishing a config. Both alternatives are closed:
 
 * A first publish is tier C, so it enqueues `train` + `run_all_full`. That rebuild
   is publish-triggered, so W0.3 sets `skip_ingest` on it — it never reads the drop
@@ -529,7 +534,12 @@ publishing a config. Both alternatives are closed:
 * `POST /imports` is the route that *does* ingest, and `delivery_preconditions`
   refuses it until a config is already published.
 
-So something has to put a corpus in the lake first, and only the CLI can.
+An operator-submitted `run_all_full` is not publish-triggered, so it ingests the
+org's `drop_root` — the same submission the kind probe's pipeline phase makes.
+Until #1761 this step was `cargo run -p er-cli -- run-all` on the host, against
+lake files the host could open; on kind the pods see the shared volume at
+`/srv/er`, so the seed writes under the host directory and names the files to
+the server through `ER_SEED_SERVER_PATHS=<host dir>=<pod dir>`.
 
 `.state/expected.json` is the ground truth the specs read, in the shape their
 `Expected` interface declares: `{ org, metrics: { records, entities,

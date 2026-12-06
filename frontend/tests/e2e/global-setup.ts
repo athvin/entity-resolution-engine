@@ -14,7 +14,7 @@ export default async function globalSetup() {
     if (!response.ok) throw new Error(`healthz returned ${String(response.status)}`);
   } catch (cause) {
     throw new Error(
-      `erserver is not responding at ${base} — run \`make frontend-dev\` and \`make frontend-seed\` first`,
+      `erserver is not responding at ${base} — run the tier through \`make frontend-e2e\`, which stands it up on kind`,
       { cause },
     );
   }

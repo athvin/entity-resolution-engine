@@ -1,0 +1,53 @@
+# The frontend full-stack tier's overlay (#1761), layered AFTER values-kind.yaml
+# by scripts/frontend-dev/fullstack-kind.sh — so everything the kind probe's
+# profile says still holds (no BFF in the cluster, the hostPath volume, the
+# executor classes and their CPU arithmetic), and this file adds only what the
+# tier needs on top:
+#
+#   * a provisioning profile, so `POST /v1/orgs` with a name alone (the admin
+#     tenant-create UI, a founder's /welcome) and `POST …/datasets` provision
+#     for real instead of answering 503;
+#   * er-api on a node port, which the tier's cluster config
+#     (infra/k8s/kind/cluster-fullstack.yaml) maps to a loopback port on the
+#     host, where the tier's Next server and Playwright run.
+#
+# The BFF stays on the host because the tier tests the BUILT app the checkout
+# holds (`next start` over `.next`), and building the er-web image for every
+# spec edit would make the tier a different, slower thing.
+
+api:
+  service:
+    nodePort: 30080
+
+erserver:
+  # #1722's variable set, every path on the shared volume (`efs.mountPath`,
+  # the kind node's extraMount) so er-api, the dispatcher and every task pod
+  # read the same files. fullstack-kind.sh stages the starters and engine
+  # artifacts under <data dir>/provision/ before the chart installs; they are
+  # COPIES of the committed fixtures, because `train` appends its snapshot to
+  # the TF file it is pointed at.
+  #
+  # `local` because the tier's lakes are a catalog file plus a data directory
+  # on that volume, as on the host dev stack (scripts/frontend-dev/env.sh); the
+  # `postgres` mode (`_MAINT_DSN`, `_DATA_TEMPLATE`) is the deployed shape and
+  # is #1722's to decide.
+  provision:
+    ER_PROVISION_MODE: local
+    ER_PROVISION_ROOT: /srv/er/tenants
+    ER_PROVISION_CONFIG_TEMPLATE_PERSON: /srv/er/provision/starters/person.yaml
+    ER_PROVISION_CONFIG_TEMPLATE_ACCOUNT: /srv/er/provision/starters/account.yaml
+    ER_PROVISION_ENV_JSON: >-
+      {"ER_DUCKDB_THREADS":"2",
+      "ER_MODEL_PATH":"/srv/er/provision/engine/model_test_v1.json",
+      "ER_TF_PATH":"/srv/er/provision/engine/model_test_v1.tf.csv",
+      "ER_LEXICON_PATH":"/srv/er/provision/engine/nickname_variants.csv",
+      "ER_MODEL_VERSION":"v0001",
+      "ER_TF_SNAPSHOT_ID":"01JWMDTFSNAP00000000000001"}
+    # Account plans no longer inherit the person model's keys (#1731), so an
+    # accounts workspace — a founder choosing accounts at /welcome — needs its
+    # own corpus artifacts or its first run refuses.
+    ER_PROVISION_ENV_JSON_ACCOUNT: >-
+      {"ER_MODEL_PATH":"/srv/er/provision/engine/acct_model_v1.json",
+      "ER_TF_PATH":"/srv/er/provision/engine/acct_model_v1.tf.csv",
+      "ER_MODEL_VERSION":"acct_v1",
+      "ER_TF_SNAPSHOT_ID":"ACCTTFSNAP0000000000000001"}
