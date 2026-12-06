@@ -42,7 +42,13 @@ test.describe("authentication", () => {
     await page.goto("/login");
     await page.clock.install();
     const stalled = Promise.withResolvers<Route>();
-    await page.route("**/api/auth/login", (route) => stalled.resolve(route), { times: 1 });
+    await page.route(
+      "**/api/auth/login",
+      (route) => {
+        stalled.resolve(route);
+      },
+      { times: 1 },
+    );
     await page.getByLabel("Email").fill(USERS.steward);
     await page.getByLabel("Password").fill(PASSWORD);
     await page.getByTestId("login-submit").click();

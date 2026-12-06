@@ -276,7 +276,9 @@ export function ReviewInbox({ org, isSteward }: { org: string; isSteward: boolea
   const [cursor, setCursor] = useState(0);
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
   const [lastResult, setLastResult] = useState<{ applyJob: string | null } | null>(null);
-  const resolve = useResolveReview(org, ds, () => setLastResult({ applyJob: null }));
+  const resolve = useResolveReview(org, ds, () => {
+    setLastResult({ applyJob: null });
+  });
   const [selectingAll, setSelectingAll] = useState<number | null>(null);
   const [selectionNote, setSelectionNote] = useState<string | null>(null);
   const [pendingBulk, setPendingBulk] = useState<Resolution | null>(null);
