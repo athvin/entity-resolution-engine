@@ -82,6 +82,20 @@ describe("the usage panel's one meter", () => {
     ]);
   });
 
+  it("folds a web kind whose calls moved into the purpose that replaced it", async () => {
+    const { usageSince } = await import("@/lib/usage/record");
+    vi.mocked(usageSince).mockResolvedValueOnce([
+      { kind: "ai_assistant", unit: "tokens", units: 1200, events: 3 },
+      { kind: "ai_adjudicate", unit: "tokens", units: 300, events: 2 },
+    ]);
+    const body = await read();
+    expect(body.rows).toEqual([
+      { kind: "review_adjudicate", unit: "tokens", units: 2000, events: 7 },
+      { kind: "ai_assistant", unit: "tokens", units: 1200, events: 3 },
+      { kind: "source_analysis", unit: "tokens", units: 500, events: 1 },
+    ]);
+  });
+
   it("shows this app's calls alone when er-server keeps no meter", async () => {
     state.server = null;
     const body = await read();

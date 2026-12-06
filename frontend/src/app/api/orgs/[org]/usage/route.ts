@@ -13,6 +13,33 @@ interface ServerAiUsage {
   rows: { purpose: string; calls: number; abstentions: number; tokens: number }[];
 }
 
+/**
+ * Web kinds whose calls moved to er-server, folded into the purpose er-server
+ * meters them under, so one use reads as one row however it was metered —
+ * events written before the move keep counting under the same line.
+ */
+const MOVED_TO_SERVER: Readonly<Record<string, string>> = {
+  ai_schema_map: "source_analysis",
+  ai_adjudicate: "review_adjudicate",
+};
+
+/** Sum rows that are the same use in the same unit. */
+function fold(rows: UsageRow[]): UsageRow[] {
+  const byUse = new Map<string, UsageRow>();
+  for (const row of rows) {
+    const kind = MOVED_TO_SERVER[row.kind] ?? row.kind;
+    const key = `${kind}\u0000${row.unit}`;
+    const seen = byUse.get(key);
+    if (seen) {
+      seen.units += row.units;
+      seen.events += row.events;
+    } else {
+      byUse.set(key, { ...row, kind });
+    }
+  }
+  return [...byUse.values()];
+}
+
 /** How far back a usage read may look. A year is the longest window anyone
  * reasons about, and an unbounded one is a full-table scan a URL can trigger. */
 const MAX_DAYS = 366;
@@ -70,7 +97,7 @@ export async function GET(
     return NextResponse.json({
       days,
       since: since.toISOString(),
-      rows: [...local, ...serverRows].sort((a, b) => b.units - a.units),
+      rows: fold([...local, ...serverRows]).sort((a, b) => b.units - a.units),
     });
   });
 }
