@@ -18,8 +18,7 @@ import { jobKindLabel, RUN_KINDS } from "@/lib/domain/run-kinds";
 import { JobStateChip } from "@/components/ui/status-chip";
 import { PageHeader } from "@/components/ui/page-header";
 import { useDatasetSlug } from "@/lib/use-dataset-slug";
-
-const ROLE_RANK = { viewer: 0, steward: 1, admin: 2 } as const;
+import { ROLE_RANK } from "@/lib/domain/roles";
 
 const ACTIVE = new Set(["queued", "dispatching", "running", "retrying", "canceling"]);
 

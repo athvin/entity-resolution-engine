@@ -189,6 +189,7 @@ test.describe("the member tour on an empty workspace", () => {
         if (step !== "review") return;
         await expect(page.getByTestId("inbox-empty")).toBeVisible();
         await expect(coachmark(page)).toContainText("When pairs need a human, they'll appear here");
+        await axeClean(page, "review, empty");
       },
     });
     // No golden records, no groups and no runs: those steps are left out,
