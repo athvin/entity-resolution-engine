@@ -28,6 +28,25 @@ export function tourDataset(context: TourContext): string {
 
 const base = (context: TourContext) => `/api/orgs/${context.org}/datasets/${tourDataset(context)}`;
 
+/**
+ * Whether a review decision is saved in the tour's dataset. A decision is
+ * staged first (it waits for an apply job, and the review stays `open` until
+ * then), so a staged action counts; so does a review already applied, under
+ * the statuses the engine applies (`resolved_match`, `resolved_no_match`,
+ * `dismissed`).
+ */
+async function decisionSaved(context: TourContext, signal: AbortSignal): Promise<boolean> {
+  const staged = await bffFetch<{ pending_count: number }>(`${base(context)}/staged`, { signal });
+  if (staged.pending_count > 0) return true;
+  for (const status of ["resolved_match", "resolved_no_match", "dismissed"]) {
+    const page = await bffFetch<ReviewPage>(`${base(context)}/reviews?status=${status}&limit=1`, {
+      signal,
+    });
+    if (page.items.length > 0) return true;
+  }
+  return false;
+}
+
 /** The sample's run: the newest delivery run in the tour's dataset. */
 async function sampleRun(context: TourContext, signal?: AbortSignal): Promise<JobRow | null> {
   const jobs = await bffFetch<JobRow[]>(`${base(context)}/jobs?limit=20`, signal ? { signal } : {});
@@ -101,15 +120,7 @@ export const FOUNDER_TOUR: TourDefinition = {
       body: "These two records might be one. Read the evidence and decide: the same, not the same, or not sure.",
       anchor: "review-decision",
       route: (context) => `/${context.org}/${tourDataset(context)}/reviews`,
-      completion: {
-        kind: "server",
-        check: async (context, signal) =>
-          (
-            await bffFetch<ReviewPage>(`${base(context)}/reviews?status=resolved&limit=1`, {
-              signal,
-            })
-          ).items.length > 0,
-      },
+      completion: { kind: "server", check: decisionSaved },
       waiting: "Decide this pair to carry on.",
       // A run with no close calls has nothing to decide.
       skipIf: async (context) =>
