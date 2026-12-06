@@ -82,3 +82,21 @@ export function sporadicOffsets(key: string, count: number, duration: number): n
       (((phase + slot * batch + (random() - 0.5) * 0.7 * slot) % duration) + duration) % duration,
   );
 }
+
+/** How long one loop of a path takes, as a multiple of its nominal duration.
+ * Every path ran the same loop, so every source kept one shared rhythm; each
+ * now runs between 0.75x and 1.35x, so no two sources stay in step. Seeded by
+ * the same clock key as `sporadicOffsets`, so a record and its transmitted
+ * light still share a period. */
+export function cadence(key: string): number {
+  let seed = 2166136261 ^ 0x9e3779b9;
+  for (let i = 0; i < key.length; i++) seed = Math.imul(seed ^ key.charCodeAt(i), 16777619);
+  // murmur3's fmix32: keys that differ by one character (two wires a few
+  // pixels apart) must still land far apart.
+  seed ^= seed >>> 16;
+  seed = Math.imul(seed, 0x85ebca6b);
+  seed ^= seed >>> 13;
+  seed = Math.imul(seed, 0xc2b2ae35);
+  seed ^= seed >>> 16;
+  return 0.75 + 0.6 * ((seed >>> 0) / 4294967296);
+}

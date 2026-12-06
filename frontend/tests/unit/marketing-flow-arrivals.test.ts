@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { sporadicOffsets } from "@/components/marketing/demo/flow-keyframes";
+import { cadence, sporadicOffsets } from "@/components/marketing/demo/flow-keyframes";
 
 /**
  * The home pipeline's records used to leave every source at the same instant.
@@ -41,5 +41,18 @@ describe("sporadic record arrivals", () => {
   it("handles a single record and an empty stream", () => {
     expect(sporadicOffsets("k", 1, duration)).toHaveLength(1);
     expect(sporadicOffsets("k", 0, duration)).toEqual([]);
+  });
+
+  it("gives each source its own pace, so no two loop in step", () => {
+    const keys = ["M10 0 V100", "M80 0 V100", "M150 0 V100", "M220 0 V100"].map(
+      (d) => `${d}|0|0.98|6000`,
+    );
+    const paces = keys.map(cadence);
+    for (const pace of paces) {
+      expect(pace).toBeGreaterThanOrEqual(0.75);
+      expect(pace).toBeLessThan(1.35);
+    }
+    expect(new Set(paces.map((p) => p.toFixed(3))).size).toBe(keys.length);
+    expect(cadence(keys[0] ?? "")).toBe(cadence(keys[0] ?? ""));
   });
 });
