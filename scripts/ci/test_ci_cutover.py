@@ -125,6 +125,41 @@ class CutoverTests(unittest.TestCase):
             self.gate.upgrade('green')
         self.assertNotIn('costRoll.enabled=true', run.call_args.args[0])
 
+    def dev_gate(self, **extra):
+        env = {k: v for k, v in self.env.items() if k not in ('TARGET_GROUP_ARN', 'PUBLIC_HEALTH_URL', 'DEPLOY_ENV')}
+        return cutover.Cutover({**env, **extra})
+
+    def test_the_flip_is_marked_on_the_deploy_probe_just_before_the_selector_moves(self):
+        # #1578: the probe places each failure in its phase by these marks, so
+        # `flip` must sit at the selector change, not at the step's start.
+        gate, events = self.dev_gate(DEPLOY_PROBE_ID='gh-1-1'), []
+        with patch.object(cutover.subprocess, 'run', side_effect=lambda a, **k: events.append(('mark', a[-1]))), \
+             patch.object(gate, 'upgrade', side_effect=lambda c, overlap=False: events.append(('upgrade', c))), \
+             patch.object(gate, 'selected_color', return_value='green'):
+            gate.execute()
+        self.assertEqual(events, [('mark', 'flip'), ('upgrade', 'green')])
+
+    def test_a_restored_colour_is_marked_as_a_flip_back(self):
+        gate, events = self.dev_gate(DEPLOY_PROBE_ID='gh-1-1'), []
+        with patch.object(cutover.subprocess, 'run', side_effect=lambda a, **k: events.append(('mark', a[-1]))), \
+             patch.object(gate, 'upgrade', side_effect=lambda c, overlap=False: events.append(('upgrade', c))), \
+             patch.object(gate, 'selected_color', side_effect=['blue', 'blue']):
+            with self.assertRaisesRegex(RuntimeError, 'did not select'):
+                gate.execute()
+        self.assertEqual(events, [('mark', 'flip'), ('upgrade', 'green'), ('mark', 'flip-back'), ('upgrade', 'blue')])
+
+    def test_no_probe_means_no_mark_and_a_failed_mark_never_fails_the_cutover(self):
+        gate = self.dev_gate()
+        with patch.object(cutover.subprocess, 'run') as run, patch.object(gate, 'upgrade'), \
+             patch.object(gate, 'selected_color', return_value='green'):
+            gate.execute()
+        run.assert_not_called()
+        gate = self.dev_gate(DEPLOY_PROBE_ID='gh-1-1')
+        with patch.object(cutover.subprocess, 'run', side_effect=subprocess.TimeoutExpired('bash', 60)), \
+             patch.object(gate, 'upgrade') as upgrade, patch.object(gate, 'selected_color', return_value='green'):
+            gate.execute()
+        upgrade.assert_called_once_with('green')
+
     def test_prod_cannot_silently_skip_edge_verification(self):
         for key in ['TARGET_GROUP_ARN', 'PUBLIC_HEALTH_URL']:
             with self.subTest(key=key), self.assertRaises(ValueError):

@@ -7,7 +7,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { dropColumn, exitCodeFor, extractAssets, extractBuildId, summarize, synthCrmCsv } from "./deploy-probe.mjs";
+import { dropColumn, exitCodeFor, extractAssets, extractBuildId, judge, KNOWN_GAPS, renderReport, summarize, synthCrmCsv } from "./deploy-probe.mjs";
 
 // The shape of a real App Router page from er-web (dev `ci`, 2026-12-05):
 // assets as src/href attributes, the build id escaped inside the flight data.
@@ -171,4 +171,162 @@ test("runs as main through a symlink, as a ConfigMap mounts it", async () => {
   const r = spawnSync(process.execPath, [j(dir, "deploy-probe.mjs"), "report", verdict], { encoding: "utf8", env: { ...process.env, GITHUB_STEP_SUMMARY: "" } });
   assert.match(r.stdout, /Deploy probe: fail/, `stdout=${r.stdout} stderr=${r.stderr}`);
   assert.equal(r.status, 1);
+});
+
+// ------------------------------------------------------------ known gaps (#1578)
+
+// The phases deploy.yml marks, in order, one minute of deploy.
+const MARKS = [
+  { t: "2026-12-05T00:00:20Z", name: "deploy-inactive" },
+  { t: "2026-12-05T00:00:40Z", name: "smoke" },
+  { t: "2026-12-05T00:00:50Z", name: "cutover" },
+  { t: "2026-12-05T00:00:52Z", name: "flip" },
+  { t: "2026-12-05T00:01:30Z", name: "retire" },
+];
+const second = (s) => new Date(Date.parse("2026-12-05T00:00:00Z") + s * 1000).toISOString();
+const fail = (s, check, status, error = null, target = "/_next/static/chunks/old.css") => ({ t: second(s), check, target, status, error, build: "old" });
+/** A deploy the gaps cover: held CSS 404 from the flip on (S4), the download cut at the retire (S3). */
+function gappy(extra = {}) {
+  const failures = [...Array.from({ length: 60 }, (_, i) => fail(60 + i, "held", 404)), ...(extra.failures ?? [])];
+  return summarize({
+    ...base,
+    marks: MARKS,
+    tally: { ...base.tally, held: { ok: 9, fail: failures.length } },
+    failures,
+    streams: [{ ok: false, start: second(5), end: second(115), error: "ECONNRESET", builds: ["old", "new"] }, ...(extra.streams ?? [])],
+    runs: extra.runs ?? base.runs,
+  });
+}
+
+test("summarize groups EVERY failure by check and phase, past the 50-row cap", () => {
+  const v = gappy();
+  assert.equal(v.failures.length, 50);
+  assert.deepEqual(
+    v.failureGroups.map((g) => [g.check, g.status, g.phase, g.count]),
+    [
+      ["held", 404, "flip", 30],
+      ["held", 404, "retire", 30],
+    ],
+  );
+  assert.equal(v.streams[0].phase, "retire", "a stream's phase is where it ended");
+});
+
+test("known gaps excuse their failures only while their tickets are open", () => {
+  const v = gappy();
+  assert.equal(v.outcome, "fail");
+  const both = judge(v, [1585, 1586]);
+  assert.equal(both.outcome, "known-gaps");
+  assert.equal(exitCodeFor(both), 0);
+  assert.match(both.reason, /#1586/);
+  // The S4 fix merged and closed #1586, and the 404s are still there: red.
+  const s4Closed = judge(v, [1585]);
+  assert.equal(s4Closed.outcome, "fail");
+  assert.equal(exitCodeFor(s4Closed), 1);
+  assert.match(s4Closed.reason, /^60 failed request\(s\) that no open known-gap ticket covers/);
+  assert.equal(judge(v, []).outcome, "fail");
+  // A lookup that failed is passed as no ticket at all.
+  assert.match(judge(v, [1586]).reason, /1 broken stream/);
+});
+
+test("an unexcused failure beside the known gaps fails the deploy, and is the one named", () => {
+  const v = judge(gappy({ failures: [fail(70, "healthz", 502, null, "/api/healthz")] }), [1585, 1586]);
+  assert.equal(v.outcome, "fail");
+  assert.match(v.reason, /^1 failed request\(s\) that no open known-gap ticket covers \(more excused by #1586, #1585\)$/);
+  assert.equal(v.failureGroups.find((g) => g.check === "healthz").excused, false);
+});
+
+test("a known gap is no wider than the symptom it was measured on", () => {
+  const open = [1585, 1586];
+  const lone = (failures, streams = [], runs = base.runs) =>
+    judge(summarize({ ...base, marks: MARKS, tally: { held: { ok: 1, fail: failures.length } }, failures, streams, runs }), open);
+  // S4 is a 404 on a static asset from the cutover on. Not before it, not a
+  // 5xx, not a refused connection, not a document.
+  assert.equal(lone([fail(45, "held", 404)]).outcome, "fail", "404 in smoke, before any cutover");
+  assert.equal(lone([fail(70, "held", 500)]).outcome, "fail", "a 5xx is not skew");
+  assert.equal(lone([fail(70, "asset", 0, "ECONNREFUSED")]).outcome, "fail", "a refused connection is not skew");
+  assert.equal(lone([fail(70, "doc", 404, null, "/login")]).outcome, "fail", "a document is not an asset");
+  assert.equal(lone([fail(70, "asset", 404)]).outcome, "known-gaps", "a fresh page's asset routed to the old pod mid-flip");
+  // S3's retire is a stream that broke at or after the retire. Not during
+  // the flip, and not after a rollback mark the phase order does not know.
+  const brokeAt = (s) => [{ ok: false, start: second(5), end: second(s), error: "ECONNRESET", builds: ["old"] }];
+  assert.equal(lone([], brokeAt(60)).outcome, "fail", "broken at the flip");
+  assert.equal(lone([], brokeAt(100)).outcome, "known-gaps");
+  const flipBack = judge(summarize({ ...base, marks: [...MARKS, { t: second(95), name: "flip-back" }], streams: brokeAt(100) }), open);
+  assert.equal(flipBack.outcome, "fail", "phases after a flip-back are never excused");
+  assert.equal(lone([], [], [{ state: "failed", finished: second(100), builds: ["old"] }]).outcome, "fail", "no gap covers a failed run");
+});
+
+test("every known gap names a ticket, a why, and exactly one kind of failure", () => {
+  for (const k of KNOWN_GAPS) {
+    assert.ok(Number.isInteger(k.ticket) && k.ticket > 0, `ticket of ${k.gap}`);
+    assert.ok(k.why.length > 20, `why of #${String(k.ticket)}`);
+    assert.equal(["group", "stream", "run"].filter((kind) => typeof k[kind] === "function").length, 1, `#${String(k.ticket)}`);
+  }
+});
+
+test("a verdict with no failure groups excuses nothing", () => {
+  const { failureGroups: _, ...old } = gappy({ streams: [] });
+  const v = judge({ ...old, streams: [] }, [1585, 1586]);
+  assert.equal(v.outcome, "fail");
+  assert.match(v.reason, /^60 failed request/);
+});
+
+test("known gaps with no crossing observed are inconclusive, never a pass", () => {
+  const noFlip = MARKS.filter((m) => m.name !== "flip");
+  const v = judge(summarize({ ...base, builds: [base.builds[0]], marks: noFlip, streams: [{ ok: false, start: second(5), end: second(100), error: "ECONNRESET", builds: ["old"] }] }), [1585]);
+  assert.equal(v.outcome, "inconclusive");
+  assert.equal(exitCodeFor(v), 3);
+});
+
+test("pass-1 as measured: the retire's cut is #1585's gap while it is open, red once it closes", () => {
+  // dev `ci`, 2026-12-06, a real merge deploy: one web build, 15/15 runs,
+  // and one download reset by the retire at 04:21:32 that surfaced at the
+  // drain (04:27:50). The marks are the ones deploy.yml now makes.
+  const marks = [
+    { t: "2026-12-06T04:20:10.000Z", name: "deploy-inactive" },
+    { t: "2026-12-06T04:21:05.000Z", name: "smoke" },
+    { t: "2026-12-06T04:21:20.000Z", name: "cutover" },
+    { t: "2026-12-06T04:21:21.000Z", name: "flip" },
+    { t: "2026-12-06T04:21:32.000Z", name: "retire" },
+  ];
+  const v = summarize({
+    tally: { doc: { ok: 813, fail: 0 }, asset: { ok: 15038, fail: 0 }, held: { ok: 1810, fail: 0 }, healthz: { ok: 813, fail: 0 }, v1: { ok: 324, fail: 0 }, "v1-lake": { ok: 149, fail: 0 } },
+    failures: [],
+    builds: [{ id: "ArC9n5hbHFrwxeDcGTTXT", first: "2026-12-06T04:11:58.140Z", last: "2026-12-06T04:25:30.632Z", documents: 813 }],
+    streams: [{ start: "2026-12-06T04:11:57.604Z", end: "2026-12-06T04:27:50.543Z", bytes: 10946737, expected: null, ok: false, error: "ECONNRESET", builds: [null, "ArC9n5hbHFrwxeDcGTTXT"], status: 200 }],
+    runs: Array.from({ length: 15 }, () => ({ state: "succeeded", builds: ["ArC9n5hbHFrwxeDcGTTXT"] })),
+    marks,
+    start: "2026-12-06T04:11:57.604Z",
+    end: "2026-12-06T04:27:52.546Z",
+  });
+  assert.equal(judge(v, [1585, 1586]).outcome, "known-gaps");
+  assert.equal(judge(v, [1586]).outcome, "fail");
+  // Without marks (how pass-1 actually ran) the break has no phase to place
+  // it in, so nothing excuses it.
+  assert.equal(judge(summarize({ ...v, marks: [], failures: [] }), [1585, 1586]).outcome, "fail");
+});
+
+test("renderReport shows each known gap, and says so when its ticket closed", () => {
+  const md = renderReport(judge(gappy(), [1585]));
+  assert.match(md, /❌ Deploy probe: fail/);
+  assert.match(md, /#1585 S3 retire without drain: 1 broken stream\(s\)\. Excused while the ticket is open\./);
+  assert.match(md, /#1586 S4 static-asset skew: 60 failed request\(s\)\. \*\*Not excused/);
+  assert.match(md, /\| held \| 404 — known gap #1586, NOT excused \(ticket closed\) \| flip \| 30 \|/);
+  assert.match(renderReport(judge(gappy(), [1585, 1586])), /⚠️ Deploy probe: known-gaps/);
+});
+
+test("report reads its verdict from a file and its open tickets from PROBE_OPEN_TICKETS", async () => {
+  const { mkdtempSync, writeFileSync: write } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join: j } = await import("node:path");
+  const { spawnSync } = await import("node:child_process");
+  const file = j(mkdtempSync(j(tmpdir(), "probe-verdict-")), "verdict.json");
+  write(file, JSON.stringify(gappy()));
+  const script = new URL("./deploy-probe.mjs", import.meta.url).pathname;
+  const run = (open) => spawnSync(process.execPath, [script, "report", file], { encoding: "utf8", env: { ...process.env, GITHUB_STEP_SUMMARY: "", PROBE_OPEN_TICKETS: open } });
+  assert.equal(run(" 1585 1586").status, 0);
+  assert.equal(run("1586").status, 1);
+  assert.equal(run("").status, 1);
+  const tickets = spawnSync(process.execPath, [script, "known-tickets"], { encoding: "utf8" });
+  assert.deepEqual(tickets.stdout.trim().split("\n").map(Number).sort(), [...new Set(KNOWN_GAPS.map((k) => k.ticket))].sort());
 });
