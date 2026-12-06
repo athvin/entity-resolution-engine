@@ -27,9 +27,9 @@
   container-type: size;
 }
 .login-scene-stage > * {
-  --card-w: min(330px, 70cqw);
-  --golden-y: 40px;
-  --step: 28px;
+  --card-w: min(380px, 74cqw);
+  --golden-y: 44px;
+  --step: 30px;
   --spread: 1;
   position: absolute;
   top: 50%;
@@ -40,8 +40,8 @@
 @container (max-height: 300px) {
   .login-scene-stage > * {
     --card-w: min(290px, 80cqw);
-    --golden-y: 26px;
-    --step: 16px;
+    --golden-y: 34px;
+    --step: 22px;
     --spread: 0.45;
   }
   .login-scene-record .scene-record-fields,

@@ -58,3 +58,20 @@ export function FrontDoorFrame({
 export function FrontDoorEyebrow({ children }: { children: ReactNode }) {
   return <p className="front-door-eyebrow">{children}</p>;
 }
+
+/**
+ * The stage's headline, in the marketing site's words and scale: real text,
+ * from `lg` only (the phone band has room for the scene alone). The last line
+ * is muted, as the site's hero sets it.
+ */
+export function FrontDoorHeadline({ lines }: { lines: readonly string[] }) {
+  return (
+    <p className="front-door-headline">
+      {lines.map((line, index) => (
+        <span key={line} data-muted={index === lines.length - 1 && lines.length > 1}>
+          {line}
+        </span>
+      ))}
+    </p>
+  );
+}

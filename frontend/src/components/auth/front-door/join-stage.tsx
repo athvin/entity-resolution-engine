@@ -1,4 +1,4 @@
-import { FrontDoorEyebrow } from "./front-door-frame";
+import { FrontDoorEyebrow, FrontDoorHeadline } from "./front-door-frame";
 import "./join.css";
 
 /** How many of the workspace's records the stage draws. Placeholders: the
@@ -19,11 +19,14 @@ const RECORDS = 6;
 export function JoinStage({
   workspace,
   role,
+  initial,
   joined,
   moving,
 }: {
   workspace: string;
   role: string;
+  /** The newcomer's initial, for their mark. */
+  initial: string;
   joined: boolean;
   /** Animate the shuffle (a pointer press, motion allowed); otherwise it just is. */
   moving: boolean;
@@ -31,13 +34,14 @@ export function JoinStage({
   return (
     <>
       <FrontDoorEyebrow>A living workspace</FrontDoorEyebrow>
+      <FrontDoorHeadline lines={["Your team is already here.", "It makes room for you."]} />
       <figure className="join-scene" data-testid="join-scene">
         <div className="join-ground" aria-hidden="true" data-joined={joined} data-moving={moving}>
           <p className="join-ground-name">{workspace}</p>
           <div className="join-records">
             <span className="join-newcomer" data-testid="join-newcomer">
-              <span className="join-newcomer-mark" />
-              <span className="join-newcomer-role">{role}</span>
+              <span className="join-newcomer-mark">{initial}</span>
+              <span className="join-newcomer-role">You · {role}</span>
             </span>
             {Array.from({ length: RECORDS }, (_, index) => (
               <span key={index} className="join-record" data-index={index}>

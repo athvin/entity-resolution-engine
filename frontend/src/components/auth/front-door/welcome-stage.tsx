@@ -7,7 +7,7 @@ import { landedPhases, type Beat, type EntityKind, type Phase } from "@/lib/doma
 import { useObservedChange } from "@/lib/use-motion";
 import { cn } from "@/lib/utils";
 
-import { FrontDoorEyebrow } from "./front-door-frame";
+import { FrontDoorEyebrow, FrontDoorHeadline } from "./front-door-frame";
 import "./welcome.css";
 
 /** What each provisioning phase puts on the ground, in the order they land. */
@@ -123,6 +123,7 @@ export function WelcomeStage({
   return (
     <>
       <FrontDoorEyebrow>{EYEBROW[beat]}</FrontDoorEyebrow>
+      <FrontDoorHeadline lines={["Build something new.", "Your workspace, piece by piece."]} />
       <figure className="welcome-scene" data-beat={beat} data-testid="welcome-scene">
         <div className="welcome-plot" aria-hidden="true" data-ready={beat === "ready"}>
           <div className="welcome-plot-head">

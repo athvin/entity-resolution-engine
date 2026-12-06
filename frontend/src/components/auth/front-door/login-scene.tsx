@@ -10,7 +10,7 @@ import {
 } from "@/components/marketing/scene/meridian";
 import { ScenePlayback } from "@/components/marketing/scene/scene-playback";
 
-import { FrontDoorEyebrow } from "./front-door-frame";
+import { FrontDoorEyebrow, FrontDoorHeadline } from "./front-door-frame";
 import "./login-scene.css";
 
 /**
@@ -51,6 +51,7 @@ export function LoginScene({ eyebrow }: { eyebrow: string }) {
   return (
     <>
       <FrontDoorEyebrow>{eyebrow}</FrontDoorEyebrow>
+      <FrontDoorHeadline lines={["Your sources.", "Your rules.", "Records you can trust."]} />
       <figure className="login-scene" data-testid="login-scene">
         <div className="login-scene-stage" id="login-scene-stage" aria-hidden="true">
           {MERIDIAN_SOURCES.map((source, index) => {

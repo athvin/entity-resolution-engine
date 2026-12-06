@@ -109,6 +109,7 @@ export function JoinCard({
         <JoinStage
           workspace={first?.org_name ?? "Your team's workspace"}
           role={single?.role ?? first?.role ?? "member"}
+          initial={email.slice(0, 1).toUpperCase()}
           joined={joined !== null}
           moving={joined?.moving ?? false}
         />

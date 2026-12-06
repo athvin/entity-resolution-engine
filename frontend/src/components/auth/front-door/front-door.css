@@ -42,12 +42,33 @@
   .front-door-stage,
   .front-door-stage[data-phone="hidden"] {
     display: flex;
-    gap: 28px;
-    height: auto;
-    min-height: 100dvh;
+    gap: 32px;
+    height: 100dvh;
+    min-height: 640px;
     padding: 48px;
     border-right: 1px solid var(--border);
     border-bottom: 0;
+  }
+}
+
+/* The site's hero voice, from lg: a large statement with its last line
+   muted. Real text; the phone band leaves it out for the scene. */
+.front-door-headline {
+  display: none;
+}
+@media (min-width: 1024px) {
+  .front-door-headline {
+    display: block;
+    font-size: clamp(36px, 3.4vw, 50px);
+    font-weight: 500;
+    line-height: 1.05;
+    letter-spacing: -0.035em;
+  }
+  .front-door-headline > span {
+    display: block;
+  }
+  .front-door-headline > span[data-muted="true"] {
+    color: var(--muted-foreground);
   }
 }
 
