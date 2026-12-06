@@ -4,9 +4,9 @@
 # executor classes and their CPU arithmetic), and this file adds only what the
 # tier needs on top:
 #
-#   * a provisioning profile, so `POST /v1/orgs` with a name alone (the admin
-#     tenant-create UI, a founder's /welcome) and `POST …/datasets` provision
-#     for real instead of answering 503;
+#   * a provisioning profile, in Postgres mode, so `POST /v1/orgs` with a name
+#     alone (the admin tenant-create UI, a founder's /welcome) and
+#     `POST …/datasets` provision for real instead of answering 503;
 #   * er-api on a node port, which the tier's cluster config
 #     (infra/k8s/kind/cluster-fullstack.yaml) maps to a loopback port on the
 #     host, where the tier's Next server and Playwright run.
@@ -27,13 +27,26 @@ erserver:
   # COPIES of the committed fixtures, because `train` appends its snapshot to
   # the TF file it is pointed at.
   #
-  # `local` because the tier's lakes are a catalog file plus a data directory
-  # on that volume, as on the host dev stack (scripts/frontend-dev/env.sh); the
-  # `postgres` mode (`_MAINT_DSN`, `_DATA_TEMPLATE`) is the deployed shape and
-  # is #1722's to decide.
+  # `postgres` mode (#1796), the layout #1722 recommends for deployed
+  # self-serve lakes: each tenant's catalog is its own database on the
+  # cluster's Postgres (`er_t_<org>`, a dataset a schema in it), and its data
+  # is a directory on the shared volume, as EFS would hold it. A Postgres
+  # catalog is also what keeps a lake read from locking a run out (#1742),
+  # which a file catalog does, and the specs read while their runs are in
+  # flight. `local` mode would work too; it is the host dev stack's
+  # (scripts/frontend-dev/env.sh).
   provision:
-    ER_PROVISION_MODE: local
+    ER_PROVISION_MODE: postgres
     ER_PROVISION_ROOT: /srv/er/tenants
+    # CREATE DATABASE runs on this, and every tenant's catalog is DERIVED from
+    # it: `postgres:` + this DSN re-pointed at `er_t_<org>`, its query kept.
+    # The kind cluster's own Postgres and the fixed dev credential
+    # infra/k8s/kind/postgres.yaml declares. A deployed profile puts this one
+    # variable in the erserver secret instead, carrying
+    # `?sslmode=verify-full&sslrootcert=…` (infrastructure.md §8).
+    ER_PROVISION_MAINT_DSN: postgresql://er:er@er-postgres:5432/er
+    # Local paths on the shared volume; DuckLake makes the directories.
+    ER_PROVISION_DATA_TEMPLATE: /srv/er/tenants/{org}/lake/data/
     ER_PROVISION_CONFIG_TEMPLATE_PERSON: /srv/er/provision/starters/person.yaml
     ER_PROVISION_CONFIG_TEMPLATE_ACCOUNT: /srv/er/provision/starters/account.yaml
     ER_PROVISION_ENV_JSON: >-

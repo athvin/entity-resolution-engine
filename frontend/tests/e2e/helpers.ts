@@ -1,6 +1,6 @@
 import { mkdirSync } from "node:fs";
 import path from "node:path";
-import type { BrowserContext, Page } from "@playwright/test";
+import { expect, type BrowserContext, type Page } from "@playwright/test";
 
 /** Every org lands with one dataset named `default`; the tier works inside it. */
 export const DS = "default";
@@ -54,4 +54,15 @@ export async function chooseGoogleAccount(
       path: "/",
     },
   ]);
+}
+
+/**
+ * Open the login door's password form. Since the front door (#1403) the page
+ * leads with Google and the password form is one press away; every seeded
+ * persona signs in with a password, so every journey opens it first. The
+ * functional tier's helper of the same name (tests/functional/helpers.ts).
+ */
+export async function openPasswordForm(page: Page): Promise<void> {
+  await page.getByTestId("login-password-toggle").click();
+  await expect(page.getByLabel("Email")).toBeVisible();
 }

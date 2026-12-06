@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 
-import { DS, snap } from "./helpers";
+import { DS, openPasswordForm, snap } from "./helpers";
 
 /**
  * The M4 slice of the full-stack story: a threshold change published through
@@ -15,6 +15,7 @@ const ORG = "acme-dev";
 
 async function loginAs(page: Page, email: string) {
   await page.goto("/login");
+  await openPasswordForm(page);
   await page.getByLabel("Email").fill(email);
   await page.getByLabel("Password").fill("password-123!");
   await page.getByTestId("login-submit").click();

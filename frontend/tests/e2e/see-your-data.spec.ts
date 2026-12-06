@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { expect, test } from "@playwright/test";
 
-import { DS, snap } from "./helpers";
+import { DS, openPasswordForm, snap } from "./helpers";
 
 /**
  * The M2 slice of the full-stack story: browse the real corpus, open an entity
@@ -21,6 +21,7 @@ function expected(): Expected {
 
 async function loginAs(page: import("@playwright/test").Page, email: string) {
   await page.goto("/login");
+  await openPasswordForm(page);
   await page.getByLabel("Email").fill(email);
   await page.getByLabel("Password").fill("password-123!");
   await page.getByTestId("login-submit").click();

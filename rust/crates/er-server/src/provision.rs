@@ -502,10 +502,49 @@ pub fn tenant_database(org: &str) -> String {
     format!("er_t_{safe}")
 }
 
-/// Re-point a Postgres DSN at another database, keeping host, credentials and
-/// query string. Used to turn the maintenance DSN into the tenant's catalog DSN.
+/// What DuckLake's `ATTACH 'ducklake:<metadata>'` needs in front of a libpq
+/// connection string to choose its Postgres catalog. Without it the string is
+/// opened as a FILE PATH: `Cannot open file "postgresql://…"` (#1796).
+pub const POSTGRES_CATALOG_PREFIX: &str = "postgres:";
+
+/// The tenant's lake catalog, derived from the ONE maintenance DSN: that DSN
+/// re-pointed at the tenant's database, in the form DuckLake attaches
+/// (`postgres:` + the libpq connection string).
+///
+/// Everything else the maintenance DSN carries rides along — host, port,
+/// credentials, and its query, so `sslmode=verify-full&sslrootcert=…` (the
+/// production posture, infrastructure.md §8) holds the catalog connection to
+/// the same TLS as the maintenance one. libpq reads both parameters natively.
+/// The maintenance DSN itself is left exactly as the operator wrote it: it is
+/// what `CREATE DATABASE` connects with, through tokio-postgres, which refuses
+/// the prefix.
 #[must_use]
 fn catalog_dsn(maint: &str, database: &str) -> String {
+    format!("{POSTGRES_CATALOG_PREFIX}{}", repoint_dsn(maint, database))
+}
+
+/// The plain DSN inside a lake catalog string, for a client that connects to
+/// the catalog database itself rather than attaching it (tokio-postgres, e.g.
+/// a dataset purge's `DROP SCHEMA`): the `ducklake:` and `postgres:` prefixes
+/// DuckLake needs are removed, and a string without them is returned as is.
+#[must_use]
+pub fn catalog_connection_dsn(catalog: &str) -> &str {
+    let rest = catalog.strip_prefix("ducklake:").unwrap_or(catalog);
+    rest.strip_prefix(POSTGRES_CATALOG_PREFIX).unwrap_or(rest)
+}
+
+/// Re-point a Postgres DSN at another database, keeping host, credentials and
+/// options. Both libpq forms are served: a `postgresql://` URI (what a deployed
+/// profile uses, since `er-pg-tls` reads `sslmode`/`sslrootcert` from its
+/// query) and the keyword form (`host=… dbname=…`, what the test tier uses).
+#[must_use]
+fn repoint_dsn(maint: &str, database: &str) -> String {
+    if !(maint.starts_with("postgresql://") || maint.starts_with("postgres://")) {
+        // Keyword form: a repeated keyword's LAST value wins, in libpq and in
+        // tokio-postgres alike, so appending re-points it without re-tokenizing
+        // values that may be quoted.
+        return format!("{} dbname={database}", maint.trim_end());
+    }
     // Split off any query string, replace the last path segment, reassemble.
     let (base, query) = match maint.split_once('?') {
         Some((b, q)) => (b, Some(q)),
@@ -637,9 +676,10 @@ mod tests {
         assert_eq!(plan.tenant.as_deref(), Some("er_t_acme"));
         // The catalog DSN keeps host and credentials and swaps only the database,
         // so a tenant cannot end up sharing the maintenance database.
+        // In the form DuckLake attaches: `postgres:` + the libpq DSN (#1796).
         assert_eq!(
             plan.env["ER_LAKE_CATALOG"],
-            json!("postgresql://postgres:pw@catalog:5432/er_t_acme")
+            json!("postgres:postgresql://postgres:pw@catalog:5432/er_t_acme")
         );
         assert_eq!(plan.env["ER_LAKE_DATA_PATH"], json!("s3://lake/acme/"));
     }
@@ -792,22 +832,85 @@ mod tests {
     fn a_catalog_dsn_swaps_only_the_database() {
         assert_eq!(
             catalog_dsn("postgresql://u:p@h:5432/ducklake", "er_t_x"),
-            "postgresql://u:p@h:5432/er_t_x"
+            "postgres:postgresql://u:p@h:5432/er_t_x"
         );
         // A trailing slash is not a database name.
         assert_eq!(
             catalog_dsn("postgresql://u:p@h:5432/", "er_t_x"),
-            "postgresql://u:p@h:5432/er_t_x"
+            "postgres:postgresql://u:p@h:5432/er_t_x"
         );
         // No database at all: append rather than eat the host.
         assert_eq!(
             catalog_dsn("postgresql://u:p@h:5432", "er_t_x"),
-            "postgresql://u:p@h:5432/er_t_x"
+            "postgres:postgresql://u:p@h:5432/er_t_x"
         );
         // Query parameters (sslmode and friends) survive.
         assert_eq!(
             catalog_dsn("postgresql://u:p@h/ducklake?sslmode=require", "er_t_x"),
-            "postgresql://u:p@h/er_t_x?sslmode=require"
+            "postgres:postgresql://u:p@h/er_t_x?sslmode=require"
+        );
+    }
+
+    /// #1796: the catalog is what DuckLake ATTACHes, and DuckLake opens
+    /// anything without the `postgres:` prefix as a file path — which is how a
+    /// Postgres-mode tenant's provision job failed every time.
+    #[test]
+    fn a_postgres_catalog_is_in_the_form_ducklake_attaches() {
+        let catalog = catalog_dsn("postgres://u:p@h:5432/maint", "er_t_x");
+        assert!(catalog.starts_with(POSTGRES_CATALOG_PREFIX), "{catalog}");
+        assert_eq!(catalog, "postgres:postgres://u:p@h:5432/er_t_x");
+    }
+
+    /// Prod Aurora requires `verify-full` against the RDS bundle
+    /// (infrastructure.md §8). The catalog connection must carry the same
+    /// parameters the maintenance one does, or the tenant's lake would connect
+    /// with less verification than the control plane.
+    #[test]
+    fn a_catalog_dsn_carries_the_maintenance_dsns_tls_parameters() {
+        let maint = "postgresql://er_provision:pw@aurora.example:5432/postgres\
+                     ?sslmode=verify-full&sslrootcert=/etc/ssl/rds/global-bundle.pem";
+        assert_eq!(
+            catalog_dsn(maint, "er_t_acme"),
+            "postgres:postgresql://er_provision:pw@aurora.example:5432/er_t_acme\
+             ?sslmode=verify-full&sslrootcert=/etc/ssl/rds/global-bundle.pem"
+        );
+    }
+
+    /// The keyword form re-points by appending `dbname=`, and both clients
+    /// that read the result take a repeated keyword's last value. Proven
+    /// against tokio-postgres's own parser, which is what a purge connects with.
+    #[test]
+    fn a_keyword_maintenance_dsn_is_repointed_too() {
+        let maint = "host=pg port=5432 user=er password=er dbname=postgres sslmode=disable";
+        let catalog = catalog_dsn(maint, "er_t_x");
+        assert_eq!(
+            catalog,
+            "postgres:host=pg port=5432 user=er password=er dbname=postgres sslmode=disable \
+             dbname=er_t_x"
+        );
+        let parsed: tokio_postgres::Config = catalog_connection_dsn(&catalog).parse().unwrap();
+        assert_eq!(parsed.get_dbname(), Some("er_t_x"));
+        assert_eq!(parsed.get_user(), Some("er"));
+    }
+
+    #[test]
+    fn a_catalog_connection_dsn_strips_only_ducklakes_prefixes() {
+        let uri = "postgresql://u:p@h/er_t_x?sslmode=require";
+        assert_eq!(catalog_connection_dsn(&format!("postgres:{uri}")), uri);
+        assert_eq!(
+            catalog_connection_dsn(&format!("ducklake:postgres:{uri}")),
+            uri
+        );
+        assert_eq!(
+            catalog_connection_dsn("postgres:host=pg dbname=lake"),
+            "host=pg dbname=lake"
+        );
+        // A bare DSN (an org written before #1796) and a file catalog pass
+        // through untouched.
+        assert_eq!(catalog_connection_dsn(uri), uri);
+        assert_eq!(
+            catalog_connection_dsn("/srv/er/lake/catalog.ducklake"),
+            "/srv/er/lake/catalog.ducklake"
         );
     }
 }

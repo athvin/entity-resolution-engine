@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { expect, test } from "@playwright/test";
 
-import { snap } from "./helpers";
+import { openPasswordForm, snap } from "./helpers";
 
 /**
  * The M1 slice of the full-stack story: a seeded steward signs in and the
@@ -28,6 +28,7 @@ test("a seeded steward signs in and sees real engine numbers", async ({ page }) 
 
   await page.goto("/login");
   await snap(page, "login");
+  await openPasswordForm(page);
   await page.getByLabel("Email").fill("steward@acme.dev");
   await page.getByLabel("Password").fill("password-123!");
   await page.getByTestId("login-submit").click();
@@ -61,6 +62,7 @@ test("a seeded steward signs in and sees real engine numbers", async ({ page }) 
 test("the operator account can view a tenant it does not belong to", async ({ page }) => {
   const { org, dataset } = expected();
   await page.goto("/login");
+  await openPasswordForm(page);
   await page.getByLabel("Email").fill("root@er.dev");
   await page.getByLabel("Password").fill("password-123!");
   await page.getByTestId("login-submit").click();

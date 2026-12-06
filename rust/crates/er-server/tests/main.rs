@@ -115,6 +115,7 @@ mod pg_param_types;
 mod pg_profile;
 mod pg_protect_master;
 mod pg_provision;
+mod pg_provision_postgres;
 mod pg_publish;
 mod pg_publish_atomic;
 mod pg_publish_per_dataset;
