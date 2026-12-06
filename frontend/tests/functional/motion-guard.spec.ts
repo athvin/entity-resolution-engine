@@ -128,6 +128,40 @@ test.describe("keyboard paths start no motion", () => {
     expect(await viewTransitions(page)).toBe(0);
   });
 
+  // A tour's spotlight moves between anchors (#1405), and is held to the same
+  // gate: ← and → step the tour from the keyboard, so they move nothing. A
+  // pointer press on Next does move it, and that is checked first, on the same
+  // page, so the recorder is known to see this animation before its absence
+  // is allowed to mean anything.
+  test("a tour's ← and → step it with nothing moving", async ({ page }) => {
+    await countViewTransitions(page);
+    await login(page, USERS.steward);
+    // From the records list, which is calm (see ⌘K above). The tour's first
+    // step waits for Records to be open, which it already is.
+    await page.goto(`/${ORG}/${DS}/records?tour=engine-check`);
+    const coachmark = page.getByTestId("tour-coachmark");
+    await expect(coachmark).toHaveAttribute("data-step", "open-records");
+    await expect(page.getByTestId("records-list")).toBeVisible();
+    await page.waitForLoadState("networkidle");
+    await animationsSettled(page);
+
+    await recordAnimations(page);
+    await page.getByTestId("tour-next").click();
+    await expect(coachmark).toHaveAttribute("data-step", "search-records");
+    await expect.poll(() => seenAnimations(page)).toContain("script:tour-spotlight");
+    await animationsSettled(page);
+
+    await recordAnimations(page);
+    await expect(coachmark).toBeFocused();
+    await page.keyboard.press("ArrowLeft");
+    await expect(coachmark).toHaveAttribute("data-step", "open-records");
+    await page.keyboard.press("ArrowRight");
+    await expect(coachmark).toHaveAttribute("data-step", "search-records");
+    await framesSettled(page);
+    expect(await motionStarted(page)).toEqual([]);
+    expect(await viewTransitions(page)).toBe(0);
+  });
+
   // The run page's header is one end of a named morph (#1351), so this is the
   // case that could go wrong: only a typed "watch" link may start it. A row of
   // the jobs table and the back button carry no type, and must open and leave

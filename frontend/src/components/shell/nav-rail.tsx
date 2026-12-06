@@ -59,6 +59,7 @@ export function NavRail({ org }: { org: string }) {
                 key={item.id}
                 href={href}
                 aria-current={active ? "page" : undefined}
+                data-tour={`nav-${item.id}`}
                 className={cn(
                   "hover:bg-accent hover:text-accent-foreground flex items-center gap-3 rounded-md px-3 py-2 text-sm font-medium transition-colors",
                   // Where you are is the brand's job: its ground behind the
