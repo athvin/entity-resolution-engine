@@ -43,6 +43,26 @@ pub const TEMPLATE_FALLBACK_VAR: &str = "ER_PROVISION_CONFIG_TEMPLATE";
 /// The account starter config. Optional.
 pub const TEMPLATE_ACCOUNT_VAR: &str = "ER_PROVISION_CONFIG_TEMPLATE_ACCOUNT";
 
+/// The account workspace's engine settings, merged over the shared
+/// `ER_PROVISION_ENV_JSON` for an account org or dataset (#1731).
+pub const ENV_ACCOUNT_VAR: &str = "ER_PROVISION_ENV_JSON_ACCOUNT";
+
+/// The env keys that describe ONE corpus's engine artifacts: the model a run
+/// falls back to with no active registry version, its term frequencies, and
+/// the dictionaries trained on that kind of record. A person corpus's are
+/// meaningless for accounts, so the shared env's are never carried into an
+/// account workspace (#1731). Only [`ENV_ACCOUNT_VAR`] supplies them there.
+/// Without it, an account run with no trained model refuses on the missing
+/// key rather than scoring companies with the person model.
+pub const ENGINE_CORPUS_KEYS: [&str; 6] = [
+    "ER_MODEL_PATH",
+    "ER_MODEL_VERSION",
+    "ER_TF_PATH",
+    "ER_TF_SNAPSHOT_ID",
+    "ER_LEXICON_PATH",
+    "ER_IGNORE_WORDS_PATH",
+];
+
 /// The variable naming `entity_type`'s starter — what a refusal tells the
 /// operator to set.
 #[must_use]
@@ -121,8 +141,14 @@ pub struct Profile {
     pub data_template: Option<String>,
     /// Extra per-tenant env merged into every provisioned org — S3 credentials,
     /// DuckDB knobs, anything the engine needs that is environment rather than
-    /// tenant. Declared values never override the paths derived below.
+    /// tenant. Declared values never override the paths derived below. Its
+    /// [`ENGINE_CORPUS_KEYS`] are the PERSON engine's: an account workspace
+    /// does not get them.
     pub env_extra: Map<String, Value>,
+    /// `ER_PROVISION_ENV_JSON_ACCOUNT`: merged over [`Profile::env_extra`] for
+    /// an account workspace, and the only source of its
+    /// [`ENGINE_CORPUS_KEYS`]. Empty when unset.
+    pub account_env_extra: Map<String, Value>,
 }
 
 /// Why a profile could not be built. Each is an operator misconfiguration, so
@@ -132,6 +158,7 @@ pub enum ProfileError {
     UnknownMode(String),
     Missing(&'static str),
     BadEnvJson(String),
+    BadAccountEnvJson(String),
 }
 
 impl std::fmt::Display for ProfileError {
@@ -145,6 +172,9 @@ impl std::fmt::Display for ProfileError {
             }
             Self::Missing(key) => write!(f, "{key} is required when ER_PROVISION_MODE is set"),
             Self::BadEnvJson(e) => write!(f, "ER_PROVISION_ENV_JSON is not a JSON object: {e}"),
+            Self::BadAccountEnvJson(e) => {
+                write!(f, "{ENV_ACCOUNT_VAR} is not a JSON object: {e}")
+            }
         }
     }
 }
@@ -181,19 +211,20 @@ impl Profile {
             .ok_or(ProfileError::Missing(
                 "ER_PROVISION_CONFIG_TEMPLATE_PERSON (or ER_PROVISION_CONFIG_TEMPLATE)",
             ))?;
-        let env_extra = match lookup("ER_PROVISION_ENV_JSON").as_deref() {
-            None | Some("") => Map::new(),
-            Some(raw) => match serde_json::from_str::<Value>(raw) {
-                Ok(Value::Object(map)) => map,
-                Ok(other) => {
-                    return Err(ProfileError::BadEnvJson(format!(
-                        "expected an object, got {}",
-                        kind_of(&other)
-                    )));
-                }
-                Err(e) => return Err(ProfileError::BadEnvJson(e.to_string())),
-            },
+        let env_object = |raw: Option<String>| -> Result<Map<String, Value>, String> {
+            match raw.as_deref() {
+                None | Some("") => Ok(Map::new()),
+                Some(raw) => match serde_json::from_str::<Value>(raw) {
+                    Ok(Value::Object(map)) => Ok(map),
+                    Ok(other) => Err(format!("expected an object, got {}", kind_of(&other))),
+                    Err(e) => Err(e.to_string()),
+                },
+            }
         };
+        let env_extra =
+            env_object(lookup("ER_PROVISION_ENV_JSON")).map_err(ProfileError::BadEnvJson)?;
+        let account_env_extra =
+            env_object(lookup(ENV_ACCOUNT_VAR)).map_err(ProfileError::BadAccountEnvJson)?;
         Ok(Some(Self {
             mode,
             root: PathBuf::from(required("ER_PROVISION_ROOT")?),
@@ -208,6 +239,7 @@ impl Profile {
                 Mode::Local => None,
             },
             env_extra,
+            account_env_extra,
         }))
     }
 
@@ -270,6 +302,67 @@ impl Profile {
             tenant,
             env,
         }
+    }
+
+    /// [`Profile::plan`] for a workspace of `entity_type`: the same paths, and
+    /// the env with that type's engine settings (#1731). A person workspace
+    /// gets the shared env as it always did. An account workspace gets it
+    /// without the shared [`ENGINE_CORPUS_KEYS`], with
+    /// [`Profile::account_env_extra`] merged over it. The derived keys still
+    /// win.
+    #[must_use]
+    pub fn plan_as(&self, org: &str, entity_type: EntityType) -> Plan {
+        let mut plan = self.plan(org);
+        plan.env = self.typed_env(plan.env, entity_type, org, None);
+        plan
+    }
+
+    /// [`Profile::plan_dataset`] for a dataset of `entity_type`; see
+    /// [`Profile::plan_as`].
+    #[must_use]
+    pub fn plan_dataset_as(&self, org: &str, dataset: &str, entity_type: EntityType) -> Plan {
+        let mut plan = self.plan_dataset(org, dataset);
+        plan.env = self.typed_env(plan.env, entity_type, org, Some(dataset));
+        plan
+    }
+
+    fn typed_env(
+        &self,
+        mut env: Map<String, Value>,
+        entity_type: EntityType,
+        org: &str,
+        dataset: Option<&str>,
+    ) -> Map<String, Value> {
+        if entity_type == EntityType::Person {
+            return env;
+        }
+        // The derived keys, kept aside so an overlay that names one cannot
+        // repoint the workspace (the isolation rule `plan` states).
+        let derived: Vec<(String, Value)> = [
+            "ER_CONFIG_PATH",
+            "ER_LAKE_CATALOG",
+            "ER_LAKE_DATA_PATH",
+            "ER_LAKE_CATALOG_SCHEMA",
+        ]
+        .iter()
+        .filter_map(|k| env.get(*k).map(|v| ((*k).to_string(), v.clone())))
+        .collect();
+        for key in ENGINE_CORPUS_KEYS {
+            env.remove(key);
+        }
+        for (key, value) in &self.account_env_extra {
+            let value = match (value.as_str(), dataset) {
+                (Some(text), Some(dataset)) => {
+                    json!(text.replace("{org}", org).replace("{dataset}", dataset))
+                }
+                _ => value.clone(),
+            };
+            env.insert(key.clone(), value);
+        }
+        for (key, value) in derived {
+            env.insert(key, value);
+        }
+        env
     }
 
     /// The paths and env a DATASET will get — the per-dataset twin of
@@ -514,6 +607,7 @@ mod tests {
             maint_dsn: Some("postgresql://postgres:pw@catalog:5432/ducklake".to_string()),
             data_template: Some("s3://lake/{org}/".to_string()),
             env_extra: Map::new(),
+            account_env_extra: Map::new(),
         }
     }
 

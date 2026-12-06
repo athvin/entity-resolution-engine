@@ -118,6 +118,7 @@ async fn provisioning_a_tenant_end_to_end() {
             maint_dsn: None,
             data_template: None,
             env_extra: serde_json::from_str(r#"{"ER_DUCKDB_THREADS":"2"}"#).unwrap(),
+            account_env_extra: serde_json::Map::new(),
         }))),
     );
     let resp = router
@@ -255,6 +256,7 @@ async fn provisioning_a_tenant_end_to_end() {
             maint_dsn: None,
             data_template: None,
             env_extra: serde_json::from_str(r#"{"ER_DUCKDB_THREADS":"2"}"#).unwrap(),
+            account_env_extra: serde_json::Map::new(),
         }));
         let queued = pg::list_jobs(&client, &org.id)
             .await
@@ -541,6 +543,7 @@ async fn entity_types(
                     maint_dsn: None,
                     data_template: None,
                     env_extra: serde_json::Map::new(),
+                    account_env_extra: serde_json::Map::new(),
                 },
             ))),
         )
@@ -594,6 +597,7 @@ async fn entity_types(
             maint_dsn: None,
             data_template: None,
             env_extra: serde_json::Map::new(),
+            account_env_extra: serde_json::Map::new(),
         }));
         let mut harness =
             executor_harness::Harness::start_with_profile(dsn, root.to_path_buf(), profile).await;

@@ -120,6 +120,7 @@ async fn republishing_an_earlier_version_restores_its_results() {
             "ER_TF_SNAPSHOT_ID": "01JWMDTFSNAP00000000000001",
         }))
         .unwrap(),
+        account_env_extra: serde_json::Map::new(),
     };
     let router = app(AppState::with_pg("op-secret".to_string(), dsn.clone())
         .with_provision(Ok(Some(profile.clone()))));

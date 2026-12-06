@@ -125,6 +125,7 @@ async fn a_tenant_admin_configures_its_own_dataset() {
         maint_dsn: None,
         data_template: None,
         env_extra: serde_json::Map::new(),
+        account_env_extra: serde_json::Map::new(),
     };
     let router =
         app(AppState::with_pg("op-secret".to_string(), dsn.clone())
