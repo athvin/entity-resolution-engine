@@ -293,12 +293,12 @@ known_gap 1580 "the live pod survives" "$1"; echo "open:${GAPS_OPEN}"' _ "$1"
     }
     out_open="$(kg_run 1)"; rc_open=$?
     out_held="$(kg_run 0)"; rc_held=$?
-    if [ "$rc_open" -eq 0 ] && printf '%s' "$out_open" | grep -q 'KNOWN GAP #1580' && printf '%s' "$out_open" | grep -q 'open: #1580'; then
+    if [ "$rc_open" -eq 0 ] && [[ "$out_open" == *"KNOWN GAP #1580"* ]] && [[ "$out_open" == *"open: #1580"* ]]; then
         ok "known_gap: an open gap is logged and the probe goes on"
     else
         no "known_gap: an open gap did not log and continue (exit $rc_open): $out_open"
     fi
-    if [ "$rc_held" -ne 0 ] && printf '%s' "$out_held" | grep -q 'now HOLDS'; then
+    if [ "$rc_held" -ne 0 ] && [[ "$out_held" == *"now HOLDS"* ]]; then
         ok "known_gap: a gap that holds fails the probe, naming the wrapper to delete"
     else
         no "known_gap: a gap that holds did not fail the probe (exit $rc_held): $out_held"
