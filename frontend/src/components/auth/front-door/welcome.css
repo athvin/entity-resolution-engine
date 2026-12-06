@@ -62,13 +62,34 @@
    the "What do you deduplicate?" beat on, and swaps without motion when the
    choice changes, because the choice is often made with the arrow keys. */
 .welcome-plot-kind {
+  position: relative;
   grid-column: 1 / -1;
   max-width: 320px;
   min-width: 0;
+}
+/* Until the kind is chosen its slot is ground like the pieces': a dashed
+   outline the size of the record that will stand there. */
+.welcome-plot-kind > .scene-record {
   visibility: hidden;
 }
-.welcome-plot-kind[data-shown="true"] {
+.welcome-plot-kind[data-shown="true"] > .scene-record {
   visibility: visible;
+}
+.welcome-plot-kind-slot {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  padding: 0 16px;
+  border: 1px dashed var(--border);
+  border-radius: 12px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+.welcome-plot-kind[data-shown="true"] > .welcome-plot-kind-slot {
+  display: none;
 }
 
 .welcome-pieces {

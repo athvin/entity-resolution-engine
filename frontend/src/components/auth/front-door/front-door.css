@@ -11,17 +11,19 @@
    `data-phone="hidden"`. No element is wider than its column, so a 390px
    screen never scrolls sideways. */
 
+/* Below lg a column whose card side always fills the screen, band or no
+   band; from lg two columns. */
 .front-door {
-  display: grid;
-  grid-template-rows: auto minmax(0, 1fr);
+  display: flex;
+  flex-direction: column;
   min-height: 100dvh;
   background: var(--background);
   color: var(--foreground);
 }
 @media (min-width: 1024px) {
   .front-door {
+    display: grid;
     grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
-    grid-template-rows: none;
   }
 }
 
@@ -110,6 +112,7 @@
 
 .front-door-main {
   display: flex;
+  flex: 1;
   flex-direction: column;
   align-items: center;
   justify-content: center;

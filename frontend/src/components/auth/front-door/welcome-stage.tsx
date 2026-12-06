@@ -134,6 +134,7 @@ export function WelcomeStage({
           </div>
           <div className="welcome-plot-kind" data-shown={shown}>
             <KindMark kind={kind} />
+            <span className="welcome-plot-kind-slot">Records · chosen next</span>
           </div>
           <ol className="welcome-pieces">
             {PIECES.map((piece) => (
