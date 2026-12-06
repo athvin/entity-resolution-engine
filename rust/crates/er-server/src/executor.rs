@@ -532,6 +532,10 @@ impl Executor {
             // allow one (#1613). Idempotent per run, best-effort — the run
             // succeeded whatever happens here.
             crate::ai_review::enqueue_after_run(&self.client, &settled).await;
+            // And one delivery per `after_run` destination of the dataset
+            // (#1607), idempotent per (binding, run) the same way. The run has
+            // succeeded whatever happens to its deliveries.
+            crate::result_delivery::enqueue_after_run(&self.client, &settled).await;
         }
         Ok(worked)
     }
@@ -700,7 +704,21 @@ impl Executor {
                 .await;
             }
             Err(e) => {
-                let failure = taskpg::control_failure(&e);
+                // A control body's failure says why, as a pod's does: the
+                // body's message is the row's detail, and the job's when it is
+                // the task that failed it. Without it a refused delivery or a
+                // refused AI review settled as "task 'x' failed".
+                let detail = match &e {
+                    er_dag::TaskError::Failed(err) => Some(
+                        crate::errfmt::chain(err)
+                            .chars()
+                            .take(2000)
+                            .collect::<String>(),
+                    ),
+                    er_dag::TaskError::Skip => None,
+                };
+                let mut failure = taskpg::control_failure(&e);
+                failure.error_detail = detail.as_deref();
                 let _ = taskpg::fail_or_retry_task(&mut self.client, &row.id, &failure).await;
             }
         }

@@ -355,6 +355,17 @@
     "response": { "envelope": "scalar" }
   },
   {
+    "id": "get_orgs_by_org_datasets_by_ds_bindings_by_binding_id_deliveries",
+    "method": "GET",
+    "path": "/v1/orgs/{org}/datasets/{ds}/bindings/{binding_id}/deliveries",
+    "role": "viewer",
+    "params": ["org", "ds", "binding_id"],
+    "body": null,
+    "needs_body": false,
+    "summary": "a destination's delivery journal, newest first",
+    "response": { "envelope": "bare" }
+  },
+  {
     "id": "get_orgs_by_org_datasets_by_ds_blocking_estimate",
     "method": "GET",
     "path": "/v1/orgs/{org}/datasets/{ds}/blocking-estimate",
@@ -1341,6 +1352,22 @@
     },
     "needs_body": false,
     "summary": "attach a connection to a dataset",
+    "response": null
+  },
+  {
+    "id": "post_orgs_by_org_datasets_by_ds_bindings_by_binding_id_deliveries",
+    "method": "POST",
+    "path": "/v1/orgs/{org}/datasets/{ds}/bindings/{binding_id}/deliveries",
+    "role": "steward",
+    "params": ["org", "ds", "binding_id"],
+    "body": {
+      "type": "object",
+      "properties": { "run_id": { "type": "string" } },
+      "required": [],
+      "additionalProperties": false
+    },
+    "needs_body": false,
+    "summary": "deliver a run to a destination now, or retry what failed",
     "response": null
   },
   {

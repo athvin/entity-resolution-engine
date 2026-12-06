@@ -30,7 +30,7 @@ statements is read or written only through the engine's own stage SQL, not
 through a typed query function.
 
 <!-- BEGIN GENERATED: entities-index -->
-**78 entities, 403 declared statements.**
+**79 entities, 409 declared statements.**
 
 | Entity | Relation | Store | Key | Natural key | History |
 |---|---|---|---|---|---|
@@ -87,6 +87,7 @@ through a typed query function.
 | `record_verification` | `record_verifications` | duckdb | `id` | `record_key, attribute` | — |
 | `remote_attempt` | `remote_attempts` | postgres | `id` | `dataset_id, task_instance_id, launch` | — |
 | `resolved_entity` | `entities` | duckdb | `id` | — | — |
+| `result_delivery` | `result_deliveries` | postgres | `id` | `dataset_id, dataset_binding_id, run_id, kind` | — |
 | `review` | `review_queue` | duckdb | `id` | `rec_a_key, rec_b_key, reason` | — |
 | `run` | `runs` | duckdb | `id` | — | — |
 | `run_cost` | `run_costs` | postgres | `id` | `task_instance_id` | — |
@@ -143,7 +144,7 @@ Declared statements per entity and operation:
 | `golden_record_override` | 1 | 0 | 0 | 1 |
 | `ingest_batch` | 1 | 2 | 1 | 1 |
 | `int_std_record` | 0 | 6 | 0 | 0 |
-| `job` | 3 | 6 | 10 | 0 |
+| `job` | 3 | 7 | 10 | 0 |
 | `lake_schema_migration` | 1 | 1 | 0 | 0 |
 | `lead_conversion` | 1 | 3 | 2 | 0 |
 | `lead_conversion_apply` | 1 | 2 | 2 | 0 |
@@ -170,6 +171,7 @@ Declared statements per entity and operation:
 | `record_verification` | 1 | 1 | 1 | 1 |
 | `remote_attempt` | 1 | 3 | 4 | 0 |
 | `resolved_entity` | 0 | 2 | 1 | 0 |
+| `result_delivery` | 1 | 2 | 2 | 0 |
 | `review` | 0 | 7 | 4 | 0 |
 | `run` | 1 | 5 | 2 | 1 |
 | `run_cost` | 1 | 1 | 0 | 0 |

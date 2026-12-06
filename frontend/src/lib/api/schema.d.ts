@@ -559,6 +559,24 @@ export interface paths {
         patch: operations["patch_orgs_by_org_datasets_by_ds_bindings_by_binding_id"];
         trace?: never;
     };
+    "/v1/orgs/{org}/datasets/{ds}/bindings/{binding_id}/deliveries": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** a destination's delivery journal, newest first */
+        get: operations["get_orgs_by_org_datasets_by_ds_bindings_by_binding_id_deliveries"];
+        put?: never;
+        /** deliver a run to a destination now, or retry what failed */
+        post: operations["post_orgs_by_org_datasets_by_ds_bindings_by_binding_id_deliveries"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/orgs/{org}/datasets/{ds}/blocking-estimate": {
         parameters: {
             query?: never;
@@ -2858,6 +2876,7 @@ export interface components {
             /** @description Destination: the file format. */
             format?: string | null;
             id: string;
+            last_delivery?: components["schemas"]["LastDelivery"] | null;
             /** @description Destination: the key template under the connection's prefix. */
             path_template?: string | null;
             /** @description The connection's provider: `s3` or `salesforce`. */
@@ -3488,6 +3507,88 @@ export interface components {
             delivery_id: string;
             job: components["schemas"]["Job"];
         };
+        /** @description One kind a delivery did not deliver. */
+        DeliveryFailureSummary: {
+            error_class?: string | null;
+            kind: string;
+        };
+        /**
+         * @description One row of a destination's delivery journal (#1607): one result kind of one
+         *     run, at most once per destination.
+         */
+        DeliveryItem: {
+            /**
+             * Format: int64
+             * @description Settled attempts, sent or failed.
+             */
+            attempts: number;
+            binding_id: string;
+            /** Format: int64 */
+            bytes?: number | null;
+            /**
+             * Format: int64
+             * @description The dataset's published config version when the delivery was queued.
+             */
+            config_version?: number | null;
+            connection_id: string;
+            created_at: string;
+            /**
+             * @description Why the last attempt failed: `access` (the destination refused this
+             *     system — the connection's health says so too), `transient`,
+             *     `conflict` (another delivery's object holds the key; it is never
+             *     overwritten), `precondition` or `internal`.
+             */
+            error_class?: string | null;
+            error_detail?: string | null;
+            /** @description `csv`, `jsonl` or `parquet`. */
+            format: string;
+            /**
+             * @description The journal row's id. The object it wrote carries it in its metadata
+             *     (`x-amz-meta-er-delivery-id`), and so does its manifest.
+             */
+            id: string;
+            /** @description The `deliver` job that last tried it. */
+            job_id?: string | null;
+            /** @description The key under the connection's bucket. */
+            key?: string | null;
+            /** @description `golden`, `duplicates`, `lineage` or `entity_events`. */
+            kind: string;
+            /** @description `s3://<bucket>/<key>`. */
+            location?: string | null;
+            /**
+             * @description `s3://<bucket>/<key>.manifest.json`, once sent: the run, snapshot,
+             *     config version, row count and SHA-256 of the object.
+             */
+            manifest?: string | null;
+            /** Format: int64 */
+            rows?: number | null;
+            /** @description The run delivered (its job id). */
+            run_id: string;
+            sent_at?: string | null;
+            /** @description Hex SHA-256 of the object, once sent. */
+            sha256?: string | null;
+            /**
+             * Format: int64
+             * @description The lake snapshot every delivered row is as of.
+             */
+            snapshot: number;
+            /**
+             * @description `queued`, `sent` (terminal: the object and its manifest are in place)
+             *     or `failed` (retry with `POST …/deliveries`).
+             */
+            state: string;
+            /** @description What first queued it: `after_run`, `schedule` or `manual`. */
+            trigger: string;
+            updated_at: string;
+        };
+        /** @description A delivery accepted. */
+        DeliveryQueued: {
+            /** @description The `deliver` job; `GET …/jobs/{job_id}` follows it. */
+            job_id: string;
+            /** @description The run it delivers. */
+            run_id: string;
+            state: string;
+        };
         /** @description `202` from `POST /v1/email`: queued for delivery. Deliberately empty. */
         EmailAccepted: Record<string, never>;
         /** @description One event in an entity's history. */
@@ -3957,6 +4058,25 @@ export interface components {
              *     value can dominate a run.
              */
             rows: number;
+        };
+        /** @description A destination's most recent delivery, summarised over its result kinds. */
+        LastDelivery: {
+            /** @description When the journal last changed for this run. */
+            at: string;
+            /**
+             * @description The kinds not delivered, each with why: `access`, `transient`,
+             *     `conflict`, `precondition` or `internal`.
+             */
+            failed: components["schemas"]["DeliveryFailureSummary"][];
+            /** @description The run delivered. */
+            run_id: string;
+            /** @description The kinds delivered. */
+            sent: string[];
+            /**
+             * @description `sent` when every kind reached the destination, `failed` when any did
+             *     not, `queued` while a delivery job is on its way.
+             */
+            state: string;
         };
         /** @description A page of Lead conversion proposals. */
         LeadConversionPage: {
@@ -8333,6 +8453,98 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["BindingItem"];
+                };
+            };
+            /** @description Application error. Request-extractor or infrastructure rejections may use a different body. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        detail: string;
+                    };
+                };
+            };
+        };
+    };
+    get_orgs_by_org_datasets_by_ds_bindings_by_binding_id_deliveries: {
+        parameters: {
+            query?: {
+                /** @description Maximum items to return; an integer, clamped to the endpoint's range when out of it. */
+                limit?: string;
+            };
+            header?: never;
+            path: {
+                org: string;
+                ds: string;
+                binding_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            401: components["responses"]["Error401"];
+            403: components["responses"]["Error403"];
+            404: components["responses"]["Error404"];
+            422: components["responses"]["Error422"];
+            500: components["responses"]["Error500"];
+            501: components["responses"]["Error501"];
+            /** @description Successful response. */
+            "2XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeliveryItem"][];
+                };
+            };
+            /** @description Application error. Request-extractor or infrastructure rejections may use a different body. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        detail: string;
+                    };
+                };
+            };
+        };
+    };
+    post_orgs_by_org_datasets_by_ds_bindings_by_binding_id_deliveries: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                ds: string;
+                binding_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    run_id?: string | null;
+                };
+            };
+        };
+        responses: {
+            401: components["responses"]["Error401"];
+            403: components["responses"]["Error403"];
+            404: components["responses"]["Error404"];
+            409: components["responses"]["Error409"];
+            422: components["responses"]["Error422"];
+            500: components["responses"]["Error500"];
+            501: components["responses"]["Error501"];
+            /** @description Successful response. */
+            "2XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeliveryQueued"];
                 };
             };
             /** @description Application error. Request-extractor or infrastructure rejections may use a different body. */

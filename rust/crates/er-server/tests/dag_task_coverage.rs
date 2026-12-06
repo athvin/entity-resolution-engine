@@ -161,6 +161,7 @@ fn variant(kind: JobKind) -> &'static str {
         JobKind::DatasetPurge => "DatasetPurge",
         JobKind::OrgPurge => "OrgPurge",
         JobKind::AiReview => "AiReview",
+        JobKind::Deliver => "Deliver",
     }
 }
 

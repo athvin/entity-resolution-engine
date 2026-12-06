@@ -624,7 +624,7 @@ fn write_to(
 
 /// One CSV field, quoted when it holds a comma, a quote or a line break
 /// (RFC 4180): a customer's source id is arbitrary text.
-fn csv_field(value: &str) -> String {
+pub(crate) fn csv_field(value: &str) -> String {
     if value.contains([',', '"', '\n', '\r']) {
         format!("\"{}\"", value.replace('"', "\"\""))
     } else {
@@ -636,7 +636,7 @@ fn csv_field(value: &str) -> String {
 /// exist at the export's snapshot: a lake no run has finished in. That is an
 /// empty result, a zero-row artifact, not a failure, so "nothing yet" and
 /// "the export broke" stay different answers.
-fn not_yet_written(error: &str) -> bool {
+pub(crate) fn not_yet_written(error: &str) -> bool {
     error.contains("Catalog Error: Table with name ") && error.contains(" does not exist")
 }
 
@@ -649,7 +649,7 @@ const LINEAGE_COLUMNS: [&str; 4] = [
 ];
 
 /// A Snappy-compressed Parquet writer over `out` for `schema`.
-fn parquet_writer<W: std::io::Write + Send>(
+pub(crate) fn parquet_writer<W: std::io::Write + Send>(
     out: W,
     schema: arrow::datatypes::SchemaRef,
 ) -> Result<parquet::arrow::ArrowWriter<W>, String> {

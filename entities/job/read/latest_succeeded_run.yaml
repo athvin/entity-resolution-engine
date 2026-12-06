@@ -1,0 +1,13 @@
+kind: statement
+operation: read
+mode: partial
+description: "A dataset's most recent succeeded run — or, given `run_id`, that run only if it is one — with the lake snapshot its `finish` task published (#1232). What a scheduled or hand-started result delivery (#1607) resolves to: the control plane cannot open a lake, so the snapshot holding a run's results is read from the run's own durable output."
+reads: [task_instance]
+params:
+  - { name: dataset_id, type: varchar }
+  - { name: run_id, type: varchar, nullable: true }
+returns:
+  - { name: id, type: varchar, nullable: false }
+  - { name: kind, type: varchar, nullable: false }
+  - { name: finished_at, type: timestamp }
+  - { name: snapshot, type: bigint }

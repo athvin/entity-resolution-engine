@@ -752,6 +752,61 @@ ORDER BY id
         ::er_span::check(&__span, decoded)
     }
 
+    /// A dataset's most recent succeeded run — or, given `run_id`, that run only if it is one — with the lake snapshot its `finish` task published (#1232). What a scheduled or hand-started result delivery (#1607) resolves to: the control plane cannot open a lake, so the snapshot holding a run's results is read from the run's own durable output.
+    #[derive(Debug, Clone, PartialEq, ::serde::Serialize)]
+    pub struct LatestSucceededRunRow {
+        pub id: String,
+        pub kind: String,
+        pub finished_at: Option<::chrono::DateTime<::chrono::Utc>>,
+        pub snapshot: Option<i64>,
+    }
+
+    pub async fn latest_succeeded_run(
+        client: &impl ::tokio_postgres::GenericClient,
+        dataset_id: &str,
+        run_id: Option<&str>,
+    ) -> ::std::result::Result<Vec<LatestSucceededRunRow>, ::tokio_postgres::Error> {
+        const SQL: &str = "SELECT
+  j.id,
+  j.kind,
+  j.finished_at,
+  CAST(t.output -> 'doc' ->> 'snapshot' AS BIGINT) AS snapshot
+FROM public.jobs AS j
+JOIN public.task_instances AS t ON t.job_id = j.id AND t.task_id = 'finish' AND t.live
+WHERE j.dataset_id = $1
+  AND j.state = 'succeeded'
+  AND j.kind IN ('run_all_full', 'run_all_incremental', 'correct', 'apply_corrections')
+  AND ($2::text IS NULL OR j.id = $2)
+ORDER BY j.finished_at DESC, j.id DESC
+LIMIT 1
+";
+        let __span = ::er_span::sql_span(
+            ::er_span::Store::Control,
+            "job",
+            "read",
+            "latest_succeeded_run",
+            "jobs",
+            SQL,
+        );
+        let __result =
+            ::er_span::instrument(&__span, client.query(SQL, &[&dataset_id, &run_id])).await;
+        let __entered = __span.enter();
+        let rows = ::er_span::check(&__span, __result)?;
+        ::er_span::rows(&__span, rows.len() as u64);
+        let decoded = rows
+            .iter()
+            .map(|row| {
+                Ok(LatestSucceededRunRow {
+                    id: row.try_get("id")?,
+                    kind: row.try_get("kind")?,
+                    finished_at: row.try_get("finished_at")?,
+                    snapshot: row.try_get("snapshot")?,
+                })
+            })
+            .collect();
+        ::er_span::check(&__span, decoded)
+    }
+
     /// The queue view, newest first, optionally filtered by org and/or state (the operator console).
     pub async fn list(
         client: &impl ::tokio_postgres::GenericClient,

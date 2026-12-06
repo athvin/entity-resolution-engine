@@ -1,0 +1,126 @@
+kind: entity
+version: 1
+name: result_delivery
+relation: result_deliveries
+description: "One result kind of one run delivered to one destination binding (#1607): the delivery journal. The row is the exactly-once guard — at most one per (binding, run, kind) — so a retried job, a replayed settle or a second trigger finds the kind already `sent` and writes nothing. It also records what was written where (the object and manifest keys, rows, bytes, sha256), and why an attempt failed, so a failure is visible and retryable without reading a log."
+key: [id]
+natural_key: [dataset_id, dataset_binding_id, run_id, kind]
+generate:
+  stores: [postgres]
+  languages: [rust]
+columns:
+  - name: id
+    type: varchar
+    nullable: false
+    description: "UUIDv7, minted by the application. Also the delivery id the object carries in its metadata and its temporary key, which is how a retry recognises its own write."
+  - name: org_id
+    type: varchar
+    nullable: false
+    references: { relation: orgs, column: id }
+    description: "The tenant; denormalized beside the dataset scope per V17."
+  - name: dataset_id
+    type: varchar
+    nullable: false
+    references: { relation: datasets, column: id }
+    description: "The dataset whose results were delivered; every read filters on it."
+  - name: dataset_binding_id
+    type: varchar
+    nullable: false
+    references: { relation: dataset_bindings, column: id }
+    description: "The destination binding delivered to."
+  - name: connection_id
+    type: varchar
+    nullable: false
+    references: { relation: connections, column: id }
+    description: "The connection written through, as the binding named it when the delivery was queued."
+  - name: run_id
+    type: varchar
+    nullable: false
+    description: "The run whose results these are (its job id)."
+  - name: kind
+    type: varchar
+    nullable: false
+    accepted_values: [golden, duplicates, lineage, entity_events]
+    description: "The result kind."
+  - name: format
+    type: varchar
+    nullable: false
+    accepted_values: [csv, jsonl, parquet]
+    description: "The file format written."
+  - name: snapshot
+    type: bigint
+    nullable: false
+    description: "The lake snapshot holding the run's results; every row delivered is as of it."
+  - name: config_version
+    type: bigint
+    description: "The dataset's published config version when the delivery was queued; null when it had none."
+  - name: delivery_trigger
+    type: varchar
+    nullable: false
+    accepted_values: [after_run, schedule, manual]
+    description: "What first queued it: the run settling, the binding's cron, or a person through the API."
+  - name: state
+    type: varchar
+    nullable: false
+    default: "'queued'"
+    accepted_values: [queued, sent, failed]
+    description: "`queued`: a delivery job will write it. `sent`: the object and its manifest are at their keys — terminal. `failed`: the last attempt failed; `error_class` says why, and a retry re-queues it."
+  - name: attempts
+    type: bigint
+    nullable: false
+    default: "0"
+    description: "Settled attempts, sent or failed."
+  - name: job_id
+    type: varchar
+    description: "The `deliver` job that last queued it."
+  - name: object_key
+    type: varchar
+    description: "The key written under the connection's bucket — the binding's path template rendered for this run and kind, under the connection's prefix. Set at queue time, so a failed row still says where it was going."
+  - name: manifest_key
+    type: varchar
+    description: "The manifest written beside the object (`<object_key>.manifest.json`) once it was sent."
+  - name: rows
+    type: bigint
+    description: "Rows (or groups, for duplicates) in the object, once sent."
+  - name: bytes
+    type: bigint
+    description: "The object's size in bytes, once sent."
+  - name: sha256
+    type: varchar
+    description: "Hex SHA-256 of the object's bytes, once sent; the manifest carries the same value."
+  - name: error_class
+    type: varchar
+    accepted_values: [access, transient, conflict, precondition, internal]
+    description: "Why the last attempt failed. `access`: the destination refused this system (the role could not be assumed, or the bucket refused the write) — also recorded on the connection's health. `transient`: a network or service failure worth retrying. `conflict`: another delivery's object holds the key, and it is never overwritten. `precondition`: the run's results cannot be delivered as configured. `internal`: anything else."
+  - name: error_detail
+    type: varchar
+    description: "One bounded line saying what failed: a status and an error code, never row data or a credential."
+  - name: sent_at
+    type: timestamp
+    description: "When the object and its manifest were in place."
+  - name: created_at
+    type: timestamp
+    nullable: false
+    default: "now()"
+    volatile: true
+    description: "When the delivery was first queued."
+  - name: updated_at
+    type: timestamp
+    nullable: false
+    default: "now()"
+    volatile: true
+    description: "Wall-clock last-write time."
+indexes:
+  # The exactly-once guard.
+  - name: result_deliveries_once
+    columns: [dataset_id, dataset_binding_id, run_id, kind]
+    unique: true
+  # The journal of one destination, newest first.
+  - name: result_deliveries_binding
+    columns: [dataset_binding_id, created_at]
+  # V17: the dataset-scoped listing.
+  - name: result_deliveries_dataset
+    columns: [dataset_id, created_at]
+  # V15: the org-scoped read.
+  - name: result_deliveries_org
+    columns: [org_id, created_at]

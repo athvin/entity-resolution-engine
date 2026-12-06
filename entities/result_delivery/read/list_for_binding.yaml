@@ -1,0 +1,32 @@
+kind: statement
+operation: read
+mode: partial
+description: "One destination's delivery journal, newest first. A row still `queued` whose job has already failed or been canceled reads as `failed`, with the job's reason: the job died before its settle could record the outcome, and a journal that went on saying `queued` would describe a delivery nothing is doing."
+reads: [job]
+params:
+  - { name: dataset_id, type: varchar }
+  - { name: binding_id, type: varchar }
+  - { name: limit, type: bigint }
+returns:
+  - { name: id, type: varchar, nullable: false }
+  - { name: dataset_binding_id, type: varchar, nullable: false }
+  - { name: connection_id, type: varchar, nullable: false }
+  - { name: run_id, type: varchar, nullable: false }
+  - { name: kind, type: varchar, nullable: false }
+  - { name: format, type: varchar, nullable: false }
+  - { name: snapshot, type: bigint, nullable: false }
+  - { name: config_version, type: bigint }
+  - { name: delivery_trigger, type: varchar, nullable: false }
+  - { name: state, type: varchar, nullable: false }
+  - { name: attempts, type: bigint, nullable: false }
+  - { name: job_id, type: varchar }
+  - { name: object_key, type: varchar }
+  - { name: manifest_key, type: varchar }
+  - { name: rows, type: bigint }
+  - { name: bytes, type: bigint }
+  - { name: sha256, type: varchar }
+  - { name: error_class, type: varchar }
+  - { name: error_detail, type: varchar }
+  - { name: sent_at, type: timestamp }
+  - { name: created_at, type: timestamp, nullable: false }
+  - { name: updated_at, type: timestamp, nullable: false }

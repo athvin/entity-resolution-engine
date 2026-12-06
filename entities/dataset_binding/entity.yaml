@@ -44,7 +44,7 @@ columns:
   - name: schedule_id
     type: varchar
     references: { relation: schedules, column: id }
-    description: "The `extract` schedule a cron cadence owns; NULL when the cadence is continuous or the binding is a destination."
+    description: "The schedule a cron binding owns: `extract` for a Salesforce source, `deliver` for a destination whose trigger is a cron (#1607). NULL for a continuous source or an `after_run` destination."
   - name: result_kinds
     type: json
     description: "Destination bindings: which results to deliver — a non-empty subset of golden, duplicates, lineage, entity_events. NULL for a source."
@@ -53,7 +53,7 @@ columns:
     description: "Destination bindings: csv, jsonl or parquet. NULL for a source."
   - name: delivery_trigger
     type: varchar
-    description: "Destination bindings: `after_run`, or a 5-field cron. NULL for a source. The delivery job that acts on it is #1607."
+    description: "Destination bindings: `after_run` (a `deliver` job is queued when each run of the dataset succeeds), or a 5-field cron (the binding's own `deliver` schedule delivers the latest succeeded run not yet delivered). NULL for a source."
   - name: path_template
     type: varchar
     description: "Destination bindings: where under the connection's prefix each delivery lands, with {dataset}, {kind}, {run_id}, {snapshot}, {date} and {format} placeholders. NULL for a source."

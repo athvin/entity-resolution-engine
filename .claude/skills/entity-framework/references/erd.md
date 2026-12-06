@@ -451,6 +451,32 @@ erDiagram
         timestamp created_at
         timestamp updated_at
     }
+    result_deliveries {
+        varchar id PK
+        varchar org_id FK
+        varchar dataset_id FK
+        varchar dataset_binding_id FK
+        varchar connection_id FK
+        varchar run_id
+        varchar kind "in {duplicates, entity_events, golden, lineage}"
+        varchar format "in {csv, jsonl, parquet}"
+        bigint snapshot
+        bigint config_version
+        varchar delivery_trigger "in {after_run, manual, schedule}"
+        varchar state "in {failed, queued, sent}"
+        bigint attempts
+        varchar job_id
+        varchar object_key
+        varchar manifest_key
+        bigint rows
+        bigint bytes
+        varchar sha256
+        varchar error_class "in {access, conflict, internal, precondition, transient}"
+        varchar error_detail
+        timestamp sent_at
+        timestamp created_at
+        timestamp updated_at
+    }
     run_costs {
         varchar id PK
         varchar org_id FK
@@ -824,6 +850,10 @@ erDiagram
     remote_attempts }o--|| datasets : "dataset_id → id"
     remote_attempts }o--|| jobs : "job_id → id"
     remote_attempts }o--|| task_instances : "task_instance_id → id"
+    result_deliveries }o--|| orgs : "org_id → id"
+    result_deliveries }o--|| datasets : "dataset_id → id"
+    result_deliveries }o--|| dataset_bindings : "dataset_binding_id → id"
+    result_deliveries }o--|| connections : "connection_id → id"
     run_costs }o--|| orgs : "org_id → id"
     s3_ingest_cursors }o--|| orgs : "org_id → id"
     s3_ingest_cursors }o--|| datasets : "dataset_id → id"
@@ -902,6 +932,7 @@ erDiagram
 | `org_ai_settings` | An org's AI switch and model choice (#1613): the one row every AI path reads, interactive or unattended. `enabled: false` stops all of them, including a dataset whose review policy says `decide`. No row means the deployment's default. A bring-your-own key is not stored here — the web app still seals it — so this row only records that the org has one. |
 | `pair_labels` | A human (or model) verdict on one candidate pair — the training signal the engine has always been able to learn from and never had. One row per (dataset, pair) — record keys are lake-local — and a re-label corrects the previous verdict rather than stacking another. |
 | `remote_attempts` | Write-ahead remote execution identity and dataset fence; unresolved attempts survive task termination and dispatcher restarts. No SQL, parameters, profiles or credentials are stored. |
+| `result_deliveries` | One result kind of one run delivered to one destination binding (#1607): the delivery journal. The row is the exactly-once guard — at most one per (binding, run, kind) — so a retried job, a replayed settle or a second trigger finds the kind already `sent` and writes nothing. It also records what was written where (the object and manifest keys, rows, bytes, sha256), and why an attempt failed, so a failure is visible and retryable without reading a log. |
 | `run_costs` | What one runner attempt cost (#667). allocated_usd is (wait + run) hours × the class's rate — available as soon as the attempt finishes; billed_usd is the attempt's share of its instance's CUR cost, which arrives 24–48h late and is revised, hence billed_as_of. Wait is part of the cost: a node was provisioned for that attempt. An entity rather than a view because task_instances.live goes NULL on archive, and the retried attempts are exactly what the failure-spend share needs. |
 | `s3_ingest_cursors` | What the auto-ingest poller has already read, one row per (dataset, source). The poller runs on every dispatcher tick and the newest object under a prefix stays the newest until a new one arrives, so without this row the same CSV would be re-ingested every few seconds forever — an unbounded run loop over the tenant's own lake. An upsert rather than a log: the question it answers is 'what is already in', not 'what has ever been in', and the audit log already answers the second. |
 | `salesforce_connections` | A tenant's Salesforce org credential: the instance URL and the OAuth client-credentials pair the extract job authenticates with. Org-scoped — one connection is one Salesforce org (connectors.md §4.1), and a credential is a tenant-level fact that several datasets may extract through. Deliberately NOT history: true — the history trigger copies whole rows as jsonb into an append-only companion, which would duplicate the client secret into a table nothing ever deletes from. |

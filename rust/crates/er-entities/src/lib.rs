@@ -59,6 +59,7 @@ pub mod record_quality;
 pub mod record_verification;
 pub mod remote_attempt;
 pub mod resolved_entity;
+pub mod result_delivery;
 pub mod review;
 pub mod run;
 pub mod run_cost;
