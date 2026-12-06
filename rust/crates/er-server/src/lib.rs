@@ -7865,9 +7865,13 @@ mod allowance_buffer_tests {
             let text = std::fs::read_to_string(&path)
                 .unwrap_or_else(|e| panic!("reading {}: {e}", path.display()));
             let mut reader = csv::Reader::from_reader(text.as_bytes());
-            let rows = reader.records().map(|r| r.unwrap()).count();
+            let mut rows: i64 = 0;
+            for record in reader.records() {
+                record.unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+                rows += 1;
+            }
             assert_eq!(
-                i64::try_from(rows).unwrap(),
+                rows,
                 SAMPLE_RECORDS,
                 "{} has {rows} records",
                 path.display()
