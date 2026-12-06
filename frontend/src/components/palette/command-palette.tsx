@@ -7,6 +7,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Command } from "cmdk";
 import {
   Building2,
+  CircleHelp,
   Eye,
   Layers,
   LogOut,
@@ -21,6 +22,7 @@ import {
 
 import { bffFetch } from "@/lib/api/client";
 import type { Membership, SessionUser } from "@/lib/auth/types";
+import { useTourReplay } from "@/components/tour/first-run";
 import { useToast } from "@/components/ui/toaster";
 import { displayName } from "@/lib/domain/attributes";
 import { RUN_KINDS, type RunKind } from "@/lib/domain/run-kinds";
@@ -83,6 +85,8 @@ export function CommandPalette({
   const submit = useSubmitJob(org, ds);
   const entityType = useOrgEntityType(org, ds);
   const toast = useToast();
+  // "Start tour" (#1404): only where a tour can run here.
+  const replayTour = useTourReplay(org, impersonating);
   // Through `effectiveRole` and the session, not the `memberships` prop: that
   // prop carries real memberships, and under impersonation the role that
   // decides what may be started is the impersonated one. Same call the Runs
@@ -345,6 +349,22 @@ export function CommandPalette({
                 View {row.name} as admin
               </Command.Item>
             ))}
+          </Command.Group>
+        )}
+
+        {replayTour && (
+          <Command.Group heading="Help" className={GROUP_CLASS}>
+            <Command.Item
+              value="start tour help tutorial guide"
+              onSelect={() => {
+                run(replayTour);
+              }}
+              className={ITEM_CLASS}
+              data-testid="palette-start-tour"
+            >
+              <CircleHelp className="size-4" />
+              Start tour
+            </Command.Item>
           </Command.Group>
         )}
 

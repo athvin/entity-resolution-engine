@@ -230,6 +230,16 @@ describe("the daily cap", () => {
   });
 });
 
+/** Each first-run row in `org`, as [user, kind] (#1404). */
+async function firstRunOf(org: string): Promise<[string, string][]> {
+  const database = await db();
+  const rows = await database
+    .select()
+    .from(schema.userOnboarding)
+    .where(eq(schema.userOnboarding.org, org));
+  return rows.map((row) => [row.userId, row.tourKind]);
+}
+
 describe("provisioning a self-serve workspace", () => {
   it("creates the org, seals keys, adds the admin, puts it on the free plan — in that order", async () => {
     const { org, userId } = await registerFounder(
@@ -246,6 +256,8 @@ describe("provisioning a self-serve workspace", () => {
     ]);
     expect((await membershipsOf(org)).map((m) => [m.userId, m.role])).toEqual([[userId, "admin"]]);
     const database = await db();
+    // The founder is first-time here: their landing offers the founder tour (#1404).
+    expect(await firstRunOf(org)).toEqual([[userId, "founder"]]);
     const [row] = await database
       .select()
       .from(schema.orgsRegistry)
@@ -264,6 +276,7 @@ describe("provisioning a self-serve workspace", () => {
       provisionSelfServe({ user: { email: "f@new.test" } }, { org, founderId: userId }),
     ).rejects.toBeDefined();
     expect(await membershipsOf(org)).toEqual([]);
+    expect(await firstRunOf(org)).toEqual([]);
     const database = await db();
     const [failed] = await database
       .select()
@@ -273,6 +286,8 @@ describe("provisioning a self-serve workspace", () => {
 
     await provisionSelfServe({ user: { email: "f@new.test" } }, { org, founderId: userId });
     expect((await membershipsOf(org)).map((m) => m.role)).toEqual(["admin"]);
+    // Written with the membership, and once, however many attempts it took.
+    expect(await firstRunOf(org)).toEqual([[userId, "founder"]]);
     const [ready] = await database
       .select()
       .from(schema.orgsRegistry)

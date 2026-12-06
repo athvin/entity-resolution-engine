@@ -3,6 +3,7 @@ import {
   customType,
   doublePrecision,
   index,
+  integer,
   jsonb,
   pgSchema,
   primaryKey,
@@ -136,6 +137,39 @@ export const orgMembers = erweb.table(
     primaryKey({ columns: [table.userId, table.org] }),
     index("org_members_org_idx").on(table.org),
   ],
+);
+
+/** Which first-run tour a membership is offered (#1404): the founder's "build
+ * it" (#1406) or the member's "find your way" (#1407). */
+export const tourKindEnum = erweb.enum("tour_kind", ["founder", "member"]);
+
+/**
+ * First-run state, per user per workspace (#1404). "First time" is asked of a
+ * (user, org) pair: someone who founded Acme and is later invited to Globex is
+ * a first-timer in Globex. Written when a membership is created — by the
+ * founder path (`founder`) and by accepting an invite (`member`) — and never
+ * backfilled, so a membership from before this table is never offered a tour.
+ * Timestamps are the server's; `last_step` is the step a tour resumes at.
+ */
+export const userOnboarding = erweb.table(
+  "user_onboarding",
+  {
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    org: text("org").notNull(),
+    tourKind: tourKindEnum("tour_kind").notNull(),
+    /** The version of the tour this row was offered. Lower than the current
+     * one means the tour has changed since, and is offered once more. */
+    tourVersion: integer("tour_version").notNull(),
+    offeredAt: timestamp("offered_at", { withTimezone: true }),
+    startedAt: timestamp("started_at", { withTimezone: true }),
+    completedAt: timestamp("completed_at", { withTimezone: true }),
+    dismissedAt: timestamp("dismissed_at", { withTimezone: true }),
+    lastStep: text("last_step"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [primaryKey({ columns: [table.userId, table.org, table.tourKind] })],
 );
 
 /** Pending membership invitations. The user row is created at ACCEPT, not here:

@@ -41,6 +41,7 @@ export default function PrivacyPage() {
           items={[
             "Your display name, email address, workspace and role. If you choose Google sign-in, we also receive a Google account identifier and verified identity information.",
             "For password accounts, we store a password hash to verify sign-in.",
+            "Which workspace tours you have been offered, started, finished or skipped, and the step you reached, so each workspace offers its tour once and a tour can pick up where you left it.",
             "A record of actions taken in your organisation, such as sign-ins, reviews and rule changes, kept in an audit log your organisation's admins can see.",
             "The customer records, field mappings, rules and review decisions your organisation creates.",
             "When you send an enquiry from your email app, we receive your sender address and the message you send. Please leave customer records and sensitive details out of enquiries.",

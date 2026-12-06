@@ -5,6 +5,7 @@ import { ulid } from "ulidx";
 
 import { db, schema, type Db } from "@/lib/db";
 import { env } from "@/lib/env";
+import { recordOnboarding } from "./onboarding";
 import { BffFailure } from "./proxy";
 
 import type { Membership } from "@/lib/auth/session";
@@ -285,16 +286,24 @@ export async function acceptInvite(
  * `src/lib/auth/join.ts`): the membership at the invite's role, and the invite
  * marked used. Idempotent on the membership, so a double submit cannot add a
  * second one.
+ *
+ * A membership this creates is first-time in its workspace, so it also gets
+ * the member's first-run state (#1404). One that already existed does not: an
+ * admin re-inviting a current member is not a new arrival.
  */
 export async function applyInvite(
   database: Pick<Db, "insert" | "update">,
   invite: { id: string; org: string; role: Membership["role"]; invitedBy: string },
   userId: string,
 ): Promise<void> {
-  await database
+  const created = await database
     .insert(schema.orgMembers)
     .values({ userId, org: invite.org, role: invite.role, addedBy: invite.invitedBy })
-    .onConflictDoNothing();
+    .onConflictDoNothing()
+    .returning({ userId: schema.orgMembers.userId });
+  if (created.length > 0) {
+    await recordOnboarding(database, { userId, org: invite.org, kind: "member" });
+  }
   await database
     .update(schema.invites)
     .set({ acceptedAt: new Date() })

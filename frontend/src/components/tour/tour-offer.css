@@ -1,0 +1,78 @@
+/* The first-run offer's scene (#1404): three record marks draw together into
+   one golden record, the product's own story in four shapes.
+
+   Everything outside the media query is the poster: the resting picture that
+   reduced motion, a hidden tab and the visual baseline all see. The movement
+   plays once, transform and opacity only, and the scene is aria-hidden with
+   no text in it, so nothing a reader or the axe sweep reads ever moves. */
+.tour-offer-scene {
+  position: relative;
+  height: 40px;
+}
+
+.tour-offer-mark {
+  position: absolute;
+  top: 12px;
+  width: 16px;
+  height: 16px;
+  border: 2px solid var(--muted-foreground);
+  border-radius: 9999px;
+  background: var(--background);
+}
+
+.tour-offer-mark[data-mark="1"] {
+  left: 0;
+}
+
+.tour-offer-mark[data-mark="2"] {
+  left: 22px;
+}
+
+.tour-offer-mark[data-mark="3"] {
+  left: 44px;
+}
+
+/* The golden record: the brand's one accent, as the marketing story draws it. */
+.tour-offer-golden {
+  position: absolute;
+  top: 6px;
+  left: 84px;
+  width: 28px;
+  height: 28px;
+  border-radius: 9999px;
+  background: var(--brand);
+  box-shadow: 0 0 0 4px color-mix(in oklch, var(--brand) 22%, transparent);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .tour-offer-mark {
+    animation: tour-offer-gather var(--duration-deliberate) var(--motion-ease-emphasized) both;
+  }
+
+  .tour-offer-mark[data-mark="2"] {
+    animation-delay: var(--stagger-step);
+  }
+
+  .tour-offer-mark[data-mark="3"] {
+    animation-delay: calc(var(--stagger-step) * 2);
+  }
+
+  .tour-offer-golden {
+    animation: tour-offer-arrive var(--duration-deliberate) var(--motion-ease-emphasized)
+      calc(var(--stagger-step) * 3) both;
+  }
+}
+
+@keyframes tour-offer-gather {
+  from {
+    transform: translateX(-12px);
+    opacity: 0;
+  }
+}
+
+@keyframes tour-offer-arrive {
+  from {
+    transform: scale(0.95);
+    opacity: 0;
+  }
+}

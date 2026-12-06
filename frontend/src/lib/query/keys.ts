@@ -16,6 +16,9 @@ export const queryKeys = {
   session: () => ["session"] as const,
   /** Your own sign-in methods (#1399): user-scoped, so no org in the key. */
   identities: () => ["identities"] as const,
+  /** Your own first-run state in one workspace (#1404): user-scoped, but
+   * rooted at the org so an org switch clears it with everything else. */
+  onboarding: (org: string) => ["org", org, "onboarding"] as const,
   org: (org: string) => ["org", org] as const,
   /** The dataset-rooted prefix itself — for prefix invalidations across every
    * surface of one dataset (a merge changes goldens AND entities). */

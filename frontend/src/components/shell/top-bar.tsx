@@ -6,6 +6,7 @@ import { useTheme } from "next-themes";
 import {
   Building2,
   ChevronsUpDown,
+  CircleHelp,
   Layers,
   LogOut,
   Moon,
@@ -16,6 +17,7 @@ import {
   Sun,
 } from "lucide-react";
 
+import { useTourReplay } from "@/components/tour/first-run";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -43,6 +45,8 @@ export function TopBar({ org, user, memberships, impersonating, onOpenPalette }:
   const { resolvedTheme, setTheme } = useTheme();
   const ds = useDatasetSlug();
   const datasets = useDatasets(org);
+  // Help → Start tour (#1404): only where a tour can run here.
+  const replayTour = useTourReplay(org, impersonating);
 
   async function signOut() {
     await bffFetch("/api/auth/logout", { method: "POST" });
@@ -203,6 +207,18 @@ export function TopBar({ org, user, memberships, impersonating, onOpenPalette }:
                 Operator console
               </Link>
             </DropdownMenuItem>
+          )}
+          {replayTour && (
+            <>
+              <DropdownMenuLabel className="text-muted-foreground text-xs font-normal">
+                Help
+              </DropdownMenuLabel>
+              <DropdownMenuItem onSelect={replayTour} data-testid="start-tour-menu">
+                <CircleHelp />
+                Start tour
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+            </>
           )}
           <DropdownMenuItem asChild>
             <Link href="/legal/cookies">Cookies and privacy choices</Link>

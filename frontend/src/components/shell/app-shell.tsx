@@ -1,12 +1,15 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { CommandPalette } from "@/components/palette/command-palette";
+import { FirstRunOffer, useReportOnboarding } from "@/components/tour/first-run";
 import { TourProvider } from "@/components/tour/tour-provider";
 import type { Membership, SessionUser } from "@/lib/auth/types";
+import { useOnboarding } from "@/lib/query/onboarding";
 import { installInteractionListener } from "@/lib/telemetry/interaction";
-import { tourRegistry } from "@/lib/tour/registry";
+import { tourForKind, tourRegistry } from "@/lib/tour/registry";
+import type { TourProgress } from "@/lib/tour/types";
 import { BottomTabs } from "./bottom-tabs";
 import { ImpersonationBanner, type ImpersonationState } from "./impersonation-banner";
 import { NavRail } from "./nav-rail";
@@ -27,6 +30,25 @@ export function AppShell({ org, user, memberships, impersonation, tours, childre
   const [paletteOpen, setPaletteOpen] = useState(false);
   const fixtureTours = tours?.fixtures ?? false;
   const registry = useMemo(() => tourRegistry({ fixtures: fixtureTours }), [fixtureTours]);
+  // Tour progress is stored per user per workspace (#1404), and only for the
+  // tour this workspace's first run offers: never while impersonating, and
+  // never for a reader with no stored state, whose replays record nothing.
+  const recordsProgress = Boolean(tours?.enabled) && impersonation === null;
+  const onboarding = useOnboarding(org, recordsProgress);
+  const report = useReportOnboarding(org);
+  const kind = onboarding.data?.onboarding?.kind;
+  const onProgress = useCallback(
+    (progress: TourProgress) => {
+      if (!recordsProgress || !kind || progress.tourId !== tourForKind(kind, registry)) return;
+      report({
+        kind,
+        lastStep: progress.lastStep,
+        ...(progress.event === "started" ? { started: true } : {}),
+        ...(progress.event === "completed" ? { completed: true } : {}),
+      });
+    },
+    [kind, recordsProgress, registry, report],
+  );
   // One delegated click listener for the whole signed-in surface. Installed
   // here rather than per-component so nothing has to opt in, and returned as a
   // teardown so React strict mode's double-invoke does not leave two.
@@ -53,6 +75,7 @@ export function AppShell({ org, user, memberships, impersonation, tours, childre
         <main className="min-w-0 flex-1 px-4 pt-4 pb-24 lg:px-8 lg:pb-8">{children}</main>
       </div>
       <BottomTabs org={org} />
+      {tours?.enabled && <FirstRunOffer org={org} impersonating={impersonation !== null} />}
       <CommandPalette
         org={org}
         user={user}
@@ -71,6 +94,7 @@ export function AppShell({ org, user, memberships, impersonation, tours, childre
       org={org}
       role={memberships.find((membership) => membership.org === org)?.role ?? null}
       tours={registry}
+      onProgress={onProgress}
     >
       {shell}
     </TourProvider>

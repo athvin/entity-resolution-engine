@@ -1,3 +1,4 @@
+import type { TourKind } from "@/lib/domain/onboarding";
 import type { TourDefinition } from "./types";
 
 /**
@@ -41,4 +42,23 @@ export function tourRegistry(options: { fixtures: boolean }): ReadonlyMap<string
   const tours: TourDefinition[] = [];
   if (options.fixtures) tours.push(ENGINE_CHECK_TOUR);
   return new Map(tours.map((tour) => [tour.id, tour]));
+}
+
+/**
+ * Which registered tour a kind of first-run offers (#1404), or `null` while
+ * there is none, in which case nothing is offered for that kind at all.
+ *
+ * The founder tour (#1406) and the member tour (#1407) register as `founder`
+ * and `member`. Until they exist, a deployment with tours switched on offers
+ * nothing; beside the test fixtures both kinds fall back to the engine-check
+ * tour, so the offer, the replay and the stored progress can be exercised.
+ */
+export function tourForKind(
+  kind: TourKind,
+  tours: ReadonlyMap<string, TourDefinition>,
+): string | null {
+  for (const id of [kind, ENGINE_CHECK_TOUR.id]) {
+    if (tours.has(id)) return id;
+  }
+  return null;
 }
