@@ -52,6 +52,10 @@ const envSchema = z.object({
    * Google account with no invite and no account is told to ask an admin
    * instead of being offered /welcome. */
   ERWEB_SELF_SERVE_SIGNUP_ENABLED: flag(),
+  /** First-run tours (#1404, #1405, epic #1396 rollout). Off by default: with
+   * it off the tour engine is not mounted at all, so no coachmark, offer or
+   * "Start tour" entry can render. */
+  ERWEB_TOURS_ENABLED: flag(),
   /** How many self-serve workspaces may be founded per UTC day, across
    * everyone (#1402) — an abuse brake on free workspaces, beside one per
    * person and the WAF rate rule. */

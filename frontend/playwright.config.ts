@@ -62,6 +62,9 @@ const NEXT_SERVER_ENV = {
   // The founder path (#1400): with it on, an unmatched Google account is
   // offered /welcome; the "ask your admin" branch is unit-tested.
   ERWEB_SELF_SERVE_SIGNUP_ENABLED: "1",
+  // First-run tours (#1405): the engine is mounted, and with the fixtures on
+  // the throwaway engine-check tour can be opened by `?tour=engine-check`.
+  ERWEB_TOURS_ENABLED: "1",
 };
 
 /**

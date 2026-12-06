@@ -3,6 +3,7 @@ import { notFound, redirect } from "next/navigation";
 import { AppProviders } from "@/app/app-providers";
 import { AppShell } from "@/components/shell/app-shell";
 import { identityFromCookies } from "@/lib/auth/session";
+import { env } from "@/lib/env";
 
 export default async function OrgLayout({
   children,
@@ -35,6 +36,14 @@ export default async function OrgLayout({
     ? [{ org: impersonation.org, role: impersonation.role }]
     : identity.memberships;
 
+  // Tours (#1405) are read here, on the server, because the flag must never
+  // reach the browser as configuration; the shell gets a plain answer. The
+  // throwaway engine-check tour exists only beside the test fixtures.
+  const tours = {
+    enabled: env().ERWEB_TOURS_ENABLED,
+    fixtures: process.env.ERWEB_TEST_FIXTURES === "1",
+  };
+
   return (
     <AppProviders>
       <AppShell
@@ -42,6 +51,7 @@ export default async function OrgLayout({
         user={identity.user}
         memberships={memberships}
         impersonation={impersonation}
+        tours={tours}
       >
         {children}
       </AppShell>
