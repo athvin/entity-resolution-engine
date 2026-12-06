@@ -4584,6 +4584,24 @@ export interface components {
              */
             updated_at: string;
         };
+        /**
+         * @description `POST /v1/orgs` replayed for an org whose provisioning already finished:
+         *     the org as it is (#1732). Nothing was written, so no admin key is minted.
+         *     The first call's key was the one-time key, and a lost one is replaced by
+         *     issuing a new key, not by re-provisioning.
+         */
+        OrgAlreadyProvisioned: {
+            /**
+             * Format: int64
+             * @description The default dataset's active config version.
+             */
+            config_version?: number | null;
+            /** @description The provision job that finished the org, when it was auto-provisioned. */
+            job_id?: string | null;
+            name: string;
+            state: string;
+            tenant?: string | null;
+        };
         /** @description An org registered without auto-provisioning: the other body of `POST /v1/orgs`. */
         OrgCreated: {
             name: string;
@@ -6898,7 +6916,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["OrgProvisioned"] | components["schemas"]["OrgCreated"];
+                    "application/json": components["schemas"]["OrgAlreadyProvisioned"] | components["schemas"]["OrgProvisioned"] | components["schemas"]["OrgCreated"];
                 };
             };
             /** @description Application error. Request-extractor or infrastructure rejections may use a different body. */
