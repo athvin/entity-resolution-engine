@@ -33,6 +33,7 @@ import {
 import { JobRail } from "@/components/runs/pipeline-rail";
 import { RunMorph, runOpenLink } from "@/components/runs/run-morph";
 import { FirstResultsCard } from "@/components/dashboard/first-results";
+import { ContinueTourCard, useFounderTourUnfinished } from "@/components/tour/continue-tour";
 import { isFirstResults } from "@/lib/domain/first-results";
 import { queryKeys } from "@/lib/query/keys";
 import { useDatasetSlug } from "@/lib/use-dataset-slug";
@@ -428,6 +429,7 @@ export function DashboardContent({ org }: { org: string }) {
   const runs = useRuns(org, ds);
   const jobs = useJobs(org, ds);
   const dq = useDataQuality(org, ds);
+  const founderTour = useFounderTourUnfinished(org);
   const reviewCount = metrics.data?.open_reviews;
   // Which job is in flight: `undefined` until the jobs have loaded, `null` for
   // none. So a job seen to START moves the strip in, and a dashboard opened
@@ -562,7 +564,14 @@ export function DashboardContent({ org }: { org: string }) {
       {firstResults && metrics.data ? (
         <FirstResultsCard org={org} ds={ds} metrics={metrics.data} watched={firstResultsSeen > 0} />
       ) : (
-        metrics.data?.records === 0 && <OnboardingChecklist org={org} jobs={jobs.data ?? []} />
+        metrics.data?.records === 0 &&
+        // While a founder's tour is unfinished it is the one set of
+        // instructions here (#1406); the checklist returns once it is done.
+        (founderTour ? (
+          <ContinueTourCard org={org} />
+        ) : (
+          <OnboardingChecklist org={org} jobs={jobs.data ?? []} />
+        ))
       )}
 
       {(metrics.data?.records ?? 0) > 0 && <DataQualitySection dq={dq.data} />}

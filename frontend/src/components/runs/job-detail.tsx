@@ -101,7 +101,11 @@ export function JobDetail({ org, jobId }: { org: string; jobId: string }) {
         </Link>
         {/* Where a "watch" link opens into (#1351). */}
         <RunMorph jobId={jobId} page>
-          <div className="flex flex-wrap items-center gap-3" data-testid="job-header">
+          <div
+            className="flex flex-wrap items-center gap-3"
+            data-testid="job-header"
+            data-tour="run-status"
+          >
             <h1 className="text-xl font-semibold lg:text-2xl" title={data.kind}>
               {jobKindLabel(data.kind)}
             </h1>
