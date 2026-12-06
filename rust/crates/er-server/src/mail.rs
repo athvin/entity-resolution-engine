@@ -310,10 +310,9 @@ impl Mailer {
                 aws_smithy_http_client::tls::rustls_provider::CryptoMode::Ring,
             ))
             .build_https();
-        let config = aws_config::defaults(aws_config::BehaviorVersion::latest())
-            .http_client(http)
-            .load()
-            .await;
+        let loader = aws_config::defaults(aws_config::BehaviorVersion::latest()).http_client(http);
+        // Allocate the SDK configuration future only when SES is enabled.
+        let config = Box::pin(loader.load()).await;
         Self {
             backend,
             ses: Some(aws_sdk_sesv2::Client::new(&config)),
