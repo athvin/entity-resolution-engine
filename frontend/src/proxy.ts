@@ -24,6 +24,9 @@ const PUBLIC_PATHS = [
   "/join",
   "/welcome",
   "/api/auth/join",
+  // Self-serve signup (#1402): the founder has no session until it answers.
+  // Only this one route — status and retry need the session it creates.
+  "/api/auth/signup/workspace",
   // CSP violation reports: the browser posts these with no credentials, and the
   // ones from the login page — before any session exists — are the most useful.
   "/api/csp-report",

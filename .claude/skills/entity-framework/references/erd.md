@@ -993,9 +993,12 @@ erDiagram
     }
     orgs_registry {
         text display_name
+        text founded_by_subject UK
+        text founded_entity_type
         text notes
         text org PK
         text provision_job_id
+        text provision_state
         text provisioned_by_user
         timestamptz registered_at
     }

@@ -52,6 +52,10 @@ const envSchema = z.object({
    * Google account with no invite and no account is told to ask an admin
    * instead of being offered /welcome. */
   ERWEB_SELF_SERVE_SIGNUP_ENABLED: flag(),
+  /** How many self-serve workspaces may be founded per UTC day, across
+   * everyone (#1402) — an abuse brake on free workspaces, beside one per
+   * person and the WAF rate rule. */
+  ERWEB_SIGNUP_DAILY_CAP: z.coerce.number().int().positive().default(25),
   /** TEST SEAM: the issuer to discover instead of Google's — the mock IdP in
    * `tests/mock-erserver/oidc.mjs`. Never set in a deployment; honoured only as
    * https, or as plain http on a loopback host (`googleIssuer()`). */

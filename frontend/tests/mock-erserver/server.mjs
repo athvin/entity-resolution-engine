@@ -727,6 +727,12 @@ function seedMergePreviews() {
 
 export function initialState() {
   const state = {
+    // `PATCH /v1/orgs/{org}/allowance` (#1651): org -> {plan, record_allowance}.
+    // Absent means unlimited, as every fixture org is.
+    allowances: {},
+    // Orgs whose first `POST /v1/orgs` fails, to exercise "Try again" (#1402):
+    // any name starting `flaky-` fails once, then provisions normally.
+    failedOnce: new Set(),
     // The org AI switch (`GET`/`PUT /v1/orgs/{org}/ai-settings`, #1613): empty
     // means every org inherits, as a real org that never chose does.
     aiSettings: {},
@@ -2593,6 +2599,10 @@ const server = http.createServer((req, res) => {
       const body = await readBody(req);
       const name = String(body.name ?? "");
       if (!/^[a-z0-9][a-z0-9_-]*$/.test(name)) return send(res, 422, { detail: "bad name" });
+      if (name.startsWith("flaky-") && !state.failedOnce.has(name)) {
+        state.failedOnce.add(name);
+        return send(res, 503, { detail: "provisioning failed (mock: first attempt)" });
+      }
       if (!state.orgs[name]) {
         state.orgs[name] = {
           id: `uuid-${name}`,
@@ -3627,18 +3637,41 @@ const server = http.createServer((req, res) => {
     // unlimited, so no dashboard grows an allowance nudge; the over-allowance
     // and refusing states are exercised by stubbing the BFF route in the specs
     // and by the component tests.
+    // The allowance route (#1651), shaped as `AllowanceSet`: `{plan:"free"}`
+    // alone sets the free plan (200 records, no buffer); `{record_allowance}`
+    // alone sets an operator allowance and clears the plan; both is a 422.
+    if ((match = /^\/v1\/orgs\/([^/]+)\/allowance$/.exec(path)) && req.method === "PATCH") {
+      if (!state.orgs[match[1]]) return send(res, 404, { detail: "not found" });
+      const body = await readBody(req);
+      const hasPlan = Object.hasOwn(body, "plan");
+      const hasAllowance = Object.hasOwn(body, "record_allowance");
+      if (hasPlan === hasAllowance) {
+        return send(res, 422, { detail: "send either plan or record_allowance" });
+      }
+      if (hasPlan && body.plan !== "free") return send(res, 422, { detail: "unknown plan" });
+      state.allowances[match[1]] = hasPlan
+        ? { plan: "free", record_allowance: 200 }
+        : { plan: null, record_allowance: body.record_allowance ?? null };
+      return send(res, 200, { name: match[1], ...state.allowances[match[1]] });
+    }
     if ((match = /^\/v1\/orgs\/([^/]+)\/usage$/.exec(path)) && req.method === "GET") {
-      const records = 812;
+      const set = state.allowances[match[1]];
+      // A freshly provisioned org holds nothing yet; the fixtures hold 812.
+      const records = set ? 0 : 812;
+      const allowance = set?.record_allowance ?? null;
+      // The free plan has no buffer; an operator allowance gets 10%.
+      const limit =
+        allowance === null ? null : set?.plan === "free" ? allowance : Math.floor(allowance * 1.1);
       return send(res, 200, {
         unit: "records",
         records,
-        plan: null,
-        allowance: null,
-        remaining: null,
-        over_allowance: false,
-        limit: null,
-        at_limit: false,
-        datasets: [{ name: "default", records, snapshot: 12 }],
+        plan: set?.plan ?? null,
+        allowance,
+        remaining: allowance === null ? null : Math.max(allowance - records, 0),
+        over_allowance: allowance !== null && records > allowance,
+        limit,
+        at_limit: limit !== null && records >= limit,
+        datasets: [{ name: "default", records, snapshot: set ? 0 : 12 }],
       });
     }
     // The task ledger: one row per task per try (batch-orchestration-design
