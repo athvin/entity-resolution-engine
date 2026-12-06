@@ -753,3 +753,35 @@ describe("a sheet on a phone", () => {
     }
   });
 });
+
+describe("following the reader", () => {
+  it("decides a step's route once, on entering it, and never pulls the reader back", async () => {
+    nav.path = "/acme/default/records";
+    const stay: TourDefinition = {
+      id: "stay",
+      version: 1,
+      title: "Stay",
+      steps: [
+        {
+          id: "here",
+          title: "Here",
+          body: "x",
+          anchor: "nav-records",
+          route: ({ org, ds }) => `/${org}/${ds}/records`,
+        },
+      ],
+    };
+    mount([stay]);
+    await start("stay");
+    expect(nav.pushes).toEqual([]);
+    // The reader moves on by themselves (the source wizard taking them to
+    // their run): the tour follows, it does not send them back.
+    act(() => {
+      nav.set("/acme/default/runs/01abc");
+    });
+    await waitFor(() => {
+      expect(coachmark()).toHaveAttribute("data-step", "here");
+    });
+    expect(nav.pushes).toEqual([]);
+  });
+});

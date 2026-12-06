@@ -120,7 +120,11 @@ export function TourProvider({
   /** The step whose `skipIf` has been checked and did not hold. */
   const [checked, setChecked] = useState<string | null>(null);
   const returnFocus = useRef<HTMLElement | null>(null);
-  const pushedFor = useRef<string | null>(null);
+  /** The step whose route has been decided, and where it sent the reader
+   * (`null` once they are there, or when it sent them nowhere). Decided once,
+   * on entering the step: a reader who then moves on (the source wizard
+   * taking them to their run) is followed, never pulled back. */
+  const routed = useRef<{ key: string; awaiting: string | null } | null>(null);
 
   const runRef = useRef(run);
   runRef.current = run;
@@ -144,7 +148,7 @@ export function TourProvider({
     setRun(null);
     setAnchor(null);
     setChecked(null);
-    pushedFor.current = null;
+    routed.current = null;
     const target = returnFocus.current;
     returnFocus.current = null;
     if (target?.isConnected) target.focus({ preventScroll: true });
@@ -190,7 +194,7 @@ export function TourProvider({
       if (!run && document.activeElement instanceof HTMLElement) {
         returnFocus.current = document.activeElement;
       }
-      pushedFor.current = null;
+      routed.current = null;
       setChecked(null);
       setAnchor(null);
       setRun(fresh);
@@ -236,14 +240,19 @@ export function TourProvider({
   // frame paints and the coachmark never flashes its waiting state.
   useLayoutEffect(() => {
     if (!run || !step || !stepKey || !shown) return;
-    const target = step.route?.(contextRef.current) ?? null;
-    if (target !== null && !routeReached(pathname, target)) {
-      if (pushedFor.current !== stepKey) {
-        pushedFor.current = stepKey;
-        router.push(target);
+    if (routed.current?.key !== stepKey) {
+      const target = step.route?.(contextRef.current) ?? null;
+      const needed = target !== null && !routeReached(pathname, target) ? target : null;
+      routed.current = { key: stepKey, awaiting: needed };
+      if (needed !== null) router.push(needed);
+    }
+    const awaiting = routed.current.awaiting;
+    if (awaiting !== null) {
+      if (!routeReached(pathname, awaiting)) {
+        setAnchor({ key: stepKey, state: { kind: "navigating" } });
+        return;
       }
-      setAnchor({ key: stepKey, state: { kind: "navigating" } });
-      return;
+      routed.current = { key: stepKey, awaiting: null };
     }
     if (!step.anchor) {
       setAnchor({ key: stepKey, state: { kind: "none" } });
