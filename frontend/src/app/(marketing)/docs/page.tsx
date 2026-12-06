@@ -750,9 +750,11 @@ curl --fail-with-body -X POST "$ER_API_ORIGIN/v1/orgs/$ER_ORG/datasets/$ER_DATAS
             An S3 connection reads deliveries from a bucket in your AWS account, sends results to
             one, or both. DupeZero holds no access key for it. It assumes a role you create, with an
             external ID it generates. Create the connection with the bucket, prefix, region and role
-            ARN; the response&apos;s <code>settings.external_id</code> is that ID. Then read{" "}
-            <code>GET /v1/orgs/&#123;org&#125;/connections/aws-principal</code> for the principal to
-            trust, give the role the trust policy below, and test the connection with{" "}
+            ARN; the response&apos;s <code>settings.external_id</code> is that ID. DupeZero always
+            generates it: a request that supplies <code>settings.external_id</code>, on create or on
+            a patch, is refused with a 422, and the ID never changes for the life of the connection.
+            Then read <code>GET /v1/orgs/&#123;org&#125;/connections/aws-principal</code> for the
+            principal to trust, give the role the trust policy below, and test the connection with{" "}
             <code>POST /v1/orgs/&#123;org&#125;/connections/&#123;id&#125;/test</code>.
           </p>
           <CodeExample label="The role's trust policy">{`{

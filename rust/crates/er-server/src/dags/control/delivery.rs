@@ -106,6 +106,24 @@ impl ControlTask<PgClient> for PrepareDelivery {
                  deliver through",
             ));
         }
+        // An id a caller chose, or one another connection holds, is never
+        // used to assume a role (#1767): refused here, before a plan exists,
+        // and recorded as the connection's health.
+        match crate::pg::assume_refusal(ctx.client, &settings).await {
+            Ok(Some(refusal)) => {
+                let _ = er_entities::connection::update::record_check(
+                    ctx.client,
+                    false,
+                    &refusal,
+                    &order.org_id,
+                    &connection.id,
+                )
+                .await;
+                return Err(precondition(refusal));
+            }
+            Ok(None) => {}
+            Err(e) => return Err(transient("checking the connection's external id", &e)),
+        }
         if let Err(rejection) = crate::urlguard::check(&settings.endpoint(), self.egress).await {
             let detail = format!("refused the destination endpoint: {rejection}");
             let _ = er_entities::connection::update::record_check(
