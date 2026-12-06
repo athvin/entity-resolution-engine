@@ -48,8 +48,12 @@ function rowTone(state: string): StatusTone {
   return "neutral";
 }
 
-/** One result kind of one run: where it went, or why it did not. */
-function JournalRow({ row }: { row: DeliveryRow }) {
+/**
+ * One result kind of one run: where it went, or why it did not. `repeated`
+ * is a failure whose detail the row above already printed — one refusal
+ * usually stops every kind of a run, and saying it once is enough.
+ */
+function JournalRow({ row, repeated }: { row: DeliveryRow; repeated: boolean }) {
   const reason = row.state === "failed" ? failureReason(row.error_class) : null;
   return (
     <li
@@ -60,17 +64,27 @@ function JournalRow({ row }: { row: DeliveryRow }) {
     >
       <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
         <StatusChip tone={rowTone(row.state)}>{row.state}</StatusChip>
-        <span className="font-medium">{resultKindLabel(row.kind)}</span>
-        {row.state === "sent" && row.rows != null && (
-          <span className="text-muted-foreground tabular-nums">
-            {row.rows.toLocaleString("en-US")} row{row.rows === 1 ? "" : "s"}
-            {row.bytes != null && ` · ${describeSize(row.bytes)}`}
-          </span>
-        )}
-        {reason && <span>{reason.label}</span>}
-        {row.attempts > 1 && (
-          <span className="text-muted-foreground tabular-nums">after {row.attempts} attempts</span>
-        )}
+        <span>
+          <span className="font-medium">{resultKindLabel(row.kind)}</span>
+          {row.state === "sent" && row.rows != null && (
+            <span className="text-muted-foreground tabular-nums">
+              {" · "}
+              {row.rows.toLocaleString("en-US")} row{row.rows === 1 ? "" : "s"}
+              {row.bytes != null && ` · ${describeSize(row.bytes)}`}
+            </span>
+          )}
+          {reason && (
+            <>
+              <span className="text-muted-foreground"> · </span>
+              {reason.label}
+            </>
+          )}
+          {row.attempts > 1 && (
+            <span className="text-muted-foreground tabular-nums">
+              {" · "}after {row.attempts} attempts
+            </span>
+          )}
+        </span>
       </span>
       {row.state === "sent" && row.location && (
         <span
@@ -80,8 +94,8 @@ function JournalRow({ row }: { row: DeliveryRow }) {
           {row.location}
         </span>
       )}
-      {row.state === "failed" && row.error_detail && (
-        <span className="text-muted-foreground font-mono break-all">{row.error_detail}</span>
+      {row.state === "failed" && row.error_detail && !repeated && (
+        <span className="text-muted-foreground font-mono wrap-anywhere">{row.error_detail}</span>
       )}
     </li>
   );
@@ -149,8 +163,20 @@ function DeliveryJournal({
                 </time>
               </p>
               <ul className="flex flex-col gap-1.5">
-                {run.rows.map((row) => (
-                  <JournalRow key={row.id} row={row} />
+                {run.rows.map((row, index) => (
+                  <JournalRow
+                    key={row.id}
+                    row={row}
+                    repeated={
+                      row.state === "failed" &&
+                      run.rows
+                        .slice(0, index)
+                        .some(
+                          (above) =>
+                            above.state === "failed" && above.error_detail === row.error_detail,
+                        )
+                    }
+                  />
                 ))}
               </ul>
             </li>

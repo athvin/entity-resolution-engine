@@ -94,9 +94,10 @@ test.describe("pipeline", () => {
     await expect(runs).toHaveCount(2);
     await expect(runs.nth(0)).toContainText("Run 00000002 · after the run");
     await expect(runs.nth(0).locator('[data-state="failed"]')).toHaveCount(2);
-    await expect(runs.nth(0)).toContainText("not authorized to perform: sts:AssumeRole");
+    // One refusal stopped both kinds; its detail is printed once.
+    await expect(runs.nth(0).getByText(/not authorized to perform: sts:AssumeRole/)).toHaveCount(1);
     await expect(runs.nth(1).locator('[data-state="sent"]')).toHaveCount(2);
-    await expect(runs.nth(1)).toContainText("1,204 rows · 86.3 KB");
+    await expect(runs.nth(1)).toContainText("Golden records · 1,204 rows · 86.3 KB");
     await expect(runs.nth(1)).toContainText(
       "s3://acme-tenant-drops/tenants/acme/default/01jm0000000000000000000001/golden.parquet",
     );
@@ -408,8 +409,15 @@ test.describe("pipeline", () => {
     await destination.getByTestId("pipeline-destination-journal-toggle").click();
     await expect(destination.getByTestId("pipeline-journal-run")).toHaveCount(2);
     await expect(destination).toContainText("1,204 rows");
-    await expect(page.getByTestId("pipeline-destinations")).toHaveScreenshot(
-      "pipeline-journal.png",
-    );
+    // Back to the top and off the toggle, so the phone's fixed bars sit where
+    // the page baseline above has them and no button is caught mid-hover.
+    await page.evaluate(() => {
+      window.scrollTo(0, 0);
+    });
+    await page.mouse.move(0, 0);
+    // The whole page, as the baseline above: an element shot of a card this
+    // tall is clipped at the viewport, and on a phone it catches the sticky
+    // top bar wherever the scroll left it.
+    await expect(page).toHaveScreenshot("pipeline-journal.png", { fullPage: true });
   });
 });
