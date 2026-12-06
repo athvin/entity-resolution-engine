@@ -342,14 +342,21 @@ describe("a destination's last delivery", () => {
     });
   });
 
+  it("lists kinds in a destination's order, though er-server summarises them alphabetically", () => {
+    expect(deliverySummary(last({ sent: ["lineage", "golden"] }))?.summary).toBe(
+      "Golden records, lineage",
+    );
+  });
+
   it("says an access refusal plainly, as a failure with its reason and what to do", () => {
     const refused = deliverySummary(
       last({
         state: "failed",
         sent: [],
+        // Alphabetical, as `latest_by_binding` orders them.
         failed: [
-          { kind: "golden", error_class: "access" },
           { kind: "duplicates", error_class: "access" },
+          { kind: "golden", error_class: "access" },
         ],
       }),
     );

@@ -468,6 +468,17 @@ export interface DeliverySummary {
   reason: { label: string; detail: string | null } | null;
 }
 
+/** Where a kind sits in a destination's order (`RESULT_KINDS`); unknown last. */
+function kindOrder(kind: string): number {
+  const index = RESULT_KINDS.findIndex((k) => k.key === kind);
+  return index < 0 ? RESULT_KINDS.length : index;
+}
+
+/** Kinds in a destination's order. er-server summarises them alphabetically. */
+function inKindOrder(kinds: readonly string[]): string[] {
+  return [...kinds].sort((a, b) => kindOrder(a) - kindOrder(b));
+}
+
 /**
  * A destination's last delivery in words, or `null` when it has delivered
  * nothing yet. `sent` means every kind arrived; `failed` that at least one
@@ -475,16 +486,17 @@ export interface DeliverySummary {
  */
 export function deliverySummary(last: LastDelivery | null | undefined): DeliverySummary | null {
   if (!last) return null;
+  const sent = inKindOrder(last.sent);
   if (last.state === "failed") {
-    const failed = last.failed.map((f) => f.kind);
+    const failed = inKindOrder(last.failed.map((f) => f.kind));
     const classes = new Set(last.failed.map((f) => f.error_class ?? null));
     const first = last.failed[0]?.error_class ?? null;
     return {
       tone: "negative",
       label: "Failed",
       summary:
-        last.sent.length > 0
-          ? `${describeKinds(last.sent)} sent; ${describeKinds(failed).toLowerCase()} not`
+        sent.length > 0
+          ? `${describeKinds(sent)} sent; ${describeKinds(failed).toLowerCase()} not`
           : `${describeKinds(failed)} not delivered`,
       reason:
         classes.size > 1
@@ -496,11 +508,11 @@ export function deliverySummary(last: LastDelivery | null | undefined): Delivery
     return {
       tone: "brand",
       label: "Delivering",
-      summary: last.sent.length > 0 ? `${describeKinds(last.sent)} sent so far` : "Under way",
+      summary: sent.length > 0 ? `${describeKinds(sent)} sent so far` : "Under way",
       reason: null,
     };
   }
-  return { tone: "positive", label: "Sent", summary: describeKinds(last.sent), reason: null };
+  return { tone: "positive", label: "Sent", summary: describeKinds(sent), reason: null };
 }
 
 /**
@@ -562,10 +574,6 @@ export interface JournalRun {
  * destination lists them.
  */
 export function journalRuns(rows: readonly DeliveryRow[]): JournalRun[] {
-  const order = (kind: string) => {
-    const index = RESULT_KINDS.findIndex((k) => k.key === kind);
-    return index < 0 ? RESULT_KINDS.length : index;
-  };
   const runs: JournalRun[] = [];
   for (const row of rows) {
     let run = runs.find((r) => r.run_id === row.run_id);
@@ -576,6 +584,6 @@ export function journalRuns(rows: readonly DeliveryRow[]): JournalRun[] {
     run.rows.push(row);
     if (Date.parse(row.updated_at) > Date.parse(run.at)) run.at = row.updated_at;
   }
-  for (const run of runs) run.rows.sort((a, b) => order(a.kind) - order(b.kind));
+  for (const run of runs) run.rows.sort((a, b) => kindOrder(a.kind) - kindOrder(b.kind));
   return runs;
 }
