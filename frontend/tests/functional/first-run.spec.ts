@@ -22,8 +22,14 @@ function project(): string {
   return test.info().project.name;
 }
 
+/** Unique to the project and to the attempt: a CI retry that reused an
+ * address would find that person already a member, and fail on that. */
+function attempt(): string {
+  return `${project()}.r${String(test.info().retry)}`;
+}
+
 function address(label: string): string {
-  return `${label}.${project()}@first-run.test`;
+  return `${label}.${attempt()}@first-run.test`;
 }
 
 interface Read {
@@ -50,7 +56,7 @@ async function found(page: Page, label: string): Promise<{ org: string; name: st
   await chooseGoogleAccount(page.context(), { sub: `sub-${email}`, email, name: label });
   await page.goto("/api/auth/sso/google/start");
   await expect(page).toHaveURL(/\/welcome$/);
-  const name = `Tour ${label} ${project()}`;
+  const name = `Tour ${label} ${attempt()}`;
   const response = await page.request.post("/api/auth/signup/workspace", {
     data: { display_name: name, entity_type: "person", terms_accepted: true },
   });
