@@ -154,7 +154,7 @@ export function RecordsBrowser({ org }: { org: string }) {
         }
       />
 
-      <div className="relative">
+      <div className="relative" data-tour="records-search">
         <Search className="text-muted-foreground absolute top-1/2 left-3 size-4 -translate-y-1/2" />
         <Input
           value={search}

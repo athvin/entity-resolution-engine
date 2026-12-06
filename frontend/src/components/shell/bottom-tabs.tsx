@@ -43,6 +43,7 @@ export function BottomTabs({ org }: { org: string }) {
             key={item.id}
             href={href}
             aria-current={active ? "page" : undefined}
+            data-tour={`nav-${item.id}`}
             className={className}
           >
             <item.icon className="size-5" />
