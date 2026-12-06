@@ -458,14 +458,16 @@ test.describe("/features/matching", () => {
   });
 
   // #1627: the page opens on the dataset's promise, and the visitor maps a
-  // messy file onto it. The desk's facts are mapping-model.ts's, held there by
-  // a unit test; these hold the interaction to them.
+  // messy file onto it. #1708: the analysis proposes the record id too, and a
+  // contacts file dropped on the desk is caught by the grain check. The desk's
+  // facts are mapping-model.ts's, held there by a unit test; these hold the
+  // interaction to them.
   test.describe("the mapping desk", () => {
     const status = (page: Page) => page.getByTestId("mapping-status");
     const deskHeight = (page: Page) =>
       page.getByTestId("mapping-desk").evaluate((node) => node.getBoundingClientRect().height);
 
-    test("AI suggests with reasons, two catches, and the rows fold into accounts", async ({
+    test("AI analyses with reasons, two catches, and the rows fold into accounts", async ({
       page,
     }) => {
       await page.goto("/features/matching");
@@ -475,7 +477,16 @@ test.describe("/features/matching", () => {
       const height = await deskHeight(page);
 
       await page.getByTestId("mapping-ask-ai").click();
-      await expect(status(page)).toContainText("AI filled 6: check each before you go on.");
+      await expect(status(page)).toContainText(
+        "AI filled 6 and suggested Acct ID as the record id: check each before you go on.",
+      );
+      await expect(status(page)).toContainText("No grain warning.");
+      await expect(desk.getByRole("button", { name: /^Record id:/ })).toHaveAccessibleName(
+        "Record id: Acct ID",
+      );
+      await expect(desk.locator(`[data-target="record_id"]`)).toContainText(
+        "From the statistics: Every row has a value and 100% of them are distinct",
+      );
       await expect(desk.locator('[data-target="domain"]')).toContainText("AI: Values shaped a.a");
       await expect(desk.locator('[data-target="addr_region"]')).toContainText("Left for you.");
 
@@ -492,7 +503,8 @@ test.describe("/features/matching", () => {
       await desk.getByRole("button", { name: /^St,/ }).click();
       await desk.getByRole("button", { name: /^Region:/ }).click();
 
-      // A record id that repeats is caught by the product's own file check.
+      // A record id that repeats is caught by the product's own file check,
+      // even over the one the analysis suggested.
       await desk.getByRole("button", { name: /^Acct Name,/ }).click();
       await desk.getByRole("button", { name: /^Record id:/ }).click();
       await expect(status(page)).toContainText("Caught: Acct Name cannot be the record id.");
@@ -555,6 +567,58 @@ test.describe("/features/matching", () => {
       await expect(desk.locator(".map-ghost")).toHaveCount(0);
     });
 
+    // #1708: everything in contacts.csv maps by its headers and every id is
+    // unique, so only the grain check stands in its way, and it warns rather
+    // than blocks. One button drops the other file, so focus never moves.
+    test("a contacts file is caught by the grain check, from the keyboard", async ({ page }) => {
+      await page.goto("/features/matching");
+      const desk = page.getByTestId("mapping-desk");
+      await desk.scrollIntoViewIfNeeded();
+      const height = await deskHeight(page);
+      const grain = page.getByTestId("mapping-grain");
+      await expect(grain).toContainText("accounts.csv: no warning.");
+
+      const other = page.getByTestId("mapping-other-file");
+      await expect(other).toHaveAccessibleName(/contacts\.csv/);
+      await other.focus();
+      await page.keyboard.press("Enter");
+      await expect(status(page)).toHaveText(
+        "contacts.csv dropped on Accounts: its headers map every attribute and contact_id names each row once. The grain check warns that contacts.csv looks finer than one row per account.",
+      );
+      const warning = page.getByTestId("mapping-grain-warning");
+      await expect(warning).toContainText(
+        "company (company_name) repeats 6.0 rows per value (24 rows, 4 distinct)",
+      );
+      await expect(warning).toContainText("person columns first_name, last_name");
+      await expect(warning).toContainText("map an export with one row per account");
+      await expect(other).toBeFocused();
+      await expect(other).toHaveAccessibleName(/accounts\.csv.*Use it instead/);
+      expect(await deskHeight(page)).toBe(height);
+
+      // A warning, not a block: the contacts run, and merge people into accounts.
+      await page.getByTestId("mapping-fold").click();
+      await expect(status(page)).toHaveText(
+        "24 rows, 4 accounts: 24 people merged into the companies they work at, as the grain check warned.",
+      );
+      await expect(desk.getByTestId("mapping-account").first()).toHaveText("E-1042 · 8 people");
+
+      await other.focus();
+      await page.keyboard.press("Enter");
+      await expect(grain).toContainText("accounts.csv: no warning.");
+      await expect(desk.getByRole("button", { name: /^Acct ID,/ })).toBeVisible();
+      expect(await deskHeight(page)).toBe(height);
+    });
+
+    test("drags the contacts file onto the desk", async ({ page, isMobile }) => {
+      test.skip(isMobile, "a finger scrolls the page; on a phone the file is tapped");
+      await page.goto("/features/matching");
+      const desk = page.getByTestId("mapping-desk");
+      await desk.scrollIntoViewIfNeeded();
+      await page.getByTestId("mapping-other-file").dragTo(desk.locator(".map-board"));
+      await expect(status(page)).toContainText("contacts.csv dropped on Accounts");
+      await expect(desk.locator(".map-ghost")).toHaveCount(0);
+    });
+
     test("plays the usual path for the visitor", async ({ page }) => {
       await page.goto("/features/matching");
       await page.getByTestId("mapping-desk").scrollIntoViewIfNeeded();
@@ -585,17 +649,26 @@ test.describe("/features/matching", () => {
       const desk = page.getByTestId("mapping-desk");
       await page.getByTestId("mapping-ask-ai").click();
       await expect(status(page)).toContainText("AI filled 6");
-      for (const [column, target] of [
-        ["St", "Region"],
-        ["Acct ID", "Record id"],
-      ] as const) {
-        await desk.getByRole("button", { name: new RegExp(`^${column},`) }).click();
-        await desk.getByRole("button", { name: new RegExp(`^${target}:`) }).click();
-      }
+      await desk.getByRole("button", { name: /^St,/ }).click();
+      await desk.getByRole("button", { name: /^Region:/ }).click();
       await page.getByTestId("mapping-fold").click();
       await expect(desk.locator(".map-count strong")).toHaveText("4");
       await expect(desk.locator(".map-ghost")).toHaveCount(0);
       await expect(desk).toHaveScreenshot("marketing-mapping-desk-folded.png");
+    });
+
+    // #1708: the grain moment, a contacts file on the Accounts desk.
+    test("mapping desk grain warning visual baseline @visual", async ({ page }) => {
+      await page.emulateMedia({ reducedMotion: "reduce" });
+      await page.goto("/features/matching");
+      await page.addStyleTag({
+        content: '[data-testid="marketing-header"] { visibility: hidden; }',
+      });
+      const desk = page.getByTestId("mapping-desk");
+      await page.getByTestId("mapping-other-file").click();
+      await expect(page.getByTestId("mapping-grain-warning")).toBeVisible();
+      await expect(desk.locator(".map-ghost")).toHaveCount(0);
+      await expect(desk).toHaveScreenshot("marketing-mapping-desk-grain.png");
     });
   });
 });

@@ -1,8 +1,9 @@
 /* /features/matching's mapping desk (mapping-desk.tsx). Grayscale, with the
    brand accent for what is picked up and where it can go, and two state
    tokens, each beside the word that already says it: caution on a caught
-   double mapping ("Caught: … One column only"), negative on a record id the
-   file check refuses ("Caught. Repeats on …").
+   double mapping ("Caught: … One column only") and on the grain check's
+   warning (its glyph and "Warning, not a block."), negative on a record id
+   the file check refuses ("Caught. Repeats on …").
 
    Its height never changes. Chips and slots are fixed cells that reserve their
    longest content, the status line reserves its lines, the resolve row its
@@ -506,4 +507,138 @@
 .map-desk[data-folded="true"] .map-payoff {
   visibility: visible;
   animation: rise-in var(--duration-slow) var(--motion-ease-emphasized) 800ms both;
+}
+
+/* ── The grain check, and the other file ──────────────────────────────── */
+
+/* One structure for both files: the verdict's box reserves the warning's
+   lines, so dropping contacts.csv changes nothing below it. The warning takes
+   caution, beside its glyph and the word "Warning" that already say it. */
+.map-grain {
+  display: grid;
+  grid-template-columns: minmax(0, 11rem) minmax(0, 1fr) auto;
+  gap: 12px 20px;
+  align-items: start;
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+.map-grain .map-panel-title {
+  margin: 0;
+}
+/* The longer of the two verdicts at the desk's narrowest desktop width: the
+   clear one's verdict, two checks and why, against the warning's five lines. */
+.map-grain-verdict {
+  min-height: 8.5em;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.map-grain-verdict p {
+  margin: 0;
+}
+.map-grain-verdict code {
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+.map-grain-flag {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr);
+  gap: 8px;
+}
+.map-grain-glyph {
+  width: 16px;
+  height: 16px;
+  margin-top: 2px;
+  color: var(--caution);
+}
+.map-grain[data-warned="true"] {
+  border-color: var(--caution);
+  box-shadow: inset 0 0 0 1px var(--caution);
+}
+.map-grain-clear {
+  color: var(--muted-foreground);
+}
+.map-grain-verdict .map-grain-why {
+  margin-top: 6px;
+}
+.map-grain-clear ul {
+  display: grid;
+  gap: 2px;
+  margin: 4px 0 0;
+  padding: 0 0 0 1.1em;
+  list-style: disc;
+}
+.map-grain-clear strong {
+  color: var(--foreground);
+  font-weight: 500;
+}
+@media (max-width: 760px) {
+  .map-grain {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  /* Eleven lines: the warning's on a 360px phone. The file comes before the
+     verdict, so the room the warning needs falls below the words, not
+     between them and the button. */
+  .map-grain-verdict {
+    min-height: 16.5em;
+  }
+  .map-grain .map-panel-title {
+    order: -2;
+  }
+  .map-file-card {
+    order: -1;
+  }
+}
+
+/* The other file, as a file: drag it onto the board, or press it. */
+.map-file-card {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr);
+  min-width: 12rem;
+  min-height: 52px;
+  align-content: center;
+  gap: 1px 8px;
+  padding: 6px 14px 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--background);
+  color: var(--foreground);
+  text-align: left;
+  cursor: grab;
+  touch-action: manipulation;
+  transition: border-color var(--duration-fast) ease-out;
+}
+.map-file-card:hover {
+  border-color: var(--muted-foreground);
+}
+.map-file-card:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+.map-file-card-glyph {
+  grid-row: 1 / span 2;
+  width: 18px;
+  height: 18px;
+  align-self: center;
+  color: var(--muted-foreground);
+}
+.map-file-card-name {
+  font-family: var(--font-mono);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 18px;
+}
+.map-file-card-hint {
+  color: var(--muted-foreground);
+  font-size: 11px;
+  line-height: 15px;
+}
+/* Where a dragged file lands: the whole board, in the accent. */
+.map-desk[data-dragging="file"] .map-board {
+  border-radius: 12px;
+  outline: 1px dashed var(--brand);
+  outline-offset: 6px;
+}
+.map-board[data-over] {
+  outline: 2px solid var(--brand);
 }

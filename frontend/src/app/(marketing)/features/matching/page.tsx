@@ -23,7 +23,7 @@ export const metadata = pageMetadata({
   path: "/features/matching",
   title: "Matching",
   description:
-    "How DupeZero turns rows into one record per person or company: map a source by hand or with AI suggestions, then value cleanup, configurable comparisons, hard rules, and a model trained on your data.",
+    "How DupeZero turns rows into one record per person or company: map a source by hand or with AI's analysis, checked against the dataset's grain, then value cleanup, configurable comparisons, hard rules, and a model trained on your data.",
 });
 
 /**
@@ -118,8 +118,15 @@ export default function MatchingPage() {
               the phone, and which names each row.
             </p>
             <p>
-              Drag a column onto an attribute, or ask AI to suggest the mapping and check each
-              suggestion before you go on. Then find the accounts. The file is illustrative.
+              Every source is checked against that grain. Drop the contacts file on this Accounts
+              dataset: it maps cleanly, and the check still flags it, naming the column that repeats
+              and the person columns. It warns; it does not block.
+            </p>
+            <p>
+              Drag a column onto an attribute, or ask AI to analyse the file: it proposes the record
+              id from the file&apos;s statistics, suggests the mapping with a reason for each, and
+              reports the grain check. Check each suggestion before you go on, then find the
+              accounts. Both files are illustrative.
             </p>
           </>
         }
