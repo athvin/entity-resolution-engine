@@ -1,6 +1,6 @@
 "use client";
 
-import { simplifySamples, type FlowSample } from "./flow-keyframes";
+import { simplifySamples, sporadicOffsets, type FlowSample } from "./flow-keyframes";
 import { RecordGlyph, RECORD_STATES, type RecordState } from "./record-marks";
 import type { SourceName } from "./source-logo";
 import { useEffect, useRef, useState, type RefObject } from "react";
@@ -124,13 +124,14 @@ export function useFlowMotion(host: RefObject<HTMLElement | null>, paused: boole
             { offset: 1, opacity: 0, transform: transformAt(length) },
           ];
           const sprites = layer?.querySelectorAll<HTMLElement>("[data-packet]") ?? [];
+          const arrivals = sporadicOffsets(key, count, duration);
           for (const [batch, sprite] of [...sprites].entries()) {
             const animation = sprite.animate(frames, {
               duration,
               iterations: path.dataset.once === "true" ? 1 : Infinity,
               easing: "linear",
               fill: "both",
-              delay: path.dataset.once === "true" ? batch * 140 : -(duration / count) * batch,
+              delay: path.dataset.once === "true" ? batch * 140 : -(arrivals[batch] ?? 0),
             });
             animation.currentTime = clocks.current.get(key) ?? elapsed.current;
             group.animations.push(animation);

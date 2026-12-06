@@ -56,3 +56,29 @@ export function simplifySamples(samples: readonly FlowSample[]): FlowSample[] {
   }
   return samples.filter((_, index) => keep[index] === 1);
 }
+
+/** Where each record on a looping path starts in its cycle, in milliseconds.
+ * Even spacing made every source release a record at the same instant, so
+ * each path gets its own phase and each record a jitter inside its slot.
+ * Seeded by the path's clock key rather than `Math.random`: a record and its
+ * transmitted light share that key, so they keep one clock, and a rebuild
+ * (resize, a source toggled) does not reshuffle the stream. */
+export function sporadicOffsets(key: string, count: number, duration: number): number[] {
+  let seed = 2166136261;
+  for (let i = 0; i < key.length; i++) seed = Math.imul(seed ^ key.charCodeAt(i), 16777619);
+  const random = () => {
+    seed = (seed + 0x6d2b79f5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t ^= t + Math.imul(t ^ (t >>> 7), 61 | t);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  const slot = duration / Math.max(1, count);
+  const phase = random() * duration;
+  // Up to 70% of a slot either way, so neighbours bunch and spread but the
+  // order on the path holds and two records never coincide.
+  return Array.from(
+    { length: count },
+    (_, batch) =>
+      (((phase + slot * batch + (random() - 0.5) * 0.7 * slot) % duration) + duration) % duration,
+  );
+}
