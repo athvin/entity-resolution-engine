@@ -446,6 +446,28 @@ case "$pages_config" in
 *) no "names only the changed Pages configuration" "output: $pages_config" ;;
 esac
 
+# The owner confirming er-alerts' email subscription, measured in drift run
+# 47613717454 (#1107): pending_confirmation true -> false and nothing else.
+cat >"$tmp/dc-sns-confirmed.json" <<'EOF'
+{"resource_drift":[
+ {"address":"aws_sns_topic_subscription.alerts_email","type":"aws_sns_topic_subscription",
+  "change":{"before":{"pending_confirmation":true,"protocol":"email","endpoint":"x"},
+            "after":{"pending_confirmation":false,"protocol":"email","endpoint":"x"}}}
+]}
+EOF
+jq '.resource_drift[0].change.before.pending_confirmation = false |
+    .resource_drift[0].change.after.pending_confirmation = true'     "$tmp/dc-sns-confirmed.json" >"$tmp/dc-sns-repending.json"
+jq '.resource_drift[0].change.after.endpoint = "y"'     "$tmp/dc-sns-confirmed.json" >"$tmp/dc-sns-endpoint.json"
+jq '.resource_drift[0].type = "another_resource"'     "$tmp/dc-sns-confirmed.json" >"$tmp/dc-sns-other-type.json"
+expect_exit "a subscription being confirmed is NOT drift" 0 bash "$CLASSIFY" "$tmp/dc-sns-confirmed.json"
+expect_exit "a subscription going back to pending IS drift" 1 bash "$CLASSIFY" "$tmp/dc-sns-repending.json"
+expect_exit "SNS exception does not cover other types" 1 bash "$CLASSIFY" "$tmp/dc-sns-other-type.json"
+sns_endpoint="$(bash "$CLASSIFY" "$tmp/dc-sns-endpoint.json" 2>&1 || true)"
+case "$sns_endpoint" in
+*"[endpoint]"*) ok "a confirmed subscription whose endpoint also changed names only the endpoint" ;;
+*) no "a confirmed subscription whose endpoint also changed names only the endpoint" "output: $sns_endpoint" ;;
+esac
+
 expect_exit "registry changes trigger IAM and chart gates" 0 bash scripts/ci/infra-detect-test.sh
 
 # --- verdict ----------------------------------------------------------------
