@@ -125,6 +125,7 @@ describe("jobKindLabel", () => {
     expect(jobKindLabel("extract")).toBe("Salesforce pull");
     expect(jobKindLabel("profile")).toBe("Data profile");
     expect(jobKindLabel("lake_maintain")).toBe("Storage maintenance");
+    expect(jobKindLabel("deliver")).toBe("Result delivery");
   });
 
   it("makes an unknown kind readable without inventing a name", () => {

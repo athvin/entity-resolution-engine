@@ -77,6 +77,18 @@ const EXPLAINED: Record<string, string> = {
     "BindingItem composes the connection's provider (er-server/src/lib.rs)",
   "dataset_binding.read": "BindingItem renames read_spec (er-server/src/lib.rs)",
   "dataset_binding.trigger": "BindingItem renames delivery_trigger (er-server/src/lib.rs)",
+  // A destination's delivery journal (#1607): `DeliveryItem` renames three
+  // columns and composes the two S3 URIs from the connection's bucket.
+  "result_delivery.binding_id":
+    "DeliveryItem renames dataset_binding_id (binding_deliveries, er-server/src/lib.rs)",
+  "result_delivery.trigger":
+    "DeliveryItem renames delivery_trigger (binding_deliveries, er-server/src/lib.rs)",
+  "result_delivery.key":
+    "DeliveryItem renames object_key (binding_deliveries, er-server/src/lib.rs)",
+  "result_delivery.location":
+    "DeliveryItem composes s3://<connection bucket>/<object_key> (binding_deliveries, er-server/src/lib.rs)",
+  "result_delivery.manifest":
+    "DeliveryItem composes s3://<connection bucket>/<manifest_key> (binding_deliveries, er-server/src/lib.rs)",
   "webhook.dataset":
     "WebhookItem names the dataset rather than its dataset_id, null when org-wide (#1609, er-server/src/lib.rs)",
   // Writeback review (#997): the server's response structs rename and compose.

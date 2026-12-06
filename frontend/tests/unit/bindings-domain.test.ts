@@ -3,6 +3,11 @@ import { describe, expect, it } from "vitest";
 import {
   PIPELINE_LIVE,
   bindingCaveat,
+  deliveryAction,
+  deliveryInFlight,
+  deliverySummary,
+  deliveryTriggerLabel,
+  describeSize,
   describeCadence,
   describeKinds,
   describeLanded,
@@ -11,6 +16,8 @@ import {
   destinationBody,
   keyPatternFor,
   destinationOffers,
+  failureReason,
+  journalRuns,
   lakeInstant,
   resultKindLabel,
   sourceBody,
@@ -18,6 +25,8 @@ import {
   sourceOffers,
   unboundSources,
   type Binding,
+  type DeliveryRow,
+  type LastDelivery,
   type SourceFields,
 } from "@/lib/domain/bindings";
 import type { Connection } from "@/lib/domain/connections";
@@ -119,8 +128,8 @@ describe("what a source reads", () => {
 });
 
 describe("the seam for what has not shipped", () => {
-  it("has S3 pulls on since #1606 merged, and delivery off until #1607 does", () => {
-    expect(PIPELINE_LIVE).toEqual({ s3Ingress: true, delivery: false });
+  it("has S3 pulls on since #1606 merged, and delivery on since #1607 did", () => {
+    expect(PIPELINE_LIVE).toEqual({ s3Ingress: true, delivery: true });
   });
 
   it("says an S3 source is not polled yet, and a destination is not delivering yet", () => {
@@ -128,9 +137,9 @@ describe("the seam for what has not shipped", () => {
     expect(bindingCaveat(binding({ provider: "s3" }), off)?.label).toBe("Not polled yet");
     expect(bindingCaveat(destination, off)?.label).toBe("Not delivering yet");
     expect(bindingCaveat(binding({}), off)).toBeNull();
-    // This build: S3 sources are polled, so only the destination says "not yet".
+    // This build: S3 sources are polled and destinations deliver.
     expect(bindingCaveat(binding({ provider: "s3" }), PIPELINE_LIVE)).toBeNull();
-    expect(bindingCaveat(destination, PIPELINE_LIVE)?.label).toBe("Not delivering yet");
+    expect(bindingCaveat(destination, PIPELINE_LIVE)).toBeNull();
   });
 
   it("says nothing once each lands", () => {
@@ -169,16 +178,16 @@ describe("the seam for what has not shipped", () => {
       connection("c-out", "s3", ["egress"]),
       connection("c-in", "s3", ["ingress"]),
     ];
-    expect(destinationOffers(connections, PIPELINE_LIVE)).toEqual([
+    expect(destinationOffers(connections, { s3Ingress: true, delivery: false })).toEqual([
       {
         connection: connections[1],
         offered: false,
         reason: "result delivery is not switched on yet",
       },
     ]);
-    expect(destinationOffers(connections, { s3Ingress: false, delivery: true })[0]?.offered).toBe(
-      true,
-    );
+    expect(destinationOffers(connections, PIPELINE_LIVE)).toEqual([
+      { connection: connections[1], offered: true, reason: null },
+    ]);
   });
 });
 
@@ -295,6 +304,180 @@ describe("a new destination's body", () => {
     expect(destinationBody({ ...fields, result_kinds: ["nonsense"] })).toMatchObject({ ok: false });
     expect(destinationBody({ ...fields, format: "xlsx" })).toMatchObject({ ok: false });
     expect(destinationBody({ ...fields, trigger: "" })).toMatchObject({ ok: false });
+  });
+
+  it("refuses duplicate groups as CSV before er-server has to", () => {
+    expect(destinationBody({ ...fields, result_kinds: ["duplicates"] })).toEqual({
+      ok: false,
+      error:
+        "Duplicate groups are delivered as JSONL or Parquet — a group's member list does not flatten into CSV.",
+    });
+    expect(
+      destinationBody({ ...fields, result_kinds: ["duplicates"], format: "parquet" }),
+    ).toMatchObject({ ok: true });
+  });
+});
+
+describe("a destination's last delivery", () => {
+  const last = (overrides: Partial<LastDelivery>): LastDelivery => ({
+    run_id: "run-2",
+    state: "sent",
+    sent: ["golden", "lineage"],
+    failed: [],
+    at: "2026-12-05T22:41:03Z",
+    ...overrides,
+  });
+
+  it("is nothing yet for a destination that has delivered nothing", () => {
+    expect(deliverySummary(null)).toBeNull();
+    expect(deliverySummary(undefined)).toBeNull();
+  });
+
+  it("says what was sent", () => {
+    expect(deliverySummary(last({}))).toEqual({
+      tone: "positive",
+      label: "Sent",
+      summary: "Golden records, lineage",
+      reason: null,
+    });
+  });
+
+  it("lists kinds in a destination's order, though er-server summarises them alphabetically", () => {
+    expect(deliverySummary(last({ sent: ["lineage", "golden"] }))?.summary).toBe(
+      "Golden records, lineage",
+    );
+  });
+
+  it("says an access refusal plainly, as a failure with its reason and what to do", () => {
+    const refused = deliverySummary(
+      last({
+        state: "failed",
+        sent: [],
+        // Alphabetical, as `latest_by_binding` orders them.
+        failed: [
+          { kind: "duplicates", error_class: "access" },
+          { kind: "golden", error_class: "access" },
+        ],
+      }),
+    );
+    expect(refused).toMatchObject({
+      tone: "negative",
+      label: "Failed",
+      summary: "Golden records, duplicate groups not delivered",
+      reason: { label: "Access refused" },
+    });
+    expect(refused?.reason?.detail).toContain("The connection's role refused this system");
+  });
+
+  it("names what went and what did not when a delivery was partial", () => {
+    expect(
+      deliverySummary(
+        last({
+          state: "failed",
+          sent: ["golden"],
+          failed: [{ kind: "lineage", error_class: "transient" }],
+        }),
+      ),
+    ).toMatchObject({
+      summary: "Golden records sent; lineage not",
+      reason: { label: "Network or service error" },
+    });
+    expect(
+      deliverySummary(
+        last({
+          state: "failed",
+          sent: [],
+          failed: [
+            { kind: "golden", error_class: "access" },
+            { kind: "lineage", error_class: "conflict" },
+          ],
+        }),
+      )?.reason?.label,
+    ).toBe("Several reasons");
+  });
+
+  it("is under way while its job runs", () => {
+    expect(deliverySummary(last({ state: "queued", sent: [] }))).toMatchObject({
+      tone: "brand",
+      label: "Delivering",
+      summary: "Under way",
+    });
+    expect(deliverySummary(last({ state: "queued", sent: ["golden"] }))?.summary).toBe(
+      "Golden records sent so far",
+    );
+  });
+
+  it("puts each failure class in words, and keeps one it has not met as it is", () => {
+    for (const known of ["access", "transient", "conflict", "precondition", "internal"]) {
+      const reason = failureReason(known);
+      expect(reason.label).not.toBe(known);
+      expect(reason.detail).toBeTruthy();
+    }
+    expect(failureReason("quota")).toEqual({ label: "quota", detail: null });
+    expect(failureReason(null)).toEqual({ label: "Not delivered", detail: null });
+  });
+
+  it("offers a retry of the failed run, delivery of the latest otherwise, and nothing while one runs", () => {
+    expect(deliveryAction(null)).toEqual({ label: "Deliver now", body: {} });
+    expect(deliveryAction(last({}))).toEqual({ label: "Deliver now", body: {} });
+    expect(deliveryAction(last({ state: "failed" }))).toEqual({
+      label: "Retry",
+      body: { run_id: "run-2" },
+    });
+    expect(deliveryAction(last({ state: "queued" }))).toBeNull();
+  });
+
+  it("reads the bindings again sooner only while a delivery is on its way", () => {
+    expect(deliveryInFlight(undefined)).toBe(false);
+    expect(deliveryInFlight([binding({}), { ...destination, last_delivery: last({}) }])).toBe(
+      false,
+    );
+    expect(deliveryInFlight([{ ...destination, last_delivery: last({ state: "queued" }) }])).toBe(
+      true,
+    );
+  });
+});
+
+describe("a destination's journal", () => {
+  const row = (overrides: Partial<DeliveryRow>): DeliveryRow => ({
+    id: "d1",
+    binding_id: "b2",
+    connection_id: "c-s3",
+    run_id: "run-2",
+    kind: "golden",
+    format: "parquet",
+    snapshot: 41,
+    trigger: "after_run",
+    state: "sent",
+    attempts: 1,
+    created_at: "2026-12-05T22:41:00Z",
+    updated_at: "2026-12-05T22:41:03Z",
+    ...overrides,
+  });
+
+  it("is one entry per run, newest first, its kinds in a destination's order", () => {
+    const runs = journalRuns([
+      row({ id: "d4", run_id: "run-2", kind: "lineage", updated_at: "2026-12-05T22:41:09Z" }),
+      row({ id: "d3", run_id: "run-2", kind: "golden" }),
+      row({ id: "d2", run_id: "run-1", kind: "golden", trigger: "manual" }),
+    ]);
+    expect(runs.map((r) => [r.run_id, r.trigger, r.at, r.rows.map((x) => x.kind)])).toEqual([
+      ["run-2", "after_run", "2026-12-05T22:41:09Z", ["golden", "lineage"]],
+      ["run-1", "manual", "2026-12-05T22:41:03Z", ["golden"]],
+    ]);
+    expect(journalRuns([])).toEqual([]);
+  });
+
+  it("says what queued a delivery, and a file's size", () => {
+    expect(deliveryTriggerLabel("after_run")).toBe("after the run");
+    expect(deliveryTriggerLabel("schedule")).toBe("on schedule");
+    expect(deliveryTriggerLabel("manual")).toBe("by hand");
+    expect(deliveryTriggerLabel("webhook")).toBe("webhook");
+    expect(describeSize(1)).toBe("1 byte");
+    expect(describeSize(812)).toBe("812 bytes");
+    expect(describeSize(88_412)).toBe("86.3 KB");
+    expect(describeSize(19 * 1024 * 1024)).toBe("19.0 MB");
+    expect(describeSize(3 * 1024 ** 5)).toBe("3072.0 TB");
   });
 });
 

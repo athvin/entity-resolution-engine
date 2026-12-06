@@ -1,16 +1,106 @@
 "use client";
 
-import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  keepPreviousData,
+  useMutation,
+  useQueries,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 
 import { bffFetch } from "@/lib/api/client";
-import type { Binding, DestinationBody, SourceBody } from "@/lib/domain/bindings";
+import {
+  deliveryInFlight,
+  type Binding,
+  type DeliveryQueued,
+  type DeliveryRow,
+  type DestinationBody,
+  type SourceBody,
+} from "@/lib/domain/bindings";
+import type { JobRow } from "./hooks";
 import { queryKeys } from "./keys";
 
-/** A dataset's bindings: its sources in and its destinations out. */
+/**
+ * A dataset's bindings: its sources in and its destinations out.
+ *
+ * Polled, because a destination's `last_delivery` changes with nobody
+ * pressing anything: a run succeeds and its delivery follows. Thirty
+ * seconds at rest, the receipts' interval; three while a delivery is on its
+ * way, so its outcome lands while the reader is still looking.
+ */
 export function useBindings(org: string, ds: string) {
   return useQuery({
     queryKey: queryKeys.bindings(org, ds),
     queryFn: () => bffFetch<Binding[]>(`/api/orgs/${org}/datasets/${ds}/bindings`),
+    refetchInterval: (query) => (deliveryInFlight(query.state.data) ? 3_000 : 30_000),
+  });
+}
+
+/**
+ * One destination's delivery journal, newest first, read only while it is
+ * open. `stamp` is the destination's last-delivery summary: when a poll moves
+ * it, the journal is read again, and the rows already shown stay until the
+ * new ones arrive.
+ */
+export function useDeliveries(
+  org: string,
+  ds: string,
+  bindingId: string,
+  { enabled, stamp }: { enabled: boolean; stamp: string },
+) {
+  return useQuery({
+    queryKey: [...queryKeys.deliveries(org, ds, bindingId), stamp],
+    queryFn: () =>
+      bffFetch<DeliveryRow[]>(
+        `/api/orgs/${org}/datasets/${ds}/bindings/${encodeURIComponent(bindingId)}/deliveries?limit=20`,
+      ),
+    enabled,
+    placeholderData: keepPreviousData,
+  });
+}
+
+const SETTLED = new Set(["succeeded", "failed", "canceled"]);
+
+/** How long a hand-started delivery is followed before the poll takes over. */
+const FOLLOW_MS = 10 * 60_000;
+
+/**
+ * Deliver now, or retry (`{"run_id"}`): queue a `deliver` job, then follow it
+ * until it settles, so the destination reads as delivering for exactly as
+ * long as the job runs. The journal does not move until the job starts, so
+ * the 202 alone would leave the old outcome on screen.
+ *
+ * Resolves with the settled job, in any state: a delivery that failed is a
+ * journal entry, read from the destination's summary, not an error here.
+ * Rejects only when er-server refuses the request — no succeeded run yet
+ * (409), an unknown run (404).
+ */
+export function useDeliver(org: string, ds: string, bindingId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (body: { run_id?: string }) => {
+      const queued = await bffFetch<DeliveryQueued>(
+        `/api/orgs/${org}/datasets/${ds}/bindings/${encodeURIComponent(bindingId)}/deliveries`,
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(body),
+        },
+      );
+      void queryClient.invalidateQueries({ queryKey: queryKeys.jobs(org, ds) });
+      const until = Date.now() + FOLLOW_MS;
+      for (;;) {
+        await new Promise((resolve) => setTimeout(resolve, 1_500));
+        const job = await bffFetch<JobRow>(
+          `/api/orgs/${org}/datasets/${ds}/jobs/${encodeURIComponent(queued.job_id)}`,
+        ).catch(() => null);
+        if ((job && SETTLED.has(job.state)) || Date.now() > until) return job;
+      }
+    },
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.bindings(org, ds) });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.jobs(org, ds) });
+    },
   });
 }
 

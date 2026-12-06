@@ -32,6 +32,8 @@ const JOB_KIND_LABELS: Readonly<Record<string, string>> = {
   extract: "Salesforce pull",
   profile: "Data profile",
   lake_maintain: "Storage maintenance",
+  // A destination's delivery (#1607): after a run, on its cron, or by hand.
+  deliver: "Result delivery",
 };
 
 /**

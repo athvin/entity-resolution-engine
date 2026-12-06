@@ -144,7 +144,8 @@ function RunPanel({
  * results go to. Built from the dataset's bindings (#1605), which attach the
  * organisation's connections (#1604) to this dataset, in or out.
  *
- * Admins attach and remove each part inline; everyone else reads the same
+ * Admins attach and remove each part inline; a steward may also deliver a
+ * destination now or retry one that failed; everyone else reads the same
  * picture with no controls. One inline form is open at a time, so two
  * schedule builders never share the page.
  *
@@ -160,7 +161,10 @@ export function PipelineContent({
 }) {
   const ds = useDatasetSlug();
   const session = useSession();
-  const isAdmin = effectiveRole(session.data, org) === "admin";
+  const role = effectiveRole(session.data, org);
+  const isAdmin = role === "admin";
+  // Delivering now and retrying are a steward's, as on er-server.
+  const canDeliver = role === "admin" || role === "steward";
   const now = useNow();
   const sources = useSources(org, ds);
   const bindings = useBindings(org, ds);
@@ -295,6 +299,8 @@ export function PipelineContent({
                   offers={deliveryOffers}
                   live={live}
                   isAdmin={isAdmin}
+                  canDeliver={canDeliver}
+                  now={now}
                   open={
                     open?.startsWith("destination:")
                       ? (open.slice("destination:".length) as DestinationForm)

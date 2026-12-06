@@ -415,6 +415,23 @@ const SCREENS: {
     ready: async (page) => {
       await expect(page.getByTestId("pipeline-source-crm")).toContainText("Last landed");
       await expect(page.getByTestId("pipeline-destinations")).toContainText("Signed webhook");
+      // The destination's last delivery, refused, with the steward's Retry (#1727).
+      await expect(page.getByTestId("pipeline-destination-reason")).toContainText("Access refused");
+      await expect(page.getByTestId("pipeline-destination-deliver")).toHaveText("Retry");
+    },
+  },
+  {
+    // A destination's delivery journal, opened (#1727): per-run entries, each
+    // kind's state chip, the sent files' locations and the refusal's detail.
+    name: "pipeline-journal",
+    path: `/${ORG}/${DS}/pipeline`,
+    ready: async (page) => {
+      const destination = page.getByTestId("pipeline-destination-01jmbind000000000000000002");
+      await destination.getByTestId("pipeline-destination-journal-toggle").click();
+      await expect(destination.getByTestId("pipeline-journal-run")).toHaveCount(2);
+      await expect(destination.getByTestId("pipeline-destination-journal")).toContainText(
+        "1,204 rows",
+      );
     },
   },
   {
