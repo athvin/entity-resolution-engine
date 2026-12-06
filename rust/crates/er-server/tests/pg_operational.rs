@@ -175,7 +175,7 @@ async fn snapshots_count_live_pod_claims_and_queued_jobs() {
     // from the wrong job names it. Every earlier job is `failed` by now.
     let now = Utc::now().timestamp();
     let ago = |secs: i64| DateTime::from_timestamp(now - secs, 0).unwrap();
-    let names = [
+    let fixtures = [
         (ago(1000), "the free job"),
         (ago(2000), "the fenced job"),
         (ago(6000), "the capped job"),
@@ -183,9 +183,9 @@ async fn snapshots_count_live_pod_claims_and_queued_jobs() {
         (ago(8000), "the resumed job's first enqueue"),
         (ago(9000), "the delayed purge"),
     ];
-    let named = |at: Option<DateTime<Utc>>| {
+    let which = |at: Option<DateTime<Utc>>| {
         at.map_or("nothing", |at| {
-            names
+            fixtures
                 .iter()
                 .find(|(t, _)| *t == at)
                 .map_or("an unexpected job", |(_, n)| *n)
@@ -249,7 +249,7 @@ async fn snapshots_count_live_pod_claims_and_queued_jobs() {
         got,
         Some(ago(1000)),
         "a delayed purge and a just-resumed job add nothing; the age came from {}",
-        named(got)
+        which(got)
     );
 
     // Behind its dataset's writer, behind its org's cap, and behind only an
@@ -299,7 +299,7 @@ async fn snapshots_count_live_pod_claims_and_queued_jobs() {
         Some(ago(2000)),
         "the writer lock and the org cap hold a job by design and add nothing; a fence that \
          outlives its job is reconciliation stuck and counts. The age came from {}",
-        named(got)
+        which(got)
     );
 
     // The control: the claim takes exactly the due, unheld jobs, so every
@@ -321,7 +321,7 @@ async fn snapshots_count_live_pod_claims_and_queued_jobs() {
         got,
         None,
         "only held and delayed jobs remain, so the gauge reads zero; it came from {}",
-        named(got)
+        which(got)
     );
 
     // Each hold was the reason: lift one and its job counts at once, which
@@ -335,7 +335,7 @@ async fn snapshots_count_live_pod_claims_and_queued_jobs() {
             .await
             .unwrap();
         let got = oldest_due(&client).await;
-        assert_eq!(got, Some(ago(at)), "the age came from {}", named(got));
+        assert_eq!(got, Some(ago(at)), "the age came from {}", which(got));
         assert_eq!(claim_all(&client).await, BTreeSet::from([held.clone()]));
     }
     assert_eq!(oldest_due(&client).await, None);
