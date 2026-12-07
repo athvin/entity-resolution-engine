@@ -3,6 +3,7 @@
 
 mod adjudicate;
 mod anthropic;
+mod bedrock;
 mod config_assist;
 mod enrich;
 mod mock;

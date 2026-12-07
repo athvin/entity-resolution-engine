@@ -271,4 +271,38 @@ async fn a_live_older_store_boots_through_the_deferred_replay() {
         .unwrap()
         .get(0);
     assert_eq!(restored, 2, "the reconciler adds both columns back");
+
+    // ---- phase 7: a store that predates `datasets.sample` boots (#1787) ----
+    // The same hazard, one table along: the default-dataset sweep INSERTs a
+    // dataset through the generated `dataset::create::ensure` BEFORE the
+    // reconciler runs. That insert must never name `sample`, or a store
+    // without the column fails every boot. Age the store by it, and add an org
+    // with no dataset so the sweep really does insert one.
+    client
+        .batch_execute(
+            "ALTER TABLE public.datasets DROP COLUMN sample;
+             INSERT INTO public.orgs (id, name, config_path)
+             VALUES ('replay-no-dataset', 'replay-no-dataset', '/tmp/replay.yaml')",
+        )
+        .await
+        .unwrap();
+    pg::ensure_schema(&mut client)
+        .await
+        .expect("a store behind datasets.sample must boot");
+    let sample_column: i64 = client
+        .query_one(
+            "SELECT count(*) FROM information_schema.columns
+             WHERE table_schema = 'public' AND table_name = 'datasets'
+               AND column_name = 'sample'",
+            &[],
+        )
+        .await
+        .unwrap()
+        .get(0);
+    assert_eq!(sample_column, 1, "the reconciler adds datasets.sample back");
+    let seeded = pg::get_dataset(&client, "replay-no-dataset", "default")
+        .await
+        .unwrap()
+        .expect("the pre-reconcile sweep inserted the org's default dataset");
+    assert!(!seeded.sample, "a swept-in dataset is not a sample");
 }

@@ -43,13 +43,15 @@ Choosing:
   `instanceof Uint8Array` check, so the driver sends bytea as text and the
   server rejects it — a failure that reads as driver incompatibility and is not.
 - **The whole stack against a real backend** → the full-stack tier. It is real
-  and runnable, but it is **not on the PR path** — it needs Docker.
+  and runnable, but it is **not on the PR path** — it needs Docker and kind.
 
-The full-stack tier runs against one Postgres, a local DuckLake, `er-server`
-and the built Next app. It was dormant from the all-Rust cutover until W0.5b
-revived it, so treat any older note calling it unavailable as stale. Reach for
-it when a change spans BFF → er-server → engine; its sequence is
-`make frontend-dev`, `make frontend-seed`, `pnpm build`, `make frontend-e2e`.
+The full-stack tier runs against the er-platform chart in a local kind cluster
+— er-server, the dispatcher, Postgres, a local DuckLake, and every job as a
+real Kubernetes Job — with the built Next app on the host. Reach for it when a
+change spans BFF → er-server → engine, or needs a job to actually run. It is one
+command, `make frontend-e2e` (`make frontend-e2e-down` deletes the cluster).
+The host dev stack (`make frontend-dev`) runs no job since #645, so nothing that
+provisions, resolves or seeds can be proven there.
 
 ## The coverage floor
 

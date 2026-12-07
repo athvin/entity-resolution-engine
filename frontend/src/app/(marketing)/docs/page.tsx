@@ -9,6 +9,7 @@ import "@/components/marketing/docs/docs.css";
 import { MarketingCut } from "@/components/marketing/cut";
 import { SceneBeats, ScrollScene } from "@/components/marketing/scene/scroll-scene";
 import { PRICING_CONFIG } from "@/lib/pricing/config";
+import { SUPPORT_CONTACT_PATH } from "@/lib/site/contacts";
 
 /** The free plan's records, as er-server enforces them (#1619). */
 const FREE_PLAN_RECORDS = PRICING_CONFIG.FREE_PLAN_RECORDS.toLocaleString("en-US");
@@ -134,6 +135,7 @@ function DocsPageContent() {
             The contract is published, in full, at <Link href="/docs/api">/docs/api</Link>, and an
             organization admin creates keys under <em>Settings → API keys</em>. The examples below
             read the origin, the organization, the dataset and the key from environment variables.
+            For integration help, <Link href={SUPPORT_CONTACT_PATH}>contact support</Link>.
           </p>
           <CodeExample label="Client environment">{`# The API origin, without a trailing slash.
 export ER_API_ORIGIN='https://api.dupezero.com'
@@ -750,9 +752,11 @@ curl --fail-with-body -X POST "$ER_API_ORIGIN/v1/orgs/$ER_ORG/datasets/$ER_DATAS
             An S3 connection reads deliveries from a bucket in your AWS account, sends results to
             one, or both. DupeZero holds no access key for it. It assumes a role you create, with an
             external ID it generates. Create the connection with the bucket, prefix, region and role
-            ARN; the response&apos;s <code>settings.external_id</code> is that ID. Then read{" "}
-            <code>GET /v1/orgs/&#123;org&#125;/connections/aws-principal</code> for the principal to
-            trust, give the role the trust policy below, and test the connection with{" "}
+            ARN; the response&apos;s <code>settings.external_id</code> is that ID. DupeZero always
+            generates it: a request that supplies <code>settings.external_id</code>, on create or on
+            a patch, is refused with a 422, and the ID never changes for the life of the connection.
+            Then read <code>GET /v1/orgs/&#123;org&#125;/connections/aws-principal</code> for the
+            principal to trust, give the role the trust policy below, and test the connection with{" "}
             <code>POST /v1/orgs/&#123;org&#125;/connections/&#123;id&#125;/test</code>.
           </p>
           <CodeExample label="The role's trust policy">{`{

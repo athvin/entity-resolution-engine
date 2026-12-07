@@ -6,11 +6,15 @@
 //! web app. The decision and its reasons are recorded in the
 //! `er-server-control-plane` skill's `ai-execution.md` (#1611).
 //!
-//! Two layers:
+//! The layers:
 //!
-//! - [`anthropic`] — one Messages API call with a JSON-schema answer: the
-//!   request shape, retries, and the three ways a call can end without an
-//!   answer (a refusal, a truncation, an unreadable body), each typed.
+//! - [`anthropic`] — one Claude call with a JSON-schema answer: the request
+//!   shape, retries, and the three ways a call can end without an answer (a
+//!   refusal, a truncation, an unreadable body), each typed. The wire is a
+//!   [`anthropic::Transport`]: the first-party Messages API here, Amazon
+//!   Bedrock in er-server.
+//! - [`bedrock`] — how a Bedrock `InvokeModel` error maps onto the retry
+//!   semantics, shared so the mapping is tested without AWS.
 //! - [`source_analysis`] — a source's key, change time, mapping and cleanup,
 //!   from statistics and value shapes only (#1614).
 //! - [`survivorship`] — a rule chain per golden attribute and a source trust
@@ -26,6 +30,7 @@
 pub mod adjudicate;
 pub mod anthropic;
 pub mod ask;
+pub mod bedrock;
 pub mod config_assist;
 pub mod enrich;
 pub mod narrate;

@@ -30,6 +30,31 @@ function usage(
 
 const standing = () => screen.getByTestId("record-usage-standing");
 
+describe("the tour's sample (#1787)", () => {
+  it("names the sample dataset and says how many of its records are not counted", () => {
+    const withSample: RecordUsage = {
+      ...usage(30, 200, "free"),
+      exempt: 198,
+      datasets: [
+        { name: "default", records: 30, snapshot: 3 },
+        { name: "meridian-sample", records: 198, sample: true, snapshot: 3 },
+      ],
+    };
+    render(<RecordUsageBody usage={withSample} />);
+    expect(screen.getByText("meridian-sample").parentElement).toHaveTextContent(
+      "meridian-sample · sample",
+    );
+    expect(screen.getByTestId("record-usage-exempt")).toHaveTextContent(
+      "198 records from the tour's sample don't count toward this total.",
+    );
+  });
+
+  it("says nothing about a sample when there is none", () => {
+    render(<RecordUsageBody usage={usage(30, 200, "free")} />);
+    expect(screen.queryByTestId("record-usage-exempt")).toBeNull();
+  });
+});
+
 describe("RecordUsageBody (#1522)", () => {
   it("says an unlimited org is never refused, and draws no bar", () => {
     render(<RecordUsageBody usage={usage(812, null)} />);

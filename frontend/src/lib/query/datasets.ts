@@ -16,6 +16,9 @@ export interface DatasetSummary {
   entity_type: "person" | "account";
   state: "provisioning" | "active" | "suspended" | "purging";
   active_config_version: number | null;
+  /** The founder tour's sample (#1787): its records stay out of the record
+   * allowance up to the bundled sample's size. */
+  sample?: boolean;
   created_at: string;
   updated_at: string;
 }
@@ -67,7 +70,13 @@ export interface DatasetCreated {
 export function useCreateDataset(org: string) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (body: { name: string; display_name?: string; entity_type: EntityType }) =>
+    mutationFn: (body: {
+      name: string;
+      display_name?: string;
+      entity_type: EntityType;
+      /** The founder tour's sample (#1787): accepted only for its own name. */
+      sample?: true;
+    }) =>
       bffFetch<DatasetCreated>(`/api/orgs/${org}/datasets`, {
         method: "POST",
         headers: { "content-type": "application/json" },

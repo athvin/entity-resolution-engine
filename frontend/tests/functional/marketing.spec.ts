@@ -19,26 +19,29 @@ import { expect, test } from "@playwright/test";
  */
 
 test.describe("marketing", () => {
-  test("a keyboard user can skip navigation and review an enquiry before opening their email app", async ({
+  test("a keyboard user can skip navigation and must agree to be contacted before sending", async ({
     page,
     isMobile,
   }) => {
     test.skip(isMobile, "Desktop keyboard traversal");
+    await page.route("**/api/contact", (route) => route.fulfill({ json: { enabled: true } }));
     await page.goto("/contact");
     await page.keyboard.press("Tab");
     const skip = page.getByRole("link", { name: "Skip to main content" });
     await expect(skip).toBeFocused();
     await page.keyboard.press("Enter");
     await expect(page.getByRole("main")).toBeFocused();
+    await page.getByRole("textbox", { name: "Name", exact: true }).fill("Sam");
+    await page.getByRole("textbox", { name: "Work email" }).fill("sam@example.com");
     const consent = page.getByRole("checkbox", { name: /contacted about this enquiry/ });
-    const open = page.getByRole("button", { name: "Open email draft" });
-    await open.focus();
+    const send = page.getByRole("button", { name: "Send message" });
+    await send.focus();
     await page.keyboard.press("Enter");
     await expect(consent).toBeFocused();
     await page.keyboard.press("Space");
     await expect(consent).toBeChecked();
     await page.keyboard.press("Tab");
-    await expect(open).toBeFocused();
+    await expect(send).toBeFocused();
   });
 
   test("the landing page renders every section anonymously", async ({ page }) => {
@@ -72,6 +75,32 @@ test.describe("marketing", () => {
     await expect(page.getByTestId("marketing-cta-header")).toHaveText("Login");
     await expect(page.getByTestId("marketing-cta-demo")).toHaveText("Book a demo");
     await expect(page.getByTestId("marketing-cta-demo")).toHaveAttribute("href", "/contact");
+  });
+
+  test("signed-out visitors can contact support and get a receipt", async ({ page }) => {
+    const availability = await page.request.get("/api/contact");
+    expect(availability.status()).toBe(200);
+    await page.route("**/api/contact", async (route) => {
+      if (route.request().method() === "GET") {
+        await route.fulfill({ json: { enabled: true } });
+        return;
+      }
+      const body = route.request().postDataJSON() as { id: string; topic: string };
+      expect(body.topic).toBe("support");
+      await route.fulfill({ status: 202, json: { receipt: body.id } });
+    });
+    await page.goto("/login");
+    await page.getByRole("link", { name: "Contact support" }).click();
+    await expect(
+      page.getByRole("link", { name: "support@dupezero.com", exact: true }),
+    ).toBeVisible();
+    await expect(page.getByRole("combobox", { name: "Topic" })).toHaveValue("support");
+    await page.getByRole("textbox", { name: "Name", exact: true }).fill("Sam");
+    await page.getByRole("textbox", { name: "Work email" }).fill("sam@example.com");
+    await page.getByRole("textbox", { name: "Message" }).fill("I need help with the API.");
+    await page.getByRole("checkbox", { name: /contacted about this enquiry/ }).check();
+    await page.getByRole("button", { name: "Send message" }).click();
+    await expect(page.getByTestId("contact-status")).toContainText("We received your message.");
   });
 
   test("below 640px Login moves into the menu", async ({ page }) => {
@@ -177,7 +206,7 @@ test.describe("marketing", () => {
     await page.goto("/");
     await expect(page.getByTestId("marketing-hero")).toBeVisible();
     await expect(
-      page.getByTestId("pipeline-demo").getByRole("button", { name: "Pause pipeline" }),
+      page.getByTestId("pipeline-demo").getByRole("button", { name: "Still view of the pipeline" }),
     ).toBeDisabled();
     // Scrolling the whole hero into the mobile screenshot can place the sticky header over it.
     await page.addStyleTag({

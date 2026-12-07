@@ -132,10 +132,18 @@ pub const FORBIDDEN_DIMENSIONS: &[&str] = &[
 /// machinery.
 pub const METRICS: &[Metric] = &[
     Metric {
+        name: "er.contact.attention",
+        kind: Kind::Gauge,
+        unit: "1",
+        description: "Contact inquiries needing human follow-up, or one when their delivery infrastructure cannot be checked.",
+        dimensions: &[],
+        series: 1,
+    },
+    Metric {
         name: "er.jobs.queue.oldest_age",
         kind: Kind::Gauge,
         unit: "s",
-        description: "Age since creation of the oldest currently queued job, including backoff. Healthy empty snapshots emit zero; require er.ops.snapshots before treating the gauge as current.",
+        description: "Seconds since the oldest claimable job became due: queued, past its not_before, and held by neither its dataset's writer lock nor its org's concurrency cap. A delayed job adds nothing until due; a resumed job counts from its resume. Healthy empty snapshots emit zero; require er.ops.snapshots before treating the gauge as current.",
         dimensions: &[],
         series: 1,
     },

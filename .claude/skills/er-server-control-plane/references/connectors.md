@@ -197,8 +197,10 @@ no approval, and Salesforce is never a file destination.
   queued row whose job died reads as failed in the journal.
 - **Identity.** The pod assumes the customer's role with the connection's
   external id through `connections::s3_client`. A host-identity connection
-  (#1606's operator ingest) is refused as a destination. Until #1662 grants
-  the deployed roles `sts:AssumeRole`, every real delivery fails `access`.
+  (#1606's operator ingest) is refused as a destination. The deployed runner
+  roles hold `sts:AssumeRole` on another account's role, only with an
+  external id (#1662, `envs/<env>/pod_identity.tf`), so a delivery reaches a
+  role whose trust policy names this deployment. Otherwise it fails `access`.
 - **Transports.** `Transport` (head / put / copy / delete) is the seam SFTP
   (#1015) or HTTPS implement; keys, journal, manifest and protocol are shared.
   The S3 transport is proven against RustFS in `tests/s3_delivery.rs`.
@@ -247,7 +249,11 @@ provider-specific extraction and action boundary against the shared API product.
 > boot (`connection/create/adopt_salesforce`). The Salesforce registration body
 > without `provider` is still accepted and answered in its original shape.
 > S3 holds no secret at all: the connection test assumes the customer's role
-> with an external id this system generates and shows. The role's trust
+> with an external id this system generates and shows. Only this system
+> chooses it (#1767): a request naming `settings.external_id` is a 422, and a
+> role is assumed only with an id of the generator's shape that no other
+> connection holds (`pg::assume_refusal`, at the test, the ingress poll and
+> delivery planning; the shape again at `connections::s3_client`). The role's trust
 > policy names the principal `GET /v1/orgs/{org}/connections/aws-principal`
 > serves (#1662): this deployment's account root, narrowed by an
 > `aws:PrincipalArn` `ArnLike` to its own `er-<env>-*` roles, read from

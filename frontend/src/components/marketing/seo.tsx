@@ -45,9 +45,9 @@ export const PAGE_UPDATED: Readonly<Record<string, string>> = {
   "/resources/matching-rules-explained": "2026-11-20",
   "/blog": "2026-11-20",
   "/about": "2026-11-20",
-  "/contact": "2026-12-05",
-  "/docs": "2026-12-05",
-  "/docs/api": "2026-12-03",
+  "/contact": "2026-12-06",
+  "/docs": "2026-12-06",
+  "/docs/api": "2026-12-06",
 };
 
 /** Solution pages share one template and one date. */

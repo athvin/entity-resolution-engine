@@ -14,8 +14,9 @@ import { chooseGoogleAccount, DS, login, ORG, triageOrg, USERS, wizardOrg } from
  * BFF's own routes where #1403 is restyling the screens around them, so this
  * spec tests what is stored and offered, not that markup.
  *
- * The founder and member tours are #1406 and #1407; until they exist the test
- * fixtures stand the engine-check tour (#1405) in for both kinds.
+ * A founder's Start runs the founder tour (#1406, founder-tour.spec.ts) and a
+ * member's the member tour (#1407, member-tour.spec.ts); this spec is about
+ * the offer and the stored state, not the tours' contents.
  */
 
 function project(): string {
@@ -109,7 +110,7 @@ test.describe("the first-run offer", () => {
     await page.getByTestId("tour-offer-start").click();
     await expect(offer(page)).toHaveCount(0);
     await expect(coachmark(page)).toBeVisible();
-    await expect(coachmark(page)).toHaveAttribute("data-step", "open-records");
+    await expect(coachmark(page)).toHaveAttribute("data-step", "workspace");
     await expect.poll(async () => (await stateIn(page, org)).onboarding?.startedAt).toBeTruthy();
   });
 
@@ -155,23 +156,22 @@ test.describe("the first-run offer", () => {
     const org = triageOrg(project());
     await join(browser, page, "resumer", [org]);
     await page.getByTestId("tour-offer-start").click();
-    await expect(coachmark(page)).toHaveAttribute("data-step", "open-records");
-    await page.locator('[data-tour="nav-records"]:visible').click();
-    await expect(page.getByTestId("tour-next")).toHaveText("Done — next");
+    // The member tour (#1407); its second step depends on what this
+    // workspace holds, so it is read rather than named.
+    await expect(coachmark(page)).toHaveAttribute("data-step", "workspace");
     await page.getByTestId("tour-next").click();
-    await expect(coachmark(page)).toHaveAttribute("data-step", "search-records");
+    await expect(coachmark(page)).not.toHaveAttribute("data-step", "workspace");
+    const left = (await coachmark(page).getAttribute("data-step")) ?? "";
     await page.getByTestId("tour-exit").click();
     await expect(coachmark(page)).toHaveCount(0);
     // Leaving does not bring the card straight back.
     await expect(offer(page)).toHaveCount(0);
-    await expect
-      .poll(async () => (await stateIn(page, org)).onboarding?.lastStep)
-      .toBe("search-records");
+    await expect.poll(async () => (await stateIn(page, org)).onboarding?.lastStep).toBe(left);
 
     await page.reload();
     await expect(offer(page).getByRole("heading")).toHaveText(`Pick up the Mutable (${org}) tour?`);
     await page.getByTestId("tour-offer-start").click();
-    await expect(coachmark(page)).toHaveAttribute("data-step", "search-records");
+    await expect(coachmark(page)).toHaveAttribute("data-step", left);
   });
 
   test("each workspace keeps its own first-run state", async ({ browser, page }) => {
@@ -249,7 +249,7 @@ test.describe("starting the tour again", () => {
     await expect(page.getByTestId("records-list")).toBeVisible();
     await page.getByTestId("user-menu").click();
     await page.getByTestId("start-tour-menu").click();
-    await expect(coachmark(page)).toHaveAttribute("data-step", "open-records");
+    await expect(coachmark(page)).toHaveAttribute("data-step", "workspace");
     await expect(coachmark(page)).toBeFocused();
   });
 
@@ -262,7 +262,7 @@ test.describe("starting the tour again", () => {
     await expect(page.getByPlaceholder("Search records, pages, commands…")).toBeVisible();
     // By its id, not Enter: a record search can land above it in the list.
     await page.getByTestId("palette-start-tour").click();
-    await expect(coachmark(page)).toHaveAttribute("data-step", "open-records");
+    await expect(coachmark(page)).toHaveAttribute("data-step", "workspace");
     await expect(coachmark(page)).toBeFocused();
   });
 });

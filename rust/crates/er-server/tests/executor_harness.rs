@@ -100,7 +100,7 @@ impl Harness {
         profile: Result<Option<er_server::provision::Profile>, er_server::provision::ProfileError>,
         ai: Option<er_server::ai_review::Deployment>,
     ) -> Harness {
-        let ai_deployment_key = ai.is_some();
+        let ai_deployment = er_server::ai_review::Availability::of(&Ok(ai.clone()));
         // The REAL control plane, so a pod fetches a real work order over HTTP
         // rather than one the test assembled. A mis-built order fails here,
         // which is the whole point of running the tier this way.
@@ -119,7 +119,7 @@ impl Harness {
         let (api, frames) = FakePodApi::new(format!("http://{addr}"), data_root);
         let api = Arc::new(api);
         let cfg = ExecutorConfig {
-            ai_deployment_key,
+            ai_deployment,
             egress: er_server::urlguard::Egress::Unguarded,
             profile,
             // No per-kind allowlist to opt into: the executor owns every kind.

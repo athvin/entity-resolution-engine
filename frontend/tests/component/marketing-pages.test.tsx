@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import type { Metadata } from "next";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import AboutPage, { metadata as aboutMeta } from "@/app/(marketing)/about/page";
 import BlogPostPage, {
@@ -35,6 +35,7 @@ import CookiesPage, { metadata as cookiesMeta } from "@/app/(marketing)/legal/co
 import RefundsPage, { metadata as refundsMeta } from "@/app/(marketing)/legal/refunds/page";
 import { formatPostDate } from "@/components/marketing/pages/post-date";
 import { FAQ_ITEMS } from "@/components/marketing/pages/faq-content";
+import { validateContact } from "@/components/marketing/pages/contact-form";
 import {
   allLinkedHrefs,
   FOOTER_COLUMNS,
@@ -47,10 +48,11 @@ import {
   MARKETING_UNLISTED_PATHS,
 } from "@/lib/site/routes";
 
-const pathname = vi.hoisted(() => ({ current: "/product" }));
+const pathname = vi.hoisted(() => ({ current: "/product", search: "" }));
 const router = vi.hoisted(() => ({ prefetch: vi.fn() }));
 vi.mock("next/navigation", () => ({
   usePathname: () => pathname.current,
+  useSearchParams: () => new URLSearchParams(pathname.search),
   useRouter: () => router,
   notFound: () => {
     throw new Error("notFound");
@@ -91,15 +93,16 @@ describe("the content pages", () => {
   });
 
   it("keeps the unreviewed legal pages noindex and unlisted, with their text filled in", () => {
-    for (const [path, Page, meta] of [
-      ["/legal/privacy", PrivacyPage, privacyMeta],
-      ["/legal/terms", TermsPage, termsMeta],
-      ["/legal/cookies", CookiesPage, cookiesMeta],
-      ["/legal/refunds", RefundsPage, refundsMeta],
+    for (const [path, Page, meta, updated] of [
+      // Privacy changed on 6 December: AI moved to Amazon Bedrock (#1812).
+      ["/legal/privacy", PrivacyPage, privacyMeta, "6 December 2026"],
+      ["/legal/terms", TermsPage, termsMeta, "5 December 2026"],
+      ["/legal/cookies", CookiesPage, cookiesMeta, "5 December 2026"],
+      ["/legal/refunds", RefundsPage, refundsMeta, "5 December 2026"],
     ] as const) {
       const { unmount } = render(<Page />);
       expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
-      expect(document.body).toHaveTextContent("Last updated 5 December 2026");
+      expect(document.body).toHaveTextContent(`Last updated ${updated}`);
       expect(document.body).not.toHaveTextContent("TODO");
       expect(meta.robots).toEqual({ index: false, follow: true });
       expect(MARKETING_UNLISTED_PATHS).toContain(path);
@@ -155,7 +158,7 @@ describe("navigation", () => {
     for (const path of MARKETING_PATHS.filter((p) => p !== "/" && !fromIndex(p))) {
       expect(linked, path).toContain(path);
     }
-    for (const href of linked) expect(MARKETING_PUBLIC_PATHS).toContain(href.split("#")[0]);
+    for (const href of linked) expect(MARKETING_PUBLIC_PATHS).toContain(href.split(/[?#]/)[0]);
   });
 
   it("keeps the header to five items, with How it works inside Product", () => {
@@ -358,27 +361,104 @@ describe("navigation", () => {
 });
 
 describe("the contact form", () => {
-  it("requires permission to reply before opening a draft and asks for the message only", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    pathname.search = "";
+  });
+  it("publishes a direct link to each monitored inbox with intake disabled", () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({ enabled: false })));
     render(<ContactPage />);
-    const form = screen.getByTestId<HTMLFormElement>("contact-form");
-    const permission = within(form).getByRole("checkbox", { name: /contacted about this enquiry/ });
-    expect(permission).not.toBeChecked();
-    expect(form.checkValidity()).toBe(false);
-    expect(within(form).getAllByRole("textbox")).toEqual([
-      within(form).getByLabelText("Message (optional)"),
-    ]);
+    expect(screen.queryByTestId("contact-form")).toBeNull();
+    expect(screen.getByRole("link", { name: "info@dupezero.com" })).toHaveAttribute(
+      "href",
+      "mailto:info@dupezero.com",
+    );
+    const support = screen.getByRole("region", { name: "Product and account support" });
+    expect(support).toHaveAttribute("id", "support");
+    expect(within(support).getByRole("link", { name: "support@dupezero.com" })).toHaveAttribute(
+      "href",
+      "mailto:support@dupezero.com",
+    );
+  });
+  it("validates name, email and message length", () => {
+    expect(validateContact({ name: "", email: "", message: "" })).toEqual({
+      name: "Enter your name.",
+      email: "Enter your work email.",
+    });
+    expect(validateContact({ name: "A", email: "not-an-email", message: "" }).email).toMatch(
+      /like name@company.com/,
+    );
+    expect(validateContact({ name: "A", email: "a@b.co", message: "x".repeat(2_001) })).toEqual({
+      message: "Keep the message under 2,000 characters.",
+    });
+    expect(validateContact({ name: "A", email: "a@b.co", message: "hi" })).toEqual({});
+  });
+
+  it("shows errors inline and focuses the first one", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({ enabled: true })));
+    render(<ContactPage />);
+    fireEvent.click(await screen.findByTestId("contact-submit"));
+    const name = screen.getByTestId("contact-name");
+    expect(name).toHaveAttribute("aria-invalid", "true");
+    expect(name).toHaveFocus();
+    expect(screen.getByText("Enter your work email.")).toBeInTheDocument();
+    expect(screen.getByTestId("contact-status")).toHaveTextContent("");
+  });
+
+  it("sends nothing until the visitor agrees to be contacted, and links the privacy policy", async () => {
+    const request = vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json({ enabled: true }));
+    vi.stubGlobal("fetch", request);
+    render(<ContactPage />);
+    const form = await screen.findByTestId<HTMLFormElement>("contact-form");
     expect(within(form).getByRole("link", { name: "privacy policy" })).toHaveAttribute(
       "href",
       "/legal/privacy",
     );
-    fireEvent.click(within(form).getByRole("button", { name: "Open email draft" }));
-    expect(screen.getByTestId("contact-status")).toBeEmptyDOMElement();
-    fireEvent.click(permission);
-    expect(form.checkValidity()).toBe(true);
-    fireEvent.click(within(form).getByRole("button", { name: "Open email draft" }));
-    expect(screen.getByTestId("contact-status")).toHaveTextContent(
-      "Send the draft from your email app",
-    );
+    const consent = within(form).getByRole("checkbox", { name: /contacted about this enquiry/ });
+    expect(consent).not.toBeChecked();
+    fireEvent.change(screen.getByTestId("contact-name"), { target: { value: "Sam" } });
+    fireEvent.change(screen.getByTestId("contact-email"), { target: { value: "sam@co.com" } });
+    fireEvent.click(within(form).getByRole("button", { name: "Send message" }));
+    expect(consent).toHaveFocus();
+    expect(consent).toHaveAttribute("aria-invalid", "true");
+    expect(screen.getByText("Agree to be contacted so we can reply.")).toBeInTheDocument();
+    // Only the availability probe went out: no submission without consent.
+    expect(request).toHaveBeenCalledTimes(1);
+  });
+
+  it("preserves a failed support draft, retries with the same ID, and shows a receipt", async () => {
+    pathname.search = "topic=support";
+    const request = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json({ enabled: true }))
+      .mockResolvedValueOnce(new Response(null, { status: 503 }))
+      .mockImplementationOnce((_url, init) => {
+        if (typeof init?.body !== "string") throw new Error("Expected a JSON submission");
+        const payload = JSON.parse(init.body) as { id: string };
+        return Promise.resolve(Response.json({ receipt: payload.id }, { status: 202 }));
+      });
+    vi.stubGlobal("fetch", request);
+    render(<ContactPage />);
+    const send = await screen.findByRole("button", { name: "Send message" });
+    expect(screen.getByRole("combobox", { name: "Topic" })).toHaveValue("support");
+    fireEvent.change(screen.getByTestId("contact-name"), { target: { value: "Sam" } });
+    fireEvent.change(screen.getByTestId("contact-email"), { target: { value: "sam@co.com" } });
+    fireEvent.change(screen.getByTestId("contact-message"), {
+      target: { value: "An API question" },
+    });
+    fireEvent.click(screen.getByRole("checkbox", { name: /contacted about this enquiry/ }));
+    fireEvent.click(send);
+    await screen.findByText(/could not be confirmed/);
+    expect(screen.getByTestId("contact-message")).toHaveValue("An API question");
+    fireEvent.click(send);
+    await screen.findByText(/We received your message/);
+    const firstBody = request.mock.calls[1]?.[1]?.body;
+    if (typeof firstBody !== "string") throw new Error("Expected a JSON submission");
+    const first = JSON.parse(firstBody) as { id: string; topic: string };
+    expect(first.topic).toBe("support");
+    expect(request.mock.calls[2]?.[1]?.body).toBe(firstBody);
+    expect(screen.getByTestId("contact-status")).toHaveTextContent(first.id);
+    expect(screen.getByTestId("contact-message")).toHaveValue("");
   });
 });
 

@@ -1,0 +1,199 @@
+account_id,company_name,website,phone,street,city,state,postal_code,updated_at
+A-0001,Meridian Supply,meridiansupply.example,(415) 555-0142,18 Mercer St.,San Francisco,CA,94107,2026-09-01
+A-0002,MERIDIAN SUPPLY INC.,www.MeridianSupply.example,415.555.0142,"18 Mercer Street, Suite 400",San Francisco,CA,94107,2026-10-14
+A-0003,Meridian Supply Co,meridian-supply.example,+1 415 555 0199,18 MERCER ST,San Francisco,CA,94107,2026-11-02
+A-0004,Meridian Supply Group,meridiangroup.example,(503) 555-0177,900 Quarry Rd,Portland,OR,97209,2026-08-19
+A-0005,Atlas Analytics,atlasanalytics.example,(503) 555-0100,491 Larch Ave,Portland,OR,97209,2026-10-23
+A-0006,Bright Analytics,brightanalytics.example,(206) 555-0101,854 Beacon Rd,Seattle,WA,98101,2026-08-20
+A-0007,Cedar Analytics,cedaranalytics.example,(617) 555-0102,66 Foundry St,Boston,MA,02110,2026-06-19
+A-0008,CEDAR ANALYTICS Inc.,www.cedaranalytics.example,617.555.0102,66 Foundry Street,Boston,MA,02110,2026-10-13
+A-0009,Delta Analytics,deltaanalytics.example,(206) 555-0103,144 Juniper Blvd,Seattle,WA,98101,2026-11-05
+A-0010,Ember Analytics,emberanalytics.example,(415) 555-0104,803 Mercer St,San Francisco,CA,94107,2026-10-01
+A-0011,Fern Analytics,fernanalytics.example,(617) 555-0105,683 Juniper Ave,Boston,MA,02110,2026-10-14
+A-0012,Granite Analytics,graniteanalytics.example,(503) 555-0106,339 Beacon Rd,Portland,OR,97209,2026-05-04
+A-0013,Harbor Analytics,harboranalytics.example,(415) 555-0107,174 Kestrel Ave,San Francisco,CA,94107,2026-01-12
+A-0014,HARBOR ANALYTICS Co,www.harboranalytics.example,415.555.0107,174 Kestrel Avenue,San Francisco,CA,94107,2026-06-20
+A-0015,Harbor Analytics Ltd,https://harboranalytics.example,+1 415 555 0107,174 Kestrel Avenue,San Francisco,CA,94107,2026-07-06
+A-0016,Iron Analytics,ironanalytics.example,(503) 555-0108,880 Beacon St,Portland,OR,97209,2026-03-25
+A-0017,Juniper Analytics,juniperanalytics.example,(617) 555-0109,188 Foundry Blvd,Boston,MA,02110,2026-05-03
+A-0018,Kite Analytics,kiteanalytics.example,(404) 555-0110,288 Mercer Rd,Atlanta,GA,30303,2026-06-15
+A-0019,Lumen Analytics,lumenanalytics.example,(617) 555-0111,207 Beacon Blvd,Boston,MA,02110,2026-10-10
+A-0020,Maple Analytics,mapleanalytics.example,(512) 555-0112,475 Mercer St,Austin,TX,78701,2026-02-19
+A-0021,MAPLE ANALYTICS Inc.,www.mapleanalytics.example,512.555.0112,475 Mercer Street,Austin,TX,78701,2026-11-05
+A-0022,North Analytics,northanalytics.example,(404) 555-0113,562 Mercer Blvd,Atlanta,GA,30303,2026-11-21
+A-0023,Orbit Analytics,orbitanalytics.example,(303) 555-0114,357 Mercer Ave,Denver,CO,80202,2026-10-24
+A-0024,Pioneer Analytics,pioneeranalytics.example,(415) 555-0115,80 Larch Blvd,San Francisco,CA,94107,2026-10-26
+A-0025,Quill Analytics,quillanalytics.example,(404) 555-0116,68 Kestrel Blvd,Atlanta,GA,30303,2026-05-20
+A-0026,Ridge Analytics,ridgeanalytics.example,(503) 555-0117,669 Orchard Rd,Portland,OR,97209,2026-06-11
+A-0027,RIDGE ANALYTICS LLC,www.ridgeanalytics.example,503.555.0117,669 Orchard Road,Portland,OR,97209,2026-05-17
+A-0028,Summit Analytics,summitanalytics.example,(206) 555-0118,164 Larch St,Seattle,WA,98101,2026-02-15
+A-0029,Tidewater Analytics,tidewateranalytics.example,(312) 555-0119,180 Larch Blvd,Chicago,IL,60614,2026-01-21
+A-0030,Atlas Logistics,atlaslogistics.example,(404) 555-0120,309 Harbor Blvd,Atlanta,GA,30303,2026-02-09
+A-0031,Bright Logistics,brightlogistics.example,(206) 555-0121,246 Willow Blvd,Seattle,WA,98101,2026-10-19
+A-0032,Cedar Logistics,cedarlogistics.example,(303) 555-0122,42 Juniper Blvd,Denver,CO,80202,2026-06-10
+A-0033,CEDAR LOGISTICS Inc.,www.cedarlogistics.example,303.555.0122,42 Juniper Boulevard,Denver,CO,80202,2026-11-24
+A-0034,Delta Logistics,deltalogistics.example,(617) 555-0123,613 Quarry St,Boston,MA,02110,2026-09-23
+A-0035,Ember Logistics,emberlogistics.example,(415) 555-0124,498 Harbor St,San Francisco,CA,94107,2026-05-14
+A-0036,Fern Logistics,fernlogistics.example,(404) 555-0125,466 Kestrel Rd,Atlanta,GA,30303,2026-02-05
+A-0037,FERN LOGISTICS Ltd,www.fernlogistics.example,404.555.0125,466 Kestrel Road,Atlanta,GA,30303,2026-11-24
+A-0038,Fern Logistics Inc.,https://fernlogistics.example,+1 404 555 0125,466 Kestrel Road,Atlanta,GA,30303,2026-03-24
+A-0039,Granite Logistics,granitelogistics.example,(617) 555-0126,504 Beacon Ave,Boston,MA,02110,2026-11-15
+A-0040,Harbor Logistics,harborlogistics.example,(404) 555-0127,14 Juniper St,Atlanta,GA,30303,2026-04-20
+A-0041,HARBOR LOGISTICS Inc.,www.harborlogistics.example,404.555.0127,14 Juniper Street,Atlanta,GA,30303,2026-02-18
+A-0042,Iron Logistics,ironlogistics.example,(512) 555-0128,124 Quarry Rd,Austin,TX,78701,2026-06-11
+A-0043,Juniper Logistics,juniperlogistics.example,(206) 555-0129,633 Mercer Blvd,Seattle,WA,98101,2026-01-12
+A-0044,Kite Logistics,kitelogistics.example,(415) 555-0130,542 Granite St,San Francisco,CA,94107,2026-05-16
+A-0045,Lumen Logistics,lumenlogistics.example,(415) 555-0131,661 Mercer Blvd,San Francisco,CA,94107,2026-10-03
+A-0046,Maple Logistics,maplelogistics.example,(617) 555-0132,12 Beacon Rd,Boston,MA,02110,2026-06-05
+A-0047,MAPLE LOGISTICS Inc.,www.maplelogistics.example,617.555.0132,12 Beacon Road,Boston,MA,02110,2026-04-27
+A-0048,North Logistics,northlogistics.example,(617) 555-0133,691 Kestrel Ave,Boston,MA,02110,2026-10-08
+A-0049,Orbit Logistics,orbitlogistics.example,(617) 555-0134,344 Juniper Rd,Boston,MA,02110,2026-01-09
+A-0050,Pioneer Logistics,pioneerlogistics.example,(303) 555-0135,29 Willow Blvd,Denver,CO,80202,2026-05-20
+A-0051,Quill Logistics,quilllogistics.example,(415) 555-0136,705 Foundry Blvd,San Francisco,CA,94107,2026-05-04
+A-0052,Ridge Logistics,ridgelogistics.example,(503) 555-0137,389 Foundry Blvd,Portland,OR,97209,2026-05-21
+A-0053,RIDGE LOGISTICS LLC,www.ridgelogistics.example,503.555.0137,389 Foundry Boulevard,Portland,OR,97209,2026-11-10
+A-0054,Summit Logistics,summitlogistics.example,(206) 555-0138,400 Beacon Blvd,Seattle,WA,98101,2026-01-18
+A-0055,Tidewater Logistics,tidewaterlogistics.example,(303) 555-0139,850 Mercer Rd,Denver,CO,80202,2026-01-15
+A-0056,Atlas Foods,atlasfoods.example,(312) 555-0140,860 Kestrel St,Chicago,IL,60614,2026-02-03
+A-0057,Bright Foods,brightfoods.example,(512) 555-0141,672 Quarry Blvd,Austin,TX,78701,2026-10-03
+A-0058,Cedar Foods,cedarfoods.example,(312) 555-0142,756 Quarry Ave,Chicago,IL,60614,2026-05-15
+A-0059,CEDAR FOODS Inc.,www.cedarfoods.example,312.555.0142,756 Quarry Avenue,Chicago,IL,60614,2026-07-19
+A-0060,Delta Foods,deltafoods.example,(303) 555-0143,668 Granite Ave,Denver,CO,80202,2026-04-05
+A-0061,DELTA FOODS Ltd,www.deltafoods.example,303.555.0143,668 Granite Avenue,Denver,CO,80202,2026-01-14
+A-0062,Delta Foods Inc.,https://deltafoods.example,+1 303 555 0143,668 Granite Avenue,Denver,CO,80202,2026-02-13
+A-0063,Ember Foods,emberfoods.example,(415) 555-0144,714 Juniper Blvd,San Francisco,CA,94107,2026-04-04
+A-0064,Fern Foods,fernfoods.example,(404) 555-0145,235 Granite Blvd,Atlanta,GA,30303,2026-01-20
+A-0065,Granite Foods,granitefoods.example,(404) 555-0146,488 Foundry Rd,Atlanta,GA,30303,2026-07-26
+A-0066,Harbor Foods,harborfoods.example,(415) 555-0147,374 Alder Rd,San Francisco,CA,94107,2026-03-01
+A-0067,HARBOR FOODS Inc.,www.harborfoods.example,415.555.0147,374 Alder Road,San Francisco,CA,94107,2026-08-16
+A-0068,Iron Foods,ironfoods.example,(503) 555-0148,810 Larch Ave,Portland,OR,97209,2026-04-25
+A-0069,Juniper Foods,juniperfoods.example,(206) 555-0149,409 Granite Rd,Seattle,WA,98101,2026-08-21
+A-0070,Kite Foods,kitefoods.example,(503) 555-0150,492 Juniper Ave,Portland,OR,97209,2026-02-06
+A-0071,Lumen Foods,lumenfoods.example,(503) 555-0151,711 Harbor Blvd,Portland,OR,97209,2026-02-18
+A-0072,Maple Foods,maplefoods.example,(503) 555-0152,708 Harbor Ave,Portland,OR,97209,2026-08-01
+A-0073,MAPLE FOODS Co,www.maplefoods.example,503.555.0152,708 Harbor Avenue,Portland,OR,97209,2026-02-02
+A-0074,North Foods,northfoods.example,(404) 555-0153,148 Granite Blvd,Atlanta,GA,30303,2026-04-10
+A-0075,Orbit Foods,orbitfoods.example,(206) 555-0154,222 Larch St,Seattle,WA,98101,2026-02-07
+A-0076,Pioneer Foods,pioneerfoods.example,(303) 555-0155,625 Granite Rd,Denver,CO,80202,2026-08-14
+A-0077,Quill Foods,quillfoods.example,(503) 555-0156,764 Alder Rd,Portland,OR,97209,2026-05-23
+A-0078,Ridge Foods,ridgefoods.example,(303) 555-0157,768 Kestrel Rd,Denver,CO,80202,2026-01-07
+A-0079,RIDGE FOODS Co,www.ridgefoods.example,303.555.0157,768 Kestrel Road,Denver,CO,80202,2026-11-23
+A-0080,Summit Foods,summitfoods.example,(512) 555-0158,445 Alder Blvd,Austin,TX,78701,2026-10-02
+A-0081,Tidewater Foods,tidewaterfoods.example,(206) 555-0159,286 Granite Rd,Seattle,WA,98101,2026-01-14
+A-0082,Atlas Outfitters,atlasoutfitters.example,(312) 555-0160,421 Quarry Ave,Chicago,IL,60614,2026-08-15
+A-0083,Bright Outfitters,brightoutfitters.example,(512) 555-0161,212 Willow St,Austin,TX,78701,2026-07-19
+A-0084,BRIGHT OUTFITTERS Inc.,www.brightoutfitters.example,512.555.0161,212 Willow Street,Austin,TX,78701,2026-03-19
+A-0085,Bright Outfitters Ltd,https://brightoutfitters.example,+1 512 555 0161,212 Willow Street,Austin,TX,78701,2026-07-25
+A-0086,Cedar Outfitters,cedaroutfitters.example,(312) 555-0162,98 Foundry Blvd,Chicago,IL,60614,2026-11-01
+A-0087,CEDAR OUTFITTERS LLC,www.cedaroutfitters.example,312.555.0162,98 Foundry Boulevard,Chicago,IL,60614,2026-03-12
+A-0088,Delta Outfitters,deltaoutfitters.example,(404) 555-0163,560 Larch Ave,Atlanta,GA,30303,2026-01-26
+A-0089,Ember Outfitters,emberoutfitters.example,(512) 555-0164,73 Granite St,Austin,TX,78701,2026-05-14
+A-0090,Fern Outfitters,fernoutfitters.example,(312) 555-0165,755 Willow Rd,Chicago,IL,60614,2026-09-22
+A-0091,Granite Outfitters,graniteoutfitters.example,(404) 555-0166,112 Foundry Ave,Atlanta,GA,30303,2026-01-23
+A-0092,Harbor Outfitters,harboroutfitters.example,(206) 555-0167,290 Orchard St,Seattle,WA,98101,2026-03-13
+A-0093,HARBOR OUTFITTERS Inc.,www.harboroutfitters.example,206.555.0167,290 Orchard Street,Seattle,WA,98101,2026-10-03
+A-0094,Iron Outfitters,ironoutfitters.example,(206) 555-0168,300 Beacon Blvd,Seattle,WA,98101,2026-06-02
+A-0095,Juniper Outfitters,juniperoutfitters.example,(503) 555-0169,348 Kestrel Blvd,Portland,OR,97209,2026-09-13
+A-0096,Kite Outfitters,kiteoutfitters.example,(617) 555-0170,69 Foundry Blvd,Boston,MA,02110,2026-03-27
+A-0097,Lumen Outfitters,lumenoutfitters.example,(503) 555-0171,35 Orchard St,Portland,OR,97209,2026-10-04
+A-0098,Maple Outfitters,mapleoutfitters.example,(312) 555-0172,312 Willow St,Chicago,IL,60614,2026-04-22
+A-0099,MAPLE OUTFITTERS LLC,www.mapleoutfitters.example,312.555.0172,312 Willow Street,Chicago,IL,60614,2026-08-01
+A-0100,North Outfitters,northoutfitters.example,(312) 555-0173,157 Juniper Ave,Chicago,IL,60614,2026-09-14
+A-0101,Orbit Outfitters,orbitoutfitters.example,(617) 555-0174,667 Larch St,Boston,MA,02110,2026-01-05
+A-0102,Pioneer Outfitters,pioneeroutfitters.example,(404) 555-0175,588 Orchard Blvd,Atlanta,GA,30303,2026-03-05
+A-0103,Quill Outfitters,quilloutfitters.example,(303) 555-0176,309 Quarry St,Denver,CO,80202,2026-06-26
+A-0104,Ridge Outfitters,ridgeoutfitters.example,(303) 555-0177,466 Quarry St,Denver,CO,80202,2026-05-14
+A-0105,RIDGE OUTFITTERS Ltd,www.ridgeoutfitters.example,303.555.0177,466 Quarry Street,Denver,CO,80202,2026-07-17
+A-0106,Summit Outfitters,summitoutfitters.example,(312) 555-0178,682 Larch Ave,Chicago,IL,60614,2026-06-09
+A-0107,Tidewater Outfitters,tidewateroutfitters.example,(512) 555-0179,161 Beacon Ave,Austin,TX,78701,2026-03-25
+A-0108,TIDEWATER OUTFITTERS Co,www.tidewateroutfitters.example,512.555.0179,161 Beacon Avenue,Austin,TX,78701,2026-06-13
+A-0109,Tidewater Outfitters Inc.,https://tidewateroutfitters.example,+1 512 555 0179,161 Beacon Avenue,Austin,TX,78701,2026-07-24
+A-0110,Atlas Health,atlashealth.example,(404) 555-0180,181 Alder St,Atlanta,GA,30303,2026-09-07
+A-0111,Bright Health,brighthealth.example,(512) 555-0181,726 Mercer St,Austin,TX,78701,2026-07-21
+A-0112,Cedar Health,cedarhealth.example,(415) 555-0182,619 Mercer Blvd,San Francisco,CA,94107,2026-02-27
+A-0113,CEDAR HEALTH Ltd,www.cedarhealth.example,415.555.0182,619 Mercer Boulevard,San Francisco,CA,94107,2026-02-17
+A-0114,Delta Health,deltahealth.example,(206) 555-0183,681 Kestrel Blvd,Seattle,WA,98101,2026-05-09
+A-0115,Ember Health,emberhealth.example,(312) 555-0184,472 Quarry St,Chicago,IL,60614,2026-11-07
+A-0116,Fern Health,fernhealth.example,(617) 555-0185,474 Larch Rd,Boston,MA,02110,2026-08-08
+A-0117,Granite Health,granitehealth.example,(415) 555-0186,563 Larch St,San Francisco,CA,94107,2026-01-11
+A-0118,Harbor Health,harborhealth.example,(415) 555-0187,123 Kestrel Ave,San Francisco,CA,94107,2026-05-02
+A-0119,HARBOR HEALTH Inc.,www.harborhealth.example,415.555.0187,123 Kestrel Avenue,San Francisco,CA,94107,2026-07-09
+A-0120,Iron Health,ironhealth.example,(303) 555-0188,323 Granite Blvd,Denver,CO,80202,2026-07-03
+A-0121,Juniper Health,juniperhealth.example,(312) 555-0189,97 Harbor Blvd,Chicago,IL,60614,2026-06-25
+A-0122,Kite Health,kitehealth.example,(404) 555-0190,482 Kestrel St,Atlanta,GA,30303,2026-10-12
+A-0123,Lumen Health,lumenhealth.example,(415) 555-0191,250 Beacon Rd,San Francisco,CA,94107,2026-05-09
+A-0124,Maple Health,maplehealth.example,(404) 555-0192,490 Mercer St,Atlanta,GA,30303,2026-03-16
+A-0125,MAPLE HEALTH Inc.,www.maplehealth.example,404.555.0192,490 Mercer Street,Atlanta,GA,30303,2026-07-11
+A-0126,North Health,northhealth.example,(512) 555-0193,32 Juniper Ave,Austin,TX,78701,2026-09-01
+A-0127,Orbit Health,orbithealth.example,(404) 555-0194,470 Larch Ave,Atlanta,GA,30303,2026-01-19
+A-0128,Pioneer Health,pioneerhealth.example,(404) 555-0195,596 Quarry St,Atlanta,GA,30303,2026-10-18
+A-0129,Quill Health,quillhealth.example,(206) 555-0196,725 Mercer Rd,Seattle,WA,98101,2026-09-08
+A-0130,Ridge Health,ridgehealth.example,(404) 555-0197,509 Willow St,Atlanta,GA,30303,2026-01-23
+A-0131,RIDGE HEALTH Co,www.ridgehealth.example,404.555.0197,509 Willow Street,Atlanta,GA,30303,2026-10-27
+A-0132,Ridge Health LLC,https://ridgehealth.example,+1 404 555 0197,509 Willow Street,Atlanta,GA,30303,2026-01-02
+A-0133,Summit Health,summithealth.example,(206) 555-0198,502 Alder Ave,Seattle,WA,98101,2026-04-05
+A-0134,Tidewater Health,tidewaterhealth.example,(503) 555-0199,72 Willow Blvd,Portland,OR,97209,2026-02-09
+A-0135,Atlas Robotics,atlasrobotics.example,(415) 555-0100,587 Alder Rd,San Francisco,CA,94107,2026-05-06
+A-0136,Bright Robotics,brightrobotics.example,(312) 555-0101,608 Granite St,Chicago,IL,60614,2026-04-26
+A-0137,Cedar Robotics,cedarrobotics.example,(503) 555-0102,524 Juniper St,Portland,OR,97209,2026-11-06
+A-0138,CEDAR ROBOTICS Inc.,www.cedarrobotics.example,503.555.0102,524 Juniper Street,Portland,OR,97209,2026-03-13
+A-0139,Delta Robotics,deltarobotics.example,(503) 555-0103,543 Willow Blvd,Portland,OR,97209,2026-10-13
+A-0140,Ember Robotics,emberrobotics.example,(512) 555-0104,615 Kestrel St,Austin,TX,78701,2026-09-14
+A-0141,Fern Robotics,fernrobotics.example,(512) 555-0105,714 Mercer Rd,Austin,TX,78701,2026-10-19
+A-0142,Granite Robotics,graniterobotics.example,(503) 555-0106,280 Quarry Ave,Portland,OR,97209,2026-05-04
+A-0143,Harbor Robotics,harborrobotics.example,(415) 555-0107,373 Juniper Ave,San Francisco,CA,94107,2026-11-10
+A-0144,HARBOR ROBOTICS Ltd,www.harborrobotics.example,415.555.0107,373 Juniper Avenue,San Francisco,CA,94107,2026-07-17
+A-0145,Iron Robotics,ironrobotics.example,(404) 555-0108,594 Beacon Ave,Atlanta,GA,30303,2026-06-14
+A-0146,Juniper Robotics,juniperrobotics.example,(617) 555-0109,357 Mercer Ave,Boston,MA,02110,2026-01-11
+A-0147,Kite Robotics,kiterobotics.example,(303) 555-0110,561 Mercer St,Denver,CO,80202,2026-08-09
+A-0148,Lumen Robotics,lumenrobotics.example,(206) 555-0111,492 Orchard Ave,Seattle,WA,98101,2026-06-21
+A-0149,Maple Robotics,maplerobotics.example,(503) 555-0112,836 Alder Rd,Portland,OR,97209,2026-03-07
+A-0150,MAPLE ROBOTICS Co,www.maplerobotics.example,503.555.0112,836 Alder Road,Portland,OR,97209,2026-02-19
+A-0151,North Robotics,northrobotics.example,(512) 555-0113,469 Harbor Ave,Austin,TX,78701,2026-11-24
+A-0152,Orbit Robotics,orbitrobotics.example,(415) 555-0114,575 Larch Rd,San Francisco,CA,94107,2026-06-26
+A-0153,Pioneer Robotics,pioneerrobotics.example,(312) 555-0115,621 Kestrel Ave,Chicago,IL,60614,2026-11-23
+A-0154,PIONEER ROBOTICS Inc.,www.pioneerrobotics.example,312.555.0115,621 Kestrel Avenue,Chicago,IL,60614,2026-09-06
+A-0155,Pioneer Robotics Inc.,https://pioneerrobotics.example,+1 312 555 0115,621 Kestrel Avenue,Chicago,IL,60614,2026-05-20
+A-0156,Quill Robotics,quillrobotics.example,(206) 555-0116,130 Beacon St,Seattle,WA,98101,2026-10-15
+A-0157,Ridge Robotics,ridgerobotics.example,(312) 555-0117,548 Larch Rd,Chicago,IL,60614,2026-09-27
+A-0158,RIDGE ROBOTICS Ltd,www.ridgerobotics.example,312.555.0117,548 Larch Road,Chicago,IL,60614,2026-10-06
+A-0159,Summit Robotics,summitrobotics.example,(312) 555-0118,262 Larch Rd,Chicago,IL,60614,2026-09-03
+A-0160,Tidewater Robotics,tidewaterrobotics.example,(312) 555-0119,456 Granite Blvd,Chicago,IL,60614,2026-08-06
+A-0161,Atlas Textiles,atlastextiles.example,(415) 555-0120,625 Quarry Rd,San Francisco,CA,94107,2026-02-24
+A-0162,Bright Textiles,brighttextiles.example,(303) 555-0121,788 Juniper Rd,Denver,CO,80202,2026-05-15
+A-0163,Cedar Textiles,cedartextiles.example,(503) 555-0122,684 Alder Blvd,Portland,OR,97209,2026-08-13
+A-0164,CEDAR TEXTILES LLC,www.cedartextiles.example,503.555.0122,684 Alder Boulevard,Portland,OR,97209,2026-06-09
+A-0165,Delta Textiles,deltatextiles.example,(617) 555-0123,267 Juniper St,Boston,MA,02110,2026-05-02
+A-0166,Ember Textiles,embertextiles.example,(303) 555-0124,544 Beacon Ave,Denver,CO,80202,2026-10-01
+A-0167,Fern Textiles,ferntextiles.example,(503) 555-0125,428 Alder Blvd,Portland,OR,97209,2026-05-24
+A-0168,Granite Textiles,granitetextiles.example,(404) 555-0126,51 Quarry Blvd,Atlanta,GA,30303,2026-03-18
+A-0169,Harbor Textiles,harbortextiles.example,(415) 555-0127,214 Willow Rd,San Francisco,CA,94107,2026-02-19
+A-0170,HARBOR TEXTILES Co,www.harbortextiles.example,415.555.0127,214 Willow Road,San Francisco,CA,94107,2026-10-09
+A-0171,Iron Textiles,irontextiles.example,(404) 555-0128,709 Beacon Blvd,Atlanta,GA,30303,2026-11-13
+A-0172,Juniper Textiles,junipertextiles.example,(503) 555-0129,320 Juniper St,Portland,OR,97209,2026-07-01
+A-0173,Kite Textiles,kitetextiles.example,(206) 555-0130,222 Kestrel Blvd,Seattle,WA,98101,2026-09-12
+A-0174,Lumen Textiles,lumentextiles.example,(415) 555-0131,397 Orchard St,San Francisco,CA,94107,2026-02-06
+A-0175,Maple Textiles,mapletextiles.example,(415) 555-0132,431 Quarry Ave,San Francisco,CA,94107,2026-03-23
+A-0176,MAPLE TEXTILES Ltd,www.mapletextiles.example,415.555.0132,431 Quarry Avenue,San Francisco,CA,94107,2026-07-20
+A-0177,North Textiles,northtextiles.example,(303) 555-0133,622 Willow Ave,Denver,CO,80202,2026-03-03
+A-0178,NORTH TEXTILES Ltd,www.northtextiles.example,303.555.0133,622 Willow Avenue,Denver,CO,80202,2026-02-27
+A-0179,North Textiles Inc.,https://northtextiles.example,+1 303 555 0133,622 Willow Avenue,Denver,CO,80202,2026-08-05
+A-0180,Orbit Textiles,orbittextiles.example,(404) 555-0134,738 Beacon St,Atlanta,GA,30303,2026-02-21
+A-0181,Pioneer Textiles,pioneertextiles.example,(303) 555-0135,387 Harbor Blvd,Denver,CO,80202,2026-07-04
+A-0182,Quill Textiles,quilltextiles.example,(512) 555-0136,496 Orchard Ave,Austin,TX,78701,2026-10-11
+A-0183,Ridge Textiles,ridgetextiles.example,(512) 555-0137,676 Foundry Ave,Austin,TX,78701,2026-09-07
+A-0184,RIDGE TEXTILES Inc.,www.ridgetextiles.example,512.555.0137,676 Foundry Avenue,Austin,TX,78701,2026-04-11
+A-0185,Summit Textiles,summittextiles.example,(415) 555-0138,473 Granite Ave,San Francisco,CA,94107,2026-04-10
+A-0186,Tidewater Textiles,tidewatertextiles.example,(303) 555-0139,822 Orchard St,Denver,CO,80202,2026-06-01
+A-0187,Atlas Freight,atlasfreight.example,(415) 555-0140,520 Quarry St,San Francisco,CA,94107,2026-08-20
+A-0188,Bright Freight,brightfreight.example,(617) 555-0141,626 Larch Blvd,Boston,MA,02110,2026-04-18
+A-0189,Cedar Freight,cedarfreight.example,(404) 555-0142,555 Harbor Ave,Atlanta,GA,30303,2026-03-14
+A-0190,CEDAR FREIGHT Co,www.cedarfreight.example,404.555.0142,555 Harbor Avenue,Atlanta,GA,30303,2026-05-11
+A-0191,Delta Freight,deltafreight.example,(512) 555-0143,527 Willow Blvd,Austin,TX,78701,2026-06-02
+A-0192,Ember Freight,emberfreight.example,(404) 555-0144,662 Quarry Ave,Atlanta,GA,30303,2026-02-13
+A-0193,Fern Freight,fernfreight.example,(303) 555-0145,798 Orchard St,Denver,CO,80202,2026-09-22
+A-0194,Granite Freight,granitefreight.example,(415) 555-0146,83 Orchard Rd,San Francisco,CA,94107,2026-06-19
+A-0195,Harbor Freight,harborfreight.example,(303) 555-0147,294 Granite Blvd,Denver,CO,80202,2026-02-09
+A-0196,HARBOR FREIGHT LLC,www.harborfreight.example,303.555.0147,294 Granite Boulevard,Denver,CO,80202,2026-08-15
+A-0197,Iron Freight,ironfreight.example,(415) 555-0148,759 Beacon St,San Francisco,CA,94107,2026-11-26
+A-0198,Juniper Freight,juniperfreight.example,(303) 555-0149,548 Willow St,Denver,CO,80202,2026-07-23

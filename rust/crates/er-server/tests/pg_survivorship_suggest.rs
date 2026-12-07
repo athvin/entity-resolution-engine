@@ -207,7 +207,7 @@ async fn survivorship_suggestion_reads_field_quality_and_sends_only_statistics()
     let mock_url = start_mock(Arc::clone(&seen)).await;
     let router = app(
         AppState::with_pg("op-secret".to_string(), dsn.clone()).with_anthropic(Some(
-            er_server::ai_review::Deployment {
+            er_server::ai_review::Deployment::Anthropic {
                 api_key: "sk-ant-deployment-test".to_string(),
                 base_url: mock_url,
             },

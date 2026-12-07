@@ -30,8 +30,8 @@ import {
 import { useDatasetSlug } from "@/lib/use-dataset-slug";
 import { cn } from "@/lib/utils";
 import { StatusChip, type StatusTone } from "@/components/ui/status-chip";
+import { ROLE_RANK } from "@/lib/domain/roles";
 
-const ROLE_RANK = { viewer: 0, steward: 1, admin: 2 } as const;
 const STATUSES = [
   { id: "planned", label: "Planned" },
   { id: "approved", label: "Approved" },

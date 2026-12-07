@@ -101,7 +101,18 @@ spec:
               containerPort: 8000
           env:
             {{- include "er-platform.erserverEnv" $ | nindent 12 }}
+            {{- include "er-platform.mailEnv" (dict "email" $.Values.erserver.email "api" true) | nindent 12 }}
+            {{- with $.Values.erserver.email.contactQueueUrl }}
+            - name: ER_CONTACT_EVENT_QUEUE_URL
+              value: {{ . | quote }}
+            {{- end }}
             {{- include "er-platform.anthropicEnv" $ | nindent 12 }}
+            {{- with (include "er-platform.aiEnv" $) }}
+            {{- . | nindent 12 }}
+            {{- end }}
+            {{- with (include "er-platform.provisionEnv" $) }}
+            {{- . | nindent 12 }}
+            {{- end }}
           envFrom:
             - secretRef:
                 name: er-erserver-env
@@ -178,6 +189,10 @@ spec:
             - name: http
               containerPort: 3000
           env:
+            {{- if $.Values.web.contactIntakeEnabled }}
+            - name: ERWEB_CONTACT_INTAKE_ENABLED
+              value: "1"
+            {{- end }}
             # Same pod — reach the API over localhost, no Service hop.
             - name: ERSERVER_BASE_URL
               value: http://localhost:8000
@@ -193,6 +208,9 @@ spec:
                 secretKeyRef:
                   name: er-erserver-env
                   key: ERSERVER_OPERATOR_TOKEN
+            {{- with (include "er-platform.webAiEnv" $) }}
+            {{- . | nindent 12 }}
+            {{- end }}
           envFrom:
             - secretRef:
                 name: er-erweb-env

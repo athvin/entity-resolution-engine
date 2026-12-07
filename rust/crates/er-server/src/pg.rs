@@ -1054,6 +1054,9 @@ pub struct DatasetDetail {
     pub s3_ingest_prefix: Option<String>,
     pub active_config_version: Option<i64>,
     pub state: String,
+    /// The founder tour's sample (#1787): its records count against the
+    /// allowance only past `crate::SAMPLE_RECORDS`, org-wide.
+    pub sample: bool,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -1073,10 +1076,21 @@ impl From<er_entities::dataset::Dataset> for DatasetDetail {
             s3_ingest_prefix: d.s3_ingest_prefix,
             active_config_version: d.active_config_version,
             state: d.state,
+            sample: d.sample == Some(true),
             created_at: ts(&d.created_at),
             updated_at: ts(&d.updated_at),
         }
     }
+}
+
+/// Flag a just-created dataset as the founder tour's sample (#1787). The
+/// caller has created the row itself and holds the operator token; nothing
+/// unsets the flag. `false` when no row of that id is in that org.
+///
+/// # Errors
+/// Propagates the query error.
+pub async fn mark_sample(client: &Client, id: &str, org_id: &str) -> Result<bool, PgError> {
+    Ok(er_entities::dataset::update::mark_sample(client, id, org_id).await? == 1)
 }
 
 /// An org's datasets, name-ordered.
@@ -2256,6 +2270,36 @@ pub async fn adopt_salesforce_connections(
     client: &impl tokio_postgres::GenericClient,
 ) -> Result<u64, PgError> {
     er_entities::connection::create::adopt_salesforce(client).await
+}
+
+/// Why this system will not assume a customer's role with `settings`, or
+/// `None` when it may (#1767). First the pure check,
+/// [`crate::connections::assume_refusal`]: the id is one this system
+/// generated. Then the one that needs every connection: no other connection,
+/// in any org and active or retired, holds the same id. A copy can only have
+/// come from a caller, and either holder may be the role's rightful owner, so
+/// both are refused. Called wherever the connection test, the ingress poll and
+/// delivery planning decide to assume.
+///
+/// # Errors
+/// Propagates the count query's error.
+pub async fn assume_refusal(
+    client: &impl tokio_postgres::GenericClient,
+    settings: &crate::connections::S3Settings,
+) -> Result<Option<String>, PgError> {
+    if let Some(refusal) = crate::connections::assume_refusal(settings) {
+        return Ok(Some(refusal));
+    }
+    if settings.host_identity {
+        return Ok(None);
+    }
+    let holders = er_entities::connection::read::external_id_holders(client, &settings.external_id)
+        .await?
+        .into_iter()
+        .next()
+        .and_then(|row| row.holders)
+        .unwrap_or(0);
+    Ok((holders > 1).then(|| crate::connections::EXTERNAL_ID_SHARED.to_string()))
 }
 
 /// What would break if `connection_id` were retired, one sentence each: the

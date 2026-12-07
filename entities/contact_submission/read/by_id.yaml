@@ -1,0 +1,7 @@
+kind: statement
+operation: read
+mode: partial
+description: "Retrieve a submission by its receipt for idempotency and operator recovery."
+params:
+  - { name: id, type: varchar }
+returns: entity

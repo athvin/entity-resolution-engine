@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { expect, test, type Page } from "@playwright/test";
 
-import { snap } from "./helpers";
+import { openPasswordForm, snap } from "./helpers";
 
 /**
  * The M5 slice of the full-stack story: the operator freezes a real tenant and
@@ -25,6 +25,7 @@ function org(): string {
 
 async function login(page: Page, email: string): Promise<void> {
   await page.goto("/login");
+  await openPasswordForm(page);
   await page.getByLabel("Email").fill(email);
   await page.getByLabel("Password").fill("password-123!");
   await page.getByTestId("login-submit").click();

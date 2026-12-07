@@ -127,6 +127,20 @@ erDiagram
         timestamp created_at
         timestamp updated_at
     }
+    contact_submissions {
+        varchar id PK
+        varchar topic "in {general, support}"
+        varchar name
+        varchar reply_email
+        varchar message
+        varchar state "in {delivered, failed, pending, resolved, sending, submitted, uncertain}"
+        bigint attempt
+        bigint retry_count
+        timestamp due_at
+        varchar failure
+        timestamp created_at
+        timestamp updated_at
+    }
     datasets {
         varchar id PK
         varchar org_id FK
@@ -140,6 +154,7 @@ erDiagram
         varchar s3_ingest_prefix
         bigint active_config_version
         varchar state "in {active, provisioning, purging, suspended}"
+        boolean sample
         timestamp created_at
         timestamp updated_at
     }
@@ -911,6 +926,7 @@ erDiagram
 | `compute_rates` | The self-calibrated price of one runner pod-hour per (resource class, billing period) (#667): the CUR's billed cost of every instance that hosted a runner attempt — usage, spot and the EKS Auto Mode fee — divided by the attempt-hours those instances hosted. Self-calibrated rather than read from the Pricing API, so it folds the family mix, the spot/on-demand mix and the Auto Mode fee in, and converges rather than drifts. Not tenant-scoped: it is the platform's own price. |
 | `config_versions` | A versioned config document for a tenant: its YAML, hash and publish state. |
 | `connections` | An org's connection to an external system — a credential and an endpoint, plus the directions it may carry data in — set up once and attached to any number of datasets. Provider-agnostic: what a provider adds (Salesforce's OAuth credential, S3's role to assume) is either non-secret `settings` here or a provider-detail row this one points at. A Salesforce connection SHARES its id with its `salesforce_connections` row, so every extract job, cursor, writeback policy and delegated grant that names the old id names this connection unchanged. Not history: true, for the reason salesforce_connection gives — the row is safe today, but a provider that stores a secret reference here must not have it copied into an append-only companion. |
+| `contact_submissions` | A durable website inquiry and the state of its delivery to a DupeZero inbox. |
 | `datasets` | One of a tenant's resolution domains: its own lake location, config pointer, entity type and lifecycle state. The lake env points at a DuckLake catalog of its own (a METADATA_SCHEMA inside the org's metadata database, or a file catalog locally), so two datasets never share tables. |
 | `dataset_bindings` | A connection attached to one dataset in one direction (#1605). A SOURCE binding (ingress) names the config source it feeds, what to read and how often; a DESTINATION binding (egress) names which results to deliver, in what format, when, and under what path. One connection may back many datasets, and a dataset may have many of each. A source binding's cron rides on the existing `schedules` machinery: the binding owns one `extract` schedule and removing the binding removes it — there is no second scheduler. |
 | `ddl_log` | The DDL ledger: one row per DDL command executed against the control database, captured by the er_ddl_audit event triggers (migrations, operator DDL — boot replays are suppressed). |

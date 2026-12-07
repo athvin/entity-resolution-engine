@@ -251,7 +251,7 @@ pub async fn run_control_task(
     ctx: &mut er_dag::ControlCtx<'_, PgClient>,
     profile: &Result<Option<crate::provision::Profile>, crate::provision::ProfileError>,
     egress: crate::urlguard::Egress,
-    ai_deployment_key: bool,
+    ai_deployment: &crate::ai_review::Availability,
 ) -> Result<PodTaskRun, er_dag::TaskError> {
     use er_dag::ControlTask as _;
     match (kind, task_id) {
@@ -259,7 +259,7 @@ pub async fn run_control_task(
         // the pod; the staging, the record and the meter after it.
         (JobKind::AiReview, "prepare") => completed(
             control::PrepareAiReview {
-                deployment_key: ai_deployment_key,
+                deployment: ai_deployment.clone(),
             }
             .run(ctx, ())
             .await?,

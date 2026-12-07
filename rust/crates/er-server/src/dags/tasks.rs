@@ -1230,7 +1230,8 @@ impl Task<Session> for AdjudicatePairs {
                 &stop,
             ))
             .map_err(|e| match e {
-                crate::ai_review::JudgeError::KeyRefused { .. } => {
+                crate::ai_review::JudgeError::KeyRefused { .. }
+                | crate::ai_review::JudgeError::AccessRefused { .. } => {
                     precondition(crate::errfmt::chain(&e))
                 }
                 crate::ai_review::JudgeError::Call(_) => TaskError::Failed(
@@ -1396,10 +1397,14 @@ impl Task<Session> for DeliverResults {
                 )))
             })?;
         let settings = plan.destination.settings();
-        let client = runtime.block_on(crate::connections::s3_client(
-            &settings,
-            "er-result-delivery",
-        ));
+        // The plan was refused at planning if its id was not one this system
+        // generated; the client builder refuses it again here (#1767).
+        let client = runtime
+            .block_on(crate::connections::s3_client(
+                &settings,
+                "er-result-delivery",
+            ))
+            .map_err(|refusal| TaskError::Failed(er_errors::ErError::precondition(refusal)))?;
         let transport = S3Transport::new(client, &plan.destination.bucket, &settings.role_arn);
         let mut report = crate::result_delivery::DeliveryReport::default();
         let mut refused: Option<Failure> = None;

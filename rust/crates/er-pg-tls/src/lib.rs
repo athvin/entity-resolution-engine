@@ -236,12 +236,31 @@ impl ServerCertVerifier for AcceptAnyServerCert {
     }
 }
 
+/// The one crypto provider every config in this crate is built from, so the
+/// `ClientConfig` and the certificate verifier always agree on it.
+///
+/// rustls 0.23.48 deprecated `ring::default_provider` because *ring* has no
+/// post-quantum key exchange; its replacement is the `aws-lc-rs` provider. This
+/// workspace pins `ring` on purpose (see `rustls` in `rust/Cargo.toml` and the
+/// TLS pins in the `rust-conventions` skill): `aws-lc-rs` pulls `aws-lc-sys`,
+/// which needs a cmake the build image does not carry. The deprecation is a
+/// recommendation, not a defect — the provider still negotiates the same TLS
+/// 1.2/1.3 suites it did before the bump. `expect` rather than `allow`, so the
+/// attribute fails the build once the deprecation is gone and can be deleted.
+#[expect(
+    deprecated,
+    reason = "ring is the workspace's pinned rustls provider; aws-lc-rs needs cmake"
+)]
+fn ring_provider() -> Arc<CryptoProvider> {
+    Arc::new(ring::default_provider())
+}
+
 /// The connector every `tokio_postgres::connect` in the workspace passes where
 /// `NoTls` used to go, for DSNs at `require` or below. `verify-full` DSNs go
 /// through [`make_tls_verified`] instead.
 #[must_use]
 pub fn make_tls() -> tokio_postgres_rustls::MakeRustlsConnect {
-    let provider = Arc::new(ring::default_provider());
+    let provider = ring_provider();
     let config = ClientConfig::builder_with_provider(provider.clone())
         .with_safe_default_protocol_versions()
         .expect("the ring provider supports the default TLS versions")
@@ -286,7 +305,7 @@ fn verified_config(rootcert: &std::path::Path) -> Result<ClientConfig, Error> {
             path: rootcert.to_path_buf(),
         });
     }
-    let provider = Arc::new(ring::default_provider());
+    let provider = ring_provider();
     let config = ClientConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()
         .expect("the ring provider supports the default TLS versions")
@@ -338,13 +357,12 @@ mod tests {
         std::fs::write(&trusted, identity.cert.pem()).unwrap();
         std::fs::write(&wrong, unrelated.cert.pem()).unwrap();
         let key = rustls::pki_types::PrivatePkcs8KeyDer::from(identity.signing_key.serialize_der());
-        let server =
-            rustls::ServerConfig::builder_with_provider(Arc::new(ring::default_provider()))
-                .with_safe_default_protocol_versions()
-                .unwrap()
-                .with_no_client_auth()
-                .with_single_cert(vec![identity.cert.der().clone()], key.into())
-                .unwrap();
+        let server = rustls::ServerConfig::builder_with_provider(ring_provider())
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_no_client_auth()
+            .with_single_cert(vec![identity.cert.der().clone()], key.into())
+            .unwrap();
         let handshake = |root: &std::path::Path, hostname: &'static str| {
             let mut client = rustls::ClientConnection::new(
                 Arc::new(verified_config(root).unwrap()),

@@ -9,6 +9,8 @@ import {
   Section,
 } from "@/components/marketing/pages/page-kit";
 
+import { SUPPORT_EMAIL } from "@/lib/site/contacts";
+
 export const dynamic = "force-static";
 
 export const metadata = pageMetadata({
@@ -87,7 +89,7 @@ export default function SecurityPage() {
         <Bullets
           items={[
             "Amazon Web Services hosts DupeZero, stores its data and backups, and sends its email.",
-            "Anthropic provides the model behind the optional AI features. It receives data only if your organisation turns AI on, and you can use your own Anthropic key.",
+            "Amazon Bedrock runs the Anthropic Claude model behind the optional AI features. It receives data only if your organisation turns AI on. With your own Anthropic key, those requests go to Anthropic instead.",
           ]}
         />
       </Section>
@@ -107,8 +109,14 @@ export default function SecurityPage() {
         title="Report a security issue."
         intro={
           <p>
-            Use our contact page and say it is a security report. Tell us what you found and how to
-            reproduce it, and please give us time to fix it before you share it.
+            Email{" "}
+            <a
+              href={`mailto:${SUPPORT_EMAIL}?subject=Security%20report`}
+              className="story-text-link"
+            >
+              {SUPPORT_EMAIL}
+            </a>{" "}
+            with a description of what you found. Please give us time to fix it before you share it.
           </p>
         }
       />

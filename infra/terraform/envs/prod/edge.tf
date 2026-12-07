@@ -647,6 +647,67 @@ resource "aws_wafv2_web_acl" "edge" {
     }
   }
 
+  # Contact-form submissions (#1394): ten POSTs to /api/contact per address
+  # per 5 minutes, answered 429 so the form can say so. Priority 36 sits just
+  # after the API's host rule.
+  rule {
+    name     = "rate-contact-submissions"
+    priority = 36
+
+    action {
+      block {
+        custom_response {
+          response_code = 429
+        }
+      }
+    }
+
+    statement {
+      rate_based_statement {
+        aggregate_key_type    = "IP"
+        evaluation_window_sec = 300
+        limit                 = 10
+
+        scope_down_statement {
+          and_statement {
+            statement {
+              byte_match_statement {
+                search_string         = "/api/contact"
+                positional_constraint = "EXACTLY"
+                field_to_match {
+                  uri_path {}
+                }
+                text_transformation {
+                  priority = 0
+                  type     = "LOWERCASE"
+                }
+              }
+            }
+            statement {
+              byte_match_statement {
+                search_string         = "POST"
+                positional_constraint = "EXACTLY"
+                field_to_match {
+                  method {}
+                }
+                text_transformation {
+                  priority = 0
+                  type     = "NONE"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+
+    visibility_config {
+      cloudwatch_metrics_enabled = true
+      metric_name                = "er-prod-rate-contact-submissions"
+      sampled_requests_enabled   = false
+    }
+  }
+
   # The managed groups from the header comment. Static blocks rather than
   # entries in the locals map: the three differ in action (block vs count) and
   # one is enough of a policy statement that reading it as data would hide it.

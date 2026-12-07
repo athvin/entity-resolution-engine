@@ -1,0 +1,7 @@
+kind: statement
+operation: read
+mode: partial
+description: "Count overdue and unresolved contact submissions without selecting personal information."
+params: []
+returns:
+  - { name: total, type: bigint }

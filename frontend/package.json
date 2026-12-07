@@ -33,6 +33,7 @@
     "test:e2e:fresh": "bash ../scripts/frontend-dev/kill-servers.sh && playwright test",
     "test:e2e:full": "playwright test --config playwright.e2e.config.ts",
     "gen:api": "node scripts/gen-api-types.mjs",
+    "gen:samples": "WRITE_SAMPLES=1 vitest run tests/unit/meridian-sample.test.ts",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "node scripts/db-migrate.mjs",
     "audit:check": "node scripts/check-audit.mjs",
@@ -45,6 +46,7 @@
     "build:preview": "node scripts/build-marketing-preview.mjs"
   },
   "dependencies": {
+    "@anthropic-ai/bedrock-sdk": "~1.1.4",
     "@anthropic-ai/sdk": "^1.14.0",
     "@node-rs/argon2": "^2.2.2",
     "@radix-ui/react-dialog": "^1.3.1",

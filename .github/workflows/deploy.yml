@@ -170,7 +170,7 @@ jobs:
           # that always abstains, which is worse than no check because it
           # looks like one.
           fetch-depth: 0
-      - uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
+      - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
         with:
           # The OIDC subject is pinned to `ref:refs/heads/main`
           # (infra/terraform/modules/github-oidc). A `workflow_run` workflow
@@ -194,7 +194,7 @@ jobs:
         run: bash scripts/ci/install-helm.sh
       - name: kubeconfig
         run: aws eks update-kubeconfig --name "$CLUSTER" --region "$AWS_REGION"
-      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           # The deploy probe's self-test and verdict run on the runner (the
           # probe itself runs in the cluster, in er-web's image). Pinned to the
@@ -421,7 +421,7 @@ jobs:
           ref: ${{ env.DEPLOY_SHA }}
           # Full history for the staleness guard — same reason as dev.
           fetch-depth: 0
-      - uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
+      - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
         with:
           # er-ci-deploy-prod, created by envs/prod/ci-deploy.tf (#929) and
           # applied BEFORE this job first ran — the ordering dev set. The OIDC

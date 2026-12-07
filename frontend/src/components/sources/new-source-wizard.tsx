@@ -40,6 +40,8 @@ import { sampleOf } from "@/lib/source-analysis/sample";
 import { AnalysisNotes, AnalysisSource, sure } from "./source-analysis";
 import { useImportFile, useSources } from "@/lib/query/steward";
 import { RunMorph, openRun } from "@/components/runs/run-morph";
+import { useTour } from "@/components/tour/tour-provider";
+import { SAMPLE_PATHS, SAMPLE_SOURCE_NAME } from "@/lib/tour/meridian-sample";
 import { Working } from "@/components/ui/working";
 import { useObservedChange } from "@/lib/use-motion";
 import { cn } from "@/lib/utils";
@@ -316,6 +318,28 @@ export function NewSourceWizard({ org }: { org: string }) {
     );
   }
 
+  // The founder tour (#1406) offers its bundled sample in place of a file of
+  // the founder's own. Only while that tour runs: the sample is fictional, and
+  // a button that loads it has no business in an ordinary dataset.
+  const tour = useTour();
+  const offerSample = tour?.active?.tourId === "founder";
+  const [loadingSample, setLoadingSample] = useState(false);
+
+  async function loadSample() {
+    setError(null);
+    setLoadingSample(true);
+    try {
+      const response = await fetch(SAMPLE_PATHS[entityType]);
+      if (!response.ok) throw new Error(String(response.status));
+      const text = await response.text();
+      await onFile(new File([text], `${SAMPLE_SOURCE_NAME}.csv`, { type: "text/csv" }));
+    } catch {
+      setError("the sample file did not load — try again, or upload a CSV of your own");
+    } finally {
+      setLoadingSample(false);
+    }
+  }
+
   async function onFile(file: File) {
     setError(null);
     const text = await file.text();
@@ -495,6 +519,7 @@ export function NewSourceWizard({ org }: { org: string }) {
         ref={activationRef}
         className="mx-auto flex w-full max-w-xl min-w-0 flex-col gap-4"
         data-testid="wizard-activate"
+        data-tour="source-wizard"
       >
         <LandingMorph jobId={landing}>
           <Card>
@@ -642,6 +667,7 @@ export function NewSourceWizard({ org }: { org: string }) {
     <div
       className="mx-auto flex w-full max-w-2xl min-w-0 flex-col gap-4"
       data-testid="new-source-wizard"
+      data-tour="source-wizard"
     >
       <div>
         <Link
@@ -708,6 +734,18 @@ export function NewSourceWizard({ org }: { org: string }) {
               }}
               className="text-sm"
             />
+            {offerSample && (
+              <Button
+                variant="outline"
+                data-testid="wizard-use-sample"
+                disabled={loadingSample}
+                onClick={() => {
+                  void loadSample();
+                }}
+              >
+                {loadingSample ? "Loading the sample…" : "Use our sample file"}
+              </Button>
+            )}
           </CardContent>
         </Card>
       )}

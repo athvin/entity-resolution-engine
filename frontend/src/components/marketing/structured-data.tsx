@@ -1,3 +1,4 @@
+import { CONTACT_PATH, INFO_EMAIL, SUPPORT_CONTACT_PATH, SUPPORT_EMAIL } from "@/lib/site/contacts";
 import { CANONICAL_ORIGIN, canonicalUrl } from "@/lib/site/routes";
 
 /**
@@ -46,13 +47,20 @@ const STRUCTURED_DATA = {
       name: "DupeZero",
       url: CANONICAL_ORIGIN,
       logo: canonicalUrl("/brand/dupezero-logo-on-light.svg"),
-      // The contact page is the real way to reach us; no phone or email is
-      // published, so none is claimed. Add `sameAs` only for profiles that exist.
-      contactPoint: {
-        "@type": "ContactPoint",
-        contactType: "sales",
-        url: canonicalUrl("/contact"),
-      },
+      contactPoint: [
+        {
+          "@type": "ContactPoint",
+          contactType: "sales",
+          email: INFO_EMAIL,
+          url: canonicalUrl(CONTACT_PATH),
+        },
+        {
+          "@type": "ContactPoint",
+          contactType: "customer support",
+          email: SUPPORT_EMAIL,
+          url: canonicalUrl(SUPPORT_CONTACT_PATH),
+        },
+      ],
     },
     {
       "@type": "WebSite",

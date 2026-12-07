@@ -1,7 +1,8 @@
-import Anthropic from "@anthropic-ai/sdk";
 import { NextResponse } from "next/server";
 
+import { modelClient } from "@/lib/ai/client";
 import { previewAiConfig, readAiSettings, writeAiSettings } from "@/lib/ai/config";
+import type { AiResolved } from "@/lib/ai/resolve";
 import { parseAiSettings } from "@/lib/bff/ai-settings";
 import { BffFailure, requireOrgAccess, respond } from "@/lib/bff/proxy";
 
@@ -39,11 +40,13 @@ export async function GET(
  * the credentials or the model id are wrong — rather than a 502 implying the
  * deployment is broken.
  */
-async function verify(apiKey: string, baseUrl: string | undefined, model: string): Promise<void> {
-  const client = new Anthropic({ apiKey, ...(baseUrl ? { baseURL: baseUrl } : {}) });
+async function verify(ai: AiResolved): Promise<void> {
+  // The same client the assistant will use: the org's key on the Anthropic
+  // API, or the deployment's provider — Bedrock included (#1812).
+  const client = modelClient(ai);
   try {
     await client.messages.create({
-      model,
+      model: ai.model,
       max_tokens: 1,
       messages: [{ role: "user", content: "ping" }],
     });
@@ -81,7 +84,7 @@ export async function PUT(
       if (!effective.ok) {
         throw new BffFailure(422, "validation", `cannot enable AI: ${effective.reason}`);
       }
-      await verify(effective.apiKey, effective.baseUrl, effective.model);
+      await verify(effective);
     }
 
     // The email, matching `segments.created_by`: this is attribution for a

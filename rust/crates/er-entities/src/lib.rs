@@ -18,6 +18,7 @@ pub mod column_profile;
 pub mod compute_rate;
 pub mod config_version;
 pub mod connection;
+pub mod contact_submission;
 pub mod dataset;
 pub mod dataset_binding;
 pub mod ddl_log;

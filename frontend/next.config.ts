@@ -80,7 +80,17 @@ const nextConfig: NextConfig = {
   // drizzle-orm is external for the standalone image's sake: inlined, it would be
   // absent from the traced node_modules, and scripts/db-migrate.mjs -- the er-web
   // image's migration entrypoint (infrastructure.md §12) -- could not import it.
-  serverExternalPackages: ["@node-rs/argon2", "@electric-sql/pglite", "postgres", "drizzle-orm"],
+  // @anthropic-ai/bedrock-sdk (#1812) loads the AWS credential chain with a lazy
+  // require of @aws-sdk/credential-providers; external, that stays a plain Node
+  // require from the traced node_modules, as it runs in the unit tier, rather
+  // than a bundler-rewritten one first exercised by a pod's first Bedrock call.
+  serverExternalPackages: [
+    "@node-rs/argon2",
+    "@electric-sql/pglite",
+    "postgres",
+    "drizzle-orm",
+    "@anthropic-ai/bedrock-sdk",
+  ],
 };
 
 // The container build (frontend/Dockerfile) sets this to emit the self-contained

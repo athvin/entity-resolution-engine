@@ -14,12 +14,26 @@
 # container on the kind docker network, containerd pointed at it through a
 # hosts.d entry on every node, and the LocalRegistryHosting ConfigMap for
 # tooling that reads it.
+#
+# A SECOND cluster reuses this script rather than a copy of it (#1761): the
+# frontend full-stack tier (scripts/frontend-dev/fullstack-kind.sh) stands the
+# same chart up beside the probe's. Unset, every knob below is the probe's own
+# value, so `make kind-up` and kind.yml behave exactly as before.
+#
+#   ER_KIND_CLUSTER         the cluster name (default er-kind); the registry is
+#                           <cluster>-registry, so `down` never deletes another
+#                           cluster's registry
+#   ER_KIND_REGISTRY_PORT   the registry's host port (default 5001)
+#   ER_KIND_CLUSTER_CONFIG  the kind config (default infra/k8s/kind/cluster.yaml);
+#                           `__ER_KIND_DATA_DIR__` in it is substituted
+#   ER_KIND_VALUES          extra chart values files, colon-separated, layered
+#                           after values-kind.yaml
 set -euo pipefail
 
-CLUSTER=er-kind
+CLUSTER="${ER_KIND_CLUSTER:-er-kind}"
 NS=er-kind
-REG_NAME=er-kind-registry
-REG_PORT=5001
+REG_NAME="${CLUSTER}-registry"
+REG_PORT="${ER_KIND_REGISTRY_PORT:-5001}"
 # Content-addressed, never a mutable tag (#815): a tag the node already holds
 # is not pulled again (the chart sets no imagePullPolicy, so it is
 # IfNotPresent), and `:kind` silently kept a five-day-old image while the probe
@@ -38,6 +52,12 @@ IMAGE_TAG="${ER_KIND_IMAGE_TAG:-$(image_tag)}"
 DATA_DIR="${ER_KIND_DATA_DIR:-/tmp/er-kind/srv}"
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 CTX="kind-${CLUSTER}"
+CLUSTER_CONFIG="${ER_KIND_CLUSTER_CONFIG:-${ROOT}/infra/k8s/kind/cluster.yaml}"
+EXTRA_VALUES=()
+IFS=':' read -r -a _values <<<"${ER_KIND_VALUES:-}"
+for _v in ${_values[@]+"${_values[@]}"}; do
+    [ -n "${_v}" ] && EXTRA_VALUES+=(-f "${_v}")
+done
 
 log() { echo "kind_env: $*" >&2; }
 
@@ -61,8 +81,10 @@ up() {
     # host ownership, so the tree must be writable for them.
     chmod -R a+rwx "${DATA_DIR}"
     if ! kind get clusters 2>/dev/null | grep -x "${CLUSTER}" >/dev/null; then
-        sed "s|__ER_KIND_DATA_DIR__|${DATA_DIR}|" "${ROOT}/infra/k8s/kind/cluster.yaml" \
-            | kind create cluster --config=-
+        # `--name` overrides the config's own `name:`, so one config file can
+        # never stand up a cluster under a name this script does not manage.
+        sed "s|__ER_KIND_DATA_DIR__|${DATA_DIR}|" "${CLUSTER_CONFIG}" \
+            | kind create cluster --name "${CLUSTER}" --config=-
     fi
 
     # 3. containerd → registry, on every node (the documented hosts.d pattern).
@@ -118,6 +140,7 @@ EOF
         "${ROOT}/infra/k8s/charts/er-platform" \
         --namespace "${NS}" \
         -f "${ROOT}/infra/k8s/charts/er-platform/values-kind.yaml" \
+        ${EXTRA_VALUES[@]+"${EXTRA_VALUES[@]}"} \
         --set "images.registry=localhost:${REG_PORT}" \
         --set "images.tag=${IMAGE_TAG}" \
         --atomic --wait --timeout 5m

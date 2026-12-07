@@ -1,0 +1,11 @@
+kind: statement
+operation: create
+mode: partial
+description: "Store the inquiry before acknowledging it. The receipt ID deduplicates retries."
+params:
+  - { name: id, type: varchar }
+  - { name: topic, type: varchar }
+  - { name: name, type: varchar }
+  - { name: reply_email, type: varchar }
+  - { name: message, type: varchar }
+returns: entity

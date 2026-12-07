@@ -1,21 +1,28 @@
 /**
- * Seed the dev stack's demo tenant: one org, its API keys, a published config,
- * the committed base_10 corpus resolved, and the BFF logins the e2e specs use.
+ * Seed the full-stack tier's demo tenant: one org, its API keys, a published
+ * config, the committed base_10 corpus resolved, and the BFF logins the e2e
+ * specs use.
  *
  * Replaces the deleted `frontend/dev/seed.py`, which went with the Python tree
  * and left the full-stack tier dormant. Two things that script did are no
  * longer needed: the corpus generator (base_10 is committed) and training (the
  * committed model is what every pg/lake test scores against).
  *
+ * It needs a stack that EXECUTES jobs, which since #645 means a cluster: the
+ * kind stack `scripts/frontend-dev/fullstack-kind.sh` stands up (#1761). The
+ * host dev stack (`make frontend-dev`) has no executor, so nothing there ever
+ * claims a job; the wait below names that within two minutes instead of
+ * timing out after fifteen.
+ *
  * Idempotent: `POST /v1/orgs` is an upsert, the key mint is re-run, and
  * create-users.mjs upserts. Re-running produces a second delivery of the same
  * CSVs, which change detection records as unchanged.
  *
- * Usage: node dev/seed.mjs            (expects scripts/frontend-dev/env.sh to
- * have been sourced)
+ * Usage: node dev/seed.mjs    (fullstack-kind.sh sets the environment; by
+ * hand, source scripts/frontend-dev/env.sh first)
  */
 import { spawnSync } from "node:child_process";
-import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -40,8 +47,33 @@ const CONFIG_DIR = need("CONFIG_DIR");
 const DROP_DIR = need("DROP_DIR");
 const LAKE_DIR = need("LAKE_DIR");
 
-const ENGINE_DIR = join(STATE, "engine");
+const ENGINE_DIR = process.env.ENGINE_DIR ?? join(STATE, "engine");
 const SOURCES = ["crm", "billing", "webforms"];
+
+// The paths the SERVER is told. On the host dev stack er-server shares this
+// machine's filesystem, so a path is the same on both sides. On kind
+// (fullstack-kind.sh) the server's pods see the shared volume at their own
+// mount point, so `ER_SEED_SERVER_PATHS=<host dir>=<pod dir>` rewrites the
+// host prefix: the seed writes under the host dir, and the org's env names
+// the same files as the pods see them.
+const [HOST_SHARED = "", SERVER_SHARED = ""] = (process.env.ER_SEED_SERVER_PATHS ?? "").split("=");
+const server = (path) =>
+  HOST_SHARED !== "" && path.startsWith(HOST_SHARED)
+    ? `${SERVER_SHARED}${path.slice(HOST_SHARED.length)}`
+    : path;
+
+// The pods run as the image's `er` user (uid 1001), and a hostPath keeps the
+// host's ownership, so everything the seed puts on the shared volume must be
+// writable by anyone — the jobs write the lake into these directories. On the
+// host stack this is harmless. A file a pod already owns (the TF snapshot
+// `train` appended to, on a re-run) is left as the pod made it.
+const share = (path, mode) => {
+  try {
+    chmodSync(path, mode);
+  } catch (error) {
+    if (error?.code !== "EPERM") throw error;
+  }
+};
 
 const log = (message) => console.log(`==> ${message}`);
 
@@ -62,13 +94,22 @@ async function api(method, path, body, { raw = false } = {}) {
 }
 
 // ---------------------------------------------------------------- workspace
-for (const dir of [CONFIG_DIR, DROP_DIR, LAKE_DIR, ENGINE_DIR]) {
+// The lake's catalog. A DuckDB file by default, beside its data. A tier that
+// runs jobs in other processes than its reads passes a Postgres catalog in
+// `ER_SEED_LAKE_CATALOG` instead (`postgres:<conninfo>`, the form DuckLake
+// attaches): on a file catalog a read and a run lock each other out and the run
+// fails with `open lake: database error` (#1742). The data stays on disk.
+const LAKE_CATALOG = process.env.ER_SEED_LAKE_CATALOG ?? server(join(LAKE_DIR, "catalog.ducklake"));
+
+for (const dir of [CONFIG_DIR, DROP_DIR, LAKE_DIR, join(LAKE_DIR, "data"), ENGINE_DIR]) {
   mkdirSync(dir, { recursive: true });
+  share(dir, 0o777);
 }
 
 const configPath = join(CONFIG_DIR, `${ORG}.yaml`);
 const configYaml = readFileSync(join(REPO, "rust/crates/er-cli/tests/fixtures/test.yaml"), "utf8");
 writeFileSync(configPath, configYaml);
+share(configPath, 0o666);
 
 const modelPath = join(ENGINE_DIR, "model_test_v1.json");
 const tfPath = join(ENGINE_DIR, "model_test_v1.tf.csv");
@@ -76,12 +117,12 @@ const lexiconPath = join(ENGINE_DIR, "nickname_variants.csv");
 copyFileSync(join(REPO, "fixtures/static/model_test_v1.json"), modelPath);
 copyFileSync(join(REPO, "fixtures/static/model_test_v1.tf.csv"), tfPath);
 copyFileSync(join(REPO, "rust/crates/er-cli/tests/fixtures/nickname_variants.csv"), lexiconPath);
+for (const file of [modelPath, tfPath, lexiconPath]) share(file, 0o666);
 
 for (const source of SOURCES) {
-  copyFileSync(
-    join(REPO, `fixtures/static/base_10/base/${source}.csv`),
-    join(DROP_DIR, `${source}.csv`),
-  );
+  const dropped = join(DROP_DIR, `${source}.csv`);
+  copyFileSync(join(REPO, `fixtures/static/base_10/base/${source}.csv`), dropped);
+  share(dropped, 0o666);
 }
 
 // A second delivery, staged for the SPECS rather than for the seed run.
@@ -111,15 +152,15 @@ log(`workspace ready under ${STATE}`);
 // follow-up; until it is guarded, this is the invariant a caller has to keep.
 await api("POST", "/v1/orgs", {
   name: ORG,
-  config_path: configPath,
-  drop_root: DROP_DIR,
+  config_path: server(configPath),
+  drop_root: server(DROP_DIR),
   env: {
-    ER_CONFIG_PATH: configPath,
-    ER_LAKE_CATALOG: join(LAKE_DIR, "catalog.ducklake"),
-    ER_LAKE_DATA_PATH: join(LAKE_DIR, "data"),
-    ER_MODEL_PATH: modelPath,
-    ER_TF_PATH: tfPath,
-    ER_LEXICON_PATH: lexiconPath,
+    ER_CONFIG_PATH: server(configPath),
+    ER_LAKE_CATALOG: LAKE_CATALOG,
+    ER_LAKE_DATA_PATH: server(join(LAKE_DIR, "data")),
+    ER_MODEL_PATH: server(modelPath),
+    ER_TF_PATH: server(tfPath),
+    ER_LEXICON_PATH: server(lexiconPath),
     ER_MODEL_VERSION: "v0001",
     ER_TF_SNAPSHOT_ID: "01JWMDTFSNAP00000000000001",
   },
@@ -155,10 +196,73 @@ const keysPath = join(STATE, "keys.json");
 writeFileSync(keysPath, `${JSON.stringify({ org: ORG, keys }, null, 2)}\n`);
 log(`minted ${String(Object.keys(keys).length)} api keys -> .state/keys.json`);
 
+// --------------------------------------------------------------------- wait
+// The full vocabulary is queued, dispatching, running, succeeded, failed,
+// canceling, canceled (entities/job/entity.yaml). Waiting is defined as "not
+// terminal" rather than listing the in-flight states, so a new intermediate
+// state cannot make this loop exit early and declare success.
+const TERMINAL = new Set(["succeeded", "failed", "canceled"]);
+
+// How long every unfinished job may sit `queued`, with nothing changing, before
+// the wait says why. On a stack with an executor a queued job is claimed
+// within one dispatcher poll; on the host dev stack nothing ever claims one
+// (#645), and the old fifteen-minute timeout reported that as slowness.
+const UNCLAIMED_MS = 120_000;
+
+/** Wait until every job on the dataset is terminal; throw if any failed. */
+async function settle(what) {
+  const deadlineMs = Date.now() + 15 * 60 * 1000;
+  let seen = "";
+  let changedAt = Date.now();
+  for (;;) {
+    // `{ "jobs": [...] }`, not `items` — list_jobs wraps under its own key.
+    const jobs = (await api("GET", `/v1/orgs/${ORG}/datasets/${DS}/jobs`)).jobs ?? [];
+    const pending = jobs.filter((job) => !TERMINAL.has(job.state));
+    if (jobs.length > 0 && pending.length === 0) {
+      const failed = jobs.filter((job) => job.state === "failed");
+      if (failed.length > 0) {
+        const detail = failed
+          .map((job) => `${job.kind}: ${job.error_class ?? "?"} ${job.error_detail ?? ""}`)
+          .join("\n  ");
+        throw new Error(`${what} did not succeed:\n  ${detail}`);
+      }
+      return jobs;
+    }
+    const now = JSON.stringify(jobs.map((job) => [job.id, job.state]));
+    if (now !== seen) {
+      seen = now;
+      changedAt = Date.now();
+    }
+    if (
+      pending.length > 0 &&
+      pending.every((job) => job.state === "queued") &&
+      Date.now() - changedAt > UNCLAIMED_MS
+    ) {
+      throw new Error(
+        `${what}: nothing has claimed a job in ${String(UNCLAIMED_MS / 1000)}s ` +
+          `(${pending.map((job) => `${job.kind}:queued`).join(", ")}). This stack has no ` +
+          "executor — since #645 jobs run only as Kubernetes Jobs, so the host dev stack " +
+          "(make frontend-dev) cannot settle a seed. Run the tier on kind: " +
+          "make frontend-fullstack (#1761).",
+      );
+    }
+    if (Date.now() > deadlineMs) {
+      throw new Error(
+        `${what}: jobs did not settle in 15 minutes: ${JSON.stringify(
+          jobs.map((job) => ({ kind: job.kind, state: job.state })),
+        )}`,
+      );
+    }
+    const waiting = pending.map((job) => `${job.kind}:${job.state}`).join(", ");
+    log(`waiting for ${String(pending.length)} job(s): ${waiting || "queue to appear"}`);
+    await new Promise((done) => setTimeout(done, 3000));
+  }
+}
+
 // ------------------------------------------------------------------- corpus
 //
-// The first resolve runs through the `er` CLI rather than the control plane,
-// and the ordering is forced rather than chosen.
+// The first resolve is an operator `run_all_full`, submitted before any config
+// is published, and the ordering is forced rather than chosen.
 //
 // Publishing a config is tier C on a first version, so it enqueues a `train`
 // AND a `run_all_full`. That rebuild is publish-triggered, which means W0.3 sets
@@ -168,53 +272,22 @@ log(`minted ${String(Object.keys(keys).length)} api keys -> .state/keys.json`);
 // just as closed: `POST /imports` is the route that does ingest, and
 // `delivery_preconditions` refuses it until a config is already published.
 //
-// So something has to put a corpus in the lake before the first publish, and
-// the CLI is the only thing that can. Afterwards the publish-triggered rebuild
-// has data, succeeds, and leaves the `jobs`/`runs` rows the UI reads.
-const cli = spawnSync(
-  "cargo",
-  [
-    "run",
-    "-q",
-    "-p",
-    "er-cli",
-    "--bin",
-    "er",
-    "--",
-    "--catalog",
-    join(LAKE_DIR, "catalog.ducklake"),
-    "--data-path",
-    join(LAKE_DIR, "data"),
-    "--config",
-    configPath,
-    "run-all",
-    "--drop",
-    DROP_DIR,
-    "--lexicon",
-    lexiconPath,
-    "--model",
-    modelPath,
-    "--tf",
-    tfPath,
-    "--model-version",
-    "v0001",
-    "--tf-snapshot-id",
-    "01JWMDTFSNAP00000000000001",
-    "--run-id",
-    "seed-base",
-  ],
-  { cwd: join(REPO, "rust"), stdio: "inherit", env: process.env },
-);
-if (cli.status !== 0) {
-  throw new Error(`er run-all exited ${String(cli.status)}`);
-}
+// An operator-submitted `run_all_full` is not publish-triggered, so it ingests
+// the org's `drop_root` — exactly what the kind probe's pipeline phase submits
+// (scripts/check_kind.sh). This used to be `cargo run -p er-cli -- run-all`
+// against the lake files on the host, which needed a Rust build on the host
+// and a lake path both sides could open; through the job route it is the
+// product's own path, and the host needs neither.
+await api("POST", `/v1/orgs/${ORG}/datasets/${DS}/jobs`, { kind: "run_all_full" });
+log("submitted the corpus run (run_all_full over base_10)");
+await settle("the corpus run");
 log("base_10 resolved into the lake");
 
 // ------------------------------------------------------------------- config
 // Publishing is what makes the config ACTIVE, which the upload path and the
 // config studio both require. Tier C on a first version, so it enqueues a
 // `train` alongside the `run_all_full` rebuild — both of which now have the
-// corpus the CLI just resolved.
+// corpus the first run resolved.
 const created = await api("POST", `/v1/orgs/${ORG}/datasets/${DS}/config/versions`, {
   yaml: configYaml,
 });
@@ -225,38 +298,7 @@ if (typeof version !== "number") {
 await api("POST", `/v1/orgs/${ORG}/datasets/${DS}/config/versions/${String(version)}/publish`, {});
 log(`config v${String(version)} published (enqueued the first run)`);
 
-// --------------------------------------------------------------------- wait
-// The full vocabulary is queued, dispatching, running, succeeded, failed,
-// canceling, canceled (entities/job/entity.yaml). Waiting is defined as "not
-// terminal" rather than listing the in-flight states, so a new intermediate
-// state cannot make this loop exit early and declare success.
-const TERMINAL = new Set(["succeeded", "failed", "canceled"]);
-const deadlineMs = Date.now() + 15 * 60 * 1000;
-let jobs = [];
-for (;;) {
-  // `{ "jobs": [...] }`, not `items` — list_jobs wraps under its own key.
-  jobs = (await api("GET", `/v1/orgs/${ORG}/datasets/${DS}/jobs`)).jobs ?? [];
-  const pending = jobs.filter((job) => !TERMINAL.has(job.state));
-  if (jobs.length > 0 && pending.length === 0) break;
-  if (Date.now() > deadlineMs) {
-    throw new Error(
-      `jobs did not settle in 15 minutes: ${JSON.stringify(
-        jobs.map((job) => ({ kind: job.kind, state: job.state })),
-      )}`,
-    );
-  }
-  const waiting = pending.map((job) => `${job.kind}:${job.state}`).join(", ");
-  log(`waiting for ${String(pending.length)} job(s): ${waiting || "queue to appear"}`);
-  await new Promise((done) => setTimeout(done, 3000));
-}
-
-const failed = jobs.filter((job) => job.state === "failed");
-if (failed.length > 0) {
-  const detail = failed
-    .map((job) => `${job.kind}: ${job.error_class ?? "?"} ${job.error_detail ?? ""}`)
-    .join("\n  ");
-  throw new Error(`the seed run did not succeed:\n  ${detail}`);
-}
+const jobs = await settle("the seed run");
 log(`${String(jobs.length)} job(s) succeeded`);
 
 // -------------------------------------------------------------- bff identities

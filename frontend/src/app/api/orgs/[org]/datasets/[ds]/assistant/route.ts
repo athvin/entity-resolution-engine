@@ -1,6 +1,7 @@
-import Anthropic from "@anthropic-ai/sdk";
+import type Anthropic from "@anthropic-ai/sdk";
 import { z } from "zod";
 
+import { modelClient } from "@/lib/ai/client";
 import { resolveAiConfig } from "@/lib/ai/config";
 import { allowedActions, canBeOfferedActions, type Role } from "@/lib/agent-actions/gate";
 import { parseProposals } from "@/lib/agent-actions/propose";
@@ -41,7 +42,8 @@ export async function POST(
     const access = await requireDatasetAccess(org, ds, "viewer");
     // Per-org (V5) rather than process-wide: the key, the endpoint and the
     // model all come from the tenant's settings when it has any, and the
-    // deployment's env otherwise. The 503 now says WHICH of "switched off for
+    // deployment's env otherwise — the first-party API on its key, or Claude
+    // on Amazon Bedrock on the pod's AWS identity (#1812). The 503 now says WHICH of "switched off for
     // this tenant" and "never configured here" it is, because only one of them
     // is something the reader can act on.
     const ai = await resolveAiConfig(access, "assistant");
@@ -63,10 +65,7 @@ export async function POST(
     const role: Role = access.role;
     const mayPropose = canBeOfferedActions(role);
 
-    const client = new Anthropic({
-      apiKey: ai.apiKey,
-      ...(ai.baseUrl ? { baseURL: ai.baseUrl } : {}),
-    });
+    const client = modelClient(ai);
     const model = ai.model;
     const history: Anthropic.MessageParam[] = parsed.data.messages.map((message) => ({
       role: message.role,

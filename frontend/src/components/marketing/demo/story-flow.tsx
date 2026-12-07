@@ -382,13 +382,13 @@ export function StoryFlow({
             <Button
               variant="ghost"
               disabled={!ready || reduced}
-              aria-label={paused ? "Resume pipeline" : "Pause pipeline"}
               onClick={() => {
                 onPause(!paused);
               }}
             >
               {paused || reduced ? <Play aria-hidden="true" /> : <Pause aria-hidden="true" />}
               {reduced ? "Still view" : paused ? "Resume" : "Pause"}
+              <span className="sr-only">{reduced ? " of the pipeline" : " pipeline"}</span>
             </Button>
           </div>
           {/* The set piece: the trail's four steps stay in normal flow as its

@@ -91,8 +91,8 @@ export function AiSettingsView({
       <CardContent className="flex flex-col gap-5">
         {!settings.deployment_has_key && !settings.key_set ? (
           <p className="text-muted-foreground text-sm" data-testid="ai-no-deployment-key">
-            This deployment has no model key, so AI is unavailable to every tenant until one is
-            configured — or until this tenant brings its own below.
+            This deployment has no model provider configured, so AI is unavailable to every tenant
+            until one is — or until this tenant brings its own key below.
           </p>
         ) : null}
 

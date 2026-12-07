@@ -1,4 +1,6 @@
 import type { TourKind } from "@/lib/domain/onboarding";
+import { FOUNDER_TOUR } from "./tours/founder";
+import { MEMBER_TOUR } from "./tours/member";
 import type { TourDefinition } from "./types";
 
 /**
@@ -37,9 +39,13 @@ export const ENGINE_CHECK_TOUR: TourDefinition = {
   ],
 };
 
+/** The tours every deployment can run, keyed by the first-run kind they
+ * serve (`tourForKind` looks them up by that id). */
+export const KIND_TOURS: readonly TourDefinition[] = [FOUNDER_TOUR, MEMBER_TOUR];
+
 /** The tours this deployment can run, by id. */
 export function tourRegistry(options: { fixtures: boolean }): ReadonlyMap<string, TourDefinition> {
-  const tours: TourDefinition[] = [];
+  const tours: TourDefinition[] = [...KIND_TOURS];
   if (options.fixtures) tours.push(ENGINE_CHECK_TOUR);
   return new Map(tours.map((tour) => [tour.id, tour]));
 }
@@ -48,10 +54,10 @@ export function tourRegistry(options: { fixtures: boolean }): ReadonlyMap<string
  * Which registered tour a kind of first-run offers (#1404), or `null` while
  * there is none, in which case nothing is offered for that kind at all.
  *
- * The founder tour (#1406) and the member tour (#1407) register as `founder`
- * and `member`. Until they exist, a deployment with tours switched on offers
- * nothing; beside the test fixtures both kinds fall back to the engine-check
- * tour, so the offer, the replay and the stored progress can be exercised.
+ * The founder tour (#1406) registers as `founder` and the member tour (#1407)
+ * as `member`. The engine-check fallback is kept for a kind added later with
+ * no tour yet: beside the test fixtures it stands in, and elsewhere such a
+ * kind offers nothing.
  */
 export function tourForKind(
   kind: TourKind,

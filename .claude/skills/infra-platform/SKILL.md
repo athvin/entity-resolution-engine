@@ -48,8 +48,9 @@ one role/association per binding; the trust pins cluster ARN, namespace and
 ServiceAccount. Prefixes must not overlap. The executor chooses the account
 from the claimed task's org, never from job params or tenant env.
 
-The shared `er-runner` fallback has only bucket-location access, so unenrolled
-orgs keep local/EFS execution without acquiring AWS data permissions. Enrollment
+The shared `er-runner` fallback has no lake data access, only bucket location,
+so unenrolled orgs keep local/EFS execution without acquiring AWS data
+permissions. Enrollment
 is an infrastructure change: its prefix must agree with provisioning's data
 path, Terraform must apply, and the chart must deploy before S3 use. The
 registry-only CI detector test prevents a Helm-only deployment of an IAM change.
@@ -66,6 +67,19 @@ put/get/list/delete and root listing, then removes its Jobs and ConfigMaps.
 Only fixed synthetic markers are written. They remain present so a faster probe
 cannot make a foreign object disappear and disguise a read grant as AccessDenied;
 overwritten versions expire through the lake’s noncurrent-version lifecycle. Record the run in the PR ledger.
+
+## Assuming a customer's role is one statement, on three roles
+
+An S3 connection is read by assuming the customer's role with its external id,
+from er-api (the test), the dispatcher (ingress) and a runner (delivery). Each
+of those roles carries the same inline `assume-customer-roles` policy from
+`envs/<env>/pod_identity.tf`, and nothing else for it: `sts:AssumeRole` on a
+role in another account (`aws:ResourceAccount` excludes this one), only with an
+`sts:ExternalId`. The customer trusts the account root narrowed by
+`aws:PrincipalArn` to `role/er-<env>-*`, which the chart derives and er-api
+serves. So a new process that reads a customer's bucket gets that policy on its
+own role. It must not get a broader grant, and the customer's trust policy
+must not need to change.
 
 ## EKS Auto Mode — there are no node groups
 
@@ -327,6 +341,10 @@ Treat both as scheduled debt. The policy rationale and the retirement checklist:
 [references/iam-and-exceptions.md](references/iam-and-exceptions.md).
 
 ## Common workflows
+
+**Enable website and account email.** Use the
+[contact email procedure](references/contact-email.md) for Workspace inboxes,
+SES activation, verified delivery, and recovery.
 
 **A workload needs to read a bucket or a secret.** A role trusting
 `pods.eks.amazonaws.com`, an `aws_eks_pod_identity_association` for its

@@ -60,6 +60,16 @@ erserver:
   # The account the per-tenant export reader roles live in (#1240); the chart
   # builds their ARNs from it and tenant-runners.json.
   awsAccountId: "797781631727"
+  # #1662: who an S3 connection's role must trust. The chart derives the
+  # `aws:PrincipalArn` pattern its trust policy narrows this account's root to,
+  # arn:aws:iam::<awsAccountId>:role/er-<environment>-*, and sets it as
+  # ER_CONNECTION_PRINCIPAL_ARN_LIKE; er-api serves it at
+  # GET …/connections/aws-principal. Derived rather than written out, so a prod
+  # install cannot advertise dev's roles. Disabled renders no variable, and the
+  # route answers 503 instead of guessing an account. The roles it names hold
+  # the AssumeRole grant in envs/{dev,prod}/pod_identity.tf.
+  connectionPrincipal:
+    enabled: true
   # s3://{lake.bucket}/{lake.prefix}/{ns}/ — §7.3's nonprod layout. prefix
   # defaults to dev/{developer}.
   lake:
@@ -75,13 +85,51 @@ erserver:
     # leaves POST /v1/email answering 503, which the BFF's relay treats as
     # "not configured" and falls back from.
     backend: "" # ER_MAIL_BACKEND: ses | log | off
+    apiBackend: "" # override ER_MAIL_BACKEND only for the web API
     from: "" # ER_MAIL_FROM; required by `ses`, which disables itself without it
     configurationSet: "" # ER_MAIL_CONFIGURATION_SET; terraform output ses_configuration_set_name
+    accountReplyTo: "" # ER_MAIL_ACCOUNT_REPLY_TO on invites and password resets
+    contactQueueUrl: "" # production contact_delivery_queue_url Terraform output
   # #994: redirect URIs a delegated Salesforce writeback authorization may
   # return to, comma-separated (ER_SF_OAUTH_REDIRECT_URIS). Each must also be
   # a Callback URL on the tenant's connected app. Empty leaves
   # POST …/connections/{id}/writeback-authorization answering 503.
   salesforceOAuthRedirectUris: ""
+  # The self-serve provisioning profile (#1722): `ER_PROVISION_*` variable ->
+  # value, rendered onto er-api AND the dispatcher, which both read it — er-api
+  # to answer `POST /v1/orgs` with a name alone, the dispatcher because the
+  # `provision` job's `create_catalog` picks the starter from its OWN profile.
+  # Empty renders nothing, and `POST /v1/orgs` with a name alone answers 503,
+  # which is every deployed environment today. Only `ER_PROVISION_*` keys are
+  # accepted (`er-platform.provisionEnv` fails the render on anything else), so
+  # this cannot become a back door for arbitrary env. The variable set is
+  # #1722's; kind's full-stack tier sets one (values-kind-fullstack.yaml).
+  provision: {}
+
+# The model provider behind every AI feature (#1814; the code is #1812). With
+# `bedrock`, the deployment's AI runs on Claude on Amazon Bedrock and signs with
+# the pod's EKS Pod Identity, so no API key is involved:
+#   er-api, er-dispatcher  ER_AI_PROVIDER, ER_AI_BEDROCK_MODEL
+#   er-web                 ERWEB_AI_PROVIDER, ERWEB_ASSISTANT_MODEL, ERWEB_ENRICH_MODEL
+# An org that brought its own Anthropic key keeps the first-party API.
+#
+# Set here, not per environment, because dev `ci` and prod `app` both run on it
+# and both have what it needs: the invoke grant on er-api and the runners
+# (envs/{dev,prod}/bedrock.tf) and the account's model agreements
+# (envs/core/bedrock.tf). AWS_REGION is not set here. The Pod Identity webhook
+# injects it into every associated container, and it must be the region those
+# grants name.
+#
+# A developer namespace inherits `bedrock` too, and gets a credential only if it
+# is listed in envs/dev's `er_api_pod_namespaces`. Unlisted, its AI calls are
+# refused, which matches "AI disabled" there. The kind profile sets `provider`
+# empty, which renders none of these variables and leaves each process on its
+# own default.
+ai:
+  provider: bedrock
+  # A Bedrock inference-profile id; it must have an agreement in
+  # envs/core/bedrock.tf's `bedrock_agreement_model_ids`.
+  model: us.anthropic.claude-opus-5-5
 
 # #667: `er-server cost-roll` daily — runner cost attributed from the CUR by
 # instance id, stored in run_costs/compute_rates, five scalars to the ER/Cost
@@ -135,6 +183,13 @@ color:
 
 api:
   replicas: 1
+  service:
+    # A node port for the `er-api` Service. Unset, it is ClusterIP, as in every
+    # deployed environment (er-api is on no load balancer, §4.1). Only kind's
+    # full-stack tier sets it, where the cluster config maps the node port to a
+    # loopback port on the host so the host's BFF and Playwright can reach it
+    # without a `kubectl port-forward` (values-kind-fullstack.yaml).
+    nodePort: null
   resources:
     # Defensive, per §2/§18.10: the read path attaches the *tenant's* DuckDB
     # env, so API memory must cover ER_DUCKDB_MEMORY_LIMIT in the tenant env
@@ -247,10 +302,12 @@ executor:
   # `make cluster-objects` because PriorityClass is cluster-scoped). Phase 2
   # renders `scheduled` into every template; the per-trigger choice
   # (interactive for UI "Run now", maintenance for lake_maintain) is Phase 3.
-  # Faults exec-task injects, for `check-kind` phase 7 ONLY (#814): a comma
-  # list, today just `drop_finish` (report nothing through the attempt
-  # channel, leaving the verdict to the termination record). Empty everywhere
-  # else; the probe sets it for one phase and restores it.
+  # Faults for the kind probe ONLY, a comma list. Empty everywhere else; the
+  # probe sets one for one phase and restores it.
+  #   drop_finish  phase 7 (#814): exec-task reports nothing through the
+  #                attempt channel, leaving the verdict to the termination record
+  #   hold_start   phase 6b (#1579): the task pod sleeps 120s before exec-task
+  #                starts, so a dispatcher restart has a live Job to adopt
   probeFaults: ""
   priorityClass:
     interactive: er-task-interactive
@@ -277,6 +334,7 @@ tenantMigrate:
     schedule: "17 4 * * *"
 
 web:
+  contactIntakeEnabled: false
   # `enabled: false` (the kind profile) drops the er-web container, its
   # Service and the drizzle hook: the kind probe exercises the orchestration
   # stack, and building the web image for a throwaway cluster buys nothing.

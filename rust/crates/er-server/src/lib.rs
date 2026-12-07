@@ -32,10 +32,13 @@
 
 pub mod ai_review;
 pub mod api_check;
+pub mod bedrock;
 pub mod bindings;
 pub mod config_assist;
 pub mod config_check;
 pub mod connections;
+/// Durable delivery for messages received through the website.
+pub mod contact;
 pub mod cost_aws;
 pub mod cost_roll;
 pub mod cron;
@@ -139,6 +142,7 @@ pub struct AppState {
     /// `POST /v1/email` then answers 503, exactly as an environment with no mail
     /// backend does.
     mail: Arc<mail::Mailer>,
+    contact_queue_url: Option<String>,
     /// The `POST /v1/orgs/{org}/datasets/{ds}/imports` body cap, enforced both as the route's
     /// body limit and while the part streams. Defaults to
     /// [`DEFAULT_MAX_IMPORT_BYTES`]; configurable so an operator can tighten it
@@ -169,12 +173,19 @@ pub struct AppState {
     /// this process runs as a pod. `None` leaves the attempt channel
     /// fallback-token-only, exactly as before.
     sa_verifier: Option<Arc<satoken::Verifier>>,
-    /// The deployment's model key (`ER_ANTHROPIC_API_KEY`), handed to an
-    /// `ai_review` pod in its work order and to nothing else (#1613). `None`
-    /// when the deployment holds none — the job's `prepare` then fails naming
-    /// the variable. On the state rather than read in the handler for the
-    /// reason `provision` is: a test has to set it.
+    /// The deployment's model provider (#1613, #1812): the first-party API
+    /// on `ER_ANTHROPIC_API_KEY`, whose key is handed to an `ai_review` pod in
+    /// its work order and to nothing else, or Amazon Bedrock on this
+    /// process's AWS identity, which hands the pod only where and what to
+    /// invoke. `None` when the deployment has none — the job's `prepare` then
+    /// fails naming what to set. On the state rather than read in the handler
+    /// for the reason `provision` is: a test has to set it.
     anthropic: Option<ai_review::Deployment>,
+    /// Set when `ER_AI_PROVIDER` is configured wrongly (an unknown provider,
+    /// Bedrock without a region), so a 503 names what is missing instead of
+    /// a key a Bedrock deployment does not need. Kept apart from `None` for
+    /// `provision_error`'s reason.
+    ai_misconfigured: Option<String>,
     /// The AWS principal an S3 connection's role must trust (#1662), from
     /// `ER_CONNECTION_PRINCIPAL_ARN_LIKE`. `Ok(None)` when the deployment
     /// configures none and `Err` when it configures one wrongly: both answer
@@ -192,6 +203,7 @@ impl AppState {
             store: Arc::new(Mutex::new(JobStore::default())),
             dsn: None,
             mail: Arc::new(mail::Mailer::off()),
+            contact_queue_url: None,
             max_import_bytes: DEFAULT_MAX_IMPORT_BYTES,
             sf_redirect_uris: Vec::new(),
             purge_grace_seconds: crate::purge::grace_seconds(),
@@ -200,6 +212,7 @@ impl AppState {
             sa_verifier: None,
             duckfleet_reads: None,
             anthropic: None,
+            ai_misconfigured: None,
             aws_principal: Ok(None),
         }
     }
@@ -214,6 +227,7 @@ impl AppState {
             store: Arc::new(Mutex::new(JobStore::default())),
             dsn: Some(dsn),
             mail: Arc::new(mail::Mailer::off()),
+            contact_queue_url: None,
             max_import_bytes: DEFAULT_MAX_IMPORT_BYTES,
             sf_redirect_uris: Vec::new(),
             purge_grace_seconds: crate::purge::grace_seconds(),
@@ -222,6 +236,7 @@ impl AppState {
             sa_verifier: None,
             duckfleet_reads: None,
             anthropic: None,
+            ai_misconfigured: None,
             aws_principal: Ok(None),
         }
     }
@@ -271,11 +286,49 @@ impl AppState {
         self
     }
 
-    /// The deployment's model key for unattended AI work (#1613).
+    /// The deployment's model provider for AI work (#1613, #1812).
     #[must_use]
     pub fn with_anthropic(mut self, deployment: Option<ai_review::Deployment>) -> Self {
         self.anthropic = deployment;
+        self.ai_misconfigured = None;
         self
+    }
+
+    /// The deployment's model provider as [`ai_review::Deployment::from_env`]
+    /// read it: `Err` records the misconfiguration so a 503 can name it.
+    #[must_use]
+    pub fn with_ai(mut self, deployment: Result<Option<ai_review::Deployment>, String>) -> Self {
+        match deployment {
+            Ok(d) => {
+                self.anthropic = d;
+                self.ai_misconfigured = None;
+            }
+            Err(why) => {
+                self.anthropic = None;
+                self.ai_misconfigured = Some(why);
+            }
+        }
+        self
+    }
+
+    /// Why a proposal carries no model reading when no provider reaches the
+    /// server: a misconfigured deployment says so; anything else is the
+    /// missing key it always was (`no_key` on the wire either way).
+    fn ai_skipped(&self, settings: &pg::AiSettings) -> source_analysis::Skipped {
+        if !settings.own_key && self.ai_misconfigured.is_some() {
+            source_analysis::Skipped::Unconfigured
+        } else {
+            source_analysis::Skipped::NoKey
+        }
+    }
+
+    /// Why no deployment provider is available, in words a 503 can carry:
+    /// the misconfiguration when there is one, else the missing key.
+    fn ai_unavailable(&self) -> String {
+        self.ai_misconfigured.as_ref().map_or_else(
+            || ai_review::NO_KEY.to_string(),
+            |why| format!("the deployment's AI provider is misconfigured: {why}"),
+        )
     }
 
     /// The AWS principal an S3 connection's role must trust (#1662).
@@ -1024,6 +1077,10 @@ struct DatasetView {
     entity_type: String,
     state: String,
     active_config_version: Option<i64>,
+    /// True for the founder tour's sample dataset (#1787): its records are
+    /// left out of the org's record allowance, up to the bundled sample's
+    /// size. Set at creation by the operator only.
+    sample: bool,
     created_at: String,
     updated_at: String,
 }
@@ -1722,6 +1779,9 @@ async fn send_email(
     if let Err(e) = operator_only(&principal) {
         return e.into_response();
     }
+    if body.template == "website_contact" {
+        return contact::queue_website_contact(&state, body.params).await;
+    }
     if body.to.trim().is_empty() {
         return (
             StatusCode::UNPROCESSABLE_ENTITY,
@@ -1741,13 +1801,12 @@ async fn send_email(
             Json(json!({ "detail": e.to_string() })),
         )
             .into_response(),
-        Err(e @ mail::MailError::Transport { .. }) => {
+        Err(mail::MailError::Transport { .. }) => {
             // The recipient is deliberately absent from the log line: this runs
             // for password resets, so the address is the one thing worth not
             // writing down on every transport hiccup.
             tracing::error!(
                 er.template = %body.template,
-                error = %errfmt::chain(&e),
                 "the email transport failed"
             );
             (
@@ -1975,6 +2034,7 @@ impl From<&pg::DatasetDetail> for DatasetView {
             entity_type: d.entity_type.clone(),
             state: d.state.clone(),
             active_config_version: d.active_config_version,
+            sample: d.sample,
             created_at: d.created_at.clone(),
             updated_at: d.updated_at.clone(),
         }
@@ -2050,6 +2110,11 @@ struct DatasetIn {
     s3_ingest_bucket: Option<String>,
     #[serde(default)]
     s3_ingest_prefix: Option<String>,
+    /// `true` makes this the founder tour's sample dataset (#1787), whose
+    /// records stay out of the allowance up to `SAMPLE_RECORDS`. Operator
+    /// only, and only here: no route sets or clears it afterwards.
+    #[serde(default)]
+    sample: Option<bool>,
 }
 
 /// Admin+ (operator for a bring-your-own `config_path`): create a dataset
@@ -2059,7 +2124,9 @@ struct DatasetIn {
 /// 202 with the `dataset_provision` job to poll; the dataset is usable once that
 /// job succeeds. Supplying `config_path` (and the lake `env`, `drop_root` and
 /// S3 fields) points the dataset at operator-managed paths and needs the
-/// operator token; a tenant key sending them is refused.
+/// operator token; a tenant key sending them is refused. So does `sample:
+/// true` (#1787): a sample dataset's records are free up to the bundled
+/// sample's size, so a tenant able to flag one could mint free records.
 async fn create_dataset(
     principal: Principal,
     State(state): State<AppState>,
@@ -2070,7 +2137,8 @@ async fn create_dataset(
     // point a dataset at arbitrary paths, which is operator power. The
     // auto-provisioning path derives everything, so a tenant admin may use it
     // — it is the create-dataset wizard's whole mechanism.
-    if body.config_path.is_some() {
+    let sample = body.sample == Some(true);
+    if body.config_path.is_some() || sample {
         if let Err(e) = operator_only(&principal) {
             return e.into_response();
         }
@@ -2185,6 +2253,9 @@ async fn create_dataset(
         {
             return pg_err(e);
         }
+        if sample && let Err(e) = pg::mark_sample(&client, &ds_id, &org_row.id).await {
+            return pg_err(e);
+        }
         let version = match pg::create_config_version(
             &client,
             &org_row.id,
@@ -2232,7 +2303,12 @@ async fn create_dataset(
             Some(&org),
             Some(&body.name),
             "dataset.provision",
-            &json!({ "dataset": body.name, "entity_type": entity_type, "job_id": job.id }),
+            &json!({
+                "dataset": body.name,
+                "entity_type": entity_type,
+                "job_id": job.id,
+                "sample": sample,
+            }),
         )
         .await;
         return (
@@ -2292,13 +2368,32 @@ async fn create_dataset(
     .await
     {
         Ok(true) => {
+            // The row is this request's own (`ensure` inserted it), so its id
+            // read back by name is the one to flag.
+            if sample {
+                let flagged = match pg::get_dataset(&client, &org_row.id, &body.name).await {
+                    Ok(Some(d)) => pg::mark_sample(&client, &d.id, &org_row.id).await,
+                    Ok(None) => Ok(false),
+                    Err(e) => Err(e),
+                };
+                match flagged {
+                    Ok(true) => {}
+                    Ok(false) => {
+                        return detail_err(
+                            StatusCode::INTERNAL_SERVER_ERROR,
+                            "the dataset was created but could not be flagged as a sample",
+                        );
+                    }
+                    Err(e) => return pg_err(e),
+                }
+            }
             let _ = pg::audit(
                 &client,
                 &principal.actor,
                 Some(&org),
                 Some(&body.name),
                 "dataset.create",
-                &json!({ "dataset": body.name, "entity_type": entity_type }),
+                &json!({ "dataset": body.name, "entity_type": entity_type, "sample": sample }),
             )
             .await;
             (
@@ -2348,7 +2443,10 @@ async fn get_dataset_route(
     }
 }
 
+/// Unknown fields are refused, not ignored: a `{"sample": true}` here is a
+/// 422, so nobody can mistake a silent no-op for a flag that took (#1787).
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct DatasetPatch {
     /// The only mutable display field; `null` clears it. The `name` is the
     /// routing handle and never changes.
@@ -7495,6 +7593,9 @@ struct DatasetUsage {
     name: String,
     /// Connected records: standardized source records at `snapshot`.
     records: i64,
+    /// The founder tour's sample (#1787): these records count toward the
+    /// org's `records` only past `SAMPLE_RECORDS`, org-wide.
+    sample: bool,
     /// The lake snapshot counted; null for a dataset with no lake yet.
     snapshot: Option<i64>,
 }
@@ -7502,9 +7603,13 @@ struct DatasetUsage {
 /// `GET /v1/orgs/{org}/usage`: the org's consumption of its allowance.
 #[derive(Serialize, utoipa::ToSchema)]
 struct OrgUsage {
-    /// Always `records`: connected records, summed over every dataset.
+    /// Always `records`: connected records, summed over every dataset, less
+    /// `exempt`.
     unit: &'static str,
     records: i64,
+    /// Sample records (#1787) left out of `records`: what the org's sample
+    /// datasets hold, up to `SAMPLE_RECORDS`. Zero without a sample.
+    exempt: i64,
     /// The org's plan: `free` (#1619), or null for an operator-set
     /// allowance or none.
     plan: Option<String>,
@@ -7557,6 +7662,31 @@ pub const FREE_PLAN: &str = "free";
 /// `frontend/src/lib/pricing/config.ts`'s `FREE_PLAN_RECORDS` is the same
 /// figure for the pricing page, and a frontend unit test holds them equal.
 pub const FREE_PLAN_RECORDS: i64 = 200;
+
+/// The founder tour's bundled sample, in records (#1787): what a sample
+/// dataset may hold without it counting against the allowance, ORG-WIDE.
+/// Records past it count, however many sample datasets hold them, so the flag
+/// is worth one sample at most. It is the row count of
+/// `frontend/public/samples/meridian-sample-{person,account}.csv`, and a test
+/// reads those files to keep it so.
+pub const SAMPLE_RECORDS: i64 = 198;
+
+/// Records that count against the allowance, given what an org's ordinary
+/// datasets hold (`regular`) and what its sample datasets hold (`sample`):
+/// the ordinary ones in full, the samples only past `SAMPLE_RECORDS`.
+#[must_use]
+pub fn counted_records(regular: i64, sample: i64) -> i64 {
+    regular.saturating_add(sample.saturating_sub(SAMPLE_RECORDS).max(0))
+}
+
+/// How many counted records adding `add` (ordinary, sample) to `base` would
+/// add: what a delivery into either kind of dataset costs the allowance.
+#[must_use]
+pub fn counted_increase(base: (i64, i64), add: (i64, i64)) -> i64 {
+    let before = counted_records(base.0, base.1);
+    let after = counted_records(base.0.saturating_add(add.0), base.1.saturating_add(add.1));
+    after.saturating_sub(before).max(0)
+}
 
 /// Where a free workspace asks for more. There is no billing, so upgrading is
 /// a conversation: the pricing page's `SALES_URL`.
@@ -7748,9 +7878,61 @@ mod source_priority_tier_tests {
 #[cfg(test)]
 mod allowance_buffer_tests {
     use super::{
-        FREE_PLAN, FREE_PLAN_RECORDS, allowance_refusal_detail, delivery_refusal_detail,
-        plan_refusal_limit, refusal_limit,
+        FREE_PLAN, FREE_PLAN_RECORDS, SAMPLE_RECORDS, allowance_refusal_detail, counted_increase,
+        counted_records, delivery_refusal_detail, plan_refusal_limit, refusal_limit,
     };
+
+    #[test]
+    fn a_sample_is_free_up_to_the_bundled_samples_size_and_no_further() {
+        assert_eq!(counted_records(50, 0), 50);
+        assert_eq!(counted_records(50, SAMPLE_RECORDS), 50);
+        assert_eq!(counted_records(50, SAMPLE_RECORDS + 7), 57);
+        // Org-wide, not per sample dataset: two samples share one exemption.
+        assert_eq!(counted_records(0, 2 * SAMPLE_RECORDS), SAMPLE_RECORDS);
+        assert_eq!(counted_records(i64::MAX, i64::MAX), i64::MAX);
+    }
+
+    #[test]
+    fn a_delivery_costs_what_it_adds_past_the_exemption() {
+        // The tour's own sample, into an empty workspace: nothing counted.
+        assert_eq!(counted_increase((0, 0), (0, SAMPLE_RECORDS)), 0);
+        // Ten more sample records than the bundle: those ten count.
+        assert_eq!(counted_increase((0, 0), (0, SAMPLE_RECORDS + 10)), 10);
+        // A sample already full: every further sample record counts.
+        assert_eq!(counted_increase((0, SAMPLE_RECORDS), (0, 3)), 3);
+        // Part-way: only what passes the bundle counts.
+        assert_eq!(counted_increase((0, SAMPLE_RECORDS - 2), (0, 5)), 3);
+        // Ordinary records always count, whatever the samples hold.
+        assert_eq!(counted_increase((0, SAMPLE_RECORDS), (4, 0)), 4);
+        assert_eq!(counted_increase((10, 0), (4, 2)), 4);
+    }
+
+    /// `SAMPLE_RECORDS` is the founder tour's bundled sample, read from the
+    /// files the browser loads. A bigger sample would otherwise turn its extra
+    /// records into charged ones the tour put there; a smaller one would let a
+    /// sample dataset hold free records the tour never gave it.
+    #[test]
+    fn the_exemption_is_the_bundled_samples_size() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../frontend/public/samples");
+        for kind in ["person", "account"] {
+            let path = dir.join(format!("meridian-sample-{kind}.csv"));
+            let text = std::fs::read_to_string(&path)
+                .unwrap_or_else(|e| panic!("reading {}: {e}", path.display()));
+            let mut reader = csv::Reader::from_reader(text.as_bytes());
+            let mut rows: i64 = 0;
+            for record in reader.records() {
+                record.unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+                rows += 1;
+            }
+            assert_eq!(
+                rows,
+                SAMPLE_RECORDS,
+                "{} has {rows} records",
+                path.display()
+            );
+        }
+    }
 
     #[test]
     fn a_delivery_past_the_free_plan_is_refused_in_the_plans_words() {
@@ -7850,7 +8032,9 @@ mod allowance_buffer_tests {
 
 /// Count every dataset's connected records. A dataset whose lake cannot be
 /// opened — still provisioning, or not yet attached — counts zero and says so
-/// with a null snapshot, rather than failing the whole report.
+/// with a null snapshot, rather than failing the whole report. The org's
+/// `records` leaves out up to `SAMPLE_RECORDS` of its sample datasets'
+/// records (#1787): `counted_records`.
 async fn measure_usage(
     client: &tokio_postgres::Client,
     org_row: &pg::OrgDetail,
@@ -7861,6 +8045,7 @@ async fn measure_usage(
     let mut out = Vec::with_capacity(datasets.len());
     for d in datasets {
         let name = d.name.clone();
+        let sample = d.sample;
         let account = d.entity_type == "account";
         let counted = with_dataset_lake(d, move |session, _| {
             read::connected_records(session, account)
@@ -7877,16 +8062,20 @@ async fn measure_usage(
         out.push(DatasetUsage {
             name,
             records,
+            sample,
             snapshot,
         });
     }
-    let records = out.iter().map(|d| d.records).sum::<i64>();
+    let (regular, samples) = usage_split(&out);
+    let records = counted_records(regular, samples);
+    let exempt = regular.saturating_add(samples).saturating_sub(records);
     let allowance = org_row.record_allowance;
     let plan = org_row.plan.as_deref();
     let limit = allowance.map(|a| plan_refusal_limit(plan, a));
     Ok(OrgUsage {
         unit: "records",
         records,
+        exempt,
         plan: org_row.plan.clone(),
         allowance,
         remaining: allowance.map(|a| (a - records).max(0)),
@@ -7895,6 +8084,19 @@ async fn measure_usage(
         at_limit: limit.is_some_and(|l| records >= l),
         datasets: out,
     })
+}
+
+/// What an org's ordinary datasets hold, and what its sample datasets hold.
+fn usage_split(datasets: &[DatasetUsage]) -> (i64, i64) {
+    datasets
+        .iter()
+        .fold((0_i64, 0_i64), |(regular, sample), d| {
+            if d.sample {
+                (regular, sample.saturating_add(d.records))
+            } else {
+                (regular.saturating_add(d.records), sample)
+            }
+        })
 }
 
 /// The 402 a delivery gets once its org has reached its refusal limit
@@ -8093,6 +8295,10 @@ async fn delivered_keys(
 /// whole, never partly accepted, because it is one immutable file consumed by
 /// one run.
 ///
+/// A sample dataset's new records (#1787) are free until the org's samples
+/// hold `SAMPLE_RECORDS`; past that they count like any other
+/// (`counted_increase`).
+///
 /// Rows bound what the files can add, so the key lookups run only when that
 /// bound passes the limit. Fails open — usage that cannot be measured, or a
 /// file that is not the source's CSV, never blocks a customer's data; the run
@@ -8160,19 +8366,31 @@ pub(crate) async fn allowance_verdict(
             .1
             .extend(keys);
     }
-    let mut in_flight: i64 = 0;
-    let mut with_this: i64 = 0;
+    // New keys, split (ordinary, sample): a sample dataset's are free until
+    // the org's samples hold `SAMPLE_RECORDS` (#1787).
+    let bucket = |acc: &mut (i64, i64), sample: bool, n: i64| {
+        if sample {
+            acc.1 = acc.1.saturating_add(n);
+        } else {
+            acc.0 = acc.0.saturating_add(n);
+        }
+    };
+    let mut pending_add = (0_i64, 0_i64);
+    let mut with_this_add = (0_i64, 0_i64);
     for (id, (dataset, keys)) in &by_dataset {
-        let pending_new = len_i64(keys) - held_keys(dataset, keys).await;
-        in_flight = in_flight.saturating_add(pending_new.max(0));
+        let pending_new = (len_i64(keys) - held_keys(dataset, keys).await).max(0);
+        bucket(&mut pending_add, dataset.sample, pending_new);
         if *id == d.id {
             let all: BTreeSet<String> = keys.union(&own).cloned().collect();
-            let all_new = len_i64(&all) - held_keys(dataset, &all).await;
-            with_this = with_this.saturating_add(all_new.max(0));
+            let all_new = (len_i64(&all) - held_keys(dataset, &all).await).max(0);
+            bucket(&mut with_this_add, dataset.sample, all_new);
         } else {
-            with_this = with_this.saturating_add(pending_new.max(0));
+            bucket(&mut with_this_add, dataset.sample, pending_new);
         }
     }
+    let held = usage_split(&usage.datasets);
+    let in_flight = counted_increase(held, pending_add);
+    let with_this = counted_increase(held, with_this_add);
     let adding = with_this.saturating_sub(in_flight).max(0);
     passes_limit(usage.records, in_flight.saturating_add(adding), limit).then(|| {
         delivery_refusal_detail(
@@ -10735,7 +10953,7 @@ const RESOLVE_SESSIONS_MAX: usize = 32;
 
 /// Whether a resolve session may be kept open between requests: only over a
 /// catalog many processes can hold at once: Postgres, which every deployed lake
-/// uses (`ducklake:postgres:…` from provisioning, or a bare `postgres:`). A DuckDB-file catalog takes a process-wide lock, so a cached session
+/// uses (`postgres:` + the libpq DSN, which is what provisioning writes since #1796; or `ducklake:postgres:`). A DuckDB-file catalog takes a process-wide lock, so a cached session
 /// would shut the run that writes the lake out ("open lake: database error");
 /// such a lake opens per request, as before.
 fn resolve_session_cacheable(env: &Value) -> bool {
@@ -10757,6 +10975,10 @@ mod resolve_session_tests {
         let env = |catalog: &str| serde_json::json!({ "ER_LAKE_CATALOG": catalog });
         assert!(resolve_session_cacheable(&env(
             "postgres:dbname=lake host=pg"
+        )));
+        // What Postgres-mode provisioning writes since #1796.
+        assert!(resolve_session_cacheable(&env(
+            "postgres:postgresql://u:p@pg:5432/er_t_acme?sslmode=require"
         )));
         // What provisioning actually writes. #1476 missed it, so er-dev never
         // cached (#1429).
@@ -16955,8 +17177,10 @@ struct ConnectionIn {
     /// A subset of `ingress`, `egress`; omitted, everything the provider carries.
     #[serde(default)]
     directions: Option<Vec<String>>,
-    /// The provider's non-secret settings. S3: `bucket`, `prefix`, `region`,
-    /// `role_arn` and optionally `external_id` (generated when omitted).
+    /// The provider's non-secret settings. S3: `bucket`, `prefix`, `region` and
+    /// `role_arn`. This system generates the `external_id` and answers it in
+    /// the response; a body that supplies one is refused (422), because an id
+    /// a caller can choose could be another customer's (#1767).
     /// Salesforce takes its settings as the top-level fields below.
     #[serde(default)]
     settings: Option<Value>,
@@ -16988,9 +17212,10 @@ struct ConnectionPatchIn {
     /// connection's bindings.
     #[serde(default)]
     directions: Option<Vec<String>>,
-    /// Replacement provider settings (s3 only), validated whole. An omitted
-    /// `external_id` keeps the current one, because the customer's trust
-    /// policy already names it.
+    /// Replacement provider settings (s3 only), validated whole. The external
+    /// id is kept, because the customer's trust policy names it; a body that
+    /// names `external_id` is refused (422), even with the value held (#1767).
+    /// There is no rotation: a fresh id is a new connection.
     #[serde(default)]
     settings: Option<Value>,
 }
@@ -17723,7 +17948,16 @@ async fn test_connection(
     };
     let outcome = match connections::Provider::parse(&row.provider) {
         Ok(connections::Provider::S3) => match connections::s3_settings_stored(&row.settings) {
-            Ok(settings) => connections::check_s3(&settings).await,
+            // An id a caller chose, or one another connection holds, is
+            // refused before anything leaves the process (#1767).
+            Ok(settings) => match pg::assume_refusal(&client, &settings).await {
+                Ok(Some(refusal)) => connections::CheckOutcome {
+                    ok: false,
+                    detail: refusal,
+                },
+                Ok(None) => connections::check_s3(&settings).await,
+                Err(e) => return pg_err(e),
+            },
             Err(msg) => connections::CheckOutcome {
                 ok: false,
                 detail: format!("the stored settings are invalid: {msg}"),
@@ -20631,8 +20865,9 @@ async fn recommend_review(
             if settings.own_key {
                 "this organization uses its own model key, which reaches the server only \
                  through the web app; call this operation through the public API endpoint"
+                    .to_string()
             } else {
-                "no model key reaches the server on this deployment"
+                state.ai_unavailable()
             },
         );
     };
@@ -20707,10 +20942,7 @@ async fn recommend_review(
         Ok(Ok(pair)) => pair,
         Ok(Err(response)) | Err(response) => return *response,
     };
-    let model = settings
-        .model
-        .clone()
-        .unwrap_or_else(|| er_ai::anthropic::DEFAULT_MODEL.to_string());
+    let model = deployment.model_for(settings.model.as_deref());
     let ai = match ai_review::client(&deployment, &model) {
         Ok(c) => c,
         Err(e) => {
@@ -20722,7 +20954,7 @@ async fn recommend_review(
         Ok(outcome) => outcome,
         Err(e) => {
             tracing::warn!(error = %errfmt::chain(&e), "the recommendation call failed");
-            return detail_err(StatusCode::BAD_GATEWAY, "the model could not be reached");
+            return model_call_failed(&e);
         }
     };
     let (out, usage, abstained) = match outcome {
@@ -21336,6 +21568,21 @@ struct SourceAnalysisOut {
     findings: Vec<read::ProfileFinding>,
 }
 
+/// The answer to an interactive model call that produced nothing: 503 when
+/// the provider refused the deployment's access to the model — a deployment
+/// an operator has to fix, said as such rather than as an outage — and the
+/// 502 every other failure has always been. The provider's own message,
+/// which can name the calling role and the account, is in the log, never here.
+fn model_call_failed(error: &er_ai::anthropic::CallError) -> axum::response::Response {
+    match error {
+        er_ai::anthropic::CallError::AccessRefused { .. } => detail_err(
+            StatusCode::SERVICE_UNAVAILABLE,
+            format!("{error}; an operator grants it"),
+        ),
+        _ => detail_err(StatusCode::BAD_GATEWAY, "the model could not be reached"),
+    }
+}
+
 /// The header a caller forwards an org's own model key in, for an org that
 /// brought one: er-server holds no bring-your-own key (#1613), so the web app,
 /// which seals it, hands it over for the one request. Never stored, never
@@ -21359,12 +21606,15 @@ fn request_deployment(
         .and_then(|v| v.to_str().ok())
         .map(str::trim)
         .filter(|k| !k.is_empty())
-        .map(|key| ai_review::Deployment {
+        .map(|key| ai_review::Deployment::Anthropic {
             api_key: key.to_string(),
-            base_url: state.anthropic.as_ref().map_or_else(
-                || er_ai::anthropic::DEFAULT_BASE_URL.to_string(),
-                |d| d.base_url.clone(),
-            ),
+            // An org's key is an Anthropic key: it goes to the Anthropic API
+            // whatever the deployment runs on — to the deployment's base URL
+            // only when the deployment is on the first-party API too.
+            base_url: match &state.anthropic {
+                Some(ai_review::Deployment::Anthropic { base_url, .. }) => base_url.clone(),
+                _ => er_ai::anthropic::DEFAULT_BASE_URL.to_string(),
+            },
         })
 }
 
@@ -21507,13 +21757,10 @@ async fn analyse_source(
     let analysed = if !settings.enabled {
         source_analysis::baseline_only(&profile, grain, source_analysis::Skipped::Off)
     } else if let Some(deployment) = deployment {
-        let model = settings
-            .model
-            .clone()
-            .unwrap_or_else(|| er_ai::anthropic::DEFAULT_MODEL.to_string());
+        let model = deployment.model_for(settings.model.as_deref());
         source_analysis::analyse(&deployment, &model, &profile, grain).await
     } else {
-        source_analysis::baseline_only(&profile, grain, source_analysis::Skipped::NoKey)
+        source_analysis::baseline_only(&profile, grain, state.ai_skipped(&settings))
     };
     if let (Some(model), Some(usage)) = (&analysed.model, analysed.usage) {
         source_analysis::meter(&client, &org_row.id, &d.id, model, usage).await;
@@ -21643,15 +21890,13 @@ fn assistant_deployment(
             if settings.own_key {
                 "this organization uses its own model key, which reaches the server only \
                  through the web app; call this operation through the public API endpoint"
+                    .to_string()
             } else {
-                "no model key reaches the server on this deployment"
+                state.ai_unavailable()
             },
         )));
     };
-    let model = settings
-        .model
-        .clone()
-        .unwrap_or_else(|| er_ai::anthropic::DEFAULT_MODEL.to_string());
+    let model = deployment.model_for(settings.model.as_deref());
     Ok((deployment, model))
 }
 
@@ -21729,7 +21974,7 @@ async fn explain_config_rule(
         Ok(outcome) => outcome,
         Err(e) => {
             tracing::warn!(error = %errfmt::chain(&e), "the explanation call failed");
-            return detail_err(StatusCode::BAD_GATEWAY, "the model could not be reached");
+            return model_call_failed(&e);
         }
     };
     let (out, usage, abstained) = match outcome {
@@ -21869,7 +22114,7 @@ async fn draft_config_change(
         Ok(outcome) => outcome,
         Err(e) => {
             tracing::warn!(error = %errfmt::chain(&e), "the drafting call failed");
-            return detail_err(StatusCode::BAD_GATEWAY, "the model could not be reached");
+            return model_call_failed(&e);
         }
     };
     let (json, answered_by, usage) = match outcome {
@@ -22011,7 +22256,7 @@ async fn propose_starter_config(
         Ok(outcome) => outcome,
         Err(e) => {
             tracing::warn!(error = %errfmt::chain(&e), "the starter call failed");
-            return detail_err(StatusCode::BAD_GATEWAY, "the model could not be reached");
+            return model_call_failed(&e);
         }
     };
     let (json, answered_by, usage) = match outcome {
@@ -22191,7 +22436,7 @@ async fn narrate_profile(
         Ok(outcome) => outcome,
         Err(e) => {
             tracing::warn!(error = %errfmt::chain(&e), "the narrative call failed");
-            return detail_err(StatusCode::BAD_GATEWAY, "the model could not be reached");
+            return model_call_failed(&e);
         }
     };
     let (out, usage, abstained) = match outcome {
@@ -22343,7 +22588,7 @@ async fn enrich_golden_record(
         Ok(outcome) => outcome,
         Err(e) => {
             tracing::warn!(error = %errfmt::chain(&e), "the enrichment call failed");
-            return detail_err(StatusCode::BAD_GATEWAY, "the model could not be reached");
+            return model_call_failed(&e);
         }
     };
     // Metered as soon as the call returns, refusals included: a refusal
@@ -22631,13 +22876,10 @@ async fn suggest_survivorship(
     let suggested = if !settings.enabled {
         survivorship_suggest::baseline_only(&profile, source_analysis::Skipped::Off)
     } else if let Some(deployment) = deployment {
-        let model = settings
-            .model
-            .clone()
-            .unwrap_or_else(|| er_ai::anthropic::DEFAULT_MODEL.to_string());
+        let model = deployment.model_for(settings.model.as_deref());
         survivorship_suggest::suggest(&deployment, &model, &profile).await
     } else {
-        survivorship_suggest::baseline_only(&profile, source_analysis::Skipped::NoKey)
+        survivorship_suggest::baseline_only(&profile, state.ai_skipped(&settings))
     };
     if let (Some(model), Some(usage)) = (&suggested.model, suggested.usage) {
         survivorship_suggest::meter(&client, &org_row.id, &d.id, model, usage).await;
@@ -24144,12 +24386,21 @@ pub async fn state_from_env() -> AppState {
     // channel stays fallback-token-only.
     let mut state = state.with_sa_verifier(satoken::Verifier::in_cluster());
     state.duckfleet_reads = duckfleet_reads::Config::from_lookup(|name| std::env::var(name).ok());
+    state.contact_queue_url = std::env::var("ER_CONTACT_EVENT_QUEUE_URL")
+        .ok()
+        .filter(|url| !url.trim().is_empty());
     // Async because a SES backend resolves credentials at construction; `off`
     // and `log` do not await anything.
     state
         .with_mail(mail::Mailer::from_env().await)
         .with_provision(provision::Profile::from_env())
-        .with_anthropic(ai_review::Deployment::from_env())
+        .with_ai({
+            let deployment = ai_review::Deployment::from_env();
+            if let Err(why) = &deployment {
+                tracing::error!(reason = %why, "the AI provider is misconfigured; AI operations will report it");
+            }
+            deployment
+        })
         .with_aws_principal({
             let principal = connections::AwsPrincipal::from_env_value(
                 std::env::var(connections::AWS_PRINCIPAL_ENV).ok().as_deref(),
@@ -24833,13 +25084,14 @@ mod response_shape_tests {
             s3_ingest_prefix: None,
             active_config_version: Some(2),
             state: "active".into(),
+            sample: false,
             created_at: "c".into(),
             updated_at: "u".into(),
         };
         assert_eq!(
             json!({
                 "name": "default", "display_name": "Default", "entity_type": "person",
-                "state": "active", "active_config_version": 2,
+                "state": "active", "active_config_version": 2, "sample": false,
                 "created_at": "c", "updated_at": "u",
             }),
             json!(DatasetView::from(&detail))

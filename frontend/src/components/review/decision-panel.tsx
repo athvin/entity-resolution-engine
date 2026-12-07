@@ -75,7 +75,7 @@ export function DecisionPanel({
   const nameA = nameOf(review.rec_a_key);
   const nameB = nameOf(review.rec_b_key);
   return (
-    <Card className="flex h-full flex-col" data-testid="decision-panel">
+    <Card className="flex h-full flex-col" data-testid="decision-panel" data-tour="review-decision">
       <CardHeader className="p-4 pb-2 lg:p-6 lg:pb-2">
         {(nameA !== "" || nameB !== "") && (
           <p className="text-lg font-medium tracking-tight" data-testid="pair-names">

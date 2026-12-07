@@ -10,6 +10,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Input } from "@/components/ui/input";
 import { AuthFrame } from "@/components/shell/auth-frame";
 import { Label } from "@/components/ui/label";
+import { SUPPORT_CONTACT_PATH } from "@/lib/site/contacts";
 import { bffFetch, BffRequestError } from "@/lib/api/client";
 import { safeNextPath } from "@/lib/auth/redirect";
 
@@ -205,6 +206,11 @@ export function LoginForm() {
         </CardHeader>
         <CardContent>
           <PasswordForm initialError={errorFromParam(searchParams.get("error"))} />
+          <p className="text-muted-foreground mt-4 text-center text-sm">
+            <Link href={SUPPORT_CONTACT_PATH} className="underline underline-offset-4">
+              Contact support
+            </Link>
+          </p>
         </CardContent>
       </Card>
     </AuthFrame>

@@ -1007,6 +1007,78 @@ indexes:
 "#,
     ),
     (
+        "contact_submission",
+        r#"kind: entity
+version: 1
+name: contact_submission
+relation: contact_submissions
+description: "A durable website inquiry and the state of its delivery to a DupeZero inbox."
+key: [id]
+generate:
+  stores: [postgres]
+  languages: [rust]
+columns:
+  - name: id
+    type: varchar
+    nullable: false
+    description: "Client submission UUID, also used as the receipt and idempotency key."
+  - name: topic
+    type: varchar
+    nullable: false
+    accepted_values: [general, support]
+    description: "Chooses a fixed DupeZero inbox."
+  - name: name
+    type: varchar
+    nullable: false
+    description: "Visitor name."
+  - name: reply_email
+    type: varchar
+    nullable: false
+    description: "Address where DupeZero can reply."
+  - name: message
+    type: varchar
+    nullable: false
+    description: "Plain text submitted by the visitor."
+  - name: state
+    type: varchar
+    nullable: false
+    default: "'pending'"
+    accepted_values: [pending, sending, submitted, delivered, failed, uncertain, resolved]
+    description: "Progress from acceptance through confirmed delivery or operator recovery."
+  - name: attempt
+    type: bigint
+    nullable: false
+    default: "0"
+    description: "Total send attempts claimed. Also fences late mail events."
+  - name: retry_count
+    type: bigint
+    nullable: false
+    default: "0"
+    description: "Retry budget used since intake or the last operator replay."
+  - name: due_at
+    type: timestamp
+    description: "Next retry, claim lease expiry, or SES delivery deadline."
+  - name: failure
+    type: varchar
+    description: "Sanitized reason code for an unresolved failure."
+  - name: created_at
+    type: timestamp
+    nullable: false
+    volatile: true
+    default: now()
+    description: "When the submission was accepted."
+  - name: updated_at
+    type: timestamp
+    nullable: false
+    volatile: true
+    default: now()
+    description: "When the state last changed."
+indexes:
+  - name: contact_submissions_due
+    columns: [state, due_at]
+"#,
+    ),
+    (
         "dataset",
         r#"kind: entity
 version: 1
@@ -1070,6 +1142,9 @@ columns:
     default: "'active'"
     accepted_values: [provisioning, active, suspended, purging]
     description: "Dataset lifecycle state. The org's own state gates the whole tenant above this."
+  - name: sample
+    type: boolean
+    description: "True for a sample dataset loaded by the founder tour (#1787): its records are left out of the org's record allowance, up to the bundled sample's size org-wide, and any beyond that count. Set only at creation and only by the operator token, because a flag a tenant could set would be unlimited free records. NULL (every dataset before #1787, and every ordinary one) is not a sample. Nullable with no default so the reconciler adds it to a live store as a safe change."
   - name: created_at
     type: timestamp
     nullable: false

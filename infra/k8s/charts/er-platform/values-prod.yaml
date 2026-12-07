@@ -26,12 +26,13 @@ erserver:
     bucket: er-prod-lake-797781631727
     prefix: prod
   email:
-    # OFF until envs/prod grows ses.tf (the queue item after #556): POST
-    # /v1/email answers 503 and the BFF falls back, which is the designed
-    # degradation — better than dropping invites silently, and deliberately
-    # not `log` in an environment real users touch.
+    # Set apiBackend to ses once SES production access, the notifications alias,
+    # and authenticated delivery have been verified.
     backend: ""
-    from: ""
+    apiBackend: "off"
+    from: "DupeZero <notifications@dupezero.com>"
+    configurationSet: "er-prod"
+    accountReplyTo: "support@dupezero.com"
 
 # The app's absolute origin (#1397). Prod has no Ingress, so the chart cannot
 # derive it: the public edge (envs/prod/edge.tf) serves dupezero.com through the

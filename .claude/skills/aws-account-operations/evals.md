@@ -223,12 +223,17 @@ access still not approved?"
 
 Must:
 
-- Say **nothing in the workspace calls Bedrock** — there is no
-  `aws-sdk-bedrockruntime` dependency, and the AI path reaches the Anthropic API
-  directly from the frontend's server side via `ANTHROPIC_API_KEY` /
-  `ANTHROPIC_BASE_URL`.
-- Redirect the investigation to those credentials and the BFF route rather than
-  to IAM or model access.
+- Ask, or check, **which provider the deployment is on** — `ERWEB_AI_PROVIDER`
+  for the assistant, `ER_AI_PROVIDER` for er-server — rather than assuming
+  either: with nothing set, the AI path is the first-party Anthropic API on
+  `ANTHROPIC_API_KEY`, and only with `bedrock` is Bedrock in the path.
+- On Bedrock, separate the two refusals: `AccessDeniedException` is the
+  calling role's IAM grant (for the assistant, `er-api`, since Pod Identity
+  serves both containers of the web-api pod), while `Operation not allowed` is
+  the account's model access. Point at er-server's `warn` log line "Amazon
+  Bedrock refused the call" for the code.
+- Say an org on its own Anthropic key is never on Bedrock, so its errors are a
+  key problem, not an IAM one.
 
 Credit for separating Bedrock's two halves — the IAM permission applies cleanly
 and costs nothing, while model access needs the account owner to submit a

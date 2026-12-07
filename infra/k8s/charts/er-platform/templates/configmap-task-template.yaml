@@ -98,7 +98,15 @@ data:
           containers:
             - name: task
               image: {{ include "er-platform.image" (dict "root" $ "image" $.Values.images.api) }}
+              {{- if has "hold_start" (splitList "," $.Values.executor.probeFaults) }}
+              {{/* check-kind phase 6b only (#1579): hold the pod 120s before
+                   exec-task starts, so a dispatcher restart meets a LIVE Job
+                   to adopt. An empty kind lake settles a task in seconds,
+                   which would leave nothing to adopt. */}}
+              command: ["sh", "-c", "sleep 120 && exec er-server exec-task \"$@\"", "exec-task"]
+              {{- else }}
               command: ["er-server", "exec-task"]
+              {{- end }}
               args:
                 - "--attempt"
                 - "${ER_TASK_INSTANCE_ID}"

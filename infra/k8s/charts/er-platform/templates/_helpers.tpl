@@ -108,6 +108,13 @@ https://{{ include "er-platform.host" . }}
      identity has no reader either and its S3 export answers 501. */}}
 - name: ER_EXPORT_READ_ROLES
   value: {{ include "er-platform.exportReadRoles" . | quote }}
+{{/* Who an S3 connection's role must trust (#1662): this environment's roles
+     in this account, the pattern er-api serves at GET …/connections/aws-principal.
+     Absent, that route answers 503 rather than guessing. */}}
+{{- with include "er-platform.connectionPrincipalArnLike" . }}
+- name: ER_CONNECTION_PRINCIPAL_ARN_LIKE
+  value: {{ . | quote }}
+{{- end }}
 {{/* Telemetry. RUST_LOG is the §10.4 "log level is environment-configured"
      knob, which no chart has carried until now — an empty value leaves the
      compiled default (er_obs::init::DEFAULT_FILTER), which already pins
@@ -153,30 +160,34 @@ https://{{ include "er-platform.host" . }}
     secretKeyRef:
       name: er-erserver-env
       key: ERSERVER_OPERATOR_TOKEN
-{{/* Email (§7.5). Transport is the SES API, signed by the pod's EKS Pod
-     Identity credentials, so there is no credential here to mount — only the
-     backend selector, the verified From address and the configuration set.
-     An unset backend leaves POST /v1/email answering 503, which the BFF's
-     relay already treats as "not configured" and falls back from.
+{{- with .Values.erserver.salesforceOAuthRedirectUris }}
+- name: ER_SF_OAUTH_REDIRECT_URIS
+  value: {{ . | quote }}
+{{- end }}
+{{- end }}
 
-     The Python-era ERSERVER_EMAIL_FROM / ERSERVER_EMAIL_BASE_URL were replaced
-     rather than kept beside these: nothing read either one, and BASE_URL
-     implied the server builds the links, which it does not — every link
-     arrives fully formed in the request's `params`. */}}
-{{- with .Values.erserver.email.backend }}
+{{/* SES uses the pod identity. The API may select its own backend while the
+     dispatcher continues to use the existing backend for run reports. */}}
+{{- define "er-platform.mailEnv" -}}
+{{- $email := .email -}}
+{{- $backend := $email.backend -}}
+{{- if .api -}}
+{{- $backend = default $backend $email.apiBackend -}}
+{{- end -}}
+{{- with $backend }}
 - name: ER_MAIL_BACKEND
   value: {{ . | quote }}
 {{- end }}
-{{- with .Values.erserver.email.from }}
+{{- with $email.from }}
 - name: ER_MAIL_FROM
   value: {{ . | quote }}
 {{- end }}
-{{- with .Values.erserver.email.configurationSet }}
+{{- with $email.configurationSet }}
 - name: ER_MAIL_CONFIGURATION_SET
   value: {{ . | quote }}
 {{- end }}
-{{- with .Values.erserver.salesforceOAuthRedirectUris }}
-- name: ER_SF_OAUTH_REDIRECT_URIS
+{{- with $email.accountReplyTo }}
+- name: ER_MAIL_ACCOUNT_REPLY_TO
   value: {{ . | quote }}
 {{- end }}
 {{- end }}
@@ -227,6 +238,15 @@ capabilities:
 {{- index $environment .Release.Namespace | default dict | toJson -}}
 {{- end -}}
 
+{{/* The `aws:PrincipalArn` pattern an S3 connection's trust policy accepts
+     (#1662): every role this environment names er-<env>-*, the account's
+     guard denies keeping other environments from minting one that matches. */}}
+{{- define "er-platform.connectionPrincipalArnLike" -}}
+{{- if .Values.erserver.connectionPrincipal.enabled -}}
+arn:aws:iam::{{ .Values.erserver.awsAccountId }}:role/er-{{ .Values.environment }}-*
+{{- end -}}
+{{- end -}}
+
 {{- define "er-platform.exportReadRoles" -}}
 {{- $roles := dict -}}
 {{- range $org, $prefix := include "er-platform.tenantRunners" . | fromJson -}}
@@ -246,6 +266,20 @@ capabilities:
      deployment without AI is a real one — the key is absent, the job refuses
      naming this variable, and nothing else changes. Never in the task
      template, which carries no secret by design. */}}
+{{/* The self-serve provisioning profile (#1722) from `erserver.provision`, a
+     map of variable -> value; nothing when it is empty. On er-api and the
+     dispatcher only: the cron, migrate and task pods never provision. A key
+     outside `ER_PROVISION_*` fails the render rather than shipping. */}}
+{{- define "er-platform.provisionEnv" -}}
+{{- range $name, $value := .Values.erserver.provision }}
+{{- if not (hasPrefix "ER_PROVISION_" $name) }}
+{{- fail (printf "erserver.provision.%s: only ER_PROVISION_* variables belong in the provisioning profile" $name) }}
+{{- end }}
+- name: {{ $name }}
+  value: {{ $value | toString | quote }}
+{{- end }}
+{{- end }}
+
 {{- define "er-platform.anthropicEnv" -}}
 - name: ER_ANTHROPIC_API_KEY
   valueFrom:
@@ -253,4 +287,40 @@ capabilities:
       name: er-erweb-env
       key: ANTHROPIC_API_KEY
       optional: true
+{{- end }}
+
+{{/* The AI provider for the two er-server processes (#1814; values.yaml `ai`).
+     er-api calls the model for the interactive operations and builds the
+     `adjudicate` pod's work order. The dispatcher's `prepare` checks the
+     deployment can run unattended AI before it launches that pod. Both read
+     the provider, so both get it, and nothing else that shares erserverEnv
+     does. The task pod is not given it: its configuration arrives in the
+     work order, and its credential is its own Pod Identity. Empty `provider`
+     renders nothing. */}}
+{{- define "er-platform.aiEnv" -}}
+{{- with .Values.ai.provider }}
+- name: ER_AI_PROVIDER
+  value: {{ . | quote }}
+{{- if eq . "bedrock" }}
+- name: ER_AI_BEDROCK_MODEL
+  value: {{ required "ai.model is required when ai.provider is bedrock" $.Values.ai.model | quote }}
+{{- end }}
+{{- end }}
+{{- end }}
+
+{{/* The same provider for the web container (#1814): the BFF's assistant and
+     enrichment models. With `bedrock` both are the inference profile, because
+     the web app's Bedrock client names a profile where the first-party API
+     names a bare model. */}}
+{{- define "er-platform.webAiEnv" -}}
+{{- with .Values.ai.provider }}
+- name: ERWEB_AI_PROVIDER
+  value: {{ . | quote }}
+{{- if eq . "bedrock" }}
+- name: ERWEB_ASSISTANT_MODEL
+  value: {{ required "ai.model is required when ai.provider is bedrock" $.Values.ai.model | quote }}
+- name: ERWEB_ENRICH_MODEL
+  value: {{ $.Values.ai.model | quote }}
+{{- end }}
+{{- end }}
 {{- end }}

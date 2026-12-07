@@ -219,8 +219,9 @@ app's screens change. Never use a screen that shows storage paths, internal
 code names or figures that read as statistics (Sources, Dashboard). Where no
 clean screen exists, a labelled example panel stands in. The legal pages
 are written from verified data handling but unreviewed by counsel, so they stay
-in `MARKETING_UNLISTED_PATHS` (noindex). The contact form hands off to the visitor's
-email app through `mailto:`; there is no form backend. `/pricing` is a calculator
+in `MARKETING_UNLISTED_PATHS` (noindex). The contact page publishes the Workspace inboxes and its form saves requests
+through the same-origin BFF when contact intake is enabled. See the
+[contact email procedure](../infra-platform/references/contact-email.md). `/pricing` is a calculator
 whose every figure is in `src/lib/pricing/config.ts` and whose rules are the
 pure `calculator.ts` beside it (see its README); the page itself does no
 arithmetic. Home's chapter 07 ends in the same price: its volume is records

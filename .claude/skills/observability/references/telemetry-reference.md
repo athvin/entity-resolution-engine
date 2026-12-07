@@ -18,6 +18,7 @@ of truth and this file is its output.
 
 | Metric | Kind | Unit | Dimensions | Series |
 |---|---|---|---|---|
+| `er.contact.attention` | gauge | `1` |  | 1 |
 | `er.jobs.queue.oldest_age` | gauge | `s` |  | 1 |
 | `er.pods.pending.oldest_age` | gauge | `s` |  | 1 |
 | `er.pods.snapshots` | counter | `1` |  | 1 |
@@ -37,11 +38,15 @@ of truth and this file is its output.
 | `er.telemetry.spans_exported` | counter | `1` | `er.role` | 4 |
 | `er.telemetry.span_exports_failed` | counter | `1` | `er.role` | 4 |
 
-**137 series in total.**
+**138 series in total.**
+
+### `er.contact.attention`
+
+Contact inquiries needing human follow-up, or one when their delivery infrastructure cannot be checked.
 
 ### `er.jobs.queue.oldest_age`
 
-Age since creation of the oldest currently queued job, including backoff. Healthy empty snapshots emit zero; require er.ops.snapshots before treating the gauge as current.
+Seconds since the oldest claimable job became due: queued, past its not_before, and held by neither its dataset's writer lock nor its org's concurrency cap. A delayed job adds nothing until due; a resumed job counts from its resume. Healthy empty snapshots emit zero; require er.ops.snapshots before treating the gauge as current.
 
 ### `er.pods.pending.oldest_age`
 

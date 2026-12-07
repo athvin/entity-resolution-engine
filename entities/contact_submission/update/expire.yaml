@@ -1,0 +1,6 @@
+kind: statement
+operation: update
+mode: partial
+description: "Flag leases and SES delivery acknowledgments that passed their deadline for operator reconciliation."
+params: []
+returns: entity

@@ -25,14 +25,30 @@ const envSchema = z.object({
   ERWEB_CREDENTIAL_KEY: z.string().refine((value) => Buffer.from(value, "base64").length === 32, {
     error: "ERWEB_CREDENTIAL_KEY must be 32 bytes of base64 (openssl rand -base64 32)",
   }),
+  /** Which provider the deployment's own model calls go to (#1812):
+   * `anthropic`, the default, on ANTHROPIC_API_KEY; or `bedrock`, Claude on
+   * Amazon Bedrock signed with the pod's AWS identity (EKS Pod Identity), which
+   * needs no key. An org's own key is an Anthropic key and always goes to the
+   * Anthropic API, whatever this says. Read only through `aiDeployment()`. */
+  ERWEB_AI_PROVIDER: z.preprocess(
+    (value) => (typeof value === "string" ? value.trim().toLowerCase() || undefined : value),
+    z.enum(["anthropic", "bedrock"]).default("anthropic"),
+  ),
+  /** The region Bedrock is called in. EKS Pod Identity sets it in every
+   * container of a pod it serves, er-web's included. */
+  AWS_REGION: z.string().optional(),
   ANTHROPIC_API_KEY: z.string().optional(),
   /** Test seam: the mock tier points this at a scripted /v1/messages. */
   ANTHROPIC_BASE_URL: z.url().optional(),
-  ERWEB_ASSISTANT_MODEL: z.string().default("claude-opus-5"),
+  /** The assistant's model on the deployment's provider: a first-party model
+   * id, or with ERWEB_AI_PROVIDER=bedrock an inference-profile id. Unset, each
+   * provider has its own default (`aiDeployment()`), because neither accepts
+   * the other's ids. */
+  ERWEB_ASSISTANT_MODEL: z.string().optional(),
   /** The model that proposes enrichment suggestions (PR 2.3). Independent of the
-   * assistant model so a Bedrock cutover is a base-URL + model-id swap here
-   * (e.g. ANTHROPIC_BASE_URL + "anthropic.claude-opus-5") with nothing else to change. */
-  ERWEB_ENRICH_MODEL: z.string().default("claude-opus-5"),
+   * assistant model so a deployment can move one surface at a time. Same id
+   * rules and defaults as ERWEB_ASSISTANT_MODEL. */
+  ERWEB_ENRICH_MODEL: z.string().optional(),
   /** Where this app is reachable, for the links invite and reset emails carry,
    * and the origin the Google sign-in redirect URI is built from (#1397).
    * Server-side only: emails are composed by the server, never the browser. */
