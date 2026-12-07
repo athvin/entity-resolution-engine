@@ -98,7 +98,7 @@ pub fn open_org_lake(env: &Value) -> Result<Session, String> {
             read_only: true,
             ..DuckLakeConfig::default()
         })
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| crate::provision::redact_catalog_password(&e.to_string(), catalog))?;
     Ok(session)
 }
 

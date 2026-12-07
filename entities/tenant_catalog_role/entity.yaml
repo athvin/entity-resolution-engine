@@ -1,0 +1,47 @@
+kind: entity
+version: 1
+name: tenant_catalog_role
+relation: tenant_catalog_roles
+description: "A Postgres-mode tenant's own catalog login (#1815): the role provisioning created for the tenant's catalog database `er_t_<org>`, and that role's password. The role reaches that one database and nothing else (no CREATEDB, no CONNECT elsewhere), so a credential a tenant's task pods hold isolates the tenant. The org and dataset envs name the role in their catalog DSN but carry no password, because an env is credential-free (pg.rs `credential_key_shape`); this row supplies the password in memory when a lake is opened. Deliberately NOT history: true — the history trigger copies whole rows as jsonb into an append-only companion, which would duplicate the password into a table nothing ever deletes from."
+key: [id]
+natural_key: [org_id]
+generate:
+  stores: [postgres]
+  languages: [rust]
+columns:
+  - name: id
+    type: varchar
+    nullable: false
+    description: "UUIDv7, minted by the application."
+  - name: org_id
+    type: varchar
+    nullable: false
+    references: { relation: orgs, column: id }
+    description: "The tenant whose catalog database this role opens. One role per org: every dataset of an org shares its catalog database, separated by metadata schema."
+  - name: role_name
+    type: varchar
+    nullable: false
+    description: "The Postgres login role, `er_t_<org>` — the same name as the tenant's catalog database (provision.rs `tenant_database`)."
+  - name: password
+    visibility: internal
+    type: varchar
+    nullable: false
+    description: "The role's password. Plaintext at rest like webhook.secret and salesforce_connection.client_secret, and under the same discipline: returned by exactly one statement (by_org, which only the lake-env loaders in pg.rs call), never listed, never audited, never on a span, never in an org or dataset env, a job's params or a log line. Rotated by re-provisioning, which re-sets it on the role and here together."
+  - name: created_at
+    type: timestamp
+    nullable: false
+    default: "now()"
+    volatile: true
+    description: "When provisioning first created the role."
+  - name: updated_at
+    type: timestamp
+    nullable: false
+    default: "now()"
+    volatile: true
+    description: "When the password was last set."
+indexes:
+  # The natural key: one catalog role per org, which the upsert's
+  # ON CONFLICT (org_id) relies on.
+  - name: tenant_catalog_roles_org
+    columns: [org_id]
+    unique: true

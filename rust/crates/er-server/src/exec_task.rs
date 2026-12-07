@@ -733,7 +733,12 @@ fn open_order_session(order: &WorkOrder) -> Result<dedupe_core::Session, String>
             metadata_schema,
             ..dedupe_core::session::ducklake::DuckLakeConfig::default()
         })
-        .map_err(|e| format!("open lake: {e:#}"))?;
+        // The driver may echo the connection string, which carries the
+        // tenant's catalog password in a pod (#1815): never let it reach the
+        // task's error_detail or a log line.
+        .map_err(|e| {
+            crate::provision::redact_catalog_password(&format!("open lake: {e:#}"), catalog)
+        })?;
     Ok(session)
 }
 

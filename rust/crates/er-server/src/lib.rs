@@ -8945,7 +8945,8 @@ where
     T: Send + 'static,
 {
     lake_reads::run(move || {
-        let session = read::open_org_lake(&dataset.env).map_err(|error| {
+        // The catalog-role password merged in memory (#1815).
+        let session = read::open_org_lake(&dataset.lake_env()).map_err(|error| {
             Box::new(detail_err(
                 StatusCode::SERVICE_UNAVAILABLE,
                 format!("lake unavailable: {error}"),
@@ -10766,7 +10767,7 @@ async fn match_preview(
         Err(e) => return pg_err(e),
     };
     let env = match dataset_or_404(&client, &org_row, &ds).await {
-        Ok(d) => d.env,
+        Ok(d) => d.lake_env(),
         Err(r) => return *r,
     };
     let limit = read::parse_limit(params.limit.as_deref())
@@ -10901,7 +10902,7 @@ async fn resolve_record(
         );
     }
     let env = match dataset_or_404(&client, &org_row, &ds).await {
-        Ok(d) => d.env,
+        Ok(d) => d.lake_env(),
         Err(r) => return *r,
     };
     drop(client);
@@ -11269,7 +11270,7 @@ async fn blocking_estimate(
         Err(e) => return pg_err(e),
     };
     let env = match dataset_or_404(&client, &org_row, &ds).await {
-        Ok(d) => d.env,
+        Ok(d) => d.lake_env(),
         Err(r) => return *r,
     };
     let largest = params
@@ -25072,6 +25073,7 @@ mod response_shape_tests {
             })
         );
         let detail = crate::pg::DatasetDetail {
+            catalog_password: None,
             id: "d1".into(),
             org_id: "o1".into(),
             name: "default".into(),
