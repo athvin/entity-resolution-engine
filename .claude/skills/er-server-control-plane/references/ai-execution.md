@@ -11,6 +11,7 @@ dataset's policy"). Reached from [`../SKILL.md`](../SKILL.md).
 - Why not the web app
 - The data boundary, per use
 - Settings, keys and cost
+- The provider: Claude on Amazon Bedrock (#1812)
 - Phases
 - What #1613 built
 - What #1614 built
@@ -51,8 +52,10 @@ Where does that code run?
 - **The public contract** is derived from er-server's handler source
   (`er-api-spec`), and the public `api.dupezero.com/v1/*` proxy forwards only
   operations in `openapi.public.json` to er-server.
-- **Bedrock**: the pod-identity permission exists (`infra/terraform/envs/dev/bedrock.tf`),
-  but model access needs an account-owner agreement that has not been made.
+- **Bedrock**: when this was decided, the pod-identity permission existed
+  (`infra/terraform/envs/dev/bedrock.tf`) and model access waited on an
+  account-owner agreement. Since 2026-12-06 Bedrock is the deployment's
+  provider — see "The provider" below.
 
 ## The decision
 
@@ -108,16 +111,113 @@ prompt already says so, and the port keeps it verbatim.
 - **Settings move to er-server's catalog** (an `org_ai_settings` entity, the
   web settings page forwarding to it), so the job and the handler read the
   same row. Until a bring-your-own key can be sealed in er-server, unattended
-  work uses the deployment key (`ER_ANTHROPIC_API_KEY`), and an org that
-  brought its own key is not run unattended — it is told so, rather than
-  silently billed to the deployment.
+  work runs on the deployment's provider — Bedrock, or the first-party API on
+  `ER_ANTHROPIC_API_KEY` — and an org that brought its own key is not run
+  unattended: it is told so, rather than silently billed to the deployment.
 - **Cost guard.** `review.ai.max_decisions_per_run` (default 200) caps one
   run; at the cap the rest stay in the queue and the run says how many were
   left. Every call is metered by org, dataset, use and tokens.
-- **Model.** The org's chosen model, else `claude-opus-5-5`. Adjudication runs
-  at `output_config.effort: low` — a one-pair judgement, not a long task —
-  with structured output (`output_config.format`) and the server-side refusal
-  fallback; a refusal is recorded as `skip`, never as a verdict.
+- **Model.** On the first-party API, the org's chosen model, else
+  `claude-opus-5-5`; on Bedrock, the deployment's inference profile (below).
+  Adjudication runs at `output_config.effort: low` — a one-pair judgement, not
+  a long task — with structured output (`output_config.format`) and, on the
+  first-party API, the server-side refusal fallback; a refusal is recorded as
+  `skip`, never as a verdict.
+
+## The provider: Claude on Amazon Bedrock (#1812)
+
+The owner decided on 2026-12-06 that the AI features run on **Claude on
+Amazon Bedrock**, authenticated by the pods' own AWS identity (EKS Pod
+Identity), rather than an `ANTHROPIC_API_KEY` deployment secret. Both sides
+switch by environment, and with nothing set behave exactly as before:
+
+| Process | Variable | Meaning |
+|---|---|---|
+| er-server (er-api, er-dispatcher) | `ER_AI_PROVIDER` | `anthropic` (default when unset) or `bedrock` |
+| er-server | `ER_AI_BEDROCK_MODEL` | the inference profile, default `us.anthropic.claude-opus-5-5` |
+| er-server | `AWS_REGION` | the region Bedrock is called in |
+| web | `ERWEB_AI_PROVIDER` | `anthropic` (default) or `bedrock` |
+| web | `ERWEB_ASSISTANT_MODEL`, `ERWEB_ENRICH_MODEL` | inference-profile ids on Bedrock; unset, `us.anthropic.claude-opus-5-5` |
+
+**The seam.** `er_ai::anthropic` keeps the request and the reply shared — the
+body, the retry loop, the classification into Answered / Refused / Truncated —
+and a `Transport` sends one attempt. The first-party transport is in `er-ai`;
+the Bedrock one is `er_server::bedrock`, because `aws-sdk-*` may only be an
+er-server dependency. It is `aws-sdk-bedrockruntime` `InvokeModel` with the
+JSON body passed through as a blob, built like every other AWS client there
+(ring-backed HTTPS, the default credential chain, which in a pod is Pod
+Identity's container provider; no SSO profile locally). The SDK's own retries
+are off: er-ai's loop retries, so both providers back off by one set of rules.
+
+**What changes on the wire.** The body names no `model` (it is in the path,
+`/model/<profile>/invoke`), carries `anthropic_version: "bedrock-2023-05-31"`,
+and carries any beta in an `anthropic_beta` array. Structured output and effort
+are unchanged.
+
+**What Bedrock does not support, and what replaces it:**
+
+- **Server-side `fallbacks`** — not sent, and neither is its beta. A refusal
+  is recorded as the abstention it always was; there is no in-call retry on a
+  fallback model.
+- **Web search and web fetch** — no er-server prompt uses them. Nothing to
+  replace.
+- **An org's model choice on the deployment's provider** — an org's choice is
+  a first-party model id, which Bedrock does not know by that name, so a call
+  on the deployment's provider invokes the deployment's profile. The choice
+  still applies to an org that brought its own key.
+
+**Errors keep the retry semantics** (`er_ai::bedrock`):
+`ThrottlingException`, `ModelNotReadyException`, `ServiceUnavailableException`,
+`InternalServerException` and `ModelTimeoutException` retry;
+`ValidationException`, `ResourceNotFoundException`, `ServiceQuotaExceeded` and
+`ModelErrorException` do not. **`AccessDeniedException`, or `Operation not
+allowed` / missing use-case details before the account has model access, is a
+refusal of access** (`CallError::AccessRefused`): never retried, a 503 that says
+an operator must grant it on an interactive operation, and a non-retried
+precondition failure on the `ai_review` job. Bedrock's own message can name
+the role and the account, so it goes to the log, never to a response.
+
+**One meter.** Usage is read from the `InvokeModel` body, and the model
+recorded is the profile invoked (`us.anthropic.claude-opus-5-5`), so a usage
+row says the call went to Bedrock. The actor of an AI decision is
+`ai:<profile>`.
+
+**"Not configured" is provider-aware.** With `ER_AI_PROVIDER=bedrock` no key is
+needed; without `AWS_REGION`, or with an unknown provider, the 503 (and the
+`ai_review` job's failure) names that instead of a missing key. A source
+analysis or survivorship suggestion still answers 200 with `ai_status: no_key`.
+
+**Bring-your-own keys stay first-party.** An org's own key is an Anthropic
+key: er-server sends it to the Anthropic API whatever the deployment runs on,
+and the web app uses the first-party SDK for it. Unattended work still refuses
+an own-key org (phase 1).
+
+**The unattended job's pod signs as itself.** `ai_review`'s `adjudicate` task
+runs in a task pod as `er-runner` (or the org's tenant runner), not as
+`er-api`. On Bedrock its work order carries no secret — only the region and the
+profile — and the pod signs with its own Pod Identity. That is why the runner
+roles hold `bedrock:InvokeModel` beside `er-api` (#1814), and why dev `ci`
+binds `er-runner`; a runner role without it fails the job with a refusal of
+access while every interactive operation still works. The alternative that
+would keep Bedrock off the runner identity — relaying the call through er-api's
+attempt channel — is not built.
+
+**The chart** sets the variables from one `ai` block in `values.yaml`
+(`provider: bedrock`, `model: us.anthropic.claude-opus-5-5`) on er-api,
+er-dispatcher and er-web; the kind profile sets none. `AWS_REGION` comes from
+the Pod Identity webhook. The model must have an agreement in
+`envs/core/bedrock.tf`.
+
+**The web app** keeps the interactive assistant. With `ERWEB_AI_PROVIDER=bedrock`
+its deployment path uses `@anthropic-ai/bedrock-sdk`'s `AnthropicBedrock`
+(`frontend/src/lib/ai/client.ts`) on the pod's AWS credentials, which EKS Pod
+Identity injects into every container of the merged web-api pod — `er-web`
+included (`AWS_REGION`, `AWS_CONTAINER_CREDENTIALS_FULL_URI`, the token file;
+read on er-dev `ci` on 2026-12-06). The TypeScript client sets the body's
+`anthropic_version` from its own SDK release.
+
+**Switching back** is unsetting `ER_AI_PROVIDER` / `ERWEB_AI_PROVIDER` (or
+setting them to `anthropic`) with `ANTHROPIC_API_KEY` in the web app's secret.
 
 ## Phases
 
@@ -158,7 +258,9 @@ The unattended half, as it stands (children #1653 and #1654):
   from the web app's `ANTHROPIC_API_KEY` secret key, optional). er-api hands it
   to the `adjudicate` pod in that attempt's work order `connection`, the
   Salesforce-credential precedent; the task template still carries no secret.
-  No key → `prepare` fails the job naming `ER_ANTHROPIC_API_KEY`.
+  No key → `prepare` fails the job naming `ER_ANTHROPIC_API_KEY`. On Bedrock
+  (#1812) there is no key: the `connection` carries the region and the
+  profile, and the pod signs with its own identity.
 - **Each pair is judged once.** The pod reads open grey-band pairs in queue
   order (`created_at`, then id) after a cursor — the newest row of
   `public.ai_adjudications` — so a pair the model left, or a decision a person
@@ -311,7 +413,9 @@ deleted:
 ## What the prototype proves
 
 `er-ai`'s tests run the adjudication call end to end against a local mock of
-the Messages API: the request carries the model, the effort, the JSON schema,
+the Messages API (and, since #1812, er-server's `tests/bedrock.rs` runs the
+real Bedrock SDK, SigV4 included, against a local mock of the runtime
+endpoint): the request carries the model, the effort, the JSON schema,
 the API version and the key header; a well-formed answer parses into a
 verdict; a refusal, a truncated answer, an out-of-allowlist verdict and a
 malformed body each become a typed outcome rather than a verdict. Calling it

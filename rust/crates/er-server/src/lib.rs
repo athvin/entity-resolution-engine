@@ -32,6 +32,7 @@
 
 pub mod ai_review;
 pub mod api_check;
+pub mod bedrock;
 pub mod bindings;
 pub mod config_assist;
 pub mod config_check;
@@ -172,12 +173,19 @@ pub struct AppState {
     /// this process runs as a pod. `None` leaves the attempt channel
     /// fallback-token-only, exactly as before.
     sa_verifier: Option<Arc<satoken::Verifier>>,
-    /// The deployment's model key (`ER_ANTHROPIC_API_KEY`), handed to an
-    /// `ai_review` pod in its work order and to nothing else (#1613). `None`
-    /// when the deployment holds none — the job's `prepare` then fails naming
-    /// the variable. On the state rather than read in the handler for the
-    /// reason `provision` is: a test has to set it.
+    /// The deployment's model provider (#1613, #1812): the first-party API
+    /// on `ER_ANTHROPIC_API_KEY`, whose key is handed to an `ai_review` pod in
+    /// its work order and to nothing else, or Amazon Bedrock on this
+    /// process's AWS identity, which hands the pod only where and what to
+    /// invoke. `None` when the deployment has none — the job's `prepare` then
+    /// fails naming what to set. On the state rather than read in the handler
+    /// for the reason `provision` is: a test has to set it.
     anthropic: Option<ai_review::Deployment>,
+    /// Set when `ER_AI_PROVIDER` is configured wrongly (an unknown provider,
+    /// Bedrock without a region), so a 503 names what is missing instead of
+    /// a key a Bedrock deployment does not need. Kept apart from `None` for
+    /// `provision_error`'s reason.
+    ai_misconfigured: Option<String>,
     /// The AWS principal an S3 connection's role must trust (#1662), from
     /// `ER_CONNECTION_PRINCIPAL_ARN_LIKE`. `Ok(None)` when the deployment
     /// configures none and `Err` when it configures one wrongly: both answer
@@ -204,6 +212,7 @@ impl AppState {
             sa_verifier: None,
             duckfleet_reads: None,
             anthropic: None,
+            ai_misconfigured: None,
             aws_principal: Ok(None),
         }
     }
@@ -227,6 +236,7 @@ impl AppState {
             sa_verifier: None,
             duckfleet_reads: None,
             anthropic: None,
+            ai_misconfigured: None,
             aws_principal: Ok(None),
         }
     }
@@ -276,11 +286,49 @@ impl AppState {
         self
     }
 
-    /// The deployment's model key for unattended AI work (#1613).
+    /// The deployment's model provider for AI work (#1613, #1812).
     #[must_use]
     pub fn with_anthropic(mut self, deployment: Option<ai_review::Deployment>) -> Self {
         self.anthropic = deployment;
+        self.ai_misconfigured = None;
         self
+    }
+
+    /// The deployment's model provider as [`ai_review::Deployment::from_env`]
+    /// read it: `Err` records the misconfiguration so a 503 can name it.
+    #[must_use]
+    pub fn with_ai(mut self, deployment: Result<Option<ai_review::Deployment>, String>) -> Self {
+        match deployment {
+            Ok(d) => {
+                self.anthropic = d;
+                self.ai_misconfigured = None;
+            }
+            Err(why) => {
+                self.anthropic = None;
+                self.ai_misconfigured = Some(why);
+            }
+        }
+        self
+    }
+
+    /// Why a proposal carries no model reading when no provider reaches the
+    /// server: a misconfigured deployment says so; anything else is the
+    /// missing key it always was (`no_key` on the wire either way).
+    fn ai_skipped(&self, settings: &pg::AiSettings) -> source_analysis::Skipped {
+        if !settings.own_key && self.ai_misconfigured.is_some() {
+            source_analysis::Skipped::Unconfigured
+        } else {
+            source_analysis::Skipped::NoKey
+        }
+    }
+
+    /// Why no deployment provider is available, in words a 503 can carry:
+    /// the misconfiguration when there is one, else the missing key.
+    fn ai_unavailable(&self) -> String {
+        self.ai_misconfigured.as_ref().map_or_else(
+            || ai_review::NO_KEY.to_string(),
+            |why| format!("the deployment's AI provider is misconfigured: {why}"),
+        )
     }
 
     /// The AWS principal an S3 connection's role must trust (#1662).
@@ -20817,8 +20865,9 @@ async fn recommend_review(
             if settings.own_key {
                 "this organization uses its own model key, which reaches the server only \
                  through the web app; call this operation through the public API endpoint"
+                    .to_string()
             } else {
-                "no model key reaches the server on this deployment"
+                state.ai_unavailable()
             },
         );
     };
@@ -20893,10 +20942,7 @@ async fn recommend_review(
         Ok(Ok(pair)) => pair,
         Ok(Err(response)) | Err(response) => return *response,
     };
-    let model = settings
-        .model
-        .clone()
-        .unwrap_or_else(|| er_ai::anthropic::DEFAULT_MODEL.to_string());
+    let model = deployment.model_for(settings.model.as_deref());
     let ai = match ai_review::client(&deployment, &model) {
         Ok(c) => c,
         Err(e) => {
@@ -20908,7 +20954,7 @@ async fn recommend_review(
         Ok(outcome) => outcome,
         Err(e) => {
             tracing::warn!(error = %errfmt::chain(&e), "the recommendation call failed");
-            return detail_err(StatusCode::BAD_GATEWAY, "the model could not be reached");
+            return model_call_failed(&e);
         }
     };
     let (out, usage, abstained) = match outcome {
@@ -21522,6 +21568,21 @@ struct SourceAnalysisOut {
     findings: Vec<read::ProfileFinding>,
 }
 
+/// The answer to an interactive model call that produced nothing: 503 when
+/// the provider refused the deployment's access to the model — a deployment
+/// an operator has to fix, said as such rather than as an outage — and the
+/// 502 every other failure has always been. The provider's own message,
+/// which can name the calling role and the account, is in the log, never here.
+fn model_call_failed(error: &er_ai::anthropic::CallError) -> axum::response::Response {
+    match error {
+        er_ai::anthropic::CallError::AccessRefused { .. } => detail_err(
+            StatusCode::SERVICE_UNAVAILABLE,
+            format!("{error}; an operator grants it"),
+        ),
+        _ => detail_err(StatusCode::BAD_GATEWAY, "the model could not be reached"),
+    }
+}
+
 /// The header a caller forwards an org's own model key in, for an org that
 /// brought one: er-server holds no bring-your-own key (#1613), so the web app,
 /// which seals it, hands it over for the one request. Never stored, never
@@ -21545,12 +21606,15 @@ fn request_deployment(
         .and_then(|v| v.to_str().ok())
         .map(str::trim)
         .filter(|k| !k.is_empty())
-        .map(|key| ai_review::Deployment {
+        .map(|key| ai_review::Deployment::Anthropic {
             api_key: key.to_string(),
-            base_url: state.anthropic.as_ref().map_or_else(
-                || er_ai::anthropic::DEFAULT_BASE_URL.to_string(),
-                |d| d.base_url.clone(),
-            ),
+            // An org's key is an Anthropic key: it goes to the Anthropic API
+            // whatever the deployment runs on — to the deployment's base URL
+            // only when the deployment is on the first-party API too.
+            base_url: match &state.anthropic {
+                Some(ai_review::Deployment::Anthropic { base_url, .. }) => base_url.clone(),
+                _ => er_ai::anthropic::DEFAULT_BASE_URL.to_string(),
+            },
         })
 }
 
@@ -21693,13 +21757,10 @@ async fn analyse_source(
     let analysed = if !settings.enabled {
         source_analysis::baseline_only(&profile, grain, source_analysis::Skipped::Off)
     } else if let Some(deployment) = deployment {
-        let model = settings
-            .model
-            .clone()
-            .unwrap_or_else(|| er_ai::anthropic::DEFAULT_MODEL.to_string());
+        let model = deployment.model_for(settings.model.as_deref());
         source_analysis::analyse(&deployment, &model, &profile, grain).await
     } else {
-        source_analysis::baseline_only(&profile, grain, source_analysis::Skipped::NoKey)
+        source_analysis::baseline_only(&profile, grain, state.ai_skipped(&settings))
     };
     if let (Some(model), Some(usage)) = (&analysed.model, analysed.usage) {
         source_analysis::meter(&client, &org_row.id, &d.id, model, usage).await;
@@ -21829,15 +21890,13 @@ fn assistant_deployment(
             if settings.own_key {
                 "this organization uses its own model key, which reaches the server only \
                  through the web app; call this operation through the public API endpoint"
+                    .to_string()
             } else {
-                "no model key reaches the server on this deployment"
+                state.ai_unavailable()
             },
         )));
     };
-    let model = settings
-        .model
-        .clone()
-        .unwrap_or_else(|| er_ai::anthropic::DEFAULT_MODEL.to_string());
+    let model = deployment.model_for(settings.model.as_deref());
     Ok((deployment, model))
 }
 
@@ -21915,7 +21974,7 @@ async fn explain_config_rule(
         Ok(outcome) => outcome,
         Err(e) => {
             tracing::warn!(error = %errfmt::chain(&e), "the explanation call failed");
-            return detail_err(StatusCode::BAD_GATEWAY, "the model could not be reached");
+            return model_call_failed(&e);
         }
     };
     let (out, usage, abstained) = match outcome {
@@ -22055,7 +22114,7 @@ async fn draft_config_change(
         Ok(outcome) => outcome,
         Err(e) => {
             tracing::warn!(error = %errfmt::chain(&e), "the drafting call failed");
-            return detail_err(StatusCode::BAD_GATEWAY, "the model could not be reached");
+            return model_call_failed(&e);
         }
     };
     let (json, answered_by, usage) = match outcome {
@@ -22197,7 +22256,7 @@ async fn propose_starter_config(
         Ok(outcome) => outcome,
         Err(e) => {
             tracing::warn!(error = %errfmt::chain(&e), "the starter call failed");
-            return detail_err(StatusCode::BAD_GATEWAY, "the model could not be reached");
+            return model_call_failed(&e);
         }
     };
     let (json, answered_by, usage) = match outcome {
@@ -22377,7 +22436,7 @@ async fn narrate_profile(
         Ok(outcome) => outcome,
         Err(e) => {
             tracing::warn!(error = %errfmt::chain(&e), "the narrative call failed");
-            return detail_err(StatusCode::BAD_GATEWAY, "the model could not be reached");
+            return model_call_failed(&e);
         }
     };
     let (out, usage, abstained) = match outcome {
@@ -22529,7 +22588,7 @@ async fn enrich_golden_record(
         Ok(outcome) => outcome,
         Err(e) => {
             tracing::warn!(error = %errfmt::chain(&e), "the enrichment call failed");
-            return detail_err(StatusCode::BAD_GATEWAY, "the model could not be reached");
+            return model_call_failed(&e);
         }
     };
     // Metered as soon as the call returns, refusals included: a refusal
@@ -22817,13 +22876,10 @@ async fn suggest_survivorship(
     let suggested = if !settings.enabled {
         survivorship_suggest::baseline_only(&profile, source_analysis::Skipped::Off)
     } else if let Some(deployment) = deployment {
-        let model = settings
-            .model
-            .clone()
-            .unwrap_or_else(|| er_ai::anthropic::DEFAULT_MODEL.to_string());
+        let model = deployment.model_for(settings.model.as_deref());
         survivorship_suggest::suggest(&deployment, &model, &profile).await
     } else {
-        survivorship_suggest::baseline_only(&profile, source_analysis::Skipped::NoKey)
+        survivorship_suggest::baseline_only(&profile, state.ai_skipped(&settings))
     };
     if let (Some(model), Some(usage)) = (&suggested.model, suggested.usage) {
         survivorship_suggest::meter(&client, &org_row.id, &d.id, model, usage).await;
@@ -24338,7 +24394,13 @@ pub async fn state_from_env() -> AppState {
     state
         .with_mail(mail::Mailer::from_env().await)
         .with_provision(provision::Profile::from_env())
-        .with_anthropic(ai_review::Deployment::from_env())
+        .with_ai({
+            let deployment = ai_review::Deployment::from_env();
+            if let Err(why) = &deployment {
+                tracing::error!(reason = %why, "the AI provider is misconfigured; AI operations will report it");
+            }
+            deployment
+        })
         .with_aws_principal({
             let principal = connections::AwsPrincipal::from_env_value(
                 std::env::var(connections::AWS_PRINCIPAL_ENV).ok().as_deref(),

@@ -5,7 +5,7 @@
 - One crate has AWS dependencies, and its feature pins are load-bearing
 - `aws sso login` does not work for a locally-run `er-server`
 - Bedrock: two halves, in two stacks
-- Nothing in the workspace calls Bedrock today
+- Bedrock is the AI provider, behind a switch
 - Two S3 paths, with two different identities
 - The one long-lived access key
 
@@ -64,10 +64,13 @@ stacks because they have different scopes (#1814):
 | **Permission** | the invoke policy on each identity that calls a model, delivered by its Pod Identity association | `envs/dev/bedrock.tf`, `envs/prod/bedrock.tf` |
 
 Without an agreement, `InvokeModel` answers `AccessDenied` / `Operation not
-allowed` however the IAM reads. **The agreement list is the set of models the
-code calls by default.** An org's chosen model is free-form, so a model outside
-that list is refused by Bedrock until it is added. The form is required only for
-Anthropic models older than Claude Opus 4.7, and is filed once for the
+allowed` however the IAM reads; the product reports either as a refusal of
+access an operator must fix, and never retries it (#1812). **The agreement list
+is the set of models the code calls by default.** On Bedrock that is only the
+deployment's profile (`ER_AI_BEDROCK_MODEL`, and the web's two `ERWEB_*_MODEL`
+values): an org's chosen model is a first-party id, so it is used only for an
+org on its own Anthropic key, never sent to Bedrock. The form is required only
+for Anthropic models older than Claude Opus 4.7, and is filed once for the
 account. **AWS refuses the submission for this account**
 (`ValidationException: Your account is not authorized to perform this action`,
 asking for a support case). That is an account-level refusal no IAM grant gets
@@ -95,21 +98,35 @@ To check the account side, use the read-only calls
 `AUTHORIZED` plus an `agreementAvailability` of `AVAILABLE`; `PENDING` is AWS
 still setting up the agreement.
 
-## Nothing in the workspace calls Bedrock today
+## Bedrock is the AI provider, behind a switch
 
-There is **no `aws-sdk-bedrockruntime` dependency anywhere**, and no Rust source
-references Bedrock. The AI features in the product reach the Anthropic API
-directly from the frontend's server side, configured by `ANTHROPIC_API_KEY` and
-`ANTHROPIC_BASE_URL`.
+Since #1812 (the owner's decision of 2026-12-06) the AI features run on Claude
+on Bedrock, signed by Pod Identity. Two callers, each switched by environment —
+with nothing set, both stay on the first-party Anthropic API:
 
-So `bedrock.tf` is a prepared seam, not a live path. Two consequences worth
-holding onto:
+| Caller | Switch | Client |
+|---|---|---|
+| er-server (er-api, er-dispatcher, the `ai_review` task pod) | `ER_AI_PROVIDER=bedrock`, `ER_AI_BEDROCK_MODEL`, `AWS_REGION` | `aws-sdk-bedrockruntime` `InvokeModel` (`er_server::bedrock`) |
+| the web app's assistant (`er-web`) | `ERWEB_AI_PROVIDER=bedrock`, the two `ERWEB_*_MODEL` profile ids | `@anthropic-ai/bedrock-sdk`'s `AnthropicBedrock` |
 
-- A failing AI feature is **not** a Bedrock problem. Look at the Anthropic
-  credentials and the BFF route, not at IAM or model access.
-- Because `ANTHROPIC_BASE_URL` is configurable, routing through Bedrock later is
-  a configuration and credential change at that seam rather than a rewrite —
-  which is why the IAM half is worth having applied in advance.
+The mechanics, the error mapping and what Bedrock does not support are the
+er-server-control-plane skill's `ai-execution.md`. What matters from the
+account's side:
+
+- **Which identity calls** is the grant list above: interactive operations
+  as `er-api`, the assistant as `er-api` too (Pod Identity serves both
+  containers of the merged web-api pod, read on er-dev `ci` on 2026-12-06),
+  and the unattended `ai_review` from its task pod as `er-runner` or the org's
+  tenant runner. A role missing the grant shows as a refusal of access on
+  exactly the path it serves.
+- **A failing AI feature is now possibly a Bedrock problem**, in two shapes:
+  `AccessDeniedException` (the calling role lacks `bedrock:InvokeModel` on the
+  profile or the foundation model) or `Operation not allowed` (the account has
+  no model access yet). er-server logs Bedrock's own message at `warn`
+  ("Amazon Bedrock refused the call") with the code; a response says only that
+  access was refused.
+- **An org's own Anthropic key never goes to Bedrock.** A failure on an
+  own-key org is an Anthropic-key problem, not an IAM one.
 
 ## Two S3 paths, with two different identities
 

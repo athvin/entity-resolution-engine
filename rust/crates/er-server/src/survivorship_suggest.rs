@@ -176,7 +176,7 @@ pub async fn suggest(
         }
         Err(e) => {
             tracing::warn!(error = %crate::errfmt::chain(&e), "the survivorship call failed");
-            let mut out = baseline_only(profile, Skipped::Failed);
+            let mut out = baseline_only(profile, Skipped::after(&e));
             out.model = Some(model.to_string());
             out
         }

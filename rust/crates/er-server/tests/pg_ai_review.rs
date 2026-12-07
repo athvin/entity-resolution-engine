@@ -319,7 +319,7 @@ async fn ai_review_decides_confident_pairs_within_policy_and_never_without_the_s
     let pair_count = i64::try_from(pairs.len()).unwrap();
     let mock_state = Arc::new(Mutex::new(Mock::default()));
     let mock_url = start_mock(Arc::clone(&mock_state)).await;
-    let deployment = er_server::ai_review::Deployment {
+    let deployment = er_server::ai_review::Deployment::Anthropic {
         api_key: "sk-ant-deployment-test".into(),
         base_url: mock_url,
     };

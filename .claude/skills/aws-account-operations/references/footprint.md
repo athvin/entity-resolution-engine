@@ -197,6 +197,7 @@ Every `aws-*` dependency, with the crate that declares it. All must stay
 |---|---|
 | `aws-config` | `er-server` |
 | `aws-sdk-athena` | `er-server` |
+| `aws-sdk-bedrockruntime` | `er-server` |
 | `aws-sdk-cloudwatch` | `er-server` |
 | `aws-sdk-s3` | `er-server` |
 | `aws-sdk-sesv2` | `er-server` |

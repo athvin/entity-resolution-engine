@@ -1230,7 +1230,8 @@ impl Task<Session> for AdjudicatePairs {
                 &stop,
             ))
             .map_err(|e| match e {
-                crate::ai_review::JudgeError::KeyRefused { .. } => {
+                crate::ai_review::JudgeError::KeyRefused { .. }
+                | crate::ai_review::JudgeError::AccessRefused { .. } => {
                     precondition(crate::errfmt::chain(&e))
                 }
                 crate::ai_review::JudgeError::Call(_) => TaskError::Failed(

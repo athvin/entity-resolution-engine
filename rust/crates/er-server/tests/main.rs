@@ -24,6 +24,7 @@
 mod common;
 
 mod acct_read;
+mod bedrock;
 mod control_tasks_no_engine;
 mod dag_assembly;
 mod dag_task_coverage;
