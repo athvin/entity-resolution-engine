@@ -1936,9 +1936,13 @@ impl Task<Session> for Train {
         )
         .map_err(|e| engine_error(&format!("training: {e:#}")))?;
 
-        // Append this snapshot's rows to the shared frozen-TF CSV: the file is
-        // keyed by (model_version, tf_snapshot_id, column), so snapshots
-        // coexist and each model reads only its own rows.
+        // Append this snapshot's rows to the frozen-TF CSV the tenant env
+        // names: the file is keyed by (model_version, tf_snapshot_id, column),
+        // so snapshots coexist and each model reads only its own rows. Shared
+        // by every dataset of the org that names it; a provisioning profile
+        // gives each org its own copy (`provision::ENGINE_SEED_VAR`, #1827), so
+        // these rows, derived from the tenant's records, never land in a file
+        // another tenant's runs open.
         let tf_rows = std::fs::read_to_string(&out_tf)
             .map_err(|e| engine_error(&format!("read trained tf: {e}")))?;
         let shared_tf = run.tf_path.to_string_lossy().to_string();
@@ -2012,8 +2016,9 @@ impl Task<Session> for Train {
 /// Where a training pass writes its artifacts: `<models root>/<run_id>/`.
 ///
 /// `ER_MODELS_ROOT` when the tenant env names one, else the directory holding
-/// the shared TF file — which is on the same shared filesystem by construction,
-/// since that is where the frozen snapshots already live.
+/// the env's TF file — which is on the same shared filesystem by construction,
+/// since that is where the frozen snapshots already live. A provisioning
+/// profile names both inside the org's own directory (#1827).
 fn models_dir(
     ctx: &TaskCtx<'_, Session>,
     run: &crate::runctx::RunContext,

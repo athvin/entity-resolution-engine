@@ -2,8 +2,8 @@
 //! the `POST /v1/orgs` auto branch, the `provision` job that finishes the work,
 //! the unconfigured 503 that was the only behaviour before this, the
 //! founder's choice of people or accounts reaching the default dataset
-//! (#1721), and what a replay does to an active, a failed and a suspended org
-//! (#1732). Run with:
+//! (#1721), what a replay does to an active, a failed and a suspended org
+//! (#1732), and the org's own copy of the engine files (#1827). Run with:
 //!   ER_TEST_PG_DSN='host=localhost port=5433 user=er password=er dbname=er' \
 //!     cargo test -p er-server --test pg_provision
 //!
@@ -109,6 +109,17 @@ async fn provisioning_a_tenant_end_to_end() {
     );
 
     // ---- phase 3: the real thing ----------------------------------------
+    //
+    // With the org's own engine files (#1827): the TF path names `{org}`, and
+    // the seed directory is copied into the org's `_engine/`.
+    let seed = root.join("engine-seed");
+    std::fs::create_dir_all(&seed).unwrap();
+    std::fs::write(seed.join("model.tf.csv"), "model_version,tf_snapshot_id\n").unwrap();
+    let org_tf = root.join("acme/_engine/model.tf.csv");
+    let env_extra = serde_json::json!({
+        "ER_DUCKDB_THREADS": "2",
+        "ER_TF_PATH": root.join("{org}/_engine/model.tf.csv"),
+    });
     let router = app(
         AppState::with_pg("op-secret".to_string(), dsn.clone()).with_provision(Ok(Some(Profile {
             mode: Mode::Local,
@@ -117,8 +128,9 @@ async fn provisioning_a_tenant_end_to_end() {
             account_config_template: None,
             maint_dsn: None,
             data_template: None,
-            env_extra: serde_json::from_str(r#"{"ER_DUCKDB_THREADS":"2"}"#).unwrap(),
+            env_extra: env_extra.as_object().unwrap().clone(),
             account_env_extra: serde_json::Map::new(),
+            engine_seed_dir: Some(seed.clone()),
         }))),
     );
     let resp = router
@@ -198,6 +210,16 @@ async fn provisioning_a_tenant_end_to_end() {
     assert!(root.join("acme/config.yaml").exists());
     assert!(root.join("acme/drop").is_dir());
     assert_eq!(org.active_config_version, Some(1));
+    // The org's env names its own TF copy, and the copy is there before its
+    // first run (#1827).
+    assert_eq!(
+        env.get("ER_TF_PATH").and_then(|v| v.as_str()),
+        Some(org_tf.to_string_lossy().as_ref())
+    );
+    assert_eq!(
+        std::fs::read_to_string(&org_tf).unwrap(),
+        "model_version,tf_snapshot_id\n"
+    );
 
     // A suspended-or-provisioning org refuses work (D6), which is what keeps a
     // half-built tenant from being handed jobs.
@@ -255,9 +277,16 @@ async fn provisioning_a_tenant_end_to_end() {
             account_config_template: None,
             maint_dsn: None,
             data_template: None,
-            env_extra: serde_json::from_str(r#"{"ER_DUCKDB_THREADS":"2"}"#).unwrap(),
+            env_extra: env_extra.as_object().unwrap().clone(),
             account_env_extra: serde_json::Map::new(),
+            engine_seed_dir: Some(seed.clone()),
         }));
+        // The dispatcher's `create_catalog` seeds too, and never over a file
+        // the org already has (#1827): a file the seed gained since phase 3
+        // is filled in, and the TF the org has trained into is kept.
+        let trained = "model_version,tf_snapshot_id\ntrained-r1,tf-r1\n";
+        std::fs::write(seed.join("lexicon.csv"), "name,variant\n").unwrap();
+        std::fs::write(&org_tf, trained).unwrap();
         let queued = pg::list_jobs(&client, &org.id)
             .await
             .unwrap()
@@ -280,6 +309,8 @@ async fn provisioning_a_tenant_end_to_end() {
                 .map(|r| (r.task_id.clone(), r.state.clone(), r.error_detail.clone()))
                 .collect::<Vec<_>>()
         );
+        assert!(root.join("acme/_engine/lexicon.csv").is_file());
+        assert_eq!(std::fs::read_to_string(&org_tf).unwrap(), trained);
         let org = pg::get_org(&client, "acme").await.unwrap().unwrap();
         assert_eq!(org.state, "active", "provisioning promotes the org");
         // The default dataset was converged while the org was still
@@ -544,6 +575,7 @@ async fn entity_types(
                     data_template: None,
                     env_extra: serde_json::Map::new(),
                     account_env_extra: serde_json::Map::new(),
+                    engine_seed_dir: None,
                 },
             ))),
         )
@@ -598,6 +630,7 @@ async fn entity_types(
             data_template: None,
             env_extra: serde_json::Map::new(),
             account_env_extra: serde_json::Map::new(),
+            engine_seed_dir: None,
         }));
         let mut harness =
             executor_harness::Harness::start_with_profile(dsn, root.to_path_buf(), profile).await;

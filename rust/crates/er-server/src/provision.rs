@@ -27,6 +27,14 @@
 //! and a profile without it refuses an account request by naming the variable
 //! rather than handing over the person starter — which is how a founder who
 //! chose accounts used to end up with a person workspace.
+//!
+//! **Each org gets its own copy of the engine files (#1827).** `train` appends
+//! the tenant's term frequencies — derived from its records — to the file its
+//! `ER_TF_PATH` names, and puts the trained model under `ER_MODELS_ROOT`. A
+//! profile pointing those at one shared path stores every tenant's TF rows in
+//! one file. With [`ENGINE_SEED_VAR`] set, provisioning copies the base files
+//! into the org's own [`ENGINE_DIR`] (`<root>/<org>/_engine/`) without ever
+//! replacing one, and the profile's env names them there through `{org}`.
 
 use std::path::{Path, PathBuf};
 
@@ -46,6 +54,22 @@ pub const TEMPLATE_ACCOUNT_VAR: &str = "ER_PROVISION_CONFIG_TEMPLATE_ACCOUNT";
 /// The account workspace's engine settings, merged over the shared
 /// `ER_PROVISION_ENV_JSON` for an account org or dataset (#1731).
 pub const ENV_ACCOUNT_VAR: &str = "ER_PROVISION_ENV_JSON_ACCOUNT";
+
+/// The directory of base engine files — model, TF, dictionaries — that each
+/// new org gets its own copy of (#1827). Optional: unset, provisioning copies
+/// nothing and the env's engine paths are used as written.
+pub const ENGINE_SEED_VAR: &str = "ER_PROVISION_ENGINE_SEED_DIR";
+
+/// The org's engine directory under `<root>/<org>/`: where [`ENGINE_SEED_VAR`]
+/// is copied to. Underscored because a dataset name must start with a letter
+/// or digit, so no dataset's own directory (`<root>/<org>/<dataset>/`) can be
+/// this one — purging a dataset removes its directory.
+pub const ENGINE_DIR: &str = "_engine";
+
+/// The dataset an org's own env belongs to: the convergence sweep copies the
+/// org's env verbatim into its `default` dataset, so that is what `{dataset}`
+/// means in an org plan.
+const DEFAULT_DATASET: &str = "default";
 
 /// The env keys that describe ONE corpus's engine artifacts: the model a run
 /// falls back to with no active registry version, its term frequencies, and
@@ -149,6 +173,9 @@ pub struct Profile {
     /// an account workspace, and the only source of its
     /// [`ENGINE_CORPUS_KEYS`]. Empty when unset.
     pub account_env_extra: Map<String, Value>,
+    /// [`ENGINE_SEED_VAR`]: copied into each org's [`ENGINE_DIR`]. `None`
+    /// provisions exactly as before.
+    pub engine_seed_dir: Option<PathBuf>,
 }
 
 /// Why a profile could not be built. Each is an operator misconfiguration, so
@@ -256,7 +283,16 @@ impl Profile {
             },
             env_extra,
             account_env_extra,
+            engine_seed_dir: set(ENGINE_SEED_VAR).map(PathBuf::from),
         }))
+    }
+
+    /// Where `org`'s engine files are seeded, when this profile seeds them.
+    fn engine_seed(&self, org: &str) -> Option<EngineSeed> {
+        self.engine_seed_dir.as_ref().map(|from| EngineSeed {
+            from: from.clone(),
+            into: self.root.join(org).join(ENGINE_DIR),
+        })
     }
 
     /// The starter config a workspace of `entity_type` is provisioned from, or
@@ -301,7 +337,13 @@ impl Profile {
         // Derived paths win over `env_extra`: an operator template that also set
         // ER_LAKE_CATALOG would otherwise silently point every tenant at one
         // lake, which is a tenant-isolation failure rather than a typo.
-        let mut env: Map<String, Value> = self.env_extra.clone();
+        //
+        // `{org}` is substituted here as in `plan_dataset` (#1827): the org's
+        // env is the one its default dataset copies, so an engine path
+        // declared once as `<root>/{org}/_engine/…` names this org's copy.
+        // Before, only a dataset plan substituted, and an org kept the
+        // placeholder literally.
+        let mut env = templated(&self.env_extra, org, DEFAULT_DATASET);
         for (key, value) in [
             ("ER_CONFIG_PATH", path_string(&config_path)),
             ("ER_LAKE_CATALOG", catalog),
@@ -317,6 +359,7 @@ impl Profile {
             drop_root,
             tenant,
             env,
+            engine_seed: self.engine_seed(org),
         }
     }
 
@@ -329,7 +372,7 @@ impl Profile {
     #[must_use]
     pub fn plan_as(&self, org: &str, entity_type: EntityType) -> Plan {
         let mut plan = self.plan(org);
-        plan.env = self.typed_env(plan.env, entity_type, org, None);
+        plan.env = self.typed_env(plan.env, entity_type, org, DEFAULT_DATASET);
         plan
     }
 
@@ -338,7 +381,7 @@ impl Profile {
     #[must_use]
     pub fn plan_dataset_as(&self, org: &str, dataset: &str, entity_type: EntityType) -> Plan {
         let mut plan = self.plan_dataset(org, dataset);
-        plan.env = self.typed_env(plan.env, entity_type, org, Some(dataset));
+        plan.env = self.typed_env(plan.env, entity_type, org, dataset);
         plan
     }
 
@@ -347,7 +390,7 @@ impl Profile {
         mut env: Map<String, Value>,
         entity_type: EntityType,
         org: &str,
-        dataset: Option<&str>,
+        dataset: &str,
     ) -> Map<String, Value> {
         if entity_type == EntityType::Person {
             return env;
@@ -366,15 +409,8 @@ impl Profile {
         for key in ENGINE_CORPUS_KEYS {
             env.remove(key);
         }
-        for (key, value) in &self.account_env_extra {
-            let value = match (value.as_str(), dataset) {
-                (Some(text), Some(dataset)) => {
-                    json!(text.replace("{org}", org).replace("{dataset}", dataset))
-                }
-                _ => value.clone(),
-            };
-            env.insert(key.clone(), value);
-        }
+        // Substituted for an org plan too (#1827), not only a dataset's.
+        env.extend(templated(&self.account_env_extra, org, dataset));
         for (key, value) in derived {
             env.insert(key, value);
         }
@@ -428,17 +464,7 @@ impl Profile {
         // paths (ER_TF_PATH, ER_MODEL_PATH, ER_LEXICON_PATH) need declaring
         // once. Derived keys still win, for the same isolation reason as
         // `plan`'s.
-        let mut env: Map<String, Value> = self
-            .env_extra
-            .iter()
-            .map(|(k, v)| {
-                let v = match v.as_str() {
-                    Some(text) => json!(text.replace("{org}", org).replace("{dataset}", dataset)),
-                    None => v.clone(),
-                };
-                (k.clone(), v)
-            })
-            .collect();
+        let mut env = templated(&self.env_extra, org, dataset);
         for (key, value) in [
             ("ER_CONFIG_PATH", path_string(&config_path)),
             ("ER_LAKE_CATALOG", catalog),
@@ -457,8 +483,25 @@ impl Profile {
             drop_root,
             tenant,
             env,
+            // The ORG's engine directory, not one per dataset: the dataset's
+            // env names it through `{org}`, and seeding again here fills in a
+            // file the org's own provisioning predates.
+            engine_seed: self.engine_seed(org),
         }
     }
+}
+
+/// `env` with `{org}` and `{dataset}` substituted in every string value.
+fn templated(env: &Map<String, Value>, org: &str, dataset: &str) -> Map<String, Value> {
+    env.iter()
+        .map(|(key, value)| {
+            let value = match value.as_str() {
+                Some(text) => json!(text.replace("{org}", org).replace("{dataset}", dataset)),
+                None => value.clone(),
+            };
+            (key.clone(), value)
+        })
+        .collect()
 }
 
 /// `ds_<dataset>`, folded like [`tenant_database`]: the DuckLake
@@ -490,6 +533,18 @@ pub struct Plan {
     /// and the field the API reports as `tenant`.
     pub tenant: Option<String>,
     pub env: Map<String, Value>,
+    /// The org's engine files to seed, when the profile names a seed directory.
+    pub engine_seed: Option<EngineSeed>,
+}
+
+/// One org's copy of the profile's base engine files (#1827).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EngineSeed {
+    /// [`ENGINE_SEED_VAR`]: the files every org starts from.
+    pub from: PathBuf,
+    /// `<root>/<org>/`[`ENGINE_DIR`]: the org's own copies, which its runs
+    /// read and its training appends to.
+    pub into: PathBuf,
 }
 
 impl Plan {
@@ -734,8 +789,9 @@ fn kind_of(value: &Value) -> &'static str {
     }
 }
 
-/// Create the tenant's directories and starter config. Idempotent: a retried
-/// `provision` job must not fail because the first attempt got this far.
+/// Create the tenant's directories, starter config and, when the profile seeds
+/// them, its engine files. Idempotent: a retried `provision` job must not fail
+/// because the first attempt got this far.
 ///
 /// # Errors
 /// Returns the IO failure, named with the path it was trying to create.
@@ -750,6 +806,70 @@ pub fn create_workspace(plan: &Plan, template: &Path) -> Result<(), String> {
     if !plan.config_path.exists() {
         std::fs::write(&plan.config_path, yaml)
             .map_err(|e| format!("write {}: {e}", plan.config_path.display()))?;
+    }
+    if let Some(seed) = &plan.engine_seed {
+        seed_engine(seed)?;
+    }
+    Ok(())
+}
+
+/// Copy every regular file in `seed.from` into `seed.into` that is not already
+/// there (#1827).
+///
+/// **Never replaces a file.** The org's TF file is where `train` appends the
+/// org's snapshots, so a provisioning retry, a dataset's provisioning or a
+/// later profile change re-running this must leave it as it is. A file the
+/// seed gains later is still filled in. Each copy is written to a scratch file
+/// beside its target and moved into place only if the name is still free
+/// ([`tempfile::NamedTempFile::persist_noclobber`]), so a crash mid-copy leaves
+/// no truncated file for the next attempt to mistake for a seeded one, and two
+/// provisioners racing cannot overwrite each other.
+///
+/// Dot-files are skipped, and links are followed: a `ConfigMap` or `Secret`
+/// mount presents each key as a link into its `..data` directory. A copy is
+/// owner-only (`0600`, the scratch file's mode); the owner is the one uid
+/// er-api, the dispatcher and every task pod run as.
+///
+/// # Errors
+/// The IO failure, named with the path involved. An unreadable or missing
+/// seed directory is one: an org whose env names engine files that were never
+/// copied would fail its first run instead.
+pub fn seed_engine(seed: &EngineSeed) -> Result<(), String> {
+    std::fs::create_dir_all(&seed.into)
+        .map_err(|e| format!("create {}: {e}", seed.into.display()))?;
+    let entries = std::fs::read_dir(&seed.from)
+        .map_err(|e| format!("read engine seed directory {}: {e}", seed.from.display()))?;
+    for entry in entries {
+        let entry = entry
+            .map_err(|e| format!("read engine seed directory {}: {e}", seed.from.display()))?;
+        let name = entry.file_name();
+        if name.to_string_lossy().starts_with('.') {
+            continue;
+        }
+        let source = entry.path();
+        let is_file = std::fs::metadata(&source)
+            .map_err(|e| format!("read engine seed {}: {e}", source.display()))?
+            .is_file();
+        let target = seed.into.join(&name);
+        if !is_file || target.exists() {
+            continue;
+        }
+        let mut scratch = tempfile::Builder::new()
+            .prefix(".seed-")
+            .tempfile_in(&seed.into)
+            .map_err(|e| format!("create a scratch file in {}: {e}", seed.into.display()))?;
+        let mut reader = std::fs::File::open(&source)
+            .map_err(|e| format!("read engine seed {}: {e}", source.display()))?;
+        std::io::copy(&mut reader, &mut scratch)
+            .map_err(|e| format!("copy {} to {}: {e}", source.display(), target.display()))?;
+        match scratch.persist_noclobber(&target) {
+            // AlreadyExists: another provisioner seeded it between the check
+            // and here. Theirs stands; the scratch file is removed on drop.
+            Err(e) if e.error.kind() != std::io::ErrorKind::AlreadyExists => {
+                return Err(format!("seed {}: {}", target.display(), e.error));
+            }
+            _ => {}
+        }
     }
     Ok(())
 }
@@ -801,6 +921,7 @@ mod tests {
             data_template: Some("s3://lake/{org}/".to_string()),
             env_extra: Map::new(),
             account_env_extra: Map::new(),
+            engine_seed_dir: None,
         }
     }
 
@@ -1093,6 +1214,262 @@ mod tests {
         assert_eq!(
             catalog_connection_dsn("/srv/er/lake/catalog.ducklake"),
             "/srv/er/lake/catalog.ducklake"
+        );
+    }
+
+    // ---- per-org engine files (#1827) ------------------------------------
+
+    const SEED_TF: &str = "model_version,tf_snapshot_id,column_name,value,tf_value\n\
+                           v0001,SNAP1,first_name,ann,0.5\n";
+
+    /// A root, a seed directory holding a base model, TF and lexicon, and a
+    /// starter config, all in one temporary directory.
+    struct Fixture {
+        dir: tempfile::TempDir,
+    }
+
+    impl Fixture {
+        fn new() -> Self {
+            let dir = tempfile::tempdir().unwrap();
+            let seed = dir.path().join("seed");
+            std::fs::create_dir_all(&seed).unwrap();
+            std::fs::write(seed.join("model.json"), "{}").unwrap();
+            std::fs::write(seed.join("model.tf.csv"), SEED_TF).unwrap();
+            std::fs::write(seed.join("lexicon.csv"), "name,variant\n").unwrap();
+            std::fs::write(dir.path().join("starter.yaml"), "version: 1\n").unwrap();
+            Self { dir }
+        }
+
+        fn root(&self) -> PathBuf {
+            self.dir.path().join("tenants")
+        }
+
+        fn seed(&self) -> PathBuf {
+            self.dir.path().join("seed")
+        }
+
+        fn starter(&self) -> PathBuf {
+            self.dir.path().join("starter.yaml")
+        }
+
+        /// The profile a deployment declares: every engine path, and the
+        /// models root, in the org's own engine directory.
+        fn profile(&self, seeded: bool) -> Profile {
+            let root = self.root().display().to_string();
+            let env = format!(
+                r#"{{"ER_MODEL_PATH":"{root}/{{org}}/_engine/model.json",
+                    "ER_TF_PATH":"{root}/{{org}}/_engine/model.tf.csv",
+                    "ER_LEXICON_PATH":"{root}/{{org}}/_engine/lexicon.csv",
+                    "ER_MODELS_ROOT":"{root}/{{org}}/_engine/models"}}"#
+            );
+            let seed = self.seed().display().to_string();
+            let starter = self.starter().display().to_string();
+            let mut vars = vec![
+                ("ER_PROVISION_MODE", "local"),
+                ("ER_PROVISION_ROOT", root.as_str()),
+                ("ER_PROVISION_CONFIG_TEMPLATE_PERSON", starter.as_str()),
+                ("ER_PROVISION_ENV_JSON", env.as_str()),
+            ];
+            if seeded {
+                vars.push((ENGINE_SEED_VAR, seed.as_str()));
+            }
+            from_vars(&vars).unwrap().unwrap()
+        }
+
+        /// Provision `org` the way both provisioners do.
+        fn provision(&self, profile: &Profile, org: &str) -> Plan {
+            let plan = profile.plan_as(org, EntityType::Person);
+            create_workspace(&plan, &self.starter()).unwrap();
+            plan
+        }
+    }
+
+    fn env_path(plan: &Plan, key: &str) -> PathBuf {
+        PathBuf::from(plan.env[key].as_str().unwrap())
+    }
+
+    /// Every file under `dir`, by its path relative to it, with its bytes.
+    fn snapshot(dir: &Path) -> Vec<(PathBuf, Vec<u8>)> {
+        let mut out = Vec::new();
+        let mut stack = vec![dir.to_path_buf()];
+        while let Some(at) = stack.pop() {
+            for entry in std::fs::read_dir(&at).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    stack.push(path);
+                } else {
+                    let bytes = std::fs::read(&path).unwrap();
+                    out.push((path.strip_prefix(dir).unwrap().to_path_buf(), bytes));
+                }
+            }
+        }
+        out.sort();
+        out
+    }
+
+    /// The acceptance case: two orgs from one profile get distinct TF files
+    /// and models roots, each holding the base snapshot its first run reads.
+    #[test]
+    fn two_orgs_get_their_own_tf_file_and_models_root() {
+        let fx = Fixture::new();
+        let profile = fx.profile(true);
+        let alpha = fx.provision(&profile, "alpha");
+        let beta = fx.provision(&profile, "beta");
+
+        for key in [
+            "ER_TF_PATH",
+            "ER_MODEL_PATH",
+            "ER_LEXICON_PATH",
+            "ER_MODELS_ROOT",
+        ] {
+            assert_ne!(alpha.env[key], beta.env[key], "{key}");
+        }
+        for plan in [&alpha, &beta] {
+            let tf = env_path(plan, "ER_TF_PATH");
+            // Inside the org's own directory, so an org purge removes it.
+            assert!(tf.starts_with(&plan.dir), "{}", tf.display());
+            assert!(
+                env_path(plan, "ER_MODELS_ROOT").starts_with(&plan.dir),
+                "{:?}",
+                plan.env["ER_MODELS_ROOT"]
+            );
+            assert_eq!(std::fs::read_to_string(&tf).unwrap(), SEED_TF);
+            assert!(env_path(plan, "ER_MODEL_PATH").is_file());
+            assert!(env_path(plan, "ER_LEXICON_PATH").is_file());
+        }
+        // A dataset added later reads its org's copy, not a shared one.
+        let dataset = profile.plan_dataset_as("alpha", "sales", EntityType::Person);
+        assert_eq!(dataset.env["ER_TF_PATH"], alpha.env["ER_TF_PATH"]);
+        assert_eq!(dataset.engine_seed, alpha.engine_seed);
+    }
+
+    /// `train` appends the org's snapshot to the TF file its env names; the
+    /// other org's files, and the seed, must not change by a byte.
+    #[test]
+    fn a_train_in_one_org_leaves_the_others_files_byte_identical() {
+        let fx = Fixture::new();
+        let profile = fx.profile(true);
+        let alpha = fx.provision(&profile, "alpha");
+        let beta = fx.provision(&profile, "beta");
+        let beta_before = snapshot(&beta.dir);
+        let seed_before = snapshot(&fx.seed());
+
+        let trained = "model_version,tf_snapshot_id,column_name,value,tf_value\n\
+                       trained-r1,tf-r1,first_name,zed,0.25\n";
+        let alpha_tf = env_path(&alpha, "ER_TF_PATH");
+        crate::dispatcher::append_tf_snapshot(&alpha_tf.to_string_lossy(), trained).unwrap();
+        // …and lands its model under the org's models root.
+        let run_dir = env_path(&alpha, "ER_MODELS_ROOT").join("r1");
+        std::fs::create_dir_all(&run_dir).unwrap();
+        std::fs::write(run_dir.join("model.json"), "{}").unwrap();
+
+        assert!(
+            std::fs::read_to_string(&alpha_tf)
+                .unwrap()
+                .ends_with("trained-r1,tf-r1,first_name,zed,0.25\n")
+        );
+        assert_eq!(snapshot(&beta.dir), beta_before);
+        assert_eq!(snapshot(&fx.seed()), seed_before);
+    }
+
+    /// A retried provision, a dataset's provisioning and the convergence of a
+    /// later profile all re-run the seed. None may replace the TF file the
+    /// org has trained into; a file the seed gained since is still filled in.
+    #[test]
+    fn seeding_never_replaces_a_file_already_there() {
+        let fx = Fixture::new();
+        let profile = fx.profile(true);
+        let alpha = fx.provision(&profile, "alpha");
+        let tf = env_path(&alpha, "ER_TF_PATH");
+        crate::dispatcher::append_tf_snapshot(
+            &tf.to_string_lossy(),
+            "model_version,tf_snapshot_id,column_name,value,tf_value\n\
+             trained-r1,tf-r1,first_name,zed,0.25\n",
+        )
+        .unwrap();
+        let trained = std::fs::read(&tf).unwrap();
+
+        std::fs::write(fx.seed().join("ignore_words.csv"), "word\n").unwrap();
+        // Not seeds: a dot-file, and a directory (a ConfigMap mount's `..data`
+        // is both).
+        std::fs::write(fx.seed().join(".hidden"), "x").unwrap();
+        std::fs::create_dir_all(fx.seed().join("..data")).unwrap();
+        std::fs::create_dir_all(fx.seed().join("nested")).unwrap();
+
+        fx.provision(&profile, "alpha");
+        create_workspace(
+            &profile.plan_dataset_as("alpha", "sales", EntityType::Person),
+            &fx.starter(),
+        )
+        .unwrap();
+
+        assert_eq!(std::fs::read(&tf).unwrap(), trained);
+        let engine = alpha.engine_seed.as_ref().unwrap().into.clone();
+        let mut names: Vec<String> = std::fs::read_dir(&engine)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        // No scratch file left behind, nothing that was not a seed.
+        assert_eq!(
+            names,
+            [
+                "ignore_words.csv",
+                "lexicon.csv",
+                "model.json",
+                "model.tf.csv"
+            ]
+        );
+    }
+
+    /// A seed directory that is not there fails provisioning, naming it,
+    /// rather than leaving an org whose env names files never copied.
+    #[test]
+    fn a_missing_seed_directory_fails_provisioning_by_name() {
+        let fx = Fixture::new();
+        let mut profile = fx.profile(true);
+        profile.engine_seed_dir = Some(fx.dir.path().join("absent"));
+        let plan = profile.plan_as("alpha", EntityType::Person);
+        let err = create_workspace(&plan, &fx.starter()).unwrap_err();
+        assert!(err.contains("absent"), "{err}");
+    }
+
+    /// Without the variable nothing is copied and no engine directory is
+    /// made: a profile that predates #1827 provisions as it did.
+    #[test]
+    fn a_profile_without_a_seed_directory_seeds_nothing() {
+        let fx = Fixture::new();
+        let profile = fx.profile(false);
+        assert!(profile.engine_seed_dir.is_none());
+        let plan = fx.provision(&profile, "alpha");
+        assert!(plan.engine_seed.is_none());
+        assert!(!plan.dir.join(ENGINE_DIR).exists());
+        assert!(plan.config_path.is_file());
+    }
+
+    /// An org's env substitutes `{org}` (and `{dataset}`, as its default
+    /// dataset's) like a dataset's always did. Before #1827 an org plan kept
+    /// the placeholders literally, so no profile could name a per-org file.
+    #[test]
+    fn an_org_plan_substitutes_the_placeholders_in_the_declared_env() {
+        let mut p = profile(Mode::Local);
+        p.env_extra = serde_json::from_str(
+            r#"{"ER_TF_PATH":"/srv/{org}/tf.csv","ER_X":"{org}/{dataset}","ER_N":2}"#,
+        )
+        .unwrap();
+        p.account_env_extra =
+            serde_json::from_str(r#"{"ER_TF_PATH":"/srv/{org}/acct.tf.csv"}"#).unwrap();
+        let plan = p.plan("acme");
+        assert_eq!(plan.env["ER_TF_PATH"], json!("/srv/acme/tf.csv"));
+        assert_eq!(plan.env["ER_X"], json!("acme/default"));
+        assert_eq!(plan.env["ER_N"], json!(2));
+        let account = p.plan_as("acme", EntityType::Account);
+        assert_eq!(account.env["ER_TF_PATH"], json!("/srv/acme/acct.tf.csv"));
+        // Values with no placeholder are carried exactly.
+        p.env_extra = serde_json::from_str(r#"{"ER_TF_PATH":"/srv/shared/tf.csv"}"#).unwrap();
+        assert_eq!(
+            p.plan("acme").env["ER_TF_PATH"],
+            json!("/srv/shared/tf.csv")
         );
     }
 }

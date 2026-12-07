@@ -121,6 +121,7 @@ async fn only_the_operator_makes_a_sample_and_a_sample_is_free_only_up_to_its_si
         data_template: None,
         env_extra: serde_json::Map::new(),
         account_env_extra: serde_json::Map::new(),
+        engine_seed_dir: None,
     };
     let app =
         app(AppState::with_pg("op-secret".to_string(), dsn.clone())
