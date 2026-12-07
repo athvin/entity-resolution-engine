@@ -334,6 +334,7 @@ tenantMigrate:
     schedule: "17 4 * * *"
 
 web:
+  demoInviteRoleArn: ""
   contactIntakeEnabled: false
   # `enabled: false` (the kind profile) drops the er-web container, its
   # Service and the drizzle hook: the kind probe exercises the orchestration

@@ -196,6 +196,10 @@ spec:
             # Same pod — reach the API over localhost, no Service hop.
             - name: ERSERVER_BASE_URL
               value: http://localhost:8000
+            {{- with $.Values.web.demoInviteRoleArn }}
+            - name: ERWEB_DEMO_INVITE_ROLE_ARN
+              value: {{ . | quote }}
+            {{- end }}
             # The app's absolute origin: invite and reset links, and the exact
             # OIDC redirect URI Google sign-in registers (#1397). The helper
             # says where it comes from; empty renders nothing.

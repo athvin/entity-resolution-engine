@@ -23,7 +23,7 @@ export async function GET(request: Request): Promise<NextResponse> {
     const app = await database
       .select()
       .from(schema.audit)
-      .orderBy(desc(schema.audit.id))
+      .orderBy(desc(schema.audit.at), desc(schema.audit.id))
       .limit(100);
 
     return NextResponse.json({ control_plane: controlPlane, app });

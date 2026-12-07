@@ -12,6 +12,7 @@ const PUBLIC_PATHS = [
   "/api/auth/login",
   "/invite",
   "/api/invites",
+  "/api/demo-invite", // The handler requires a matching, time-limited ProdAdmin approval.
   "/reset",
   "/api/auth/password-reset",
   // Google sign-in (#1399): `start` and `callback`. Signed-out by definition —
