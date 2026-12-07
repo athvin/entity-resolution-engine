@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 
 import {
@@ -12,6 +13,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { PRICING_CONFIG } from "@/lib/pricing/config";
+import { SUPPORT_CONTACT_PATH } from "@/lib/site/contacts";
 
 /**
  * The front door's card (#1403), rendered only while Google sign-in is on.
@@ -65,6 +67,11 @@ export function LoginDoorCard({ signupEnabled }: { signupEnabled: boolean }) {
             }}
           />
         </details>
+        <p className="text-muted-foreground text-center text-sm">
+          <Link href={SUPPORT_CONTACT_PATH} className="underline underline-offset-4">
+            Contact support
+          </Link>
+        </p>
       </CardContent>
     </Card>
   );

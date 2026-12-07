@@ -9,6 +9,7 @@ import "@/components/marketing/docs/docs.css";
 import { MarketingCut } from "@/components/marketing/cut";
 import { SceneBeats, ScrollScene } from "@/components/marketing/scene/scroll-scene";
 import { PRICING_CONFIG } from "@/lib/pricing/config";
+import { SUPPORT_CONTACT_PATH } from "@/lib/site/contacts";
 
 /** The free plan's records, as er-server enforces them (#1619). */
 const FREE_PLAN_RECORDS = PRICING_CONFIG.FREE_PLAN_RECORDS.toLocaleString("en-US");
@@ -134,6 +135,7 @@ function DocsPageContent() {
             The contract is published, in full, at <Link href="/docs/api">/docs/api</Link>, and an
             organization admin creates keys under <em>Settings → API keys</em>. The examples below
             read the origin, the organization, the dataset and the key from environment variables.
+            For integration help, <Link href={SUPPORT_CONTACT_PATH}>contact support</Link>.
           </p>
           <CodeExample label="Client environment">{`# The API origin, without a trailing slash.
 export ER_API_ORIGIN='https://api.dupezero.com'

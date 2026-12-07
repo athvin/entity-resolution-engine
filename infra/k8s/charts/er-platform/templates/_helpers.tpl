@@ -160,30 +160,34 @@ https://{{ include "er-platform.host" . }}
     secretKeyRef:
       name: er-erserver-env
       key: ERSERVER_OPERATOR_TOKEN
-{{/* Email (§7.5). Transport is the SES API, signed by the pod's EKS Pod
-     Identity credentials, so there is no credential here to mount — only the
-     backend selector, the verified From address and the configuration set.
-     An unset backend leaves POST /v1/email answering 503, which the BFF's
-     relay already treats as "not configured" and falls back from.
+{{- with .Values.erserver.salesforceOAuthRedirectUris }}
+- name: ER_SF_OAUTH_REDIRECT_URIS
+  value: {{ . | quote }}
+{{- end }}
+{{- end }}
 
-     The Python-era ERSERVER_EMAIL_FROM / ERSERVER_EMAIL_BASE_URL were replaced
-     rather than kept beside these: nothing read either one, and BASE_URL
-     implied the server builds the links, which it does not — every link
-     arrives fully formed in the request's `params`. */}}
-{{- with .Values.erserver.email.backend }}
+{{/* SES uses the pod identity. The API may select its own backend while the
+     dispatcher continues to use the existing backend for run reports. */}}
+{{- define "er-platform.mailEnv" -}}
+{{- $email := .email -}}
+{{- $backend := $email.backend -}}
+{{- if .api -}}
+{{- $backend = default $backend $email.apiBackend -}}
+{{- end -}}
+{{- with $backend }}
 - name: ER_MAIL_BACKEND
   value: {{ . | quote }}
 {{- end }}
-{{- with .Values.erserver.email.from }}
+{{- with $email.from }}
 - name: ER_MAIL_FROM
   value: {{ . | quote }}
 {{- end }}
-{{- with .Values.erserver.email.configurationSet }}
+{{- with $email.configurationSet }}
 - name: ER_MAIL_CONFIGURATION_SET
   value: {{ . | quote }}
 {{- end }}
-{{- with .Values.erserver.salesforceOAuthRedirectUris }}
-- name: ER_SF_OAUTH_REDIRECT_URIS
+{{- with $email.accountReplyTo }}
+- name: ER_MAIL_ACCOUNT_REPLY_TO
   value: {{ . | quote }}
 {{- end }}
 {{- end }}

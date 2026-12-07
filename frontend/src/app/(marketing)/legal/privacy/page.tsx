@@ -1,5 +1,7 @@
 import Link from "next/link";
 
+import { INFO_EMAIL } from "@/lib/site/contacts";
+
 import {
   Bullets,
   Page,
@@ -44,7 +46,7 @@ export default function PrivacyPage() {
             "Which workspace tours you have been offered, started, finished or skipped, and the step you reached, so each workspace offers its tour once and a tour can pick up where you left it.",
             "A record of actions taken in your organisation, such as sign-ins, reviews and rule changes, kept in an audit log your organisation's admins can see.",
             "The customer records, field mappings, rules and review decisions your organisation creates.",
-            "When you send an enquiry from your email app, we receive your sender address and the message you send. Please leave customer records and sensitive details out of enquiries.",
+            "Messages you send us. When you send an enquiry from your email app, we receive your sender address and the message you send. When you use the contact form, we receive the name, reply address, topic and message you provide. Please leave customer records and sensitive details out of enquiries.",
           ]}
         />
       </Section>
@@ -98,10 +100,11 @@ export default function PrivacyPage() {
       <Section id="retention" title="How long we keep it">
         <p className="page-section-intro">
           Account information and your organisation's records are kept while your organisation uses
-          DupeZero. Audit log entries are kept for at least 400 days. For enquiries, the relevant
-          period depends on the time needed to handle the request and any related contractual or
-          legal obligations. To ask about retention or have information removed, write to us and we
-          will confirm what will be removed and when.
+          DupeZero. Audit log entries are kept for at least 400 days. The application deletes its
+          queued copy of a contact-form enquiry 30 days after delivery or recovery. For enquiries,
+          the relevant period otherwise depends on the time needed to handle the request and any
+          related contractual or legal obligations. To ask about retention or have information
+          removed, write to us and we will confirm what will be removed and when.
         </p>
       </Section>
 
@@ -116,10 +119,10 @@ export default function PrivacyPage() {
 
       <Section id="contact" title="Contact">
         <p className="page-section-intro">
-          Questions about this policy go through our{" "}
-          <Link href="/contact" className="story-text-link">
-            contact page
-          </Link>
+          For questions about this policy, email{" "}
+          <a href={`mailto:${INFO_EMAIL}`} className="story-text-link">
+            {INFO_EMAIL}
+          </a>
           . If we change this policy, we will update the date at the top of this page.
         </p>
       </Section>

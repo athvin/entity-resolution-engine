@@ -5,13 +5,11 @@ import { env } from "@/lib/env";
 import { upstreamFetch } from "./upstream";
 
 /**
- * The BFF's one path to email: erserver's operator relay (`POST /v1/email`).
+ * The BFF's path for account email: erserver's operator relay (`POST /v1/email`).
  *
- * The platform keeps exactly one SMTP stack, one outbox and one retry policy,
- * so nothing here talks to a mail server. Failure is data, not an exception:
- * every caller already returns something usable without email (an invite link
- * to copy, an enumeration-safe 200), and a relay outage must not turn those
- * into errors.
+ * The control plane handles the transport. Callers can still provide an
+ * invite link to copy or return an enumeration-safe password-reset response
+ * if delivery fails.
  */
 export async function relayEmail(message: {
   to: string;

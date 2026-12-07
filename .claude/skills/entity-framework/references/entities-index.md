@@ -30,7 +30,7 @@ statements is read or written only through the engine's own stage SQL, not
 through a typed query function.
 
 <!-- BEGIN GENERATED: entities-index -->
-**79 entities, 412 declared statements.**
+**80 entities, 421 declared statements.**
 
 | Entity | Relation | Store | Key | Natural key | History |
 |---|---|---|---|---|---|
@@ -47,6 +47,7 @@ through a typed query function.
 | `compute_rate` | `compute_rates` | postgres | `id` | `resource_class, billing_period` | — |
 | `config_version` | `config_versions` | postgres | `id` | `dataset_id, version` | yes |
 | `connection` | `connections` | postgres | `id` | — | — |
+| `contact_submission` | `contact_submissions` | postgres | `id` | — | — |
 | `dataset` | `datasets` | postgres | `id` | `org_id, name` | yes |
 | `dataset_binding` | `dataset_bindings` | postgres | `id` | — | — |
 | `ddl_log` | `ddl_log` | postgres | `id` | — | — |
@@ -131,6 +132,7 @@ Declared statements per entity and operation:
 | `compute_rate` | 1 | 1 | 0 | 0 |
 | `config_version` | 1 | 2 | 1 | 0 |
 | `connection` | 2 | 3 | 3 | 0 |
+| `contact_submission` | 1 | 2 | 5 | 1 |
 | `dataset` | 1 | 3 | 5 | 0 |
 | `dataset_binding` | 1 | 4 | 3 | 0 |
 | `ddl_log` | 0 | 1 | 0 | 0 |

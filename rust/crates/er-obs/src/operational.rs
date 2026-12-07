@@ -48,6 +48,7 @@ impl Class {
 }
 
 struct Instruments {
+    contact_attention: Gauge<u64>,
     http_requests: Counter<u64>,
     http_duration: Histogram<f64>,
     queue_depth: Gauge<u64>,
@@ -68,6 +69,10 @@ static INSTRUMENTS: OnceLock<Instruments> = OnceLock::new();
 
 pub(crate) fn install(meter: &Meter) {
     let _ = INSTRUMENTS.set(Instruments {
+        contact_attention: meter
+            .u64_gauge("er.contact.attention")
+            .with_unit("1")
+            .build(),
         http_requests: meter.u64_counter("er.http.requests").with_unit("1").build(),
         http_duration: meter
             .f64_histogram("er.http.duration")
@@ -110,6 +115,13 @@ pub(crate) fn install(meter: &Meter) {
         task_retries: meter.u64_counter("er.tasks.retries").with_unit("1").build(),
         pod_failures: meter.u64_counter("er.pods.failures").with_unit("1").build(),
     });
+}
+
+/// Contact submissions that need operator attention, with zero for a healthy queue.
+pub fn contact_attention(count: u64) {
+    if let Some(instruments) = INSTRUMENTS.get() {
+        instruments.contact_attention.record(count, &[]);
+    }
 }
 
 /// One non-probe HTTP response; status classes keep client input off dimensions.

@@ -761,6 +761,9 @@ test.describe("accessibility", () => {
       // `anonymous`, which is all a route reachable without a session needs:
       // the flag, not a change here. (This comment described the pre-flag
       // behaviour for long enough that the frontend-testing skill copied it.)
+      if (screen.name === "contact") {
+        await page.route("**/api/contact", (route) => route.fulfill({ json: { enabled: true } }));
+      }
       if (!screen.anonymous) await login(page, screen.user ?? USERS.steward);
       if (screen.google) {
         await chooseGoogleAccount(page.context(), screen.google);

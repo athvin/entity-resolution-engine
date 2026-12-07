@@ -904,6 +904,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "aws-sdk-sqs"
+version = "1.123.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "96cd4bf1c8592987accb4e66e6078c382fead13e59ab199a54a0b3e59d96d45e"
+dependencies = [
+ "arc-swap",
+ "aws-credential-types",
+ "aws-runtime",
+ "aws-smithy-async",
+ "aws-smithy-http",
+ "aws-smithy-json",
+ "aws-smithy-observability",
+ "aws-smithy-runtime",
+ "aws-smithy-runtime-api",
+ "aws-smithy-schema",
+ "aws-smithy-types",
+ "aws-types",
+ "fastrand",
+ "regex-lite",
+ "tracing",
+]
+
+[[package]]
 name = "aws-sdk-sts"
 version = "1.129.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2526,6 +2549,7 @@ dependencies = [
  "aws-sdk-cloudwatch",
  "aws-sdk-s3",
  "aws-sdk-sesv2",
+ "aws-sdk-sqs",
  "aws-smithy-http-client",
  "axum",
  "base64 0.23.1",
@@ -2582,6 +2606,7 @@ dependencies = [
  "tower-http 0.7.1",
  "tracing",
  "utoipa",
+ "uuid",
 ]
 
 [[package]]

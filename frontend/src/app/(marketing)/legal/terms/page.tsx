@@ -1,5 +1,7 @@
 import Link from "next/link";
 
+import { INFO_EMAIL } from "@/lib/site/contacts";
+
 import {
   Bullets,
   Page,
@@ -101,10 +103,10 @@ export default function TermsPage() {
 
       <Section id="contact" title="Contact">
         <p className="page-section-intro">
-          Questions about these terms go through our{" "}
-          <Link href="/contact" className="story-text-link">
-            contact page
-          </Link>
+          For questions about these terms, email{" "}
+          <a href={`mailto:${INFO_EMAIL}`} className="story-text-link">
+            {INFO_EMAIL}
+          </a>
           .
         </p>
       </Section>

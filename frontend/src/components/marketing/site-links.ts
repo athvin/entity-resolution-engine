@@ -7,10 +7,12 @@
  * appears here and that every link here points at a public path.
  */
 
+import { CONTACT_PATH, SUPPORT_CONTACT_PATH } from "@/lib/site/contacts";
+
 import { INDUSTRIES, INDUSTRY_BASE, ROLE_BASE, ROLES } from "./pages/solutions-content";
 
 /** Where every demo button goes: the contact form, until a booking tool exists. */
-export const DEMO_PATH = "/contact";
+export const DEMO_PATH = CONTACT_PATH;
 
 export interface SiteLink {
   href: string;
@@ -118,7 +120,8 @@ export const FOOTER_COLUMNS: readonly FooterColumn[] = [
     heading: "Company",
     links: [
       { href: "/about", label: "About" },
-      { href: "/contact", label: "Contact" },
+      { href: CONTACT_PATH, label: "Contact" },
+      { href: SUPPORT_CONTACT_PATH, label: "Get support" },
       { href: "/security", label: "Security" },
       { href: "/legal/privacy", label: "Privacy" },
       { href: "/legal/terms", label: "Terms and conditions" },

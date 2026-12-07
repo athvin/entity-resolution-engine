@@ -109,6 +109,7 @@ export const RULES = [
  * adding one is a deliberate entry here rather than a silent omission.
  */
 const UNAUTHENTICATED_DIRS = {
+  contact: "public inquiry intake validates the submission and resolves a fixed recipient",
   auth: "login, logout and password reset — how a session is obtained in the first place",
   invites: "the token in the URL is the credential; a session does not exist yet",
   "site-analytics": "accepts only a consented, same-origin count of a known public page",

@@ -9,6 +9,8 @@ import {
   Section,
 } from "@/components/marketing/pages/page-kit";
 
+import { SUPPORT_EMAIL } from "@/lib/site/contacts";
+
 export const dynamic = "force-static";
 
 export const metadata = pageMetadata({
@@ -107,8 +109,14 @@ export default function SecurityPage() {
         title="Report a security issue."
         intro={
           <p>
-            Use our contact page and say it is a security report. Tell us what you found and how to
-            reproduce it, and please give us time to fix it before you share it.
+            Email{" "}
+            <a
+              href={`mailto:${SUPPORT_EMAIL}?subject=Security%20report`}
+              className="story-text-link"
+            >
+              {SUPPORT_EMAIL}
+            </a>{" "}
+            with a description of what you found. Please give us time to fix it before you share it.
           </p>
         }
       />

@@ -200,6 +200,7 @@ Every `aws-*` dependency, with the crate that declares it. All must stay
 | `aws-sdk-cloudwatch` | `er-server` |
 | `aws-sdk-s3` | `er-server` |
 | `aws-sdk-sesv2` | `er-server` |
+| `aws-sdk-sqs` | `er-server` |
 | `aws-smithy-http-client` | `er-server` |
 
 Any crate above whose declaration is missing `default-features = false`

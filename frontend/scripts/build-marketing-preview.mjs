@@ -49,6 +49,21 @@ await writeFile(
 const tsconfig = JSON.parse(await readFile(resolve(frontend, "tsconfig.json"), "utf8"));
 tsconfig.include = ["next-env.d.ts", "src/app/**/*.ts", "src/app/**/*.tsx", ".next/types/**/*.ts"];
 await writeFile(resolve(stage, "tsconfig.json"), JSON.stringify(tsconfig, null, 2));
+// The static preview has direct email links and no contact service.
+const contactsFile = resolve(stage, "src/lib/site/contacts.ts");
+const contactsSource = await readFile(contactsFile, "utf8");
+const contactIntakeDeclaration =
+  'export const CONTACT_INTAKE_PATH: string | null = "/api/contact";';
+if (!contactsSource.includes(contactIntakeDeclaration)) {
+  throw new Error("CONTACT_INTAKE_PATH changed; update static preview contact handling.");
+}
+await writeFile(
+  contactsFile,
+  contactsSource.replace(
+    contactIntakeDeclaration,
+    "export const CONTACT_INTAKE_PATH: string | null = null;",
+  ),
+);
 // Cloudflare headers apply even when crawlers ignore robots.txt.
 await writeFile(resolve(stage, "public/robots.txt"), "User-agent: *\nDisallow: /\n");
 await writeFile(

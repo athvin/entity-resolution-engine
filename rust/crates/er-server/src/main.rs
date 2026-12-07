@@ -94,6 +94,7 @@ async fn async_main(args: Vec<String>) -> Result<(), Box<dyn std::error::Error>>
     }
     match args.get(1).map(String::as_str) {
         Some("migrate") => return migrate(&args[2..]).await,
+        Some("contact") => return er_server::contact::operator_command(&args[2..]).await,
         Some("migrate-tenants") => return migrate_tenants(&args[2..]).await,
         Some("cost-roll") => {
             let report = er_server::cost_roll_main().await?;
@@ -131,6 +132,7 @@ async fn async_main(args: Vec<String>) -> Result<(), Box<dyn std::error::Error>>
     // is proven end to end rather than assumed.
     tracing::info!(addr = %addr, "er-server listening");
     let state = er_server::state_from_env().await;
+    let contact_worker = er_server::contact::spawn_worker(&state);
     // Drain on SIGTERM rather than dying mid-response: axum stops accepting and
     // finishes what it already took. The chart pairs this with a `preStop` sleep
     // (endpoint removal propagates asynchronously, so the pod is still being
@@ -140,6 +142,9 @@ async fn async_main(args: Vec<String>) -> Result<(), Box<dyn std::error::Error>>
     axum::serve(listener, er_server::app(state))
         .with_graceful_shutdown(er_server::shutdown::on_sigterm())
         .await?;
+    if let Some(worker) = contact_worker {
+        worker.abort();
+    }
 
     Ok(())
 }

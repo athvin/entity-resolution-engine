@@ -42,6 +42,7 @@ surface can be linked, bookmarked or restored by the back button:
 
 - `frontend/src/components/auth/front-door/login-door.tsx`
 - `frontend/src/components/auth/login-form.tsx`
+- `frontend/src/components/marketing/pages/contact-form.tsx`
 - `frontend/src/components/settings/sign-in-methods.tsx`
 
 ### Semantic tables
