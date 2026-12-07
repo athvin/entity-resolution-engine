@@ -117,9 +117,10 @@ up() {
     fi
 
     # The provisioning profile's files (values-kind-fullstack.yaml), staged
-    # before the chart installs. COPIES: `train` appends its snapshot to the
-    # TF file a tenant points at, and a provisioned tenant must not mutate the
-    # repo's fixtures.
+    # before the chart installs. engine/ is ER_PROVISION_ENGINE_SEED_DIR:
+    # provisioning copies all of it into each org's own
+    # tenants/<org>/_engine/, where that org's `train` appends its TF snapshot
+    # (#1827), so nothing a tenant does writes to these files.
     local prov="${DATA_DIR}/provision"
     mkdir -p "${prov}/starters" "${prov}/engine" "${DATA_DIR}/tenants"
     cp "${REPO_ROOT}/rust/crates/er-cli/tests/fixtures/test.yaml" "${prov}/starters/person.yaml"

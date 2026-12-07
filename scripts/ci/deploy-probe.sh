@@ -266,6 +266,12 @@ stop() {
 		printf '%s\n' "$logs" | tail -n 40 >&2
 		die "the probe printed no verdict"
 	fi
+	# The verdict is in hand and the log is in this run's output, so the Job has
+	# done its work. Delete it rather than leave it to its TTL: one probe Job
+	# per deploy, kept for a day, filled ci's `count/jobs.batch` quota, and the
+	# next deploy's own hook Jobs (er-db-bootstrap, the schema migration) were
+	# refused (#1821). A probe with no verdict is kept for diagnosis instead.
+	kubectl -n "$NS" delete job "$job" --ignore-not-found --wait=false >/dev/null || true
 
 	# Which known gaps may excuse a failure: those whose ticket is still OPEN.
 	# A lookup that fails excuses nothing.
@@ -387,7 +393,11 @@ metadata:
 spec:
   backoffLimit: 0
   activeDeadlineSeconds: $deadline
-  ttlSecondsAfterFinished: 86400
+  # A backstop only: stop() deletes the Job once its verdict is read. This
+  # catches the probes whose deploy never reached stop(). A day's TTL here
+  # filled ci's 30-Job quota and failed the deploys' own hook Jobs (#1821).
+  # (No backticks in this comment: it is inside an unquoted heredoc.)
+  ttlSecondsAfterFinished: 3600
   template:
     metadata:
       labels:

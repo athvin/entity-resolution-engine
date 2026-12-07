@@ -999,7 +999,8 @@ fn env_str<'a>(env: &'a Value, key: &str) -> Option<&'a str> {
     env.get(key).and_then(Value::as_str)
 }
 
-/// Append a trained TF snapshot's rows to the shared frozen-TF CSV, writing the
+/// Append a trained TF snapshot's rows to the frozen-TF CSV the tenant env
+/// names (the org's own copy under a seeding profile, #1827), writing the
 /// header only when the file is new.
 ///
 /// The file is keyed by `(model_version, tf_snapshot_id, column_name)`, so

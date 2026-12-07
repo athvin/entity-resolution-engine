@@ -180,6 +180,7 @@ async fn a_postgres_mode_tenant_attaches_its_lake_and_completes_a_run() {
         data_template: Some(format!("{}/lakes/{{org}}/", root.display())),
         env_extra: env_extra.as_object().unwrap().clone(),
         account_env_extra: serde_json::Map::new(),
+        engine_seed_dir: None,
     };
 
     // ---- phase 1: the plan names a catalog DuckLake can attach -------------
