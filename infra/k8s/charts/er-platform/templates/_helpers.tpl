@@ -284,3 +284,39 @@ arn:aws:iam::{{ .Values.erserver.awsAccountId }}:role/er-{{ .Values.environment 
       key: ANTHROPIC_API_KEY
       optional: true
 {{- end }}
+
+{{/* The AI provider for the two er-server processes (#1814; values.yaml `ai`).
+     er-api calls the model for the interactive operations and builds the
+     `adjudicate` pod's work order. The dispatcher's `prepare` checks the
+     deployment can run unattended AI before it launches that pod. Both read
+     the provider, so both get it, and nothing else that shares erserverEnv
+     does. The task pod is not given it: its configuration arrives in the
+     work order, and its credential is its own Pod Identity. Empty `provider`
+     renders nothing. */}}
+{{- define "er-platform.aiEnv" -}}
+{{- with .Values.ai.provider }}
+- name: ER_AI_PROVIDER
+  value: {{ . | quote }}
+{{- if eq . "bedrock" }}
+- name: ER_AI_BEDROCK_MODEL
+  value: {{ required "ai.model is required when ai.provider is bedrock" $.Values.ai.model | quote }}
+{{- end }}
+{{- end }}
+{{- end }}
+
+{{/* The same provider for the web container (#1814): the BFF's assistant and
+     enrichment models. With `bedrock` both are the inference profile, because
+     the web app's Bedrock client names a profile where the first-party API
+     names a bare model. */}}
+{{- define "er-platform.webAiEnv" -}}
+{{- with .Values.ai.provider }}
+- name: ERWEB_AI_PROVIDER
+  value: {{ . | quote }}
+{{- if eq . "bedrock" }}
+- name: ERWEB_ASSISTANT_MODEL
+  value: {{ required "ai.model is required when ai.provider is bedrock" $.Values.ai.model | quote }}
+- name: ERWEB_ENRICH_MODEL
+  value: {{ $.Values.ai.model | quote }}
+{{- end }}
+{{- end }}
+{{- end }}

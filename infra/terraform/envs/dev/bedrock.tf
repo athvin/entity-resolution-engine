@@ -1,29 +1,39 @@
-# Bedrock: the AI substrate, and the two halves of enabling it.
+# Bedrock: the permission to invoke Claude, for every dev identity that calls a
+# model (#1814).
 #
-# The halves are worth separating because only one of them is a decision.
+# A model needs two halves, and only this one is per environment:
 #
-#   1. PERMISSION — the IAM policy letting the `er-api` pod invoke Claude, and
-#      the Pod Identity binding that delivers it. No cost, no agreement, nothing
-#      outward-facing; applied as soon as a namespace is listed.
+#   1. MODEL ACCESS, which is the account accepting Anthropic's terms. It is
+#      account-wide, so it lives in envs/core/bedrock.tf and serves dev and
+#      prod alike.
 #
-#   2. MODEL ACCESS — the account's acceptance of Anthropic's terms on Bedrock.
-#      `aws_bedrock_use_case_for_model_access` submits a customer-profile form to
-#      AWS (company name, website, intended use) and
-#      `aws_bedrock_foundation_model_agreement` accepts a PRICED offer. Both are
-#      the account owner's to make, so both are gated on
-#      `bedrock_use_case_form` being supplied. Until then the permission half
-#      still applies cleanly and `converse` answers `Operation not allowed`,
-#      which is what `ER_AI_*` unset already degrades to.
+#   2. PERMISSION, which is this file: the IAM letting a pod invoke Claude,
+#      delivered by the Pod Identity associations in pod_identity.tf.
 #
-# Probed 2026-10-21 in us-east-2: the Claude inference profiles exist and are
-# ACTIVE with `entitlementAvailability: AVAILABLE`, and
-# `GetUseCaseForModelAccess` answers "You have not filled out the request form"
-# — i.e. (1) is all that is missing on our side, and (2) is all that is missing
-# on AWS's.
+# WHICH IDENTITIES call a model:
+#
+#   er-dev-api-pod     er-server's interactive AI operations (#1614, #1617,
+#                      #1618, #1717, #1718), and the BFF web container's
+#                      assistant, because both containers share the pod and so
+#                      its ServiceAccount (deployment-web-api.yaml).
+#   er-dev-runner-pod  the unattended `ai_review` job. Its model calls happen in
+#   + tenant runners   the `adjudicate` TASK POD (dags/tasks.rs, AdjudicatePairs),
+#                      which runs as `er-runner` or as the org's enrolled
+#                      `er-runner-<hash>` (executor.rs, runner_service_account).
+#                      On Bedrock that pod signs with its own Pod Identity.
+#
+# NOT the dispatcher. `ai_review`'s `prepare` and `settle` run there but only
+# read configuration and write Postgres. It never calls a model, so
+# er-dev-dispatcher-pod keeps its single customer-role statement.
+#
+# The runner grant replaces an exposure rather than adding one. On the
+# first-party API, er-api hands the deployment's Anthropic key to the same pod
+# in its work order. That key is long-lived and valid from anywhere. Pod
+# Identity credentials are short-lived and reach only Claude here.
 
 variable "bedrock_inference_profile_prefixes" {
   description = <<-EOT
-    Inference-profile id prefixes the pod may invoke, as IAM resource patterns.
+    Inference-profile id prefixes the pods may invoke, as IAM resource patterns.
 
     Cross-region profiles (`us.*`, `global.*`) are the only way to reach the
     current Claude models — there is no single-region endpoint for them — so the
@@ -33,46 +43,16 @@ variable "bedrock_inference_profile_prefixes" {
   default     = ["us.anthropic.claude-*", "global.anthropic.claude-*"]
 }
 
-variable "bedrock_use_case_form" {
-  description = <<-EOT
-    The customer-profile form AWS requires before Anthropic models can be
-    enabled, as the raw JSON body of `PutUseCaseForModelAccess` (the provider
-    passes it through as `form_data`).
-
-    Deliberately `null` by default, and NOT something this repo can fill in: it
-    submits a legal entity's name, website and intended use to AWS, and the
-    agreement it unlocks is usage-priced (as of 2026-10-21, Claude Sonnet 4.6 in
-    us-east-2 lists $3/M input and $15/M output tokens). Supplying it is the
-    account owner's act.
-
-    When set, the agreement resources below are created and Claude becomes
-    invokable. When null, everything else here still applies.
-  EOT
-  type        = string
-  default     = null
-  sensitive   = true
-}
-
-variable "bedrock_agreement_model_ids" {
-  description = <<-EOT
-    The foundation models to accept agreements for. Only consulted when
-    `bedrock_use_case_form` is set.
-  EOT
-  type        = list(string)
-  default     = ["anthropic.claude-sonnet-4-6", "anthropic.claude-haiku-4-5-20251001-v1:0"]
-}
-
-# ---------------------------------------------------------------------------- #
-# 1. Permission — no decision required
-# ---------------------------------------------------------------------------- #
-
 data "aws_caller_identity" "current" {}
 
-# The region is pinned in the provider block (versions.tf), not a variable.
+# The region is pinned in the provider block (versions.tf), not a variable. The
+# pods call Bedrock in the same region: the Pod Identity webhook injects
+# AWS_REGION=us-east-2 into every container of an associated pod (read on er-dev
+# `ci`, 2026-12-06), and the profile ARNs below are only valid in that region.
 data "aws_region" "current" {}
 
 data "aws_iam_policy_document" "bedrock_invoke" {
-  # The profile is what the application names when it calls Converse.
+  # The profile is what the application names when it calls the model.
   statement {
     sid    = "InvokeClaudeInferenceProfiles"
     effect = "Allow"
@@ -123,45 +103,11 @@ resource "aws_iam_role_policy" "bedrock_invoke" {
   policy = data.aws_iam_policy_document.bedrock_invoke.json
 }
 
-# ---------------------------------------------------------------------------- #
-# 2. Model access — the account owner's decision
-# ---------------------------------------------------------------------------- #
-
-locals {
-  # Whether the form was supplied is not secret; its contents are. Terraform
-  # propagates the variable's sensitivity to anything derived from it, and a
-  # sensitive value cannot drive `count`/`for_each` (it would surface as a
-  # resource instance key), so the gate is unwrapped once, here.
-  bedrock_model_access = nonsensitive(var.bedrock_use_case_form != null)
-}
-
-resource "aws_bedrock_use_case_for_model_access" "this" {
-  count = local.bedrock_model_access ? 1 : 0
-
-  form_data = var.bedrock_use_case_form
-}
-
-# The offer token is read rather than hardcoded: it is a signed blob that
-# encodes the current rate card, and a stale one would accept terms that are no
-# longer the terms.
-data "aws_bedrock_foundation_model_agreement_offers" "claude" {
-  for_each = local.bedrock_model_access ? toset(var.bedrock_agreement_model_ids) : toset([])
-
-  model_id = each.value
-}
-
-resource "aws_bedrock_foundation_model_agreement" "claude" {
-  for_each = local.bedrock_model_access ? toset(var.bedrock_agreement_model_ids) : toset([])
-
-  model_id    = each.value
-  offer_token = data.aws_bedrock_foundation_model_agreement_offers.claude[each.key].offers[0].offer_token
-
-  # The form has to be on file before an agreement will be accepted; without
-  # this, a first apply races and fails with the "fill out the form" error.
-  depends_on = [aws_bedrock_use_case_for_model_access.this]
-}
-
-output "bedrock_model_access_enabled" {
-  description = "Whether this env has accepted the Anthropic model agreements."
-  value       = local.bedrock_model_access
+# The shared fallback runner, which every unenrolled org's task pod runs as.
+# pod_identity.tf binds it in `ci` for this reason. Enrolled orgs' runner roles
+# get the same document through the tenant_runners module (tenant_runners.tf).
+resource "aws_iam_role_policy" "er_runner_bedrock_invoke" {
+  name   = "invoke-claude"
+  role   = aws_iam_role.er_runner_pod.id
+  policy = data.aws_iam_policy_document.bedrock_invoke.json
 }
