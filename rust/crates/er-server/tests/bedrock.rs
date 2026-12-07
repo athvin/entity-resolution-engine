@@ -82,9 +82,9 @@ async fn serve(responses: Vec<Canned>) -> Mock {
             );
             if let Some(kind) = error_type {
                 // How Bedrock names an error: the code, then the namespace.
-                head.push_str(&format!(
-                    "x-amzn-errortype: {kind}:http://internal.amazon.com/coral/com.amazon.bedrock/\r\n"
-                ));
+                head.push_str("x-amzn-errortype: ");
+                head.push_str(kind);
+                head.push_str(":http://internal.amazon.com/coral/com.amazon.bedrock/\r\n");
             }
             head.push_str("\r\n");
             let _ = socket.write_all(head.as_bytes()).await;
