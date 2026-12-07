@@ -76,8 +76,9 @@ pub(crate) fn open_lake_env(env: &Value) -> Result<dedupe_core::Session, String>
     let catalog = env_str(env, "ER_LAKE_CATALOG").ok_or("org env missing ER_LAKE_CATALOG")?;
     let data_path = env_str(env, "ER_LAKE_DATA_PATH").ok_or("org env missing ER_LAKE_DATA_PATH")?;
     let catalog_schema = env_str(env, "ER_LAKE_CATALOG_SCHEMA").filter(|s| !s.is_empty());
-    er_cli::open_lake_with(catalog, data_path, catalog_schema)
-        .map_err(|e| format!("open lake: {e:#}"))
+    er_cli::open_lake_with(catalog, data_path, catalog_schema).map_err(|e| {
+        crate::provision::redact_catalog_password(&format!("open lake: {e:#}"), catalog)
+    })
 }
 
 /// Reconcile an org's lake, opened from its env (`ER_LAKE_CATALOG` +

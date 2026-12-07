@@ -1,0 +1,7 @@
+kind: statement
+operation: delete
+mode: partial
+description: "Forget a purged tenant's catalog role: the org purge drops the role itself, then this row."
+params:
+  - { name: org_id, type: varchar }
+returns: none

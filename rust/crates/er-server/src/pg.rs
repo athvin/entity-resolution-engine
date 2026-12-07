@@ -782,6 +782,12 @@ pub struct OrgSummary {
 /// An org's detail view (`queue.py` `org_record`). `env` is the raw settings map
 /// the handler projects `resources` out of.
 pub struct OrgDetail {
+    /// A Postgres-mode tenant's catalog-role password (#1815), filled by the
+    /// single-row loaders (`get_org`, `get_org_by_id`) and NEVER part of
+    /// `env`: [`OrgDetail::lake_env`] merges it in memory where a lake is
+    /// opened. `None` for a file catalog or a BYO catalog. Not serialized, not
+    /// `Debug`.
+    pub catalog_password: Option<String>,
     pub id: String,
     pub name: String,
     pub state: String,
@@ -803,6 +809,7 @@ pub struct OrgDetail {
 impl From<er_entities::org::Org> for OrgDetail {
     fn from(o: er_entities::org::Org) -> Self {
         Self {
+            catalog_password: None,
             id: o.id,
             name: o.name,
             state: o.state,
@@ -987,11 +994,79 @@ pub async fn list_orgs(client: &Client) -> Result<Vec<OrgSummary>, PgError> {
 /// # Errors
 /// Propagates the query error.
 pub async fn get_org(client: &Client, name: &str) -> Result<Option<OrgDetail>, PgError> {
-    Ok(er_entities::org::read::by_name(client, name)
+    let org = er_entities::org::read::by_name(client, name)
         .await?
         .into_iter()
         .next()
-        .map(OrgDetail::from))
+        .map(OrgDetail::from);
+    with_org_password(client, org).await
+}
+
+/// The tenant catalog role's password for an env whose `ER_LAKE_CATALOG` is a
+/// `postgres:` catalog naming that role (#1815); `None` otherwise — a file
+/// catalog, a BYO catalog with its own credential, or a role this org does not
+/// own. The one caller of `tenant_catalog_role::read::by_org`.
+///
+/// # Errors
+/// Propagates the read.
+pub async fn catalog_password(
+    client: &Client,
+    org_id: &str,
+    env: &serde_json::Value,
+) -> Result<Option<String>, PgError> {
+    let Some(role) = env
+        .get("ER_LAKE_CATALOG")
+        .and_then(serde_json::Value::as_str)
+        .and_then(crate::provision::catalog_role)
+    else {
+        return Ok(None);
+    };
+    Ok(
+        er_entities::tenant_catalog_role::read::by_org(client, org_id)
+            .await?
+            .into_iter()
+            .next()
+            .filter(|row| row.role_name == role)
+            .map(|row| row.password),
+    )
+}
+
+async fn with_org_password(
+    client: &Client,
+    org: Option<OrgDetail>,
+) -> Result<Option<OrgDetail>, PgError> {
+    let Some(mut org) = org else { return Ok(None) };
+    org.catalog_password = catalog_password(client, &org.id, &org.env).await?;
+    Ok(Some(org))
+}
+
+async fn with_dataset_password(
+    client: &Client,
+    dataset: Option<DatasetDetail>,
+) -> Result<Option<DatasetDetail>, PgError> {
+    let Some(mut dataset) = dataset else {
+        return Ok(None);
+    };
+    dataset.catalog_password = catalog_password(client, &dataset.org_id, &dataset.env).await?;
+    Ok(Some(dataset))
+}
+
+impl OrgDetail {
+    /// The env a lake is OPENED with: `env`, with the catalog-role password
+    /// merged into `ER_LAKE_CATALOG` in memory (#1815). Hand it to a lake
+    /// opener and nothing else; never store it.
+    #[must_use]
+    pub fn lake_env(&self) -> serde_json::Value {
+        crate::provision::lake_env_with_password(&self.env, self.catalog_password.as_deref())
+    }
+}
+
+impl DatasetDetail {
+    /// As [`OrgDetail::lake_env`].
+    #[must_use]
+    pub fn lake_env(&self) -> serde_json::Value {
+        crate::provision::lake_env_with_password(&self.env, self.catalog_password.as_deref())
+    }
 }
 
 /// An org's id by its unique name (the routing handle) — the one-expression
@@ -1014,11 +1089,12 @@ pub async fn org_id_by_name(client: &Client, name: &str) -> Result<Option<String
 /// # Errors
 /// Propagates the query error.
 pub async fn get_org_by_id(client: &Client, org_id: &str) -> Result<Option<OrgDetail>, PgError> {
-    Ok(er_entities::org::read::by_id(client, org_id)
+    let org = er_entities::org::read::by_id(client, org_id)
         .await?
         .into_iter()
         .next()
-        .map(OrgDetail::from))
+        .map(OrgDetail::from);
+    with_org_password(client, org).await
 }
 
 /// Transition an org's `state` only from `expected` (`queue.py` `set_org_state`):
@@ -1042,6 +1118,10 @@ pub async fn set_org_state(
 /// tenants by the handlers.
 #[derive(Clone)]
 pub struct DatasetDetail {
+    /// As [`OrgDetail::catalog_password`]: filled by `get_dataset`,
+    /// `get_dataset_by_id` and `list_datasets`, merged in memory by
+    /// [`DatasetDetail::lake_env`].
+    pub catalog_password: Option<String>,
     pub id: String,
     pub org_id: String,
     pub name: String,
@@ -1064,6 +1144,7 @@ pub struct DatasetDetail {
 impl From<er_entities::dataset::Dataset> for DatasetDetail {
     fn from(d: er_entities::dataset::Dataset) -> Self {
         Self {
+            catalog_password: None,
             id: d.id,
             org_id: d.org_id,
             name: d.name,
@@ -1098,11 +1179,37 @@ pub async fn mark_sample(client: &Client, id: &str, org_id: &str) -> Result<bool
 /// # Errors
 /// Propagates the query error.
 pub async fn list_datasets(client: &Client, org_id: &str) -> Result<Vec<DatasetDetail>, PgError> {
-    Ok(er_entities::dataset::read::list_for_org(client, org_id)
+    let mut datasets: Vec<DatasetDetail> = er_entities::dataset::read::list_for_org(client, org_id)
         .await?
         .into_iter()
         .map(DatasetDetail::from)
-        .collect())
+        .collect();
+    // Every dataset of an org shares its catalog role (#1815), so one read
+    // serves the whole list. Without it a caller that opens each listed
+    // dataset's lake — the org's usage count, the org purge — opened nothing.
+    if datasets.iter().any(|d| {
+        d.env
+            .get("ER_LAKE_CATALOG")
+            .and_then(serde_json::Value::as_str)
+            .and_then(crate::provision::catalog_role)
+            .is_some()
+    }) && let Some(row) = er_entities::tenant_catalog_role::read::by_org(client, org_id)
+        .await?
+        .into_iter()
+        .next()
+    {
+        for dataset in &mut datasets {
+            let role = dataset
+                .env
+                .get("ER_LAKE_CATALOG")
+                .and_then(serde_json::Value::as_str)
+                .and_then(crate::provision::catalog_role);
+            if role.as_deref() == Some(row.role_name.as_str()) {
+                dataset.catalog_password = Some(row.password.clone());
+            }
+        }
+    }
+    Ok(datasets)
 }
 
 /// One dataset by its org and name (the dataset-or-404 lookup), `None` if
@@ -1115,13 +1222,12 @@ pub async fn get_dataset(
     org_id: &str,
     name: &str,
 ) -> Result<Option<DatasetDetail>, PgError> {
-    Ok(
-        er_entities::dataset::read::by_org_and_name(client, org_id, name)
-            .await?
-            .into_iter()
-            .next()
-            .map(DatasetDetail::from),
-    )
+    let dataset = er_entities::dataset::read::by_org_and_name(client, org_id, name)
+        .await?
+        .into_iter()
+        .next()
+        .map(DatasetDetail::from);
+    with_dataset_password(client, dataset).await
 }
 
 /// The org's `default` dataset id, `None` until the convergence sweep has
@@ -1188,7 +1294,9 @@ pub async fn lake_env_for_job(
         // schema and profiled the person relations. The row is authoritative: it
         // is fixed at creation, and publish refuses a config that disagrees.
         Some(id) => Ok(get_dataset_by_id(client, id).await?.map(|ds| {
-            let mut env = ds.env;
+            // The catalog-role password, merged in memory (#1815): this env is
+            // the work order's, which a pod opens the lake with.
+            let mut env = ds.lake_env();
             if let Some(map) = env.as_object_mut() {
                 map.insert(
                     "ER_ENTITY_TYPE".to_string(),
@@ -1197,7 +1305,7 @@ pub async fn lake_env_for_job(
             }
             (env, ds.drop_root)
         })),
-        None => Ok(Some((org.env.clone(), org.drop_root.clone()))),
+        None => Ok(Some((org.lake_env(), org.drop_root.clone()))),
     }
 }
 
@@ -1205,11 +1313,12 @@ pub async fn get_dataset_by_id(
     client: &Client,
     id: &str,
 ) -> Result<Option<DatasetDetail>, PgError> {
-    Ok(er_entities::dataset::read::by_id(client, id)
+    let dataset = er_entities::dataset::read::by_id(client, id)
         .await?
         .into_iter()
         .next()
-        .map(DatasetDetail::from))
+        .map(DatasetDetail::from);
+    with_dataset_password(client, dataset).await
 }
 
 /// Insert a bring-your-own-config dataset, `active`. Returns `false` when a

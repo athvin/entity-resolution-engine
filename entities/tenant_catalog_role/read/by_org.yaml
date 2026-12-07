@@ -1,0 +1,7 @@
+kind: statement
+operation: read
+mode: full
+description: "A tenant's catalog role and its password. The one statement that hands the password to a caller: the lake-env loaders in pg.rs call it so a lake can be opened, and the password is merged into the catalog DSN in memory only, never written back to an env."
+params:
+  - { name: org_id, type: varchar }
+returns: entity

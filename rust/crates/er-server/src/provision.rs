@@ -157,6 +157,11 @@ pub struct Profile {
 pub enum ProfileError {
     UnknownMode(String),
     Missing(&'static str),
+    /// `ER_PROVISION_MAINT_DSN` is not a `postgresql://` URI (#1815): each
+    /// tenant's catalog DSN is derived from it by URI surgery — the tenant's
+    /// own role in the userinfo, the tenant's database in the path, the
+    /// query (TLS) kept — and a keyword DSN has no structure to do that on.
+    MaintDsnNotUri,
     BadEnvJson(String),
     BadAccountEnvJson(String),
 }
@@ -171,6 +176,11 @@ impl std::fmt::Display for ProfileError {
                 )
             }
             Self::Missing(key) => write!(f, "{key} is required when ER_PROVISION_MODE is set"),
+            Self::MaintDsnNotUri => write!(
+                f,
+                "ER_PROVISION_MAINT_DSN must be a postgresql:// URI in postgres mode: each \
+                 tenant's catalog DSN is derived from it"
+            ),
             Self::BadEnvJson(e) => write!(f, "ER_PROVISION_ENV_JSON is not a JSON object: {e}"),
             Self::BadAccountEnvJson(e) => {
                 write!(f, "{ENV_ACCOUNT_VAR} is not a JSON object: {e}")
@@ -231,7 +241,13 @@ impl Profile {
             config_template: PathBuf::from(config_template),
             account_config_template: set(TEMPLATE_ACCOUNT_VAR).map(PathBuf::from),
             maint_dsn: match mode {
-                Mode::Postgres => Some(required("ER_PROVISION_MAINT_DSN")?),
+                Mode::Postgres => {
+                    let maint = required("ER_PROVISION_MAINT_DSN")?;
+                    if !is_postgres_uri(&maint) {
+                        return Err(ProfileError::MaintDsnNotUri);
+                    }
+                    Some(maint)
+                }
                 Mode::Local => None,
             },
             data_template: match mode {
@@ -507,20 +523,125 @@ pub fn tenant_database(org: &str) -> String {
 /// opened as a FILE PATH: `Cannot open file "postgresql://…"` (#1796).
 pub const POSTGRES_CATALOG_PREFIX: &str = "postgres:";
 
-/// The tenant's lake catalog, derived from the ONE maintenance DSN: that DSN
-/// re-pointed at the tenant's database, in the form DuckLake attaches
-/// (`postgres:` + the libpq connection string).
+fn is_postgres_uri(dsn: &str) -> bool {
+    dsn.starts_with("postgresql://") || dsn.starts_with("postgres://")
+}
+
+/// A `postgresql://` URI taken apart just far enough for the surgery
+/// provisioning needs: `scheme://[userinfo@]host[:port][/path][?query]`.
+/// Hand-rolled rather than a URL library, because every transform here is a
+/// whole-component swap and the components are kept verbatim — host, port and
+/// query are never re-encoded, so what the operator wrote is what libpq reads.
+struct PgUri<'a> {
+    scheme: &'a str,
+    userinfo: Option<&'a str>,
+    hostport: &'a str,
+    query: Option<&'a str>,
+}
+
+impl<'a> PgUri<'a> {
+    fn parse(dsn: &'a str) -> Option<Self> {
+        let scheme = ["postgresql://", "postgres://"]
+            .into_iter()
+            .find(|s| dsn.starts_with(s))?;
+        let rest = &dsn[scheme.len()..];
+        let (rest, query) = match rest.split_once('?') {
+            Some((r, q)) => (r, Some(q)),
+            None => (rest, None),
+        };
+        let authority = rest.split_once('/').map_or(rest, |(a, _)| a);
+        // The LAST '@' ends the userinfo: a percent-encoded password has none,
+        // but splitting from the right is the RFC 3986 reading regardless.
+        let (userinfo, hostport) = match authority.rsplit_once('@') {
+            Some((u, h)) => (Some(u), h),
+            None => (None, authority),
+        };
+        (!hostport.is_empty()).then_some(Self {
+            scheme,
+            userinfo,
+            hostport,
+            query,
+        })
+    }
+
+    fn user(&self) -> Option<&'a str> {
+        let user = self
+            .userinfo?
+            .split_once(':')
+            .map_or(self.userinfo?, |(u, _)| u);
+        (!user.is_empty()).then_some(user)
+    }
+
+    fn password(&self) -> Option<&'a str> {
+        let (_, password) = self.userinfo?.split_once(':')?;
+        (!password.is_empty()).then_some(password)
+    }
+
+    /// Reassemble with the given userinfo and database. `userinfo` is used as
+    /// written, so a caller passes only `[a-z0-9_]` roles and hex passwords,
+    /// which need no percent-encoding.
+    fn build(&self, userinfo: Option<&str>, database: &str) -> String {
+        let mut out = String::from(self.scheme);
+        if let Some(userinfo) = userinfo {
+            out.push_str(userinfo);
+            out.push('@');
+        }
+        out.push_str(self.hostport);
+        out.push('/');
+        out.push_str(database);
+        if let Some(query) = self.query {
+            out.push('?');
+            out.push_str(query);
+        }
+        out
+    }
+
+    fn database(&self, dsn: &'a str) -> &'a str {
+        let rest = &dsn[self.scheme.len()..];
+        let rest = rest.split_once('?').map_or(rest, |(r, _)| r);
+        rest.split_once('/').map_or("", |(_, path)| path)
+    }
+}
+
+/// The tenant's lake catalog as the org and dataset envs hold it: the
+/// maintenance DSN re-pointed at the tenant's database AND at the tenant's own
+/// role (#1815), with NO password, in the form DuckLake attaches (`postgres:`
+/// + the libpq URI).
 ///
-/// Everything else the maintenance DSN carries rides along — host, port,
-/// credentials, and its query, so `sslmode=verify-full&sslrootcert=…` (the
-/// production posture, infrastructure.md §8) holds the catalog connection to
-/// the same TLS as the maintenance one. libpq reads both parameters natively.
-/// The maintenance DSN itself is left exactly as the operator wrote it: it is
-/// what `CREATE DATABASE` connects with, through tokio-postgres, which refuses
-/// the prefix.
+/// The role is the database's namesake, `er_t_<org>`, and reaches that one
+/// database only (`dispatcher::create_tenant_catalog`). Before #1815 the
+/// catalog carried the maintenance credentials themselves, so every tenant's
+/// task pods held a login that could create databases and open every other
+/// tenant's catalog.
+///
+/// The query rides along — `sslmode=verify-full&sslrootcert=…`, the production
+/// posture (infrastructure.md §8) — so the catalog connection is held to the
+/// maintenance connection's TLS. The password is not here: an env is
+/// credential-free (pg.rs `credential_key_shape`), and the tenant's password
+/// lives in `tenant_catalog_roles`, merged in memory by
+/// [`with_catalog_password`] when a lake is opened.
 #[must_use]
 fn catalog_dsn(maint: &str, database: &str) -> String {
-    format!("{POSTGRES_CATALOG_PREFIX}{}", repoint_dsn(maint, database))
+    match PgUri::parse(maint) {
+        Some(uri) => format!(
+            "{POSTGRES_CATALOG_PREFIX}{}",
+            uri.build(Some(database), database)
+        ),
+        // `Profile::from_lookup` refuses a non-URI maintenance DSN, so this is
+        // a profile built by hand; keep it visibly wrong rather than guessing.
+        None => format!("{POSTGRES_CATALOG_PREFIX}{maint}"),
+    }
+}
+
+/// The maintenance DSN re-pointed at another database, credentials and query
+/// kept: how provisioning reaches into a tenant's new database to grant its
+/// role the `public` schema.
+#[must_use]
+pub fn maintenance_dsn_for(maint: &str, database: &str) -> String {
+    PgUri::parse(maint).map_or_else(
+        || maint.to_string(),
+        |uri| uri.build(uri.userinfo, database),
+    )
 }
 
 /// The plain DSN inside a lake catalog string, for a client that connects to
@@ -533,36 +654,69 @@ pub fn catalog_connection_dsn(catalog: &str) -> &str {
     rest.strip_prefix(POSTGRES_CATALOG_PREFIX).unwrap_or(rest)
 }
 
-/// Re-point a Postgres DSN at another database, keeping host, credentials and
-/// options. Both libpq forms are served: a `postgresql://` URI (what a deployed
-/// profile uses, since `er-pg-tls` reads `sslmode`/`sslrootcert` from its
-/// query) and the keyword form (`host=… dbname=…`, what the test tier uses).
+/// The login role a `postgres:` URI catalog names, when it names one.
 #[must_use]
-fn repoint_dsn(maint: &str, database: &str) -> String {
-    if !(maint.starts_with("postgresql://") || maint.starts_with("postgres://")) {
-        // Keyword form: a repeated keyword's LAST value wins, in libpq and in
-        // tokio-postgres alike, so appending re-points it without re-tokenizing
-        // values that may be quoted.
-        return format!("{} dbname={database}", maint.trim_end());
-    }
-    // Split off any query string, replace the last path segment, reassemble.
-    let (base, query) = match maint.split_once('?') {
-        Some((b, q)) => (b, Some(q)),
-        None => (maint, None),
-    };
-    let trimmed = base.trim_end_matches('/');
-    let replaced = match trimmed.rfind('/') {
-        // Only treat the tail as a database name when it is not part of the
-        // scheme (`postgresql://host` has its last '/' inside the scheme).
-        Some(idx) if !trimmed[..idx].ends_with(':') && !trimmed[..idx].ends_with('/') => {
-            format!("{}/{database}", &trimmed[..idx])
+pub fn catalog_role(catalog: &str) -> Option<String> {
+    PgUri::parse(catalog_connection_dsn(catalog))?
+        .user()
+        .map(str::to_string)
+}
+
+/// A catalog with the tenant role's password merged in, IN MEMORY: what a lake
+/// is opened with. Never write the result back to an env, a job's params or a
+/// log line (#1815). A catalog that is not a `postgres:` URI naming a role is
+/// returned as is.
+#[must_use]
+pub fn with_catalog_password(catalog: &str, password: &str) -> String {
+    let dsn = catalog_connection_dsn(catalog);
+    match PgUri::parse(dsn) {
+        Some(uri) if uri.user().is_some() => {
+            let user = uri.user().unwrap_or_default();
+            format!(
+                "{POSTGRES_CATALOG_PREFIX}{}",
+                uri.build(Some(&format!("{user}:{password}")), uri.database(dsn))
+            )
         }
-        _ => format!("{trimmed}/{database}"),
-    };
-    match query {
-        Some(q) => format!("{replaced}?{q}"),
-        None => replaced,
+        _ => catalog.to_string(),
     }
+}
+
+/// An env with [`with_catalog_password`] applied to its `ER_LAKE_CATALOG`, or
+/// a copy of it unchanged when there is no password to merge.
+#[must_use]
+pub fn lake_env_with_password(env: &Value, password: Option<&str>) -> Value {
+    let mut env = env.clone();
+    if let (Some(password), Some(map)) = (password, env.as_object_mut())
+        && let Some(catalog) = map.get("ER_LAKE_CATALOG").and_then(Value::as_str)
+    {
+        let merged = with_catalog_password(catalog, password);
+        map.insert("ER_LAKE_CATALOG".to_string(), Value::String(merged));
+    }
+    env
+}
+
+/// `text` with the catalog's password, if it carries one, replaced by `***`:
+/// for an error raised while opening a lake. DuckDB's attach error quotes the
+/// whole connection string it was given — measured: `Unable to connect to
+/// Postgres at "postgresql://er_t_…:<password>@…"` — so every lake opener
+/// passes its error through this before it reaches a job's error_detail or a
+/// log line.
+#[must_use]
+pub fn redact_catalog_password(text: &str, catalog: &str) -> String {
+    match PgUri::parse(catalog_connection_dsn(catalog)).and_then(|uri| uri.password()) {
+        Some(password) => text.replace(password, "***"),
+        None => text.to_string(),
+    }
+}
+
+/// A new catalog-role password: 32 random bytes, hex. Hex so it needs no
+/// quoting in `ALTER ROLE … PASSWORD '…'` and no percent-encoding in a URI.
+#[must_use]
+pub fn new_role_password() -> String {
+    use rand::Rng;
+    let mut buf = [0u8; 32];
+    rand::rng().fill_bytes(&mut buf);
+    hex::encode(buf)
 }
 
 fn path_string(path: &Path) -> String {
@@ -676,10 +830,11 @@ mod tests {
         assert_eq!(plan.tenant.as_deref(), Some("er_t_acme"));
         // The catalog DSN keeps host and credentials and swaps only the database,
         // so a tenant cannot end up sharing the maintenance database.
-        // In the form DuckLake attaches: `postgres:` + the libpq DSN (#1796).
+        // In the form DuckLake attaches (`postgres:` + the libpq URI, #1796),
+        // naming the tenant's own role and no password (#1815).
         assert_eq!(
             plan.env["ER_LAKE_CATALOG"],
-            json!("postgres:postgresql://postgres:pw@catalog:5432/er_t_acme")
+            json!("postgres:postgresql://er_t_acme@catalog:5432/er_t_acme")
         );
         assert_eq!(plan.env["ER_LAKE_DATA_PATH"], json!("s3://lake/acme/"));
     }
@@ -829,68 +984,95 @@ mod tests {
     }
 
     #[test]
-    fn a_catalog_dsn_swaps_only_the_database() {
+    fn a_catalog_dsn_names_the_tenant_database_and_role_and_no_password() {
         assert_eq!(
             catalog_dsn("postgresql://u:p@h:5432/ducklake", "er_t_x"),
-            "postgres:postgresql://u:p@h:5432/er_t_x"
+            "postgres:postgresql://er_t_x@h:5432/er_t_x"
         );
-        // A trailing slash is not a database name.
+        // A trailing slash, or no database at all, is not a database name.
         assert_eq!(
             catalog_dsn("postgresql://u:p@h:5432/", "er_t_x"),
-            "postgres:postgresql://u:p@h:5432/er_t_x"
+            "postgres:postgresql://er_t_x@h:5432/er_t_x"
         );
-        // No database at all: append rather than eat the host.
         assert_eq!(
             catalog_dsn("postgresql://u:p@h:5432", "er_t_x"),
-            "postgres:postgresql://u:p@h:5432/er_t_x"
+            "postgres:postgresql://er_t_x@h:5432/er_t_x"
         );
-        // Query parameters (sslmode and friends) survive.
         assert_eq!(
-            catalog_dsn("postgresql://u:p@h/ducklake?sslmode=require", "er_t_x"),
-            "postgres:postgresql://u:p@h/er_t_x?sslmode=require"
+            catalog_dsn("postgres://u:p@h:5432/maint", "er_t_x"),
+            "postgres:postgres://er_t_x@h:5432/er_t_x"
         );
-    }
-
-    /// #1796: the catalog is what DuckLake ATTACHes, and DuckLake opens
-    /// anything without the `postgres:` prefix as a file path — which is how a
-    /// Postgres-mode tenant's provision job failed every time.
-    #[test]
-    fn a_postgres_catalog_is_in_the_form_ducklake_attaches() {
-        let catalog = catalog_dsn("postgres://u:p@h:5432/maint", "er_t_x");
-        assert!(catalog.starts_with(POSTGRES_CATALOG_PREFIX), "{catalog}");
-        assert_eq!(catalog, "postgres:postgres://u:p@h:5432/er_t_x");
     }
 
     /// Prod Aurora requires `verify-full` against the RDS bundle
-    /// (infrastructure.md §8). The catalog connection must carry the same
-    /// parameters the maintenance one does, or the tenant's lake would connect
-    /// with less verification than the control plane.
+    /// (infrastructure.md §8): the catalog connection carries the maintenance
+    /// DSN's TLS parameters, while its credentials are the tenant's own.
     #[test]
     fn a_catalog_dsn_carries_the_maintenance_dsns_tls_parameters() {
         let maint = "postgresql://er_provision:pw@aurora.example:5432/postgres\
                      ?sslmode=verify-full&sslrootcert=/etc/ssl/rds/global-bundle.pem";
         assert_eq!(
             catalog_dsn(maint, "er_t_acme"),
-            "postgres:postgresql://er_provision:pw@aurora.example:5432/er_t_acme\
+            "postgres:postgresql://er_t_acme@aurora.example:5432/er_t_acme\
              ?sslmode=verify-full&sslrootcert=/etc/ssl/rds/global-bundle.pem"
         );
     }
 
-    /// The keyword form re-points by appending `dbname=`, and both clients
-    /// that read the result take a repeated keyword's last value. Proven
-    /// against tokio-postgres's own parser, which is what a purge connects with.
+    /// #1815: the provisioner's login must never reach a tenant's env.
     #[test]
-    fn a_keyword_maintenance_dsn_is_repointed_too() {
-        let maint = "host=pg port=5432 user=er password=er dbname=postgres sslmode=disable";
-        let catalog = catalog_dsn(maint, "er_t_x");
+    fn no_maintenance_credential_reaches_a_tenants_catalog() {
+        let catalog = catalog_dsn("postgresql://er_provision:s3cret@h/postgres", "er_t_acme");
+        assert!(!catalog.contains("er_provision"), "{catalog}");
+        assert!(!catalog.contains("s3cret"), "{catalog}");
+        assert_eq!(catalog_role(&catalog).as_deref(), Some("er_t_acme"));
+    }
+
+    #[test]
+    fn the_password_is_merged_in_memory_and_redacted_from_errors() {
+        let catalog = "postgres:postgresql://er_t_acme@h:5432/er_t_acme?sslmode=require";
+        let opened = with_catalog_password(catalog, "abc123");
         assert_eq!(
-            catalog,
-            "postgres:host=pg port=5432 user=er password=er dbname=postgres sslmode=disable \
-             dbname=er_t_x"
+            opened,
+            "postgres:postgresql://er_t_acme:abc123@h:5432/er_t_acme?sslmode=require"
         );
-        let parsed: tokio_postgres::Config = catalog_connection_dsn(&catalog).parse().unwrap();
-        assert_eq!(parsed.get_dbname(), Some("er_t_x"));
-        assert_eq!(parsed.get_user(), Some("er"));
+        // tokio-postgres takes it without the prefix.
+        let parsed: tokio_postgres::Config = catalog_connection_dsn(&opened).parse().unwrap();
+        assert_eq!(parsed.get_user(), Some("er_t_acme"));
+        assert_eq!(parsed.get_dbname(), Some("er_t_acme"));
+        let error = format!("Unable to connect to Postgres at {opened}: refused");
+        let redacted = redact_catalog_password(&error, &opened);
+        assert!(!redacted.contains("abc123"), "{redacted}");
+        assert!(redacted.contains("er_t_acme:***@"), "{redacted}");
+        // A file catalog, or one with no role, is untouched.
+        assert_eq!(
+            with_catalog_password("/lake/catalog.ducklake", "x"),
+            "/lake/catalog.ducklake"
+        );
+        let env = serde_json::json!({ "ER_LAKE_CATALOG": catalog, "ER_LAKE_DATA_PATH": "/d" });
+        let merged = lake_env_with_password(&env, Some("abc123"));
+        assert_eq!(merged["ER_LAKE_CATALOG"], json!(opened));
+        assert_eq!(merged["ER_LAKE_DATA_PATH"], json!("/d"));
+        assert_eq!(lake_env_with_password(&env, None), env);
+    }
+
+    #[test]
+    fn a_keyword_maintenance_dsn_is_refused_in_postgres_mode() {
+        let vars = [
+            ("ER_PROVISION_MODE", "postgres"),
+            ("ER_PROVISION_ROOT", "/srv/tenants"),
+            ("ER_PROVISION_CONFIG_TEMPLATE", "/srv/starter.yaml"),
+            ("ER_PROVISION_MAINT_DSN", "host=pg user=er dbname=postgres"),
+            ("ER_PROVISION_DATA_TEMPLATE", "/srv/lakes/{org}/"),
+        ];
+        assert_eq!(from_vars(&vars).unwrap_err(), ProfileError::MaintDsnNotUri);
+    }
+
+    #[test]
+    fn a_new_role_password_is_64_hex_characters_and_never_repeats() {
+        let a = new_role_password();
+        assert_eq!(a.len(), 64);
+        assert!(a.chars().all(|c| c.is_ascii_hexdigit()));
+        assert_ne!(a, new_role_password());
     }
 
     #[test]

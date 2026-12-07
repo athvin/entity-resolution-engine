@@ -1079,7 +1079,32 @@ impl ControlTask<PgClient> for CreateCatalog {
                         "postgres mode has no ER_PROVISION_MAINT_DSN".to_string(),
                     ))
                 })?;
-                crate::dispatcher::create_tenant_database(maint, database)
+                // The tenant's own catalog login (#1815), named for its
+                // database. Set on the role first, recorded second, so a retry
+                // re-sets both and they cannot stay apart.
+                //
+                // An EXISTING password is reused, never rotated here. This task
+                // runs again for every dataset the org adds, and minting a new
+                // password each time would lock out every lake session and
+                // in-flight task pod still holding the old one — a tenant
+                // adding a dataset would fail its own running jobs.
+                let existing = er_entities::tenant_catalog_role::read::by_org(ctx.client, &org.id)
+                    .await
+                    .map_err(|e| {
+                        TaskError::Failed(
+                            er_errors::ErError::stage_failure(format!(
+                                "read the tenant catalog role: {}",
+                                crate::errfmt::chain(&e)
+                            ))
+                            .with_class(er_errors::ErrorClass::TransientIo),
+                        )
+                    })?
+                    .into_iter()
+                    .next()
+                    .filter(|row| row.role_name == database)
+                    .map(|row| row.password);
+                let password = existing.unwrap_or_else(crate::provision::new_role_password);
+                crate::dispatcher::create_tenant_catalog(maint, database, &password)
                     .await
                     .map_err(|e| {
                         TaskError::Failed(
@@ -1087,6 +1112,23 @@ impl ControlTask<PgClient> for CreateCatalog {
                                 .with_class(er_errors::ErrorClass::TransientIo),
                         )
                     })?;
+                er_entities::tenant_catalog_role::create::upsert(
+                    ctx.client,
+                    &er_ids::new_v7(),
+                    &org.id,
+                    database,
+                    &password,
+                )
+                .await
+                .map_err(|e| {
+                    TaskError::Failed(
+                        er_errors::ErError::stage_failure(format!(
+                            "record the tenant catalog role: {}",
+                            crate::errfmt::chain(&e)
+                        ))
+                        .with_class(er_errors::ErrorClass::TransientIo),
+                    )
+                })?;
             }
         }
         Ok(Outcome::Done(

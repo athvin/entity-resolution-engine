@@ -80,6 +80,7 @@ pub mod statement_execution;
 pub mod tag;
 pub mod tagging;
 pub mod task_instance;
+pub mod tenant_catalog_role;
 pub mod tenant_schema_state;
 pub mod upsert_apply;
 pub mod upsert_policy;

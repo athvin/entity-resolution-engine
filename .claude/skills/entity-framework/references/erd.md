@@ -702,6 +702,14 @@ erDiagram
         timestamp created_at
         timestamp updated_at
     }
+    tenant_catalog_roles {
+        varchar id PK
+        varchar org_id FK, UK
+        varchar role_name
+        varchar password
+        timestamp created_at
+        timestamp updated_at
+    }
     tenant_schema_states {
         varchar id PK
         varchar org_id FK
@@ -895,6 +903,7 @@ erDiagram
     task_instances }o--|| orgs : "org_id → id"
     task_instances }o..|| datasets : "dataset_id → id"
     task_instances }o--|| jobs : "job_id → id"
+    tenant_catalog_roles }o--|| orgs : "org_id → id"
     tenant_schema_states }o--|| orgs : "org_id → id"
     tenant_schema_states }o..|| datasets : "dataset_id → id"
     upsert_applies }o--|| orgs : "org_id → id"
@@ -962,6 +971,7 @@ erDiagram
 | `tags` | A tenant's own label for entities and review groups: the vocabulary a steward sorts work by. |
 | `taggings` | One tag applied to one subject: the attachment, kept apart from the tag so retiring a tag does not rewrite what it was applied to. |
 | `task_instances` | One try of one task of one job (Airflow's task_instance shape): the live try has live = TRUE, archived tries have live NULL and stay in the table as history (batch-orchestration-design §4.2). |
+| `tenant_catalog_roles` | A Postgres-mode tenant's own catalog login (#1815): the role provisioning created for the tenant's catalog database `er_t_<org>`, and that role's password. The role reaches that one database and nothing else (no CREATEDB, no CONNECT elsewhere), so a credential a tenant's task pods hold isolates the tenant. The org and dataset envs name the role in their catalog DSN but carry no password, because an env is credential-free (pg.rs `credential_key_shape`); this row supplies the password in memory when a lake is opened. Deliberately NOT history: true — the history trigger copies whole rows as jsonb into an append-only companion, which would duplicate the password into a table nothing ever deletes from. |
 | `tenant_schema_states` | The control plane's cache of each tenant lake's schema position: the catalog version the lake was last reconciled or checked against and how that went. The lake's own schema_migrations ledger is authoritative; this row is what the deploy report and the drift check read without opening every lake. |
 | `upsert_applies` | The apply of one approved upsert (#998): at most one per preview (the unique index), the call journaled IN FLIGHT before it is made, and the outcome — created or updated, with the Salesforce id — recorded after. An in-flight call is reconciled by reading the record by its external ID; because the upsert is keyed by that ID, a retry addresses the same record and cannot duplicate it. |
 | `upsert_policies` | Which golden records a dataset may upsert into one connection's object, keyed by which external-ID field (#998). Append-only: the newest per (connection, object) is in force and its id is the revision an upsert preview binds. Only entities with a member from one of `sources` (deliveries such as imports) and with NO member already synced from that object are proposed — upsert never stands in for a merge. |

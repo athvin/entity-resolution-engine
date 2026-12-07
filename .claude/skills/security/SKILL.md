@@ -88,6 +88,13 @@ Step 5 is non-negotiable. A security test that passes before the fix is proving 
   test: `er-server/tests/pg_lake_catalog_schema.rs` is the one that pins it, including DuckLake's
   refusal to re-attach a metadata schema under a different `DATA_PATH`. For the attach itself, and
   the env-var naming that actively misleads here, see `ducklake-lakehouse`.
+  **In Postgres mode the credential is a second line of defence** (#1815). Each tenant's
+  catalog DSN names its own role `er_t_<org>`, which can connect to that one database and
+  create none, and PUBLIC's default `CONNECT` on it is revoked.
+  `pg_provision_postgres` phase 5 pins this. The role's password is never in an env (an env
+  is credential-free): `OrgDetail`/`DatasetDetail::lake_env()` merges it in memory where a
+  lake opens. Every lake opener redacts its error, because DuckDB's attach error quotes the
+  whole connection string.
 - **Three config fields are raw SQL by design**: `blocking[].expr`, `training.deterministic_rules`,
   `training.em_blocking_rules`. Publish-time analysis (`config_check.rs`) checks column *references*
   in `blocking[].expr` only — the two `training` lists get none. Treat config publish as an

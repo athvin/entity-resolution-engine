@@ -1077,6 +1077,120 @@ pub(crate) async fn drop_tenant_database(maint_dsn: &str, database: &str) -> Res
         .map_err(|e| format!("drop database {database}: {e}"))
 }
 
+/// A Postgres-mode tenant's catalog, with its own login (#1815): the role
+/// `role` (the database's namesake), its password set to `password`, then the
+/// database (via [`create_tenant_database`]), then the grants that confine the
+/// role to it.
+///
+/// - The role: `LOGIN`, and nothing else — no `CREATEDB`, no `CREATEROLE`, not
+///   a superuser — so a tenant's task pods, which hold this credential, can
+///   neither create a database nor manage a role.
+/// - `REVOKE ALL ON DATABASE … FROM PUBLIC`: every role may `CONNECT` to every
+///   database by default, which is how one tenant's credential would reach
+///   another's catalog. Then `CONNECT, CREATE, TEMPORARY` to the tenant's role
+///   alone (`CREATE` because DuckLake makes a metadata schema per dataset).
+/// - `USAGE, CREATE ON SCHEMA public` inside the database, where DuckLake keeps
+///   the default dataset's metadata; Postgres 15+ no longer grants `CREATE` on
+///   `public` to everyone.
+///
+/// The maintenance role owns the database, which is what lets it grant on it
+/// and later drop it. It needs `CREATEDB` and `CREATEROLE`.
+///
+/// Idempotent, and a retry re-sets the password: the caller records the same
+/// password in `tenant_catalog_roles` only after this succeeds, so the role and
+/// the row cannot disagree for long.
+///
+/// The password reaches Postgres in `ALTER ROLE … PASSWORD '…'`, which takes no
+/// parameter; it is hex (`provision::new_role_password`), so it needs no
+/// quoting, and an error from this statement is reported without its text.
+pub(crate) async fn create_tenant_catalog(
+    maint_dsn: &str,
+    role: &str,
+    password: &str,
+) -> Result<(), String> {
+    if !password.chars().all(|c| c.is_ascii_hexdigit()) || password.is_empty() {
+        return Err("a catalog-role password must be non-empty hex".to_string());
+    }
+    let quoted = role.replace('"', "\"\"");
+    let literal = role.replace('\'', "''");
+    let client = pg::connect(maint_dsn).await.map_err(|e| {
+        format!(
+            "connect to the provisioning maintenance DSN: {}",
+            crate::errfmt::chain(&e)
+        )
+    })?;
+    client
+        .batch_execute(&format!(
+            "DO $$ BEGIN \
+               IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '{literal}') THEN \
+                 CREATE ROLE \"{quoted}\" LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE \
+                   NOREPLICATION NOBYPASSRLS; \
+               END IF; \
+             END $$"
+        ))
+        .await
+        .map_err(|e| format!("create role {role}: {e}"))?;
+    client
+        .batch_execute(&format!(
+            "ALTER ROLE \"{quoted}\" WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE \
+             PASSWORD '{password}'"
+        ))
+        // Not `{e}` with the statement: it carries the password.
+        .await
+        .map_err(|e| {
+            format!(
+                "set the password of role {role}: {}",
+                e.code().map_or("?", |c| c.code())
+            )
+        })?;
+    drop(client);
+    create_tenant_database(maint_dsn, role).await?;
+    let client = pg::connect(maint_dsn).await.map_err(|e| {
+        format!(
+            "connect to the provisioning maintenance DSN: {}",
+            crate::errfmt::chain(&e)
+        )
+    })?;
+    client
+        .batch_execute(&format!(
+            "REVOKE ALL ON DATABASE \"{quoted}\" FROM PUBLIC; \
+             GRANT CONNECT, CREATE, TEMPORARY ON DATABASE \"{quoted}\" TO \"{quoted}\""
+        ))
+        .await
+        .map_err(|e| format!("confine role {role} to its database: {e}"))?;
+    drop(client);
+    let inside = pg::connect(&crate::provision::maintenance_dsn_for(maint_dsn, role))
+        .await
+        .map_err(|e| {
+            format!(
+                "connect to the tenant database {role}: {}",
+                crate::errfmt::chain(&e)
+            )
+        })?;
+    inside
+        .batch_execute(&format!(
+            "GRANT USAGE, CREATE ON SCHEMA public TO \"{quoted}\""
+        ))
+        .await
+        .map_err(|e| format!("grant role {role} the public schema: {e}"))
+}
+
+/// `DROP ROLE IF EXISTS <role>` on the maintenance connection: a purged
+/// tenant's catalog login (#1815), after its database is gone.
+pub(crate) async fn drop_tenant_role(maint_dsn: &str, role: &str) -> Result<(), String> {
+    let client = pg::connect(maint_dsn).await.map_err(|e| {
+        format!(
+            "connect to the provisioning maintenance DSN: {}",
+            crate::errfmt::chain(&e)
+        )
+    })?;
+    let quoted = role.replace('"', "\"\"");
+    client
+        .batch_execute(&format!("DROP ROLE IF EXISTS \"{quoted}\""))
+        .await
+        .map_err(|e| format!("drop role {role}: {e}"))
+}
+
 /// `DROP SCHEMA <schema> CASCADE` in a tenant's catalog database: one
 /// dataset's DuckLake metadata (#544). The schema name is built by
 /// [`crate::provision::dataset_schema`], folded to `[a-z0-9_]`, and quoted
@@ -1086,9 +1200,14 @@ pub(crate) async fn drop_catalog_schema(catalog_dsn: &str, schema: &str) -> Resu
     // (`postgres:` + the DSN, #1796); tokio-postgres takes the DSN alone.
     let dsn = crate::provision::catalog_connection_dsn(catalog_dsn);
     let client = pg::connect(dsn).await.map_err(|e| {
-        format!(
-            "connect to the tenant catalog: {}",
-            crate::errfmt::chain(&e)
+        // The DSN carries the tenant role's password (#1815); a driver error
+        // may quote it.
+        crate::provision::redact_catalog_password(
+            &format!(
+                "connect to the tenant catalog: {}",
+                crate::errfmt::chain(&e)
+            ),
+            catalog_dsn,
         )
     })?;
     let quoted = schema.replace('"', "\"\"");

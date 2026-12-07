@@ -198,7 +198,10 @@ async fn remove_dataset_storage(
     dataset: &pg::DatasetDetail,
     report: &mut Report,
 ) -> Result<(), String> {
-    let env = &dataset.env;
+    // The env a lake is opened with: the catalog-role password merged in
+    // memory, because the schema drop below connects as the tenant (#1815).
+    let opened = dataset.lake_env();
+    let env = &opened;
     let data_path = env_str(env, "ER_LAKE_DATA_PATH");
     match profile.mode {
         Mode::Local => {
@@ -284,6 +287,17 @@ pub async fn purge_org(
     {
         crate::dispatcher::drop_tenant_database(maint, database).await?;
         report.removed.push(format!("database {database}"));
+        // Its login goes with it (#1815): the role is the database's namesake.
+        crate::dispatcher::drop_tenant_role(maint, database).await?;
+        er_entities::tenant_catalog_role::delete::by_org(client, org_id)
+            .await
+            .map_err(|e| {
+                format!(
+                    "forget the tenant catalog role: {}",
+                    crate::errfmt::chain(&e)
+                )
+            })?;
+        report.removed.push(format!("role {database}"));
     }
     remove_path(&plan.dir, &mut report)?;
     Ok(report)
