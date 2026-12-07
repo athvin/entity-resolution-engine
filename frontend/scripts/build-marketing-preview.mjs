@@ -39,12 +39,21 @@ const portalDeclaration = 'export const PORTAL_ENTRY_PATH = "/app";';
 if (!routesSource.includes(portalDeclaration)) {
   throw new Error("PORTAL_ENTRY_PATH changed; update the preview's external app link.");
 }
+const signupDeclaration = 'export const SIGNUP_ENTRY_PATH = "/login?intent=signup";';
+if (!routesSource.includes(signupDeclaration)) {
+  throw new Error("SIGNUP_ENTRY_PATH changed; update the preview's external signup link.");
+}
 await writeFile(
   routesFile,
-  routesSource.replace(
-    portalDeclaration,
-    'export const PORTAL_ENTRY_PATH = new URL("/app", CANONICAL_ORIGIN).toString();',
-  ),
+  routesSource
+    .replace(
+      portalDeclaration,
+      'export const PORTAL_ENTRY_PATH = new URL("/app", CANONICAL_ORIGIN).toString();',
+    )
+    .replace(
+      signupDeclaration,
+      'export const SIGNUP_ENTRY_PATH = new URL("/login?intent=signup", CANONICAL_ORIGIN).toString();',
+    ),
 );
 const tsconfig = JSON.parse(await readFile(resolve(frontend, "tsconfig.json"), "utf8"));
 tsconfig.include = ["next-env.d.ts", "src/app/**/*.ts", "src/app/**/*.tsx", ".next/types/**/*.ts"];

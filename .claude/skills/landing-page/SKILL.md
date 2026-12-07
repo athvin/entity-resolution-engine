@@ -208,9 +208,9 @@ resources, about, contact) are built from `components/marketing/pages/page-kit.t
 **Their copy may describe only what `docs/feature-inventory.md` marks VERIFIED
 or the owner has confirmed** (the AppExchange app and API connections, dated in
 the inventory), including writing clean records back to the source systems,
-which has no write path in this repo; no sign-up (Google signup is built behind
-`ERWEB_SELF_SERVE_SIGNUP_ENABLED` and is off in production until #1408), no
-certification. Where a fact is
+which has no write path in this repo; sign-up only as it is — Google only, a
+workspace on the free plan of up to 200 records with no card (live since #1408,
+said on /pricing by #1632) — and no certification. Where a fact is
 missing (a founding year, a customer quote), write the copy so it does not need
 one; never invent it. Product screens are the app's own desktop visual
 baselines (rendered in CI with fixture data), copied to `public/screenshots/`

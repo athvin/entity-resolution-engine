@@ -195,7 +195,9 @@ describe("structured data", () => {
     const app = jsonLd().find((b) => b["@type"] === "SoftwareApplication") as {
       offers: { lowPrice: number; highPrice: number; priceCurrency: string };
     };
-    const prices = PRICING_CONFIG.tiers.map((t) => t.annualCents / 100);
+    // The free plan is the lowest offer (#1632); the tiers' list prices follow.
+    const prices = [0, ...PRICING_CONFIG.tiers.map((t) => t.annualCents / 100)];
+    expect(app.offers.lowPrice).toBe(0);
     expect(app.offers.lowPrice).toBe(Math.min(...prices));
     expect(app.offers.highPrice).toBe(Math.max(...prices));
     expect(app.offers.priceCurrency).toBe("USD");

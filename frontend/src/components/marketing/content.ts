@@ -57,4 +57,13 @@ export const PRICING = {
     "Priced on the total records you connect, across every system. Paid tiers include all product features and unlimited users.",
   metaDescription:
     "Estimate DupeZero pricing: priced only on the total records you connect across every system. Compare monthly, yearly and multi-year billing.",
+  /** The free account (#1632). Its record figure is PRICING_CONFIG.FREE_PLAN_RECORDS. */
+  free: {
+    eyebrow: "Free account",
+    heading: (records: string) =>
+      `Create an account free — your first ${records} records are on us.`,
+    body: (records: string) =>
+      `Continue with Google to create your workspace. It holds up to ${records} records at no cost, and needs no card. Past ${records}, the tiers below apply.`,
+    cta: "Start free",
+  },
 };
