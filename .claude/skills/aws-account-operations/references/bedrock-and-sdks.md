@@ -4,7 +4,7 @@
 
 - One crate has AWS dependencies, and its feature pins are load-bearing
 - `aws sso login` does not work for a locally-run `er-server`
-- Bedrock: permission is applied, model access is not
+- Bedrock: two halves, in two stacks
 - Nothing in the workspace calls Bedrock today
 - Two S3 paths, with two different identities
 - The one long-lived access key
@@ -53,23 +53,42 @@ time, which was a second reason to leave them out — moot now that
 `time`'s RUSTSEC-2026-0009 fix raised the workspace floor anyway. The MSRV
 itself belongs to the rust-conventions skill; it is not restated here.)
 
-## Bedrock: permission is applied, model access is not
+## Bedrock: two halves, in two stacks
 
-`infra/terraform/envs/dev/bedrock.tf` separates two things that are easy to
-conflate, and only one of them is a decision:
+A model is callable only when both halves hold, and they live in different
+stacks because they have different scopes (#1814):
 
-| Half | What it is | State |
+| Half | What it is | Where |
 |---|---|---|
-| **Permission** | the IAM policy letting the `er-api` pod invoke Claude, plus the Pod Identity binding that delivers it | applies cleanly as soon as a namespace is listed; no cost, nothing outward-facing |
-| **Model access** | the account accepting Anthropic's terms — a customer-profile form plus acceptance of a **priced** offer | gated on `bedrock_use_case_form` being supplied, because both are the account owner's to make |
+| **Model access** | the account accepting Anthropic's terms: one agreement per model (a usage-priced offer) and the first-time-use form | `envs/core/bedrock.tf`. It is account-wide, so it serves dev and prod alike |
+| **Permission** | the invoke policy on each identity that calls a model, delivered by its Pod Identity association | `envs/dev/bedrock.tf`, `envs/prod/bedrock.tf` |
 
-Until the second half is done, `converse` answers `Operation not allowed`.
+Without an agreement, `InvokeModel` answers `AccessDenied` / `Operation not
+allowed` however the IAM reads. **The agreement list is the set of models the
+code calls by default.** An org's chosen model is free-form, so a model outside
+that list is refused by Bedrock until it is added. The form is required only for
+Anthropic models older than Claude Opus 4.7, and is filed once for the
+account. The provider cannot update it, so its values are write-once.
 
-One detail that changes what the policy must say: the current Claude models have
-**no single-region endpoint**, so what gets invoked is a cross-region
-*inference profile*, not a bare model id. The IAM resource patterns are
-therefore `us.anthropic.claude-*` and `global.anthropic.claude-*`. A policy
-written against a bare model ARN will not work.
+**The identities that hold the grant are the ones that call a model:** the
+`er-api` pod role (er-server's interactive operations and the BFF container,
+which shares the pod), and the runner roles, shared and enrolled. The runners
+need it because the unattended `ai_review` calls the model from its `adjudicate`
+task pod, which signs as `er-runner`. The dispatcher has no grant, because it
+never calls a model. In dev, `er-runner` is bound in `ci` for this reason.
+
+The current Claude models have **no single-region endpoint**, so what gets
+invoked is a cross-region *inference profile* (`us.anthropic.claude-*`,
+`global.anthropic.claude-*`), and the foundation-model statement has to allow
+every region the profile routes to. A policy written against a bare model ARN in
+one region will not work. The profile ARN is regional, so the pods must call
+from `us-east-2`. The Pod Identity webhook sets `AWS_REGION` to that in every
+associated container.
+
+To check the account side, use the read-only calls
+`aws bedrock get-foundation-model-availability --model-id <id>`. Look for
+`AUTHORIZED` plus an `agreementAvailability` of `AVAILABLE`; `PENDING` is AWS
+still setting up the agreement.
 
 ## Nothing in the workspace calls Bedrock today
 

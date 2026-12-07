@@ -58,7 +58,7 @@ creating two sets of real resources.
 Distinct `resource "aws_*"` blocks across `infra/terraform/`, by count:
 
 ```
-  38  aws_iam_role_policy
+  42  aws_iam_role_policy
   31  aws_iam_role
   16  aws_eks_pod_identity_association
   13  aws_cloudwatch_metric_alarm

@@ -106,6 +106,31 @@ erserver:
   # #1722's; kind's full-stack tier sets one (values-kind-fullstack.yaml).
   provision: {}
 
+# The model provider behind every AI feature (#1814; the code is #1812). With
+# `bedrock`, the deployment's AI runs on Claude on Amazon Bedrock and signs with
+# the pod's EKS Pod Identity, so no API key is involved:
+#   er-api, er-dispatcher  ER_AI_PROVIDER, ER_AI_BEDROCK_MODEL
+#   er-web                 ERWEB_AI_PROVIDER, ERWEB_ASSISTANT_MODEL, ERWEB_ENRICH_MODEL
+# An org that brought its own Anthropic key keeps the first-party API.
+#
+# Set here, not per environment, because dev `ci` and prod `app` both run on it
+# and both have what it needs: the invoke grant on er-api and the runners
+# (envs/{dev,prod}/bedrock.tf) and the account's model agreements
+# (envs/core/bedrock.tf). AWS_REGION is not set here. The Pod Identity webhook
+# injects it into every associated container, and it must be the region those
+# grants name.
+#
+# A developer namespace inherits `bedrock` too, and gets a credential only if it
+# is listed in envs/dev's `er_api_pod_namespaces`. Unlisted, its AI calls are
+# refused, which matches "AI disabled" there. The kind profile sets `provider`
+# empty, which renders none of these variables and leaves each process on its
+# own default.
+ai:
+  provider: bedrock
+  # A Bedrock inference-profile id; it must have an agreement in
+  # envs/core/bedrock.tf's `bedrock_agreement_model_ids`.
+  model: us.anthropic.claude-opus-5-5
+
 # #667: `er-server cost-roll` daily — runner cost attributed from the CUR by
 # instance id, stored in run_costs/compute_rates, five scalars to the ER/Cost
 # CloudWatch namespace. Off by default: it needs the er-api role's cost policy,

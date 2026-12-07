@@ -31,6 +31,11 @@ erserver:
   connectionPrincipal:
     enabled: false
 
+# kind has no AWS identity to sign a Bedrock call with, so it names no provider:
+# no ER_AI_* / ERWEB_AI_* variables render, and each process keeps its default.
+ai:
+  provider: ""
+
 # Three pods carry these requests during the probe's phase 6 — the dispatcher
 # and BOTH colours of web-api — so trimming them is worth three times what
 # trimming any single pod is, which is why this is the lever rather than the

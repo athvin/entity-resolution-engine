@@ -107,6 +107,9 @@ spec:
               value: {{ . | quote }}
             {{- end }}
             {{- include "er-platform.anthropicEnv" $ | nindent 12 }}
+            {{- with (include "er-platform.aiEnv" $) }}
+            {{- . | nindent 12 }}
+            {{- end }}
             {{- with (include "er-platform.provisionEnv" $) }}
             {{- . | nindent 12 }}
             {{- end }}
@@ -205,6 +208,9 @@ spec:
                 secretKeyRef:
                   name: er-erserver-env
                   key: ERSERVER_OPERATOR_TOKEN
+            {{- with (include "er-platform.webAiEnv" $) }}
+            {{- . | nindent 12 }}
+            {{- end }}
           envFrom:
             - secretRef:
                 name: er-erweb-env

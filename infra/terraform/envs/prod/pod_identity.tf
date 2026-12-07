@@ -53,9 +53,9 @@ resource "aws_eks_pod_identity_association" "er_api" {
 # credential resolvable at all, and an absent association is a pod that fails
 # to start with a credential error that reads like a bug. Capabilities then
 # land as POLICIES on this one role, because Pod Identity binds one role per
-# (cluster, namespace, ServiceAccount) triple. The first is ses.tf's
-# send-transactional-mail; Bedrock remains unattached, there being no prod
-# enablement.
+# (cluster, namespace, ServiceAccount) triple. They are ses.tf's
+# send-transactional-mail and bedrock.tf's invoke-claude (#1814), which
+# er-runner below carries too.
 #
 # The dispatcher does NOT share this ServiceAccount: it has run as its own
 # `er-dispatcher` since it left this pod (deployment-dispatcher.yaml), so it

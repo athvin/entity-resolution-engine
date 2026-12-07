@@ -69,7 +69,8 @@ output "er_api_pod_role_arn" {
 }
 
 # The fallback runner identity keeps existing associations stable, but has
-# only GetBucketLocation. It cannot read, write or list lake objects. Registered
+# only GetBucketLocation on the lake (plus Bedrock invoke, bedrock.tf, and the
+# customer-role statement below). It cannot read, write or list lake objects. Registered
 # orgs use the distinct identities in tenant_runners.tf; the chart and executor
 # select them from the same registry and the authoritative task org.
 # Local/EFS-only orgs need no AWS lake grants and keep the fallback account.
@@ -77,7 +78,8 @@ output "er_api_pod_role_arn" {
 variable "er_runner_pod_namespaces" {
   description = <<-EOT
     Namespaces whose `er-runner` ServiceAccount gets an AWS identity (bucket
-    location only; tenant lake access is registered in tenant_runners.tf).
+    location and Bedrock invoke, no lake objects; tenant lake access is
+    registered in tenant_runners.tf). `ci` is always bound in addition.
 
     Empty by default, like `er_api_pod_namespaces` and for the same reason.
   EOT
@@ -102,8 +104,15 @@ resource "aws_iam_role_policy" "er_runner_lake" {
   policy = data.aws_iam_policy_document.lake_access.json
 }
 
+# `ci` is always bound, as it is for er-api above and as prod's `app` is: an
+# unenrolled org's `ai_review` calls Claude from its `adjudicate` task pod,
+# which runs as `er-runner` (#1814, bedrock.tf). Unbound, that pod has no
+# credential at all and the shared deployment's unattended review cannot run.
+# Binding it also gives the pod this role's other two statements (bucket
+# location, and the external-id-only customer-role assumption), which is
+# exactly what prod's `er-runner` already holds.
 resource "aws_eks_pod_identity_association" "er_runner" {
-  for_each = toset(var.er_runner_pod_namespaces)
+  for_each = toset(distinct(concat(["ci"], var.er_runner_pod_namespaces)))
 
   cluster_name    = module.eks.cluster_name
   namespace       = each.value
