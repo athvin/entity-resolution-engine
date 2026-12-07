@@ -2,13 +2,8 @@ import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
 
 import { CHAPTERS } from "../../src/components/marketing/chapters";
-import { framesSettled } from "./helpers";
+import { framesSettled, nextControlKey } from "./helpers";
 import { recordAnimations, seenAnimations } from "./motion";
-
-// macOS WebKit uses Option-Tab to include links and buttons in keyboard navigation.
-function nextControlKey(browserName: string) {
-  return browserName === "webkit" && process.platform === "darwin" ? "Alt+Tab" : "Tab";
-}
 
 test.describe("marketing scenes and cuts", () => {
   // The next-chapter button walks CHAPTERS, and a section the list forgets is
@@ -486,8 +481,8 @@ test.describe("/features/matching", () => {
         "AI filled 6 and suggested Acct ID as the record id: check each before you go on.",
       );
       await expect(status(page)).toContainText("No grain warning.");
-      await expect(desk.getByRole("button", { name: /^Record id:/ })).toHaveAccessibleName(
-        "Record id: Acct ID",
+      await expect(desk.getByRole("button", { name: /^Record id\b/i })).toHaveAccessibleName(
+        /^Record id Acct ID From the statistics:/i,
       );
       await expect(desk.locator(`[data-target="record_id"]`)).toContainText(
         "From the statistics: Every row has a value and 100% of them are distinct",
@@ -496,27 +491,33 @@ test.describe("/features/matching", () => {
       await expect(desk.locator('[data-target="addr_region"]')).toContainText("Left for you.");
 
       // A second column on a taken attribute is caught, and asked about.
-      await desk.getByRole("button", { name: /^DBA,/ }).click();
-      await desk.getByRole("button", { name: /^Company:/ }).click();
+      await desk.getByRole("button", { name: /^DBA\b/ }).click();
+      await desk.getByRole("button", { name: /^Company\b/i }).click();
       await expect(status(page)).toContainText("Caught: Company already takes Acct Name");
       await expect(page.getByRole("button", { name: "Keep Acct Name" })).toBeFocused();
+      const labels = await new AxeBuilder({ page })
+        .include('[data-testid="mapping-desk"]')
+        .withRules(["label-content-name-mismatch"])
+        .analyze();
+      expect(labels.violations).toEqual([]);
+
       await page.keyboard.press("Enter");
-      await expect(desk.getByRole("button", { name: /^Company:/ })).toHaveAccessibleName(
-        "Company: Acct Name",
+      await expect(desk.getByRole("button", { name: /^Company\b/i })).toHaveAccessibleName(
+        /^Company Acct Name/i,
       );
 
-      await desk.getByRole("button", { name: /^St,/ }).click();
-      await desk.getByRole("button", { name: /^Region:/ }).click();
+      await desk.getByRole("button", { name: /^St\b/ }).click();
+      await desk.getByRole("button", { name: /^Region\b/i }).click();
 
       // A record id that repeats is caught by the product's own file check,
       // even over the one the analysis suggested.
-      await desk.getByRole("button", { name: /^Acct Name,/ }).click();
-      await desk.getByRole("button", { name: /^Record id:/ }).click();
+      await desk.getByRole("button", { name: /^Acct Name\b/ }).click();
+      await desk.getByRole("button", { name: /^Record id\b/i }).click();
       await expect(status(page)).toContainText("Caught: Acct Name cannot be the record id.");
       await expect(page.getByTestId("mapping-fold")).toBeDisabled();
 
-      await desk.getByRole("button", { name: /^Acct ID,/ }).click();
-      await desk.getByRole("button", { name: /^Record id:/ }).click();
+      await desk.getByRole("button", { name: /^Acct ID\b/ }).click();
+      await desk.getByRole("button", { name: /^Record id\b/i }).click();
       await page.getByTestId("mapping-fold").click();
       await expect(status(page)).toHaveText(
         "8 rows, 4 accounts. Meridian Supply's 3 rows are one account, E-1042.",
@@ -534,27 +535,30 @@ test.describe("/features/matching", () => {
       expect(await deskHeight(page)).toBe(height);
     });
 
-    test("maps from the keyboard alone", async ({ page, browserName }) => {
+    test("maps from the keyboard alone", async ({ page }) => {
       await page.goto("/features/matching");
       const desk = page.getByTestId("mapping-desk");
-      const web = desk.getByRole("button", { name: /^Web,/ });
+      const web = desk.getByRole("button", { name: /^Web\b/ });
       await web.focus();
       await page.keyboard.press("Enter");
       await expect(web).toHaveAttribute("aria-pressed", "true");
       await page.keyboard.press("Escape");
       await expect(web).toHaveAttribute("aria-pressed", "false");
       await page.keyboard.press("Enter");
-      const domain = desk.getByRole("button", { name: /^Domain:/ });
+      const domain = desk.getByRole("button", { name: /^Domain\b/i });
       for (let step = 0; step < 20; step += 1) {
         if (await domain.evaluate((node) => node === document.activeElement)) break;
-        await page.keyboard.press(nextControlKey(browserName));
+        await page.keyboard.press(nextControlKey(page));
       }
       await expect(domain).toBeFocused();
+      await expect(domain).toHaveAccessibleDescription("Put Web here.");
       await page.keyboard.press("Enter");
       await expect(status(page)).toContainText("Web → Domain.");
-      await expect(web).toHaveAccessibleName("Web, goes to Domain");
+      await expect(web).toHaveAccessibleName("Web → Domain");
+      await expect(web).toHaveAccessibleDescription("Goes to Domain.");
       await page.getByRole("button", { name: "Unmap Web from Domain" }).click();
-      await expect(web).toHaveAccessibleName("Web, not mapped");
+      await expect(web).toHaveAccessibleName("Web");
+      await expect(web).toHaveAccessibleDescription("Not mapped.");
     });
 
     test("drags a column onto an attribute", async ({ page, isMobile }) => {
@@ -610,7 +614,7 @@ test.describe("/features/matching", () => {
       await other.focus();
       await page.keyboard.press("Enter");
       await expect(grain).toContainText("accounts.csv: no warning.");
-      await expect(desk.getByRole("button", { name: /^Acct ID,/ })).toBeVisible();
+      await expect(desk.getByRole("button", { name: /^Acct ID\b/ })).toBeVisible();
       expect(await deskHeight(page)).toBe(height);
     });
 
@@ -654,8 +658,8 @@ test.describe("/features/matching", () => {
       const desk = page.getByTestId("mapping-desk");
       await page.getByTestId("mapping-ask-ai").click();
       await expect(status(page)).toContainText("AI filled 6");
-      await desk.getByRole("button", { name: /^St,/ }).click();
-      await desk.getByRole("button", { name: /^Region:/ }).click();
+      await desk.getByRole("button", { name: /^St\b/ }).click();
+      await desk.getByRole("button", { name: /^Region\b/i }).click();
       await page.getByTestId("mapping-fold").click();
       await expect(desk.locator(".map-count strong")).toHaveText("4");
       await expect(desk.locator(".map-ghost")).toHaveCount(0);
@@ -1741,7 +1745,6 @@ test.describe("the home audit", () => {
   // Focus follows the work, so nothing strands the keyboard.
   test("AI decides within the policy, the person decides the rest, all from the keyboard", async ({
     page,
-    browserName,
   }) => {
     await page.goto("/");
     const audit = page.getByTestId("marketing-audit");
@@ -1763,9 +1766,9 @@ test.describe("the home audit", () => {
 
     const merge = audit.getByRole("button", { name: "Merge", exact: true });
     const keep = audit.getByRole("button", { name: "Keep separate" });
-    await page.keyboard.press(nextControlKey(browserName));
+    await page.keyboard.press(nextControlKey(page));
     await expect(merge).toBeFocused();
-    await page.keyboard.press(nextControlKey(browserName));
+    await page.keyboard.press(nextControlKey(page));
     await expect(keep).toBeFocused();
     await page.keyboard.press("Enter");
     await expect(audit).toHaveAttribute("data-scene", "called");

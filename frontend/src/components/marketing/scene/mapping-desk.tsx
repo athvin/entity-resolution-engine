@@ -451,7 +451,7 @@ export function MappingDesk() {
                     data-column={column}
                     data-mapped={Boolean(where)}
                     aria-pressed={state.picked === column}
-                    aria-label={`${column}${where ? `, goes to ${where}` : ", not mapped"}`}
+                    aria-description={where ? `Goes to ${where}.` : "Not mapped."}
                     onPointerDown={(event) => {
                       onPointerDown(event, "column", column);
                     }}
@@ -467,9 +467,7 @@ export function MappingDesk() {
                     }}
                   >
                     <span className="map-chip-name">{column}</span>
-                    <span className="map-chip-to" aria-hidden="true">
-                      {where ? `→ ${where}` : ""}
-                    </span>
+                    <span className="map-chip-to">{where ? `→ ${where}` : ""}</span>
                   </button>
                 </li>
               );
@@ -494,10 +492,7 @@ export function MappingDesk() {
               <button
                 type="button"
                 className="map-slot-drop"
-                aria-label={`Record id: ${state.recordId ?? "empty"}${
-                  state.picked ? `. Put ${state.picked} here` : ""
-                }`}
-                aria-describedby="map-note-record-id"
+                aria-description={state.picked ? `Put ${state.picked} here.` : undefined}
                 onClick={() => {
                   onSlot(RECORD_ID);
                 }}
@@ -506,7 +501,7 @@ export function MappingDesk() {
                 <span className="map-slot-value" key={state.recordId ?? "empty"}>
                   {state.recordId ?? "Drop the column that names each row"}
                 </span>
-                <span className="map-slot-note" id="map-note-record-id">
+                <span className="map-slot-note">
                   {state.recordId
                     ? state.recordIdReason
                       ? `From the statistics: ${state.recordIdReason}`
@@ -551,10 +546,7 @@ export function MappingDesk() {
                   <button
                     type="button"
                     className="map-slot-drop"
-                    aria-label={`${label}: ${column ?? "empty"}${
-                      state.picked ? `. Put ${state.picked} here` : ""
-                    }`}
-                    aria-describedby={`map-note-${key}`}
+                    aria-description={state.picked ? `Put ${state.picked} here.` : undefined}
                     onClick={() => {
                       onSlot(key);
                     }}
@@ -564,9 +556,7 @@ export function MappingDesk() {
                       {column ?? "Drop a column"}
                       {conflict && <span className="map-slot-rival"> + {conflict.column}</span>}
                     </span>
-                    <span className="map-slot-note" id={`map-note-${key}`}>
-                      {note}
-                    </span>
+                    <span className="map-slot-note">{note}</span>
                   </button>
                   {column && (
                     <button

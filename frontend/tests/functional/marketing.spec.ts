@@ -206,7 +206,7 @@ test.describe("marketing", () => {
     await page.goto("/");
     await expect(page.getByTestId("marketing-hero")).toBeVisible();
     await expect(
-      page.getByTestId("pipeline-demo").getByRole("button", { name: "Pause pipeline" }),
+      page.getByTestId("pipeline-demo").getByRole("button", { name: "Still view of the pipeline" }),
     ).toBeDisabled();
     // Scrolling the whole hero into the mobile screenshot can place the sticky header over it.
     await page.addStyleTag({

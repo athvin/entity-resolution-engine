@@ -36,10 +36,10 @@ export function UsageStream({
           onClick={() => {
             setPaused(!paused);
           }}
-          aria-label={paused ? "Resume usage flow" : "Pause usage flow"}
         >
           {paused || reduced ? <Play aria-hidden="true" /> : <Pause aria-hidden="true" />}
           {reduced ? "Still view" : paused ? "Resume" : "Pause"}
+          <span className="sr-only">{reduced ? " of the usage flow" : " usage flow"}</span>
         </Button>
       </div>
       <div className="story-usage-nodes">

@@ -1,5 +1,11 @@
 import { expect, type BrowserContext, type Page, type Request } from "@playwright/test";
 
+/** macOS WebKit uses Option-Tab to include links and buttons in keyboard navigation. */
+export function nextControlKey(page: Page): string {
+  const browser = page.context().browser()?.browserType().name();
+  return browser === "webkit" && process.platform === "darwin" ? "Alt+Tab" : "Tab";
+}
+
 /** Fixture identities installed by ERWEB_TEST_FIXTURES=1 (see src/lib/db/test-fixtures.ts). */
 export const USERS = {
   superAdmin: "root@er.dev",
