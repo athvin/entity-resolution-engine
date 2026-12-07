@@ -68,7 +68,12 @@ allowed` however the IAM reads. **The agreement list is the set of models the
 code calls by default.** An org's chosen model is free-form, so a model outside
 that list is refused by Bedrock until it is added. The form is required only for
 Anthropic models older than Claude Opus 4.7, and is filed once for the
-account. The provider cannot update it, so its values are write-once.
+account. **AWS refuses the submission for this account**
+(`ValidationException: Your account is not authorized to perform this action`,
+asking for a support case). That is an account-level refusal no IAM grant gets
+past, so `bedrock_submit_use_case_form` holds it off until the owner's support
+case enables it (#1818). The provider cannot update the form, so its values are
+write-once.
 
 **The identities that hold the grant are the ones that call a model:** the
 `er-api` pod role (er-server's interactive operations and the BFF container,
