@@ -1,0 +1,42 @@
+# The dev `ci` release's static values (er-dev), layered over the chart
+# defaults by deploy.yml's dev leg, the way values-prod.yaml is for prod. It
+# exists for what must reach `ci` and NOT every developer namespace that
+# installs from values.yaml alone: today, the self-serve provisioning profile.
+#
+# No credentials: ER_PROVISION_MAINT_DSN (the `er_provisioner` role, CREATEDB +
+# CREATEROLE) is a key of er/dev/ci/erserver, set by hand (that secret ignores
+# Terraform value updates), and reaches the pods through ExternalSecrets.
+
+erserver:
+  # The self-serve provisioning profile (#1722), the layout the kind full-stack
+  # tier proves (values-kind-fullstack.yaml): `postgres` mode — each tenant's
+  # catalog is its own database `er_t_<org>` on the environment's Aurora, owned
+  # by its own role (#1815) — and its data a directory on the shared EFS, which
+  # needs no per-tenant runner identity. Every path is under efs.mountPath.
+  #
+  # Seeds are staged by scripts/ci/provision-stage.sh: the starters under
+  # provision/starters/, the engine files under provision/engine/, which
+  # provisioning copies into each org's own tenants/<org>/_engine/ (#1827) so a
+  # tenant's `train` appends to its own TF file, never a shared one.
+  provision:
+    ER_PROVISION_MODE: postgres
+    ER_PROVISION_ROOT: /srv/er/tenants
+    ER_PROVISION_DATA_TEMPLATE: /srv/er/tenants/{org}/lake/data/
+    ER_PROVISION_CONFIG_TEMPLATE_PERSON: /srv/er/provision/starters/person.yaml
+    ER_PROVISION_CONFIG_TEMPLATE_ACCOUNT: /srv/er/provision/starters/account.yaml
+    ER_PROVISION_ENGINE_SEED_DIR: /srv/er/provision/engine
+    ER_PROVISION_ENV_JSON: >-
+      {"ER_DUCKDB_THREADS":"2",
+      "ER_MODEL_PATH":"/srv/er/tenants/{org}/_engine/model_test_v1.json",
+      "ER_TF_PATH":"/srv/er/tenants/{org}/_engine/model_test_v1.tf.csv",
+      "ER_LEXICON_PATH":"/srv/er/tenants/{org}/_engine/nickname_variants.csv",
+      "ER_MODELS_ROOT":"/srv/er/tenants/{org}/_engine/models",
+      "ER_MODEL_VERSION":"v0001",
+      "ER_TF_SNAPSHOT_ID":"01JWMDTFSNAP00000000000001"}
+    # Account plans carry only these corpus keys (#1731), so an accounts
+    # workspace — a founder choosing accounts at /welcome — gets its own.
+    ER_PROVISION_ENV_JSON_ACCOUNT: >-
+      {"ER_MODEL_PATH":"/srv/er/tenants/{org}/_engine/acct_model_v1.json",
+      "ER_TF_PATH":"/srv/er/tenants/{org}/_engine/acct_model_v1.tf.csv",
+      "ER_MODEL_VERSION":"acct_v1",
+      "ER_TF_SNAPSHOT_ID":"ACCTTFSNAP0000000000000001"}

@@ -156,6 +156,11 @@ jobs:
       # triggers above each supply their sha, and a third path should fail
       # loudly rather than deploy a branch tip.
       DEPLOY_SHA: ${{ github.event.inputs.sha || github.event.workflow_run.head_sha }}
+      # The ci release's static values (the self-serve provisioning profile,
+      # #1722), layered under every --set the colour scripts pass: the same
+      # mechanism as prod's values-prod.yaml, read by both
+      # deploy-inactive-colour.sh and deploy-cutover.sh for the same reason.
+      PLATFORM_VALUES: infra/k8s/charts/er-platform/values-ci.yaml
     steps:
       - name: Name the commit being deployed
         run: echo "deploying $DEPLOY_SHA"
