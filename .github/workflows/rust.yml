@@ -472,7 +472,7 @@ jobs:
       - name: CI selection, setup and measurement self-tests
         working-directory: ${{ github.workspace }}
         run: python3 -m unittest discover -s scripts/ci -p 'test_ci_*.py'
-      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
       - name: the deploy probe still sees, and still judges

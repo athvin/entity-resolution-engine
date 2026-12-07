@@ -194,7 +194,7 @@ jobs:
         run: bash scripts/ci/install-helm.sh
       - name: kubeconfig
         run: aws eks update-kubeconfig --name "$CLUSTER" --region "$AWS_REGION"
-      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           # The deploy probe's self-test and verdict run on the runner (the
           # probe itself runs in the cluster, in er-web's image). Pinned to the
