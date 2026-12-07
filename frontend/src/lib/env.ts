@@ -53,6 +53,7 @@ const envSchema = z.object({
    * and the origin the Google sign-in redirect URI is built from (#1397).
    * Server-side only: emails are composed by the server, never the browser. */
   ERWEB_PUBLIC_BASE_URL: z.string().optional(),
+  ERWEB_DEMO_INVITE_ROLE_ARN: z.string().optional(),
   /** Google sign-in's OAuth client (#1397). Both OPTIONAL, and so is an empty
    * string: a deploy without them boots with Google sign-in off. Projected from
    * the `er/<env>/<ns>/erweb` Secrets Manager entry, never from a values file —

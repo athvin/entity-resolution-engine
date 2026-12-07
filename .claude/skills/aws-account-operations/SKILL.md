@@ -288,6 +288,8 @@ Bedrock's two halves, the SDK feature pins that must not be relaxed, and why
 
 ## Common workflows
 
+For a production `demo-login` Admin invitation, use the [operator invite procedure](references/demo-invite.md). DupeZero verifies the issuing SSO session through regional STS. The operator delivers the resulting link privately.
+
 **"What is deployed / what version / what is this resource?"** Check
 `references/footprint.md` first — generated from the Terraform, so it answers
 anything declared without touching the account. For live state, a read-only
