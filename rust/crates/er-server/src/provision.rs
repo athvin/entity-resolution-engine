@@ -697,8 +697,8 @@ pub fn lake_env_with_password(env: &Value, password: Option<&str>) -> Value {
 
 /// `text` with the catalog's password, if it carries one, replaced by `***`:
 /// for an error raised while opening a lake. DuckDB's attach error quotes the
-/// whole connection string it was given — measured: "Unable to connect to
-/// Postgres at \"postgresql://er_t_…:<password>@…\"" — so every lake opener
+/// whole connection string it was given — measured: `Unable to connect to
+/// Postgres at "postgresql://er_t_…:<password>@…"` — so every lake opener
 /// passes its error through this before it reaches a job's error_detail or a
 /// log line.
 #[must_use]
