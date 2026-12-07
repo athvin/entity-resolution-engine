@@ -26,6 +26,10 @@ efs:
 erserver:
   email:
     backend: log
+  # kind has no AWS identity to assume a customer's role from, so it names no
+  # principal: an S3 connection's trust-policy route answers 503 (#1662).
+  connectionPrincipal:
+    enabled: false
 
 # Three pods carry these requests during the probe's phase 6 — the dispatcher
 # and BOTH colours of web-api — so trimming them is worth three times what

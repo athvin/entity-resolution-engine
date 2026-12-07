@@ -108,6 +108,13 @@ https://{{ include "er-platform.host" . }}
      identity has no reader either and its S3 export answers 501. */}}
 - name: ER_EXPORT_READ_ROLES
   value: {{ include "er-platform.exportReadRoles" . | quote }}
+{{/* Who an S3 connection's role must trust (#1662): this environment's roles
+     in this account, the pattern er-api serves at GET …/connections/aws-principal.
+     Absent, that route answers 503 rather than guessing. */}}
+{{- with include "er-platform.connectionPrincipalArnLike" . }}
+- name: ER_CONNECTION_PRINCIPAL_ARN_LIKE
+  value: {{ . | quote }}
+{{- end }}
 {{/* Telemetry. RUST_LOG is the §10.4 "log level is environment-configured"
      knob, which no chart has carried until now — an empty value leaves the
      compiled default (er_obs::init::DEFAULT_FILTER), which already pins
@@ -229,6 +236,15 @@ capabilities:
 {{- $registry := .Files.Get "tenant-runners.json" | mustFromJson -}}
 {{- $environment := index $registry .Values.environment | default dict -}}
 {{- index $environment .Release.Namespace | default dict | toJson -}}
+{{- end -}}
+
+{{/* The `aws:PrincipalArn` pattern an S3 connection's trust policy accepts
+     (#1662): every role this environment names er-<env>-*, the account's
+     guard denies keeping other environments from minting one that matches. */}}
+{{- define "er-platform.connectionPrincipalArnLike" -}}
+{{- if .Values.erserver.connectionPrincipal.enabled -}}
+arn:aws:iam::{{ .Values.erserver.awsAccountId }}:role/er-{{ .Values.environment }}-*
+{{- end -}}
 {{- end -}}
 
 {{- define "er-platform.exportReadRoles" -}}

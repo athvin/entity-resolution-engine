@@ -62,7 +62,7 @@ updates:
     ignore:
       # Crates whose major is not ours to choose alone, in three groups: three
       # must equal the major an EXTERNAL dependency already resolved (`arrow`,
-      # the two `datafusion-*`); two must equal EACH OTHER (`sha2`/`hmac`); five
+      # the two `datafusion-*`); two must equal EACH OTHER (`sha2`/`hmac`); six
       # must move as ONE SET with a fixed offset (the `opentelemetry*` crates and
       # `tracing-opentelemetry`). Either way the failure is a trait or type
       # mismatch rather than a version conflict, because the same name arrives
@@ -150,4 +150,12 @@ updates:
       - dependency-name: "opentelemetry-http"
         update-types: ["version-update:semver-major"]
       - dependency-name: "tracing-opentelemetry"
+        update-types: ["version-update:semver-major"]
+      # `opentelemetry-proto` is the sixth member of the set, reached only as an
+      # er-obs dev-dependency, and the list above missed it: #1804 proposed it
+      # alone (0.31 -> 0.33). It compiled — the one test using it decodes OTLP
+      # bytes and exchanges no types with `opentelemetry` 0.31 — but it pulled a
+      # second `opentelemetry`/`opentelemetry_sdk` stack into Cargo.lock, which
+      # is the one-line rule broken without a compile error to say so (#1805).
+      - dependency-name: "opentelemetry-proto"
         update-types: ["version-update:semver-major"]
