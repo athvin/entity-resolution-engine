@@ -1047,7 +1047,7 @@ pub(crate) async fn create_tenant_database(maint_dsn: &str, database: &str) -> R
     let existing = client
         .query("SELECT 1 FROM pg_database WHERE datname = $1", &[&database])
         .await
-        .map_err(|e| format!("look up database {database}: {e}"))?;
+        .map_err(|e| format!("look up database {database}: {}", crate::errfmt::chain(&e)))?;
     if !existing.is_empty() {
         return Ok(());
     }
@@ -1055,13 +1055,24 @@ pub(crate) async fn create_tenant_database(maint_dsn: &str, database: &str) -> R
     client
         .batch_execute(&format!("CREATE DATABASE \"{quoted}\""))
         .await
-        .map_err(|e| format!("create database {database}: {e}"))?;
+        .map_err(|e| format!("create database {database}: {}", crate::errfmt::chain(&e)))?;
     Ok(())
 }
 
 /// `DROP DATABASE <db> WITH (FORCE)` on the maintenance connection, if
 /// present — the org purge's last step (#544). Quoted for the reason
 /// [`create_tenant_database`] gives.
+///
+/// `FORCE` ends the sessions still open on the database, and Postgres lets a
+/// caller end only the sessions of a role whose privileges it has. Since #1815
+/// those are the tenant's own catalog role, the database's namesake. A
+/// superuser has every role's privileges; a `CREATEROLE` maintenance role
+/// (`er_provisioner` on Aurora) holds only `ADMIN OPTION` on the roles it
+/// created, which Postgres 16+ grants without `INHERIT`, so a single lingering
+/// tenant session fails its purge with 42501 (found auditing #1833). The
+/// maintenance role therefore takes the tenant role's privileges first —
+/// `INHERIT TRUE, SET FALSE`, the least that lets it end those sessions — and
+/// that membership goes when [`drop_tenant_role`] drops the role.
 pub(crate) async fn drop_tenant_database(maint_dsn: &str, database: &str) -> Result<(), String> {
     let client = pg::connect(maint_dsn).await.map_err(|e| {
         format!(
@@ -1070,12 +1081,42 @@ pub(crate) async fn drop_tenant_database(maint_dsn: &str, database: &str) -> Res
         )
     })?;
     let quoted = database.replace('"', "\"\"");
+    // Absent for a tenant that predates #1815 (its catalog used the maintenance
+    // login, whose sessions the caller may always end), and on a retry after
+    // the role was dropped.
+    let lacks_privileges = client
+        .query_opt(
+            "SELECT 1 FROM pg_roles \
+             WHERE rolname = $1 AND NOT pg_has_role(current_user, oid, 'USAGE')",
+            &[&database],
+        )
+        .await
+        .map_err(|e| {
+            format!(
+                "read the privileges on role {database}: {}",
+                crate::errfmt::chain(&e)
+            )
+        })?
+        .is_some();
+    if lacks_privileges {
+        client
+            .batch_execute(&format!(
+                "GRANT \"{quoted}\" TO CURRENT_USER WITH INHERIT TRUE, SET FALSE"
+            ))
+            .await
+            .map_err(|e| {
+                format!(
+                    "take the privileges of role {database}: {}",
+                    crate::errfmt::chain(&e)
+                )
+            })?;
+    }
     client
         .batch_execute(&format!(
             "DROP DATABASE IF EXISTS \"{quoted}\" WITH (FORCE)"
         ))
         .await
-        .map_err(|e| format!("drop database {database}: {e}"))
+        .map_err(|e| format!("drop database {database}: {}", crate::errfmt::chain(&e)))
 }
 
 /// A Postgres-mode tenant's catalog, with its own login (#1815): the role
@@ -1086,6 +1127,16 @@ pub(crate) async fn drop_tenant_database(maint_dsn: &str, database: &str) -> Res
 /// - The role: `LOGIN`, and nothing else — no `CREATEDB`, no `CREATEROLE`, not
 ///   a superuser — so a tenant's task pods, which hold this credential, can
 ///   neither create a database nor manage a role.
+///
+///   `NOSUPERUSER` (with `NOREPLICATION` and `NOBYPASSRLS`) is stated at
+///   `CREATE ROLE` only. The `ALTER ROLE` that sets the password names `LOGIN
+///   NOCREATEDB NOCREATEROLE` and must not name `SUPERUSER` in either form:
+///   Postgres refuses an `ALTER ROLE` that mentions the attribute at all, even
+///   to deny it, unless the caller is a superuser — and on Aurora nothing is
+///   one, `er_provisioner` is `CREATEDB CREATEROLE`. Naming it failed every
+///   self-serve provision there with 42501 (#1833). In its place the role's
+///   attributes are read back after the `ALTER`, so a pre-existing role that
+///   holds any of them is refused rather than handed to task pods.
 /// - `REVOKE ALL ON DATABASE … FROM PUBLIC`: every role may `CONNECT` to every
 ///   database by default, which is how one tenant's credential would reach
 ///   another's catalog. Then `CONNECT, CREATE, TEMPORARY` to the tenant's role
@@ -1095,7 +1146,9 @@ pub(crate) async fn drop_tenant_database(maint_dsn: &str, database: &str) -> Res
 ///   `public` to everyone.
 ///
 /// The maintenance role owns the database, which is what lets it grant on it
-/// and later drop it. It needs `CREATEDB` and `CREATEROLE`.
+/// and later drop it. It needs `CREATEDB` and `CREATEROLE`, and need not be a
+/// superuser: every statement here is one such a role may run on Postgres 16+
+/// (`pg_provision_nonsuperuser.rs` provisions and purges with one).
 ///
 /// Idempotent, and a retry re-sets the password: the caller records the same
 /// password in `tenant_catalog_roles` only after this succeeds, so the role and
@@ -1130,10 +1183,10 @@ pub(crate) async fn create_tenant_catalog(
              END $$"
         ))
         .await
-        .map_err(|e| format!("create role {role}: {e}"))?;
+        .map_err(|e| format!("create role {role}: {}", crate::errfmt::chain(&e)))?;
     client
         .batch_execute(&format!(
-            "ALTER ROLE \"{quoted}\" WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE \
+            "ALTER ROLE \"{quoted}\" WITH LOGIN NOCREATEDB NOCREATEROLE \
              PASSWORD '{password}'"
         ))
         // Not `{e}` with the statement: it carries the password.
@@ -1144,6 +1197,27 @@ pub(crate) async fn create_tenant_catalog(
                 e.code().map_or("?", |c| c.code())
             )
         })?;
+    // What the ALTER can no longer state, checked instead (#1833).
+    let privileged: bool = client
+        .query_one(
+            "SELECT rolsuper OR rolcreatedb OR rolcreaterole OR rolreplication OR rolbypassrls \
+             FROM pg_roles WHERE rolname = $1",
+            &[&role],
+        )
+        .await
+        .map_err(|e| {
+            format!(
+                "read back the attributes of role {role}: {}",
+                crate::errfmt::chain(&e)
+            )
+        })?
+        .get(0);
+    if privileged {
+        return Err(format!(
+            "role {role} already exists with an attribute a tenant's catalog login must not \
+             have (SUPERUSER, CREATEDB, CREATEROLE, REPLICATION or BYPASSRLS)"
+        ));
+    }
     drop(client);
     create_tenant_database(maint_dsn, role).await?;
     let client = pg::connect(maint_dsn).await.map_err(|e| {
@@ -1158,7 +1232,12 @@ pub(crate) async fn create_tenant_catalog(
              GRANT CONNECT, CREATE, TEMPORARY ON DATABASE \"{quoted}\" TO \"{quoted}\""
         ))
         .await
-        .map_err(|e| format!("confine role {role} to its database: {e}"))?;
+        .map_err(|e| {
+            format!(
+                "confine role {role} to its database: {}",
+                crate::errfmt::chain(&e)
+            )
+        })?;
     drop(client);
     let inside = pg::connect(&crate::provision::maintenance_dsn_for(maint_dsn, role))
         .await
@@ -1173,11 +1252,19 @@ pub(crate) async fn create_tenant_catalog(
             "GRANT USAGE, CREATE ON SCHEMA public TO \"{quoted}\""
         ))
         .await
-        .map_err(|e| format!("grant role {role} the public schema: {e}"))
+        .map_err(|e| {
+            format!(
+                "grant role {role} the public schema: {}",
+                crate::errfmt::chain(&e)
+            )
+        })
 }
 
 /// `DROP ROLE IF EXISTS <role>` on the maintenance connection: a purged
-/// tenant's catalog login (#1815), after its database is gone.
+/// tenant's catalog login (#1815), after its database is gone. A `CREATEROLE`
+/// maintenance role may drop it because Postgres 16+ gave it `ADMIN OPTION` on
+/// the role when it created it; the drop also removes the membership
+/// [`drop_tenant_database`] took.
 pub(crate) async fn drop_tenant_role(maint_dsn: &str, role: &str) -> Result<(), String> {
     let client = pg::connect(maint_dsn).await.map_err(|e| {
         format!(
@@ -1189,7 +1276,7 @@ pub(crate) async fn drop_tenant_role(maint_dsn: &str, role: &str) -> Result<(), 
     client
         .batch_execute(&format!("DROP ROLE IF EXISTS \"{quoted}\""))
         .await
-        .map_err(|e| format!("drop role {role}: {e}"))
+        .map_err(|e| format!("drop role {role}: {}", crate::errfmt::chain(&e)))
 }
 
 /// `DROP SCHEMA <schema> CASCADE` in a tenant's catalog database: one
@@ -1215,7 +1302,7 @@ pub(crate) async fn drop_catalog_schema(catalog_dsn: &str, schema: &str) -> Resu
     client
         .batch_execute(&format!("DROP SCHEMA IF EXISTS \"{quoted}\" CASCADE"))
         .await
-        .map_err(|e| format!("drop schema {schema}: {e}"))
+        .map_err(|e| format!("drop schema {schema}: {}", crate::errfmt::chain(&e)))
 }
 
 #[cfg(test)]
