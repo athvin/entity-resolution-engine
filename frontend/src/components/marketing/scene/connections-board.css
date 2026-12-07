@@ -1,0 +1,424 @@
+/* The connections board on /integrations (connections-board.tsx). Grayscale
+   with the one accent: a binding is solid, an empty slot is nothing, the dock
+   a dragged connection can land on is ringed in the brand blue. Every slot
+   keeps its size in both states, so the page never moves as bindings come and
+   go. */
+
+.conn {
+  display: grid;
+  gap: 28px;
+}
+
+/* ---- the shelf ---------------------------------------------------------- */
+
+.conn-shelf {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.conn-card {
+  display: grid;
+  align-content: start;
+  gap: 10px;
+  min-width: 0;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--card);
+  transition: border-color var(--duration-fast) ease-out;
+}
+.conn[data-focus="salesforce"] .conn-card[data-connection="salesforce"],
+.conn[data-focus="api"] .conn-card[data-connection="api"],
+.conn[data-focus="csv"] .conn-card[data-connection="csv"],
+.conn[data-focus="webhook"] .conn-card[data-connection="webhook"] {
+  border-color: var(--foreground);
+}
+.conn-card-head {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  gap: 6px;
+}
+.conn-grip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 44px;
+  margin: -10px 0 0 -8px;
+  color: var(--muted-foreground);
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+.conn-grip svg {
+  width: 16px;
+  height: 16px;
+}
+.conn[data-dragging] .conn-grip {
+  cursor: grabbing;
+}
+/* Before hydration a grip would do nothing; it keeps its space. */
+.conn:not([data-ready]) .conn-grip {
+  visibility: hidden;
+}
+.conn-card-name {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.4;
+}
+.conn-card-name strong {
+  font-size: 14px;
+  font-weight: 600;
+}
+.conn-card-name span,
+.conn-card-scope {
+  color: var(--muted-foreground);
+}
+.conn-card-scope {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  font-size: 12px;
+}
+.conn-card-scope span {
+  color: var(--foreground);
+  font-variant-numeric: tabular-nums;
+}
+.conn-attach {
+  display: grid;
+  gap: 6px;
+}
+.conn-attach-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 6px;
+}
+.conn-attach-name {
+  font-size: 12px;
+}
+.conn-toggle {
+  min-width: 52px;
+  min-height: 44px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: none;
+  color: var(--foreground);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.conn-toggle[aria-pressed="true"] {
+  border-color: var(--foreground);
+  background: var(--muted);
+  font-weight: 600;
+}
+.conn-toggle:disabled {
+  cursor: default;
+}
+/* A side the connection cannot take: the button stays, so every card lines
+   up, but it reads as absent rather than off. */
+.conn-toggle:disabled:not([aria-pressed]) {
+  border-style: dashed;
+  color: var(--muted-foreground);
+}
+.conn-toggle:focus-visible,
+.conn-remove:focus-visible,
+.conn-docs:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+.conn-docs {
+  justify-self: start;
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  color: var(--brand-ink);
+  font-size: 12px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+/* ---- the stage: two datasets, each with an in side and an out side ------ */
+
+.conn-stage {
+  display: grid;
+  gap: 16px;
+}
+.conn-dataset {
+  --conn-gap: 40px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 13rem) minmax(0, 1fr);
+  grid-template-areas: "in core out";
+  column-gap: var(--conn-gap);
+  /* Both docks take the taller one's height, so a dataset reads as one row. */
+  align-items: stretch;
+}
+.conn-dock {
+  position: relative;
+  display: grid;
+  align-content: start;
+  gap: 8px;
+  min-width: 0;
+  padding: 12px;
+  border: 1px dashed var(--border);
+  border-radius: 14px;
+  transition: border-color var(--duration-fast) ease-out;
+}
+.conn-dock[data-side="in"] {
+  grid-area: in;
+}
+.conn-dock[data-side="out"] {
+  grid-area: out;
+}
+.conn-dock[data-accepts="false"] {
+  opacity: 0.5;
+}
+.conn-dock[data-accepts="true"] {
+  border-color: var(--foreground);
+}
+.conn-dock[data-over] {
+  border-style: solid;
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+}
+.conn-dock-title {
+  display: flex;
+  justify-content: space-between;
+  margin: 0;
+  color: var(--muted-foreground);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+.conn-dock-title span {
+  font-weight: 400;
+  letter-spacing: 0.04em;
+  text-transform: none;
+}
+.conn-slots {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.conn-binding {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas:
+    "name remove"
+    "chip remove";
+  align-items: center;
+  column-gap: 6px;
+  min-height: 52px;
+  padding: 6px 4px 6px 10px;
+  border: 1px solid var(--foreground);
+  border-radius: 10px;
+  background: var(--card);
+  transition: border-color var(--duration-base) var(--motion-ease-emphasized);
+}
+/* An empty slot is a dashed placeholder naming the connection that would land
+   there; binding one fills it in place. Nothing moves sideways: a hidden part
+   shifted past an edge still widens the page (#1626). */
+.conn-binding[data-on="false"] {
+  border-style: dashed;
+  border-color: var(--border);
+  background: none;
+}
+.conn-binding[data-on="false"] .conn-binding-name {
+  color: var(--muted-foreground);
+  font-weight: 400;
+}
+.conn-binding[data-on="false"] .conn-chip,
+.conn-binding[data-on="false"] .conn-remove {
+  visibility: hidden;
+  opacity: 0;
+}
+.conn-chip,
+.conn-remove {
+  transition: opacity var(--duration-base) var(--motion-ease-emphasized);
+}
+.conn[data-focus="salesforce"] .conn-binding[data-connection="salesforce"],
+.conn[data-focus="api"] .conn-binding[data-connection="api"],
+.conn[data-focus="csv"] .conn-binding[data-connection="csv"],
+.conn[data-focus="webhook"] .conn-binding[data-connection="webhook"] {
+  outline: 2px solid var(--brand);
+  outline-offset: 1px;
+}
+.conn-binding-name {
+  grid-area: name;
+  font-size: 13px;
+  font-weight: 600;
+}
+.conn-chip {
+  grid-area: chip;
+  color: var(--muted-foreground);
+  font-size: 12px;
+}
+.conn-remove {
+  grid-area: remove;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  border: 0;
+  border-radius: 10px;
+  background: none;
+  color: var(--muted-foreground);
+  cursor: pointer;
+}
+.conn-remove svg {
+  width: 16px;
+  height: 16px;
+}
+.conn:not([data-ready]) .conn-remove {
+  visibility: hidden;
+}
+/* A binding plugs into its dock's inner edge with a short line, drawn outward
+   when the binding arrives; the edge turns solid while the dock holds any, and
+   one stub carries the dock across the gap to the dataset, level with it. */
+.conn-line {
+  position: absolute;
+  top: 50%;
+  width: 13px;
+  height: 1px;
+  background: var(--foreground);
+  transition: transform var(--duration-slow) var(--motion-ease-emphasized);
+}
+.conn-dock[data-side="in"][data-filled] {
+  border-right-style: solid;
+  border-right-color: var(--foreground);
+}
+.conn-dock[data-side="out"][data-filled] {
+  border-left-style: solid;
+  border-left-color: var(--foreground);
+}
+.conn-dock[data-filled]::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  width: var(--conn-gap);
+  height: 1px;
+  background: var(--foreground);
+}
+.conn-dock[data-side="in"][data-filled]::after {
+  left: 100%;
+}
+.conn-dock[data-side="out"][data-filled]::after {
+  right: 100%;
+}
+.conn-dock[data-side="in"] .conn-line {
+  left: calc(100% + 1px);
+  transform-origin: left center;
+}
+.conn-dock[data-side="out"] .conn-line {
+  right: calc(100% + 1px);
+  transform-origin: right center;
+}
+.conn-binding[data-on="false"] .conn-line {
+  transform: scaleX(0);
+}
+
+.conn-core {
+  grid-area: core;
+  align-self: center;
+  display: grid;
+  gap: 4px;
+  padding: 16px;
+  border-radius: 14px;
+  background: var(--foreground);
+  color: var(--background);
+  text-align: center;
+}
+.conn-core p {
+  margin: 0;
+}
+.conn-core-eyebrow {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+.conn-core-name {
+  font-size: 20px;
+  font-weight: 650;
+}
+.conn-core-grain {
+  font-size: 12px;
+}
+
+.conn-summary {
+  margin: 0;
+  color: var(--muted-foreground);
+  font-size: 13px;
+}
+
+/* The dragged connection, under the pointer. */
+.conn-ghost {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 50;
+  padding: 8px 12px;
+  border: 1px solid var(--foreground);
+  border-radius: 10px;
+  background: var(--card);
+  font-size: 13px;
+  font-weight: 600;
+  pointer-events: none;
+  transform: translate(calc(var(--x) + 8px), calc(var(--y) + 8px));
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .conn-binding,
+  .conn-chip,
+  .conn-remove,
+  .conn-line,
+  .conn-card,
+  .conn-dock {
+    transition: none;
+  }
+}
+
+/* ---- narrow screens ------------------------------------------------------ */
+
+@media (max-width: 900px) {
+  .conn-shelf {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .conn-dataset {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas:
+      "in"
+      "core"
+      "out";
+    row-gap: 12px;
+  }
+  /* Stacked, the docks do not face the dataset across a gap, so nothing plugs
+     into an edge: the dashed outline stays all the way round. */
+  .conn-line,
+  .conn-dock[data-filled]::after {
+    display: none;
+  }
+  /* As specific as the side rules above, and later, so it wins. */
+  .conn-dock[data-side][data-filled] {
+    border-color: var(--border);
+    border-style: dashed;
+  }
+}
+@media (max-width: 560px) {
+  .conn-shelf {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

@@ -248,6 +248,14 @@ impl Watcher {
         }
     }
 
+    /// A watcher over an already-built client — the per-connection one the
+    /// binding-driven poller makes (#1606), with the customer's role assumed
+    /// or this system's own identity for an operator-managed connection.
+    #[must_use]
+    pub fn with_client(client: aws_sdk_s3::Client) -> Self {
+        Self { client }
+    }
+
     /// The newest object under `<prefix>/<source>/`, with its ETag.
     ///
     /// Returns `Ok(None)` when the prefix holds nothing worth reading, and

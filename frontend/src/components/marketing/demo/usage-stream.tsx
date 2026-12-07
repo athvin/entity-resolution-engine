@@ -53,7 +53,7 @@ export function UsageStream({
         </div>
         <div>
           <strong>{volumeLabel(volume)}</strong>
-          <span>records per run</span>
+          <span>records across your sources</span>
         </div>
       </div>
       <div className="story-usage-paths" aria-hidden="true">
@@ -72,7 +72,7 @@ export function UsageStream({
       </div>
       <figcaption className="story-caption">
         {sourceCount
-          ? "Your source choices feed the same dataset. The total stays yours to set."
+          ? "Every source's records pour into one total. The price below reads that total alone."
           : "Choose a source to start the example flow."}
       </figcaption>
     </figure>

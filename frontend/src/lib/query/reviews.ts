@@ -136,7 +136,7 @@ function dropReviews(
 
 /** Resolve one review. Optimistic removal from the inbox; the honest lake-state
  * chip comes from the response `status` — never guessed. */
-export function useResolveReview(org: string, ds: string) {
+export function useResolveReview(org: string, ds: string, onSuccess: () => void) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: ({ reviewId, resolution }: { reviewId: string; resolution: Resolution }) =>
@@ -145,6 +145,9 @@ export function useResolveReview(org: string, ds: string) {
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ resolution }),
       }),
+    // A steward can submit the next row before this one finishes. Hook-level
+    // callbacks run for every mutation, including after the observer moves on.
+    onSuccess,
     onMutate: async ({ reviewId }) => {
       await queryClient.cancelQueries({ queryKey: [...queryKeys.org(org), "review-inbox"] });
       const snapshots = queryClient.getQueriesData<InfiniteData<ReviewPage>>({

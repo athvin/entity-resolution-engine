@@ -1,0 +1,11 @@
+kind: statement
+operation: update
+mode: partial
+description: "Replace a connection's mutable fields. The handler reads the row, applies the patch and re-validates the whole result, so this writes all three — a partial patch never leaves an unvalidated combination behind."
+params:
+  - { name: display_name, type: varchar, nullable: true }
+  - { name: directions, type: json }
+  - { name: settings, type: json }
+  - { name: org_id, type: varchar }
+  - { name: connection_id, type: varchar }
+returns: none

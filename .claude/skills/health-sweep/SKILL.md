@@ -65,7 +65,9 @@ Copyable commands for every step:
 1. **Alarms, then their reachability.** Anything in `ALARM` state, and any SNS
    subscription still pending confirmation — an alarm that reaches nobody is
    itself a finding, and an unconfirmed subscription looks identical to a
-   working one in the console. Coverage is deliberately thin (runaway
+   working one in the console. The exception is deliberate: dev alarms and a
+   few prod detectors carry no actions at all (#1637), so this sweep is their
+   only reader, and one in `ALARM` is a finding on its own evidence. Coverage is deliberately thin (runaway
    detectors, not budgets — the reasoning is in the alarm Terraform), so
    "nothing alarmed" is never "nothing wrong".
 2. **Cluster state.** Pods not Running/Succeeded, restart counts, recent

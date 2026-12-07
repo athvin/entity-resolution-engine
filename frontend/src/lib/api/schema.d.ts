@@ -205,6 +205,41 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/orgs/{org}/ai-settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** the org's AI switch */
+        get: operations["get_orgs_by_org_ai_settings"];
+        /** set the org's AI switch */
+        put: operations["put_orgs_by_org_ai_settings"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/orgs/{org}/ai-usage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** the org's model calls er-server made, summed per purpose over the last `days` */
+        get: operations["get_orgs_by_org_ai_usage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/orgs/{org}/allowance": {
         parameters: {
             query?: never;
@@ -218,7 +253,7 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        /** set or clear an org's record allowance */
+        /** set or clear an org's record allowance, or put it on the free plan */
         patch: operations["patch_orgs_by_org_allowance"];
         trace?: never;
     };
@@ -281,11 +316,28 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** list an org's active Salesforce connections */
+        /** list an org's active connections, every provider */
         get: operations["get_orgs_by_org_connections"];
         put?: never;
-        /** register a Salesforce connection */
+        /** register a connection */
         post: operations["post_orgs_by_org_connections"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/orgs/{org}/connections/aws-principal": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** the AWS principal an S3 connection's role must trust */
+        get: operations["get_orgs_by_org_connections_aws_principal"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -299,11 +351,30 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /** one connection */
+        get: operations["get_orgs_by_org_connections_by_connection_id"];
         put?: never;
         post?: never;
-        /** retire a Salesforce connection */
+        /** retire a connection */
         delete: operations["delete_orgs_by_org_connections_by_connection_id"];
+        options?: never;
+        head?: never;
+        /** change a connection's label, directions or — for S3 — settings */
+        patch: operations["patch_orgs_by_org_connections_by_connection_id"];
+        trace?: never;
+    };
+    "/v1/orgs/{org}/connections/{connection_id}/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** test a connection */
+        post: operations["post_orgs_by_org_connections_by_connection_id_test"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -382,6 +453,40 @@ export interface paths {
         patch: operations["patch_orgs_by_org_datasets_by_ds"];
         trace?: never;
     };
+    "/v1/orgs/{org}/datasets/{ds}/ai-adjudications": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** what the model said about this dataset's grey band */
+        get: operations["get_orgs_by_org_datasets_by_ds_ai_adjudications"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/orgs/{org}/datasets/{ds}/ai-review": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** judge the dataset's grey band now */
+        post: operations["post_orgs_by_org_datasets_by_ds_ai_review"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/orgs/{org}/datasets/{ds}/assertions": {
         parameters: {
             query?: never;
@@ -434,6 +539,61 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/orgs/{org}/datasets/{ds}/bindings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** a dataset's bindings */
+        get: operations["get_orgs_by_org_datasets_by_ds_bindings"];
+        put?: never;
+        /** attach a connection to a dataset */
+        post: operations["post_orgs_by_org_datasets_by_ds_bindings"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/orgs/{org}/datasets/{ds}/bindings/{binding_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** one binding */
+        get: operations["get_orgs_by_org_datasets_by_ds_bindings_by_binding_id"];
+        put?: never;
+        post?: never;
+        /** remove a binding */
+        delete: operations["delete_orgs_by_org_datasets_by_ds_bindings_by_binding_id"];
+        options?: never;
+        head?: never;
+        /** change a binding's read spec, cadence or delivery settings */
+        patch: operations["patch_orgs_by_org_datasets_by_ds_bindings_by_binding_id"];
+        trace?: never;
+    };
+    "/v1/orgs/{org}/datasets/{ds}/bindings/{binding_id}/deliveries": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** a destination's delivery journal, newest first */
+        get: operations["get_orgs_by_org_datasets_by_ds_bindings_by_binding_id_deliveries"];
+        put?: never;
+        /** deliver a run to a destination now, or retry what failed */
+        post: operations["post_orgs_by_org_datasets_by_ds_bindings_by_binding_id_deliveries"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/orgs/{org}/datasets/{ds}/blocking-estimate": {
         parameters: {
             query?: never;
@@ -462,6 +622,57 @@ export interface paths {
         get: operations["get_orgs_by_org_datasets_by_ds_config"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/orgs/{org}/datasets/{ds}/config/draft": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** draft a config change from a sentence */
+        post: operations["post_orgs_by_org_datasets_by_ds_config_draft"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/orgs/{org}/datasets/{ds}/config/explain": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** explain one config rule in plain language */
+        post: operations["post_orgs_by_org_datasets_by_ds_config_explain"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/orgs/{org}/datasets/{ds}/config/starter": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** propose a starting matching config for the dataset's mapped attributes */
+        post: operations["post_orgs_by_org_datasets_by_ds_config_starter"];
         delete?: never;
         options?: never;
         head?: never;
@@ -546,6 +757,23 @@ export interface paths {
         };
         /** data-quality scores over the org's lake */
         get: operations["get_orgs_by_org_datasets_by_ds_data_quality"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/orgs/{org}/datasets/{ds}/distributions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** the shape of the resolved corpus */
+        get: operations["get_orgs_by_org_datasets_by_ds_distributions"];
         put?: never;
         post?: never;
         delete?: never;
@@ -718,6 +946,23 @@ export interface paths {
         get: operations["get_orgs_by_org_datasets_by_ds_golden_records_by_entity_id"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/orgs/{org}/datasets/{ds}/golden-records/{entity_id}/enrich": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** propose fills and normalizations for one golden record */
+        post: operations["post_orgs_by_org_datasets_by_ds_golden_records_by_entity_id_enrich"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1394,6 +1639,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/orgs/{org}/datasets/{ds}/profile/explain": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** narrate a corpus stage's latest profile */
+        post: operations["post_orgs_by_org_datasets_by_ds_profile_explain"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/orgs/{org}/datasets/{ds}/quality": {
         parameters: {
             query?: never;
@@ -1700,6 +1962,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/orgs/{org}/datasets/{ds}/reviews/{review_id}/recommend": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** ask the model about one review pair */
+        post: operations["post_orgs_by_org_datasets_by_ds_reviews_by_review_id_recommend"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/orgs/{org}/datasets/{ds}/reviews/{review_id}/resolve": {
         parameters: {
             query?: never;
@@ -1711,6 +1990,23 @@ export interface paths {
         put?: never;
         /** stage a review resolution */
         post: operations["post_orgs_by_org_datasets_by_ds_reviews_by_review_id_resolve"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/orgs/{org}/datasets/{ds}/reviews/{review_id}/undo-ai": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** undo a decision a model made on a review */
+        post: operations["post_orgs_by_org_datasets_by_ds_reviews_by_review_id_undo_ai"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1821,6 +2117,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/orgs/{org}/datasets/{ds}/source-analysis": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** propose a source's record key, change time, mapping, grain fit and cleanup */
+        post: operations["post_orgs_by_org_datasets_by_ds_source_analysis"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/orgs/{org}/datasets/{ds}/staged": {
         parameters: {
             query?: never;
@@ -1832,6 +2145,40 @@ export interface paths {
         get: operations["get_orgs_by_org_datasets_by_ds_staged"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/orgs/{org}/datasets/{ds}/survivorship/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** preview a draft's golden-record rules against real golden records */
+        post: operations["post_orgs_by_org_datasets_by_ds_survivorship_preview"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/orgs/{org}/datasets/{ds}/survivorship/suggest": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** suggest survivorship rules and a source trust order from each source's field quality */
+        post: operations["post_orgs_by_org_datasets_by_ds_survivorship_suggest"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1917,6 +2264,23 @@ export interface paths {
         put?: never;
         /** remove a tag from a subject */
         post: operations["post_orgs_by_org_datasets_by_ds_tags_by_tag_id_unapply"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/orgs/{org}/datasets/{ds}/transforms/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** preview a draft's cleanse rules against a source's real raw values */
+        post: operations["post_orgs_by_org_datasets_by_ds_transforms_preview"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2403,6 +2767,8 @@ export interface components {
         /** @description `PATCH /v1/orgs/{org}/allowance`: the allowance now in force. */
         AllowanceSet: {
             name: string;
+            /** @description `free`, or null for an operator-set allowance (or none). */
+            plan?: string | null;
             /** Format: int64 */
             record_allowance?: number | null;
         };
@@ -2530,6 +2896,25 @@ export interface components {
             min_score: number;
             object: string;
         };
+        /**
+         * @description `GET /v1/orgs/{org}/connections/aws-principal`: who an S3 connection's
+         *     role must trust. The trust policy allows `sts:AssumeRole` to `principal`
+         *     when `sts:ExternalId` equals the connection's `external_id` and
+         *     `aws:PrincipalArn` is like `principal_arn_like`.
+         */
+        AwsPrincipalItem: {
+            /**
+             * @description The trust policy's `Principal.AWS`: this deployment's AWS account, as
+             *     `arn:aws:iam::<account>:root`.
+             */
+            principal: string;
+            /**
+             * @description The `aws:PrincipalArn` the trust policy accepts (`ArnLike`): only this
+             *     deployment's own roles in that account, e.g.
+             *     `arn:aws:iam::<account>:role/er-prod-*`.
+             */
+            principal_arn_like: string;
+        };
         /** @description The outcome of a batch decision, item by item. */
         BatchDecisionOut: {
             results: components["schemas"]["BatchDecisionResult"][];
@@ -2546,6 +2931,36 @@ export interface components {
              * @description The HTTP status the single-item route would have answered.
              */
             status: number;
+        };
+        /** @description One binding of a dataset. */
+        BindingItem: {
+            /** @description Source: the cron, or `continuous`. */
+            cadence?: string | null;
+            connection_id: string;
+            /** Format: date-time */
+            created_at: string;
+            /** @description The dataset, by name. */
+            dataset: string;
+            /** @description `ingress` or `egress`. */
+            direction: string;
+            /** @description Destination: the file format. */
+            format?: string | null;
+            id: string;
+            last_delivery?: components["schemas"]["LastDelivery"] | null;
+            /** @description Destination: the key template under the connection's prefix. */
+            path_template?: string | null;
+            /** @description The connection's provider: `s3` or `salesforce`. */
+            provider: string;
+            /** @description Source: what is read. */
+            read?: unknown;
+            /** @description Destination: the result kinds delivered. */
+            result_kinds?: string[] | null;
+            /** @description Source: the `extract` schedule a cron cadence owns. */
+            schedule_id?: string | null;
+            /** @description Source: the config source fed. */
+            source?: string | null;
+            /** @description Destination: `after_run` or a cron. */
+            trigger?: string | null;
         };
         /** @description What a run would cost, before running it. */
         BlockingEstimate: {
@@ -2865,6 +3280,13 @@ export interface components {
              *     it executed under; null when the YAML does not load.
              */
             config_hash?: string | null;
+            /**
+             * @description Each source checked against the dataset's grain — its record key, its
+             *     mapping and how many rows its latest delivery carries per entity
+             *     (#1612). A `blocking` finding is also listed in `problems` and makes the
+             *     document invalid; the rest are advisory.
+             */
+            findings: components["schemas"]["SourceFinding"][];
             /** @description Every reason publish would refuse it, each naming what to change. */
             problems: string[];
             /**
@@ -2973,6 +3395,52 @@ export interface components {
             /** Format: int64 */
             tp: number;
         };
+        /** @description One connection, without its credentials. */
+        ConnectionItem: {
+            active: boolean;
+            /** @description Salesforce only: the REST version segment. */
+            api_version?: string | null;
+            /** @description Salesforce only: the OAuth flow. */
+            auth_kind?: string | null;
+            /** Format: date-time */
+            created_at: string;
+            /** @description What this connection may carry: `ingress`, `egress` or both. */
+            directions: string[];
+            /** @description The human label, when one was given. */
+            display_name?: string | null;
+            id: string;
+            /**
+             * @description Salesforce only (`null` otherwise): the My Domain URL. The listing
+             *     served exactly these Salesforce fields before connections were
+             *     generic, so they stay where its clients read them; `settings` carries
+             *     them too.
+             */
+            instance_url?: string | null;
+            /** @description What it found. */
+            last_check_detail?: string | null;
+            /** @description Whether it succeeded. */
+            last_check_ok?: boolean | null;
+            /**
+             * Format: date-time
+             * @description When `POST …/test` last ran.
+             */
+            last_checked_at?: string | null;
+            name: string;
+            /** @description `s3` or `salesforce`. */
+            provider: string;
+            /** @description The provider's non-secret settings. Never a credential. */
+            settings: unknown;
+        };
+        /** @description `POST /v1/orgs/{org}/connections/{connection_id}/test`: what the test found. */
+        ConnectionTested: {
+            /**
+             * @description What happened, in words: statuses and error classes, never a
+             *     credential or a raw provider response.
+             */
+            detail: string;
+            id: string;
+            ok: boolean;
+        };
         /**
          * @description One CONTRADICTION-1 finding: a `never` pair forced together by `always`
          *     rules, so the next reconcile cannot honour both.
@@ -3050,6 +3518,8 @@ export interface components {
             s3_ingest_bucket?: string | null;
             /** @description Key prefix under `s3_ingest_bucket`, with one directory per config source beneath it. A column rather than a key in `env` deliberately, for the same reason as the org's: `env` is handed to the engine subprocess, while this is read by the control plane itself. */
             s3_ingest_prefix?: string | null;
+            /** @description True for a sample dataset loaded by the founder tour (#1787): its records are left out of the org's record allowance, up to the bundled sample's size org-wide, and any beyond that count. Set only at creation and only by the operator token, because a flag a tenant could set would be unlimited free records. NULL (every dataset before #1787, and every ordinary one) is not a sample. Nullable with no default so the reconciler adds it to a live store as a safe change. */
+            sample?: boolean | null;
             /** @description Dataset lifecycle state. The org's own state gates the whole tenant above this. */
             state: string;
             /**
@@ -3078,6 +3548,11 @@ export interface components {
              */
             records: number;
             /**
+             * @description The founder tour's sample (#1787): these records count toward the
+             *     org's `records` only past `SAMPLE_RECORDS`, org-wide.
+             */
+            sample: boolean;
+            /**
              * Format: int64
              * @description The lake snapshot counted; null for a dataset with no lake yet.
              */
@@ -3094,6 +3569,12 @@ export interface components {
             display_name?: string | null;
             entity_type: string;
             name: string;
+            /**
+             * @description True for the founder tour's sample dataset (#1787): its records are
+             *     left out of the org's record allowance, up to the bundled sample's
+             *     size. Set at creation by the operator only.
+             */
+            sample: boolean;
             state: string;
             updated_at: string;
         };
@@ -3108,6 +3589,88 @@ export interface components {
         DeliveryAccepted: {
             delivery_id: string;
             job: components["schemas"]["Job"];
+        };
+        /** @description One kind a delivery did not deliver. */
+        DeliveryFailureSummary: {
+            error_class?: string | null;
+            kind: string;
+        };
+        /**
+         * @description One row of a destination's delivery journal (#1607): one result kind of one
+         *     run, at most once per destination.
+         */
+        DeliveryItem: {
+            /**
+             * Format: int64
+             * @description Settled attempts, sent or failed.
+             */
+            attempts: number;
+            binding_id: string;
+            /** Format: int64 */
+            bytes?: number | null;
+            /**
+             * Format: int64
+             * @description The dataset's published config version when the delivery was queued.
+             */
+            config_version?: number | null;
+            connection_id: string;
+            created_at: string;
+            /**
+             * @description Why the last attempt failed: `access` (the destination refused this
+             *     system — the connection's health says so too), `transient`,
+             *     `conflict` (another delivery's object holds the key; it is never
+             *     overwritten), `precondition` or `internal`.
+             */
+            error_class?: string | null;
+            error_detail?: string | null;
+            /** @description `csv`, `jsonl` or `parquet`. */
+            format: string;
+            /**
+             * @description The journal row's id. The object it wrote carries it in its metadata
+             *     (`x-amz-meta-er-delivery-id`), and so does its manifest.
+             */
+            id: string;
+            /** @description The `deliver` job that last tried it. */
+            job_id?: string | null;
+            /** @description The key under the connection's bucket. */
+            key?: string | null;
+            /** @description `golden`, `duplicates`, `lineage` or `entity_events`. */
+            kind: string;
+            /** @description `s3://<bucket>/<key>`. */
+            location?: string | null;
+            /**
+             * @description `s3://<bucket>/<key>.manifest.json`, once sent: the run, snapshot,
+             *     config version, row count and SHA-256 of the object.
+             */
+            manifest?: string | null;
+            /** Format: int64 */
+            rows?: number | null;
+            /** @description The run delivered (its job id). */
+            run_id: string;
+            sent_at?: string | null;
+            /** @description Hex SHA-256 of the object, once sent. */
+            sha256?: string | null;
+            /**
+             * Format: int64
+             * @description The lake snapshot every delivered row is as of.
+             */
+            snapshot: number;
+            /**
+             * @description `queued`, `sent` (terminal: the object and its manifest are in place)
+             *     or `failed` (retry with `POST …/deliveries`).
+             */
+            state: string;
+            /** @description What first queued it: `after_run`, `schedule` or `manual`. */
+            trigger: string;
+            updated_at: string;
+        };
+        /** @description A delivery accepted. */
+        DeliveryQueued: {
+            /** @description The `deliver` job; `GET …/jobs/{job_id}` follows it. */
+            job_id: string;
+            /** @description The run it delivers. */
+            run_id: string;
+            state: string;
         };
         /** @description `202` from `POST /v1/email`: queued for delivery. Deliberately empty. */
         EmailAccepted: Record<string, never>;
@@ -3579,6 +4142,25 @@ export interface components {
              */
             rows: number;
         };
+        /** @description A destination's most recent delivery, summarised over its result kinds. */
+        LastDelivery: {
+            /** @description When the journal last changed for this run. */
+            at: string;
+            /**
+             * @description The kinds not delivered, each with why: `access`, `transient`,
+             *     `conflict`, `precondition` or `internal`.
+             */
+            failed: components["schemas"]["DeliveryFailureSummary"][];
+            /** @description The run delivered. */
+            run_id: string;
+            /** @description The kinds delivered. */
+            sent: string[];
+            /**
+             * @description `sent` when every kind reached the destination, `failed` when any did
+             *     not, `queued` while a delivery job is on its way.
+             */
+            state: string;
+        };
         /** @description A page of Lead conversion proposals. */
         LeadConversionPage: {
             items: components["schemas"]["LeadConversionView"][];
@@ -4032,6 +4614,8 @@ export interface components {
             max_concurrent_jobs?: number | null;
             /** @description The tenant's unique name (the routing handle; URLs stay name-based). */
             name: string;
+            /** @description The org's plan. `free` is the free plan (#1619): an allowance of 200 connected records held exactly, with no soft buffer above it. NULL is no plan: an operator-set allowance, which keeps the buffer, or none. Set with the allowance in one statement, so an operator setting an allowance takes the org off the free plan. */
+            plan?: string | null;
             /**
              * Format: int64
              * @description The org's record allowance: the most connected records (standardized source records, summed over its datasets) it may hold before new deliveries are refused with 402. NULL is unlimited. The commercial unit is connected records (#518); the operator sets it per pilot.
@@ -4048,6 +4632,24 @@ export interface components {
              * @description Wall-clock last-write time (database default; advanced by mutations once the entity migrates).
              */
             updated_at: string;
+        };
+        /**
+         * @description `POST /v1/orgs` replayed for an org whose provisioning already finished:
+         *     the org as it is (#1732). Nothing was written, so no admin key is minted.
+         *     The first call's key was the one-time key, and a lost one is replaced by
+         *     issuing a new key, not by re-provisioning.
+         */
+        OrgAlreadyProvisioned: {
+            /**
+             * Format: int64
+             * @description The default dataset's active config version.
+             */
+            config_version?: number | null;
+            /** @description The provision job that finished the org, when it was auto-provisioned. */
+            job_id?: string | null;
+            name: string;
+            state: string;
+            tenant?: string | null;
         };
         /** @description An org registered without auto-provisioning: the other body of `POST /v1/orgs`. */
         OrgCreated: {
@@ -4093,9 +4695,34 @@ export interface components {
              * @description The allowance; null is unlimited.
              */
             allowance?: number | null;
-            /** @description True once `records >= allowance`: new deliveries are refused with 402. */
+            /** @description True once `records >= limit`: new deliveries are refused with 402. */
             at_limit: boolean;
             datasets: components["schemas"]["DatasetUsage"][];
+            /**
+             * Format: int64
+             * @description Sample records (#1787) left out of `records`: what the org's sample
+             *     datasets hold, up to `SAMPLE_RECORDS`. Zero without a sample.
+             */
+            exempt: number;
+            /**
+             * Format: int64
+             * @description Where new deliveries start to be refused: the allowance plus its
+             *     soft buffer (`ALLOWANCE_BUFFER_PERCENT`), or the allowance itself on
+             *     the free plan. Null when unlimited.
+             */
+            limit?: number | null;
+            /**
+             * @description True once `records > allowance`: the org is inside its soft buffer.
+             *     Deliveries are still accepted until `limit`; this is the moment to
+             *     raise the allowance, not a refusal (#1522). The free plan has no
+             *     buffer, so there it is never true without `at_limit`.
+             */
+            over_allowance: boolean;
+            /**
+             * @description The org's plan: `free` (#1619), or null for an operator-set
+             *     allowance or none.
+             */
+            plan?: string | null;
             /** Format: int64 */
             records: number;
             /**
@@ -4103,7 +4730,10 @@ export interface components {
              * @description `allowance - records`, never negative; null when unlimited.
              */
             remaining?: number | null;
-            /** @description Always `records`: connected records, summed over every dataset. */
+            /**
+             * @description Always `records`: connected records, summed over every dataset, less
+             *     `exempt`.
+             */
             unit: string;
         };
         /** @description An org's detail: the body of `GET /v1/orgs/{org}`. */
@@ -4116,7 +4746,7 @@ export interface components {
             resources: components["schemas"]["OrgResources"];
             state: string;
         };
-        /** @description A human (or model) verdict on one candidate pair — the training signal the engine has always been able to learn from and never had. One row per (org, pair): a re-label corrects the previous verdict rather than stacking another. */
+        /** @description A human (or model) verdict on one candidate pair — the training signal the engine has always been able to learn from and never had. One row per (dataset, pair) — record keys are lake-local — and a re-label corrects the previous verdict rather than stacking another. */
         PairLabel: {
             /**
              * Format: date-time
@@ -4655,13 +5285,15 @@ export interface components {
             status: string;
             tf_snapshot_id?: string | null;
         };
-        /** @description What the auto-ingest poller has already read, one row per (org, source). The poller runs on every dispatcher tick and the newest object under a prefix stays the newest until a new one arrives, so without this row the same CSV would be re-ingested every few seconds forever — an unbounded run loop over the tenant's own lake. An upsert rather than a log: the question it answers is 'what is already in', not 'what has ever been in', and the audit log already answers the second. */
+        /** @description What the auto-ingest poller has already read, one row per (dataset, source). The poller runs on every dispatcher tick and the newest object under a prefix stays the newest until a new one arrives, so without this row the same CSV would be re-ingested every few seconds forever — an unbounded run loop over the tenant's own lake. An upsert rather than a log: the question it answers is 'what is already in', not 'what has ever been in', and the audit log already answers the second. */
         S3IngestCursor: {
             /**
              * Format: date-time
              * @description When this source was first auto-ingested.
              */
             created_at: string;
+            /** @description The source binding this cursor polls for (#1606); NULL only for a cursor written before bindings, which the next binding-driven poll adopts. */
+            dataset_binding_id?: string | null;
             /** @description The dataset the polled source lands in. */
             dataset_id: string;
             /** @description The delivery this object became, tying the cursor to the audit row and the run it enqueued. */
@@ -4687,7 +5319,11 @@ export interface components {
              */
             updated_at: string;
         };
-        /** @description One Salesforce connection, without its credentials. */
+        /**
+         * @description One Salesforce connection, without its credentials: the answer to the
+         *     Salesforce registration body this route took before connections were
+         *     generic, kept exactly so a client written against it sees no change.
+         */
         SalesforceConnectionItem: {
             active: boolean;
             api_version: string;
@@ -4744,6 +5380,15 @@ export interface components {
             /** @description The job kind it enqueues. */
             kind: string;
             last_enqueued_at?: string | null;
+            /**
+             * @description What each job this schedule enqueues runs with: for a Salesforce pull
+             *     (`extract`) the connection, object, source and mode; for a `profile`
+             *     its subject. Limited to the keys the kind's job reads, so a key nothing
+             *     reads is never echoed back. Never a credential: a pull names its
+             *     connection by `connection_id`, and the connection's secret stays on the
+             *     connection.
+             */
+            params: Record<string, never>;
             /** @description `api` or `config`: a config-owned schedule is changed by publishing. */
             source: string;
         };
@@ -4777,6 +5422,32 @@ export interface components {
             run_id: string;
             /** @description Naive lake text (`YYYY-MM-DD HH:MM:SS[.ffffff]`), not RFC 3339. */
             scored_at: string;
+        };
+        /**
+         * @description One source checked against its dataset's grain (`config/validate`, #1612).
+         *
+         *     The codes are the profile-findings registry's (P013–P017), the same ones a
+         *     raw profile of the source stores, so a finding seen at validation and the
+         *     one on the source's profile are the same rule saying the same thing.
+         */
+        SourceFinding: {
+            /** @description True when the finding makes the document invalid: publish refuses it. */
+            blocking: boolean;
+            /** @description The registry code, e.g. `P013`. */
+            code: string;
+            /** @description The delivered column, or the attribute, it is about. */
+            column_name: string;
+            /**
+             * @description The measurements behind the message: counts and column names, never
+             *     a delivered value.
+             */
+            detail: unknown;
+            /** @description One sentence carrying its numbers and its remedy. */
+            message: string;
+            /** @description `error`, `warning` or `info`. */
+            severity: string;
+            /** @description The config source it is about. */
+            source: string;
         };
         /** @description One source's share of a run's duplication. */
         SourceInsight: {
@@ -4907,6 +5578,76 @@ export interface components {
              * @description Wall-clock last-write time (database default; advanced by mutations once the entity migrates).
              */
             updated_at: string;
+        };
+        /**
+         * @description `POST …/survivorship/preview`: what a draft's golden-record rules would do
+         *     to real golden records (#1616).
+         */
+        SurvivorshipPreview: {
+            /**
+             * Format: int64
+             * @description Of those, the entities whose golden record changes.
+             */
+            changed_entities: number;
+            /**
+             * Format: int64
+             * @description Golden fields that change across the sample.
+             */
+            changed_fields: number;
+            entities: components["schemas"]["SurvivorshipPreviewEntity"][];
+            /**
+             * Format: int64
+             * @description Entities assembled.
+             */
+            sampled: number;
+            /**
+             * Format: int64
+             * @description The lake snapshot both assemblies read.
+             */
+            snapshot: number;
+        };
+        /** @description One previewed entity. */
+        SurvivorshipPreviewEntity: {
+            /** @description Whether any of its golden values changes. */
+            changed: boolean;
+            /** @description The resolved entity. */
+            entity_id: string;
+            fields: components["schemas"]["SurvivorshipPreviewField"][];
+            /**
+             * Format: int64
+             * @description The member records the rules chose among.
+             */
+            members: number;
+        };
+        /**
+         * @description One golden field of one previewed entity, under the active config and the
+         *     draft.
+         */
+        SurvivorshipPreviewField: {
+            /**
+             * @description The survivorship token that decides it under the draft (`address`
+             *     decides every address column at once).
+             */
+            attribute: string;
+            /** @description Whether the golden value changes. */
+            changed: boolean;
+            /** @description The golden-record column. */
+            column: string;
+            /**
+             * @description The rule that decided the active value (`tiebreak_deterministic` when
+             *     every rule tied).
+             */
+            current_rule?: string | null;
+            /** @description The source system of the member record that supplied the active value. */
+            current_source?: string | null;
+            /** @description The golden value under the active config. */
+            current_value?: string | null;
+            /** @description The rule that would decide the draft's. */
+            proposed_rule?: string | null;
+            /** @description The source system of the member record that would supply the draft's. */
+            proposed_source?: string | null;
+            /** @description The golden value under the draft. */
+            proposed_value?: string | null;
         };
         /** @description A tenant's own label for entities and review groups: the vocabulary a steward sorts work by. */
         Tag: {
@@ -5138,6 +5879,65 @@ export interface components {
             tasks: components["schemas"]["TaskInstance"][];
         };
         /**
+         * @description `POST …/transforms/preview`: a draft's cleanse rules over real raw values,
+         *     rule by rule (#1615).
+         */
+        TransformPreview: {
+            attribute: string;
+            /** @description The delivered column the attribute is mapped from. */
+            column: string;
+            /**
+             * Format: int64
+             * @description Distinct raw values among them; `values` holds at most the sample.
+             */
+            distinct_values: number;
+            /**
+             * Format: int64
+             * @description Live records of the source considered.
+             */
+            records: number;
+            /** @description The draft's rules for the attribute, in order, as configured. */
+            rules: unknown[];
+            /**
+             * Format: int64
+             * @description The lake snapshot sampled.
+             */
+            snapshot: number;
+            source: string;
+            values: components["schemas"]["TransformPreviewValue"][];
+        };
+        /** @description One standardized column of a previewed value. */
+        TransformPreviewColumn: {
+            /** @description The standardized column (`phone_e164`, `addr_street`, …). */
+            column: string;
+            /** @description Its value as the standardize stage computes it from the final value. */
+            value?: string | null;
+        };
+        /** @description One distinct raw value and what the draft's rules make of it. */
+        TransformPreviewValue: {
+            /**
+             * @description One of those records' source id: the row the standardized columns
+             *     were computed from.
+             */
+            example_record_id: string;
+            /**
+             * @description What standardization reads — the last rule's output, or the raw value
+             *     when the attribute has no rules.
+             */
+            final_value?: string | null;
+            /** @description The value as delivered; null when absent or NULL. */
+            raw?: string | null;
+            /**
+             * Format: int64
+             * @description Live records of the source carrying this raw value.
+             */
+            records: number;
+            /** @description The attribute's standardized columns. */
+            standardized: components["schemas"]["TransformPreviewColumn"][];
+            /** @description Each rule's output, in rule order. */
+            steps: (string | null)[];
+        };
+        /**
          * @description One pair the labelling session should look at next: the active score plus
          *     the shipped `confidence` (always present — every uncertain pair is scored).
          */
@@ -5315,6 +6115,8 @@ export interface components {
         WebhookCreated: {
             /** @description Always true. */
             active: boolean;
+            /** @description The dataset this webhook is scoped to, by name; `null` is org-wide. */
+            dataset?: string | null;
             events: string[];
             id: string;
             /** @description The HMAC-SHA256 key for `X-ER-Signature`; not returned again. */
@@ -5391,6 +6193,11 @@ export interface components {
         /** @description One active webhook, without its secret. */
         WebhookItem: {
             active: boolean;
+            /**
+             * @description The dataset whose events this webhook receives, by name; `null`
+             *     receives every dataset's events and the org-level ones.
+             */
+            dataset?: string | null;
             /** @description Subscribed event names; empty subscribes to all. */
             events: unknown;
             id: string;
@@ -5402,7 +6209,8 @@ export interface components {
          */
         WorkOrder: {
             /**
-             * @description Salesforce credentials and watermark for an extract task; null
+             * @description Salesforce credentials and watermark for an extract task, the
+             *     deployment model key for an `ai_review` adjudicate task; null
              *     otherwise.
              */
             connection: unknown;
@@ -6142,6 +6950,7 @@ export interface operations {
                 "application/json": {
                     config_path?: string | null;
                     drop_root?: string | null;
+                    entity_type?: string | null;
                     env?: {
                         [key: string]: string;
                     };
@@ -6154,6 +6963,7 @@ export interface operations {
         responses: {
             401: components["responses"]["Error401"];
             403: components["responses"]["Error403"];
+            409: components["responses"]["Error409"];
             422: components["responses"]["Error422"];
             500: components["responses"]["Error500"];
             501: components["responses"]["Error501"];
@@ -6164,7 +6974,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["OrgProvisioned"] | components["schemas"]["OrgCreated"];
+                    "application/json": components["schemas"]["OrgAlreadyProvisioned"] | components["schemas"]["OrgProvisioned"] | components["schemas"]["OrgCreated"];
                 };
             };
             /** @description Application error. Request-extractor or infrastructure rejections may use a different body. */
@@ -6262,6 +7072,137 @@ export interface operations {
             };
         };
     };
+    get_orgs_by_org_ai_settings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            401: components["responses"]["Error401"];
+            403: components["responses"]["Error403"];
+            404: components["responses"]["Error404"];
+            500: components["responses"]["Error500"];
+            501: components["responses"]["Error501"];
+            /** @description Successful response. Payload types are described only at envelope granularity. */
+            "2XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Application error. Request-extractor or infrastructure rejections may use a different body. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        detail: string;
+                    };
+                };
+            };
+        };
+    };
+    put_orgs_by_org_ai_settings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    enabled: boolean;
+                    model?: string | null;
+                    own_key?: boolean;
+                };
+            };
+        };
+        responses: {
+            401: components["responses"]["Error401"];
+            403: components["responses"]["Error403"];
+            404: components["responses"]["Error404"];
+            422: components["responses"]["Error422"];
+            500: components["responses"]["Error500"];
+            501: components["responses"]["Error501"];
+            /** @description Successful response. Payload types are described only at envelope granularity. */
+            "2XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Application error. Request-extractor or infrastructure rejections may use a different body. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        detail: string;
+                    };
+                };
+            };
+        };
+    };
+    get_orgs_by_org_ai_usage: {
+        parameters: {
+            query?: {
+                /** @description How far back to sum, in days: 1 to 366, default 30. */
+                days?: string;
+            };
+            header?: never;
+            path: {
+                org: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            401: components["responses"]["Error401"];
+            403: components["responses"]["Error403"];
+            404: components["responses"]["Error404"];
+            422: components["responses"]["Error422"];
+            500: components["responses"]["Error500"];
+            501: components["responses"]["Error501"];
+            /** @description Successful response. Payload types are described only at envelope granularity. */
+            "2XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        days?: unknown;
+                        rows?: unknown;
+                        since?: unknown;
+                    };
+                };
+            };
+            /** @description Application error. Request-extractor or infrastructure rejections may use a different body. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        detail: string;
+                    };
+                };
+            };
+        };
+    };
     patch_orgs_by_org_allowance: {
         parameters: {
             query?: never;
@@ -6274,6 +7215,7 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
+                    plan?: string | null;
                     record_allowance?: number | null;
                 };
             };
@@ -6504,7 +7446,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["SalesforceConnectionItem"][];
+                    "application/json": components["schemas"]["ConnectionItem"][];
                 };
             };
             /** @description Application error. Request-extractor or infrastructure rejections may use a different body. */
@@ -6534,10 +7476,14 @@ export interface operations {
                 "application/json": {
                     api_version?: string | null;
                     auth_kind?: string | null;
-                    client_id: string;
-                    client_secret: string;
-                    instance_url: string;
+                    client_id?: string | null;
+                    client_secret?: string | null;
+                    directions?: string[] | null;
+                    display_name?: string | null;
+                    instance_url?: string | null;
                     name: string;
+                    provider?: string | null;
+                    settings?: unknown | null;
                 };
             };
         };
@@ -6549,20 +7495,89 @@ export interface operations {
             422: components["responses"]["Error422"];
             500: components["responses"]["Error500"];
             501: components["responses"]["Error501"];
-            /** @description Successful response. Payload types are described only at envelope granularity. */
+            /** @description Successful response. */
             "2XX": {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
+                    "application/json": components["schemas"]["SalesforceConnectionItem"] | components["schemas"]["ConnectionItem"];
+                };
+            };
+            /** @description Application error. Request-extractor or infrastructure rejections may use a different body. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
                     "application/json": {
-                        active?: unknown;
-                        api_version?: unknown;
-                        auth_kind?: unknown;
-                        id?: unknown;
-                        instance_url?: unknown;
-                        name?: unknown;
+                        detail: string;
                     };
+                };
+            };
+        };
+    };
+    get_orgs_by_org_connections_aws_principal: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            401: components["responses"]["Error401"];
+            403: components["responses"]["Error403"];
+            404: components["responses"]["Error404"];
+            503: components["responses"]["Error503"];
+            /** @description Successful response. */
+            "2XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AwsPrincipalItem"];
+                };
+            };
+            /** @description Application error. Request-extractor or infrastructure rejections may use a different body. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        detail: string;
+                    };
+                };
+            };
+        };
+    };
+    get_orgs_by_org_connections_by_connection_id: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                connection_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            401: components["responses"]["Error401"];
+            403: components["responses"]["Error403"];
+            404: components["responses"]["Error404"];
+            500: components["responses"]["Error500"];
+            501: components["responses"]["Error501"];
+            /** @description Successful response. */
+            "2XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectionItem"];
                 };
             };
             /** @description Application error. Request-extractor or infrastructure rejections may use a different body. */
@@ -6593,6 +7608,7 @@ export interface operations {
             401: components["responses"]["Error401"];
             403: components["responses"]["Error403"];
             404: components["responses"]["Error404"];
+            409: components["responses"]["Error409"];
             500: components["responses"]["Error500"];
             501: components["responses"]["Error501"];
             /** @description Successful response. */
@@ -6602,6 +7618,94 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Deleted"];
+                };
+            };
+            /** @description Application error. Request-extractor or infrastructure rejections may use a different body. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        detail: string;
+                    };
+                };
+            };
+        };
+    };
+    patch_orgs_by_org_connections_by_connection_id: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                connection_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    directions?: string[] | null;
+                    display_name?: string | null;
+                    settings?: unknown | null;
+                };
+            };
+        };
+        responses: {
+            401: components["responses"]["Error401"];
+            403: components["responses"]["Error403"];
+            404: components["responses"]["Error404"];
+            409: components["responses"]["Error409"];
+            422: components["responses"]["Error422"];
+            500: components["responses"]["Error500"];
+            501: components["responses"]["Error501"];
+            /** @description Successful response. */
+            "2XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectionItem"];
+                };
+            };
+            /** @description Application error. Request-extractor or infrastructure rejections may use a different body. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        detail: string;
+                    };
+                };
+            };
+        };
+    };
+    post_orgs_by_org_connections_by_connection_id_test: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                connection_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            401: components["responses"]["Error401"];
+            403: components["responses"]["Error403"];
+            404: components["responses"]["Error404"];
+            500: components["responses"]["Error500"];
+            501: components["responses"]["Error501"];
+            /** @description Successful response. */
+            "2XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectionTested"];
                 };
             };
             /** @description Application error. Request-extractor or infrastructure rejections may use a different body. */
@@ -6853,6 +7957,7 @@ export interface operations {
                     name: string;
                     s3_ingest_bucket?: string | null;
                     s3_ingest_prefix?: string | null;
+                    sample?: boolean | null;
                 };
             };
         };
@@ -7001,6 +8106,91 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DatasetView"];
+                };
+            };
+            /** @description Application error. Request-extractor or infrastructure rejections may use a different body. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        detail: string;
+                    };
+                };
+            };
+        };
+    };
+    get_orgs_by_org_datasets_by_ds_ai_adjudications: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                ds: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            401: components["responses"]["Error401"];
+            403: components["responses"]["Error403"];
+            404: components["responses"]["Error404"];
+            422: components["responses"]["Error422"];
+            500: components["responses"]["Error500"];
+            501: components["responses"]["Error501"];
+            /** @description Successful response. Payload types are described only at envelope granularity. */
+            "2XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items?: unknown;
+                        next_cursor?: unknown;
+                    };
+                };
+            };
+            /** @description Application error. Request-extractor or infrastructure rejections may use a different body. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        detail: string;
+                    };
+                };
+            };
+        };
+    };
+    post_orgs_by_org_datasets_by_ds_ai_review: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                ds: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            401: components["responses"]["Error401"];
+            403: components["responses"]["Error403"];
+            404: components["responses"]["Error404"];
+            409: components["responses"]["Error409"];
+            500: components["responses"]["Error500"];
+            501: components["responses"]["Error501"];
+            /** @description Successful response. Payload types are described only at envelope granularity. */
+            "2XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        job?: unknown;
+                    };
                 };
             };
             /** @description Application error. Request-extractor or infrastructure rejections may use a different body. */
@@ -7199,6 +8389,325 @@ export interface operations {
             };
         };
     };
+    get_orgs_by_org_datasets_by_ds_bindings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                ds: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            401: components["responses"]["Error401"];
+            403: components["responses"]["Error403"];
+            404: components["responses"]["Error404"];
+            500: components["responses"]["Error500"];
+            501: components["responses"]["Error501"];
+            /** @description Successful response. */
+            "2XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BindingItem"][];
+                };
+            };
+            /** @description Application error. Request-extractor or infrastructure rejections may use a different body. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        detail: string;
+                    };
+                };
+            };
+        };
+    };
+    post_orgs_by_org_datasets_by_ds_bindings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                ds: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    cadence?: string | null;
+                    connection_id: string;
+                    direction: string;
+                    format?: string | null;
+                    path_template?: string | null;
+                    read?: unknown | null;
+                    result_kinds?: string[] | null;
+                    source?: string | null;
+                    trigger?: string | null;
+                };
+            };
+        };
+        responses: {
+            401: components["responses"]["Error401"];
+            403: components["responses"]["Error403"];
+            404: components["responses"]["Error404"];
+            409: components["responses"]["Error409"];
+            422: components["responses"]["Error422"];
+            500: components["responses"]["Error500"];
+            501: components["responses"]["Error501"];
+            /** @description Successful response. */
+            "2XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BindingItem"];
+                };
+            };
+            /** @description Application error. Request-extractor or infrastructure rejections may use a different body. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        detail: string;
+                    };
+                };
+            };
+        };
+    };
+    get_orgs_by_org_datasets_by_ds_bindings_by_binding_id: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                ds: string;
+                binding_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            401: components["responses"]["Error401"];
+            403: components["responses"]["Error403"];
+            404: components["responses"]["Error404"];
+            500: components["responses"]["Error500"];
+            501: components["responses"]["Error501"];
+            /** @description Successful response. */
+            "2XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BindingItem"];
+                };
+            };
+            /** @description Application error. Request-extractor or infrastructure rejections may use a different body. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        detail: string;
+                    };
+                };
+            };
+        };
+    };
+    delete_orgs_by_org_datasets_by_ds_bindings_by_binding_id: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                ds: string;
+                binding_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            401: components["responses"]["Error401"];
+            403: components["responses"]["Error403"];
+            404: components["responses"]["Error404"];
+            500: components["responses"]["Error500"];
+            501: components["responses"]["Error501"];
+            /** @description Successful response. */
+            "2XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Deleted"];
+                };
+            };
+            /** @description Application error. Request-extractor or infrastructure rejections may use a different body. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        detail: string;
+                    };
+                };
+            };
+        };
+    };
+    patch_orgs_by_org_datasets_by_ds_bindings_by_binding_id: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                ds: string;
+                binding_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    cadence?: string | null;
+                    format?: string | null;
+                    path_template?: string | null;
+                    read?: unknown | null;
+                    result_kinds?: string[] | null;
+                    trigger?: string | null;
+                };
+            };
+        };
+        responses: {
+            401: components["responses"]["Error401"];
+            403: components["responses"]["Error403"];
+            404: components["responses"]["Error404"];
+            409: components["responses"]["Error409"];
+            422: components["responses"]["Error422"];
+            500: components["responses"]["Error500"];
+            501: components["responses"]["Error501"];
+            /** @description Successful response. */
+            "2XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BindingItem"];
+                };
+            };
+            /** @description Application error. Request-extractor or infrastructure rejections may use a different body. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        detail: string;
+                    };
+                };
+            };
+        };
+    };
+    get_orgs_by_org_datasets_by_ds_bindings_by_binding_id_deliveries: {
+        parameters: {
+            query?: {
+                /** @description Maximum items to return; an integer, clamped to the endpoint's range when out of it. */
+                limit?: string;
+            };
+            header?: never;
+            path: {
+                org: string;
+                ds: string;
+                binding_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            401: components["responses"]["Error401"];
+            403: components["responses"]["Error403"];
+            404: components["responses"]["Error404"];
+            422: components["responses"]["Error422"];
+            500: components["responses"]["Error500"];
+            501: components["responses"]["Error501"];
+            /** @description Successful response. */
+            "2XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeliveryItem"][];
+                };
+            };
+            /** @description Application error. Request-extractor or infrastructure rejections may use a different body. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        detail: string;
+                    };
+                };
+            };
+        };
+    };
+    post_orgs_by_org_datasets_by_ds_bindings_by_binding_id_deliveries: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                ds: string;
+                binding_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    run_id?: string | null;
+                };
+            };
+        };
+        responses: {
+            401: components["responses"]["Error401"];
+            403: components["responses"]["Error403"];
+            404: components["responses"]["Error404"];
+            409: components["responses"]["Error409"];
+            422: components["responses"]["Error422"];
+            500: components["responses"]["Error500"];
+            501: components["responses"]["Error501"];
+            /** @description Successful response. */
+            "2XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeliveryQueued"];
+                };
+            };
+            /** @description Application error. Request-extractor or infrastructure rejections may use a different body. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        detail: string;
+                    };
+                };
+            };
+        };
+    };
     get_orgs_by_org_datasets_by_ds_blocking_estimate: {
         parameters: {
             query?: {
@@ -7281,6 +8790,158 @@ export interface operations {
             };
         };
     };
+    post_orgs_by_org_datasets_by_ds_config_draft: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                ds: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    instruction: string;
+                };
+            };
+        };
+        responses: {
+            401: components["responses"]["Error401"];
+            403: components["responses"]["Error403"];
+            404: components["responses"]["Error404"];
+            409: components["responses"]["Error409"];
+            422: components["responses"]["Error422"];
+            500: components["responses"]["Error500"];
+            501: components["responses"]["Error501"];
+            502: components["responses"]["Error502"];
+            503: components["responses"]["Error503"];
+            /** @description Successful response. Payload types are described only at envelope granularity. */
+            "2XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        drafted?: unknown;
+                        model?: unknown;
+                        summary?: unknown;
+                        yaml?: unknown;
+                    };
+                };
+            };
+            /** @description Application error. Request-extractor or infrastructure rejections may use a different body. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        detail: string;
+                    };
+                };
+            };
+        };
+    };
+    post_orgs_by_org_datasets_by_ds_config_explain: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                ds: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    block: string;
+                    rule: string;
+                };
+            };
+        };
+        responses: {
+            401: components["responses"]["Error401"];
+            403: components["responses"]["Error403"];
+            404: components["responses"]["Error404"];
+            409: components["responses"]["Error409"];
+            422: components["responses"]["Error422"];
+            500: components["responses"]["Error500"];
+            501: components["responses"]["Error501"];
+            502: components["responses"]["Error502"];
+            503: components["responses"]["Error503"];
+            /** @description Successful response. Payload types are described only at envelope granularity. */
+            "2XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Application error. Request-extractor or infrastructure rejections may use a different body. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        detail: string;
+                    };
+                };
+            };
+        };
+    };
+    post_orgs_by_org_datasets_by_ds_config_starter: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                ds: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            401: components["responses"]["Error401"];
+            403: components["responses"]["Error403"];
+            404: components["responses"]["Error404"];
+            409: components["responses"]["Error409"];
+            422: components["responses"]["Error422"];
+            500: components["responses"]["Error500"];
+            501: components["responses"]["Error501"];
+            502: components["responses"]["Error502"];
+            503: components["responses"]["Error503"];
+            /** @description Successful response. Payload types are described only at envelope granularity. */
+            "2XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        drafted?: unknown;
+                        model?: unknown;
+                        summary?: unknown;
+                        yaml?: unknown;
+                    };
+                };
+            };
+            /** @description Application error. Request-extractor or infrastructure rejections may use a different body. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        detail: string;
+                    };
+                };
+            };
+        };
+    };
     post_orgs_by_org_datasets_by_ds_config_validate: {
         parameters: {
             query?: never;
@@ -7304,6 +8965,7 @@ export interface operations {
             404: components["responses"]["Error404"];
             500: components["responses"]["Error500"];
             501: components["responses"]["Error501"];
+            503: components["responses"]["Error503"];
             /** @description Successful response. */
             "2XX": {
                 headers: {
@@ -7522,6 +9184,48 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DataQuality"];
+                };
+            };
+            /** @description Application error. Request-extractor or infrastructure rejections may use a different body. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        detail: string;
+                    };
+                };
+            };
+        };
+    };
+    get_orgs_by_org_datasets_by_ds_distributions: {
+        parameters: {
+            query?: {
+                snapshot?: number;
+            };
+            header?: never;
+            path: {
+                org: string;
+                ds: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            401: components["responses"]["Error401"];
+            403: components["responses"]["Error403"];
+            404: components["responses"]["Error404"];
+            500: components["responses"]["Error500"];
+            501: components["responses"]["Error501"];
+            503: components["responses"]["Error503"];
+            /** @description Successful response. Payload types are described only at envelope granularity. */
+            "2XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
                 };
             };
             /** @description Application error. Request-extractor or infrastructure rejections may use a different body. */
@@ -8015,6 +9719,53 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["GoldenDetail"];
+                };
+            };
+            /** @description Application error. Request-extractor or infrastructure rejections may use a different body. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        detail: string;
+                    };
+                };
+            };
+        };
+    };
+    post_orgs_by_org_datasets_by_ds_golden_records_by_entity_id_enrich: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                ds: string;
+                entity_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            401: components["responses"]["Error401"];
+            403: components["responses"]["Error403"];
+            404: components["responses"]["Error404"];
+            409: components["responses"]["Error409"];
+            500: components["responses"]["Error500"];
+            501: components["responses"]["Error501"];
+            502: components["responses"]["Error502"];
+            503: components["responses"]["Error503"];
+            /** @description Successful response. Payload types are described only at envelope granularity. */
+            "2XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        model?: unknown;
+                        refused?: unknown;
+                        suggestions?: unknown;
+                    };
                 };
             };
             /** @description Application error. Request-extractor or infrastructure rejections may use a different body. */
@@ -10140,6 +11891,57 @@ export interface operations {
             };
         };
     };
+    post_orgs_by_org_datasets_by_ds_profile_explain: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                ds: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    source?: string | null;
+                    subject: string;
+                    tier: number;
+                };
+            };
+        };
+        responses: {
+            401: components["responses"]["Error401"];
+            403: components["responses"]["Error403"];
+            404: components["responses"]["Error404"];
+            409: components["responses"]["Error409"];
+            422: components["responses"]["Error422"];
+            500: components["responses"]["Error500"];
+            501: components["responses"]["Error501"];
+            502: components["responses"]["Error502"];
+            503: components["responses"]["Error503"];
+            /** @description Successful response. Payload types are described only at envelope granularity. */
+            "2XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Application error. Request-extractor or infrastructure rejections may use a different body. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        detail: string;
+                    };
+                };
+            };
+        };
+    };
     get_orgs_by_org_datasets_by_ds_quality: {
         parameters: {
             query?: {
@@ -11006,6 +12808,50 @@ export interface operations {
             };
         };
     };
+    post_orgs_by_org_datasets_by_ds_reviews_by_review_id_recommend: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                ds: string;
+                review_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            401: components["responses"]["Error401"];
+            403: components["responses"]["Error403"];
+            404: components["responses"]["Error404"];
+            409: components["responses"]["Error409"];
+            422: components["responses"]["Error422"];
+            500: components["responses"]["Error500"];
+            501: components["responses"]["Error501"];
+            502: components["responses"]["Error502"];
+            503: components["responses"]["Error503"];
+            /** @description Successful response. Payload types are described only at envelope granularity. */
+            "2XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Application error. Request-extractor or infrastructure rejections may use a different body. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        detail: string;
+                    };
+                };
+            };
+        };
+    };
     post_orgs_by_org_datasets_by_ds_reviews_by_review_id_resolve: {
         parameters: {
             query?: never;
@@ -11039,6 +12885,47 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Staged"];
+                };
+            };
+            /** @description Application error. Request-extractor or infrastructure rejections may use a different body. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        detail: string;
+                    };
+                };
+            };
+        };
+    };
+    post_orgs_by_org_datasets_by_ds_reviews_by_review_id_undo_ai: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                ds: string;
+                review_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            401: components["responses"]["Error401"];
+            403: components["responses"]["Error403"];
+            404: components["responses"]["Error404"];
+            409: components["responses"]["Error409"];
+            500: components["responses"]["Error500"];
+            501: components["responses"]["Error501"];
+            /** @description Successful response. */
+            "2XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StagedBatchApplied"];
                 };
             };
             /** @description Application error. Request-extractor or infrastructure rejections may use a different body. */
@@ -11289,6 +13176,7 @@ export interface operations {
             401: components["responses"]["Error401"];
             403: components["responses"]["Error403"];
             404: components["responses"]["Error404"];
+            409: components["responses"]["Error409"];
             500: components["responses"]["Error500"];
             501: components["responses"]["Error501"];
             /** @description Successful response. */
@@ -11401,6 +13289,72 @@ export interface operations {
             };
         };
     };
+    post_orgs_by_org_datasets_by_ds_source_analysis: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                ds: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    sample?: {
+                        columns: {
+                            distinct_ratio?: number | null;
+                            distinct_ratio_approx?: number | null;
+                            fill_rate: number;
+                            length_avg?: number | null;
+                            length_max?: number | null;
+                            name: string;
+                            padded_share?: number | null;
+                            parses_as_boolean?: number | null;
+                            parses_as_date?: number | null;
+                            parses_as_integer?: number | null;
+                            parses_as_number?: number | null;
+                            parses_as_timestamp?: number | null;
+                            shapes?: string[];
+                        }[];
+                        row_count: number;
+                    } | null;
+                    source?: string | null;
+                };
+            };
+        };
+        responses: {
+            401: components["responses"]["Error401"];
+            403: components["responses"]["Error403"];
+            404: components["responses"]["Error404"];
+            409: components["responses"]["Error409"];
+            422: components["responses"]["Error422"];
+            500: components["responses"]["Error500"];
+            501: components["responses"]["Error501"];
+            503: components["responses"]["Error503"];
+            /** @description Successful response. Payload types are described only at envelope granularity. */
+            "2XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Application error. Request-extractor or infrastructure rejections may use a different body. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        detail: string;
+                    };
+                };
+            };
+        };
+    };
     get_orgs_by_org_datasets_by_ds_staged: {
         parameters: {
             query?: never;
@@ -11425,6 +13379,103 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["StagedCount"];
+                };
+            };
+            /** @description Application error. Request-extractor or infrastructure rejections may use a different body. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        detail: string;
+                    };
+                };
+            };
+        };
+    };
+    post_orgs_by_org_datasets_by_ds_survivorship_preview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                ds: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    entity_ids?: string[];
+                    sample?: number | null;
+                    yaml: string;
+                };
+            };
+        };
+        responses: {
+            401: components["responses"]["Error401"];
+            403: components["responses"]["Error403"];
+            404: components["responses"]["Error404"];
+            422: components["responses"]["Error422"];
+            500: components["responses"]["Error500"];
+            501: components["responses"]["Error501"];
+            503: components["responses"]["Error503"];
+            /** @description Successful response. */
+            "2XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SurvivorshipPreview"];
+                };
+            };
+            /** @description Application error. Request-extractor or infrastructure rejections may use a different body. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        detail: string;
+                    };
+                };
+            };
+        };
+    };
+    post_orgs_by_org_datasets_by_ds_survivorship_suggest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                ds: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    yaml?: string | null;
+                };
+            };
+        };
+        responses: {
+            401: components["responses"]["Error401"];
+            403: components["responses"]["Error403"];
+            404: components["responses"]["Error404"];
+            409: components["responses"]["Error409"];
+            422: components["responses"]["Error422"];
+            500: components["responses"]["Error500"];
+            501: components["responses"]["Error501"];
+            503: components["responses"]["Error503"];
+            /** @description Successful response. Payload types are described only at envelope granularity. */
+            "2XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
                 };
             };
             /** @description Application error. Request-extractor or infrastructure rejections may use a different body. */
@@ -11668,6 +13719,56 @@ export interface operations {
             };
         };
     };
+    post_orgs_by_org_datasets_by_ds_transforms_preview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                ds: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    attribute: string;
+                    sample?: number | null;
+                    source: string;
+                    yaml: string;
+                };
+            };
+        };
+        responses: {
+            401: components["responses"]["Error401"];
+            403: components["responses"]["Error403"];
+            404: components["responses"]["Error404"];
+            422: components["responses"]["Error422"];
+            500: components["responses"]["Error500"];
+            501: components["responses"]["Error501"];
+            503: components["responses"]["Error503"];
+            /** @description Successful response. */
+            "2XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TransformPreview"];
+                };
+            };
+            /** @description Application error. Request-extractor or infrastructure rejections may use a different body. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        detail: string;
+                    };
+                };
+            };
+        };
+    };
     post_orgs_by_org_datasets_by_ds_uploads: {
         parameters: {
             query?: never;
@@ -11820,6 +13921,7 @@ export interface operations {
         requestBody?: never;
         responses: {
             401: components["responses"]["Error401"];
+            402: components["responses"]["Error402"];
             403: components["responses"]["Error403"];
             404: components["responses"]["Error404"];
             409: components["responses"]["Error409"];
@@ -12661,6 +14763,7 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
+                    dataset?: string | null;
                     events?: string[];
                     secret?: string | null;
                     url: string;

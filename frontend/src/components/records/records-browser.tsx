@@ -154,7 +154,7 @@ export function RecordsBrowser({ org }: { org: string }) {
         }
       />
 
-      <div className="relative">
+      <div className="relative" data-tour="records-search">
         <Search className="text-muted-foreground absolute top-1/2 left-3 size-4 -translate-y-1/2" />
         <Input
           value={search}
@@ -224,7 +224,12 @@ export function RecordsBrowser({ org }: { org: string }) {
           {q ? `Nothing matches “${q}”.` : "No golden records yet — run an import first."}
         </p>
       ) : (
-        <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto" data-testid="records-list">
+        <div
+          ref={scrollRef}
+          className="min-h-0 flex-1 overflow-y-auto"
+          data-testid="records-list"
+          data-tour="golden-record"
+        >
           <div
             className="relative h-(--list-h)"
             style={{ "--list-h": `${String(virtualizer.getTotalSize())}px` } as React.CSSProperties}

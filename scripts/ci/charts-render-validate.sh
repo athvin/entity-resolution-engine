@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # infra.yml's chart job: render every profile and schema-validate it.
 #
-# Three renders, because they are three different manifest sets and a template
-# guarded by `if` is unchecked in the profiles that disable it: the default
-# dev profile, the kind profile (`web.enabled: false`, so no BFF container and
-# no drizzle hook), and the namespace chart.
+# One render per manifest set, because a template guarded by `if` is unchecked
+# in the profiles that disable it: the default dev profile, the kind profile
+# (`web.enabled: false`, so no BFF container and no drizzle hook), the kind
+# full-stack overlay (the provisioning env and er-api's NodePort), and the
+# namespace chart.
 #
 # `-ignore-missing-schemas` is needed for the ExternalSecret CRD, which has no
 # published schema. It is a real gap — a typo in a CRD's `kind` would be
@@ -26,6 +27,11 @@ render "er-platform (dev profile)" er-platform infra/k8s/charts/er-platform \
   --set 'ingress.certificateArn=arn:aws:acm:us-east-2:0:certificate/0'
 render "er-platform (kind profile)" er-platform infra/k8s/charts/er-platform \
   --namespace er -f infra/k8s/charts/er-platform/values-kind.yaml
+# The frontend full-stack tier's overlay (#1761): the only render where the
+# provisioning profile's env and er-api's NodePort exist at all.
+render "er-platform (kind full-stack profile)" er-platform infra/k8s/charts/er-platform \
+  --namespace er-kind -f infra/k8s/charts/er-platform/values-kind.yaml \
+  -f infra/k8s/charts/er-platform/values-kind-fullstack.yaml
 render "er-dev-namespace" ci infra/k8s/charts/er-dev-namespace \
   --namespace default --set developer=ci \
   --set webIngressFromVpc.enabled=true

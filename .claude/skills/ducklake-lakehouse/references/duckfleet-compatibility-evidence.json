@@ -74,10 +74,11 @@
       "name": "postgres_metadata_schema_and_lake_semantics",
       "passed": true,
       "evidence": {
+        "catalog_version": "1.0",
         "snapshot_rows": 1,
         "live_rows": 2,
         "rollback_rows": 2,
-        "read_only": true
+        "foreign_attach": "refused by configuration"
       }
     },
     {
@@ -90,7 +91,7 @@
         "preserve_case_setting": "preserve_case",
         "single_arrow_json_result": null,
         "division_by_zero_result": Infinity,
-        "modulo_by_zero_rejected": "HTTP 400: {\"acceptance\":\"accepted\",\"error\":\"Invalid Input Error: Division by zero in expression (1 % 0). Use TRY(...) to return NULL for this expression, or SET error_on_division_by_zero=false to return NULL for all divisions by zero.: Error code 1: Unknown error code\",\"failure_kind\":\"sql_error\",\"request_id\":\"02e15968-66c7-4d61-8b24-e9b4cc2c73ec\",\"retry_safe\":false,\"status_url\":\"/v1/requests/02e15968-66c7-4d61-8b24-e9b4cc2c73ec\"}"
+        "modulo_by_zero_rejected": "HTTP 400: {\"acceptance\":\"accepted\",\"error\":\"Invalid Input Error: Division by zero in expression (1 % 0). Use TRY(...) to return NULL for this expression, or SET error_on_division_by_zero=false to return NULL for all divisions by zero.: Error code 1: Unknown error code\",\"failure_kind\":\"sql_error\",\"request_id\":\"fc80e1a5-2c4c-4917-bcec-44104a72924d\",\"retry_safe\":false,\"status_url\":\"/v1/requests/fc80e1a5-2c4c-4917-bcec-44104a72924d\"}"
       }
     },
     {
@@ -115,15 +116,16 @@
   "limitations": [
     "Discovery replays captured model SQL; it does not exercise the Rust task executor or generated adapter.",
     "The Python baseline uses the same released engine version; it does not prove every bundled Rust build feature.",
-    "Cross-build floating-point scoring is held to 1e-12; each backend must be byte-identical on rerun.",
+    "Cross-build scoring is compared bit-for-bit against a same-platform baseline; each backend must be byte-identical on rerun.",
     "Interactive results above 100000 rows/16MiB are explicitly refused; durable jobs carry larger results.",
     "Native 2.0.1 JSON extraction returns NULL, / by zero returns infinity, and % by zero is rejected; no compatibility bridge is enabled.",
     "pgwire nested/binary output requires an explicit VARCHAR cast; generated ER reads use scalar Arrow results.",
+    "Worker SQL cannot attach catalogs or read the filesystem, so the remote lake probe uses the worker's own lake and cannot exercise a read-only re-attach; extension versions come from the image's engine-security bundle.",
     "Synthetic disposable data only; no production isolation or performance claim."
   ],
   "baseline_engine": "2.0.1",
   "python_arrow": "23.0.1",
-  "duckfleet_revision": "778dbe023203570f55e1265a91d4ec26885b250a",
+  "duckfleet_revision": "d3a2ec72394b7c26c41daac1954e0608a8ecbffb",
   "baseline_platform": "Linux-6.10.14-linuxkit-aarch64-with-glibc2.41",
   "fixture_sha256": {
     "rust/fixtures/golden/fake_1000/stages/blocked_with_cols.parquet": "bde0e4dec7c1b1fd2b9d98ea730c47e2a74533ce93a52b6ea45b5fde3a082274",
@@ -132,45 +134,34 @@
     "rust/fixtures/golden/fake_1000/sql/predict_06___dedupe__match_weight_parts.sql": "187566b489543aa02f36ed9a89bbcc357ee0f34131d0d4d884688e85cc69b04d",
     "rust/fixtures/golden/fake_1000/sql/predict_07___dedupe__predict.sql": "2b4348d96af448876ef87ffbee35c40abf676fae06786d06ab38f0a119dc71d3"
   },
-  "remote_engine": "v2.0.1",
   "extensions": [
     {
-      "extension_name": "autocomplete",
-      "extension_version": "v2.0.1"
-    },
-    {
       "extension_name": "aws",
-      "extension_version": "9ba41b09a0"
-    },
-    {
-      "extension_name": "core_functions",
-      "extension_version": "v2.0.1"
+      "extension_version": "9ba41b09a0",
+      "install_path": "/opt/duckdb/extensions/v2.0.1/linux_arm64/aws.duckdb_extension"
     },
     {
       "extension_name": "ducklake",
-      "extension_version": "08089b16dc"
+      "extension_version": "08089b16dc",
+      "install_path": "/opt/duckdb/extensions/v2.0.1/linux_arm64/ducklake.duckdb_extension"
     },
     {
       "extension_name": "httpfs",
-      "extension_version": "f71cfdb4bf"
+      "extension_version": "f71cfdb4bf",
+      "install_path": "/opt/duckdb/extensions/v2.0.1/linux_arm64/httpfs.duckdb_extension"
     },
     {
       "extension_name": "icu",
-      "extension_version": "v2.0.1"
-    },
-    {
-      "extension_name": "json",
-      "extension_version": "v2.0.1"
-    },
-    {
-      "extension_name": "parquet",
-      "extension_version": "v2.0.1"
+      "extension_version": "v2.0.1",
+      "install_path": "(BUILT-IN)"
     },
     {
       "extension_name": "postgres_scanner",
-      "extension_version": "8b9d0bbe8d"
+      "extension_version": "8b9d0bbe8d",
+      "install_path": "/opt/duckdb/extensions/v2.0.1/linux_arm64/postgres_scanner.duckdb_extension"
     }
   ],
+  "remote_engine": "v2.0.1",
   "baseline_extensions": [
     {
       "extension_name": "core_functions",

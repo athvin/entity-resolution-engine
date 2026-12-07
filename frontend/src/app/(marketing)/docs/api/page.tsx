@@ -19,7 +19,7 @@ export const metadata: Metadata = {
   twitter: {
     card: "summary_large_image",
     title: "DupeZero API reference",
-    images: [SHARE_IMAGE.url],
+    images: [{ url: SHARE_IMAGE.url, alt: SHARE_IMAGE.alt }],
   },
 };
 
@@ -69,6 +69,13 @@ function ApiReferencePageContent() {
             against. The <Link href="/docs">developer guide</Link> walks the workflow; this page is
             the detail.
           </p>
+          <p data-testid="api-origin">
+            <strong>
+              The API is at <code>https://api.dupezero.com</code>.
+            </strong>{" "}
+            Every operation below is a path on that origin, and every one except the health probes
+            takes an organization&apos;s key.
+          </p>
           <p>
             The document itself is at{" "}
             <Link href="/api/openapi" prefetch={false}>
@@ -94,7 +101,7 @@ function ApiReferencePageContent() {
               key, the origin and the organization name are all right.
             </li>
           </ol>
-          <CodeExample label="First call">{`export ER_API_ORIGIN='https://your-api.example.com'
+          <CodeExample label="First call">{`export ER_API_ORIGIN='https://api.dupezero.com'
 export ER_ORG='your-org'
 export ER_DATASET='contacts'
 # ER_API_KEY comes from your secret manager, never from source.

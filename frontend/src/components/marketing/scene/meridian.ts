@@ -9,9 +9,15 @@
  * Fictional presentation data only: never customer data, and never a capacity
  * or accuracy claim. Every transformation it shows is one that
  * `docs/feature-inventory.md` marks VERIFIED and /features/matching already
- * describes: emails lower-cased with plus tags removed, phone numbers put in
- * one international format, addresses split into parts, and a configured legal
- * suffix dropped from company names. The sources are the ones the owner has
+ * describes: websites reduced to their domain, phone numbers put in one
+ * international format, addresses split into parts, and a configured legal
+ * suffix dropped from company names.
+ *
+ * Meridian is an account, and an Account dataset holds a company name, a
+ * domain, a phone and an address (`ACCOUNT_CANONICAL_ATTRIBUTES` in
+ * er-config): no email, no account number. So its records carry, and its
+ * evidence compares, only those (#1675). A person's records keep their email
+ * (scene/examples.ts, Nora Ellison). The sources are the ones the owner has
  * confirmed (the Salesforce app, API connections) or the inventory verifies
  * (CSV upload).
  */
@@ -20,10 +26,10 @@ export type MeridianSourceKey = "salesforce" | "csv" | "api";
 
 export type MeridianValues = {
   name: string;
-  account: string;
-  email: string;
   phone: string;
   address: string;
+  /** The company's website, which an account record's `domain` holds. */
+  domain: string;
 };
 
 export type MeridianSource = {
@@ -47,17 +53,15 @@ export const MERIDIAN_SOURCES = [
     label: "Salesforce",
     raw: {
       name: "Meridian Supply",
-      account: "ACCT-042",
-      email: "orders@meridiansupply.example",
       phone: "(415) 555-0142",
       address: "18 Mercer St.",
+      domain: "meridiansupply.example",
     },
     clean: {
       name: "meridian supply",
-      account: "acct-042",
-      email: "orders@meridiansupply.example",
       phone: "+1 415 555 0142",
       address: "18 · mercer st",
+      domain: "meridiansupply.example",
     },
     updated: "2026-09-01",
   },
@@ -66,17 +70,15 @@ export const MERIDIAN_SOURCES = [
     label: "CSV upload",
     raw: {
       name: "MERIDIAN SUPPLY INC.",
-      account: "acct-042",
-      email: "Orders+web@MeridianSupply.example",
       phone: "415.555.0142",
       address: "18 Mercer Street, Suite 400",
+      domain: "www.MeridianSupply.example",
     },
     clean: {
       name: "meridian supply",
-      account: "acct-042",
-      email: "orders@meridiansupply.example",
       phone: "+1 415 555 0142",
       address: "18 · mercer st · suite 400",
+      domain: "meridiansupply.example",
     },
     updated: "2026-10-14",
   },
@@ -85,17 +87,15 @@ export const MERIDIAN_SOURCES = [
     label: "API",
     raw: {
       name: "Meridian Supply Co",
-      account: "",
-      email: "accounts@meridiansupply.example",
       phone: "+1 415 555 0199",
       address: "18 MERCER ST",
+      domain: "meridian-supply.example",
     },
     clean: {
       name: "meridian supply",
-      account: "",
-      email: "accounts@meridiansupply.example",
       phone: "+1 415 555 0199",
       address: "18 · mercer st",
+      domain: "meridian-supply.example",
     },
     updated: "2026-11-02",
   },
@@ -125,8 +125,8 @@ export const MERIDIAN_GOLDEN = [
     rule: "the source you trust most",
   },
   {
-    field: "Email",
-    value: "accounts@meridiansupply.example",
+    field: "Domain",
+    value: "meridian-supply.example",
     from: "api",
     held: ["api"],
     rule: "the most recent value",
@@ -164,30 +164,28 @@ export type Comparison = {
 export const MERIDIAN_PAIRS = {
   /** Salesforce and the CSV row: everything agrees once cleaned. */
   clear: [
-    { field: "Account ID", level: "exact", weight: 7.1 },
     { field: "Name", level: "exact once cleaned", weight: 6.4 },
-    { field: "Email", level: "exact once cleaned", weight: 4.3 },
+    { field: "Domain", level: "exact once cleaned", weight: 7.1 },
     { field: "Phone", level: "exact", weight: 3.4 },
     { field: "Address", level: "number and street agree", weight: 4.8 },
   ],
   /** Salesforce and the API record: close, but not close enough to join alone. */
   close: [
     { field: "Name", level: "exact once cleaned", weight: 6.4 },
-    { field: "Account ID", level: "missing on one side", weight: 0 },
-    { field: "Email", level: "same domain, different name", weight: 1.2 },
+    { field: "Domain", level: "similar spelling", weight: 1.2 },
     { field: "Phone", level: "different", weight: -2.6 },
     { field: "Address", level: "number and street agree", weight: 4.8 },
   ],
   /**
-   * Salesforce and Meridian Supply Ltd: confident, and wrong. The shared
-   * account number and ordering mailbox outweigh a different phone and
-   * address, so the pair joins without a person; the home audit unmerges it.
+   * Salesforce and Meridian Supply Ltd: confident, and wrong. The shared name
+   * and domain outweigh a different address, and the London number cleans to
+   * nothing (phone cleaning is US and Canada only), so it argues neither way:
+   * the pair joins without a person, and the home audit unmerges it.
    */
   wrong: [
-    { field: "Account ID", level: "exact", weight: 7.1 },
     { field: "Name", level: "exact once cleaned", weight: 6.4 },
-    { field: "Email", level: "exact", weight: 4.3 },
-    { field: "Phone", level: "different", weight: -2.6 },
+    { field: "Domain", level: "exact", weight: 7.1 },
+    { field: "Phone", level: "missing on one side", weight: 0 },
     { field: "Address", level: "different", weight: -2.4 },
   ],
 } as const satisfies Record<string, readonly Comparison[]>;
@@ -195,18 +193,17 @@ export const MERIDIAN_PAIRS = {
 /**
  * The record the home audit unmerges: Meridian's company in London, arriving
  * in a CSV import a week after the run every other scene shows. It carries
- * the parent's account number and the shared orders@ mailbox, so it joins
- * E-1042 on its own, above the auto-join line, and is a different company.
+ * the parent's name and website, so it joins E-1042 on its own, above the
+ * auto-join line, and is a different company.
  * Fictional like the rest; the phone number is in a range reserved for drama.
  */
 export const MERIDIAN_LTD = {
   label: "CSV upload",
   raw: {
     name: "Meridian Supply Ltd",
-    account: "ACCT-042",
-    email: "orders@meridiansupply.example",
     phone: "+44 20 7946 0142",
     address: "2 Wharf Lane, London",
+    domain: "meridiansupply.example",
   },
 } as const satisfies Pick<MeridianSource, "label" | "raw">;
 

@@ -24,6 +24,9 @@ const createSchema = z.object({
   url: z.string().min(1),
   events: z.array(z.string().min(1)).min(1),
   secret: z.string().optional(),
+  // A dataset by name (#1609): er-server 404s one this org does not have, so
+  // the scope cannot reach another org's dataset through this field.
+  dataset: z.string().min(1).optional(),
 });
 
 export async function POST(

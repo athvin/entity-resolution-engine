@@ -41,6 +41,8 @@ const DISPATCHER_SRC: &str = include_str!("../src/dispatcher.rs");
 /// have failed for the opposite of the real reason.
 const EXECUTOR_SRC: &str = include_str!("../src/executor.rs");
 const CONTROL_SRC: &str = include_str!("../src/dags/control/mod.rs");
+/// Result delivery names its two events here; its settle emits them (#1607).
+const DELIVERY_SRC: &str = include_str!("../src/result_delivery.rs");
 
 fn req(method: &str, uri: &str, bearer: &str, body: Body) -> Request<Body> {
     Request::builder()
@@ -66,7 +68,8 @@ fn every_catalogued_event_has_a_state_that_reaches_the_emitter() {
     // keeps the catalog honest: listing an event nothing fires is the bug this
     // catalog exists to prevent, and a comment claiming otherwise would not
     // fail anything.
-    let emitting_sources = format!("{SERVER_SRC}{DISPATCHER_SRC}{EXECUTOR_SRC}{CONTROL_SRC}");
+    let emitting_sources =
+        format!("{SERVER_SRC}{DISPATCHER_SRC}{EXECUTOR_SRC}{CONTROL_SRC}{DELIVERY_SRC}");
     for (event, _) in webhook::EVENT_CATALOG {
         let Some(state) = event.strip_prefix("job.") else {
             // A non-job event brings its OWN evidence: its literal type string
@@ -119,6 +122,8 @@ fn every_catalogued_event_has_a_state_that_reaches_the_emitter() {
             "entity.split",
             "entity.retired",
             "entity.write_back",
+            "results.delivered",
+            "results.delivery_failed",
         ]
     );
     for (_, description) in webhook::EVENT_CATALOG {
@@ -215,6 +220,8 @@ async fn registration_refuses_an_event_nothing_emits() {
             "entity.split",
             "entity.retired",
             "entity.write_back",
+            "results.delivered",
+            "results.delivery_failed",
         ],
         "discovery serves exactly the catalog, so the two cannot disagree"
     );

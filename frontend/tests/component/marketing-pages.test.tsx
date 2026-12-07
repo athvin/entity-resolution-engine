@@ -10,6 +10,7 @@ import BlogPostPage, {
 import BlogPage, { metadata as blogMeta } from "@/app/(marketing)/blog/page";
 import ContactPage, { metadata as contactMeta } from "@/app/(marketing)/contact/page";
 import FaqPage, { metadata as faqMeta } from "@/app/(marketing)/faq/page";
+import DataPrepPage, { metadata as dataPrepMeta } from "@/app/(marketing)/features/data-prep/page";
 import GoldenPage, { metadata as goldenMeta } from "@/app/(marketing)/features/golden-records/page";
 import MatchingPage, { metadata as matchingMeta } from "@/app/(marketing)/features/matching/page";
 import ReviewPage, { metadata as reviewMeta } from "@/app/(marketing)/features/review/page";
@@ -30,9 +31,11 @@ import { MarketingFooter } from "@/components/marketing/marketing-footer";
 import { MarketingHeader } from "@/components/marketing/marketing-header";
 import { MarketingNav } from "@/components/marketing/marketing-nav";
 import { POSTS } from "@/components/marketing/pages/blog-content";
-import { validateContact } from "@/components/marketing/pages/contact-form";
+import CookiesPage, { metadata as cookiesMeta } from "@/app/(marketing)/legal/cookies/page";
+import RefundsPage, { metadata as refundsMeta } from "@/app/(marketing)/legal/refunds/page";
 import { formatPostDate } from "@/components/marketing/pages/post-date";
 import { FAQ_ITEMS } from "@/components/marketing/pages/faq-content";
+import { validateContact } from "@/components/marketing/pages/contact-form";
 import {
   allLinkedHrefs,
   FOOTER_COLUMNS,
@@ -46,9 +49,11 @@ import {
 } from "@/lib/site/routes";
 
 const pathname = vi.hoisted(() => ({ current: "/product", search: "" }));
+const router = vi.hoisted(() => ({ prefetch: vi.fn() }));
 vi.mock("next/navigation", () => ({
   usePathname: () => pathname.current,
   useSearchParams: () => new URLSearchParams(pathname.search),
+  useRouter: () => router,
   notFound: () => {
     throw new Error("notFound");
   },
@@ -56,6 +61,7 @@ vi.mock("next/navigation", () => ({
 
 const PAGES: [string, () => React.ReactElement, Metadata][] = [
   ["/product", ProductPage, productMeta],
+  ["/features/data-prep", DataPrepPage, dataPrepMeta],
   ["/features/matching", MatchingPage, matchingMeta],
   ["/features/review", ReviewPage, reviewMeta],
   ["/features/golden-records", GoldenPage, goldenMeta],
@@ -90,10 +96,12 @@ describe("the content pages", () => {
     for (const [path, Page, meta] of [
       ["/legal/privacy", PrivacyPage, privacyMeta],
       ["/legal/terms", TermsPage, termsMeta],
+      ["/legal/cookies", CookiesPage, cookiesMeta],
+      ["/legal/refunds", RefundsPage, refundsMeta],
     ] as const) {
       const { unmount } = render(<Page />);
       expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
-      expect(document.body).toHaveTextContent("Last updated 28 November 2026");
+      expect(document.body).toHaveTextContent("Last updated 5 December 2026");
       expect(document.body).not.toHaveTextContent("TODO");
       expect(meta.robots).toEqual({ index: false, follow: true });
       expect(MARKETING_UNLISTED_PATHS).toContain(path);
@@ -166,12 +174,54 @@ describe("navigation", () => {
     ]);
   });
 
-  it("tells visitors clean records go back to the systems they came from", () => {
-    // Owner-confirmed 2026-11-20 (docs/feature-inventory.md); no write path is in this repo.
+  it("claims writeback for Salesforce only, and export and webhooks for every other system", () => {
+    // Owner decision 2026-12-02 (#1519), replacing the 2026-11-20 claim that
+    // clean records go back to every system: only the Salesforce write path is
+    // built (docs/feature-inventory.md).
     for (const Page of [ProductPage, IntegrationsPage, GoldenPage, FaqPage]) {
       const { unmount } = render(<Page />);
-      expect(document.body).toHaveTextContent(/back to the systems they came from/i);
+      expect(document.body).toHaveTextContent(/back into (your )?Salesforce|back to your org/i);
+      expect(document.body).toHaveTextContent(/webhook/i);
+      expect(document.body).not.toHaveTextContent(/back to the systems (they|it) came from/i);
       expect(document.body).not.toHaveTextContent(/does not connect|change records in it/i);
+      unmount();
+    }
+  });
+
+  it("fetches a dropdown's pages when the reader points at it, once (#1621)", () => {
+    router.prefetch.mockClear();
+    render(<MarketingNav />);
+    const button = screen.getByTestId("marketing-nav-product");
+    fireEvent.pointerEnter(button);
+    fireEvent.focus(button);
+    const fetched = router.prefetch.mock.calls.map(([href]) => href as string);
+    expect(fetched).toEqual([
+      "/product",
+      "/features/data-prep",
+      "/features/matching",
+      "/features/review",
+      "/features/golden-records",
+      "/integrations",
+    ]);
+    // Fragments are dropped: Resources' ROI calculator is a section of /pricing.
+    router.prefetch.mockClear();
+    fireEvent.pointerEnter(screen.getByTestId("marketing-nav-resources"));
+    expect(router.prefetch.mock.calls.map(([href]) => href as string)).toContain("/pricing");
+    expect(router.prefetch.mock.calls.flat().join(" ")).not.toContain("#");
+  });
+
+  it("says 'written back' only about Salesforce, including inside the scenes (#1620)", () => {
+    // The page-level check above reads the whole body, so a scene row such as
+    // "Other systems — written back" passed it as long as the copy elsewhere
+    // named Salesforce. Judge each claim by the smallest block that makes it.
+    for (const Page of [ProductPage, IntegrationsPage, GoldenPage, FaqPage]) {
+      const { container, unmount } = render(<Page />);
+      const claims = Array.from(
+        container.querySelectorAll("li, p, dd, td, figcaption, h2, h3, h4"),
+      ).filter((el) => /\bwrit(?:ten|es?) back\b/i.test(el.textContent));
+      for (const el of claims) {
+        expect(el.textContent, `${Page.name}: "${el.textContent}"`).toMatch(/Salesforce|your org/i);
+      }
       unmount();
     }
   });
@@ -186,7 +236,7 @@ describe("navigation", () => {
     expect(document.body).not.toHaveTextContent(/works from CSV|does not connect/i);
   });
 
-  it("lists Overview, Matching, Review, Golden Records and Integrations under Product", () => {
+  it("lists Overview, Data Prep, Matching, Review, Golden Records and Integrations under Product", () => {
     pathname.current = "/features/review";
     render(<MarketingNav />);
     const button = screen.getByTestId("marketing-nav-product");
@@ -199,6 +249,7 @@ describe("navigation", () => {
         .map((l) => [l.textContent, l.getAttribute("href")]),
     ).toEqual([
       ["Overview", "/product"],
+      ["Data Prep", "/features/data-prep"],
       ["Matching", "/features/matching"],
       ["Review", "/features/review"],
       ["Golden Records", "/features/golden-records"],
@@ -291,7 +342,6 @@ describe("navigation", () => {
     // The wordmark at every width: no icon-only logo variant any more.
     const logos = [...screen.getByTestId("marketing-logo").querySelectorAll("img")];
     expect(logos.map((img) => img.getAttribute("src"))).toEqual([
-      expect.stringContaining("dupezero-logo-on-light"),
       expect.stringContaining("dupezero-logo-on-dark"),
     ]);
     // The Menu button keeps its name when its label is visually hidden on phones.
@@ -354,6 +404,27 @@ describe("the contact form", () => {
     expect(screen.getByTestId("contact-status")).toHaveTextContent("");
   });
 
+  it("sends nothing until the visitor agrees to be contacted, and links the privacy policy", async () => {
+    const request = vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json({ enabled: true }));
+    vi.stubGlobal("fetch", request);
+    render(<ContactPage />);
+    const form = await screen.findByTestId<HTMLFormElement>("contact-form");
+    expect(within(form).getByRole("link", { name: "privacy policy" })).toHaveAttribute(
+      "href",
+      "/legal/privacy",
+    );
+    const consent = within(form).getByRole("checkbox", { name: /contacted about this enquiry/ });
+    expect(consent).not.toBeChecked();
+    fireEvent.change(screen.getByTestId("contact-name"), { target: { value: "Sam" } });
+    fireEvent.change(screen.getByTestId("contact-email"), { target: { value: "sam@co.com" } });
+    fireEvent.click(within(form).getByRole("button", { name: "Send message" }));
+    expect(consent).toHaveFocus();
+    expect(consent).toHaveAttribute("aria-invalid", "true");
+    expect(screen.getByText("Agree to be contacted so we can reply.")).toBeInTheDocument();
+    // Only the availability probe went out: no submission without consent.
+    expect(request).toHaveBeenCalledTimes(1);
+  });
+
   it("preserves a failed support draft, retries with the same ID, and shows a receipt", async () => {
     pathname.search = "topic=support";
     const request = vi
@@ -374,6 +445,7 @@ describe("the contact form", () => {
     fireEvent.change(screen.getByTestId("contact-message"), {
       target: { value: "An API question" },
     });
+    fireEvent.click(screen.getByRole("checkbox", { name: /contacted about this enquiry/ }));
     fireEvent.click(send);
     await screen.findByText(/could not be confirmed/);
     expect(screen.getByTestId("contact-message")).toHaveValue("An API question");

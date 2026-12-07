@@ -92,6 +92,7 @@ impl CorpusRule for NoViableBlockingKey {
             conforming: P009_GOOD,
             violating: P009_BAD,
             severity: Severity::Warning,
+            blocks: false,
         }
     }
 
@@ -165,6 +166,7 @@ impl CorpusRule for BestBlockingKey {
             conforming: P010_GOOD,
             violating: P010_BAD,
             severity: Severity::Info,
+            blocks: false,
         }
     }
 

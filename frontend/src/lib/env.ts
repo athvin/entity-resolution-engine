@@ -9,13 +9,21 @@ import { z } from "zod";
  * Nothing here may ever reach the browser: there are deliberately no NEXT_PUBLIC_*
  * variables in this application.
  */
+/** An on/off switch: on only for "1" or "true" (any case); anything else, or
+ * unset, is off. A feature flag must never turn on by accident. */
+const flag = () =>
+  z
+    .string()
+    .optional()
+    .transform((value) => value === "1" || value?.trim().toLowerCase() === "true");
+
 const envSchema = z.object({
   ERSERVER_BASE_URL: z.url().default("http://localhost:8000"),
   ERSERVER_OPERATOR_TOKEN: z.string().min(1),
   ERWEB_DATABASE_URL: z.string().min(1),
   ERWEB_SESSION_SECRET: z.string().min(32),
   ERWEB_CREDENTIAL_KEY: z.string().refine((value) => Buffer.from(value, "base64").length === 32, {
-    message: "ERWEB_CREDENTIAL_KEY must be 32 bytes of base64 (openssl rand -base64 32)",
+    error: "ERWEB_CREDENTIAL_KEY must be 32 bytes of base64 (openssl rand -base64 32)",
   }),
   ANTHROPIC_API_KEY: z.string().optional(),
   /** Test seam: the mock tier points this at a scripted /v1/messages. */
@@ -25,9 +33,45 @@ const envSchema = z.object({
    * assistant model so a Bedrock cutover is a base-URL + model-id swap here
    * (e.g. ANTHROPIC_BASE_URL + "anthropic.claude-opus-5") with nothing else to change. */
   ERWEB_ENRICH_MODEL: z.string().default("claude-opus-5"),
-  /** Where this app is reachable, for the links invite and reset emails carry.
+  /** Where this app is reachable, for the links invite and reset emails carry,
+   * and the origin the Google sign-in redirect URI is built from (#1397).
    * Server-side only: emails are composed by the server, never the browser. */
   ERWEB_PUBLIC_BASE_URL: z.string().optional(),
+  /** Google sign-in's OAuth client (#1397). Both OPTIONAL, and so is an empty
+   * string: a deploy without them boots with Google sign-in off. Projected from
+   * the `er/<env>/<ns>/erweb` Secrets Manager entry, never from a values file —
+   * read them only through `googleOidcClient()` in `src/lib/auth/google-config.ts`,
+   * which decides whether the client is usable at all. */
+  ERWEB_OIDC_GOOGLE_CLIENT_ID: z.string().optional(),
+  ERWEB_OIDC_GOOGLE_CLIENT_SECRET: z.string().optional(),
+  /** Google sign-in's switch (#1399, epic #1396 rollout). Off by default: with
+   * it off the button is not rendered and both SSO routes answer 404, whether
+   * or not a client is configured. `googleSsoEnabled()` reads it. */
+  ERWEB_GOOGLE_SSO_ENABLED: flag(),
+  /** Self-serve workspaces for founders (#1400, #1402). Off by default: a
+   * Google account with no invite and no account is told to ask an admin
+   * instead of being offered /welcome. */
+  ERWEB_SELF_SERVE_SIGNUP_ENABLED: flag(),
+  /** First-run tours (#1404, #1405, epic #1396 rollout). Off by default: with
+   * it off the tour engine is not mounted at all, so no coachmark, offer or
+   * "Start tour" entry can render. */
+  ERWEB_TOURS_ENABLED: flag(),
+  /** How many self-serve workspaces may be founded per UTC day, across
+   * everyone (#1402) — an abuse brake on free workspaces, beside one per
+   * person and the WAF rate rule. */
+  ERWEB_SIGNUP_DAILY_CAP: z.coerce.number().int().positive().default(25),
+  /** TEST SEAM: the issuer to discover instead of Google's — the mock IdP in
+   * `tests/mock-erserver/oidc.mjs`. Never set in a deployment; honoured only as
+   * https, or as plain http on a loopback host (`googleIssuer()`). */
+  ERWEB_OIDC_GOOGLE_ISSUER: z.string().optional(),
+  /** The Google Workspace domain whose verified accounts are staff (#1401): the
+   * ID token's `hd` claim AND the email's domain must both equal it. Lowercased
+   * here so every comparison against it is exact. */
+  ERWEB_STAFF_GOOGLE_DOMAIN: z
+    .string()
+    .min(1)
+    .default("dupezero.com")
+    .transform((domain) => domain.trim().toLowerCase()),
 });
 
 export type Env = z.infer<typeof envSchema>;

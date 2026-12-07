@@ -175,7 +175,12 @@ const PAIRS = {
     "duplicate_rate" | "records_per_entity"
   >,
 
-  webhook: true satisfies NoUndeclaredFields<WebhookRow, Webhook>,
+  /**
+   * `dataset` is COMPOSED by `webhooks_index` (#1609): the entity stores
+   * `dataset_id`, and the index answers with the dataset's name — the same
+   * spelling every route takes — or null for an org-wide subscription.
+   */
+  webhook: true satisfies NoUndeclaredFields<WebhookRow, Webhook, "dataset">,
 
   webhookDelivery: true satisfies NoUndeclaredFields<WebhookDeliveryRow, WebhookDelivery>,
 
@@ -192,7 +197,12 @@ const PAIRS = {
    */
   columnProfile: true satisfies NoUndeclaredFields<ColumnProfileRow, ColumnProfile>,
 
-  profileFinding: true satisfies NoUndeclaredFields<ProfileFindingRow, ProfileFinding>,
+  /**
+   * `blocking` is computed by `read::profile` from the findings registry at
+   * read time (`read::finding_blocks`), not stored on the row: it says what
+   * validation does NOW with a finding of that code (#1612).
+   */
+  profileFinding: true satisfies NoUndeclaredFields<ProfileFindingRow, ProfileFinding, "blocking">,
   candidateKey: true satisfies NoUndeclaredFields<CandidateKeyRow, CandidateKey>,
 
   /**

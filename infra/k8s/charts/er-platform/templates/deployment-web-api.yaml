@@ -106,6 +106,10 @@ spec:
             - name: ER_CONTACT_EVENT_QUEUE_URL
               value: {{ . | quote }}
             {{- end }}
+            {{- include "er-platform.anthropicEnv" $ | nindent 12 }}
+            {{- with (include "er-platform.provisionEnv" $) }}
+            {{- . | nindent 12 }}
+            {{- end }}
           envFrom:
             - secretRef:
                 name: er-erserver-env
@@ -189,12 +193,12 @@ spec:
             # Same pod — reach the API over localhost, no Service hop.
             - name: ERSERVER_BASE_URL
               value: http://localhost:8000
-            {{- if $.Values.web.publicBaseUrl }}
+            # The app's absolute origin: invite and reset links, and the exact
+            # OIDC redirect URI Google sign-in registers (#1397). The helper
+            # says where it comes from; empty renders nothing.
+            {{- with include "er-platform.publicBaseUrl" $ }}
             - name: ERWEB_PUBLIC_BASE_URL
-              value: {{ $.Values.web.publicBaseUrl | quote }}
-            {{- else if $.Values.ingress.enabled }}
-            - name: ERWEB_PUBLIC_BASE_URL
-              value: https://{{ include "er-platform.host" $ }}
+              value: {{ . | quote }}
             {{- end }}
             - name: ERSERVER_OPERATOR_TOKEN
               valueFrom:

@@ -1,4 +1,5 @@
 import type { TaskRow } from "@/lib/query/hooks";
+import { stepGuide, stepResult, type RunContext, type StepResult } from "@/lib/domain/run-steps";
 
 /**
  * A run's task ledger as a line of stations: what the run page's rail draws.
@@ -11,6 +12,20 @@ import type { TaskRow } from "@/lib/query/hooks";
  * invents a step, a duration or a percentage: a station is one live try, and
  * everything it says comes from that row.
  */
+
+/**
+ * Whether a ledger row is the current try of its task.
+ *
+ * The server writes `live = TRUE` on the current try and NULL once a try is
+ * archived (`entities/task_instance/entity.yaml`); it never writes FALSE. Every
+ * reader used to test `live !== false`, which let archived tries (NULL) through
+ * as extra stations — a retried run drew one "Finish" per try, and read
+ * `finish`'s counts off an archived row. The mock only ever served `true`, so
+ * no mock-backed test could see it; a real dev ledger did (#1558).
+ */
+export function isLiveTry(task: Pick<TaskRow, "live">): boolean {
+  return task.live === true;
+}
 
 /** How a station looks. Several ledger states share a look; the words differ. */
 export type StationLook = "waiting" | "running" | "done" | "failed" | "skipped" | "stopped";
@@ -25,6 +40,14 @@ export interface Station {
   look: StationLook;
   /** What the station says under its name: a duration, or the state in words. */
   status: string;
+  /**
+   * What the step reported about its own work, once it has finished
+   * (`run-steps.ts`): `null` while it has not, and for a step that reports
+   * nothing.
+   */
+  result: StepResult | null;
+  /** The ledger row this station draws, for its detail panel. */
+  task: TaskRow;
 }
 
 /**
@@ -49,10 +72,13 @@ const STATES: Record<string, { look: StationLook; words: string }> = {
   canceled: { look: "stopped", words: "Canceled" },
 };
 
-/** `reconcile_schema` → "Reconcile schema". */
+/**
+ * A station's name: the step's plain name where `run-steps.ts` describes it
+ * ("Plan" for `init`, "Cluster" for `reconcile`), else its id humanised
+ * (`reconcile_schema` would read "Reconcile schema").
+ */
 export function stationLabel(taskId: string): string {
-  const words = taskId.replaceAll("_", " ").trim();
-  return words.charAt(0).toUpperCase() + words.slice(1);
+  return stepGuide(taskId).name;
 }
 
 /**
@@ -69,32 +95,48 @@ export function tryDuration(task: Pick<TaskRow, "started_at" | "finished_at">): 
   return `${String(minutes)}m ${String(seconds % 60).padStart(2, "0")}s`;
 }
 
-/** One station per task, from the live try of each, in the order served. */
-export function stations(tasks: readonly TaskRow[]): Station[] {
-  return tasks
-    .filter((task) => task.live !== false)
-    .map((task) => {
-      const known = STATES[task.state];
-      const look = known?.look ?? "waiting";
-      let status = known?.words ?? task.state.replaceAll("_", " ");
-      if (look === "done") status = tryDuration(task) ?? status;
-      // A retry is the same station on a later try, never a step backwards:
-      // say which try, so a station that was running and runs again reads as
-      // a retry rather than as the run going round twice.
-      if (task.try_number > 1 && (look === "running" || look === "waiting")) {
-        status = `${status}, try ${String(task.try_number)} of ${String(task.max_tries)}`;
-      }
-      if (look === "failed" && task.error_class) {
-        status = `${status}: ${task.error_class.replaceAll("_", " ")}`;
-      }
-      return {
-        id: task.task_id,
-        label: stationLabel(task.task_id),
-        state: task.state,
-        look,
-        status,
-      };
-    });
+/**
+ * One station per task, from the live try of each, in the order served.
+ *
+ * `run` carries what the run row knows that no task row does (the pairs at or
+ * above auto-merge). The entity changes `finish` counted are read from the
+ * same ledger and given to the clustering station, because that is the step
+ * that made them.
+ */
+export function stations(
+  tasks: readonly TaskRow[],
+  run: Pick<RunContext, "autoMergedPairs"> = {},
+): Station[] {
+  const finish = tasks.find((task) => task.task_id === "finish" && isLiveTry(task));
+  const context: RunContext = {
+    ...run,
+    entityChanges: finish?.state === "succeeded" ? finish.facts?.entityChanges : undefined,
+  };
+  return tasks.filter(isLiveTry).map((task) => {
+    const known = STATES[task.state];
+    const look = known?.look ?? "waiting";
+    let status = known?.words ?? task.state.replaceAll("_", " ");
+    if (look === "done") status = tryDuration(task) ?? status;
+    // A retry is the same station on a later try, never a step backwards:
+    // say which try, so a station that was running and runs again reads as
+    // a retry rather than as the run going round twice.
+    if (task.try_number > 1 && (look === "running" || look === "waiting")) {
+      status = `${status}, try ${String(task.try_number)} of ${String(task.max_tries)}`;
+    }
+    if (look === "failed" && task.error_class) {
+      status = `${status}: ${task.error_class.replaceAll("_", " ")}`;
+    }
+    return {
+      id: task.task_id,
+      label: stationLabel(task.task_id),
+      state: task.state,
+      look,
+      status,
+      result:
+        look === "done" ? stepResult(task.task_id, task.facts ?? {}, task.outcome, context) : null,
+      task,
+    };
+  });
 }
 
 /**

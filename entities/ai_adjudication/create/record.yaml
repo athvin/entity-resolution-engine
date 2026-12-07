@@ -1,0 +1,27 @@
+kind: statement
+operation: create
+mode: partial
+description: "Record one judged pair. A pair already judged in this dataset is left as it was (zero rows): a retried settle must neither duplicate a judgement nor overwrite the one that was acted on."
+params:
+  - { name: id, type: varchar }
+  - { name: org_id, type: varchar }
+  - { name: dataset_id, type: varchar }
+  - { name: job_id, type: varchar }
+  - { name: run_id, type: varchar, nullable: true }
+  - { name: review_id, type: varchar }
+  - { name: rec_a_key, type: varchar }
+  - { name: rec_b_key, type: varchar }
+  - { name: match_probability, type: double, nullable: true }
+  - { name: review_created_at, type: timestamp }
+  - { name: outcome, type: varchar }
+  - { name: verdict, type: varchar, nullable: true }
+  - { name: confidence, type: double, nullable: true }
+  - { name: reasoning, type: varchar, nullable: true }
+  - { name: abstention, type: varchar, nullable: true }
+  - { name: model, type: varchar }
+  - { name: input_tokens, type: bigint }
+  - { name: output_tokens, type: bigint }
+  - { name: resolution, type: varchar, nullable: true }
+  - { name: action_id, type: varchar, nullable: true }
+  - { name: decided_by, type: varchar, nullable: true }
+returns: entity

@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 
+import type { ApiKey } from "@/lib/entities/bindings/ApiKey";
 import { serviceKeyIds } from "@/lib/bff/credentials";
 import { listFrom } from "@/lib/bff/envelope";
 import { BffFailure, forward, requireOrgAccess, respond } from "@/lib/bff/proxy";
@@ -9,8 +10,8 @@ import { BffFailure, forward, requireOrgAccess, respond } from "@/lib/bff/proxy"
  * The org's API keys: metadata only.
  *
  * er-server lists through `ApiKeyWire`, which has no `key_hash` field, and the
- * plaintext exists only in the mint response — so there is nothing secret here
- * to filter, and this route does not try to. Admin-only on both sides.
+ * plaintext exists only in the mint response. Project the public fields here
+ * as well so that an upstream addition cannot expose a secret. Admin-only.
  */
 export async function GET(
   _request: Request,
@@ -25,11 +26,18 @@ export async function GET(
     // Mark the app's own service keys so the screen can say what they are and
     // not offer to revoke them (the DELETE route refuses them too).
     const service = await serviceKeyIds(org);
-    const keys = listFrom<{ id: string }>(body, "keys").map((key) => ({
-      ...key,
-      service: service.has(key.id),
-    }));
-    return NextResponse.json(keys);
+    const keys = listFrom<ApiKey>(body, "keys").map(
+      ({ id, org_id, role, created_at, revoked_at, updated_at }) => ({
+        id,
+        org_id,
+        role,
+        created_at,
+        revoked_at,
+        updated_at,
+        service: service.has(id),
+      }),
+    );
+    return NextResponse.json(keys, { headers: { "Cache-Control": "private, no-store" } });
   });
 }
 
@@ -57,6 +65,9 @@ export async function POST(
     });
     // Passed through whole: the response carries the plaintext `key`, and this
     // is the only time it is ever returned — the list never shows it again.
-    return NextResponse.json(created, { status: 201 });
+    return NextResponse.json(created, {
+      status: 201,
+      headers: { "Cache-Control": "private, no-store" },
+    });
   });
 }

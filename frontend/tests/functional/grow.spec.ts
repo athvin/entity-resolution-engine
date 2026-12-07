@@ -1,8 +1,28 @@
 import { expect, test, type Page } from "@playwright/test";
 
 import { DS, hydratedFill, login, ORG, triageOrg, USERS, wizardOrg } from "./helpers";
+import { countViewTransitions, viewTransitions } from "./motion";
 
 test.describe("config studio", () => {
+  // #1523. Where blocking rules are decided, what they cost: on demand, and
+  // read top to bottom. The estimate is the mock's (124,750 possible, 1,842
+  // compared); the last two steps are acme-dev's full histogram (309 stored,
+  // 288 at 0.95 or above).
+  test("the blocking card says what the published rules cost, as a funnel", async ({ page }) => {
+    await login(page, USERS.viewer);
+    await page.goto(`/${ORG}/${DS}/settings/config`);
+    const card = page.getByTestId("blocking-card");
+    await card.getByTestId("blocking-funnel-estimate").click();
+    await expect(card.getByTestId("blocking-funnel-possible")).toContainText("124,750");
+    await expect(card.getByTestId("blocking-funnel-compared")).toContainText("1,842");
+    await expect(card.getByTestId("blocking-funnel-compared")).toContainText("1 in 68");
+    await expect(card.getByTestId("blocking-funnel-kept")).toContainText("309");
+    await expect(card.getByTestId("blocking-funnel-kept")).toContainText("16.8% of the step above");
+    await expect(card.getByTestId("blocking-funnel-joined")).toContainText("288");
+    await expect(card.getByTestId("blocking-funnel-joined")).toContainText("at 0.95 or above");
+    await expect(card.getByTestId("blocking-funnel")).toContainText("which are the published ones");
+  });
+
   test("renders thresholds over the histogram, survivorship, and rule editors", async ({
     page,
   }) => {
@@ -10,7 +30,7 @@ test.describe("config studio", () => {
     await page.goto(`/${ORG}/${DS}/settings/config`);
     await expect(page.getByTestId("config-studio")).toContainText("active v1 · tenant acme");
     await expect(page.getByTestId("gray-band")).toBeVisible();
-    await expect(page.getByTestId("band-estimate")).toContainText("recently scored pairs");
+    await expect(page.getByTestId("band-estimate")).toContainText("stored pairs");
     await expect(page.getByTestId("chain-email")).toContainText("validated");
     // The rule editors render the config's rules — disabled for viewers, never hidden.
     const keyType = page.getByLabel("Key type of rule 1");
@@ -30,25 +50,26 @@ test.describe("config studio", () => {
   }) => {
     await login(page, USERS.admin);
     await page.goto(`/${ORG}/${DS}/settings/config`);
-    // The sample is acme-dev's 30 match scores (0.95 to 0.99, six at each
-    // step) and its 13 scored reviews (0.62 to 0.92), under 0.60 and 0.95.
+    // acme-dev's full histogram (#1523, the mock's `mockDistributions`): the
+    // 288 links holding its 118 groups together at 0.95 to 0.99 (29, 43, 58,
+    // 72 and 86 at each hundredth) and 21 close calls between 0.60 and 0.95.
     await expect(page.getByTestId("band-estimate")).toContainText(
-      "Counted from the 43 recently scored pairs. A moved threshold leaves a dashed line where it is published.",
+      "Counted from all 309 stored pairs. A pair scored below the review threshold is not kept, so there is nothing to count under it. A moved threshold leaves a dashed line where it is published.",
     );
     const apart = page.getByTestId("band-count-apart");
     const decide = page.getByTestId("band-count-decide");
     const join = page.getByTestId("band-count-join");
-    await expect(decide).toContainText("13 pairs");
-    await expect(join).toContainText("30 pairs");
+    await expect(decide).toContainText("21 pairs");
+    await expect(join).toContainText("288 pairs");
     await expect(decide).toContainText("as published");
     await expect(page.getByTestId("published-thresholds").locator("line")).toHaveCount(0);
 
     // Auto-merge up two steps: the pairs at 0.95 and 0.96 now come to review.
     await page.getByTestId("slider-auto-merge").fill("0.97");
-    await expect(decide).toContainText("25 pairs");
-    await expect(decide).toContainText("≈12 more than published");
-    await expect(join).toContainText("18 pairs");
-    await expect(join).toContainText("≈12 fewer than published");
+    await expect(decide).toContainText("93 pairs");
+    await expect(decide).toContainText("≈72 more than published");
+    await expect(join).toContainText("216 pairs");
+    await expect(join).toContainText("≈72 fewer than published");
     await expect(apart).toContainText("as published");
     // The published auto-merge stays on the chart, dashed, where it was.
     await expect(page.getByTestId("published-auto_merge")).toBeAttached();
@@ -56,7 +77,7 @@ test.describe("config studio", () => {
 
     // Back where it was published, and every band says so.
     await page.getByTestId("slider-auto-merge").fill("0.95");
-    await expect(join).toContainText("30 pairs");
+    await expect(join).toContainText("288 pairs");
     await expect(join).toContainText("as published");
   });
 
@@ -90,7 +111,7 @@ test.describe("config studio", () => {
     await expect(page.getByTestId("threshold-editor")).toBeVisible();
     // The sample the confirmation counts from. A publish made before it loads
     // restates the thresholds alone, which is right, and not what this checks.
-    await expect(page.getByTestId("band-estimate")).toContainText("recently scored pairs");
+    await expect(page.getByTestId("band-estimate")).toContainText("stored pairs");
 
     // Nothing changed yet — publish is disabled.
     await expect(page.getByTestId("publish-button")).toBeDisabled();
@@ -108,7 +129,7 @@ test.describe("config studio", () => {
     const restated = page.getByTestId("publish-thresholds");
     await expect(restated).toContainText("Review from 0.60, unchanged; auto-merge at 0.95 → 0.97.");
     await expect(restated).toContainText(
-      /(Of the \d+ recently scored pairs, ≈\d+ more come to review and ≈\d+ fewer join without asking|None of the \d+ recently scored pairs? changes band)\./,
+      /(Of the [\d,]+ stored pairs, ≈\d+ more come to review and ≈\d+ fewer join without asking|None of the [\d,]+ stored pairs? changes band)\./,
     );
 
     // Profile-derived advice, BELOW the confirmation and never instead of it.
@@ -246,6 +267,140 @@ test.describe("config studio", () => {
     const chain = page.getByTestId("chain-email");
     await expect(chain.getByTestId("pill-email-validated")).toBeVisible();
   });
+
+  // #1616: the sample sits beside the rules and follows every edit — a rule
+  // added, a source moved — before anything is published. acme read-only, as
+  // above: nothing here publishes.
+  test("the survivorship preview follows a rule edit and a source-trust move", async ({
+    page,
+    isMobile,
+  }) => {
+    test.skip(isMobile, "identical control; keep the matrix lean");
+    await login(page, USERS.admin);
+    await page.goto(`/${ORG}/${DS}/settings/config`);
+    const pane = page.getByTestId("survivorship-preview-pane");
+    await expect(pane.getByTestId("survivorship-preview-summary")).toContainText(
+      "change no golden value",
+    );
+    const givenName = pane.getByTestId("preview-field-ent_mock_chen-given_name");
+    await expect(givenName).toHaveAttribute("data-changed", "false");
+
+    await page.getByTestId("add-rule-given_name").selectOption("longest");
+    await expect(givenName).toHaveAttribute("data-changed", "true");
+    await expect(givenName).toContainText("Robert");
+    await expect(givenName).toContainText("changes");
+    await expect(pane.getByTestId("survivorship-preview-summary")).toContainText(
+      "change 1 field in 1 of 1",
+    );
+
+    // Source trust: most trusted first, and a move re-ranks without
+    // renumbering — the publish label stays tier A, a re-assembly.
+    const trust = page.getByTestId("source-trust-editor");
+    await expect(trust.locator("li").first()).toContainText("crm");
+    await page.getByTestId("trust-down-crm").click();
+    await expect(trust.locator("li").first()).toContainText("billing");
+    await expect(page.getByTestId("publish-button")).toContainText("tier A");
+  });
+
+  // #1698: a source's analysis proposes cleanup; "try it" opens the transform
+  // builder on that source and field with the proposal offered, and pressing
+  // it puts the rule in the draft — nothing publishes here.
+  test("a source analysis' cleanup opens in the transform builder as a draft rule", async ({
+    page,
+    isMobile,
+  }, testInfo) => {
+    test.skip(isMobile, "identical control; keep the matrix lean");
+    const org = wizardOrg(testInfo.project.name);
+    await login(page, USERS.admin);
+    await page.goto(`/${org}/${DS}/sources`);
+    await page.getByTestId("source-crm-analyse").click();
+    await page.getByTestId("analysis-cleanup-try-email").click();
+    await page.waitForURL(/transform_source=crm&transform_attribute=email/);
+
+    const builder = page.getByTestId("transform-builder");
+    await expect(builder.getByTestId("transform-source")).toHaveValue("crm");
+    await expect(builder.getByTestId("transform-attribute")).toHaveValue("email");
+    const offered = builder.getByTestId("transform-suggestion-analysis-0");
+    await expect(offered).toContainText("lower-case");
+    await offered.click();
+    await expect(builder.getByTestId("transform-rule-0")).toContainText("lower-case");
+    await expect(page.getByTestId("publish-button")).toContainText("tier C");
+  });
+
+  // #1615: a cleanup rule is written against real raw values and its effect is
+  // seen before publishing. The per-project wizard org's config maps crm's
+  // email, so the builder has a column to sample; nothing here publishes.
+  test("the transform builder shows a rule's before and after, then arms publish", async ({
+    page,
+    isMobile,
+  }, testInfo) => {
+    test.skip(isMobile, "identical control; keep the matrix lean");
+    const org = wizardOrg(testInfo.project.name);
+    await login(page, USERS.admin);
+    await page.goto(`/${org}/${DS}/settings/config`);
+    const builder = page.getByTestId("transform-builder");
+    await builder.getByTestId("transform-attribute").selectOption("email");
+    const first = builder.getByTestId("transform-row-0");
+    await expect(first).toHaveAttribute("data-changed", "false");
+    await expect(builder.getByTestId("transform-rules-empty")).toBeVisible();
+
+    await builder.getByTestId("transform-op").selectOption("trim");
+    await builder.getByTestId("transform-add-rule").click();
+    await expect(builder.getByTestId("transform-rule-0")).toContainText("trim");
+    await expect(first).toHaveAttribute("data-changed", "true");
+    await expect(first).toContainText("Ada@Example.COM");
+
+    // A rule with a parameter, and the form refuses it empty.
+    await builder.getByTestId("transform-op").selectOption("replace");
+    await builder.getByTestId("transform-add-rule").click();
+    await expect(builder.getByRole("alert")).toContainText("Find is required");
+    await builder.getByTestId("transform-param-from").fill("Example.COM");
+    await builder.getByTestId("transform-param-to").fill("example.com");
+    await builder.getByTestId("transform-add-rule").click();
+    await expect(first).toContainText("Ada@example.com");
+
+    await expect(page.getByTestId("publish-button")).toContainText("tier C");
+    await builder.getByTestId("transform-remove-1").click();
+    await builder.getByTestId("transform-remove-0").click();
+    await expect(first).toHaveAttribute("data-changed", "false");
+  });
+
+  // #1617: the suggestion is a diff beside the rules, accepted part by part,
+  // and the preview follows what was accepted. acme read-only, as above.
+  test("the survivorship suggestion is accepted part by part and the preview follows", async ({
+    page,
+    isMobile,
+  }) => {
+    test.skip(isMobile, "identical control; keep the matrix lean");
+    await login(page, USERS.admin);
+    await page.goto(`/${ORG}/${DS}/settings/config`);
+    await page.getByTestId("survivorship-suggest").click();
+
+    const email = page.getByTestId("suggest-rule-email");
+    await expect(email.getByTestId("suggest-rule-email-suggested")).toHaveText(
+      "recency › source_priority",
+    );
+    await expect(email).toContainText("most recent record");
+    // Accepting one attribute changes that chain only, and the preview is
+    // asked again with it.
+    const previewed = page.waitForRequest(
+      (r) =>
+        r.url().includes("/survivorship/preview") &&
+        /email: \[\s*recency, source_priority\s*\]/.test(r.postData() ?? ""),
+    );
+    await page.getByTestId("suggest-rule-email-accept").click();
+    await previewed;
+    await expect(page.getByTestId("suggest-rule-email-accepted")).toContainText("In your draft");
+    await expect(page.getByTestId("pill-email-validated")).toHaveCount(0);
+    await expect(page.getByTestId("suggest-trust-accept")).toBeVisible();
+
+    // The trust order is its own acceptance.
+    await page.getByTestId("suggest-trust-accept").click();
+    const trust = page.getByTestId("source-trust-editor");
+    await expect(trust.locator("li").nth(1)).toContainText("webforms");
+    await expect(trust.locator("li").nth(2)).toContainText("billing");
+    await expect(page.getByTestId("suggest-trust-accepted")).toBeVisible();
+  });
 });
 
 /** Walk Sample → Profile → Map → Identity and stop on the Review step. */
@@ -365,7 +520,7 @@ test.describe("new-source wizard", () => {
     await expect(page.getByTestId("wizard-ai-privacy")).toContainText("never");
 
     const [request] = await Promise.all([
-      page.waitForRequest((r) => r.url().includes("/sources/suggest-mapping")),
+      page.waitForRequest((r) => r.url().includes("/sources/analysis")),
       page.getByTestId("wizard-ai-map").click(),
     ]);
 
@@ -384,21 +539,49 @@ test.describe("new-source wizard", () => {
     await expect(page.getByTestId("map-email")).toHaveValue("eml");
     await expect(page.getByTestId("why-email")).toContainText("email-shaped");
     await expect(page.getByTestId("wizard-ai-note")).toContainText("check each");
+    // The analysis says where it came from, and that it saw no data.
+    await expect(page.getByTestId("wizard-analysis")).toContainText("never your data");
   });
 
   test("activate & run publishes, uploads the sample, and lands on the run", async ({
     page,
   }, testInfo) => {
     const org = wizardOrg(testInfo.project.name);
+    // Counted from the first navigation: an init script, so it sees a
+    // transition React starts on any page of this test.
+    await countViewTransitions(page);
     // Publishing config is admin-territory, and the wizard's activate path does.
     await login(page, USERS.admin);
-    await walkToReview(page, org, `erp_run_${testInfo.project.name.replaceAll("-", "_")}`);
-
+    // A retry (or a --repeat-each run) takes a fresh source name: the first
+    // attempt's source already exists in this shared org, and walking it
+    // again fails at "Next".
+    await walkToReview(
+      page,
+      org,
+      `erp_run_${testInfo.project.name.replaceAll("-", "_")}_${String(testInfo.retry)}_${String(testInfo.repeatEachIndex)}`,
+    );
+    const before = await viewTransitions(page);
+    // Hold the sample upload a moment, so the activation card stays on screen
+    // to be measured: on a phone the review step is read scrolled down to its
+    // button, and the card that replaces it used to render above the viewport
+    // (#1550).
+    await page.route("**/imports?**", async (route) => {
+      await new Promise((resolve) => setTimeout(resolve, 1_500));
+      await route.continue();
+    });
     await page.getByTestId("wizard-activate-run").click();
+    await expect(page.getByTestId("wizard-activate")).toBeInViewport();
 
     // Draft → publish → upload, then straight onto the import job's page.
     await page.waitForURL(/\/runs\//);
     await expect(page.getByTestId("job-detail")).toContainText("Incremental run");
+    // The activation card opens into the run page's header (#1524): exactly
+    // one view transition, counted rather than sampled (Linux WebKit's frame
+    // stalls hide sampled animations). It used to pair about three runs in
+    // four, because the push rode a transition type an unrelated commit could
+    // claim while the navigation suspended (#1645); the wizard now marks the
+    // run instead (#1685), measured at 308/308 in #1712 (motion.md).
+    await expect.poll(async () => (await viewTransitions(page)) - before).toBe(1);
 
     // The mock's jobs succeed instantly, so the results CTA is already up. It
     // used to read "Run complete — see how your data clusters"; it now states
@@ -408,7 +591,7 @@ test.describe("new-source wizard", () => {
     await expect(page.getByTestId("duplicates-page")).toBeVisible();
   });
 
-  test("save draft only leaves the config for operator review", async ({ page }, testInfo) => {
+  test("save draft only leaves the config for an admin to publish", async ({ page }, testInfo) => {
     const org = wizardOrg(testInfo.project.name);
     await login(page, USERS.admin);
     await walkToReview(page, org, `erp_draft_${testInfo.project.name.replaceAll("-", "_")}`);
@@ -585,7 +768,7 @@ test.describe("assistant", () => {
   test("config studio visual baseline @visual", async ({ page }) => {
     await login(page, USERS.viewer);
     await page.goto(`/${ORG}/${DS}/settings/config`);
-    await expect(page.getByTestId("band-estimate")).toContainText("recently scored pairs");
+    await expect(page.getByTestId("band-estimate")).toContainText("stored pairs");
     // Wait for version history TOO. The band estimate resolves from a different
     // query, so waiting only on it let the screenshot catch the history card
     // still empty — 62px rather than 82px — and that twenty-pixel swing was the

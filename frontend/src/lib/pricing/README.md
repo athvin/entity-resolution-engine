@@ -25,7 +25,9 @@ together). Never on systems, connectors, integrations, CRMs, orgs or users.
   buffer above the tier cap (`SOFT_BUFFER_BP`), then an upgrade prompt; any
   true-up is at renewal, never mid-term.
 - Standard connectors are included; their setup is part of onboarding, which
-  is free on prepaid terms. Sandbox and test records do not count.
+  is free on prepaid terms. There is no sandbox exclusion: metering sums every
+  dataset in an organization, test data included (claim removed 2026-12-03,
+  #1519).
 - Every tier has every feature and unlimited users.
 - **The one exception:** integration work built for one customer's own system
   is a separate project quote. It is never in the calculator and appears only
@@ -52,17 +54,18 @@ there. That is intended: a price change should be a reviewed diff.
 - **Money is integer cents**: `$4,500` is `450_000`.
 - **Rates are basis points**: 1% is `100`, so 15% support is `1_500`.
 
-| To change                              | Edit                                                               |
-| -------------------------------------- | ------------------------------------------------------------------ |
-| A tier's price or record cap           | `tiers[].annualCents`, `tiers[].maxRecords`                        |
-| Monthly premium (10% of A per month)   | `MONTHLY_RATE_BP`                                                  |
-| Support add-on (15%)                   | `SUPPORT_RATE_BP`, floor `MIN_SUPPORT_FEE`                         |
-| Onboarding (10% of A, once)            | `ONBOARDING_RATE_BP`, floor `MIN_ONBOARDING_FEE`                   |
-| Multi-year upfront prices (2A, 2.4A)   | `TWO_YEAR_PRICE_BP`, `THREE_YEAR_PRICE_BP`                         |
-| Custom bands above the largest tier    | `customBands`, `CUSTOM_INCREMENT_RECORDS`, `CUSTOM_ROUND_UP_CENTS` |
-| Where estimates stop ("Contact sales") | `MAX_ESTIMATE_RECORDS`                                             |
-| Footnote figures                       | `SOFT_BUFFER_BP`                                                   |
-| Trial and sales links                  | `TRIAL_URL`, `SALES_URL` (placeholders until launch)               |
+| To change                              | Edit                                                                |
+| -------------------------------------- | ------------------------------------------------------------------- |
+| A tier's price or record cap           | `tiers[].annualCents`, `tiers[].maxRecords`                         |
+| Monthly premium (10% of A per month)   | `MONTHLY_RATE_BP`                                                   |
+| Support add-on (15%)                   | `SUPPORT_RATE_BP`, floor `MIN_SUPPORT_FEE`                          |
+| Onboarding (10% of A, once)            | `ONBOARDING_RATE_BP`, floor `MIN_ONBOARDING_FEE`                    |
+| Multi-year upfront prices (2A, 2.4A)   | `TWO_YEAR_PRICE_BP`, `THREE_YEAR_PRICE_BP`                          |
+| Custom bands above the largest tier    | `customBands`, `CUSTOM_INCREMENT_RECORDS`, `CUSTOM_ROUND_UP_CENTS`  |
+| Where estimates stop ("Contact sales") | `MAX_ESTIMATE_RECORDS`                                              |
+| Footnote figures                       | `SOFT_BUFFER_BP`                                                    |
+| The free plan's records (200)          | `FREE_PLAN_RECORDS`, and er-server's constant of the same name      |
+| Sales link                             | `SALES_URL` (the demo button uses `DEMO_PATH` from `site-links.ts`) |
 
 ## Flags
 

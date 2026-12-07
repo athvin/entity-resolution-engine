@@ -1,0 +1,10 @@
+kind: statement
+operation: update
+description: "Record a failed attempt. Only the job that queued the row can fail it, and only while it is still queued: a replayed settle finds it failed already and counts nothing, and a sent kind is never marked failed."
+params:
+  - { name: error_class, type: varchar }
+  - { name: error_detail, type: varchar }
+  - { name: dataset_id, type: varchar }
+  - { name: delivery_id, type: varchar }
+  - { name: job_id, type: varchar }
+returns: none

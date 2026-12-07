@@ -133,6 +133,7 @@ describe("the BFF error envelope", () => {
       "writer_locked",
       "conflict",
       "payload_too_large",
+      "allowance_reached",
       "validation",
       "lake_unavailable",
       "training_required",

@@ -124,12 +124,60 @@ function Summary({ text }: { text: string }) {
 }
 
 /**
- * The full rail, for the run page: a station per task with its name and its
- * words. Across the card when it is wide enough, down it on a phone, by a
- * container query rather than a breakpoint, so it fits wherever it is put.
+ * What a finished station reported, on one line under its name.
+ *
+ * The line's box is reserved from the first render, empty or not, so a
+ * station never changes height when its result lands — the WebKit trap again:
+ * a reader parked at the foot of the page must stay there. The words rise in
+ * only when a poll (or a replay) is seen to bring them; a page opened on a
+ * finished run shows them at rest.
  */
-export function PipelineRail({ tasks, jobState }: { tasks: readonly TaskRow[]; jobState: string }) {
-  const list = stations(tasks);
+function ResultLine({ station }: { station: Station }) {
+  const text = station.result?.short ?? null;
+  const seen = useObservedChange(text);
+  return (
+    <span
+      className="text-foreground/80 col-span-2 block min-h-4 max-w-full truncate text-xs tabular-nums @xl/rail:col-span-1"
+      title={station.result?.long}
+    >
+      <span
+        key={seen}
+        className={cn("inline-block", seen > 0 && text !== null && "animate-rise-in")}
+        data-testid={`rail-result-${station.id}`}
+      >
+        {text ?? "\u00a0"}
+      </span>
+    </span>
+  );
+}
+
+/**
+ * The full rail, for the run page: a station per task with its name, its
+ * words and what it reported. Across the card when it is wide enough, down it
+ * on a phone, by a container query rather than a breakpoint, so it fits
+ * wherever it is put.
+ *
+ * Each station is a button that opens its panel (`StepPanel`): what the step
+ * does, and what it did on this run. Opening one is a disclosure, not a lake
+ * change, and is often done from the keyboard, so it does not animate
+ * (motion.md: a keyboard-initiated action is a disqualifier).
+ */
+export function PipelineRail({
+  tasks,
+  jobState,
+  autoMergedPairs,
+  selected,
+  onSelect,
+}: {
+  tasks: readonly TaskRow[];
+  jobState: string;
+  autoMergedPairs?: number | null | undefined;
+  /** The station whose panel is open, by task id. */
+  selected?: string | null;
+  /** Without it the stations are not selectable (a still rail). */
+  onSelect?: (taskId: string | null) => void;
+}) {
+  const list = stations(tasks, { autoMergedPairs });
   return (
     <div className="@container/rail flex flex-col gap-3" data-testid="pipeline-rail">
       {list.length > 0 && (
@@ -137,24 +185,21 @@ export function PipelineRail({ tasks, jobState }: { tasks: readonly TaskRow[]; j
           className="grid grid-cols-1 @xl/rail:auto-cols-fr @xl/rail:grid-flow-col"
           aria-label="Run steps"
         >
-          {list.map((station, index) => (
-            <li
-              key={station.id}
-              className="relative flex items-start gap-3 pb-4 last:pb-0 @xl/rail:flex-col @xl/rail:items-center @xl/rail:gap-1.5 @xl/rail:pb-0 @xl/rail:text-center"
-              data-testid={`rail-station-${station.id}`}
-            >
-              <Mark station={station} last={index === list.length - 1} />
-              <span className="flex min-w-0 flex-1 items-baseline gap-2 @xl/rail:flex-col @xl/rail:items-center @xl/rail:gap-0.5">
+          {list.map((station, index) => {
+            const open = selected === station.id;
+            const body = (
+              <>
                 <span
                   className={cn(
                     "text-sm break-words",
                     (station.look === "running" || station.look === "failed") && "font-medium",
                     station.look === "waiting" && "text-muted-foreground",
+                    open && "text-brand-ink decoration-brand underline underline-offset-4",
                   )}
                 >
                   {station.label}
                 </span>
-                <span className="text-muted-foreground ml-auto text-xs tabular-nums @xl/rail:ml-0">
+                <span className="text-muted-foreground text-right text-xs tabular-nums @xl/rail:text-center">
                   {station.look === "running" ? (
                     <>
                       <span className="sr-only">{station.status}</span>
@@ -164,9 +209,37 @@ export function PipelineRail({ tasks, jobState }: { tasks: readonly TaskRow[]; j
                     station.status
                   )}
                 </span>
-              </span>
-            </li>
-          ))}
+                <ResultLine station={station} />
+              </>
+            );
+            return (
+              <li
+                key={station.id}
+                className="relative flex items-start gap-3 pb-4 last:pb-0 @xl/rail:flex-col @xl/rail:items-center @xl/rail:gap-1.5 @xl/rail:pb-0 @xl/rail:text-center"
+                data-testid={`rail-station-${station.id}`}
+              >
+                <Mark station={station} last={index === list.length - 1} />
+                {onSelect ? (
+                  <button
+                    type="button"
+                    className="focus-visible:ring-ring -mx-1 -mt-1 grid min-h-11 min-w-0 flex-1 grid-cols-[1fr_auto] content-start gap-x-2 rounded-md px-1 pt-1 text-left outline-none focus-visible:ring-2 @xl/rail:w-full @xl/rail:grid-cols-1 @xl/rail:justify-items-center @xl/rail:gap-0.5 @xl/rail:text-center"
+                    aria-expanded={open}
+                    aria-controls="run-step-panel"
+                    onClick={() => {
+                      onSelect(open ? null : station.id);
+                    }}
+                    data-testid={`rail-open-${station.id}`}
+                  >
+                    {body}
+                  </button>
+                ) : (
+                  <span className="grid min-w-0 flex-1 grid-cols-[1fr_auto] gap-x-2 @xl/rail:grid-cols-1 @xl/rail:justify-items-center @xl/rail:gap-0.5">
+                    {body}
+                  </span>
+                )}
+              </li>
+            );
+          })}
         </ol>
       )}
       <Summary text={railSummary(list, jobState)} />

@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 
-import { DS, snap } from "./helpers";
+import { DS, openPasswordForm, snap } from "./helpers";
 
 /**
  * The M4 slice of the full-stack story: a threshold change published through
@@ -15,6 +15,7 @@ const ORG = "acme-dev";
 
 async function loginAs(page: Page, email: string) {
   await page.goto("/login");
+  await openPasswordForm(page);
   await page.getByLabel("Email").fill(email);
   await page.getByLabel("Password").fill("password-123!");
   await page.getByTestId("login-submit").click();
@@ -44,7 +45,13 @@ test("the studio publishes a threshold change and the tier-A rebuild succeeds", 
   await loginAs(page, "admin@acme.dev");
   await page.goto(`/${ORG}/${DS}/settings/config`);
   await expect(page.getByTestId("threshold-editor")).toBeVisible({ timeout: 30_000 });
-  await expect(page.getByTestId("band-estimate")).toContainText("recently scored pairs");
+  // The estimate is a score-histogram read over the real lake, and on a fresh
+  // stack this is its first: it sat at "Reading the score histogram…" past the
+  // default 5 s on one fresh kind cluster and passed on another (#1761). Same
+  // budget as the editor above, for the same cold-read reason.
+  await expect(page.getByTestId("band-estimate")).toContainText("stored pairs", {
+    timeout: 30_000,
+  });
   await snap(page, "real-config-studio");
 
   const slider = page.getByTestId("slider-auto-merge");

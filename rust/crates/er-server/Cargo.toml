@@ -152,6 +152,9 @@ aws-sdk-athena = { version = "1.133.0", default-features = false, features = ["r
 aws-sdk-cloudwatch = { version = "1.145.0", default-features = false, features = ["rt-tokio", "behavior-version-latest"] }
 aws-sdk-sqs = { version = "1", default-features = false, features = ["rt-tokio"] }
 uuid.workspace = true
+er-ai = { version = "0.1.0", path = "../er-ai" }
+er-profile = { version = "0.1.0", path = "../er-profile" }
+serde_norway.workspace = true
 
 [lints]
 workspace = true

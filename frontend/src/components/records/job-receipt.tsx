@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useQueryClient } from "@tanstack/react-query";
 
 import { JobRail } from "@/components/runs/pipeline-rail";
-import { RUN_OPEN_TYPES, RunMorph } from "@/components/runs/run-morph";
+import { RunMorph, runOpenLink } from "@/components/runs/run-morph";
 import { useJob, type JobRow } from "@/lib/query/hooks";
 import { queryKeys } from "@/lib/query/keys";
 import { useObservedChange } from "@/lib/use-motion";
@@ -62,7 +62,7 @@ export function JobFollow({ org, ds, job }: { org: string; ds: string; job: JobR
         <JobRail org={org} ds={ds} job={job} />
         <Link
           href={`/${org}/${ds}/runs/${job.id}`}
-          transitionTypes={RUN_OPEN_TYPES}
+          {...runOpenLink(job.id)}
           className="text-muted-foreground shrink-0 text-xs hover:underline"
           data-testid="receipt-job"
         >

@@ -3,7 +3,7 @@ export const HERO = {
   title: "Entity resolution you can defend. | DupeZero",
   headline: "Entity resolution\nyou can defend.",
   subhead:
-    "Any source. Any destination. Resolve records across your systems, review the evidence, and send clean records back to every system they came from. Built around your data, in any industry.",
+    "Bring in people and company records from your systems, by file or through their own APIs. Resolve them, review the evidence, and take clean golden records out as exports and signed webhooks, or write them back into Salesforce.",
   primaryCta: "Open the app",
   secondaryCta: "See how it works",
 } as const;
@@ -13,7 +13,7 @@ export const FAQ = {
   items: [
     {
       q: "Is DupeZero built for a particular industry?",
-      a: "No. We configure resolution around your records and rules, whether you work with people, organizations, products, assets, or another kind of entity.",
+      a: "No. DupeZero resolves two kinds of record, people and companies, from any industry, and you configure the matching and survivorship rules around your own data.",
     },
     {
       q: "What if our source is not a standard integration?",
@@ -21,7 +21,7 @@ export const FAQ = {
     },
     {
       q: "Where can the resolved data go?",
-      a: "Into the systems that need it: a warehouse, a business application, an API, or a file-based workflow. We implement the write path, field mapping, and output format for your destination.",
+      a: "Out as CSV exports and signed webhook events, which any system can take in, and back into Salesforce, with a preview, an approval and a journal you can undo. A documented API for results is open at api.dupezero.com.",
     },
     {
       q: "Does a person need to approve every match?",
@@ -54,7 +54,7 @@ export const PRICING = {
   eyebrow: "Pricing",
   heading: "Pricing that follows your records.",
   intro:
-    "Priced on the total records you connect, across every system. Every tier has every feature and unlimited users.",
+    "Priced on the total records you connect, across every system. Paid tiers include all product features and unlimited users.",
   metaDescription:
-    "Estimate DupeZero pricing: priced only on the total records you connect across every system, with every feature and unlimited users on every tier, and monthly, yearly and multi-year billing.",
+    "Estimate DupeZero pricing: priced only on the total records you connect across every system. Compare monthly, yearly and multi-year billing.",
 };

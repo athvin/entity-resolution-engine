@@ -11,6 +11,7 @@ import { PageHeader } from "@/components/ui/page-header";
 import { BffRequestError } from "@/lib/api/client";
 import {
   applyEdits,
+  changedRanks,
   diffLines,
   parseConfig,
   TIER_COST_COPY,
@@ -24,27 +25,38 @@ import {
 } from "@/lib/domain/config";
 import type { DiffLine } from "@/lib/domain/config";
 import { CONFIG_TEMPLATES } from "@/lib/domain/config-templates";
-import { bandCounts, bandShift, thresholdChange } from "@/lib/domain/bands";
+import { bandShift, thresholdChange } from "@/lib/domain/bands";
+import { histogramBands, storedPairs } from "@/lib/domain/distributions";
 import {
   useActiveConfig,
   useConfigVersion,
   useConfigVersions,
   useCreateDraft,
   usePublish,
-  useScoreSample,
 } from "@/lib/query/config";
+import { useDistributions } from "@/lib/query/distributions";
 import { extractBlock, isExplainableBlock } from "@/lib/config-ai/blocks";
 import { useDraftFromProse, useExplainRule, useStarterConfig } from "@/lib/query/config-ai";
 import { promotableOrgs, useCompareConfigs, useImportConfig } from "@/lib/query/promote";
 import { PromotePanel } from "./promote-panel";
-import { effectiveRole, useSession } from "@/lib/query/hooks";
+import { effectiveRole, useJob, useSession } from "@/lib/query/hooks";
+import { JobRail } from "@/components/runs/pipeline-rail";
+import { RunMorph, runOpenLink } from "@/components/runs/run-morph";
+import { jobKindLabel } from "@/lib/domain/run-kinds";
 import { cn } from "@/lib/utils";
 import { BlockingEditor } from "./blocking-editor";
+import { BlockingFunnel } from "./blocking-funnel";
 import { ConfigAiPanel } from "./config-ai-panel";
 import { ComparisonEditor } from "./comparison-editor";
+import { SourceTrustEditor } from "./source-trust-editor";
 import { SurvivorshipEditor } from "./survivorship-editor";
+import { SurvivorshipPreviewPanel } from "./survivorship-preview";
+import { SurvivorshipSuggestions } from "./survivorship-suggestions";
+import { useSurvivorshipPreview } from "@/lib/query/survivorship-preview";
+import { useSurvivorshipSuggestion } from "@/lib/query/survivorship-suggest";
 import { ReplacementDictionariesEditor } from "./replacement-dictionaries-editor";
 import { ThresholdEditor } from "./threshold-editor";
+import { TransformBuilder } from "./transform-builder";
 import { useDatasetSlug } from "@/lib/use-dataset-slug";
 
 function SectionTitle({ children }: { children: React.ReactNode }) {
@@ -162,19 +174,36 @@ function VersionHistory({ org }: { org: string }) {
   );
 }
 
-export function ConfigStudio({ org }: { org: string }) {
-  const ds = useDatasetSlug();
-  return <ConfigStudioForDataset key={`${org}:${ds}`} org={org} />;
+interface StudioTarget {
+  /** Open the transform builder on this source and field (#1698). */
+  transformSource?: string | undefined;
+  transformAttribute?: string | undefined;
 }
 
-function ConfigStudioForDataset({ org }: { org: string }) {
+export function ConfigStudio({ org, ...target }: { org: string } & StudioTarget) {
+  const ds = useDatasetSlug();
+  return <ConfigStudioForDataset key={`${org}:${ds}`} org={org} {...target} />;
+}
+
+function ConfigStudioForDataset({
+  org,
+  transformSource,
+  transformAttribute,
+}: { org: string } & StudioTarget) {
   const ds = useDatasetSlug();
   const active = useActiveConfig(org, ds);
-  const scores = useScoreSample(org, ds);
+  const distributions = useDistributions(org, ds);
   const session = useSession();
   const createDraft = useCreateDraft(org, ds);
   const publish = usePublish(org, ds);
-  const isAdmin = effectiveRole(session.data, org) === "admin";
+  const role = effectiveRole(session.data, org);
+  const isAdmin = role === "admin";
+  // The preview answers with golden values for sampled entities, so the
+  // server serves it to stewards and admins only (#1616).
+  const canPreview = role === "admin" || role === "steward";
+  // The transform builder shows raw delivered values, which the server also
+  // serves to stewards and admins only (#1615).
+  const canSeeRawValues = canPreview;
 
   const [thresholds, setThresholds] = useState<Thresholds | null>(null);
   const [survivorship, setSurvivorship] = useState<Record<string, string[]> | null>(null);
@@ -183,6 +212,7 @@ function ConfigStudioForDataset({ org }: { org: string }) {
   const [replacementDictionaries, setReplacementDictionaries] =
     useState<ReplacementDictionaries | null>(null);
   const [transforms, setTransforms] = useState<ConfigTransforms | null>(null);
+  const [sourceRanks, setSourceRanks] = useState<Record<string, number> | null>(null);
   const [blockingErrorIndex, setBlockingErrorIndex] = useState<number | null>(null);
   const [publishError, setPublishError] = useState<string | null>(null);
   // V7's panel state. Kept here rather than inside the panel so the panel stays
@@ -214,7 +244,7 @@ function ConfigStudioForDataset({ org }: { org: string }) {
     advisories: string[];
     /**
      * What the publish did to the thresholds, said in the confirmation: the
-     * values, and the pairs that change band in the sample the editor counted.
+     * values, and the stored pairs that change band, as the editor counted them.
      */
     thresholds: { change: string; shift: string | null } | null;
   } | null>(null);
@@ -229,8 +259,28 @@ function ConfigStudioForDataset({ org }: { org: string }) {
       setComparisons(view.comparisons);
       setReplacementDictionaries(view.replacementDictionaries);
       setTransforms(view.transforms);
+      setSourceRanks(view.sourceRanks);
     }
   }, [active.data, survivorship]);
+
+  // The survivorship preview's draft: the published document with ONLY the
+  // rules and the source trust edited, so the sample beside the editor answers
+  // "what do these edits do to golden records" and nothing else (#1616).
+  // Computed before the early returns below, because the hook must be.
+  const previewYaml = (() => {
+    if (!active.data || survivorship === null || !canPreview) return null;
+    const published = parseConfig(active.data.yaml);
+    const moved = sourceRanks ? changedRanks(published.sourceRanks, sourceRanks) : {};
+    const rulesChanged = JSON.stringify(published.survivorship) !== JSON.stringify(survivorship);
+    return applyEdits(active.data.yaml, {
+      ...(rulesChanged ? { survivorship } : {}),
+      ...(Object.keys(moved).length > 0 ? { sourcePriority: moved } : {}),
+    });
+  })();
+  const survivorshipPreview = useSurvivorshipPreview(org, ds, previewYaml);
+  // #1617: a suggestion over the same draft the preview reads, so what it
+  // proposes is relative to the edits already made.
+  const survivorshipSuggestion = useSurvivorshipSuggestion(org, ds);
 
   if (active.error instanceof BffRequestError && active.error.status === 404) {
     return (
@@ -271,6 +321,9 @@ function ConfigStudioForDataset({ org }: { org: string }) {
       ? { replacementDictionaries }
       : {}),
     ...(transforms && changed(view.transforms, transforms) ? { transforms } : {}),
+    ...(sourceRanks && Object.keys(changedRanks(view.sourceRanks, sourceRanks)).length > 0
+      ? { sourcePriority: changedRanks(view.sourceRanks, sourceRanks) }
+      : {}),
   };
   const tier = tierForEdits(edits);
   const dirty = tier !== null;
@@ -285,13 +338,17 @@ function ConfigStudioForDataset({ org }: { org: string }) {
     // this lands, the active config IS the draft and the comparison is gone.
     const before = view.thresholds;
     const after = edits.thresholds;
-    const sample = scores.data;
+    const histogram = distributions.data?.scores;
     const thresholdNote =
       before && after
         ? {
             change: thresholdChange(before, after),
-            shift: sample
-              ? bandShift(sample.length, bandCounts(sample, after), bandCounts(sample, before))
+            shift: histogram
+              ? bandShift(
+                  storedPairs(histogram),
+                  histogramBands(histogram, after),
+                  histogramBands(histogram, before),
+                )
               : null,
           }
         : null;
@@ -380,6 +437,15 @@ function ConfigStudioForDataset({ org }: { org: string }) {
               watch in Runs
             </Link>
           </CardContent>
+          {published.jobs.length > 0 && (
+            // Each job the publish queued, on its compact rail, with "watch →"
+            // opening it into its run page (#1351).
+            <CardContent className="flex flex-col gap-2 p-3 pt-0" data-testid="publish-jobs">
+              {published.jobs.map((jobId) => (
+                <PublishedJob key={jobId} org={org} ds={ds} jobId={jobId} />
+              ))}
+            </CardContent>
+          )}
           {published.thresholds && (
             <CardContent
               className="flex flex-col gap-0.5 p-3 pt-0 text-xs"
@@ -571,8 +637,8 @@ function ConfigStudioForDataset({ org }: { org: string }) {
           </CardHeader>
           <CardContent className="p-4 pt-2 lg:p-6 lg:pt-2">
             <ThresholdEditor
-              probabilities={scores.data ?? []}
-              pending={scores.isPending}
+              histogram={distributions.data?.scores ?? []}
+              pending={distributions.isPending}
               value={thresholds}
               published={view.thresholds ?? null}
               onChange={setThresholds}
@@ -594,18 +660,84 @@ function ConfigStudioForDataset({ org }: { org: string }) {
         />
       )}
 
+      {transforms && canSeeRawValues && (
+        <TransformBuilder
+          org={org}
+          ds={ds}
+          activeYaml={active.data.yaml}
+          sourceColumns={view.sourceColumns}
+          transforms={transforms}
+          onChange={setTransforms}
+          editable={isAdmin}
+          initialSource={transformSource}
+          initialAttribute={transformAttribute}
+        />
+      )}
+
       <Card data-testid="survivorship-card">
         <CardHeader className="p-4 pb-1 lg:p-6 lg:pb-2">
           <SectionTitle>Survivorship — which value wins each golden field</SectionTitle>
         </CardHeader>
-        <CardContent className="p-4 pt-2 lg:p-6 lg:pt-2">
-          <SurvivorshipEditor
-            chains={survivorship}
-            onChange={(attribute, chain) => {
-              setSurvivorship((current) => ({ ...(current ?? {}), [attribute]: chain }));
-            }}
-            disabled={!isAdmin}
-          />
+        <CardContent className="grid gap-6 p-4 pt-2 lg:grid-cols-2 lg:p-6 lg:pt-2">
+          <div className="flex min-w-0 flex-col gap-4">
+            <SurvivorshipEditor
+              chains={survivorship}
+              onChange={(attribute, chain) => {
+                setSurvivorship((current) => ({ ...(current ?? {}), [attribute]: chain }));
+              }}
+              disabled={!isAdmin}
+            />
+            {sourceRanks && (
+              <SourceTrustEditor
+                ranks={sourceRanks}
+                onChange={setSourceRanks}
+                disabled={!isAdmin}
+              />
+            )}
+            {canPreview && (
+              <SurvivorshipSuggestions
+                suggestion={survivorshipSuggestion.data}
+                pending={survivorshipSuggestion.isPending}
+                failure={
+                  survivorshipSuggestion.error instanceof BffRequestError
+                    ? survivorshipSuggestion.error.message
+                    : survivorshipSuggestion.error
+                      ? "the suggestion could not be made"
+                      : null
+                }
+                editable={isAdmin}
+                chains={survivorship}
+                ranks={sourceRanks}
+                onAsk={() => {
+                  survivorshipSuggestion.mutate(previewYaml);
+                }}
+                onAcceptRule={(attribute, chain) => {
+                  setSurvivorship((current) => ({ ...(current ?? {}), [attribute]: chain }));
+                }}
+                onAcceptTrust={(ranks) => {
+                  setSourceRanks((current) => ({ ...(current ?? {}), ...ranks }));
+                }}
+              />
+            )}
+          </div>
+          {canPreview && (
+            <div className="flex min-w-0 flex-col gap-2" data-testid="survivorship-preview-pane">
+              <span className="text-muted-foreground text-[11px] tracking-wide uppercase">
+                Your golden records under these rules
+              </span>
+              <SurvivorshipPreviewPanel
+                preview={survivorshipPreview.data}
+                pending={survivorshipPreview.isFetching}
+                failure={
+                  survivorshipPreview.error instanceof BffRequestError
+                    ? survivorshipPreview.error.message
+                    : survivorshipPreview.error
+                      ? "the preview could not be computed"
+                      : null
+                }
+              />
+            </div>
+          )}
         </CardContent>
       </Card>
 
@@ -623,6 +755,14 @@ function ConfigStudioForDataset({ org }: { org: string }) {
               derivedColumns={view.derivedColumns}
             />
           )}
+          <div className="mt-4 border-t pt-4">
+            <BlockingFunnel
+              org={org}
+              ds={ds}
+              histogram={distributions.data?.scores}
+              thresholds={view.thresholds ?? null}
+            />
+          </div>
         </CardContent>
       </Card>
 
@@ -677,5 +817,34 @@ function ConfigStudioForDataset({ org }: { org: string }) {
 
       <VersionHistory org={org} />
     </div>
+  );
+}
+
+/**
+ * One job a publish queued, on its compact rail, in whatever state it is in:
+ * a queued or running job moves as its ledger is polled, and a finished one
+ * stays, saying so ("All 3 steps done."), rather than vanishing from the card
+ * that announced it. "watch →" opens it into its run page (#1351).
+ */
+function PublishedJob({ org, ds, jobId }: { org: string; ds: string; jobId: string }) {
+  const job = useJob(org, ds, jobId);
+  if (!job.data) return null;
+  return (
+    <RunMorph jobId={job.data.id}>
+      <span className="flex min-w-0 items-center gap-3" data-testid="publish-job">
+        <span className="w-28 shrink-0 truncate text-xs font-medium">
+          {jobKindLabel(job.data.kind)}
+        </span>
+        <JobRail org={org} ds={ds} job={job.data} />
+        <Link
+          href={`/${org}/${ds}/runs/${job.data.id}`}
+          {...runOpenLink(job.data.id)}
+          className="text-muted-foreground shrink-0 text-xs hover:underline"
+          data-testid="receipt-job"
+        >
+          watch →
+        </Link>
+      </span>
+    </RunMorph>
   );
 }

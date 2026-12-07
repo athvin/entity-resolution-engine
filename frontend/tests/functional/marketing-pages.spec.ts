@@ -14,6 +14,17 @@ test.describe("marketing content pages", () => {
       const response = await page.goto(path);
       expect(response?.status()).toBe(200);
       await expect(page.getByRole("heading", { level: 1 })).toHaveCount(1);
+      await expect(page).toHaveTitle(/\S/);
+      await expect(page.locator('link[rel="canonical"]')).toHaveJSProperty(
+        "href",
+        `https://dupezero.com${path}`,
+      );
+      await expect(page.locator('meta[property="og:image"]')).toHaveAttribute(
+        "content",
+        "https://dupezero.com/opengraph-image.png",
+      );
+      await expect(page.locator('meta[name="twitter:image:alt"]')).toHaveAttribute("content", /\S/);
+      await expect(page.locator("img:not([alt])")).toHaveCount(0);
       const robots = page.locator('meta[name="robots"]');
       if (MARKETING_UNLISTED_PATHS.includes(path)) {
         await expect(robots).toHaveAttribute("content", /noindex/);
@@ -101,4 +112,58 @@ test.describe("marketing content pages", () => {
       ).toBeLessThanOrEqual(320);
     }
   });
+});
+
+test("page counts follow the visitor's cookie choice across navigation", async ({ page }) => {
+  const counts: string[] = [];
+  page.on("response", (response) => {
+    if (new URL(response.url()).pathname === "/api/site-analytics") {
+      counts.push(response.request().headers()["x-dupezero-page"] ?? "");
+      expect(response.status()).toBe(204);
+      expect(response.request().headers().referer ?? "").toBe("");
+    }
+  });
+  await page.goto("/contact?campaign=example");
+  await page.getByRole("button", { name: "Decline page counts" }).click();
+  await page.reload();
+  await expect(page.getByRole("button", { name: "Allow page counts" })).toHaveCount(0);
+  await page.getByRole("link", { name: "Cookies and privacy choices", exact: true }).click();
+  await expect(page.getByLabel("Count visits to public pages")).not.toBeChecked();
+  expect(counts).toEqual([]);
+  await page.getByLabel("Count visits to public pages").check();
+  await page.getByRole("button", { name: "Save my choices" }).click();
+  await expect(page.getByRole("status")).toContainText("saved");
+  await page.goto("/contact?campaign=example#form");
+  await expect.poll(() => counts).toEqual(["/contact"]);
+  await page.getByTestId("marketing-logo").click();
+  await expect.poll(() => counts).toEqual(["/contact", "/"]);
+  await page.getByRole("link", { name: "Cookies and privacy choices", exact: true }).click();
+  await page.getByRole("button", { name: "Use necessary cookies only" }).click();
+  await page.goto("/pricing");
+  await page.getByRole("link", { name: "Cookies and privacy choices", exact: true }).click();
+  await expect(page.getByLabel("Count visits to public pages")).not.toBeChecked();
+  expect(counts).toEqual(["/contact", "/"]);
+});
+
+test("the page counter accepts only a known public page with consent", async ({ request }) => {
+  const endpoint = "/api/site-analytics";
+  const headers = { "sec-fetch-site": "same-origin", "x-dupezero-page": "/pricing" };
+  expect((await request.post(endpoint, { headers })).status()).toBe(403);
+  expect(
+    (
+      await request.post(endpoint, { headers: { ...headers, cookie: "er_privacy_v1=both" } })
+    ).status(),
+  ).toBe(403);
+  const allowed = { ...headers, cookie: "er_privacy_v1=essential+pages" };
+  expect((await request.post(endpoint, { headers: allowed })).status()).toBe(204);
+  expect(
+    (
+      await request.post(endpoint, { headers: { ...allowed, "x-dupezero-page": "/login" } })
+    ).status(),
+  ).toBe(400);
+  expect(
+    (
+      await request.post(endpoint, { headers: { ...allowed, "sec-fetch-site": "cross-site" } })
+    ).status(),
+  ).toBe(403);
 });

@@ -1,5 +1,5 @@
 {
-  "upstream_revision": "778dbe023203570f55e1265a91d4ec26885b250a",
+  "upstream_revision": "d3a2ec72394b7c26c41daac1954e0608a8ecbffb",
   "scope": "disposable Compose; not live AWS qualification",
   "checks": [
     {
@@ -52,6 +52,7 @@
     }
   ],
   "independent_catalog_sentinels": "passed",
-  "independent_artifact_sentinels": "passed",
+  "independent_lake_object_sentinels": "passed",
+  "sql_object_writes_outside_lake": "refused by configuration",
   "credential_history_scrub": "passed"
 }

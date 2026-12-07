@@ -2,7 +2,8 @@ import { inArray } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 
-import { mintServiceKeys, operatorFetch, requireSuperAdmin, writeAudit } from "@/lib/bff/admin";
+import { operatorFetch, requireSuperAdmin, writeAudit } from "@/lib/bff/admin";
+import { provisionOrg } from "@/lib/bff/provisioning";
 import { BffFailure, respond } from "@/lib/bff/proxy";
 import { db, schema } from "@/lib/db";
 
@@ -53,15 +54,6 @@ const provisionSchema = z.object({
   display_name: z.string().min(1).max(200).optional(),
 });
 
-interface ProvisionOut {
-  name: string;
-  state: string;
-  tenant?: string;
-  job_id?: string;
-  admin_key?: string;
-  admin_key_id?: string;
-}
-
 export async function POST(request: Request): Promise<NextResponse> {
   return respond(async () => {
     const identity = await requireSuperAdmin();
@@ -71,24 +63,13 @@ export async function POST(request: Request): Promise<NextResponse> {
     }
     const { name, display_name } = parsed.data;
 
-    const created = await operatorFetch<ProvisionOut>(identity, "/v1/orgs", {
-      method: "POST",
-      body: { name },
+    // The shared helper (#1402): er-server, the sealed service keys, the
+    // registry row — the same steps self-serve signup takes.
+    const created = await provisionOrg(identity, {
+      org: name,
+      displayName: display_name ?? name,
+      provisionedByUser: identity.user.id,
     });
-
-    // Our own service keys go straight into the vault; the tenant's one-time
-    // admin key passes through to the operator exactly once and is never stored.
-    await mintServiceKeys(identity, name);
-    const database = await db();
-    await database
-      .insert(schema.orgsRegistry)
-      .values({
-        org: name,
-        displayName: display_name ?? name,
-        provisionedByUser: identity.user.id,
-        provisionJobId: created.job_id ?? null,
-      })
-      .onConflictDoNothing();
     await writeAudit(identity, "org.provision", { job_id: created.job_id ?? null }, name);
 
     return NextResponse.json(created, { status: 201 });

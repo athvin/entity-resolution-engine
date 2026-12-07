@@ -1,3 +1,4 @@
+import { IsolationFigure } from "@/components/marketing/scene/isolation-figure";
 import {
   Bullets,
   CtaBand,
@@ -28,6 +29,7 @@ export default function SecurityPage() {
         lead="You are trusting us with customer data. This page says what we do with it, plainly, and what we cannot yet say."
         primary={{ href: "/contact", label: "Ask a security question" }}
       />
+      <IsolationFigure />
 
       <Section id="separation" title="Your data is kept apart.">
         <Bullets
@@ -64,19 +66,20 @@ export default function SecurityPage() {
           items={[
             "Admins can see an audit log of actions in their organisation, kept for at least 400 days.",
             "Every golden record keeps the history of how it was formed and changed.",
-            "AI features are off unless your organisation turns them on, and an AI recommendation never acts by itself.",
+            "AI features are off unless your organisation turns them on. AI decides a review pair only where a dataset's review policy allows it, and every such decision is logged under the AI's name with its reasons and can be undone.",
           ]}
         />
       </Section>
 
       <Section
         id="not-yet"
-        title="What we do not claim"
+        title="Sign-in and security requirements"
         intro={
           <>
             <p>
-              We hold no security certification today, and this page does not imply one. Single
-              sign-on and multi-factor sign-in are not available yet.
+              If you need a security certification or a particular sign-in method, ask us before
+              connecting your data. Google sign-in is available in deployments where it has been
+              enabled.
             </p>
           </>
         }

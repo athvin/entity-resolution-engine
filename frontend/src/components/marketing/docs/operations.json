@@ -29,7 +29,7 @@
     "params": ["org", "connection_id"],
     "body": null,
     "needs_body": false,
-    "summary": "retire a Salesforce connection",
+    "summary": "retire a connection",
     "response": null
   },
   {
@@ -63,6 +63,17 @@
     "body": null,
     "needs_body": false,
     "summary": "stage an assertion retraction",
+    "response": null
+  },
+  {
+    "id": "delete_orgs_by_org_datasets_by_ds_bindings_by_binding_id",
+    "method": "DELETE",
+    "path": "/v1/orgs/{org}/datasets/{ds}/bindings/{binding_id}",
+    "role": "admin",
+    "params": ["org", "ds", "binding_id"],
+    "body": null,
+    "needs_body": false,
+    "summary": "remove a binding",
     "response": null
   },
   {
@@ -190,6 +201,28 @@
     }
   },
   {
+    "id": "get_orgs_by_org_ai_settings",
+    "method": "GET",
+    "path": "/v1/orgs/{org}/ai-settings",
+    "role": "viewer",
+    "params": ["org"],
+    "body": null,
+    "needs_body": false,
+    "summary": "the org's AI switch",
+    "response": { "envelope": "scalar" }
+  },
+  {
+    "id": "get_orgs_by_org_ai_usage",
+    "method": "GET",
+    "path": "/v1/orgs/{org}/ai-usage",
+    "role": "viewer",
+    "params": ["org"],
+    "body": null,
+    "needs_body": false,
+    "summary": "the org's model calls er-server made, summed per purpose over the last `days`",
+    "response": { "envelope": "record", "keys": ["days", "since", "rows"] }
+  },
+  {
     "id": "get_orgs_by_org_api_keys",
     "method": "GET",
     "path": "/v1/orgs/{org}/api-keys",
@@ -219,8 +252,30 @@
     "params": ["org"],
     "body": null,
     "needs_body": false,
-    "summary": "list an org's active Salesforce connections",
+    "summary": "list an org's active connections, every provider",
     "response": { "envelope": "bare" }
+  },
+  {
+    "id": "get_orgs_by_org_connections_aws_principal",
+    "method": "GET",
+    "path": "/v1/orgs/{org}/connections/aws-principal",
+    "role": "viewer",
+    "params": ["org"],
+    "body": null,
+    "needs_body": false,
+    "summary": "the AWS principal an S3 connection's role must trust",
+    "response": { "envelope": "record", "keys": ["principal", "principal_arn_like"] }
+  },
+  {
+    "id": "get_orgs_by_org_connections_by_connection_id",
+    "method": "GET",
+    "path": "/v1/orgs/{org}/connections/{connection_id}",
+    "role": "viewer",
+    "params": ["org", "connection_id"],
+    "body": null,
+    "needs_body": false,
+    "summary": "one connection",
+    "response": { "envelope": "scalar" }
   },
   {
     "id": "get_orgs_by_org_connections_by_connection_id_writeback_authorization",
@@ -256,6 +311,17 @@
     "response": { "envelope": "scalar" }
   },
   {
+    "id": "get_orgs_by_org_datasets_by_ds_ai_adjudications",
+    "method": "GET",
+    "path": "/v1/orgs/{org}/datasets/{ds}/ai-adjudications",
+    "role": "viewer",
+    "params": ["org", "ds"],
+    "body": null,
+    "needs_body": false,
+    "summary": "what the model said about this dataset's grey band",
+    "response": { "envelope": "record", "keys": ["items", "next_cursor"] }
+  },
+  {
     "id": "get_orgs_by_org_datasets_by_ds_assertions",
     "method": "GET",
     "path": "/v1/orgs/{org}/datasets/{ds}/assertions",
@@ -276,6 +342,39 @@
     "needs_body": false,
     "summary": "the unsatisfiable rule sets",
     "response": { "envelope": "wrapped", "key": "contradictions" }
+  },
+  {
+    "id": "get_orgs_by_org_datasets_by_ds_bindings",
+    "method": "GET",
+    "path": "/v1/orgs/{org}/datasets/{ds}/bindings",
+    "role": "viewer",
+    "params": ["org", "ds"],
+    "body": null,
+    "needs_body": false,
+    "summary": "a dataset's bindings",
+    "response": { "envelope": "bare" }
+  },
+  {
+    "id": "get_orgs_by_org_datasets_by_ds_bindings_by_binding_id",
+    "method": "GET",
+    "path": "/v1/orgs/{org}/datasets/{ds}/bindings/{binding_id}",
+    "role": "viewer",
+    "params": ["org", "ds", "binding_id"],
+    "body": null,
+    "needs_body": false,
+    "summary": "one binding",
+    "response": { "envelope": "scalar" }
+  },
+  {
+    "id": "get_orgs_by_org_datasets_by_ds_bindings_by_binding_id_deliveries",
+    "method": "GET",
+    "path": "/v1/orgs/{org}/datasets/{ds}/bindings/{binding_id}/deliveries",
+    "role": "viewer",
+    "params": ["org", "ds", "binding_id"],
+    "body": null,
+    "needs_body": false,
+    "summary": "a destination's delivery journal, newest first",
+    "response": { "envelope": "bare" }
   },
   {
     "id": "get_orgs_by_org_datasets_by_ds_blocking_estimate",
@@ -330,6 +429,17 @@
     "body": null,
     "needs_body": false,
     "summary": "data-quality scores over the org's lake",
+    "response": { "envelope": "scalar" }
+  },
+  {
+    "id": "get_orgs_by_org_datasets_by_ds_distributions",
+    "method": "GET",
+    "path": "/v1/orgs/{org}/datasets/{ds}/distributions",
+    "role": "viewer",
+    "params": ["org", "ds"],
+    "body": null,
+    "needs_body": false,
+    "summary": "the shape of the resolved corpus",
     "response": { "envelope": "scalar" }
   },
   {
@@ -945,12 +1055,32 @@
     "params": ["org"],
     "body": {
       "type": "object",
-      "properties": { "record_allowance": { "type": "integer" } },
+      "properties": { "record_allowance": { "type": "integer" }, "plan": { "type": "string" } },
       "required": [],
       "additionalProperties": false
     },
     "needs_body": false,
-    "summary": "set or clear an org's record allowance",
+    "summary": "set or clear an org's record allowance, or put it on the free plan",
+    "response": null
+  },
+  {
+    "id": "patch_orgs_by_org_connections_by_connection_id",
+    "method": "PATCH",
+    "path": "/v1/orgs/{org}/connections/{connection_id}",
+    "role": "admin",
+    "params": ["org", "connection_id"],
+    "body": {
+      "type": "object",
+      "properties": {
+        "display_name": { "type": "string" },
+        "directions": { "type": "array", "items": { "type": "string" } },
+        "settings": {}
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "needs_body": false,
+    "summary": "change a connection's label, directions or — for S3 — settings",
     "response": null
   },
   {
@@ -967,6 +1097,29 @@
     },
     "needs_body": false,
     "summary": "update a dataset's display fields",
+    "response": null
+  },
+  {
+    "id": "patch_orgs_by_org_datasets_by_ds_bindings_by_binding_id",
+    "method": "PATCH",
+    "path": "/v1/orgs/{org}/datasets/{ds}/bindings/{binding_id}",
+    "role": "admin",
+    "params": ["org", "ds", "binding_id"],
+    "body": {
+      "type": "object",
+      "properties": {
+        "read": {},
+        "cadence": { "type": "string" },
+        "result_kinds": { "type": "array", "items": { "type": "string" } },
+        "format": { "type": "string" },
+        "trigger": { "type": "string" },
+        "path_template": { "type": "string" }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "needs_body": false,
+    "summary": "change a binding's read spec, cadence or delivery settings",
     "response": null
   },
   {
@@ -1025,6 +1178,7 @@
       "type": "object",
       "properties": {
         "name": { "type": "string" },
+        "entity_type": { "type": "string" },
         "config_path": { "type": "string" },
         "env": { "type": "object", "additionalProperties": { "type": "string" } },
         "drop_root": { "type": "string" },
@@ -1064,17 +1218,32 @@
       "type": "object",
       "properties": {
         "name": { "type": "string" },
+        "provider": { "type": "string" },
+        "display_name": { "type": "string" },
+        "directions": { "type": "array", "items": { "type": "string" } },
+        "settings": {},
         "instance_url": { "type": "string" },
         "client_id": { "type": "string" },
         "client_secret": { "type": "string" },
         "auth_kind": { "type": "string" },
         "api_version": { "type": "string" }
       },
-      "required": ["name", "instance_url", "client_id", "client_secret"],
+      "required": ["name"],
       "additionalProperties": false
     },
     "needs_body": false,
-    "summary": "register a Salesforce connection",
+    "summary": "register a connection",
+    "response": null
+  },
+  {
+    "id": "post_orgs_by_org_connections_by_connection_id_test",
+    "method": "POST",
+    "path": "/v1/orgs/{org}/connections/{connection_id}/test",
+    "role": "admin",
+    "params": ["org", "connection_id"],
+    "body": null,
+    "needs_body": false,
+    "summary": "test a connection",
     "response": null
   },
   {
@@ -1128,13 +1297,25 @@
         "env": { "type": "object", "additionalProperties": { "type": "string" } },
         "drop_root": { "type": "string" },
         "s3_ingest_bucket": { "type": "string" },
-        "s3_ingest_prefix": { "type": "string" }
+        "s3_ingest_prefix": { "type": "string" },
+        "sample": { "type": "boolean" }
       },
       "required": ["name"],
       "additionalProperties": false
     },
     "needs_body": false,
     "summary": "create a dataset",
+    "response": null
+  },
+  {
+    "id": "post_orgs_by_org_datasets_by_ds_ai_review",
+    "method": "POST",
+    "path": "/v1/orgs/{org}/datasets/{ds}/ai-review",
+    "role": "admin",
+    "params": ["org", "ds"],
+    "body": null,
+    "needs_body": false,
+    "summary": "judge the dataset's grey band now",
     "response": null
   },
   {
@@ -1157,6 +1338,91 @@
     },
     "needs_body": false,
     "summary": "stage an always/never assertion on a pair",
+    "response": null
+  },
+  {
+    "id": "post_orgs_by_org_datasets_by_ds_bindings",
+    "method": "POST",
+    "path": "/v1/orgs/{org}/datasets/{ds}/bindings",
+    "role": "admin",
+    "params": ["org", "ds"],
+    "body": {
+      "type": "object",
+      "properties": {
+        "connection_id": { "type": "string" },
+        "direction": { "type": "string" },
+        "source": { "type": "string" },
+        "read": {},
+        "cadence": { "type": "string" },
+        "result_kinds": { "type": "array", "items": { "type": "string" } },
+        "format": { "type": "string" },
+        "trigger": { "type": "string" },
+        "path_template": { "type": "string" }
+      },
+      "required": ["connection_id", "direction"],
+      "additionalProperties": false
+    },
+    "needs_body": false,
+    "summary": "attach a connection to a dataset",
+    "response": null
+  },
+  {
+    "id": "post_orgs_by_org_datasets_by_ds_bindings_by_binding_id_deliveries",
+    "method": "POST",
+    "path": "/v1/orgs/{org}/datasets/{ds}/bindings/{binding_id}/deliveries",
+    "role": "steward",
+    "params": ["org", "ds", "binding_id"],
+    "body": {
+      "type": "object",
+      "properties": { "run_id": { "type": "string" } },
+      "required": [],
+      "additionalProperties": false
+    },
+    "needs_body": false,
+    "summary": "deliver a run to a destination now, or retry what failed",
+    "response": null
+  },
+  {
+    "id": "post_orgs_by_org_datasets_by_ds_config_draft",
+    "method": "POST",
+    "path": "/v1/orgs/{org}/datasets/{ds}/config/draft",
+    "role": "admin",
+    "params": ["org", "ds"],
+    "body": {
+      "type": "object",
+      "properties": { "instruction": { "type": "string" } },
+      "required": ["instruction"],
+      "additionalProperties": false
+    },
+    "needs_body": false,
+    "summary": "draft a config change from a sentence",
+    "response": null
+  },
+  {
+    "id": "post_orgs_by_org_datasets_by_ds_config_explain",
+    "method": "POST",
+    "path": "/v1/orgs/{org}/datasets/{ds}/config/explain",
+    "role": "viewer",
+    "params": ["org", "ds"],
+    "body": {
+      "type": "object",
+      "properties": { "block": { "type": "string" }, "rule": { "type": "string" } },
+      "required": ["block", "rule"],
+      "additionalProperties": false
+    },
+    "needs_body": false,
+    "summary": "explain one config rule in plain language",
+    "response": null
+  },
+  {
+    "id": "post_orgs_by_org_datasets_by_ds_config_starter",
+    "method": "POST",
+    "path": "/v1/orgs/{org}/datasets/{ds}/config/starter",
+    "role": "admin",
+    "params": ["org", "ds"],
+    "body": null,
+    "needs_body": false,
+    "summary": "propose a starting matching config for the dataset's mapped attributes",
     "response": null
   },
   {
@@ -1252,6 +1518,17 @@
     "body": { "type": "object" },
     "needs_body": false,
     "summary": "pull an sObject from Salesforce into this dataset",
+    "response": null
+  },
+  {
+    "id": "post_orgs_by_org_datasets_by_ds_golden_records_by_entity_id_enrich",
+    "method": "POST",
+    "path": "/v1/orgs/{org}/datasets/{ds}/golden-records/{entity_id}/enrich",
+    "role": "steward",
+    "params": ["org", "ds", "entity_id"],
+    "body": null,
+    "needs_body": false,
+    "summary": "propose fills and normalizations for one golden record",
     "response": null
   },
   {
@@ -1619,6 +1896,26 @@
     "response": null
   },
   {
+    "id": "post_orgs_by_org_datasets_by_ds_profile_explain",
+    "method": "POST",
+    "path": "/v1/orgs/{org}/datasets/{ds}/profile/explain",
+    "role": "viewer",
+    "params": ["org", "ds"],
+    "body": {
+      "type": "object",
+      "properties": {
+        "subject": { "type": "string" },
+        "source": { "type": "string" },
+        "tier": { "type": "integer" }
+      },
+      "required": ["subject", "tier"],
+      "additionalProperties": false
+    },
+    "needs_body": false,
+    "summary": "narrate a corpus stage's latest profile",
+    "response": null
+  },
+  {
     "id": "post_orgs_by_org_datasets_by_ds_records_delete",
     "method": "POST",
     "path": "/v1/orgs/{org}/datasets/{ds}/records/delete",
@@ -1866,6 +2163,17 @@
     "response": null
   },
   {
+    "id": "post_orgs_by_org_datasets_by_ds_reviews_by_review_id_recommend",
+    "method": "POST",
+    "path": "/v1/orgs/{org}/datasets/{ds}/reviews/{review_id}/recommend",
+    "role": "steward",
+    "params": ["org", "ds", "review_id"],
+    "body": null,
+    "needs_body": false,
+    "summary": "ask the model about one review pair",
+    "response": null
+  },
+  {
     "id": "post_orgs_by_org_datasets_by_ds_reviews_by_review_id_resolve",
     "method": "POST",
     "path": "/v1/orgs/{org}/datasets/{ds}/reviews/{review_id}/resolve",
@@ -1882,6 +2190,17 @@
     "response": null
   },
   {
+    "id": "post_orgs_by_org_datasets_by_ds_reviews_by_review_id_undo_ai",
+    "method": "POST",
+    "path": "/v1/orgs/{org}/datasets/{ds}/reviews/{review_id}/undo-ai",
+    "role": "steward",
+    "params": ["org", "ds", "review_id"],
+    "body": null,
+    "needs_body": false,
+    "summary": "undo a decision a model made on a review",
+    "response": null
+  },
+  {
     "id": "post_orgs_by_org_datasets_by_ds_schedules",
     "method": "POST",
     "path": "/v1/orgs/{org}/datasets/{ds}/schedules",
@@ -1895,6 +2214,91 @@
     },
     "needs_body": false,
     "summary": "create an API-sourced schedule",
+    "response": null
+  },
+  {
+    "id": "post_orgs_by_org_datasets_by_ds_source_analysis",
+    "method": "POST",
+    "path": "/v1/orgs/{org}/datasets/{ds}/source-analysis",
+    "role": "steward",
+    "params": ["org", "ds"],
+    "body": {
+      "type": "object",
+      "properties": {
+        "source": { "type": "string" },
+        "sample": {
+          "type": "object",
+          "properties": {
+            "row_count": { "type": "integer" },
+            "columns": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "name": { "type": "string" },
+                  "fill_rate": { "type": "number" },
+                  "distinct_ratio": { "type": "number" },
+                  "distinct_ratio_approx": { "type": "number" },
+                  "shapes": { "type": "array", "items": { "type": "string" } },
+                  "parses_as_integer": { "type": "number" },
+                  "parses_as_number": { "type": "number" },
+                  "parses_as_date": { "type": "number" },
+                  "parses_as_timestamp": { "type": "number" },
+                  "parses_as_boolean": { "type": "number" },
+                  "length_avg": { "type": "number" },
+                  "length_max": { "type": "integer" },
+                  "padded_share": { "type": "number" }
+                },
+                "required": ["name", "fill_rate"],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": ["row_count", "columns"],
+          "additionalProperties": false
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "needs_body": false,
+    "summary": "propose a source's record key, change time, mapping, grain fit and cleanup",
+    "response": null
+  },
+  {
+    "id": "post_orgs_by_org_datasets_by_ds_survivorship_preview",
+    "method": "POST",
+    "path": "/v1/orgs/{org}/datasets/{ds}/survivorship/preview",
+    "role": "steward",
+    "params": ["org", "ds"],
+    "body": {
+      "type": "object",
+      "properties": {
+        "yaml": { "type": "string" },
+        "sample": { "type": "integer" },
+        "entity_ids": { "type": "array", "items": { "type": "string" } }
+      },
+      "required": ["yaml"],
+      "additionalProperties": false
+    },
+    "needs_body": false,
+    "summary": "preview a draft's golden-record rules against real golden records",
+    "response": null
+  },
+  {
+    "id": "post_orgs_by_org_datasets_by_ds_survivorship_suggest",
+    "method": "POST",
+    "path": "/v1/orgs/{org}/datasets/{ds}/survivorship/suggest",
+    "role": "steward",
+    "params": ["org", "ds"],
+    "body": {
+      "type": "object",
+      "properties": { "yaml": { "type": "string" } },
+      "required": [],
+      "additionalProperties": false
+    },
+    "needs_body": false,
+    "summary": "suggest survivorship rules and a source trust order from each source's field quality",
     "response": null
   },
   {
@@ -1938,6 +2342,27 @@
     },
     "needs_body": false,
     "summary": "remove a tag from a subject",
+    "response": null
+  },
+  {
+    "id": "post_orgs_by_org_datasets_by_ds_transforms_preview",
+    "method": "POST",
+    "path": "/v1/orgs/{org}/datasets/{ds}/transforms/preview",
+    "role": "steward",
+    "params": ["org", "ds"],
+    "body": {
+      "type": "object",
+      "properties": {
+        "yaml": { "type": "string" },
+        "source": { "type": "string" },
+        "attribute": { "type": "string" },
+        "sample": { "type": "integer" }
+      },
+      "required": ["yaml", "source", "attribute"],
+      "additionalProperties": false
+    },
+    "needs_body": false,
+    "summary": "preview a draft's cleanse rules against a source's real raw values",
     "response": null
   },
   {
@@ -2063,13 +2488,34 @@
       "properties": {
         "url": { "type": "string" },
         "events": { "type": "array", "items": { "type": "string" } },
-        "secret": { "type": "string" }
+        "secret": { "type": "string" },
+        "dataset": { "type": "string" }
       },
       "required": ["url"],
       "additionalProperties": false
     },
     "needs_body": false,
     "summary": "register an outbound webhook",
+    "response": null
+  },
+  {
+    "id": "put_orgs_by_org_ai_settings",
+    "method": "PUT",
+    "path": "/v1/orgs/{org}/ai-settings",
+    "role": "admin",
+    "params": ["org"],
+    "body": {
+      "type": "object",
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "model": { "type": "string" },
+        "own_key": { "type": "boolean" }
+      },
+      "required": ["enabled"],
+      "additionalProperties": false
+    },
+    "needs_body": false,
+    "summary": "set the org's AI switch",
     "response": null
   },
   {

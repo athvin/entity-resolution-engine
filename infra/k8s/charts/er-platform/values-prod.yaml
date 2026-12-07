@@ -12,9 +12,6 @@
 # `developer: app` (the namespace) this resolves to er/prod/app/{erserver,erweb}.
 environment: prod
 
-web:
-  publicBaseUrl: "https://dupezero.com"
-
 # The daily cost roll-up (#667, #1331). Its IAM is envs/prod/cost-roll.tf on the
 # prod er-api Pod Identity role; its alarms watch ER/Cost with Environment=prod.
 # Set here rather than with --set so the cutover's full upgrade keeps it too.
@@ -36,6 +33,14 @@ erserver:
     from: "DupeZero <notifications@dupezero.com>"
     configurationSet: "er-prod"
     accountReplyTo: "support@dupezero.com"
+
+# The app's absolute origin (#1397). Prod has no Ingress, so the chart cannot
+# derive it: the public edge (envs/prod/edge.tf) serves dupezero.com through the
+# TargetGroupBinding below. Invite and reset links become absolute, and the
+# Google sign-in redirect URI is built from it — it must match the one
+# registered on the prod OAuth client byte for byte, so no trailing slash.
+web:
+  publicBaseUrl: https://dupezero.com
 
 # The edge lives here but its ARN does not — see the header. The deploy passes
 # `--set edge.targetGroupArn=…`; without it this renders no TargetGroupBinding

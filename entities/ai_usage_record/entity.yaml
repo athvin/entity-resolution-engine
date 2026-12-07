@@ -1,0 +1,72 @@
+kind: entity
+version: 1
+name: ai_usage_record
+relation: ai_usage_records
+description: "Model calls er-server made for a tenant, per job (or request), use and model (#1613, #1614): the meter for AI work er-server does. Every call is counted, an abstention included — a call that produced nothing usable still cost its tokens. Metering, not billing: there is no price here."
+key: [id]
+natural_key: [dataset_id, job_id, purpose, model]
+generate:
+  stores: [postgres]
+  languages: [rust]
+columns:
+  - name: id
+    type: varchar
+    nullable: false
+    description: "UUIDv7, minted by the application."
+  - name: org_id
+    type: varchar
+    nullable: false
+    references: { relation: orgs, column: id }
+    description: "The tenant the calls were made for."
+  - name: dataset_id
+    type: varchar
+    nullable: false
+    references: { relation: datasets, column: id }
+    description: "The dataset the calls were about."
+  - name: job_id
+    type: varchar
+    nullable: false
+    description: "The job that made them, or `request:<id>` for calls a person's request made directly (a source analysis, a survivorship suggestion), so each request is its own row."
+  - name: purpose
+    type: varchar
+    nullable: false
+    accepted_values: [review_adjudicate, source_analysis, survivorship_suggest, config_explain, config_author, profile_narrative, enrich]
+    description: "What the calls were for. Closed: a use nobody records is a line on a usage panel that always reads zero. Widening it on a live store needs a fixup (`0008_ai_usage_purposes` is the pattern): the reconciler does not compare CHECK constraints."
+  - name: model
+    type: varchar
+    nullable: false
+    description: "The model asked."
+  - name: calls
+    type: bigint
+    nullable: false
+    description: "Calls that reached the API, answered or not."
+  - name: abstentions
+    type: bigint
+    nullable: false
+    description: "Of those, the calls that produced no verdict (refused, truncated, unusable)."
+  - name: input_tokens
+    type: bigint
+    nullable: false
+    description: "Input tokens across the calls."
+  - name: output_tokens
+    type: bigint
+    nullable: false
+    description: "Output tokens across the calls."
+  - name: created_at
+    type: timestamp
+    nullable: false
+    default: "now()"
+    volatile: true
+    description: "When the calls were recorded."
+  - name: updated_at
+    type: timestamp
+    nullable: false
+    default: "now()"
+    volatile: true
+    description: "When the row last changed."
+indexes:
+  - name: ai_usage_records_job_purpose_model
+    columns: [dataset_id, job_id, purpose, model]
+    unique: true
+  - name: ai_usage_records_org_recent
+    columns: [org_id, created_at]

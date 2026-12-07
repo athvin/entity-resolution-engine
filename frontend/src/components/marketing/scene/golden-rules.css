@@ -1,0 +1,441 @@
+/* /features/golden-records' rule desk (golden-rules.tsx). Grayscale: the
+   chosen rule is carried by weight and a solid border, a losing value by a
+   strike, the winner by a tick of words ("wins"), and the accent marks only
+   what is held while dragging and the config lines a choice changed.
+
+   Its height never changes: every field row has the same structure in every
+   state, the candidates reserve their line, the suggestion draws its two
+   parts in every state, and the golden record's values swap in place. Motion
+   is the house rise-in on a value that changed. */
+
+.rules-desk {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+  gap: 24px;
+  align-items: start;
+  margin-top: 28px;
+  color: var(--foreground);
+}
+@media (max-width: 900px) {
+  .rules-desk {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.rules-main,
+.rules-side,
+.rules-fields {
+  display: grid;
+  gap: 14px;
+}
+.rules-title {
+  display: grid;
+  gap: 2px;
+  margin: 0 0 8px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.rules-title span {
+  color: var(--muted-foreground);
+  font-size: 12px;
+  font-weight: 400;
+}
+
+/* ── Trust order ──────────────────────────────────────────────────────── */
+
+.rules-trust {
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--card);
+}
+.rules-sources {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.rules-source {
+  display: grid;
+  grid-template-columns: auto auto auto minmax(0, 1fr) auto auto;
+  gap: 10px;
+  align-items: center;
+  min-height: 48px;
+  padding: 0 4px 0 8px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--background);
+  cursor: grab;
+  touch-action: manipulation;
+  user-select: none;
+}
+.rules-sources[data-dragging] .rules-source {
+  cursor: grabbing;
+}
+.rules-source[data-held="true"] {
+  border-color: var(--brand);
+  box-shadow: inset 0 0 0 1px var(--brand);
+}
+.rules-grip {
+  width: 16px;
+  height: 16px;
+  color: var(--muted-foreground);
+}
+.rules-rank {
+  width: 1.4em;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 600;
+  text-align: center;
+}
+.rules-source-name {
+  font-size: 14px;
+  font-weight: 500;
+}
+.rules-move {
+  display: grid;
+  width: 44px;
+  height: 44px;
+  place-items: center;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--foreground);
+  cursor: pointer;
+}
+.rules-move svg {
+  width: 16px;
+  height: 16px;
+}
+.rules-move:disabled {
+  color: var(--muted-foreground);
+  cursor: default;
+  opacity: 0.5;
+}
+.rules-move:focus-visible,
+.rules-option input:focus-visible + label {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+/* ── Field rules ──────────────────────────────────────────────────────── */
+
+.rules-field {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+  margin: 0;
+  padding: 12px 16px 14px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--card);
+}
+.rules-field legend {
+  float: left;
+  width: 100%;
+  margin-bottom: 2px;
+  padding: 0;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+.rules-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.rules-option {
+  position: relative;
+}
+/* The native radio stays in the tab order and the tree; its label is drawn. */
+.rules-option input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+}
+.rules-option label {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 14px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  font-size: 12px;
+  cursor: pointer;
+  transition: border-color var(--duration-fast) ease-out;
+}
+.rules-option input:checked + label {
+  border-color: var(--foreground);
+  background: var(--muted);
+  font-weight: 600;
+}
+.rules-candidates {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+/* Each source's value: its mark and the verdict above, the value below in
+   two reserved lines, so a long address is read whole and nothing moves. */
+.rules-candidates li {
+  display: grid;
+  grid-template-areas:
+    "mark verdict"
+    "value value";
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 4px 6px;
+  align-items: center;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  font-size: 12px;
+}
+.rules-candidates .dz-record-mark {
+  grid-area: mark;
+}
+.rules-candidates li[data-winner="true"] {
+  border-color: var(--foreground);
+  font-weight: 600;
+}
+.rules-value {
+  grid-area: value;
+  min-height: 2.7em;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+/* Losing values are struck through, never dimmed (marks.tsx). */
+.rules-candidates li[data-won="false"] .rules-value {
+  text-decoration: line-through;
+}
+.rules-verdict {
+  grid-area: verdict;
+  justify-self: end;
+  color: var(--muted-foreground);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+.rules-candidates li[data-winner="true"] .rules-verdict {
+  color: var(--foreground);
+}
+@media (max-width: 600px) {
+  .rules-candidates {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  /* One column is wide enough for any value on one line. */
+  .rules-candidates li {
+    grid-template-areas: "mark value verdict";
+    grid-template-columns: auto minmax(0, 1fr) auto;
+  }
+  .rules-value {
+    min-height: 0;
+  }
+}
+
+/* ── The record, the status line, the API call ────────────────────────── */
+
+.scene-golden.rules-golden {
+  width: 100%;
+}
+/* On the inverted record a mark is drawn in the record's own ink, unfilled. */
+.rules-golden .dz-record-mark {
+  color: inherit;
+}
+.rules-golden .dz-record-mark circle {
+  fill: none;
+}
+.rules-golden-value {
+  display: inline-block;
+  animation: rise-in var(--duration-base) var(--motion-ease-emphasized) both;
+}
+/* Two lines reserved, so a longer rule never grows the record. */
+.rules-golden-from {
+  display: block;
+  height: 3.1em;
+  overflow: hidden;
+  line-height: 1.4;
+}
+.rules-golden-from .dz-record-mark {
+  display: inline-block;
+  margin-right: 5px;
+  vertical-align: -2px;
+}
+.rules-status {
+  min-height: 6em;
+  margin: 0;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.5;
+}
+.rules-reset {
+  justify-self: start;
+}
+.rules-api {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--card);
+}
+.rules-api figcaption {
+  display: grid;
+  gap: 2px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.rules-api figcaption span {
+  color: var(--muted-foreground);
+  font-size: 12px;
+  font-weight: 400;
+}
+.rules-api-scroll {
+  overflow-x: auto;
+}
+.rules-api-scroll:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+.rules-api pre {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.55;
+}
+.rules-api-line {
+  display: block;
+  padding-left: 8px;
+  border-left: 2px solid transparent;
+  white-space: pre;
+}
+.rules-api-line[data-kind="request"] {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.rules-api-line[data-elided="true"] {
+  color: var(--muted-foreground);
+}
+/* A line the visitor's choices changed, beside the page's own rules. */
+.rules-api-line[data-changed="true"] {
+  border-left-color: var(--brand);
+}
+
+/* ── The suggestion (#1617) ───────────────────────────────────────────── */
+
+/* Across the top of the desk, so Accept sits just above the golden record it
+   changes. Two parts in every state (what each will hold before it is asked,
+   then the answer), each a fixed cell that reserves its longest content, so
+   asking and accepting move nothing below. An accepted part says so in words
+   ("In your draft") beside a tick, and takes the foreground border. */
+.rules-suggest {
+  display: grid;
+  grid-column: 1 / -1;
+  gap: 12px;
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--card);
+}
+.rules-suggest-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  align-items: start;
+  justify-content: space-between;
+}
+.rules-suggest-head .rules-title {
+  margin: 0;
+}
+.rules-suggest-parts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.rules-suggest-part {
+  display: grid;
+  grid-template-rows: auto auto 1fr;
+  gap: 6px;
+  /* The answered part's height on desktop, the taller of the two. */
+  min-height: 11rem;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.rules-suggest[data-state="idle"] .rules-suggest-part {
+  border-style: dashed;
+}
+.rules-suggest-part[data-accepted="true"] {
+  border-color: var(--foreground);
+}
+.rules-suggest-row {
+  display: flex;
+  min-height: 44px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.rules-suggest-diff,
+.rules-suggest-order {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  color: var(--muted-foreground);
+  font-size: 12px;
+  list-style: none;
+}
+.rules-suggest-chain,
+.rules-suggest-order code {
+  color: var(--foreground);
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+.rules-suggest-order li {
+  color: var(--foreground);
+  font-variant-numeric: tabular-nums;
+}
+.rules-suggest-now,
+.rules-suggest-idle {
+  color: var(--muted-foreground);
+  font-size: 12px;
+}
+.rules-suggest-done {
+  display: inline-flex;
+  min-height: 44px;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  font-weight: 600;
+}
+.rules-suggest-done svg {
+  width: 14px;
+  height: 14px;
+}
+.rules-suggest-reason,
+.rules-suggest-source {
+  margin: 0;
+  color: var(--muted-foreground);
+  font-size: 12px;
+}
+@media (max-width: 900px) {
+  .rules-suggest-parts {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  /* Stacked, each part reserves the trust order's answer on a 360px phone. */
+  .rules-suggest-part {
+    min-height: 13rem;
+  }
+}

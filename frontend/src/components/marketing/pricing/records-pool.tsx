@@ -4,6 +4,7 @@ import { formatRecords, tierFor } from "@/lib/pricing/calculator";
 import { PRICING_CONFIG as CONFIG } from "@/lib/pricing/config";
 
 import { ScenePlayback } from "../scene/scene-playback";
+import { rulerPosition } from "./ruler";
 import "../scene/scene.css";
 import "./records-pool.css";
 
@@ -20,18 +21,7 @@ export const POOL_SOURCES = [
 
 export const POOL_TOTAL = POOL_SOURCES.reduce((sum, source) => sum + source.records, 0);
 
-/**
- * Where a record count sits on a ruler of equal-width tiers: the tier's index
- * plus how far into that tier it is, as a share of the whole ruler.
- */
-export function rulerPosition(records: number): number {
-  const tiers = CONFIG.tiers;
-  const index = tiers.findIndex((tier) => records <= tier.maxRecords);
-  if (index < 0) return 1;
-  const floor = index === 0 ? 0 : (tiers[index - 1]?.maxRecords ?? 0);
-  const within = (records - floor) / ((tiers[index]?.maxRecords ?? records) - floor);
-  return (index + within) / tiers.length;
-}
+export { rulerPosition };
 
 /**
  * /pricing's opening figure for the records-only rule: three systems' bars

@@ -49,6 +49,7 @@ export const CANONICAL_ORIGIN = "https://dupezero.com";
 export const MARKETING_PATHS: readonly string[] = [
   "/",
   "/product",
+  "/features/data-prep",
   "/features/matching",
   "/features/review",
   "/features/golden-records",
@@ -88,7 +89,12 @@ export const MARKETING_PATHS: readonly string[] = [
  * product's verified data handling but have not been reviewed by counsel, so
  * they stay out of search until they are.
  */
-export const MARKETING_UNLISTED_PATHS: readonly string[] = ["/legal/privacy", "/legal/terms"];
+export const MARKETING_UNLISTED_PATHS: readonly string[] = [
+  "/legal/privacy",
+  "/legal/terms",
+  "/legal/cookies",
+  "/legal/refunds",
+];
 
 /**
  * Paths the proxy must let through unauthenticated for the marketing surface to

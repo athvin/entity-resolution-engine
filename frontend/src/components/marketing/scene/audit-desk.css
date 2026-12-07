@@ -340,8 +340,15 @@
   animation: audit-rise var(--duration-slow) var(--audit-ease) 1950ms both;
 }
 
-/* ── 2. Your call ──────────────────────────────────────────────────────── */
+/* ── 2. Your calls ─────────────────────────────────────────────────────── */
 
+.audit-queue-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+  align-items: center;
+  justify-content: space-between;
+}
 .audit-queue {
   display: flex;
   flex-wrap: wrap;
@@ -350,208 +357,374 @@
   margin: 0;
   font-size: 12px;
 }
-.audit-queue-score {
-  margin-left: auto;
-  font-family: var(--font-mono);
-}
-.audit-pair {
-  position: relative;
-  display: grid;
+/* The switch. Its words are in the server render and a button lies over each
+   once hydrated, so nothing in the row is swapped. The current position is
+   inverted, as the rail's current step is. */
+.audit-mode {
+  display: inline-grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 14px;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--border);
+  border-radius: 11px;
 }
-.audit-slot {
+.audit-mode-option {
   position: relative;
-  display: grid;
-  min-width: 0;
-}
-.audit-pair .scene-record {
-  position: relative;
-  width: auto;
-}
-/* Stacking, top to bottom: the Salesforce card, the API card, then the plate
-   a match uncovers, so a matched API record slides under Salesforce and the
-   entity it joined is what is left. Every layer is opaque. */
-.audit-pair [data-card="salesforce"] {
-  z-index: 2;
-}
-.audit-pair [data-card="api"] {
-  z-index: 1;
-}
-.audit-result {
-  position: absolute;
-  inset: 0;
-  z-index: 0;
-  display: grid;
-  gap: 6px;
-  align-content: center;
-  padding: 14px 16px;
-  border-radius: 12px;
-  background: var(--foreground);
-  color: var(--background);
-  font-size: 12px;
-  line-height: 1.4;
-  visibility: hidden;
-}
-.audit-result strong {
-  font-size: 18px;
-  font-weight: 600;
-  line-height: 1.2;
-}
-.audit-result-rule {
-  font-family: var(--font-mono);
-  font-size: 11px;
-}
-.audit-tag {
-  position: absolute;
-  top: 10px;
-  right: 10px;
-  z-index: 3;
-  padding: 2px 8px;
-  border: 1px solid var(--foreground);
-  border-radius: 999px;
-  background: var(--card);
-  font-family: var(--font-mono);
-  font-size: 11px;
-  visibility: hidden;
-}
-.audit-pair-rule {
-  position: absolute;
-  top: 50%;
-  left: 50%;
-  z-index: 3;
   display: grid;
   place-items: center;
-  width: 30px;
-  height: 30px;
-  border: 1.5px solid var(--foreground);
-  border-radius: 50%;
-  background: var(--card);
-  font-size: 15px;
-  line-height: 1;
-  translate: -50% -50%;
-  visibility: hidden;
-}
-.audit-call-grid {
-  display: grid;
-  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
-  gap: 20px;
-  align-items: start;
-}
-.audit-evidence {
-  display: grid;
-  gap: 9px;
-}
-.audit-verdict {
-  display: grid;
-  gap: 12px;
-}
-.audit-call-scale {
-  padding-top: 26px;
-}
-.audit-ask [data-length="short"] {
-  display: none;
-}
-.audit-explain {
-  margin: 0;
-  font-size: 13px;
-  line-height: 1.5;
-}
-.audit-decide {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  align-items: center;
-  min-height: 44px;
-}
-.audit-decide .audit-ask {
-  padding-inline: 8px;
-  font-size: 12px;
-  text-decoration: underline;
-  text-underline-offset: 4px;
-}
-.audit-written {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  margin: 0;
+  min-height: 38px;
+  padding: 0 14px;
+  border-radius: 8px;
   font-size: 13px;
   font-weight: 500;
+  white-space: nowrap;
+  transition:
+    background-color var(--duration-base) var(--audit-ease),
+    color var(--duration-base) var(--audit-ease);
 }
-.audit-written svg {
-  width: 16px;
-  height: 16px;
+.audit-mode-option[data-on="true"] {
+  background: var(--foreground);
+  color: var(--background);
 }
-.audit-advice {
+.audit-mode-hit {
+  position: absolute;
+  inset: 0;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  cursor: pointer;
+}
+@media (hover: hover) and (pointer: fine) {
+  .audit-mode-option[data-on="false"]:has(.audit-mode-hit:hover) {
+    background: var(--accent);
+  }
+}
+.audit-queue-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(190px, 0.62fr);
+  gap: 18px;
+  align-items: start;
+}
+.audit-queue-main {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+
+/* The stack: every pair in one cell, the waiting ones stepped back behind the
+   top so their edges show, and a decided one leaving toward its rule. Every
+   card is opaque, so the ones behind never show through. */
+.audit-stack {
+  display: grid;
+  padding-bottom: 20px;
+}
+.audit-stack > * {
+  grid-area: 1 / 1;
+  min-width: 0;
+}
+.audit-stack-card {
+  z-index: calc(3 - var(--depth));
+  display: grid;
+  transform: translateY(calc(var(--depth) * 10px)) scale(calc(1 - var(--depth) * 0.04));
+  transform-origin: 50% 100%;
+  transition:
+    transform var(--duration-slow) var(--audit-ease),
+    opacity var(--duration-base) var(--audit-ease),
+    visibility 0s;
+}
+.audit-stack-card[data-gone] {
+  z-index: 4;
+  opacity: 0;
+  visibility: hidden;
+  transform: translateX(72px);
+  transition:
+    transform var(--duration-slow) var(--audit-ease),
+    opacity var(--duration-slow) var(--audit-ease),
+    visibility 0s linear var(--duration-slow);
+}
+.audit-stack-face {
+  display: grid;
+  gap: 12px;
+  align-content: start;
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--card);
+}
+.audit-stack-card[data-depth="0"] .audit-stack-face {
+  border-color: var(--foreground);
+}
+.audit-pair-meta {
+  display: flex;
+  gap: 10px;
+  align-items: baseline;
   margin: 0;
-  padding: 10px 12px;
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+.audit-pair-score {
+  flex: none;
+  padding: 1px 7px;
+  border: 1px solid var(--foreground);
+  border-radius: 6px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.audit-pair-records {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.audit-pair-records li {
+  display: grid;
+  grid-template-columns: minmax(64px, 84px) minmax(0, 1.25fr) minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: baseline;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  font-size: 12.5px;
+}
+.audit-pair-records strong {
+  font-size: 14px;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+.audit-pair-source {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+.audit-pair-detail {
+  overflow-wrap: anywhere;
+}
+.audit-pair-entity {
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+/* The readings of a pair share one cell: what its score means with AI off,
+   the AI's answer with it on, and (held invisibly) the longer wording an
+   undone answer takes. The pair AI is not sure about is dashed. */
+.audit-why {
+  display: grid;
+}
+.audit-why > p {
+  display: grid;
+  grid-area: 1 / 1;
+  gap: 4px;
+  align-content: start;
+  margin: 0;
+  padding: 8px 12px;
   border-left: 2px solid var(--foreground);
   font-size: 12.5px;
   line-height: 1.5;
 }
-.audit-advice small {
-  display: block;
-  margin-top: 4px;
+.audit-why > p[aria-hidden="true"] {
+  visibility: hidden;
+}
+.audit-why strong {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  font-weight: 500;
+}
+.audit-why [data-verdict="unsure"] {
+  border-left-style: dashed;
+}
+.audit-clear {
+  display: grid;
+  gap: 6px;
+  align-content: center;
+  justify-items: start;
+  padding: 16px 18px;
+  border: 1.5px dashed var(--foreground);
+  border-radius: 12px;
+  font-size: 13px;
+  line-height: 1.45;
+}
+.audit-clear[aria-hidden="true"] {
+  visibility: hidden;
+}
+.audit-clear svg {
+  width: 20px;
+  height: 20px;
+}
+.audit-clear strong {
+  font-size: 17px;
+  font-weight: 600;
+}
+/* The two calls: large, side by side, under the pair they decide. */
+.audit-calls {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  min-height: 52px;
+}
+.audit-calls .audit-call-button {
+  min-height: 52px;
+  border-color: var(--foreground);
+  font-size: 15px;
+}
+.audit-calls .audit-call-button svg {
+  width: 18px;
+  height: 18px;
+}
+.audit-calls .audit-call-button[aria-disabled="true"] {
+  cursor: default;
+  opacity: 0.5;
+}
+.audit-assist {
+  display: grid;
+  min-height: 44px;
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+.audit-assist > * {
+  grid-area: 1 / 1;
+  align-self: center;
+  margin: 0;
+}
+.audit-assist > [aria-hidden="true"] {
+  visibility: hidden;
+}
+.audit-assist > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  align-items: center;
+}
+/* The policy's floor, in the slot the old control had, at its height: a
+   setting read out, so dashed rather than drawn as a button. */
+.audit-floor {
+  display: inline-flex;
+  gap: 8px;
+  align-items: center;
+  height: 44px;
+  padding: 0 14px;
+  border: 1px dashed var(--foreground);
+  border-radius: 8px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.audit-floor svg {
+  width: 16px;
+  height: 16px;
+}
+.audit-assist strong {
+  font-weight: 500;
+}
+/* Beside the queue: how many entities its records make, and the rules the
+   calls wrote, one slot per pair so nothing moves as they fill. */
+.audit-ledger {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+}
+.audit-count {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 4px 10px;
+  align-items: baseline;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+.audit-count .audit-kicker {
+  grid-column: 1 / -1;
+}
+.audit-count-value {
+  font-size: 32px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+.audit-count span {
+  font-size: 12px;
+}
+.audit-ledger-rules {
+  display: grid;
+  gap: 8px;
+}
+.audit-ledger-rules ul {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+/* A slot's first line keeps the take-back's height and room beside it,
+   whether or not the button is there, so every state wraps the same way. The
+   longest thing a slot can say sits invisibly in the same cell. */
+.audit-ledger-rules li {
+  position: relative;
+  display: grid;
+  padding: 0 4px 8px 12px;
+  border: 1px dashed var(--border);
+  border-radius: 10px;
+  font-size: 12px;
+  line-height: 1.4;
+}
+.audit-ledger-rules li[data-made] {
+  border-style: solid;
+  border-color: var(--foreground);
+}
+.audit-ledger-rules li > span {
+  display: grid;
+  grid-area: 1 / 1;
+  align-content: start;
+}
+.audit-slot-head {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  padding-right: 96px;
+}
+.audit-slot-ghost {
+  visibility: hidden;
+}
+.audit-ledger-rules small {
   font-size: 11px;
 }
-
-[data-active="true"] .audit-card[data-card="salesforce"] {
-  animation: audit-from-left var(--duration-slow) var(--audit-ease) both;
-}
-[data-active="true"] .audit-card[data-card="api"] {
-  animation: audit-from-right var(--duration-slow) var(--audit-ease) 80ms both;
-}
-[data-active="true"] .audit-evidence .scene-evidence-bar {
-  animation: bar-grow var(--duration-deliberate) var(--audit-ease) 400ms both;
-}
-[data-active="true"] .audit-evidence .scene-evidence:nth-child(2) .scene-evidence-bar {
-  animation-delay: 490ms;
-}
-[data-active="true"] .audit-evidence .scene-evidence:nth-child(3) .scene-evidence-bar {
-  animation-delay: 580ms;
-}
-[data-active="true"] .audit-evidence .scene-evidence:nth-child(4) .scene-evidence-bar {
-  animation-delay: 670ms;
-}
-[data-active="true"] .audit-evidence .scene-evidence:nth-child(5) .scene-evidence-bar {
-  animation-delay: 760ms;
-}
-[data-active="true"] .audit-call-scale .scene-scale-marker {
-  animation: audit-marker 900ms var(--audit-ease) 700ms both;
-}
-[data-active="true"] .audit-explain {
-  animation: audit-rise var(--duration-slow) var(--audit-ease) 1300ms both;
-}
-[data-active="true"] .audit-decide > * {
-  animation: audit-rise var(--duration-base) var(--audit-ease) 1500ms both;
+.audit-ledger-rules .audit-takeback {
+  position: absolute;
+  top: 0;
+  right: 4px;
+  height: 44px;
+  padding-inline: 8px;
+  font-size: 12px;
 }
 
-[data-scene="called"] .audit-written {
-  animation: audit-rise var(--duration-base) var(--audit-ease) 200ms both;
+[data-active="true"] .audit-queue-head {
+  animation: audit-rise var(--duration-slow) var(--audit-ease) both;
 }
-/* Matched: the API record folds under the Salesforce card and uncovers the
-   entity it joined. */
-[data-scene="called"][data-decision="match"] .audit-result {
-  visibility: visible;
+[data-active="true"] .audit-stack-face {
+  animation: audit-from-right var(--duration-slow) var(--audit-ease)
+    calc(200ms + var(--depth) * 90ms) both;
 }
-[data-scene="called"][data-decision="match"] .audit-card[data-card="api"] {
-  animation: audit-fold var(--duration-deliberate) var(--audit-ease) 250ms both;
+[data-active="true"] .audit-ledger {
+  animation: audit-rise var(--duration-slow) var(--audit-ease) 500ms both;
 }
-/* Kept apart: a never-match rule lands between them, and each keeps its own entity. */
-[data-scene="called"][data-decision="apart"] :is(.audit-pair-rule, .audit-tag) {
-  visibility: visible;
+[data-active="true"] :is(.audit-calls, .audit-assist) {
+  animation: audit-rise var(--duration-base) var(--audit-ease) 800ms both;
 }
-[data-scene="called"][data-decision="apart"] .audit-pair-rule {
-  animation: scale-in var(--duration-slow) var(--audit-ease) 250ms both;
+/* Each call writes its rule where the visitor can see it land, and the count
+   it changed arrives with it. Turning AI on brings its answers in. */
+.audit-slot-rule {
+  animation: lift-in var(--duration-slow) var(--audit-ease) 120ms both;
 }
-[data-scene="called"][data-decision="apart"] .audit-tag {
-  animation: scale-in var(--duration-slow) var(--audit-ease) 650ms both;
+.audit-count-value {
+  animation: audit-tick var(--duration-slow) var(--audit-ease) 120ms both;
 }
-[data-scene="called"][data-decision="apart"] .audit-card[data-card="salesforce"] {
-  animation: audit-part-left var(--duration-slow) var(--audit-ease) 150ms both;
+.audit-desk[data-mode="ai"] .audit-why [data-for="ai"],
+.audit-desk[data-mode="you"] .audit-why [data-for="you"],
+.audit-desk[data-mode="ai"] .audit-assist [data-for="ai"] {
+  animation: audit-rise var(--duration-base) var(--audit-ease) both;
 }
-[data-scene="called"][data-decision="apart"] .audit-card[data-card="api"] {
-  animation: audit-part-right var(--duration-slow) var(--audit-ease) 150ms both;
+[data-scene="called"] .audit-clear {
+  animation: scale-in var(--duration-slow) var(--audit-ease) 200ms both;
 }
 
 /* ── 3. Unmerge ────────────────────────────────────────────────────────── */
@@ -968,7 +1141,9 @@
 }
 
 /* "Play it for me" presses the control it is about to use, at the end of its moment. */
-.audit-desk[data-press="match"] [data-press-target="match"],
+.audit-desk[data-press="ai"] [data-press-target="ai"],
+.audit-desk[data-press="merge"] [data-press-target="merge"],
+.audit-desk[data-press="apart"] [data-press-target="apart"],
 .audit-desk[data-press="tick"] [data-press-target="tick"],
 .audit-desk[data-press="unmerge"] [data-press-target="unmerge"] {
   animation: audit-press 320ms var(--audit-ease) calc(var(--audit-segment) - 340ms) both;
@@ -986,36 +1161,16 @@
     transform: translateY(8px);
   }
 }
-@keyframes audit-from-left {
-  from {
-    opacity: 0;
-    transform: translateX(-24px);
-  }
-}
 @keyframes audit-from-right {
   from {
     opacity: 0;
     transform: translateX(24px);
   }
 }
-@keyframes audit-marker {
+@keyframes audit-tick {
   from {
-    transform: translateX(0);
-  }
-}
-@keyframes audit-fold {
-  to {
-    transform: translateX(calc(-100% - 14px)) scale(0.96);
-  }
-}
-@keyframes audit-part-left {
-  to {
-    transform: translateX(-6px);
-  }
-}
-@keyframes audit-part-right {
-  to {
-    transform: translateX(6px);
+    opacity: 0;
+    transform: translateY(-10px);
   }
 }
 @keyframes audit-peel {
@@ -1081,53 +1236,106 @@
     gap: 10px;
     padding: 0;
   }
-  .audit-ask [data-length="long"] {
-    display: none;
-  }
-  .audit-ask [data-length="short"] {
-    display: inline;
-  }
   .audit-zone-callout {
     font-size: 10.5px;
   }
-  .audit-pair {
-    gap: 10px;
+  /* A phone's queue: the count and the switch share a row, a record is one
+     line, and the rule list drops to one line and a credit per pair, so the
+     two calls sit on the first screen (iPhone 15: 659px), clear of the
+     floating next-chapter button. */
+  .audit-queue-head {
+    flex-wrap: nowrap;
+    gap: 8px;
   }
-  .audit-pair .scene-record {
-    padding: 12px;
-  }
-  .audit-pair .scene-record-title {
-    font-size: 14px;
-  }
-  .audit-pair :is([data-field="Account"], [data-field="Email"]) {
+  .audit-queue strong {
     display: none;
   }
-  .audit-pair .scene-record-fields > div {
+  .audit-queue-count {
+    white-space: nowrap;
+  }
+  .audit-mode-option {
+    min-height: 40px;
+    padding: 0 10px;
+  }
+  .audit-queue-grid {
     grid-template-columns: minmax(0, 1fr);
-    gap: 0;
+    gap: 12px;
   }
-  .audit-call-grid {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 14px;
+  .audit-stack {
+    padding-bottom: 16px;
   }
-  /* On a phone the score, its sentence and the decision come before the
-     evidence, so the call is on the first screen (iPhone 15: 659px) and clear
-     of the floating next-chapter button; the bars follow as the reasons. */
-  .audit-verdict {
-    order: -1;
+  .audit-stack-face {
+    gap: 10px;
+    padding: 12px;
   }
-  .audit-evidence {
+  .audit-stack-card {
+    transform: translateY(calc(var(--depth) * 8px)) scale(calc(1 - var(--depth) * 0.04));
+  }
+  /* A record is its source and name; the line above says what differs. */
+  .audit-pair-records li {
+    grid-template-columns: 80px minmax(0, 1fr);
+    gap: 8px;
+    padding: 6px 10px;
+  }
+  .audit-pair-records strong {
+    font-size: 13.5px;
+  }
+  .audit-pair-detail,
+  .audit-pair-entity {
+    display: none;
+  }
+  .audit-why > p {
+    padding: 6px 10px;
+    font-size: 12px;
+  }
+  .audit-confident {
+    display: none;
+  }
+  .audit-calls .audit-call-button {
+    padding-inline: 10px;
+  }
+  .audit-count {
+    grid-template-columns: auto auto minmax(0, 1fr);
+    align-items: center;
+    padding: 8px 12px;
+  }
+  .audit-count .audit-kicker {
+    grid-column: auto;
+  }
+  .audit-count-value {
+    font-size: 24px;
+  }
+  .audit-ledger {
+    gap: 10px;
+  }
+  .audit-ledger-rules ul {
     gap: 6px;
   }
-  .audit-evidence .scene-evidence {
-    grid-template-areas: "label track weight";
-    grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr) 34px;
+  .audit-ledger-rules li {
+    padding: 5px 52px 5px 12px;
+  }
+  .audit-ledger-rules li > span {
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 0 8px;
     align-items: center;
   }
-  .audit-evidence .scene-evidence-weight {
-    text-align: right;
+  .audit-slot-head {
+    min-height: 0;
+    padding-right: 0;
   }
-  .audit-evidence .scene-evidence-label small {
+  .audit-ledger-rules small {
+    grid-column: 1 / -1;
+  }
+  .audit-slot-link {
+    display: none;
+  }
+  .audit-ledger-rules .audit-takeback {
+    top: 50%;
+    width: 44px;
+    padding: 0;
+    translate: 0 -50%;
+  }
+  .audit-ledger-rules .audit-takeback span {
     display: none;
   }
   .audit-record-grid {
@@ -1189,13 +1397,5 @@
   }
   .audit-next-outcome {
     grid-column: 1 / -1;
-  }
-}
-
-/* Wide stages put the scale in a narrow column, where its three zone names
-   would run together; the sentence under it says the same thing. */
-@container audit (min-width: 721px) {
-  .audit-call-scale .scene-scale-labels {
-    display: none;
   }
 }

@@ -1,0 +1,9 @@
+kind: statement
+operation: read
+mode: full
+description: "The model's judgement of one review, if it made one: whether a settle already recorded this pair, and what a person sees beside the pair."
+params:
+  - { name: org_id, type: varchar }
+  - { name: dataset_id, type: varchar }
+  - { name: review_id, type: varchar }
+returns: entity

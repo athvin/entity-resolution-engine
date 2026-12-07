@@ -1,8 +1,14 @@
+import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
 
 import { CHAPTERS } from "../../src/components/marketing/chapters";
 import { framesSettled } from "./helpers";
 import { recordAnimations, seenAnimations } from "./motion";
+
+// macOS WebKit uses Option-Tab to include links and buttons in keyboard navigation.
+function nextControlKey(browserName: string) {
+  return browserName === "webkit" && process.platform === "darwin" ? "Alt+Tab" : "Tab";
+}
 
 test.describe("marketing scenes and cuts", () => {
   // The next-chapter button walks CHAPTERS, and a section the list forgets is
@@ -74,6 +80,89 @@ test.describe("marketing scenes and cuts", () => {
           ).length,
     );
     expect(running).toBe(0);
+  });
+});
+
+// #1621: a reader who went from home to Product › Overview saw the old page
+// for about half a second. Measured on a production build: the click commits
+// in ~70 ms once the page is prefetched, and then the cut itself held the old
+// page's picture for 150 ms and the new one back for another 150 ms before a
+// 380 ms rise. These hold the three parts of the fix: pages are fetched on
+// intent, the menu shuts on the click, and the old picture is gone on commit.
+test.describe("a navigation from the header is clean (#1621)", () => {
+  test.skip(({ isMobile }) => isMobile, "the header's dropdowns are the desktop nav");
+
+  test("pointing at a dropdown fetches the pages it lists, before it opens", async ({ page }) => {
+    await page.goto("/pricing");
+    const prefetched = page.waitForRequest(
+      (request) =>
+        new URL(request.url()).pathname.startsWith("/solutions/") &&
+        request.headers()["next-router-prefetch"] !== undefined,
+      { timeout: 5_000 },
+    );
+    await page.getByTestId("marketing-nav-solutions").hover();
+    await prefetched;
+    await expect(page.getByTestId("marketing-nav-solutions-panel")).toBeHidden();
+  });
+
+  test("the menu shuts on the click, not when the next page arrives", async ({ page }) => {
+    await page.goto("/pricing");
+    // Hold the destination's payload back, the way a slow network would, so
+    // the moment between the click and the commit is long enough to look at.
+    await page.route(/\/integrations\?_rsc=/, async (route) => {
+      await new Promise((resolve) => setTimeout(resolve, 1_500));
+      await route.continue();
+    });
+    await page.getByTestId("marketing-nav-product").click();
+    const panel = page.getByTestId("marketing-nav-product-panel");
+    await expect(panel).toBeVisible();
+    await panel.getByRole("link", { name: "Integrations" }).click();
+    await expect(panel).toBeHidden({ timeout: 300 });
+    await expect(page).toHaveURL(/\/integrations$/);
+  });
+
+  test("the old page's picture is gone as soon as the new page commits", async ({ page }) => {
+    await page.goto("/pricing");
+    await page.getByTestId("marketing-nav-product").click();
+    // Every cut animation that runs, with its timing, sampled per frame by name
+    // (a view-transition pseudo-element must never be reached into).
+    await page.evaluate(() => {
+      const seen: Record<string, { duration: number; delay: number }> = {};
+      (window as unknown as { __cut: typeof seen }).__cut = seen;
+      const tick = () => {
+        for (const animation of document.getAnimations()) {
+          if (!(animation instanceof CSSAnimation)) continue;
+          if (!animation.animationName.startsWith("marketing-cut")) continue;
+          const timing = animation.effect?.getTiming();
+          seen[animation.animationName] = {
+            duration: Number(timing?.duration ?? 0),
+            delay: timing?.delay ?? 0,
+          };
+        }
+        requestAnimationFrame(tick);
+      };
+      requestAnimationFrame(tick);
+    });
+    await page
+      .getByTestId("marketing-nav-product-panel")
+      .getByRole("link", { name: "Overview" })
+      .click();
+    await expect(page.getByTestId("page-product")).toBeVisible();
+    await page.waitForTimeout(600);
+    const cut = await page.evaluate(
+      () =>
+        (window as unknown as { __cut: Record<string, { duration: number; delay: number }> }).__cut,
+    );
+    // A pushed transition is best-effort under load (#1551): when the browser
+    // skipped it there is nothing to hold, so say so rather than fail.
+    if (!("marketing-cut-in" in cut)) {
+      test.info().annotations.push({ type: "skipped-transition", description: "no cut ran" });
+      return;
+    }
+    expect(cut["marketing-cut-out"], "the old picture must not fade out over time").toBeUndefined();
+    const cutIn = cut["marketing-cut-in"];
+    expect(cutIn.delay, "the new page must not wait").toBe(0);
+    expect(cutIn.duration).toBeLessThanOrEqual(240);
   });
 });
 
@@ -366,11 +455,226 @@ test.describe("/features/matching", () => {
       .click();
     await expect(verdict).toContainText("join without a person");
 
-    await explorer.getByRole("group", { name: "Account ID" }).getByText("different").click();
+    await explorer.getByRole("group", { name: "Address" }).getByText("different").click();
     await expect(verdict).toContainText("a rule no score can override");
 
     await explorer.getByRole("button", { name: "Back to the Meridian pair" }).click();
     await expect(verdict).toContainText("0.93");
+  });
+
+  // #1627: the page opens on the dataset's promise, and the visitor maps a
+  // messy file onto it. #1708: the analysis proposes the record id too, and a
+  // contacts file dropped on the desk is caught by the grain check. The desk's
+  // facts are mapping-model.ts's, held there by a unit test; these hold the
+  // interaction to them.
+  test.describe("the mapping desk", () => {
+    const status = (page: Page) => page.getByTestId("mapping-status");
+    const deskHeight = (page: Page) =>
+      page.getByTestId("mapping-desk").evaluate((node) => node.getBoundingClientRect().height);
+
+    test("AI analyses with reasons, two catches, and the rows fold into accounts", async ({
+      page,
+    }) => {
+      await page.goto("/features/matching");
+      const desk = page.getByTestId("mapping-desk");
+      await expect(desk).toContainText("One golden record per account");
+      await desk.scrollIntoViewIfNeeded();
+      const height = await deskHeight(page);
+
+      await page.getByTestId("mapping-ask-ai").click();
+      await expect(status(page)).toContainText(
+        "AI filled 6 and suggested Acct ID as the record id: check each before you go on.",
+      );
+      await expect(status(page)).toContainText("No grain warning.");
+      await expect(desk.getByRole("button", { name: /^Record id:/ })).toHaveAccessibleName(
+        "Record id: Acct ID",
+      );
+      await expect(desk.locator(`[data-target="record_id"]`)).toContainText(
+        "From the statistics: Every row has a value and 100% of them are distinct",
+      );
+      await expect(desk.locator('[data-target="domain"]')).toContainText("AI: Values shaped a.a");
+      await expect(desk.locator('[data-target="addr_region"]')).toContainText("Left for you.");
+
+      // A second column on a taken attribute is caught, and asked about.
+      await desk.getByRole("button", { name: /^DBA,/ }).click();
+      await desk.getByRole("button", { name: /^Company:/ }).click();
+      await expect(status(page)).toContainText("Caught: Company already takes Acct Name");
+      await expect(page.getByRole("button", { name: "Keep Acct Name" })).toBeFocused();
+      await page.keyboard.press("Enter");
+      await expect(desk.getByRole("button", { name: /^Company:/ })).toHaveAccessibleName(
+        "Company: Acct Name",
+      );
+
+      await desk.getByRole("button", { name: /^St,/ }).click();
+      await desk.getByRole("button", { name: /^Region:/ }).click();
+
+      // A record id that repeats is caught by the product's own file check,
+      // even over the one the analysis suggested.
+      await desk.getByRole("button", { name: /^Acct Name,/ }).click();
+      await desk.getByRole("button", { name: /^Record id:/ }).click();
+      await expect(status(page)).toContainText("Caught: Acct Name cannot be the record id.");
+      await expect(page.getByTestId("mapping-fold")).toBeDisabled();
+
+      await desk.getByRole("button", { name: /^Acct ID,/ }).click();
+      await desk.getByRole("button", { name: /^Record id:/ }).click();
+      await page.getByTestId("mapping-fold").click();
+      await expect(status(page)).toHaveText(
+        "8 rows, 4 accounts. Meridian Supply's 3 rows are one account, E-1042.",
+      );
+      await expect(desk.getByTestId("mapping-account")).toHaveText([
+        "E-1042 · 3 rows",
+        "E-1187 · 2 rows",
+        "E-1312 · 2 rows",
+        "E-1190 · 1 row",
+      ]);
+      const onward = page.getByTestId("mapping-payoff").getByRole("link");
+      await expect(onward).toHaveText("How each pair is decided");
+      await expect(onward).toHaveAttribute("href", "#scored");
+      // Nothing below the desk moved while the visitor worked it.
+      expect(await deskHeight(page)).toBe(height);
+    });
+
+    test("maps from the keyboard alone", async ({ page, browserName }) => {
+      await page.goto("/features/matching");
+      const desk = page.getByTestId("mapping-desk");
+      const web = desk.getByRole("button", { name: /^Web,/ });
+      await web.focus();
+      await page.keyboard.press("Enter");
+      await expect(web).toHaveAttribute("aria-pressed", "true");
+      await page.keyboard.press("Escape");
+      await expect(web).toHaveAttribute("aria-pressed", "false");
+      await page.keyboard.press("Enter");
+      const domain = desk.getByRole("button", { name: /^Domain:/ });
+      for (let step = 0; step < 20; step += 1) {
+        if (await domain.evaluate((node) => node === document.activeElement)) break;
+        await page.keyboard.press(nextControlKey(browserName));
+      }
+      await expect(domain).toBeFocused();
+      await page.keyboard.press("Enter");
+      await expect(status(page)).toContainText("Web → Domain.");
+      await expect(web).toHaveAccessibleName("Web, goes to Domain");
+      await page.getByRole("button", { name: "Unmap Web from Domain" }).click();
+      await expect(web).toHaveAccessibleName("Web, not mapped");
+    });
+
+    test("drags a column onto an attribute", async ({ page, isMobile }) => {
+      test.skip(
+        isMobile,
+        "a finger scrolls the page; on a phone a column is tapped, then its place",
+      );
+      await page.goto("/features/matching");
+      const desk = page.getByTestId("mapping-desk");
+      await desk.scrollIntoViewIfNeeded();
+      await desk.locator('[data-column="Web"]').dragTo(desk.locator('[data-target="domain"]'));
+      await expect(status(page)).toContainText("Web → Domain.");
+      await desk.locator('[data-column="Web"]').dragTo(desk.locator('[data-target="phone"]'));
+      await expect(status(page)).toContainText("Web moved from Domain to Phone.");
+      await expect(desk.locator(".map-ghost")).toHaveCount(0);
+    });
+
+    // #1708: everything in contacts.csv maps by its headers and every id is
+    // unique, so only the grain check stands in its way, and it warns rather
+    // than blocks. One button drops the other file, so focus never moves.
+    test("a contacts file is caught by the grain check, from the keyboard", async ({ page }) => {
+      await page.goto("/features/matching");
+      const desk = page.getByTestId("mapping-desk");
+      await desk.scrollIntoViewIfNeeded();
+      const height = await deskHeight(page);
+      const grain = page.getByTestId("mapping-grain");
+      await expect(grain).toContainText("accounts.csv: no warning.");
+
+      const other = page.getByTestId("mapping-other-file");
+      await expect(other).toHaveAccessibleName(/contacts\.csv/);
+      await other.focus();
+      await page.keyboard.press("Enter");
+      await expect(status(page)).toHaveText(
+        "contacts.csv dropped on Accounts: its headers map every attribute and contact_id names each row once. The grain check warns that contacts.csv looks finer than one row per account.",
+      );
+      const warning = page.getByTestId("mapping-grain-warning");
+      await expect(warning).toContainText(
+        "company (company_name) repeats 6.0 rows per value (24 rows, 4 distinct)",
+      );
+      await expect(warning).toContainText("person columns first_name, last_name");
+      await expect(warning).toContainText("map an export with one row per account");
+      await expect(other).toBeFocused();
+      await expect(other).toHaveAccessibleName(/accounts\.csv.*Use it instead/);
+      expect(await deskHeight(page)).toBe(height);
+
+      // A warning, not a block: the contacts run, and merge people into accounts.
+      await page.getByTestId("mapping-fold").click();
+      await expect(status(page)).toHaveText(
+        "24 rows, 4 accounts: 24 people merged into the companies they work at, as the grain check warned.",
+      );
+      await expect(desk.getByTestId("mapping-account").first()).toHaveText("E-1042 · 8 people");
+
+      await other.focus();
+      await page.keyboard.press("Enter");
+      await expect(grain).toContainText("accounts.csv: no warning.");
+      await expect(desk.getByRole("button", { name: /^Acct ID,/ })).toBeVisible();
+      expect(await deskHeight(page)).toBe(height);
+    });
+
+    test("drags the contacts file onto the desk", async ({ page, isMobile }) => {
+      test.skip(isMobile, "a finger scrolls the page; on a phone the file is tapped");
+      await page.goto("/features/matching");
+      const desk = page.getByTestId("mapping-desk");
+      await desk.scrollIntoViewIfNeeded();
+      await page.getByTestId("mapping-other-file").dragTo(desk.locator(".map-board"));
+      await expect(status(page)).toContainText("contacts.csv dropped on Accounts");
+      await expect(desk.locator(".map-ghost")).toHaveCount(0);
+    });
+
+    test("plays the usual path for the visitor", async ({ page }) => {
+      await page.goto("/features/matching");
+      await page.getByTestId("mapping-desk").scrollIntoViewIfNeeded();
+      await page.getByRole("button", { name: "Play it for me" }).click();
+      await expect(page.getByRole("button", { name: "Stop" })).toBeVisible();
+      await expect(status(page)).toContainText("8 rows, 4 accounts.", { timeout: 25_000 });
+      await expect(page.getByRole("button", { name: "Play it for me" })).toBeVisible();
+    });
+
+    // What a reader sees first: the empty desk, the file and its rows.
+    test("mapping desk visual baseline @visual", async ({ page }) => {
+      await page.emulateMedia({ reducedMotion: "reduce" });
+      await page.goto("/features/matching");
+      await page.addStyleTag({
+        content: '[data-testid="marketing-header"] { visibility: hidden; }',
+      });
+      await expect(page.getByTestId("mapping-desk")).toHaveScreenshot("marketing-mapping-desk.png");
+    });
+
+    // The payoff, reached the way a reader reaches it. Reduced motion: no
+    // flights, and the count is already 4.
+    test("mapping desk folded visual baseline @visual", async ({ page }) => {
+      await page.emulateMedia({ reducedMotion: "reduce" });
+      await page.goto("/features/matching");
+      await page.addStyleTag({
+        content: '[data-testid="marketing-header"] { visibility: hidden; }',
+      });
+      const desk = page.getByTestId("mapping-desk");
+      await page.getByTestId("mapping-ask-ai").click();
+      await expect(status(page)).toContainText("AI filled 6");
+      await desk.getByRole("button", { name: /^St,/ }).click();
+      await desk.getByRole("button", { name: /^Region:/ }).click();
+      await page.getByTestId("mapping-fold").click();
+      await expect(desk.locator(".map-count strong")).toHaveText("4");
+      await expect(desk.locator(".map-ghost")).toHaveCount(0);
+      await expect(desk).toHaveScreenshot("marketing-mapping-desk-folded.png");
+    });
+
+    // #1708: the grain moment, a contacts file on the Accounts desk.
+    test("mapping desk grain warning visual baseline @visual", async ({ page }) => {
+      await page.emulateMedia({ reducedMotion: "reduce" });
+      await page.goto("/features/matching");
+      await page.addStyleTag({
+        content: '[data-testid="marketing-header"] { visibility: hidden; }',
+      });
+      const desk = page.getByTestId("mapping-desk");
+      await page.getByTestId("mapping-other-file").click();
+      await expect(page.getByTestId("mapping-grain-warning")).toBeVisible();
+      await expect(desk.locator(".map-ghost")).toHaveCount(0);
+      await expect(desk).toHaveScreenshot("marketing-mapping-desk-grain.png");
+    });
   });
 });
 
@@ -403,68 +707,300 @@ test.describe("/features/review", () => {
     await reviewer.getByRole("button", { name: "Not a match" }).click();
     await expect(outcome).toContainText("stay separate, in this run and every one after it");
   });
+
+  // #1628: the dataset's review policy, set by the visitor. Off is the
+  // default; Decide resolves the pairs the AI is sure enough about, each
+  // credited to it with an Undo, and leaves the rest for a person.
+  const desk = (page: Page) => page.getByTestId("policy-desk");
+  const pair = (page: Page, id: string) => desk(page).locator(`[data-pair="${id}"]`);
+  // Each row holds every label it can carry (invisible, to reserve height), so
+  // read the one on show, never the row's whole text.
+  const now = (page: Page, id: string) => pair(page, id).locator(".policy-outcome-now");
+  const answer = (page: Page, id: string) =>
+    pair(page, id).locator('.policy-answer[data-shown="true"]');
+  const policyStatus = (page: Page) => page.getByTestId("policy-status");
+  const deskHeight = (page: Page) =>
+    desk(page).evaluate((node) => node.getBoundingClientRect().height);
+
+  test("the policy decides the sure pairs, and Undo hands one back for good", async ({ page }) => {
+    await page.goto("/features/review");
+    await desk(page).scrollIntoViewIfNeeded();
+    const height = await deskHeight(page);
+    await expect(policyStatus(page)).toHaveText(
+      "Off, the default: no AI looks at the queue, and 3 pairs wait for a person.",
+    );
+    await expect(desk(page).getByRole("slider")).toBeDisabled();
+    await expect(answer(page, "meridian")).toContainText("No AI answer");
+
+    await desk(page).locator('label[for="policy-mode-decide"]').click();
+    await expect(now(page, "meridian")).toHaveText("Decided by AI: same entity");
+    await expect(answer(page, "meridian")).toContainText("AI: same entity · 91% sure");
+    await expect(now(page, "wrenfield")).toHaveText("Left for a person: under your 90%");
+    await expect(now(page, "fennick")).toHaveText("Left for a person: the AI is not sure");
+    await expect(page.getByTestId("policy-tally")).toContainText("Decided by AI1");
+    await expect(page.getByTestId("policy-api")).toContainText("mode: decide");
+
+    // Undo hands the pair to a person, and keeps the keyboard in its row.
+    // (Pressed from the keyboard: WebKit never focuses a clicked button.)
+    await pair(page, "meridian").getByRole("button", { name: "Undo" }).focus();
+    await page.keyboard.press("Enter");
+    await expect(now(page, "meridian")).toHaveText("Undone: back with a person for good");
+    await expect(pair(page, "meridian").getByRole("button", { name: "Merge" })).toBeFocused();
+    await expect(policyStatus(page)).toContainText("the AI will not decide it again");
+
+    // Lower the floor below Wrenfield's 87%: it is decided too, Meridian is not.
+    const slider = desk(page).getByRole("slider");
+    await slider.focus();
+    for (let i = 0; i < 3; i += 1) await page.keyboard.press("ArrowLeft");
+    await expect(slider).toHaveAttribute("aria-valuetext", "87% sure");
+    await expect(now(page, "wrenfield")).toHaveText("Decided by AI: different entities");
+    await expect(now(page, "meridian")).toHaveText("Undone: back with a person for good");
+    await expect(page.getByTestId("policy-api").locator('[data-changed="true"]')).toHaveText([
+      "    mode: decide",
+      "    min_confidence: 0.87",
+    ]);
+
+    // The person decides what is left; Keep separate hands focus to Take back.
+    await pair(page, "fennick").getByRole("button", { name: "Keep separate" }).focus();
+    await page.keyboard.press("Enter");
+    await expect(now(page, "fennick")).toHaveText("You kept them separate");
+    await expect(pair(page, "fennick").getByRole("button", { name: "Take back" })).toBeFocused();
+
+    // The organisation's switch outranks the policy.
+    await desk(page)
+      .getByLabel(/AI is on for your organisation/)
+      .uncheck();
+    await expect(now(page, "wrenfield")).toHaveText("Waiting for a person");
+    await expect(policyStatus(page)).toHaveText(
+      "AI is off for your organisation, so no policy runs: 2 pairs wait for a person.",
+    );
+    await expect(page.getByTestId("policy-api")).toContainText('{ "enabled": false }');
+
+    // Nothing below the desk moved while the visitor worked it.
+    expect(await deskHeight(page)).toBe(height);
+  });
+
+  // The worked desk, not only the poster the axe sweep sees: a pair decided
+  // by AI, one undone, one decided by the person.
+  test("the worked policy desk has no serious axe violations", async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.goto("/features/review");
+    await desk(page).locator('label[for="policy-mode-decide"]').click();
+    await desk(page).getByRole("slider").fill("87");
+    await pair(page, "meridian").getByRole("button", { name: "Undo" }).click();
+    await pair(page, "fennick").getByRole("button", { name: "Keep separate" }).click();
+    await expect(now(page, "wrenfield")).toHaveText("Decided by AI: different entities");
+    await expect(now(page, "meridian")).toHaveText("Undone: back with a person for good");
+    await expect(now(page, "fennick")).toHaveText("You kept them separate");
+    const result = await new AxeBuilder({ page })
+      .include('[data-testid="policy-desk"]')
+      .withTags(["wcag2a", "wcag2aa"])
+      .analyze();
+    expect(
+      result.violations.filter((v) => v.impact === "serious" || v.impact === "critical"),
+    ).toEqual([]);
+  });
+
+  test("the policy is set from the keyboard", async ({ page }) => {
+    await page.goto("/features/review");
+    const off = desk(page).getByRole("radio", { name: "Off" });
+    await off.focus();
+    await page.keyboard.press("ArrowRight");
+    await expect(desk(page).getByRole("radio", { name: "Recommend" })).toBeChecked();
+    await expect(now(page, "meridian")).toHaveText("Waiting for a person, with the AI's answer");
+    await page.keyboard.press("ArrowRight");
+    await expect(desk(page).getByRole("radio", { name: "Decide" })).toBeChecked();
+    await expect(now(page, "meridian")).toHaveText("Decided by AI: same entity");
+    await desk(page).getByRole("slider").focus();
+    await page.keyboard.press("End");
+    await expect(policyStatus(page)).toHaveText(
+      "Decide at 99% sure or more: after a run, AI decides 0 pairs, and 3 pairs wait for a person with its answer.",
+    );
+    await desk(page).getByRole("button", { name: "Back to the default" }).click();
+    await expect(desk(page).getByRole("radio", { name: "Off" })).toBeChecked();
+  });
+
+  // The poster: the default, off, as reduced motion, no JavaScript and the
+  // axe sweep all see it.
+  test("policy desk visual baseline @visual", async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.goto("/features/review");
+    await page.addStyleTag({
+      content: '[data-testid="marketing-header"] { visibility: hidden; }',
+    });
+    await expect(desk(page)).toHaveScreenshot("marketing-policy-desk.png");
+  });
+
+  // Decide at the default floor: one pair decided, two left with the answer.
+  test("policy desk deciding visual baseline @visual", async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.goto("/features/review");
+    await page.addStyleTag({
+      content: '[data-testid="marketing-header"] { visibility: hidden; }',
+    });
+    await desk(page).locator('label[for="policy-mode-decide"]').click();
+    await expect(now(page, "meridian")).toHaveText("Decided by AI: same entity");
+    await expect(desk(page)).toHaveScreenshot("marketing-policy-desk-deciding.png");
+  });
 });
 
 test.describe("/features/golden-records", () => {
-  const scrubTo = (page: Page, progress: number) =>
-    page.evaluate((p) => {
-      const track = document.querySelector('[data-scene="survivorship"]');
-      if (!track) throw new Error("no survivorship scene");
-      const box = track.getBoundingClientRect();
-      const top = box.top + window.scrollY;
-      const start = top - 64;
-      const end = top + box.height - window.innerHeight;
-      window.scrollTo({ top: Math.round(start + (end - start) * p), behavior: "instant" });
-    }, progress);
-  const opacity = (page: Page, selector: string) =>
-    page
-      .locator(`[data-scene="survivorship"] ${selector}`)
-      .first()
-      .evaluate((node) => Number(getComputedStyle(node).opacity));
+  const golden = (page: Page, field: string) =>
+    page.getByTestId("rules-desk").locator(`.rules-golden [data-field="${field}"] dd`);
+  const status = (page: Page) => page.getByTestId("rules-status");
+  const deskHeight = (page: Page) =>
+    page.getByTestId("rules-desk").evaluate((node) => node.getBoundingClientRect().height);
 
-  // The golden record fills one field per beat: empty at the start, the email
-  // (the first rule) a quarter of the way in, everything at the end.
-  test("fills the golden record one field per beat", async ({ page }) => {
+  // #1630: the visitor sets a rule per field and the record rebuilds from
+  // meridian.ts; the API panel writes the same choice as configuration.
+  test("a rule per field rebuilds the record, and the API call follows", async ({ page }) => {
     await page.goto("/features/golden-records");
-    await scrubTo(page, 0);
-    await expect.poll(() => opacity(page, ".surv-sources")).toBeGreaterThan(0.95);
-    expect(await opacity(page, '.surv-slot[data-step="1"] .surv-slot-value')).toBeLessThan(0.05);
+    const desk = page.getByTestId("rules-desk");
+    await desk.scrollIntoViewIfNeeded();
+    const height = await deskHeight(page);
+    await expect(golden(page, "Phone")).toContainText("+1 415 555 0142");
 
-    await scrubTo(page, 0.25);
-    await expect.poll(() => opacity(page, '.surv-candidates[data-step="1"]')).toBeGreaterThan(0.95);
-    await expect
-      .poll(() => opacity(page, '.surv-slot[data-step="1"] .surv-slot-value'))
-      .toBeGreaterThan(0.95);
-    expect(await opacity(page, '.surv-slot[data-step="4"] .surv-slot-value')).toBeLessThan(0.05);
-
-    await scrubTo(page, 1);
-    await expect
-      .poll(() => opacity(page, '.surv-slot[data-step="4"] .surv-slot-value'))
-      .toBeGreaterThan(0.95);
-    expect(await opacity(page, ".surv-sources")).toBeLessThan(0.05);
+    await desk.getByRole("group", { name: "Phone" }).getByText("Most recent").click();
+    await expect(golden(page, "Phone")).toContainText("+1 415 555 0199");
+    await expect(golden(page, "Phone")).toContainText("from API · the most recent value");
+    await expect(status(page)).toHaveText(
+      "Phone: the most recent value. Phone is now +1 415 555 0199, from API.",
+    );
+    const api = page.getByTestId("rules-api");
+    await expect(api).toContainText("phone_e164: [recency, source_priority]");
+    await expect(api.locator('[data-changed="true"]')).toHaveText([
+      "phone_e164: [recency, source_priority]",
+    ]);
+    // Nothing below the desk moved while the visitor worked it.
+    expect(await deskHeight(page)).toBe(height);
   });
 
-  test("with reduced motion it is a static storyboard", async ({ page }) => {
-    await page.emulateMedia({ reducedMotion: "reduce" });
+  test("the trust order moves from the keyboard, and a tie falls to it", async ({ page }) => {
     await page.goto("/features/golden-records");
-    const scene = page.locator('[data-scene="survivorship"]');
-    for (const moment of ["sources", "email", "phone", "name", "address"])
-      await expect(scene.locator(`[data-moment="${moment}"]`)).toBeVisible();
-    expect(
-      await page
-        .getByTestId("scene-survivorship-stage")
-        .evaluate((stage) => stage.getAnimations({ subtree: true }).length),
-    ).toBe(0);
+    const desk = page.getByTestId("rules-desk");
+    const up = desk.getByRole("button", { name: "Trust API more" });
+    await up.focus();
+    await page.keyboard.press("Enter");
+    await page.keyboard.press("Enter");
+    await expect(desk.locator(".rules-source").first()).toContainText("API");
+    // Name follows the source trusted most: now the API's spelling.
+    await expect(golden(page, "Name")).toContainText("Meridian Supply Co");
+    const lines = page.getByTestId("rules-api").locator(".rules-api-line");
+    await expect(lines.nth(6)).toHaveText(/^\s*api:$/);
+    await expect(lines.nth(7)).toHaveText(/priority_rank: 1$/);
+
+    // Every source holds the same name once cleaned, so trust decides.
+    await desk.getByRole("group", { name: "Name" }).getByText("Most common").click();
+    await expect(golden(page, "Name")).toContainText("the most common value, tie to trust");
+
+    // The trace explains the visitor's own choices.
+    const trace = page.getByTestId("marketing-provenance");
+    await trace.getByRole("button", { name: "Name" }).click();
+    await expect(trace).toContainText(
+      "All three hold the same name once cleaned, so the tie goes to the source you trust most: API.",
+    );
+
+    await desk.getByRole("button", { name: "Back to the page's rules" }).click();
+    await expect(golden(page, "Name")).toContainText("from Salesforce");
+    await expect(desk.locator(".rules-source").first()).toContainText("Salesforce");
   });
 
-  test("survivorship scene poster visual baseline @visual", async ({ page }) => {
+  test("drags a source up the trust order", async ({ page, isMobile }) => {
+    test.skip(isMobile, "a finger scrolls the page; on a phone the arrows reorder");
+    await page.goto("/features/golden-records");
+    const desk = page.getByTestId("rules-desk");
+    await desk.scrollIntoViewIfNeeded();
+    await desk
+      .locator('[data-source="api"] .rules-source-name')
+      .dragTo(desk.locator('[data-source="salesforce"]'), { targetPosition: { x: 60, y: 4 } });
+    await expect(desk.locator(".rules-source").first()).toContainText("API");
+    await expect(golden(page, "Name")).toContainText("Meridian Supply Co");
+  });
+
+  // #1709: the suggestion arrives as a diff, each part accepted on its own
+  // from the keyboard, and the record and the config follow each acceptance.
+  test("Suggest with AI is a diff, accepted part by part", async ({ page }) => {
+    await page.goto("/features/golden-records");
+    const desk = page.getByTestId("rules-desk");
+    await desk.scrollIntoViewIfNeeded();
+    const height = await deskHeight(page);
+    const api = page.getByTestId("rules-api");
+    await expect(api.getByTestId("rules-api-suggest")).toHaveText(
+      "POST /v1/orgs/{org}/datasets/accounts/survivorship/suggest",
+    );
+    await expect(golden(page, "Domain")).toContainText("meridian-supply.example");
+
+    await page.getByTestId("rules-suggest-ask").click();
+    await expect(status(page)).toHaveText(
+      "Suggested from the statistics: a rule for Domain and a trust order, each with its reason. Accept any part; nothing is published.",
+    );
+    const domain = page.getByTestId("rules-suggest-domain");
+    await expect(domain).toContainText("Now recency › source_priority");
+    await expect(domain).toContainText("Suggested source_priority › recency");
+    await expect(domain).toContainText("the most recent record carries it only 34%");
+    const order = page.getByTestId("rules-suggest-trust");
+    await expect(order.locator("li")).toHaveText([
+      "1. salesforce",
+      "2. csv_upload (now 3)",
+      "3. api (now 2)",
+    ]);
+    expect(await deskHeight(page)).toBe(height);
+
+    // The domain part alone: the record changes, the trust order does not.
+    const accept = page.getByRole("button", { name: "Accept the suggestion for Domain" });
+    await accept.focus();
+    await page.keyboard.press("Enter");
+    await expect(status(page)).toHaveText(
+      "Accepted for Domain: Trusted source, then Most recent. Domain is now meridiansupply.example, from Salesforce.",
+    );
+    await expect(golden(page, "Domain")).toContainText("meridiansupply.example");
+    await expect(golden(page, "Domain")).toContainText(
+      "from Salesforce · the source you trust most",
+    );
+    await expect(domain).toContainText("In your draft");
+    await expect(desk.locator(".rules-source").nth(1)).toContainText("API");
+    await expect(api.locator('[data-changed="true"]')).toHaveText([
+      "domain: [source_priority, recency]",
+    ]);
+
+    // Then the trust order, on its own.
+    await page.getByRole("button", { name: "Accept the suggested trust order" }).click();
+    await expect(status(page)).toHaveText(
+      "Accepted the trust order: Salesforce, CSV upload, API. The golden record is unchanged.",
+    );
+    await expect(desk.locator(".rules-source")).toHaveText([/Salesforce/, /CSV upload/, /API/]);
+    await expect(order).toContainText("In your draft");
+    expect(await deskHeight(page)).toBe(height);
+
+    // Asked again, over the draft as it now is, there is nothing to change.
+    await page.getByTestId("rules-suggest-ask").click();
+    await expect(page.getByTestId("rules-suggest-field-none")).toBeVisible();
+    await expect(page.getByTestId("rules-suggest-trust-none")).toBeVisible();
+    expect(await deskHeight(page)).toBe(height);
+  });
+
+  // The poster: the page's own rules, what reduced motion, no JavaScript and
+  // the axe sweep all see.
+  test("rule desk visual baseline @visual", async ({ page }) => {
     await page.emulateMedia({ reducedMotion: "reduce" });
     await page.goto("/features/golden-records");
     await page.addStyleTag({
       content: '[data-testid="marketing-header"] { visibility: hidden; }',
     });
-    await expect(page.getByTestId("scene-survivorship")).toHaveScreenshot(
-      "marketing-survivorship-scene.png",
+    await expect(page.getByTestId("rules-desk")).toHaveScreenshot("marketing-rules-desk.png");
+  });
+
+  // #1709: the suggestion as it arrives, before any part is accepted.
+  test("rule desk suggestion visual baseline @visual", async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.goto("/features/golden-records");
+    await page.addStyleTag({
+      content: '[data-testid="marketing-header"] { visibility: hidden; }',
+    });
+    await page.getByTestId("rules-suggest-ask").click();
+    await expect(page.getByTestId("rules-suggest-trust")).toBeVisible();
+    await expect(page.getByTestId("rules-desk")).toHaveScreenshot(
+      "marketing-rules-desk-suggested.png",
     );
   });
 
@@ -495,6 +1031,178 @@ test.describe("/features/golden-records", () => {
       node.scrollIntoView({ block: "center" });
     });
     await expect.poll(async () => Math.min(...(await shown()))).toBeGreaterThan(0.95);
+  });
+});
+
+test.describe("/features/data-prep", () => {
+  // #1629: a column's profile and findings, rules from the profile, the
+  // visitor and AI, and every sample value through each rule and the stage.
+  const desk = (page: Page) => page.getByTestId("prep-desk");
+  const status = (page: Page) => page.getByTestId("prep-status");
+  const field = (page: Page, key: string) => desk(page).locator(`label[for="prep-field-${key}"]`);
+  // The standardized value on the row whose value as delivered is `raw`.
+  const standardized = (page: Page, raw: string) =>
+    desk(page)
+      .getByTestId("prep-table")
+      .locator("tbody tr")
+      .filter({
+        has: page.locator("td.prep-raw", {
+          hasText: new RegExp(`^${raw.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`),
+        }),
+      })
+      .getByTestId("prep-standardized");
+  const deskHeight = (page: Page) =>
+    desk(page).evaluate((node) => node.getBoundingClientRect().height);
+
+  test("a finding's rule, a rule of your own and AI's each change what is compared", async ({
+    page,
+  }) => {
+    await page.goto("/features/data-prep");
+    await desk(page).scrollIntoViewIfNeeded();
+    const height = await deskHeight(page);
+    await expect(status(page)).toHaveText(
+      "Company, mapped from Account Name. No rules on Company yet, so each value is standardized as delivered: the 10 read 8 ways.",
+    );
+    await expect(desk(page).locator('[data-code="P004"]').first()).toContainText("Not provided");
+    await expect(standardized(page, "Not provided")).toHaveText("not provided");
+
+    // The profile's P004 offers its rule: the placeholder stops being a name.
+    await desk(page).getByRole("button", { name: "Blank the placeholder values" }).click();
+    await expect(standardized(page, "Not provided")).toHaveText("—");
+    await expect(standardized(page, "Not provided")).toHaveAttribute("data-moved", "true");
+    await expect(status(page)).toContainText("1 now standardizes to blank: no longer a name.");
+    await expect(
+      desk(page).getByRole("button", { name: "Blank the placeholder values" }),
+    ).toBeDisabled();
+
+    // A rule of the visitor's own: the add form opens on the extension rule.
+    await field(page, "phone").click();
+    await expect(standardized(page, "(415) 555-0142 ext. 12")).toHaveText("—");
+    await desk(page).getByRole("button", { name: "Add", exact: true }).click();
+    await expect(standardized(page, "(415) 555-0142 ext. 12")).toHaveText("+14155550142");
+    await expect(standardized(page, "206-555-0118 x31")).toHaveText("+12065550118");
+    await expect(status(page)).toContainText(
+      "2 that standardized to blank now read as phone numbers.",
+    );
+    await expect(page.getByTestId("prep-api")).toContainText('"attribute": "phone"');
+    await expect(page.getByTestId("prep-api")).toContainText("op: regex_replace");
+
+    // AI is sent shapes, never values, and proposes one rule for the street.
+    await field(page, "addr_street").click();
+    const ai = page.getByTestId("prep-ai");
+    await expect(ai.locator('.prep-cell[data-shown="true"]').first()).toContainText('"9 a a."');
+    await expect(ai.locator('.prep-cell[data-shown="true"]').first()).not.toContainText("Mercer");
+    await page.getByTestId("prep-ask").click();
+    await expect(ai.getByRole("button", { name: "Add to Street" })).toBeVisible();
+    await ai.getByRole("button", { name: "Add to Street" }).click();
+    await expect(standardized(page, "18 Mercer St.")).toHaveText("18 mercer st");
+    await expect(status(page)).toContainText("Standardized, the 10 read 6 ways instead of 8.");
+
+    // Nothing below the desk moved while the visitor worked it.
+    expect(await deskHeight(page)).toBe(height);
+  });
+
+  test("works from the keyboard: a field by arrows, a rule added, moved and removed", async ({
+    page,
+  }) => {
+    await page.goto("/features/data-prep");
+    await desk(page).getByRole("radio", { name: "Company" }).focus();
+    await page.keyboard.press("ArrowRight");
+    await page.keyboard.press("ArrowRight");
+    await expect(desk(page).getByRole("radio", { name: "Street" })).toBeChecked();
+    // The street's form opens on "Avenue" → "Ave".
+    await desk(page).getByRole("button", { name: "Add", exact: true }).focus();
+    await page.keyboard.press("Enter");
+    await expect(standardized(page, "400 Alder Avenue, Suite 2")).toHaveText(
+      "400 alder ave, suite 2",
+    );
+    await desk(page).getByRole("combobox").selectOption("strip");
+    await desk(page).getByRole("button", { name: "Add", exact: true }).focus();
+    await page.keyboard.press("Enter");
+    const rules = desk(page).getByRole("list", { name: "Cleanup rules for Street" });
+    await expect(rules.locator(".prep-rule-text")).toHaveText(["“Avenue” → “Ave”", "remove “.”"]);
+
+    // Moving a rule keeps the keyboard on it.
+    await rules.getByRole("button", { name: "Move rule 2, remove “.”, earlier" }).focus();
+    await page.keyboard.press("Enter");
+    await expect(rules.locator(".prep-rule-text")).toHaveText(["remove “.”", "“Avenue” → “Ave”"]);
+    await expect(
+      rules.getByRole("button", { name: "Move rule 1, remove “.”, later" }),
+    ).toBeFocused();
+
+    // Removing one hands the keyboard to the next.
+    await rules.getByRole("button", { name: "Remove rule 1, remove “.”" }).focus();
+    await page.keyboard.press("Enter");
+    await expect(rules.locator(".prep-rule-text")).toHaveText(["“Avenue” → “Ave”"]);
+    await expect(
+      rules.getByRole("button", { name: "Remove rule 1, “Avenue” → “Ave”" }),
+    ).toBeFocused();
+
+    // A pattern RE2 would refuse is caught at the form, in words.
+    await desk(page).getByRole("combobox").selectOption("regex_replace");
+    await desk(page).getByRole("textbox", { name: "Pattern" }).fill("(?=Suite)");
+    await desk(page).getByRole("button", { name: "Add", exact: true }).click();
+    await expect(desk(page).getByRole("alert")).toContainText("look-around");
+  });
+
+  test("plays the usual path for the visitor", async ({ page }) => {
+    await page.goto("/features/data-prep");
+    await desk(page).scrollIntoViewIfNeeded();
+    await page.getByTestId("prep-play").click();
+    await expect(page.getByTestId("prep-play")).toHaveText("Stop");
+    await expect(status(page)).toHaveText(
+      "Added a rule to Street: Replace text. 2 rules on Street change 3 of the 10 values. Standardized, the 10 read 5 ways instead of 8.",
+      { timeout: 20_000 },
+    );
+    await expect(page.getByTestId("prep-play")).toHaveText("Play it for me");
+    await expect(desk(page).getByRole("radio", { name: "Street" })).toBeChecked();
+  });
+
+  test("with reduced motion, Play lands on the payoff at once", async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.goto("/features/data-prep");
+    await page.getByTestId("prep-play").click();
+    await expect(status(page)).toContainText("the 10 read 5 ways instead of 8");
+    await expect(standardized(page, "400 Alder Avenue, Suite 2")).toHaveText(
+      "400 alder ave, suite 2",
+    );
+  });
+
+  // The worked desk, not only the poster the axe sweep sees.
+  test("the worked prep desk has no serious axe violations", async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.goto("/features/data-prep");
+    await page.getByTestId("prep-play").click();
+    await expect(status(page)).toContainText("the 10 read 5 ways instead of 8");
+    const result = await new AxeBuilder({ page })
+      .include('[data-testid="prep-desk"]')
+      .withTags(["wcag2a", "wcag2aa"])
+      .analyze();
+    expect(
+      result.violations.filter((v) => v.impact === "serious" || v.impact === "critical"),
+    ).toEqual([]);
+  });
+
+  // The poster: the file as delivered, as no JavaScript and the sweep see it.
+  test("prep desk visual baseline @visual", async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.goto("/features/data-prep");
+    await page.addStyleTag({
+      content: '[data-testid="marketing-header"] { visibility: hidden; }',
+    });
+    await expect(desk(page)).toHaveScreenshot("marketing-prep-desk.png");
+  });
+
+  // The usual path played: three fields cleaned, the street on screen.
+  test("prep desk worked visual baseline @visual", async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.goto("/features/data-prep");
+    await page.addStyleTag({
+      content: '[data-testid="marketing-header"] { visibility: hidden; }',
+    });
+    await page.getByTestId("prep-play").click();
+    await expect(status(page)).toContainText("the 10 read 5 ways instead of 8");
+    await expect(desk(page)).toHaveScreenshot("marketing-prep-desk-worked.png");
   });
 });
 
@@ -970,8 +1678,10 @@ test.describe("the home audit", () => {
         behavior: "instant",
       });
     });
+  const entities = (page: Page) => page.locator(".audit-count-value");
+  const callGroup = (page: Page) => page.getByRole("group", { name: /^Your call on / });
 
-  test("starts when seen, waits for the call, and carries a match to the next run", async ({
+  test("starts when seen, waits for the calls, and carries them to the next run", async ({
     page,
   }) => {
     await page.goto("/");
@@ -986,11 +1696,17 @@ test.describe("the home audit", () => {
     // Time never makes the decision.
     await page.waitForTimeout(1500);
     await expect(audit).toHaveAttribute("data-scene", "call");
+    await expect(entities(page)).toHaveText("6");
 
-    await audit.getByRole("button", { name: "Match", exact: true }).click();
+    await audit.getByRole("button", { name: "Merge", exact: true }).click();
+    await expect(entities(page)).toHaveText("5");
+    await expect(callGroup(page)).toHaveAccessibleName("Your call on Wrenfield");
+    await audit.getByRole("button", { name: "Keep separate" }).click();
+    await audit.getByRole("button", { name: "Keep separate" }).click();
+    await expect(audit.getByRole("status")).toContainText("Queue clear: 3 rules written");
     await expect(audit).toHaveAttribute("data-scene", "audit", { timeout: 10000 });
     const history = audit.getByRole("complementary", { name: "History" });
-    await expect(history).toContainText("matched Salesforce ↔ API");
+    await expect(history).toContainText("merged Meridian Supply. Always-match rule written.");
 
     const unmerge = audit.getByRole("button", { name: /^Unmerge .*selected$/ });
     await expect(unmerge).toBeDisabled();
@@ -1007,19 +1723,70 @@ test.describe("the home audit", () => {
     await expect(audit.getByRole("button", { name: "Replay audit" })).toBeVisible();
   });
 
-  test("keeping the pair apart carries through, and the rail can jump", async ({ page }) => {
+  test("keeping Meridian's pair apart carries through, and the rail can jump", async ({ page }) => {
     await page.goto("/");
     const audit = page.getByTestId("marketing-audit");
     await bringIntoView(page);
-    await audit.getByRole("button", { name: "Step 2: Your call" }).click();
-    await audit.getByRole("button", { name: "Not a match" }).click();
-    await expect(audit.getByRole("status")).toContainText("Kept apart.");
+    await audit.getByRole("button", { name: "Step 2: Your calls" }).click();
+    await audit.getByRole("button", { name: "Keep separate" }).click();
+    await expect(entities(page)).toHaveText("6");
+    await expect(audit.getByRole("status")).toContainText("Your call on Wrenfield");
     await audit.getByRole("button", { name: "Step 4: It holds" }).click();
     await expect(audit).toHaveAttribute("data-scene", "holds");
     await expect(audit.getByText(/Kept apart by your never-match rule, as E-2077/)).toBeVisible();
   });
 
-  test("the window never changes height as the film cuts", async ({ page }) => {
+  // Every decision from the keyboard alone: letting AI decide within the
+  // policy, deciding the pair it left, and undoing one of its decisions.
+  // Focus follows the work, so nothing strands the keyboard.
+  test("AI decides within the policy, the person decides the rest, all from the keyboard", async ({
+    page,
+    browserName,
+  }) => {
+    await page.goto("/");
+    const audit = page.getByTestId("marketing-audit");
+    await bringIntoView(page);
+    await audit.getByRole("button", { name: "Step 2: Your calls" }).focus();
+    await page.keyboard.press("Enter");
+    await expect(audit).toHaveAttribute("data-scene", "call");
+
+    const ai = audit.getByRole("button", { name: "Let AI decide" });
+    await ai.focus();
+    await page.keyboard.press("Space");
+    await expect(ai).toHaveAttribute("aria-pressed", "true");
+    // The policy decides the two pairs it is sure about, and says so.
+    await expect(entities(page)).toHaveText("5");
+    await expect(audit.getByRole("status")).toContainText(
+      "AI decided 2 pairs at 85% sure or more, each marked as its own and undoable.",
+    );
+    await expect(callGroup(page)).toHaveAccessibleName("Your call on Fennick & Rowe");
+
+    const merge = audit.getByRole("button", { name: "Merge", exact: true });
+    const keep = audit.getByRole("button", { name: "Keep separate" });
+    await page.keyboard.press(nextControlKey(browserName));
+    await expect(merge).toBeFocused();
+    await page.keyboard.press(nextControlKey(browserName));
+    await expect(keep).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(audit).toHaveAttribute("data-scene", "called");
+
+    const undo = audit.getByRole("button", { name: "Undo the AI's decision on Meridian Supply" });
+    await undo.focus();
+    await page.keyboard.press("Enter");
+    await expect(audit).toHaveAttribute("data-scene", "call");
+    await expect(entities(page)).toHaveText("6");
+    await expect(merge).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(audit).toHaveAttribute("data-scene", "called");
+    await expect(entities(page)).toHaveText("5");
+    const history = audit.getByRole("complementary", { name: "History" });
+    await expect(history).toContainText("merged Meridian Supply, after undoing the AI's decision");
+    await expect(history).toContainText("kept Fennick & Rowe separate, which AI left to you");
+  });
+
+  test("the window never changes height as the film cuts or the queue is decided", async ({
+    page,
+  }) => {
     await page.goto("/");
     const audit = page.getByTestId("marketing-audit");
     await bringIntoView(page);
@@ -1029,7 +1796,7 @@ test.describe("the home audit", () => {
     for (const step of [1, 2, 3, 4]) {
       const name = [
         "Step 1: The gray zone",
-        "Step 2: Your call",
+        "Step 2: Your calls",
         "Step 3: Unmerge",
         "Step 4: It holds",
       ][step - 1];
@@ -1037,9 +1804,85 @@ test.describe("the home audit", () => {
       await expect(audit).toHaveAttribute("data-step", String(step - 1));
       heights.push(await height());
     }
+    // And through every state of the queue: AI deciding, cleared, undone, off again.
+    await audit.getByRole("button", { name: "Step 2: Your calls" }).click();
+    heights.push(await height());
+    await audit.getByRole("button", { name: "Let AI decide" }).click();
+    heights.push(await height());
+    await audit.getByRole("button", { name: "Keep separate" }).click();
+    await expect(audit).toHaveAttribute("data-scene", "called");
+    heights.push(await height());
+    await audit.getByRole("button", { name: "Undo the AI's decision on Wrenfield" }).click();
+    heights.push(await height());
+    await audit.getByRole("button", { name: "You decide" }).click();
+    heights.push(await height());
     expect(Math.max(...heights) - Math.min(...heights)).toBeLessThan(1);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
       true,
+    );
+  });
+});
+
+// #1525: the three content pages that had no Meridian moment. /security's
+// isolation figure and the resolution figure on /faq and /contact sit under
+// each intro, in the first screen, so each plays itself once when seen.
+test.describe("/security, /faq and /contact scenes", () => {
+  const answer = (page: Page) =>
+    page
+      .getByTestId("isolation-figure")
+      .locator(".isolate-answer")
+      .evaluate((node) => Number(getComputedStyle(node).opacity));
+
+  test("the record stays on its side, the other side hears not found, and Replay runs it again", async ({
+    page,
+  }) => {
+    await page.goto("/security");
+    const figure = page.getByTestId("isolation-figure");
+    await figure.scrollIntoViewIfNeeded();
+    await expect.poll(() => answer(page)).toBeGreaterThan(0.95);
+    await expect(figure.locator(".isolate-golden")).toContainText("Meridian Supply");
+    await expect(figure.locator(".isolate-answer")).toHaveText("Not found");
+    await page.getByTestId("security-isolation-stage-replay").click();
+    await expect.poll(() => answer(page)).toBeLessThan(0.05);
+    await expect.poll(() => answer(page)).toBeGreaterThan(0.95);
+  });
+
+  test("/faq and /contact resolve the same Meridian Supply the home story follows", async ({
+    page,
+  }) => {
+    for (const path of ["/faq", "/contact"]) {
+      await page.goto(path);
+      const figure = page.getByTestId("resolution-figure");
+      await expect(figure.locator(".resolve-golden"), path).toContainText("Meridian Supply");
+      await expect(figure.locator(".resolve-record"), path).toHaveCount(3);
+    }
+  });
+
+  test("with reduced motion each is its finished picture", async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    for (const [path, testId] of [
+      ["/security", "isolation-figure"],
+      ["/faq", "resolution-figure"],
+      ["/contact", "resolution-figure"],
+    ] as const) {
+      await page.goto(path);
+      const figure = page.getByTestId(testId);
+      await expect(figure).toBeVisible();
+      expect(
+        await figure.evaluate((node) => node.getAnimations({ subtree: true }).length),
+        path,
+      ).toBe(0);
+    }
+  });
+
+  test("isolation figure poster visual baseline @visual", async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.goto("/security");
+    await page.addStyleTag({
+      content: '[data-testid="marketing-header"] { visibility: hidden !important; }',
+    });
+    await expect(page.getByTestId("isolation-figure")).toHaveScreenshot(
+      "marketing-isolation-figure.png",
     );
   });
 });

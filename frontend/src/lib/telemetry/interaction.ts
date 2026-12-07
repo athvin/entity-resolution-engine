@@ -1,5 +1,6 @@
 "use client";
 
+import { allowsAnalytics, browserCookies } from "@/lib/site/privacy-choices";
 import { resolveActionName } from "./action-name";
 import { ACTION_HEADER, type UiAction } from "./actions";
 import { TRACEPARENT_HEADER, mintTraceparent } from "./traceparent";
@@ -111,14 +112,14 @@ function backgroundRoot(): Interaction {
  * The one path both invocation styles take, so a keyboard decision and a click
  * on the same control are indistinguishable downstream except by `source`.
  */
-function report(action: UiAction, source: InteractionSource): Interaction {
+function report(action: UiAction, source: InteractionSource): void {
+  if (!installed || !allowsAnalytics(browserCookies())) return;
   current = mint(action, source);
   // Queued immediately rather than on flush, so a control that fires NO
   // request is still visible. That case is the whole reason the beacon exists:
   // without it, an action with no network effect leaves no trace at all and
   // looks like the user never acted.
   enqueue(current);
-  return current;
 }
 
 /**
@@ -156,6 +157,7 @@ export function currentInteraction(): Interaction {
  * from a declared one in any grouping.
  */
 export function interactionHeaders(): Record<string, string> {
+  if (!installed || !allowsAnalytics(browserCookies())) return {};
   const live = currentInteraction();
   const headers: Record<string, string> = { [TRACEPARENT_HEADER]: live.traceparent };
   if (live.action !== BACKGROUND_ACTION) headers[ACTION_HEADER] = live.action;
@@ -183,6 +185,10 @@ function enqueue(interaction: Interaction): void {
  */
 export function flushInteractions(useBeacon = false): void {
   if (queue.length === 0 && dropped === 0) return;
+  if (!allowsAnalytics(browserCookies())) {
+    clearInteractionData();
+    return;
+  }
   const batch = { interactions: queue, dropped };
   queue = [];
   dropped = 0;
@@ -231,9 +237,10 @@ export function installInteractionListener(): () => void {
   document.addEventListener("visibilitychange", onHidden);
   // `pagehide` as well as `visibilitychange`: Safari does not reliably fire the
   // latter on navigation away, which is exactly when the last click matters.
-  window.addEventListener("pagehide", () => {
+  const onPageHide = () => {
     flushInteractions(true);
-  });
+  };
+  window.addEventListener("pagehide", onPageHide);
 
   timer = setInterval(() => {
     flushInteractions(false);
@@ -242,18 +249,24 @@ export function installInteractionListener(): () => void {
   return () => {
     document.removeEventListener("click", onClick, { capture: true });
     document.removeEventListener("visibilitychange", onHidden);
+    window.removeEventListener("pagehide", onPageHide);
+    clearInteractionData();
     if (timer !== null) clearInterval(timer);
     timer = null;
     installed = false;
   };
 }
 
-/** Test seam: forget the live click, the background root and the queue. */
-export function resetInteractionsForTests(): void {
+function clearInteractionData(): void {
   current = null;
   background = null;
   queue = [];
   dropped = 0;
+}
+
+/** Forget state between isolated tests. */
+export function resetInteractionsForTests(): void {
+  clearInteractionData();
   installed = false;
   if (timer !== null) clearInterval(timer);
   timer = null;

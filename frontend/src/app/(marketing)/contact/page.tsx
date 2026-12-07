@@ -1,7 +1,9 @@
 import { Suspense } from "react";
 
 import { ContactForm } from "@/components/marketing/pages/contact-form";
+import { CONTACT_SCENE } from "@/components/marketing/pages/figure-scenes";
 import { Page, PageIntro, pageMetadata, Section } from "@/components/marketing/pages/page-kit";
+import { ResolutionFigure } from "@/components/marketing/scene/resolution-figure";
 
 import { INFO_EMAIL, SUPPORT_EMAIL } from "@/lib/site/contacts";
 
@@ -9,8 +11,9 @@ export const dynamic = "force-static";
 
 export const metadata = pageMetadata({
   path: "/contact",
-  title: "Contact DupeZero",
-  description: "Request a demo, ask about pricing, or get help with your DupeZero account or API.",
+  title: "Contact and demo requests",
+  description:
+    "Request a DupeZero demo or ask a question about deduplicating your Salesforce records.",
 });
 
 export default function ContactPage() {
@@ -18,12 +21,14 @@ export default function ContactPage() {
     <Page testId="page-contact" crumb={{ path: "/contact", label: "Contact" }}>
       <PageIntro
         eyebrow="Contact"
-        title="Contact DupeZero."
-        lead="Request a demo, ask about pricing, or get help with your account or integration."
+        title="Request a demo, or ask us anything."
+        lead="Ask about a demo, a billing or privacy request, or an accessibility issue. For an accessibility issue, include the page and what you were trying to do."
       />
+      <ResolutionFigure id="contact-resolution" scene={CONTACT_SCENE} />
       <Section id="general" title="General and sales">
         <p className="page-section-intro">
-          For demos, pricing, partnerships, and general inquiries, email{" "}
+          For demos, pricing, billing, privacy and accessibility requests, and general inquiries,
+          email{" "}
           <a href={`mailto:${INFO_EMAIL}`} className="story-text-link">
             {INFO_EMAIL}
           </a>

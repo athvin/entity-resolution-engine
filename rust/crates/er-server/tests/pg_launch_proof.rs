@@ -134,6 +134,7 @@ async fn a_tenant_configures_ingests_resolves_and_reads_back_with_its_own_key() 
         mode: Mode::Local,
         root: root.clone(),
         config_template: template.clone(),
+        account_config_template: None,
         maint_dsn: None,
         data_template: None,
         env_extra: serde_json::from_value(json!({
@@ -145,6 +146,7 @@ async fn a_tenant_configures_ingests_resolves_and_reads_back_with_its_own_key() 
             "ER_TF_SNAPSHOT_ID": "01JWMDTFSNAP00000000000001",
         }))
         .unwrap(),
+        account_env_extra: serde_json::Map::new(),
     };
     let router = app(AppState::with_pg("op-secret".to_string(), dsn.clone())
         .with_provision(Ok(Some(profile.clone()))));
@@ -200,7 +202,19 @@ async fn a_tenant_configures_ingests_resolves_and_reads_back_with_its_own_key() 
     // own column names (`fname`, `billing_email`, `addr1`, ...).
     let (status, active) = json_call(&router, "GET", &format!("{base}/config"), &key, None).await;
     assert_eq!(status, StatusCode::OK, "{active}");
-    let yaml = STARTER_YAML.replace("priority_rank: 3", "priority_rank: 4");
+    // A source-trust reorder alone is a tier-A re-assembly (#1616); the edit
+    // here also names one more placeholder email, a tier-C change, so the
+    // first publish still trains (a no-op on an empty dataset) and rebuilds.
+    let yaml = STARTER_YAML
+        .replace("priority_rank: 3", "priority_rank: 4")
+        .replace(
+            r#"email_placeholders: ["test@test.com", "noreply@example.com"]"#,
+            r#"email_placeholders: ["test@test.com", "noreply@example.com", "none@example.com"]"#,
+        );
+    assert_ne!(
+        yaml,
+        STARTER_YAML.replace("priority_rank: 3", "priority_rank: 4")
+    );
     let (status, version) = json_call(
         &router,
         "POST",
@@ -477,6 +491,17 @@ async fn a_tenant_configures_ingests_resolves_and_reads_back_with_its_own_key() 
     )
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    // The handler reuses the key's own connection and org row (#1429); an
+    // unknown dataset is still the scope-safe 404.
+    let (status, missing) = json_call(
+        &router,
+        "POST",
+        &base.replace("/datasets/default", "/datasets/no-such-dataset/resolve"),
+        &key,
+        Some(json!({"source": "crm", "record": {"crm_id": "x"}})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{missing}");
 
     // --- 5. A redelivery is accepted and changes nothing --------------------
     let reply = upload("billing").await;
@@ -951,14 +976,40 @@ async fn a_tenant_configures_ingests_resolves_and_reads_back_with_its_own_key() 
         usage["allowance"].is_null() && usage["at_limit"] == false,
         "{usage}"
     );
-    // The operator sets the pilot allowance at exactly what is held: the org
-    // is at its limit, so a new delivery is refused with 402 — and reads go on.
+    // An allowance just under what is held puts the org inside its soft
+    // buffer: over the allowance, still taking deliveries (#1522).
+    let held = delivered * 2;
     let (status, set) = json_call(
         &router,
         "PATCH",
         "/v1/orgs/acme/allowance",
         "op-secret",
-        Some(json!({"record_allowance": delivered * 2})),
+        Some(json!({"record_allowance": held - 1})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{set}");
+    let (_, usage) = json_call(&router, "GET", "/v1/orgs/acme/usage", &key, None).await;
+    assert_eq!(usage["over_allowance"], true, "{usage}");
+    assert_eq!(usage["at_limit"], false, "{usage}");
+    assert_eq!(
+        usage["limit"],
+        er_server::refusal_limit(held - 1),
+        "{usage}"
+    );
+    // The operator then sets the allowance so that what is held fills it and
+    // its buffer: the org is at its limit, so a new delivery is refused with
+    // 402 — and reads go on.
+    let full = (held * 100) / (100 + er_server::ALLOWANCE_BUFFER_PERCENT);
+    assert!(
+        er_server::refusal_limit(full) <= held,
+        "the allowance chosen must leave no buffer"
+    );
+    let (status, set) = json_call(
+        &router,
+        "PATCH",
+        "/v1/orgs/acme/allowance",
+        "op-secret",
+        Some(json!({"record_allowance": full})),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{set}");
@@ -1012,6 +1063,166 @@ async fn a_tenant_configures_ingests_resolves_and_reads_back_with_its_own_key() 
     )
     .await;
     assert_eq!(status, StatusCode::ACCEPTED, "{accepted}");
+
+    // The free plan (#1651), the call self-serve provisioning makes (#1402):
+    // 200 records held exactly, so its limit IS its allowance, no buffer.
+    let (status, set) = json_call(
+        &router,
+        "PATCH",
+        "/v1/orgs/acme/allowance",
+        "op-secret",
+        Some(json!({"plan": "free"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{set}");
+    assert_eq!(set["plan"], "free", "{set}");
+    assert_eq!(
+        set["record_allowance"],
+        er_server::FREE_PLAN_RECORDS,
+        "{set}"
+    );
+    let (_, usage) = json_call(&router, "GET", "/v1/orgs/acme/usage", &key, None).await;
+    assert_eq!(usage["plan"], "free", "{usage}");
+    assert_eq!(usage["allowance"], er_server::FREE_PLAN_RECORDS, "{usage}");
+    assert_eq!(
+        usage["limit"],
+        er_server::FREE_PLAN_RECORDS,
+        "the free plan has no buffer: {usage}"
+    );
+    let records = usage["records"].as_i64().unwrap();
+    assert!(
+        records < er_server::FREE_PLAN_RECORDS,
+        "the fixture fits the plan"
+    );
+    assert_eq!(
+        usage["remaining"],
+        er_server::FREE_PLAN_RECORDS - records,
+        "{usage}"
+    );
+    assert_eq!(usage["at_limit"], false, "{usage}");
+    // The plan's 200 holds for one large delivery too (#1667): a delivery is
+    // judged by what it would ADD, not only by what is already held. Re-sending
+    // every crm record the org holds adds none of them, so those plus exactly
+    // the headroom in new records land on 200 and are accepted; one more new
+    // record and the whole delivery is refused, with nothing queued.
+    let held_crm: Vec<Value> = csv_records(&fixture("base_10/base/crm.csv"))
+        .into_iter()
+        .map(|mut r| {
+            r.as_object_mut().unwrap().remove("persona_id");
+            r
+        })
+        .collect();
+    let with_new = |n: i64| -> Vec<Value> {
+        let mut out = held_crm.clone();
+        out.extend((0..n).map(|i| {
+            let mut r = held_crm[0].clone();
+            r["crm_id"] = json!(format!("FREE{i:04}"));
+            r
+        }));
+        out
+    };
+    // The NEW1 push above was accepted and has not run: its one record is in
+    // flight, and in-flight records count against the plan too (#1687).
+    let in_flight = 1;
+    let headroom = er_server::FREE_PLAN_RECORDS - records - in_flight;
+    let queued_uri = format!("{base}/jobs?state=queued");
+    let (status, jobs) = json_call(&router, "GET", &queued_uri, &key, None).await;
+    assert_eq!(status, StatusCode::OK, "{jobs}");
+    let queued_before = jobs["jobs"].as_array().unwrap().len();
+    let (status, over) = json_call(
+        &router,
+        "POST",
+        &format!("{base}/records/ingest"),
+        &key,
+        Some(json!({"source": "crm", "records": with_new(headroom + 1)})),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::PAYMENT_REQUIRED,
+        "a delivery that would pass 200 is refused whole: {over}"
+    );
+    let detail = over["detail"].as_str().unwrap();
+    assert!(detail.starts_with("Free plan — 200 records: "), "{over}");
+    assert!(
+        detail.contains(&format!("would add {} more", headroom + 1)),
+        "the re-sent records are not counted as new: {over}"
+    );
+    assert!(
+        detail.contains(&format!("not yet run will add {in_flight},")),
+        "the record still in flight is counted and named: {over}"
+    );
+    // A file import is judged the same way, once its bytes have streamed in.
+    let crm_csv = std::fs::read_to_string(fixture("base_10/base/crm.csv")).unwrap();
+    let template = crm_csv.lines().nth(1).unwrap().split_once(',').unwrap().1;
+    let mut over_file = crm_csv.trim_end().to_owned();
+    for i in 0..=headroom {
+        use std::fmt::Write as _;
+        let _ = write!(over_file, "\nFILE{i:04},{template}");
+    }
+    over_file.push('\n');
+    let (ct, file_body) = multipart("crm.csv", &over_file);
+    let (status, bytes, _) = call(
+        &router,
+        "POST",
+        &format!("{base}/imports?source=crm"),
+        &key,
+        &ct,
+        file_body,
+    )
+    .await;
+    let over: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+    assert_eq!(status, StatusCode::PAYMENT_REQUIRED, "{over}");
+    assert!(
+        over["detail"]
+            .as_str()
+            .unwrap()
+            .contains(&format!("would add {} more", headroom + 1)),
+        "{over}"
+    );
+    let (_, jobs) = json_call(&router, "GET", &queued_uri, &key, None).await;
+    assert_eq!(
+        jobs["jobs"].as_array().unwrap().len(),
+        queued_before,
+        "a refused delivery queues nothing: {jobs}"
+    );
+    let (status, fits) = json_call(
+        &router,
+        "POST",
+        &format!("{base}/records/ingest"),
+        &key,
+        Some(json!({"source": "crm", "records": with_new(headroom)})),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::ACCEPTED,
+        "a delivery landing exactly on 200 is accepted: {fits}"
+    );
+    // An operator lifts it through the same route: an operator allowance
+    // takes the org off the free plan, and its buffer applies again.
+    let (status, set) = json_call(
+        &router,
+        "PATCH",
+        "/v1/orgs/acme/allowance",
+        "op-secret",
+        Some(json!({"record_allowance": 1_000})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{set}");
+    assert!(set["plan"].is_null(), "{set}");
+    let (_, usage) = json_call(&router, "GET", "/v1/orgs/acme/usage", &key, None).await;
+    assert!(usage["plan"].is_null(), "{usage}");
+    assert_eq!(usage["limit"], er_server::refusal_limit(1_000), "{usage}");
+    let (status, _) = json_call(
+        &router,
+        "PATCH",
+        "/v1/orgs/acme/allowance",
+        "op-secret",
+        Some(json!({"record_allowance": null})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
 
     // --- 6. Another tenant's key sees nothing of this one --------------------
     let (status, other) = json_call(

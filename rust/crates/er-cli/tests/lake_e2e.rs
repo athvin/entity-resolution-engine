@@ -466,7 +466,7 @@ fn reconcile_through_ducklake_matches_golden() {
     }
     let (session, config, tmp) = standardized_lake("recon");
     match_model(&session);
-    er_cli::run_reconcile(
+    let report = er_cli::run_reconcile(
         &session,
         &config,
         "01RUNRECON0000000000000000",
@@ -499,6 +499,54 @@ fn reconcile_through_ducklake_matches_golden() {
     assert_eq!(
         got, want,
         "lake entity_membership partition differs from golden"
+    );
+    // The report the run page reads (#1526) describes the same partition the
+    // lake holds: no `never` assertions here, so nothing was cut.
+    assert_eq!(report.entities, got.len(), "{report:?}");
+    assert_eq!(report.records, got_rows.len(), "{report:?}");
+    assert_eq!(
+        report.multi_record_entities,
+        got.iter().filter(|members| members.len() > 1).count(),
+        "{report:?}"
+    );
+    assert_eq!(report.links_cut, 0, "{report:?}");
+    assert!(
+        report.links >= report.records - report.entities,
+        "{report:?}"
+    );
+
+    // The distributions the app draws (#1523) describe the same partition and
+    // the same scores: every entity counted once by its size, and every
+    // active pair once in the histogram.
+    let snapshot = session.latest_snapshot_version().unwrap();
+    let sizes = er_entities::entity_membership::read::cluster_sizes(session.connection(), snapshot)
+        .unwrap();
+    let by_size: Vec<(i64, i64)> = sizes
+        .iter()
+        .map(|r| (r.size.unwrap(), r.entities.unwrap()))
+        .collect();
+    assert_eq!(
+        by_size.iter().map(|(_, n)| n).sum::<i64>(),
+        i64::try_from(got.len()).unwrap(),
+        "{by_size:?}"
+    );
+    assert_eq!(
+        by_size.iter().map(|(size, n)| size * n).sum::<i64>(),
+        i64::try_from(got_rows.len()).unwrap(),
+        "{by_size:?}"
+    );
+    let histogram =
+        er_entities::match_score::read::score_histogram(session.connection(), snapshot).unwrap();
+    assert!(
+        histogram
+            .iter()
+            .all(|r| (0..100).contains(&r.bucket.unwrap())),
+        "every bucket in [0, 99]"
+    );
+    assert_eq!(
+        histogram.iter().map(|r| r.pairs.unwrap()).sum::<i64>(),
+        i64::try_from(active_scores(&session).len()).unwrap(),
+        "one count per active pair"
     );
 
     // Event profiles (per-entity {event_type: count}) vs events.csv.
@@ -654,6 +702,120 @@ fn golden_through_ducklake_matches_golden() {
         "{diff} lake golden_records rows differ from golden.csv"
     );
 
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+
+/// #1616 acceptance: the survivorship preview agrees with the golden stage for
+/// the same entities. base_10 is resolved and assembled under its config; a
+/// draft reverses the sources' trust and ranks given names by length; the
+/// preview's "current" side must equal the golden records the stage wrote, and
+/// its "proposed" side must equal what the stage writes once it runs under the
+/// draft — values, winning sources and deciding rules alike.
+#[test]
+fn the_survivorship_preview_agrees_with_the_golden_stage() {
+    if !enabled() {
+        eprintln!("skipping DuckLake e2e (set DEDUPE_E2E_DUCKLAKE=1 to run)");
+        return;
+    }
+    let (session, config, tmp) = standardized_lake("survivorship_preview");
+    match_model(&session);
+    er_cli::run_reconcile(
+        &session,
+        &config,
+        "01RUNSPREVIEW0000000000000",
+        "2026-01-03 00:00:00",
+    )
+    .unwrap();
+    er_cli::run_golden(&session, &config, "2026-01-03 00:00:00").unwrap();
+
+    let mut draft = config.clone();
+    let names: Vec<String> = draft.sources.keys().cloned().collect();
+    let count = i64::try_from(names.len()).unwrap();
+    for (i, name) in names.iter().enumerate() {
+        draft.sources.get_mut(name).unwrap().priority_rank = count - i64::try_from(i).unwrap();
+    }
+    draft.survivorship.insert(
+        "given_name".to_string(),
+        vec!["longest".to_string(), "record_key ASC".to_string()],
+    );
+
+    let snapshot = session.latest_snapshot_version().unwrap();
+    let preview = er_cli::survivorship_preview::preview_survivorship(
+        &session,
+        snapshot,
+        &config,
+        &draft,
+        &[],
+        50,
+    )
+    .unwrap();
+    assert!(
+        !preview.entities.is_empty(),
+        "base_10 has multi-record entities to preview"
+    );
+    assert!(
+        preview.entities.iter().all(|e| e.members > 1),
+        "a sample is spent only on entities with a choice to make"
+    );
+    assert!(
+        preview
+            .entities
+            .iter()
+            .any(er_cli::survivorship_preview::PreviewEntity::changed),
+        "reversing the source trust moves at least one golden value"
+    );
+
+    let golden = |entity: &str, column: &str| -> Option<String> {
+        let rows = session
+            .query_strings(&format!(
+                "select cast({column} as varchar) from {gr} where id = '{entity}'",
+                gr = er_cli::GOLDEN_RECORDS,
+            ))
+            .unwrap();
+        rows.first()
+            .and_then(|r| r.first())
+            .filter(|v| v.as_str() != "NULL")
+            .cloned()
+    };
+    let decided = |entity: &str, attribute: &str| -> (Option<String>, Option<String>) {
+        let rows = session
+            .query_strings(&format!(
+                "select source_system, rule from {gl} \
+                 where entity_id = '{entity}' and attribute = '{attribute}'",
+                gl = er_cli::GOLDEN_LINEAGE,
+            ))
+            .unwrap();
+        rows.first()
+            .map_or((None, None), |r| (Some(r[0].clone()), Some(r[1].clone())))
+    };
+
+    for entity in &preview.entities {
+        for field in &entity.fields {
+            assert_eq!(
+                field.current_value,
+                golden(&entity.entity_id, &field.column),
+                "current {} of {} is what the golden stage wrote",
+                field.column,
+                entity.entity_id
+            );
+        }
+    }
+    // The stage, under the draft.
+    er_cli::run_golden(&session, &draft, "2026-01-04 00:00:00").unwrap();
+    for entity in &preview.entities {
+        for field in &entity.fields {
+            assert_eq!(
+                field.proposed_value,
+                golden(&entity.entity_id, &field.column),
+                "proposed {} of {} is what the golden stage writes under the draft",
+                field.column,
+                entity.entity_id
+            );
+            let (source, rule) = decided(&entity.entity_id, &field.attribute);
+            assert_eq!(field.proposed_source, source, "{field:?}");
+            assert_eq!(field.proposed_rule, rule, "{field:?}");
+        }
+    }
     let _ = std::fs::remove_dir_all(&tmp);
 }
 
@@ -3809,6 +3971,145 @@ fn with_data_quality(config: &Config) -> Config {
     c
 }
 
+/// #1615 acceptance: the transform preview equals what a run standardizes for
+/// the same rows. A draft carrying rules on four attributes is previewed for
+/// every source over all of each column's distinct values; the stage then runs
+/// under the same draft, and each previewed value's standardized columns must
+/// equal the stored row of the record the preview computed them from. A small
+/// sample returns no more than it was asked for.
+#[test]
+fn the_transform_preview_is_what_a_run_standardizes() {
+    if !enabled() {
+        eprintln!("skipping DuckLake e2e (set DEDUPE_E2E_DUCKLAKE=1 to run)");
+        return;
+    }
+    use er_config::TransformRule;
+
+    let (session, config, tmp) = standardized_lake("transform_preview");
+    let mut draft = config.clone();
+    draft.transforms = [
+        (
+            "given_name".to_string(),
+            vec![
+                TransformRule::Trim,
+                TransformRule::Dictionary {
+                    map: [("Bob".to_string(), "Robert".to_string())]
+                        .into_iter()
+                        .collect(),
+                },
+            ],
+        ),
+        (
+            "phone".to_string(),
+            vec![TransformRule::Strip {
+                chars: "()- ".to_string(),
+            }],
+        ),
+        ("email".to_string(), vec![TransformRule::Upper]),
+        (
+            "address_line".to_string(),
+            vec![TransformRule::RegexReplace {
+                pattern: " Street\\b".to_string(),
+                replacement: " St".to_string(),
+            }],
+        ),
+    ]
+    .into_iter()
+    .collect();
+
+    let snapshot = session.latest_snapshot_version().unwrap();
+    let mut previews = Vec::new();
+    for source in ["crm", "billing", "webforms"] {
+        for attribute in ["given_name", "phone", "email", "address_line", "addr_city"] {
+            let preview = er_cli::transform_preview::preview_transforms(
+                &session,
+                snapshot,
+                &draft,
+                &er_cli::transform_preview::PreviewRequest {
+                    source,
+                    attribute,
+                    sample: 100,
+                    lexicon: &lexicon_pairs(),
+                    ignore_words: &[],
+                },
+            )
+            .unwrap();
+            assert!(preview.records > 0, "{source}.{attribute} has live records");
+            assert_eq!(
+                i64::try_from(preview.values.len()).unwrap(),
+                preview.distinct_values,
+                "a sample of 100 covers every distinct value of base_10"
+            );
+            for value in &preview.values {
+                let rules = draft.transforms.get(attribute).map_or(0, Vec::len);
+                assert_eq!(value.steps.len(), rules, "one output per rule");
+                if rules > 0 {
+                    assert_eq!(value.final_value, value.steps.last().cloned().flatten());
+                } else {
+                    assert_eq!(value.final_value, value.raw, "no rule, no change");
+                }
+            }
+            previews.push((source, attribute, preview));
+        }
+    }
+    // The dictionary step is visible as a step, not only in the result.
+    let bob = previews
+        .iter()
+        .flat_map(|(_, attribute, p)| p.values.iter().map(move |v| (*attribute, v)))
+        .find(|(attribute, v)| *attribute == "given_name" && v.raw.as_deref() == Some("Bob"))
+        .map(|(_, v)| v.clone())
+        .expect("base_10 delivers a Bob");
+    assert_eq!(bob.steps[0].as_deref(), Some("Bob"));
+    assert_eq!(bob.steps[1].as_deref(), Some("Robert"));
+
+    // The stage, under the same draft.
+    er_cli::run_standardize(&session, &draft, "2026-01-01 00:00:00").unwrap();
+    for (source, attribute, preview) in &previews {
+        for value in &preview.values {
+            for (column, previewed) in &value.standardized {
+                let stored = session
+                    .query_strings(&format!(
+                        "select cast({column} as varchar) from {std} where record_key = '{source}:{id}'",
+                        std = er_cli::INT_STD_RECORDS,
+                        id = value.example_record_id,
+                    ))
+                    .unwrap();
+                let stored = stored
+                    .first()
+                    .and_then(|r| r.first())
+                    .filter(|v| v.as_str() != "NULL")
+                    .cloned();
+                assert_eq!(
+                    previewed, &stored,
+                    "{source}.{attribute} {:?} -> {column}: the preview is the stage",
+                    value.raw
+                );
+            }
+        }
+    }
+
+    // The sample is a ceiling.
+    let small = er_cli::transform_preview::preview_transforms(
+        &session,
+        snapshot,
+        &draft,
+        &er_cli::transform_preview::PreviewRequest {
+            source: "crm",
+            attribute: "email",
+            sample: 2,
+            lexicon: &lexicon_pairs(),
+            ignore_words: &[],
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        small.values.len(),
+        2,
+        "never more than the requested sample"
+    );
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+
 /// Cleanse rules must change the standardized corpus — and the absence of them
 /// must change nothing at all.
 ///
@@ -5418,6 +5719,7 @@ fn profile_persists_a_corpus_stage_and_caches_it() {
             account: false,
             captured_at: "2026-01-03 00:00:00",
             ingest_batch_id: None,
+            grain: None,
         },
     )
     .unwrap();
@@ -5465,6 +5767,7 @@ fn profile_persists_a_corpus_stage_and_caches_it() {
             account: false,
             captured_at: "2026-01-04 00:00:00",
             ingest_batch_id: None,
+            grain: None,
         },
     )
     .unwrap();
@@ -5494,6 +5797,7 @@ fn profile_persists_a_corpus_stage_and_caches_it() {
             account: false,
             captured_at: "2026-01-05 00:00:00",
             ingest_batch_id: None,
+            grain: None,
         },
     )
     .unwrap();
@@ -5524,6 +5828,7 @@ fn profile_reads_the_delivered_payload_before_any_mapping() {
             account: false,
             captured_at: "2026-01-03 00:00:00",
             ingest_batch_id: None,
+            grain: None,
         },
     )
     .unwrap();
@@ -5558,10 +5863,123 @@ fn profile_reads_the_delivered_payload_before_any_mapping() {
             account: false,
             captured_at: "2026-01-03 00:00:00",
             ingest_batch_id: None,
+            grain: None,
         },
     )
     .unwrap();
     assert_eq!(lake_count(&session, "profile_runs"), 2);
+}
+
+/// #1612: a raw profile judges the source's LATEST delivery against the record
+/// key its mapping names. A key repeating inside one delivery is a blocking
+/// finding, with the keys counted and never listed; and re-profiling the same
+/// rows under a different key clears the finding instead of leaving it
+/// attached to the run.
+#[test]
+fn a_raw_profile_checks_the_latest_delivery_against_the_record_key() {
+    if !enabled() {
+        return;
+    }
+    let (session, config, _tmp) = standardized_lake("profile_grain");
+    let base = std::fs::read_to_string(repo_fixture("base_10/base/crm.csv")).unwrap();
+    let rows: Vec<&str> = base.lines().filter(|l| !l.is_empty()).collect();
+    // Two keys delivered twice in one file, with different content so both
+    // rows land.
+    let again_1 = rows[1].replace("robert.chen@", "bob.chen@");
+    let again_2 = rows[2].replace("priya.raghavan@", "p.raghavan@");
+    assert_ne!(again_1, rows[1], "fixture shape");
+    assert_ne!(again_2, rows[2], "fixture shape");
+    let delivered = rows.len() - 1 + 2;
+    let csv = format!("{}\n{again_1}\n{again_2}\n", rows.join("\n"));
+    er_cli::run_ingest(
+        &session,
+        &config,
+        "crm",
+        &csv,
+        "02BATCH00000000000000REPEAT",
+        "2026-01-02 00:00:00",
+        false,
+    )
+    .unwrap();
+
+    let profile = |spec: &er_config::SourceSpec| {
+        er_cli::profile::run_profile(
+            &session,
+            &er_cli::profile::ProfileInputs {
+                subject: er_cli::profile::Subject::Raw,
+                source: Some("crm"),
+                tier: 1,
+                options: &dedupe_core::profile::ProfileOptions {
+                    exact_distinct: true,
+                    sample: None,
+                },
+                account: false,
+                captured_at: "2026-01-03 00:00:00",
+                ingest_batch_id: None,
+                grain: Some(er_cli::profile::SourceGrain {
+                    entity_type: config.entity_type,
+                    spec,
+                }),
+            },
+        )
+        .unwrap()
+    };
+    let spec = config.sources["crm"].clone();
+    let report = profile(&spec);
+    let repeated: Vec<_> = report
+        .findings
+        .iter()
+        .filter(|f| f.code == "P013")
+        .collect();
+    assert_eq!(repeated.len(), 1, "{:?}", report.findings);
+    let f = repeated[0];
+    assert!(f.blocks, "a repeated key loses rows, so it blocks");
+    assert_eq!(f.column_name, "crm_id");
+    assert!(f.message.contains("2 key values"), "{}", f.message);
+    assert!(
+        f.message.contains(&format!("4 of {delivered} rows")),
+        "only the LATEST delivery is judged: {}",
+        f.message
+    );
+    for key in ["C001", "C002"] {
+        assert!(
+            !f.message.contains(key),
+            "keys are counted, never listed: {}",
+            f.message
+        );
+    }
+    assert_eq!(
+        lake_count_where(&session, "profile_findings", "code = 'P013'"),
+        1,
+        "the finding is stored with the profile"
+    );
+    let detail = session
+        .query_strings(
+            "select cast(detail as varchar) from lake.main.profile_findings where code = 'P013'",
+        )
+        .unwrap();
+    for key in ["C001", "C002"] {
+        assert!(!detail[0][0].contains(key), "nor stored: {}", detail[0][0]);
+    }
+
+    // The same rows keyed by email, which is unique in that delivery: the run
+    // is the same (same corpus digest), and its P013 is gone, not left behind.
+    let mut by_email = spec.clone();
+    by_email.record_id_column = "email_address".to_string();
+    let again = profile(&by_email);
+    assert_eq!(
+        again.profile_run_id, report.profile_run_id,
+        "same rows, same run"
+    );
+    assert!(
+        again.findings.iter().all(|f| f.code != "P013"),
+        "{:?}",
+        again.findings
+    );
+    assert_eq!(
+        lake_count_where(&session, "profile_findings", "code = 'P013'"),
+        0
+    );
 }
 
 /// Profiling the GOLDEN subject — the post-resolution corpus.
@@ -5624,6 +6042,7 @@ fn profile_reads_the_resolved_corpus_not_only_the_standardized_one() {
             account: false,
             captured_at: "2026-01-04 00:00:00",
             ingest_batch_id: None,
+            grain: None,
         },
     )
     .unwrap();
@@ -5676,6 +6095,7 @@ fn profile_reads_the_resolved_corpus_not_only_the_standardized_one() {
             account: false,
             captured_at: "2026-01-05 00:00:00",
             ingest_batch_id: None,
+            grain: None,
         },
     )
     .unwrap();
@@ -5710,6 +6130,7 @@ fn profile_findings_name_the_columns_they_are_about() {
             account: false,
             captured_at: "2026-01-03 00:00:00",
             ingest_batch_id: None,
+            grain: None,
         },
     )
     .unwrap();
@@ -5762,6 +6183,7 @@ fn tier_two_measures_candidate_blocking_keys() {
             account: false,
             captured_at: "2026-01-03 00:00:00",
             ingest_batch_id: None,
+            grain: None,
         },
     )
     .unwrap();
@@ -5784,6 +6206,7 @@ fn tier_two_measures_candidate_blocking_keys() {
             account: false,
             captured_at: "2026-01-04 00:00:00",
             ingest_batch_id: None,
+            grain: None,
         },
     )
     .unwrap();
@@ -5844,6 +6267,7 @@ fn tier_two_measures_candidate_blocking_keys() {
             account: false,
             captured_at: "2026-01-05 00:00:00",
             ingest_batch_id: None,
+            grain: None,
         },
     )
     .unwrap();
@@ -6276,24 +6700,50 @@ fn resolve_latency_at_scale() {
         .parse()
         .unwrap();
     let copies = (target / base).max(1);
-    session
-        .execute_batch(&format!(
-            "insert into lake.main.int_std_records
-             select s.* replace (
-                 id || ':s' || i as id,
-                 record_key || ':s' || i as record_key,
-                 content_hash || ':s' || i as content_hash,
-                 chr(97 + (i % 26)::int) || (i // 26) || given_name as given_name,
-                 'x' || i || family_name as family_name,
-                 lpad((i % 99991)::varchar, 5, '0') as addr_postal,
-                 'syn' || i || '.' || email as email,
-                 '+1555' || lpad(i::varchar, 7, '0') as phone_e164,
-                 birth_date - (i % 20000)::int as birth_date
-             )
-             from lake.main.int_std_records s, range(1, {copies}) t(i)
-             where s.record_key not like '%:s%'"
-        ))
-        .unwrap();
+    // er-dev's corpus is about fifteen data files, with a probe's candidates
+    // spread across several of them (#1429). Each insert below writes its own
+    // file, and the first few each carry a copy of the probe's best match.
+    let files: i64 = std::env::var("ER_RESOLVE_FILES")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(15)
+        .max(1);
+    let per_file = ((copies - 1) / files).max(1);
+    for f in 0..files {
+        let (lo, hi) = (1 + f * per_file, (1 + (f + 1) * per_file).min(copies));
+        let planted = if f < 5 {
+            format!(
+                "union all
+                 select s.* replace (
+                     id || ':m{f}' as id,
+                     record_key || ':m{f}' as record_key,
+                     content_hash || ':m{f}' as content_hash
+                 )
+                 from lake.main.int_std_records s where s.record_key = 'crm:C001'"
+            )
+        } else {
+            String::new()
+        };
+        session
+            .execute_batch(&format!(
+                "insert into lake.main.int_std_records
+                 select s.* replace (
+                     id || ':s' || i as id,
+                     record_key || ':s' || i as record_key,
+                     content_hash || ':s' || i as content_hash,
+                     chr(97 + (i % 26)::int) || (i // 26) || given_name as given_name,
+                     'x' || i || family_name as family_name,
+                     lpad((i % 99991)::varchar, 5, '0') as addr_postal,
+                     'syn' || i || '.' || email as email,
+                     '+1555' || lpad(i::varchar, 7, '0') as phone_e164,
+                     birth_date - (i % 20000)::int as birth_date
+                 )
+                 from lake.main.int_std_records s, range({lo}, {hi}) t(i)
+                 where s.record_key not like '%:s%' and s.record_key not like '%:m%'
+                 {planted}"
+            ))
+            .unwrap();
+    }
     let corpus: i64 = session
         .query_strings("select count(*) from lake.main.int_std_records")
         .unwrap()[0][0]
@@ -6531,13 +6981,129 @@ fn a_detached_resolve_matches_the_lake_resolve() {
     );
 }
 
+/// #1429: a session kept attached to its lake (a Postgres catalog) serves its
+/// candidates from an in-memory corpus copy keyed by lake snapshot. It answers
+/// as the uncached lake resolve does, and a write that makes a new snapshot
+/// rebuilds the copy, so a record that lands later is a candidate at once.
+#[test]
+fn a_cached_attached_resolve_matches_the_lake_resolve() {
+    if !enabled() {
+        return;
+    }
+    let (session, config, _tmp) = run_all_base("resolve_attached");
+    let model_json = std::fs::read_to_string(repo_fixture("model_test_v1.json")).unwrap();
+    let tf_csv = repo_fixture("model_test_v1.tf.csv");
+    let model = er_cli::MatchModel {
+        settings_json: &model_json,
+        tf_csv_path: std::path::Path::new(&tf_csv),
+        model_version: "v0001",
+        tf_snapshot_id: "01JWMDTFSNAP00000000000001",
+    };
+    let lexicon: Vec<(String, String)> = include_str!("fixtures/nickname_variants.csv")
+        .lines()
+        .skip(1)
+        .filter(|l| !l.is_empty())
+        .map(|l| {
+            let (a, b) = l.split_once(',').unwrap();
+            (a.to_string(), b.to_string())
+        })
+        .collect();
+    let payload = serde_json::json!({
+        "crm_id": "LIVE-1",
+        "first_name": "Robert",
+        "last_name": "Chen",
+        "email_address": "robert.chen@example.com",
+        "phone": "(628) 555-0101",
+        "street_address": "1420 Judah Street Apt 5",
+        "city": "San Francisco",
+        "state": "CA",
+        "zip": "94107",
+        "dob": "1985-03-14",
+        "last_modified": "2026-01-01 00:00:00",
+    });
+    let dictionaries = || er_cli::Dictionaries {
+        lexicon: &lexicon,
+        ignore_words: &[],
+    };
+    let shape = |r: &er_cli::ResolveResult| {
+        (
+            r.decision.clone(),
+            r.candidates
+                .iter()
+                .map(|c| {
+                    (
+                        c.record_key.clone(),
+                        c.entity_id.clone(),
+                        format!("{:.9}", c.match_probability),
+                    )
+                })
+                .collect::<Vec<_>>(),
+            r.snapshot,
+        )
+    };
+    let uncached = |session: &dedupe_core::Session| {
+        er_cli::resolve_record(
+            session,
+            &config,
+            &model,
+            "crm",
+            &payload,
+            dictionaries(),
+            10,
+        )
+        .unwrap()
+    };
+    let mut cache = er_cli::ResolveCache::persistent();
+    let mut cached = |session: &dedupe_core::Session| {
+        er_cli::resolve_record_cached(
+            &mut cache,
+            session,
+            &config,
+            &model,
+            "crm",
+            &payload,
+            dictionaries(),
+            10,
+        )
+        .unwrap()
+    };
+    let before = uncached(&session);
+    for _ in 0..2 {
+        assert_eq!(shape(&cached(&session)), shape(&before));
+    }
+
+    // A new snapshot: a copy of the probe's best match lands in the lake.
+    session
+        .execute_batch(
+            "insert into lake.main.int_std_records
+             select s.* replace (
+                 id || ':late' as id,
+                 record_key || ':late' as record_key,
+                 content_hash || ':late' as content_hash
+             )
+             from lake.main.int_std_records s where s.record_key = 'crm:C001'",
+        )
+        .unwrap();
+    let after = uncached(&session);
+    assert!(
+        after
+            .candidates
+            .iter()
+            .any(|c| c.record_key == "crm:C001:late"),
+        "the late record is a candidate through the lake: {after:?}"
+    );
+    assert_eq!(shape(&cached(&session)), shape(&after));
+}
+
 /// #1429: what a warm call costs the session er-dev keeps between requests.
 /// p3live is served from a detached corpus on a network filesystem, where a
 /// 411 ms resolve was 227 ms standardizing the one probe record and 138 ms
 /// fetching candidate rows from the data files. Read from DuckDB's own query
 /// and file-system logs, a warm call:
-/// - opens and reads no corpus data file: what it reads is in the session's
-///   external file cache;
+/// - opens and reads no corpus data file, and runs no `read_parquet` at all:
+///   its candidates come out of the session's in-memory corpus copy. Serving
+///   the files' bytes from cache was not enough, because decoding even one row
+///   decodes its whole row group, and er-dev's candidates spanned several files;
 /// - extracts each payload field once while standardizing the probe (the
 ///   inline rendering planned `phone` 38 times);
 /// - leaves the session's temp tables and views as it found them (it used to
@@ -6693,6 +7259,14 @@ fn a_warm_detached_resolve_reads_no_file_and_standardizes_each_field_once() {
     assert!(
         queries.iter().any(|q| q.contains("__resolve_std")),
         "the query log saw the probe's standardization"
+    );
+    let parquet: Vec<&String> = queries
+        .iter()
+        .filter(|q| q.contains("read_parquet"))
+        .collect();
+    assert!(
+        parquet.is_empty(),
+        "a warm resolve decoded Parquet: {parquet:#?}"
     );
     for column in config.sources["crm"].columns.values() {
         let extract = format!("json_extract_string(payload, '{column}')");

@@ -40,7 +40,7 @@ export const POSTS: readonly Post[] = [
       {
         heading: "Start with time",
         paragraphs: [
-          "The largest cost is usually people's time: searching for the right record, reconciling two histories, calling a lead a colleague already called, or fixing a report that counted a customer twice.",
+          "One cost is staff time spent searching for the right record, reconciling two histories, calling a lead a colleague already called, or fixing a report that counted a customer twice.",
           "Estimate how many people touch customer records, what a year of their time costs, and what share of it goes on working around bad data. Be conservative. If a small share of a large team's year is lost, the result is still large.",
         ],
       },
@@ -97,7 +97,7 @@ export const POSTS: readonly Post[] = [
         heading: "Finding them",
         paragraphs: [
           "Treat Leads and Contacts as two sources describing the same set of people. In DupeZero, that means bringing both into one people dataset and resolving them together.",
-          "Emails are cleaned before they are compared, so capitals and plus tags do not hide a match, and common nicknames are matched to full names. Each proposed match shows which fields agreed and which did not, so a person can decide the close calls. Then decide, case by case, whether to convert the Lead or retire it.",
+          "Emails are cleaned before they are compared, so capitals and plus tags do not hide a match, and common nicknames are matched to full names. Each proposed match shows which fields agreed and which did not, so a person can decide the close calls. Then decide, case by case, whether to convert the Lead into the existing Contact or retire it; DupeZero can carry out an approved conversion in Salesforce.",
         ],
       },
     ],

@@ -63,6 +63,7 @@ false the moment a screen renders different markup below `lg`.
 - `/[org]/[ds]/duplicates`
 - `/[org]/[ds]/insights`
 - `/[org]/[ds]/labeling`
+- `/[org]/[ds]/pipeline`
 - `/[org]/[ds]/profile`
 - `/[org]/[ds]/records`
 - `/[org]/[ds]/records/01jm0e000000`
@@ -79,8 +80,10 @@ false the moment a screen renders different markup below `lg`.
 - `/[org]/settings/ai`
 - `/[org]/settings/api-keys`
 - `/[org]/settings/audit`
+- `/[org]/settings/connections`
 - `/[org]/settings/members`
 - `/[org]/settings/profile`
+- `/[org]/settings/usage`
 - `/[org]/settings/webhooks`
 - `/about`
 - `/admin/audit`
@@ -96,12 +99,17 @@ false the moment a screen renders different markup below `lg`.
 - `/docs`
 - `/docs/api`
 - `/faq`
+- `/features/data-prep`
 - `/features/golden-records`
 - `/features/matching`
 - `/features/review`
 - `/firstdone-dev/[ds]/dashboard`
 - `/integrations`
+- `/join`
+- `/legal/cookies`
 - `/legal/privacy`
+- `/legal/refunds`
+- `/legal/terms`
 - `/login`
 - `/pricing`
 - `/product`
@@ -112,6 +120,7 @@ false the moment a screen renders different markup below `lg`.
 - `/solutions`
 - `/solutions/industries/healthcare-and-life-sciences`
 - `/solutions/roles/salesforce-admins`
+- `/welcome`
 
 ### Routes NOT in the axe gate
 
@@ -129,7 +138,6 @@ for the three categories that legitimately sit outside the sweep.
 - `/app`
 - `/blog/[slug]`
 - `/invite/[token]`
-- `/legal/terms`
 - `/reset/[token]`
 - `/resources/[slug]`
 - `/solutions/industries/[slug]`

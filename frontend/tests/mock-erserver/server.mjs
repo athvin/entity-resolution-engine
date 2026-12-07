@@ -15,6 +15,8 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { encodeAccountGolden, encodePersonGolden } from "./arrow.mjs";
+import { handleOidc } from "./oidc.mjs";
+import { parse as parseYaml } from "yaml";
 
 const PORT = Number(process.env.MOCK_ERSERVER_PORT ?? 8010);
 
@@ -136,17 +138,29 @@ const decodeCursor = (cursor) => JSON.parse(Buffer.from(cursor, "base64url").toS
  * be claiming something about the server that is not true.
  */
 const MOCK_STAGES = {
-  run_all_full: ["init", "ingest", "standardize", "match", "reconcile", "assemble", "finish"],
+  // The compiled graphs' task order (`er-server/src/dags/mod.rs`), `golden`
+  // included: it is its own task between `reconcile` and `assemble`.
+  run_all_full: [
+    "init",
+    "ingest",
+    "standardize",
+    "match",
+    "reconcile",
+    "golden",
+    "assemble",
+    "finish",
+  ],
   run_all_incremental: [
     "init",
     "ingest",
     "standardize",
     "match",
     "reconcile",
+    "golden",
     "assemble",
     "finish",
   ],
-  correct: ["init", "reconcile", "assemble", "finish"],
+  correct: ["init", "reconcile", "golden", "assemble", "finish"],
   lake_maintain: ["reconcile_schema", "maintain"],
   lake_migrate: ["reconcile_schema"],
   profile: ["reconcile_schema", "profile"],
@@ -156,8 +170,11 @@ const MOCK_STAGES = {
     "init",
     "apply_staged",
     "reconcile",
+    "golden",
     "assemble",
     "settle_actions",
+    "write_back_scan",
+    "emit_write_back",
     "finish",
   ],
   apply_approved: ["stage_approved"],
@@ -210,6 +227,70 @@ function firstRun(id) {
     model_version: "mv-2026-11-28",
     rebuild_reason: "initial",
     auto_merged_pairs: 190,
+  };
+}
+
+/**
+ * A tour founder (#1406): an org founded at test time whose name starts
+ * `tour-` (or `tourfail-`, whose sample run fails). The founder tour loads the
+ * Meridian sample through the real source wizard; here its upload's run
+ * advances one task per poll of its ledger, as a watch org's jobs do, and
+ * lands results when it finishes. A `tourfail-` run ends failed instead, with
+ * the reason a real engine failure carries.
+ */
+function isTourOrg(org) {
+  return org.startsWith("tour-") || org.startsWith("tourfail-");
+}
+
+/** What the founder tour's sample run leaves behind (#1406): about the 198
+ * records the sample holds, folded into groups, with close calls to decide. */
+function tourResults(state, org, id) {
+  state.golden[org] = Array.from({ length: 9 }, (_, index) => goldenRecord(index));
+  state.reviews[org] = Array.from({ length: 3 }, (_, index) => ({
+    id: `01jmtour${org.replace(/[^a-z0-9]/g, "").slice(-8)}r${String(index)}`
+      .padEnd(26, "0")
+      .slice(0, 26),
+    subject_type: "pair",
+    rec_a_key: `meridian_sample:A-000${String(index + 1)}`,
+    rec_b_key: `meridian_sample:A-000${String(index + 3)}`,
+    entity_id: null,
+    reason: "gray_band",
+    match_probability: 0.72 + index * 0.04,
+    waterfall: { gamma_phone: 1, mw_phone: 1.4, mw_domain: -0.6, match_weight: 0.8 },
+    status: "open",
+    first_seen_run_id: id,
+    last_seen_run_id: id,
+    resolved_by: null,
+    resolved_at: null,
+  }));
+  state.metrics[org] = {
+    records: 198,
+    entities: 171,
+    duplicate_groups: 24,
+    records_in_duplicate_groups: 51,
+    open_reviews: 3,
+    snapshot: 2,
+  };
+  state.runs[org] = [firstRun(id)];
+}
+
+/**
+ * The configuration a real org is provisioned with: er-server seeds a starter
+ * configuration as version 1 (the public guide's "seeds a starter
+ * configuration"), so the source wizard has a base to add a source to. Until
+ * #1406 the mock seeded nothing for an org created at runtime, which no real
+ * org can be.
+ */
+function starterConfig(org) {
+  return {
+    version: 1,
+    yaml: `tenant: ${org}\nthresholds:\n  auto_merge: 0.95\n  review_low: 0.60\n`,
+    config_hash: `starter-${org}`,
+    state: "published",
+    tier: null,
+    created_by: "operator",
+    created_at: "2026-09-21T12:00:00Z",
+    published_at: "2026-09-21T12:00:00Z",
   };
 }
 
@@ -347,10 +428,234 @@ const MOCK_CONTROL_TASKS = new Set([
   "register_model",
   "drain_actions",
   "settle_actions",
+  "emit_write_back",
   "create_catalog",
   "activate",
   "stage_approved",
 ]);
+
+/**
+ * How long each task took, in seconds, so a finished ledger has a shape to
+ * replay: the match is the long one, as it is on a real corpus. A task not
+ * listed takes four seconds. Deterministic, for the visual baselines.
+ */
+const MOCK_TASK_SECONDS = {
+  reconcile_schema: 2,
+  init: 3,
+  ingest: 12,
+  standardize: 41,
+  match: 108,
+  reconcile: 22,
+  golden: 15,
+  assemble: 9,
+  finish: 2,
+  train: 96,
+  register_model: 1,
+  drain_actions: 1,
+  apply_staged: 6,
+  settle_actions: 1,
+  write_back_scan: 5,
+  emit_write_back: 1,
+  profile: 18,
+  maintain: 30,
+};
+
+/** How long `match` waited for a machine once ready: the one wait worth saying. */
+const MOCK_WAIT_SECONDS = { match: 48 };
+
+const MOCK_RUN_START = Date.parse("2026-01-01T00:00:00Z");
+
+/**
+ * The score histogram and cluster sizes for an org's metrics (#1523). The
+ * groups are mostly pairs with a thinning tail, as real corpora are: every
+ * group starts as a pair, then half of the largest groups gain a record, then
+ * half of those, until the grouped records are all placed; a lone group left
+ * at the top takes the rest. The scores sit at or above the 0.60 review floor
+ * every fixture config uses: the links that hold the groups together at 0.95
+ * and above, and a thin band of close calls between, so the threshold editor
+ * has both a cliff and a gray band to show.
+ */
+function mockDistributions(m) {
+  const sizes = new Map();
+  const singletons = m.entities - m.duplicate_groups;
+  if (singletons > 0) sizes.set(1, singletons);
+  if (m.duplicate_groups > 0) {
+    let surplus = m.records_in_duplicate_groups - 2 * m.duplicate_groups;
+    sizes.set(2, m.duplicate_groups);
+    let level = 2;
+    let eligible = m.duplicate_groups;
+    while (surplus > 0) {
+      if (eligible === 1) {
+        sizes.set(level, sizes.get(level) - 1);
+        sizes.set(level + surplus, (sizes.get(level + surplus) ?? 0) + 1);
+        break;
+      }
+      const n = Math.min(Math.max(1, Math.floor(eligible / 2)), surplus);
+      sizes.set(level, sizes.get(level) - n);
+      sizes.set(level + 1, (sizes.get(level + 1) ?? 0) + n);
+      surplus -= n;
+      eligible = n;
+      level += 1;
+    }
+  }
+  const links = Math.max(0, m.records_in_duplicate_groups - m.duplicate_groups);
+  const scores = Array.from({ length: 100 }, (_, i) => {
+    let pairs = 0;
+    if (i >= 95) pairs = Math.round((links * [10, 15, 20, 25, 30][i - 95]) / 100);
+    else if (i >= 60) pairs = (i * 7) % 5 === 0 ? 2 : (i * 3) % 4 === 0 ? 1 : 0;
+    return { lower: i / 100, upper: (i + 1) / 100, pairs };
+  });
+  return {
+    snapshot: 12,
+    scores,
+    cluster_sizes: [...sizes.entries()]
+      .filter(([, entities]) => entities > 0)
+      .sort(([a], [b]) => a - b)
+      .map(([size, entities]) => ({ size, entities })),
+  };
+}
+
+/**
+ * What a finished task reports, in the server's own shapes
+ * (`er-server/src/dags/tasks.rs`): `counters` as each body writes them, and
+ * `output` as `er-dag` serializes it — a lake hand-off as
+ * `{ edge, snapshot_end, rows }`, a plan as `{ plan, doc }`. The BFF narrows
+ * both (`lib/domain/task-facts.ts`), so the mock serves them raw, as the
+ * server does, including fields the BFF must drop.
+ */
+function mockReport(job, task) {
+  const mode = job.kind === "run_all_incremental" ? "incremental" : "full";
+  const lake = (edge) => ({ edge, snapshot_end: 12, rows: 0 });
+  switch (task) {
+    case "init":
+      return {
+        counters: {
+          deliveries: job.kind.startsWith("run_all") ? 2 : 0,
+          members: 1,
+          promoted: false,
+        },
+        output: {
+          plan: "run_plan",
+          doc: {
+            mode,
+            rebuild_reason:
+              job.kind === "correct" || job.kind === "apply_corrections" ? "correction_pass" : null,
+            model_version: "trained-01jm000000000000000000000a",
+            tf_snapshot_id: "tf-1",
+            lexicon_hash: null,
+            snapshot_start: 11,
+            run_at: "2026-01-01 00:00:00",
+            corpus_records: 812,
+          },
+        },
+      };
+    case "ingest":
+      return { counters: { deliveries: 2 }, output: lake("landed") };
+    // What each pipeline step recorded (#1526). The figures agree with the
+    // plan's 812-record corpus: 812 records cleaned, cluster folds them into
+    // 700 entities, one golden record each.
+    case "standardize":
+      return { counters: { rows: 812 }, output: lake("standardized") };
+    case "match":
+      return {
+        counters: {
+          mode,
+          members: 1,
+          segment: null,
+          pairs_stored: 260,
+          pairs_auto_merge: 190,
+        },
+        output: lake("scored"),
+      };
+    case "reconcile":
+      return {
+        counters: {
+          records: 812,
+          entities: 700,
+          multi_record_entities: 90,
+          links: 190,
+          links_cut: 2,
+          never_unsatisfiable: 0,
+        },
+        output: lake("resolved"),
+      };
+    case "golden":
+      return { counters: { golden_records: 700 }, output: lake("golden") };
+    case "assemble":
+      return { counters: { open_reviews: 14 }, output: lake("assembled") };
+    case "finish":
+      return {
+        counters: {},
+        output: {
+          plan: "finish_report",
+          doc: {
+            settled: "closed",
+            entity_counts: [
+              { event_type: "created", n: 3 },
+              { event_type: "member_added", n: 2 },
+              { event_type: "merged", n: 1 },
+            ],
+            snapshot: 12,
+          },
+        },
+      };
+    case "train":
+      return {
+        counters: {
+          labels_used: 24,
+          em_sessions: 2,
+          em_converged: true,
+          em_max_iterations: 14,
+          em_not_converged: [],
+          levels_fully_measured: false,
+          levels_defaulted: ["family_name / exact (m and u)"],
+          full_agreement_bits: 41.6,
+          bits_per_field: ["email 22.3 bits", "family_name 11.2 bits", "phone 8.1 bits"],
+          assumed_scale_diverges: false,
+          // One trace per session; the slower one took the 14 iterations above
+          // (the initial state and 13 steps).
+          em_convergence: [
+            {
+              rule: "l.email = r.email",
+              changes: [
+                0.31, 0.12, 0.054, 0.023, 0.011, 0.0052, 0.0024, 0.0011, 0.00052, 0.00024, 0.00011,
+                0.000052, 0.000024,
+              ],
+            },
+            {
+              rule: "l.phone_e164 = r.phone_e164",
+              changes: [0.22, 0.061, 0.014, 0.0033, 0.00078, 0.00018, 0.000043, 0.00001],
+            },
+          ],
+        },
+        output: { plan: "trained_model", doc: {} },
+      };
+    case "drain_actions":
+      // The drained payloads ride this output on the server (`DrainedActions`):
+      // exactly what the BFF must never pass to a viewer.
+      return {
+        counters: { drained: 1 },
+        output: {
+          plan: "drained_actions",
+          doc: {
+            action_ids: ["act-1"],
+            actions: [{ id: "act-1", payload: { record_key: "crm:1" } }],
+          },
+        },
+      };
+    case "apply_staged":
+      return { counters: { applied: 1 }, output: { plan: "applied_actions", doc: {} } };
+    case "write_back_scan":
+      return { counters: { write_back: 1 }, output: { plan: "write_back", doc: {} } };
+    case "profile":
+      return {
+        counters: { columns_profiled: 8, rows_read: 812, findings: 2 },
+        output: lake("profiled"),
+      };
+    default:
+      return { counters: {}, output: lake(task) };
+  }
+}
 
 /**
  * One job's task ledger, derived from the job's own state.
@@ -391,6 +696,17 @@ function mockTasks(job, clearedFrom, advancing) {
             : typeof advancing?.[job.id] === "number"
               ? advancing[job.id]
               : Math.min(2, stages.length - 1);
+  // Each task's stamps, laid end to end from a fixed start: a replay of a
+  // finished mock run has the shape of a real one.
+  let clock = MOCK_RUN_START;
+  const stamps = stages.map((task) => {
+    const wait = (MOCK_WAIT_SECONDS[task] ?? 0) * 1000;
+    const ran = (MOCK_TASK_SECONDS[task] ?? 4) * 1000;
+    const ready = new Date(clock).toISOString();
+    const started = new Date(clock + wait).toISOString();
+    clock += wait + ran;
+    return { ready, started, finished: new Date(clock).toISOString() };
+  });
   return stages.map((task, i) => {
     const settled = i < frontier;
     const isFrontier = i === frontier;
@@ -407,8 +723,12 @@ function mockTasks(job, clearedFrom, advancing) {
       // the teardown runs anyway.
       taskState = task === TEARDOWN_TASK ? "succeeded" : "upstream_failed";
     }
+    const launched = taskState !== "none" && taskState !== "upstream_failed";
+    const finished = settled || taskState === "succeeded";
+    const report = finished ? mockReport(job, task) : null;
     return {
       id: `${job.id}-${task}`,
+      job_id: job.id,
       task_id: task,
       kind: MOCK_CONTROL_TASKS.has(task) ? "control" : "pod",
       state: taskState,
@@ -418,12 +738,21 @@ function mockTasks(job, clearedFrom, advancing) {
       error_class: taskState === "failed" ? (job.error_class ?? "internal") : null,
       error_detail: taskState === "failed" ? (job.error_detail ?? null) : null,
       resource_class: MOCK_CONTROL_TASKS.has(task) ? null : "M",
+      escalated_from: null,
       // An upstream-failed task never launched, so it has no stamps either.
-      launches: taskState === "none" || taskState === "upstream_failed" ? 0 : 1,
+      launches: launched ? 1 : 0,
       max_tries: 2,
-      started_at:
-        taskState === "none" || taskState === "upstream_failed" ? null : "2026-01-01T00:00:00Z",
-      finished_at: settled || taskState === "succeeded" ? "2026-01-01T00:00:05Z" : null,
+      outcome: finished ? "done" : null,
+      termination_reason: null,
+      // The work order and pod identity the server serves and the BFF drops.
+      input: launched ? { run_id: job.id, params: job.params ?? {} } : null,
+      pod_name: launched && !MOCK_CONTROL_TASKS.has(task) ? `er-t-${task}-pod` : null,
+      counters: report?.counters ?? null,
+      output: report?.output ?? null,
+      scheduled_at: launched ? stamps[i].ready : null,
+      queued_at: launched ? stamps[i].ready : null,
+      started_at: launched ? stamps[i].started : null,
+      finished_at: finished ? stamps[i].finished : null,
     };
   });
 }
@@ -460,8 +789,172 @@ function seedMergePreviews() {
   );
 }
 
+/**
+ * A Salesforce connection as `ConnectionItem` lists it: the settings er-server
+ * builds from its provider-detail row, mirrored at the top level where the
+ * pre-#1604 listing served them. Never the client id or secret.
+ */
+function sfConnection(id, name, host, extra = {}) {
+  const instance_url = `https://${host}`;
+  return {
+    id,
+    name,
+    display_name: null,
+    provider: "salesforce",
+    directions: ["ingress", "egress"],
+    settings: { instance_url, auth_kind: "client_credentials", api_version: "v62.0" },
+    active: true,
+    created_at: "2026-09-21T09:00:00Z",
+    last_checked_at: null,
+    last_check_ok: null,
+    last_check_detail: null,
+    instance_url,
+    auth_kind: "client_credentials",
+    api_version: "v62.0",
+    ...extra,
+  };
+}
+
+/** An S3 connection: non-secret settings only; the Salesforce fields are null. */
+function s3Connection(id, name, extra = {}) {
+  return {
+    id,
+    name,
+    display_name: null,
+    provider: "s3",
+    directions: ["ingress", "egress"],
+    settings: {
+      bucket: "acme-tenant-drops",
+      prefix: "tenants/acme",
+      region: "us-east-1",
+      role_arn: "arn:aws:iam::123456789012:role/er-ingest",
+      external_id: `er-${id.slice(-12)}`,
+    },
+    active: true,
+    created_at: "2026-09-21T09:30:00Z",
+    last_checked_at: null,
+    last_check_ok: null,
+    last_check_detail: null,
+    instance_url: null,
+    auth_kind: null,
+    api_version: null,
+    ...extra,
+  };
+}
+
+/**
+ * A destination's delivery journal row (#1607), as `result_deliveries` holds
+ * it: one result kind of one run. Rendered into er-server's `DeliveryItem` by
+ * `deliveryItem`, which composes `location` and `manifest` from the bucket.
+ */
+function journalRow(binding, run_id, kind, fields = {}) {
+  return {
+    id: `01jmdeliv${binding.id.slice(-6)}${run_id.slice(-6)}${kind.slice(0, 5).padEnd(5, "0")}`,
+    dataset_binding_id: binding.id,
+    connection_id: binding.connection_id,
+    run_id,
+    kind,
+    format: binding.format,
+    snapshot: 3,
+    config_version: 1,
+    delivery_trigger: "after_run",
+    state: "queued",
+    attempts: 0,
+    job_id: null,
+    object_key: `tenants/acme/${binding.dataset}/${run_id}/${kind}.${binding.format}`,
+    manifest_key: null,
+    rows: null,
+    bytes: null,
+    sha256: null,
+    error_class: null,
+    error_detail: null,
+    sent_at: null,
+    created_at: "2026-09-22T09:05:00Z",
+    updated_at: "2026-09-22T09:05:00Z",
+    ...fields,
+  };
+}
+
+/** What an STS refusal reads as once er-server keeps one line of it. */
+const ACCESS_DENIED =
+  "AccessDenied: User: arn:aws:sts::111122223333:assumed-role/er-api/er-server is not authorized to perform: sts:AssumeRole on resource: arn:aws:iam::123456789012:role/er-ingest";
+
+/** acme-dev's destination: golden records and duplicate groups as Parquet. */
+const ACME_DESTINATION = {
+  id: "01jmbind000000000000000002",
+  dataset: "default",
+  connection_id: "01jmconn000000000000000004",
+  format: "parquet",
+};
+
 export function initialState() {
   const state = {
+    // `PATCH /v1/orgs/{org}/allowance` (#1651): org -> {plan, record_allowance}.
+    // Absent means unlimited, as every fixture org is.
+    allowances: {},
+    // Orgs whose first `POST /v1/orgs` fails, to exercise "Try again" (#1402):
+    // any name starting `flaky-` fails once, then provisions normally.
+    failedOnce: new Set(),
+    // Jobs whose run ends failed when it finishes (a `tourfail-` founder's
+    // sample run, #1406).
+    failing: new Set(),
+    // The org AI switch (`GET`/`PUT /v1/orgs/{org}/ai-settings`, #1613): empty
+    // means every org inherits, as a real org that never chose does.
+    aiSettings: {},
+    // The model's judgements under a dataset's review policy
+    // (`GET …/ai-adjudications`, #1613): two DECISIONS per org, one standing
+    // and one already undone, on pairs that are not in the inbox — so the
+    // queue's counts and baselines are untouched and the "Decided by AI" tab
+    // has both states to show. No `left` judgements: those would put an AI
+    // answer beside an inbox pair every other spec asserts on.
+    aiAdjudications: Object.fromEntries(
+      ["acme-dev", "mutable-dev", "mutable-ios", "mutable-android"].map((org) => [
+        org,
+        [
+          {
+            id: "01jmaiadj0000000000000002",
+            review_id: "01jmaidec00002",
+            rec_a_key: "crm:C-0902",
+            rec_b_key: "billing:B-0902",
+            match_probability: 0.81,
+            outcome: "decided",
+            verdict: "match",
+            confidence: 0.96,
+            reasoning: "The email addresses are identical and the birth dates agree.",
+            abstention: null,
+            model: "claude-opus-5-5",
+            resolution: "match",
+            decided_by: "ai:claude-opus-5-5",
+            overridden_by: null,
+            overridden_at: null,
+            run_id: "01jm0000000000000000000002",
+            job_id: "01jmaijob00002",
+            created_at: "2026-12-04T03:05:00+00:00",
+          },
+          {
+            id: "01jmaiadj0000000000000001",
+            review_id: "01jmaidec00001",
+            rec_a_key: "crm:C-0901",
+            rec_b_key: "webforms:W-0901",
+            match_probability: 0.74,
+            outcome: "decided",
+            verdict: "no_match",
+            confidence: 0.93,
+            reasoning:
+              "Different birth dates and a different street; the shared surname is common.",
+            abstention: null,
+            model: "claude-opus-5-5",
+            resolution: "no_match",
+            decided_by: "ai:claude-opus-5-5",
+            overridden_by: "user:steward@acme.dev",
+            overridden_at: "2026-12-04T09:12:00+00:00",
+            run_id: "01jm0000000000000000000001",
+            job_id: "01jmaijob00001",
+            created_at: "2026-12-03T03:05:00+00:00",
+          },
+        ],
+      ]),
+    ),
     mergePreviews: seedMergePreviews(),
     mergeApplies: Object.fromEntries(
       ["acme-dev", "mutable-dev", "mutable-ios", "mutable-android"].map((org) => [
@@ -561,6 +1054,7 @@ export function initialState() {
             entity_type: "person",
             state: "active",
             active_config_version: 1,
+            sample: false,
             created_at: "2026-09-23T12:00:00Z",
             updated_at: "2026-09-23T12:00:00Z",
           },
@@ -570,6 +1064,7 @@ export function initialState() {
             entity_type: "account",
             state: "active",
             active_config_version: 3,
+            sample: false,
             created_at: "2026-09-25T09:30:00Z",
             updated_at: "2026-09-25T09:30:00Z",
           },
@@ -1091,6 +1586,7 @@ export function initialState() {
           enabled: true,
           source: "api",
           last_enqueued_at: "2026-09-24T06:00:00Z",
+          params: {},
         },
         {
           id: "01jmsched00000000000000002",
@@ -1099,10 +1595,185 @@ export function initialState() {
           enabled: true,
           source: "config:correction_pass",
           last_enqueued_at: null,
+          params: {},
+        },
+        // The cadence of acme-dev's Salesforce source binding (#1605): a
+        // binding on a cron owns one `extract` schedule, `source: binding`.
+        {
+          id: "01jmsched00000000000000009",
+          kind: "extract",
+          cron: "15 * * * *",
+          enabled: true,
+          source: "binding",
+          last_enqueued_at: "2026-09-24T06:15:00Z",
+          params: {
+            connection_id: "01jmconn000000000000000001",
+            object: "Contact",
+            source: "crm",
+            mode: "incremental",
+          },
         },
       ],
       "mutable-dev": [],
       "merge-dev": [],
+    },
+    // Connections (#1604), as `ConnectionItem` rows: every provider, never a
+    // credential (er-server stores a Salesforce secret and returns it from no
+    // endpoint; an S3 connection holds none). The Salesforce fields
+    // (`instance_url`, `auth_kind`, `api_version`) stay at the top level, where
+    // the pre-#1604 listing served them, and are null for S3 — as on the
+    // server. Org-scoped: one connection feeds any dataset. Only the orgs the
+    // Schedules, Connections and Pipeline specs read are seeded; every other
+    // org has none, which is a state each surface has to render too.
+    connections: {
+      "acme-dev": [
+        sfConnection("01jmconn000000000000000001", "Acme production", "acme.my.salesforce.com", {
+          last_checked_at: "2026-09-24T05:00:00Z",
+          last_check_ok: true,
+          last_check_detail:
+            "obtained a client-credentials token from https://acme.my.salesforce.com",
+        }),
+        s3Connection("01jmconn000000000000000004", "acme-drops", {
+          display_name: "Acme drop bucket",
+          last_checked_at: "2026-09-24T05:05:00Z",
+          last_check_ok: false,
+          last_check_detail:
+            "could not list s3://acme-tenant-drops/tenants/acme as arn:aws:iam::123456789012:role/er-ingest: AccessDenied",
+        }),
+        // The operator's S3 ingest configuration, converged into a connection
+        // by the dispatcher (#1606): this system's own identity, ingress only,
+        // named and labelled as `converge_operator_s3` names it.
+        s3Connection("01jmconn000000000000000006", "s3-ingest", {
+          display_name: "S3 ingest (operator)",
+          directions: ["ingress"],
+          settings: {
+            bucket: "acme-tenant-drops",
+            prefix: "tenants/acme",
+            region: "us-east-1",
+            identity: "host",
+          },
+        }),
+      ],
+      "mutable-dev": [
+        sfConnection("01jmconn000000000000000002", "Acme production", "acme.my.salesforce.com"),
+        sfConnection(
+          "01jmconn000000000000000003",
+          "Acme sandbox",
+          "acme--uat.sandbox.my.salesforce.com",
+        ),
+        // An S3 connection beside the two Salesforce ones: the Schedules
+        // screen's pull picker must leave it out (a pull reads Salesforce).
+        s3Connection("01jmconn000000000000000005", "mutable-drops"),
+      ],
+    },
+    // Dataset bindings (#1605), as `BindingItem` rows, keyed by org (every
+    // fixture org has one dataset, `default`). acme-dev, the pixel-compared
+    // org, pulls `crm` from Salesforce hourly and names one file destination;
+    // `billing` and `webforms` are bound to nothing — fed by upload or API.
+    bindings: {
+      "acme-dev": [
+        {
+          id: "01jmbind000000000000000001",
+          dataset: "default",
+          connection_id: "01jmconn000000000000000001",
+          provider: "salesforce",
+          direction: "ingress",
+          source: "crm",
+          read: { object: "Contact", mode: "incremental" },
+          cadence: "15 * * * *",
+          schedule_id: "01jmsched00000000000000009",
+          result_kinds: null,
+          format: null,
+          trigger: null,
+          path_template: null,
+          created_at: "2026-09-22T09:00:00Z",
+        },
+        // The converge's `continuous` binding for a source the operator's
+        // prefix feeds (#1606): polled on every dispatcher tick.
+        {
+          id: "01jmbind000000000000000003",
+          dataset: "default",
+          connection_id: "01jmconn000000000000000006",
+          provider: "s3",
+          direction: "ingress",
+          source: "webforms",
+          read: { key_pattern: "{source}/*.csv" },
+          cadence: "continuous",
+          schedule_id: null,
+          result_kinds: null,
+          format: null,
+          trigger: null,
+          path_template: null,
+          created_at: "2026-09-22T09:02:00Z",
+        },
+        {
+          id: "01jmbind000000000000000002",
+          dataset: "default",
+          connection_id: "01jmconn000000000000000004",
+          provider: "s3",
+          direction: "egress",
+          source: null,
+          read: null,
+          cadence: null,
+          schedule_id: null,
+          result_kinds: ["golden", "duplicates"],
+          format: "parquet",
+          trigger: "after_run",
+          path_template: "{dataset}/{run_id}/{kind}.{format}",
+          created_at: "2026-09-22T09:05:00Z",
+        },
+      ],
+    },
+    // Result delivery journals (#1607), as `result_deliveries` rows keyed by
+    // org. acme-dev's destination delivered run ...01 and was refused on run
+    // ...02: its bucket's role stopped trusting this system, which is what
+    // the connection's own failed check (AccessDenied) already says, and what
+    // every real cross-account delivery reads as until #1662.
+    resultDeliveries: {
+      "acme-dev": [
+        journalRow(ACME_DESTINATION, "01jm0000000000000000000002", "golden", {
+          state: "failed",
+          attempts: 1,
+          job_id: "01jmdeliverjob000000000002",
+          error_class: "access",
+          error_detail: ACCESS_DENIED,
+          created_at: "2026-09-24T06:04:00Z",
+          updated_at: "2026-09-24T06:04:05Z",
+        }),
+        journalRow(ACME_DESTINATION, "01jm0000000000000000000002", "duplicates", {
+          state: "failed",
+          attempts: 1,
+          job_id: "01jmdeliverjob000000000002",
+          error_class: "access",
+          error_detail: ACCESS_DENIED,
+          created_at: "2026-09-24T06:04:00Z",
+          updated_at: "2026-09-24T06:04:05Z",
+        }),
+        journalRow(ACME_DESTINATION, "01jm0000000000000000000001", "golden", {
+          state: "sent",
+          attempts: 1,
+          job_id: "01jmdeliverjob000000000001",
+          manifest_key: `tenants/acme/default/01jm0000000000000000000001/golden.parquet.manifest.json`,
+          rows: 1204,
+          bytes: 88412,
+          sha256: "9f2c4e1b7a63d05e8c41f2a9b6d3e7c05a18f4b2c9d6e3a70b15c8f2e4d9a6b1",
+          sent_at: "2026-09-23T06:04:09Z",
+          created_at: "2026-09-23T06:04:00Z",
+          updated_at: "2026-09-23T06:04:09Z",
+        }),
+        journalRow(ACME_DESTINATION, "01jm0000000000000000000001", "duplicates", {
+          state: "sent",
+          attempts: 1,
+          job_id: "01jmdeliverjob000000000001",
+          manifest_key: `tenants/acme/default/01jm0000000000000000000001/duplicates.parquet.manifest.json`,
+          rows: 310,
+          bytes: 19877,
+          sha256: "4b8e2d6a1c9f3e7b05d4a2c8e6f1b3d9a7c5e2f0b4d8a6c1e3f9b7d5a2c4e6f8",
+          sent_at: "2026-09-23T06:04:11Z",
+          created_at: "2026-09-23T06:04:00Z",
+          updated_at: "2026-09-23T06:04:11Z",
+        }),
+      ],
     },
     // Subscriptions and the delivery log. `events` is an array of catalogued
     // names, exactly as the webhook entity's jsonb column stores it.
@@ -1384,6 +2055,17 @@ export function initialState() {
     "morph-dev",
     "morph-ios",
     "morph-android",
+    // The Connections page (#1608): registering, testing and retiring all
+    // mutate the org's list, so one org per device project.
+    "connections-dev",
+    "connections-ios",
+    "connections-android",
+    // The Pipeline (#1608): attaching and removing bindings mutates the
+    // dataset's pipeline, so one org per device project. Re-seeded below
+    // with two mapped sources and three connections.
+    "pipeline-dev",
+    "pipeline-ios",
+    "pipeline-android",
   ]) {
     state.orgs[org] = {
       id: `uuid-${org}`,
@@ -1514,6 +2196,100 @@ export function initialState() {
       created_by: "operator",
       created_at: "2026-09-21T12:00:00Z",
       published_at: "2026-09-21T12:00:00Z",
+    };
+  }
+  // The Connections and Pipeline orgs (#1608). Each Connections org starts
+  // with one Salesforce connection that a binding uses (so retiring it is the
+  // server's 409) and one S3 connection nothing uses. Each Pipeline org
+  // publishes TWO mapped sources, so an admin can build a pipeline of two
+  // pulls, and holds two Salesforce connections and an S3 one to pull from.
+  for (const device of ["dev", "ios", "android"]) {
+    const conns = `connections-${device}`;
+    state.connections[conns] = [
+      sfConnection(
+        `01jmconnc${device.padEnd(7, "0")}00000001`,
+        "Acme production",
+        "acme.my.salesforce.com",
+      ),
+      s3Connection(`01jmconnc${device.padEnd(7, "0")}00000002`, "old-drops", {
+        display_name: "Old drop bucket",
+        directions: ["ingress"],
+      }),
+    ];
+    state.bindings[conns] = [
+      {
+        id: `01jmbindc${device.padEnd(7, "0")}00000001`,
+        dataset: "default",
+        connection_id: `01jmconnc${device.padEnd(7, "0")}00000001`,
+        provider: "salesforce",
+        direction: "ingress",
+        source: "crm",
+        read: { object: "Contact", mode: "incremental" },
+        cadence: "0 * * * *",
+        schedule_id: null,
+        result_kinds: null,
+        format: null,
+        trigger: null,
+        path_template: null,
+        created_at: "2026-09-22T09:00:00Z",
+      },
+    ];
+    const pipe = `pipeline-${device}`;
+    state.connections[pipe] = [
+      sfConnection(
+        `01jmconnp${device.padEnd(7, "0")}00000001`,
+        "Acme production",
+        "acme.my.salesforce.com",
+      ),
+      sfConnection(
+        `01jmconnp${device.padEnd(7, "0")}00000002`,
+        "Acme EMEA",
+        "acme-emea.my.salesforce.com",
+      ),
+      s3Connection(`01jmconnp${device.padEnd(7, "0")}00000003`, "pipeline-drops"),
+    ];
+    state.bindings[pipe] = [];
+    state.resultDeliveries[pipe] = [];
+    // One finished run, so a destination added here has something to deliver.
+    state.jobs[pipe] = [
+      {
+        id: `01jmrunp${device.padEnd(7, "0")}00000000001`,
+        org_id: pipe,
+        kind: "run_all_incremental",
+        params: {},
+        state: "succeeded",
+        priority: 0,
+        idempotency_key: null,
+        run_id: `01jmrunp${device.padEnd(7, "0")}00000000001`,
+        attempt: 1,
+        max_attempts: 3,
+        error_class: null,
+        error_detail: null,
+        created_at: "2026-09-24T06:00:00Z",
+        updated_at: "2026-09-24T06:03:00Z",
+      },
+    ];
+    state.configs[pipe] = {
+      ...state.configs[pipe],
+      yaml: [
+        "tenant: pipeline",
+        "thresholds:",
+        "  auto_merge: 0.95",
+        "  review_low: 0.60",
+        "survivorship:",
+        "  email: [validated, recency]",
+        "sources:",
+        "  crm:",
+        "    priority_rank: 1",
+        "    columns:",
+        "      given_name: fname",
+        "      email: email_address",
+        "  billing:",
+        "    priority_rank: 2",
+        "    columns:",
+        "      given_name: first",
+        "      email: mail",
+      ].join("\n"),
     };
   }
   // The select-all journey needs a queue deeper than one 50-row page AND past
@@ -1678,6 +2454,162 @@ const SOURCE_HASH = (() => {
 })();
 
 let state = initialState();
+/**
+ * The params keys each schedulable kind's job reads — er-server's
+ * `SCHEDULE_PARAM_KEYS` — and so the only ones the schedules list serves.
+ */
+const SCHEDULE_PARAM_KEYS = {
+  extract: ["connection_id", "object", "source", "mode", "where", "exclude_converted_leads"],
+  profile: ["subject", "source", "tier", "sample", "sample_seed", "exact_distinct"],
+  run_all_full: ["skip_ingest", "segment"],
+  run_all_incremental: ["skip_ingest", "segment"],
+  correct: ["skip_ingest", "segment"],
+  train: ["skip_ingest", "segment"],
+  lake_maintain: [],
+  apply_approved: [],
+};
+
+/** A schedule's stored params, projected to what its kind's job reads. */
+function scheduleParamsView(kind, params) {
+  const view = {};
+  if (params === null || typeof params !== "object" || Array.isArray(params)) return view;
+  for (const key of SCHEDULE_PARAM_KEYS[kind] ?? []) {
+    if (key in params) view[key] = params[key];
+  }
+  return view;
+}
+
+/** Mints schedule ids; never reset, so an id is never reused. */
+let scheduleSeq = 0;
+// Counters for minted connection and binding ids, for the same reason.
+let connectionSeq = 0;
+let bindingSeq = 0;
+let landSeq = 0;
+let deliverSeq = 0;
+
+/** The job kinds whose success is a run a destination can deliver. */
+const DELIVERABLE_RUNS = ["run_all_full", "run_all_incremental", "correct", "apply_corrections"];
+
+/**
+ * A journal row's state as er-server reads it: a `queued` row whose job
+ * already ended reads as failed, `internal` (`list_for_binding`,
+ * `latest_by_binding`).
+ */
+function journalState(org, row) {
+  if (row.state !== "queued") return row;
+  const job = (state.jobs[org] ?? []).find((j) => j.id === row.job_id);
+  if (!job || !["failed", "canceled"].includes(job.state)) return row;
+  return {
+    ...row,
+    state: "failed",
+    error_class: "internal",
+    error_detail:
+      job.error_detail ?? `the delivery job was ${job.state} before it recorded an outcome`,
+  };
+}
+
+/** A journal row as `GET …/deliveries` serves it (`DeliveryItem`). */
+function deliveryItem(org, stored) {
+  const row = journalState(org, stored);
+  const bucket = (state.connections[org] ?? []).find((c) => c.id === row.connection_id)?.settings
+    ?.bucket;
+  const uri = (key) => (key && bucket ? `s3://${bucket}/${key}` : null);
+  return {
+    id: row.id,
+    binding_id: row.dataset_binding_id,
+    connection_id: row.connection_id,
+    run_id: row.run_id,
+    kind: row.kind,
+    format: row.format,
+    snapshot: row.snapshot,
+    config_version: row.config_version,
+    trigger: row.delivery_trigger,
+    state: row.state,
+    attempts: row.attempts,
+    job_id: row.job_id,
+    key: row.object_key,
+    location: uri(row.object_key),
+    manifest: uri(row.manifest_key),
+    rows: row.rows,
+    bytes: row.bytes,
+    sha256: row.sha256,
+    error_class: row.error_class,
+    error_detail: row.error_detail,
+    sent_at: row.sent_at,
+    created_at: row.created_at,
+    updated_at: row.updated_at,
+  };
+}
+
+/** A destination's journal, newest first, as the server orders it. */
+function journalFor(org, bindingId) {
+  return (state.resultDeliveries[org] ?? [])
+    .filter((row) => row.dataset_binding_id === bindingId)
+    .sort((a, b) =>
+      a.created_at === b.created_at
+        ? b.id.localeCompare(a.id)
+        : b.created_at.localeCompare(a.created_at),
+    );
+}
+
+/**
+ * `BindingItem.last_delivery`: every kind of the destination's most recent
+ * run, summarised as er-server's `last_deliveries` does — `failed` when any
+ * kind failed, else `queued` while any is on its way, else `sent`.
+ */
+function lastDelivery(org, binding) {
+  if (binding.direction !== "egress") return null;
+  const rows = journalFor(org, binding.id);
+  const latest = rows[0];
+  if (!latest) return null;
+  const summary = {
+    run_id: latest.run_id,
+    state: "sent",
+    sent: [],
+    failed: [],
+    at: latest.updated_at,
+  };
+  for (const stored of rows
+    .filter((row) => row.run_id === latest.run_id)
+    .sort((a, b) => a.kind.localeCompare(b.kind))) {
+    const row = journalState(org, stored);
+    if (row.updated_at > summary.at) summary.at = row.updated_at;
+    if (row.state === "sent") summary.sent.push(row.kind);
+    else if (row.state === "failed") {
+      summary.state = "failed";
+      summary.failed.push({ kind: row.kind, error_class: row.error_class });
+    } else if (summary.state !== "failed") summary.state = "queued";
+  }
+  return summary;
+}
+
+/** Where a kind of a run lands: the connection's prefix, then the rendered template. */
+function deliveryKey(prefix, binding, runId, kind) {
+  const rendered = String(binding.path_template ?? "{dataset}/{run_id}/{kind}.{format}")
+    .replaceAll("{dataset}", binding.dataset)
+    .replaceAll("{run_id}", runId)
+    .replaceAll("{kind}", kind)
+    .replaceAll("{format}", binding.format)
+    .replaceAll("{snapshot}", "3")
+    .replaceAll("{date}", new Date().toISOString().slice(0, 10));
+  return prefix ? `${String(prefix).replace(/\/+$/, "")}/${rendered}` : rendered;
+}
+
+/** A binding as er-server serves it: the stored row plus its last delivery. */
+function bindingView(org, binding) {
+  return { ...binding, last_delivery: lastDelivery(org, binding) };
+}
+/** `SCHEDULABLE_KINDS` in rust/crates/er-server/src/lib.rs. */
+const SCHEDULABLE_KINDS = [
+  "run_all_full",
+  "run_all_incremental",
+  "correct",
+  "train",
+  "lake_maintain",
+  "apply_approved",
+  "profile",
+  "extract",
+];
 
 /** The one 1–100 projection, exactly as er-server ships it: the display
  * integer is the floor of 100·p, absent when there is no score. Both sides
@@ -1850,6 +2782,7 @@ const mockDataset = (org) => ({
   entity_type: org.name === "orgs-dev" ? "account" : "person",
   state: org.state === "provisioning" ? "provisioning" : org.state,
   active_config_version: org.active_config_version ?? 1,
+  sample: false,
   created_at: org.created_at,
   updated_at: org.created_at,
 });
@@ -1883,6 +2816,9 @@ const server = http.createServer((req, res) => {
     // its backing store, so this does too.
     if (path === "/readyz") return send(res, 200, { ready: true, store: "mock", reason: null });
 
+    // ---- the mock Google (ERWEB_OIDC_GOOGLE_ISSUER points here, #1399) ------
+    if (path.startsWith("/oidc/") && (await handleOidc(req, res, url, PORT))) return;
+
     // ---- scripted Anthropic endpoint (ANTHROPIC_BASE_URL points here) ------
     // Turn 1 (no tool_result yet): a get_metrics tool_use. Turn 2: the answer.
     // Emits the SDK's expected SSE frames so the REAL tool loop runs in tests.
@@ -1898,194 +2834,6 @@ const server = http.createServer((req, res) => {
       // payload, finds no `verdict`, and the route 502s. The system prompt is
       // the discriminator: it is the one part of the request that names the
       // task, and both callers set it from their own pure module.
-      // V8 schema mapping: structured output, discriminated like the others.
-      // Answers with the two attributes the regex table misses on the fixture
-      // header (`fnm`, `eml`), so the spec proves the model FILLS GAPS rather
-      // than re-deriving what the heuristic already got.
-      if (body.stream !== true && String(body.system ?? "").includes("You map a source file")) {
-        const asked = String(body.messages?.[0]?.content ?? "");
-        const mappings = [];
-        if (asked.includes('"fnm"')) {
-          mappings.push({
-            attribute: "given_name",
-            column: "fnm",
-            reason: "short single-token values under a name-like header",
-          });
-        }
-        if (asked.includes('"eml"')) {
-          mappings.push({
-            attribute: "email",
-            column: "eml",
-            reason: "values are email-shaped (aaa@aaa.aaa)",
-          });
-        }
-        return send(res, 200, {
-          id: "msg_mock_mapping",
-          type: "message",
-          role: "assistant",
-          model: String(body.model ?? "mock"),
-          content: [{ type: "text", text: JSON.stringify({ mappings }) }],
-          stop_reason: "end_turn",
-          stop_sequence: null,
-          usage: { input_tokens: 150, output_tokens: 60 },
-        });
-      }
-      // V8b starter: the three matching blocks only, keyed on attributes the
-      // prompt listed — so the route's "unknown attribute" refusal is exercised
-      // by what it does NOT return as much as by what it does.
-      if (body.stream !== true && String(body.system ?? "").includes("STARTING matching")) {
-        return send(res, 200, {
-          id: "msg_mock_starter",
-          type: "message",
-          role: "assistant",
-          model: String(body.model ?? "mock"),
-          content: [
-            {
-              type: "text",
-              text: JSON.stringify({
-                yaml: 'blocking:\n  - { key_type: email_exact, expr: "email" }\ncomparisons:\n  email:\n    levels: [exact]\nthresholds:\n  review_low: 0.62\n  auto_merge: 0.96\n',
-                summary: "Blocks on email, scores it exactly, conservative auto-merge at 0.96.",
-              }),
-            },
-          ],
-          stop_reason: "end_turn",
-          stop_sequence: null,
-          usage: { input_tokens: 90, output_tokens: 120 },
-        });
-      }
-      // V7 authoring: returns a COMPLETE config document. Echoes the one it was
-      // given with the review threshold nudged, because `parseDraft` refuses an
-      // unchanged document — a mock that returned the input verbatim would
-      // exercise only the decline path and never the happy one.
-      if (
-        body.stream !== true &&
-        String(body.system ?? "").includes("You edit the configuration")
-      ) {
-        const given = String(body.messages?.[0]?.content ?? "");
-        const fenced = /```yaml\n([\s\S]*?)```/.exec(given);
-        const current = fenced?.[1] ?? "entity_type: person\nsources: []\n";
-        const edited = current.includes("review_low:")
-          ? current.replace(/review_low:\s*[0-9.]+/, "review_low: 0.72")
-          : `${current.trimEnd()}\nthresholds:\n  review_low: 0.72\n  auto_merge: 0.95\n`;
-        return send(res, 200, {
-          id: "msg_mock_author",
-          type: "message",
-          role: "assistant",
-          model: String(body.model ?? "mock"),
-          content: [
-            {
-              type: "text",
-              text: JSON.stringify({
-                yaml: edited,
-                summary: "Raised the review threshold to 0.72.",
-              }),
-            },
-          ],
-          stop_reason: "end_turn",
-          stop_sequence: null,
-          usage: { input_tokens: 200, output_tokens: 300 },
-        });
-      }
-      // V7 explanation: PROSE, not structured output — this call sets no
-      // json_schema, so a JSON body here would be rendered to the reader as-is.
-      if (
-        body.stream !== true &&
-        String(body.system ?? "").includes("You explain one configuration rule")
-      ) {
-        return send(res, 200, {
-          id: "msg_mock_explain",
-          type: "message",
-          role: "assistant",
-          model: String(body.model ?? "mock"),
-          content: [
-            {
-              type: "text",
-              text: "This rule decides which record pairs are even compared. Removing it would compare every record against every other, which is the cost this block exists to bound.",
-            },
-          ],
-          stop_reason: "end_turn",
-          stop_sequence: null,
-          usage: { input_tokens: 60, output_tokens: 40 },
-        });
-      }
-      // The profile narrative: prose, plus an optional trailing BLOCKING line
-      // the route splits off into draft suggestions.
-      //
-      // This arm also ASSERTS the redaction, which is the only place in the
-      // mock tier that can: the real prompt is built here, by the real
-      // `narratable`, so if a value-bearing field ever reaches it the reply
-      // below says so and the test that reads it fails. A mock that merely
-      // returned prose would be green while the feature shipped customer data.
-      if (
-        body.stream !== true &&
-        String(body.system ?? "").includes("You are reading a data profile")
-      ) {
-        const prompt = JSON.stringify(body.messages ?? []);
-        const leaked = ["top_values", "lex_min", "lex_max", "num_min", "num_max"].filter((f) =>
-          prompt.includes(f),
-        );
-        return send(res, 200, {
-          id: "msg_mock_profile_narrative",
-          type: "message",
-          role: "assistant",
-          model: String(body.model ?? "mock"),
-          content: [
-            {
-              type: "text",
-              text:
-                leaked.length > 0
-                  ? `REDACTION FAILED: the prompt carried ${leaked.join(", ")}`
-                  : "This corpus is 800 rows across three columns and is mostly complete.\n\nTwo things will hurt matching: one postcode value covers 31% of the rows, so blocking on it would put 248 records in a single block, and the email column holds four placeholder values that compare equal to each other.\n\nMap the placeholders to NULL at standardisation, and prefer email over postcode as the blocking key.\n\nBLOCKING: email, postcode + family_name",
-            },
-          ],
-          stop_reason: "end_turn",
-          stop_sequence: null,
-          usage: { input_tokens: 420, output_tokens: 180 },
-        });
-      }
-      if (body.stream !== true && String(body.system ?? "").includes("adjudicator")) {
-        const recommendation = {
-          verdict: "match",
-          confidence: 0.86,
-          reasoning: "Same email and the same phone; the addresses differ only by unit formatting.",
-        };
-        return send(res, 200, {
-          id: "msg_mock_adjudicate",
-          type: "message",
-          role: "assistant",
-          model: String(body.model ?? "mock"),
-          content: [{ type: "text", text: JSON.stringify(recommendation) }],
-          stop_reason: "end_turn",
-          stop_sequence: null,
-          usage: { input_tokens: 40, output_tokens: 25 },
-        });
-      }
-      if (body.stream !== true) {
-        const suggestions = {
-          suggestions: [
-            {
-              field: "addr_unit",
-              value: "Suite 410",
-              reason: "Unit is empty but the street address implies a multi-unit building.",
-            },
-            {
-              field: "birth_date",
-              value: "1970-01-01",
-              reason: "Already canonical — should be dropped as a no-op.",
-            },
-          ],
-        };
-        return send(res, 200, {
-          id: "msg_mock_enrich",
-          type: "message",
-          role: "assistant",
-          model: String(body.model ?? "mock"),
-          content: [{ type: "text", text: JSON.stringify(suggestions) }],
-          stop_reason: "end_turn",
-          stop_sequence: null,
-          usage: { input_tokens: 20, output_tokens: 30 },
-        });
-      }
       const hasToolResult = messages.some(
         (message) =>
           Array.isArray(message.content) &&
@@ -2209,6 +2957,106 @@ const server = http.createServer((req, res) => {
       state = initialState();
       return send(res, 200, { reset: true });
     }
+    // Test control (#1608): a delivery lands in one source, as a pull's run
+    // would land it, so the Pipeline spec can watch a pull arrive. The
+    // receipt is the shape `/imports/recent` serves, stamped now; its id
+    // sorts after every fixture's, so it is the source's newest.
+    if (path === "/__land" && req.method === "POST") {
+      const body = await readBody(req);
+      const org = String(body.org ?? "");
+      const source = String(body.source ?? "");
+      landSeq += 1;
+      const receipt = {
+        id: `01jmbatchland${String(landSeq).padStart(13, "0")}`,
+        run_id: "01jm0000000000000000000002",
+        source_system: source,
+        path: `/drop/${source}.csv`,
+        new_count: Number(body.new_count ?? 0),
+        changed_count: Number(body.changed_count ?? 0),
+        unchanged_count: 0,
+        tombstone_count: 0,
+        resurrected_count: 0,
+        full_refresh_keys: false,
+        matched_count: null,
+        review_count: null,
+        unmatched_count: null,
+        screened_at: null,
+        created_at: new Date().toISOString(),
+      };
+      (state.receipts[org] ??= []).push(receipt);
+      return send(res, 200, receipt);
+    }
+    // Test-only: play the dispatcher for an org's queued `deliver` jobs
+    // (#1607). Each writes its run's kinds — those not already sent — as
+    // `outcome` (`sent`, or `failed` with `error_class`/`error_detail`), and
+    // settles as er-server's settle does: succeeded when every kind went,
+    // failed (with the summary line) when any did not.
+    if (path === "/__deliver" && req.method === "POST") {
+      const body = await readBody(req);
+      const org = String(body.org ?? "");
+      const outcome = body.outcome === "failed" ? "failed" : "sent";
+      const errorClass = String(body.error_class ?? "access");
+      const errorDetail = String(body.error_detail ?? ACCESS_DENIED);
+      const jobs = (state.jobs[org] ?? []).filter(
+        (job) => job.kind === "deliver" && job.state === "queued",
+      );
+      for (const job of jobs) {
+        const binding = (state.bindings[org] ?? []).find((b) => b.id === job.params.binding_id);
+        if (!binding) continue;
+        const bucket = (state.connections[org] ?? []).find((c) => c.id === binding.connection_id);
+        const rows = (state.resultDeliveries[org] ??= []);
+        const now = new Date().toISOString();
+        const failures = [];
+        for (const kind of binding.result_kinds ?? []) {
+          let row = rows.find(
+            (r) =>
+              r.dataset_binding_id === binding.id &&
+              r.run_id === job.params.run_id &&
+              r.kind === kind,
+          );
+          if (row?.state === "sent") continue;
+          if (!row) {
+            row = journalRow(binding, job.params.run_id, kind, {
+              delivery_trigger: job.params.trigger,
+              object_key: deliveryKey(bucket?.settings?.prefix, binding, job.params.run_id, kind),
+              created_at: now,
+            });
+            rows.push(row);
+          }
+          Object.assign(row, {
+            state: outcome,
+            attempts: row.attempts + 1,
+            job_id: job.id,
+            updated_at: now,
+          });
+          if (outcome === "sent") {
+            Object.assign(row, {
+              manifest_key: `${row.object_key}.manifest.json`,
+              rows: 1204,
+              bytes: 88412,
+              sha256: "9f2c4e1b7a63d05e8c41f2a9b6d3e7c05a18f4b2c9d6e3a70b15c8f2e4d9a6b1",
+              error_class: null,
+              error_detail: null,
+              sent_at: now,
+            });
+          } else {
+            Object.assign(row, { error_class: errorClass, error_detail: errorDetail });
+            failures.push(`${kind} (${errorClass}): ${errorDetail}`);
+          }
+        }
+        Object.assign(job, {
+          state: failures.length === 0 ? "succeeded" : "failed",
+          attempt: 1,
+          error_class: failures.length === 0 ? null : "precondition",
+          error_detail:
+            failures.length === 0
+              ? null
+              : `${String(failures.length)} of ${String((binding.result_kinds ?? []).length)} result kind(s) were not delivered: ${failures.join("; ")}`,
+          updated_at: now,
+        });
+      }
+      return send(res, 200, { settled: jobs.length });
+    }
 
     // Everything below requires a bearer, mirroring erserver's uniform 401.
     const auth = req.headers.authorization ?? "";
@@ -2225,6 +3073,18 @@ const server = http.createServer((req, res) => {
       const body = await readBody(req);
       const name = String(body.name ?? "");
       if (!/^[a-z0-9][a-z0-9_-]*$/.test(name)) return send(res, 422, { detail: "bad name" });
+      // The founder's choice (#1721): the default dataset is provisioned as
+      // that type, and anything but the two supported models is refused.
+      const entityType = body.entity_type ?? "person";
+      if (entityType !== "person" && entityType !== "account") {
+        return send(res, 422, {
+          detail: `entity_type must be 'person' or 'account', not '${String(entityType)}'`,
+        });
+      }
+      if (name.startsWith("flaky-") && !state.failedOnce.has(name)) {
+        state.failedOnce.add(name);
+        return send(res, 503, { detail: "provisioning failed (mock: first attempt)" });
+      }
       if (!state.orgs[name]) {
         state.orgs[name] = {
           id: `uuid-${name}`,
@@ -2235,14 +3095,20 @@ const server = http.createServer((req, res) => {
           created_at: "2026-09-26T09:00:00Z",
           resources: { duckdb_threads: 2, duckdb_memory_limit: "4GB" },
         };
+        state.datasets[name] = [{ ...mockDataset(state.orgs[name]), entity_type: entityType }];
         state.pollsUntilActive[name] = 2;
         state.metrics[name] = {
           records: 0,
           entities: 0,
           duplicate_groups: 0,
           records_in_duplicate_groups: 0,
+          // Zero, not absent: a review decision decrements it.
+          open_reviews: 0,
           snapshot: 1,
         };
+        state.configs[name] = starterConfig(name);
+        state.configVersions[name] = [{ ...state.configs[name] }];
+        if (isTourOrg(name)) WATCH_ORGS.add(name);
         state.golden[name] = [];
         state.runs[name] = [];
         state.reviews[name] = [];
@@ -2348,6 +3214,12 @@ const server = http.createServer((req, res) => {
       const body = await readBody(req);
       const name = String(body.name ?? "").trim();
       if (name === "") return send(res, 422, { detail: "name is required" });
+      // A sample dataset (#1787) is free records up to the bundle's size, so
+      // the real server takes `sample: true` from the operator token alone.
+      const sample = body.sample === true;
+      if (sample && auth !== "Bearer mock-operator-token") {
+        return send(res, 403, { detail: "operator token required" });
+      }
       if (rows.some((d) => d.name === name)) {
         return send(res, 409, { detail: `dataset '${name}' already exists in org '${match[1]}'` });
       }
@@ -2355,6 +3227,7 @@ const server = http.createServer((req, res) => {
         name,
         display_name: body.display_name ?? null,
         entity_type: body.entity_type === "account" ? "account" : "person",
+        sample,
         // Born provisioning, exactly as the real create does: the wizard
         // polls the detail endpoint from here. `pollsUntilActive` lets a spec
         // watch the pending state before it flips.
@@ -2394,6 +3267,12 @@ const server = http.createServer((req, res) => {
       const row = rows?.find((d) => d.name === match[2]);
       if (!row) return send(res, 404, { detail: "not found" });
       const body = await readBody(req);
+      // Unknown fields are a 422, as the real PATCH refuses them: `sample`
+      // above all, which no PATCH may set (#1787).
+      const unknown = Object.keys(body).filter((key) => key !== "display_name");
+      if (unknown.length > 0) {
+        return send(res, 422, { detail: `unknown field \`${unknown[0]}\`` });
+      }
       row.display_name = body.display_name ?? null;
       return send(res, 200, row);
     }
@@ -2422,6 +3301,10 @@ const server = http.createServer((req, res) => {
         state.pollsUntilActive[org.name] = left;
         if (left <= 0) {
           org.state = "active";
+          // The real activate step takes the default dataset along with the org.
+          for (const row of state.datasets[org.name] ?? []) {
+            if (row.name === "default" && row.state === "provisioning") row.state = "active";
+          }
           const provision = (state.jobs[org.name] ?? []).find((job) => job.kind === "provision");
           if (provision) {
             provision.state = "succeeded";
@@ -2484,6 +3367,20 @@ const server = http.createServer((req, res) => {
     ) {
       const metrics = state.metrics[match[1]];
       return metrics ? send(res, 200, metrics) : send(res, 503, { detail: "lake unavailable" });
+    }
+    // The shape of the resolved corpus (`GET …/distributions`, #1523), in the
+    // server's `Distributions` shape and derived from the org's own metrics so
+    // the two can never disagree: the sizes hold exactly `entities` entities,
+    // `duplicate_groups` of them with more than one record, holding
+    // `records_in_duplicate_groups` records. An org without metrics has an
+    // unreadable lake here too.
+    if (
+      (match = /^\/v1\/orgs\/([^/]+)\/datasets\/(?:[^/]+)\/distributions$/.exec(path)) &&
+      req.method === "GET"
+    ) {
+      const m = state.metrics[match[1]];
+      if (!m) return send(res, 503, { detail: "lake unavailable" });
+      return send(res, 200, mockDistributions(m));
     }
     if (
       (match = /^\/v1\/orgs\/([^/]+)\/datasets\/(?:[^/]+)\/data-quality$/.exec(path)) &&
@@ -2970,6 +3867,350 @@ const server = http.createServer((req, res) => {
       const job = (state.jobs[match[1]] ?? []).find((row) => row.id === match[2]);
       return job ? send(res, 200, job) : send(res, 404, { detail: "not found" });
     }
+    // What one run changed (`GET …/runs/{run_id}/entity-events`, #1523): a
+    // keyset page of the entity events the run emitted, by `seq`. A reconciling
+    // run that finished reports, in `finish`'s output, 3 created, 2
+    // member_added and 1 merged (`mockReport`); this serves those same six,
+    // on the org's own golden records so each links somewhere real, followed
+    // by any event a journey wrote for that run. Filtered by `event_type` and
+    // paged by `limit`/`cursor`, as the server does.
+    if (
+      (match = /^\/v1\/orgs\/([^/]+)\/datasets\/(?:[^/]+)\/runs\/([^/]+)\/entity-events$/.exec(
+        path,
+      )) &&
+      req.method === "GET"
+    ) {
+      const [, org, runId] = match;
+      const job = (state.jobs[org] ?? []).find((row) => row.id === runId || row.run_id === runId);
+      if (!job) return send(res, 404, { detail: "no such run" });
+      const ids = (state.golden[org] ?? []).map((row) => row.id);
+      const entity = (index) => ids[index % Math.max(ids.length, 1)] ?? `E-${String(1042 + index)}`;
+      const at = "2026-01-01 00:03:12";
+      const reconciles = MOCK_STAGES[job.kind]?.includes("reconcile") && job.state === "succeeded";
+      const fixture = reconciles
+        ? [
+            {
+              event_type: "created",
+              entity_id: entity(0),
+              details: { member_keys: ["crm:7", "billing:7"] },
+            },
+            { event_type: "created", entity_id: entity(1), details: { member_keys: ["crm:8"] } },
+            {
+              event_type: "created",
+              entity_id: entity(2),
+              details: { member_keys: ["erp:9", "crm:9"] },
+            },
+            {
+              event_type: "member_added",
+              entity_id: entity(3),
+              details: { member_keys: ["billing:3"] },
+            },
+            {
+              event_type: "member_added",
+              entity_id: entity(4),
+              details: { member_keys: ["erp:4"] },
+            },
+            {
+              event_type: "merged",
+              entity_id: entity(5),
+              details: { member_keys: ["crm:5"], merged_into: entity(3) },
+            },
+          ]
+        : [];
+      const written = Object.values(state.entityEvents)
+        .flat()
+        .filter((event) => event.run_id === runId);
+      const all = [...fixture, ...written].map((event, index) => ({
+        id: event.id ?? `01jmrunevent${runId.slice(-6)}${String(index).padStart(4, "0")}`,
+        seq: index + 1,
+        run_id: runId,
+        entity_id: event.entity_id ?? entity(index),
+        event_type: event.event_type,
+        details: event.details ?? {},
+        occurred_at: at,
+      }));
+      const eventType = url.searchParams.get("event_type");
+      const after = Number(url.searchParams.get("cursor") ?? "0") || 0;
+      const limit = Math.min(
+        Math.max(Number(url.searchParams.get("limit") ?? "100") || 100, 1),
+        200,
+      );
+      const matching = all.filter(
+        (event) => event.seq > after && (eventType === null || event.event_type === eventType),
+      );
+      const items = matching.slice(0, limit);
+      return send(res, 200, {
+        items,
+        next_cursor: matching.length > limit ? String(items.at(-1)?.seq ?? after) : null,
+        run_id: runId,
+        snapshot: 12,
+      });
+    }
+    // The org's AI switch (#1613), in the server's `AiSettingsOut` shape. An
+    // org that never chose inherits — on, no model, `configured: false` — and
+    // a PUT replaces the whole choice, as the real handler does.
+    // er-server's AI meter (#1696): the calls it made, summed per purpose. One
+    // AI review job's worth, an abstention among them, so the usage panel has
+    // a server-metered row beside the web app's own.
+    if ((match = /^\/v1\/orgs\/([^/]+)\/ai-usage$/.exec(path)) && req.method === "GET") {
+      const days = Number(url.searchParams.get("days") ?? "30");
+      return send(res, 200, {
+        days,
+        since: new Date(Date.now() - days * 86_400_000).toISOString(),
+        rows: [{ purpose: "review_adjudicate", calls: 4, abstentions: 1, tokens: 3200 }],
+      });
+    }
+    if ((match = /^\/v1\/orgs\/([^/]+)\/ai-settings$/.exec(path)) && req.method === "GET") {
+      return send(
+        res,
+        200,
+        state.aiSettings[match[1]] ?? {
+          enabled: true,
+          model: null,
+          own_key: false,
+          configured: false,
+          updated_by: null,
+          updated_at: null,
+        },
+      );
+    }
+    if ((match = /^\/v1\/orgs\/([^/]+)\/ai-settings$/.exec(path)) && req.method === "PUT") {
+      const body = await readBody(req);
+      if (typeof body.enabled !== "boolean") {
+        return send(res, 422, { detail: "enabled is required" });
+      }
+      const model = typeof body.model === "string" ? body.model.trim() : null;
+      state.aiSettings[match[1]] = {
+        enabled: body.enabled,
+        model: model === "" ? null : model,
+        own_key: body.own_key === true,
+        configured: true,
+        updated_by: "user:mock",
+        updated_at: new Date().toISOString(),
+      };
+      return send(res, 200, state.aiSettings[match[1]]);
+    }
+    // ---- a pair's recommendation (#1618), which the inbox's "Ask AI" asks
+    // through since #1716: er-server reads the pair and asks the model. The
+    // scripted answer is the one the web app's own call used to get.
+    if (
+      req.method === "POST" &&
+      (match = /^\/v1\/orgs\/([^/]+)\/datasets\/([^/]+)\/reviews\/([^/]+)\/recommend$/.exec(path))
+    ) {
+      const reviewId = decodeURIComponent(match[3]);
+      return send(res, 200, {
+        review_id: reviewId,
+        rec_a_key: "crm:C-0902",
+        rec_b_key: "billing:B-0902",
+        match_probability: 0.81,
+        verdict: "match",
+        confidence: 0.86,
+        reasoning: "Same email and the same phone; the addresses differ only by unit formatting.",
+        abstention: null,
+        model: "claude-opus-5-5",
+      });
+    }
+    // ---- source analysis (#1614) ------------------------------------------
+    // er-server's proposal for a source's key, change time, mapping and grain,
+    // scripted from what the request carries — statistics and shapes, the
+    // only things the real route sends a model. For a sample: the column whose
+    // values are unique and code-shaped is the key, a date-parsing column
+    // named like a change time is the change time, `fnm` and the email-shaped
+    // column fill the gaps the name table leaves (the V8 fixture), and person
+    // columns in an account dataset raise the grain warning. A delivered
+    // source answers from a fixed profile.
+    if (
+      req.method === "POST" &&
+      (match = /^\/v1\/orgs\/([^/]+)\/datasets\/([^/]+)\/source-analysis$/.exec(path))
+    ) {
+      const [, org, ds] = match;
+      const body = await readBody(req);
+      const account = ds === "accounts" || isAccountOrg(org);
+      const columns = Array.isArray(body.sample?.columns) ? body.sample.columns : [];
+      if (typeof body.source !== "string" && columns.length === 0) {
+        return send(res, 422, {
+          detail:
+            "name exactly one of `source` (a delivered source) or `sample` (statistics measured elsewhere)",
+        });
+      }
+      const choice = (column, confidence, reason) => ({
+        column,
+        confidence,
+        reason,
+        basis: "model",
+      });
+      const keyColumn = columns.find(
+        (c) =>
+          c.distinct_ratio === 1 &&
+          c.fill_rate === 1 &&
+          (c.shapes ?? []).some((x) => x.includes("9")),
+      );
+      const changeColumn = columns.find(
+        (c) => (c.parses_as_date ?? 0) >= 0.9 && /updated|modified|last_?mod|changed/i.test(c.name),
+      );
+      const mappings = [];
+      if (columns.some((c) => c.name === "fnm")) {
+        mappings.push({
+          attribute: "given_name",
+          column: "fnm",
+          confidence: 0.86,
+          reason: "short single-token values under a name-like header",
+          basis: "model",
+        });
+      }
+      const email = columns.find((c) => (c.shapes ?? []).some((x) => x.includes("@")));
+      if (email && !account) {
+        mappings.push({
+          attribute: "email",
+          column: email.name,
+          confidence: 0.93,
+          reason: "values are email-shaped (aaa@aaa.aaa)",
+          basis: "model",
+        });
+      }
+      const people = columns
+        .map((c) => c.name)
+        .filter((name) => /^(first_?name|last_?name|title|job_?title)$/i.test(name));
+      const delivered = typeof body.source === "string";
+      return send(res, 200, {
+        source: delivered ? body.source : null,
+        entity_type: account ? "account" : "person",
+        profile_run_id: delivered ? "01JMOCKPROFILERUN000000001" : null,
+        row_count: delivered ? 1200 : Number(body.sample?.row_count ?? 0),
+        ai_status: "answered",
+        ai_detail: null,
+        model: "claude-opus-5-5",
+        record_key: delivered
+          ? [choice("crm_id", 0.97, "Every row has a value and 100% of them are distinct.")]
+          : keyColumn
+            ? [choice(keyColumn.name, 0.9, "Every row has a value and 100% of them are distinct.")]
+            : [],
+        updated_at: delivered
+          ? [choice("last_modified", 0.85, "100% of its values parse as a date or time.")]
+          : changeColumn
+            ? [
+                choice(
+                  changeColumn.name,
+                  0.85,
+                  "Its values parse as dates, and the name reads like a change time.",
+                ),
+              ]
+            : [],
+        mappings: delivered
+          ? [
+              {
+                attribute: "email",
+                column: "email",
+                confidence: 0.8,
+                reason: "The column name matches the attribute.",
+                basis: "profile",
+              },
+            ]
+          : mappings,
+        // A delivered source proposes the cleanup its frequent values call
+        // for; the transform builder offers it (#1698).
+        cleanup:
+          email || delivered
+            ? [{ attribute: "email", rule: { op: "lower" }, reason: "Letter case varies." }]
+            : [],
+        grain:
+          account && people.length > 0
+            ? [
+                {
+                  code: "finer_grain",
+                  message:
+                    "This dataset resolves to one golden record per account, but this source carries person columns: it may hold one row per contact.",
+                  evidence: people,
+                  confidence: 0.8,
+                  basis: "profile",
+                },
+              ]
+            : [],
+        findings: [],
+      });
+    }
+
+    // The model's judgements (#1613), in the server's `AiAdjudicationPage`
+    // shape: narrowed by `outcome` and by repeated `review_id`, newest first.
+    if (
+      (match = /^\/v1\/orgs\/([^/]+)\/datasets\/(?:[^/]+)\/ai-adjudications$/.exec(path)) &&
+      req.method === "GET"
+    ) {
+      const outcome = url.searchParams.get("outcome");
+      const ids = url.searchParams.getAll("review_id");
+      const items = (state.aiAdjudications[match[1]] ?? []).filter(
+        (item) =>
+          (outcome === null || item.outcome === outcome) &&
+          (ids.length === 0 || ids.includes(item.review_id)),
+      );
+      return send(res, 200, { items, next_cursor: null });
+    }
+    // Undo one AI decision (#1613): stage the retraction and the reopen, record
+    // who undid it. 404 with no standing decision, 409 when already undone.
+    if (
+      (match = /^\/v1\/orgs\/([^/]+)\/datasets\/(?:[^/]+)\/reviews\/([^/:]+)\/undo-ai$/.exec(
+        path,
+      )) &&
+      req.method === "POST"
+    ) {
+      const item = (state.aiAdjudications[match[1]] ?? []).find(
+        (candidate) => candidate.review_id === match[2] && candidate.outcome === "decided",
+      );
+      if (!item) return send(res, 404, { detail: "the model made no decision on this review" });
+      if (item.overridden_at !== null) {
+        return send(res, 409, { detail: "the model's decision was already undone" });
+      }
+      item.overridden_by = "user:steward@acme.dev";
+      item.overridden_at = new Date().toISOString();
+      return send(res, 200, {
+        status: "staged",
+        action_ids: [`act-retract-${item.review_id}`, `act-reopen-${item.review_id}`],
+        apply_job: `job-undo-${item.review_id}`,
+      });
+    }
+    // Connected records against the record allowance (`GET /v1/orgs/{org}/usage`,
+    // #518, #1522), in the server's `OrgUsage` shape. Every fixture org is
+    // unlimited, so no dashboard grows an allowance nudge; the over-allowance
+    // and refusing states are exercised by stubbing the BFF route in the specs
+    // and by the component tests.
+    // The allowance route (#1651), shaped as `AllowanceSet`: `{plan:"free"}`
+    // alone sets the free plan (200 records, no buffer); `{record_allowance}`
+    // alone sets an operator allowance and clears the plan; both is a 422.
+    if ((match = /^\/v1\/orgs\/([^/]+)\/allowance$/.exec(path)) && req.method === "PATCH") {
+      if (!state.orgs[match[1]]) return send(res, 404, { detail: "not found" });
+      const body = await readBody(req);
+      const hasPlan = Object.hasOwn(body, "plan");
+      const hasAllowance = Object.hasOwn(body, "record_allowance");
+      if (hasPlan === hasAllowance) {
+        return send(res, 422, { detail: "send either plan or record_allowance" });
+      }
+      if (hasPlan && body.plan !== "free") return send(res, 422, { detail: "unknown plan" });
+      state.allowances[match[1]] = hasPlan
+        ? { plan: "free", record_allowance: 200 }
+        : { plan: null, record_allowance: body.record_allowance ?? null };
+      return send(res, 200, { name: match[1], ...state.allowances[match[1]] });
+    }
+    if ((match = /^\/v1\/orgs\/([^/]+)\/usage$/.exec(path)) && req.method === "GET") {
+      const set = state.allowances[match[1]];
+      // A freshly provisioned org holds nothing yet; the fixtures hold 812.
+      const records = set ? 0 : 812;
+      const allowance = set?.record_allowance ?? null;
+      // The free plan has no buffer; an operator allowance gets 10%.
+      const limit =
+        allowance === null ? null : set?.plan === "free" ? allowance : Math.floor(allowance * 1.1);
+      return send(res, 200, {
+        unit: "records",
+        records,
+        plan: set?.plan ?? null,
+        allowance,
+        remaining: allowance === null ? null : Math.max(allowance - records, 0),
+        over_allowance: allowance !== null && records > allowance,
+        limit,
+        at_limit: limit !== null && records >= limit,
+        exempt: 0,
+        datasets: [{ name: "default", records, sample: false, snapshot: set ? 0 : 12 }],
+      });
+    }
     // The task ledger: one row per task per try (batch-orchestration-design
     // §4.2). Derived from the job rather than stored, so a mock job always has
     // a coherent ledger: the stages of its kind, with everything before the
@@ -2990,6 +4231,14 @@ const server = http.createServer((req, res) => {
         job.state = state.advancing[job.id] >= stages.length ? "succeeded" : "running";
         job.run_id = job.id;
         job.attempt = 1;
+        // A run marked to fail ends failed at its last task, with the reason
+        // and class a real engine failure reports (#1406).
+        if (job.state === "succeeded" && state.failing.has(job.id)) {
+          job.state = "failed";
+          job.error_class = "engine";
+          job.error_detail =
+            "standardize: column 'phone' has 0 parseable values in source 'meridian_sample'";
+        }
         // A steward write's apply job: its change lands when the job does.
         const apply = state.pendingApplies[job.id];
         if (job.state === "succeeded" && apply) {
@@ -4369,24 +5618,438 @@ const server = http.createServer((req, res) => {
         });
       }
       // Succeeds instantly, like mock train, so job-detail's success CTA renders
-      // on the first refetch instead of the suite simulating a dispatcher.
+      // on the first refetch instead of the suite simulating a dispatcher. A
+      // tour founder's sample run is the exception: it runs, to be watched.
+      const tour = isTourOrg(org);
       const job = {
         id: `01jmimport${String(Object.values(state.jobs).flat().length).padStart(4, "0")}`,
         org_id: org,
         kind: "run_all_incremental",
         params: { source },
-        state: "succeeded",
+        state: tour ? "queued" : "succeeded",
         priority: 0,
         idempotency_key: `import:${source}`,
         run_id: null,
-        attempt: 1,
+        attempt: tour ? 0 : 1,
         max_attempts: 3,
         error_class: null,
         error_detail: null,
         ...jobTimestamps(),
       };
       (state.jobs[org] ??= []).unshift(job);
+      if (tour) {
+        state.advancing[job.id] = -1;
+        if (org.startsWith("tourfail-")) state.failing.add(job.id);
+        else state.pendingApplies[job.id] = (id) => tourResults(state, org, id);
+      }
       return send(res, 202, { delivery_id: `mockdelivery-${source}`, job });
+    }
+    // ---- connections (#1604) and dataset bindings (#1605) --------------
+    //
+    // Each refusal is er-server's, in its words: the specs assert the reason
+    // reaches the screen, so a mock that refused differently would test a
+    // screen the real server never produces.
+    //
+    // A bare array, like `/webhooks` (`envelopes.json`: `bare`).
+    if ((match = /^\/v1\/orgs\/([^/]+)\/connections$/.exec(path)) && req.method === "GET") {
+      return send(
+        res,
+        200,
+        (state.connections[match[1]] ?? []).filter((c) => c.active),
+      );
+    }
+    // Who an S3 connection's role trusts (#1662): the deployment's account,
+    // narrowed to its roles. Before the `{connection_id}` route below, which
+    // would otherwise read `aws-principal` as an id — er-server's router
+    // prefers the static segment the same way.
+    if (
+      (match = /^\/v1\/orgs\/([^/]+)\/connections\/aws-principal$/.exec(path)) &&
+      req.method === "GET"
+    ) {
+      return send(res, 200, {
+        principal: "arn:aws:iam::123456789012:root",
+        principal_arn_like: "arn:aws:iam::123456789012:role/er-dev-*",
+      });
+    }
+    if ((match = /^\/v1\/orgs\/([^/]+)\/connections$/.exec(path)) && req.method === "POST") {
+      const org = match[1];
+      const body = await readBody(req);
+      const refuse = (status, detail) => send(res, status, { detail });
+      const name = String(body.name ?? "").trim();
+      if (!name) return refuse(422, "name is required");
+      if (body.provider !== "s3" && body.provider !== "salesforce") {
+        return refuse(
+          422,
+          `provider ${JSON.stringify(body.provider)} is not supported; this system connects to s3 and salesforce`,
+        );
+      }
+      const directions = body.directions ?? ["ingress", "egress"];
+      if (!Array.isArray(directions) || directions.length === 0) {
+        return refuse(422, "directions, when given, names at least one of ingress, egress");
+      }
+      const rows = (state.connections[org] ??= []);
+      if (rows.some((c) => c.active && c.name === name)) {
+        return refuse(409, `a connection named ${JSON.stringify(name)} already exists`);
+      }
+      connectionSeq += 1;
+      const id = `01jmconnnew${String(connectionSeq).padStart(15, "0")}`;
+      const display_name = String(body.display_name ?? "").trim() || null;
+      const ordered = ["ingress", "egress"].filter((d) => directions.includes(d));
+      let row;
+      if (body.provider === "s3") {
+        const settings = body.settings ?? {};
+        for (const key of ["bucket", "region", "role_arn"]) {
+          if (!String(settings[key] ?? "").trim()) {
+            return refuse(422, `settings.${key} is required for an s3 connection`);
+          }
+        }
+        if (!/^arn:aws:iam::\d{12}:role\/[\w+=,.@\/-]+$/.test(settings.role_arn)) {
+          return refuse(
+            422,
+            `settings.role_arn ${JSON.stringify(settings.role_arn)} is not an IAM role ARN like arn:aws:iam::123456789012:role/er-ingest`,
+          );
+        }
+        row = s3Connection(id, name, {
+          display_name,
+          directions: ordered,
+          created_at: new Date().toISOString(),
+          settings: {
+            bucket: settings.bucket.trim(),
+            prefix: String(settings.prefix ?? "").trim(),
+            region: settings.region.trim(),
+            role_arn: settings.role_arn.trim(),
+            external_id: `er-${id.slice(-24)}`,
+          },
+        });
+      } else {
+        for (const key of ["instance_url", "client_id", "client_secret"]) {
+          if (!String(body[key] ?? "").trim()) return refuse(422, `${key} is required`);
+        }
+        let host;
+        try {
+          host = new URL(body.instance_url).host;
+        } catch {
+          return refuse(422, `${body.instance_url} is not a URL`);
+        }
+        // The client id and secret are accepted and dropped: no endpoint ever
+        // returns them, so the mock has nowhere it would need them.
+        row = sfConnection(id, name, host, {
+          display_name,
+          directions: ordered,
+          created_at: new Date().toISOString(),
+        });
+      }
+      rows.push(row);
+      return send(res, 201, row);
+    }
+    if (
+      (match = /^\/v1\/orgs\/([^/]+)\/connections\/([^/]+)\/test$/.exec(path)) &&
+      req.method === "POST"
+    ) {
+      const row = (state.connections[match[1]] ?? []).find((c) => c.id === match[2] && c.active);
+      if (!row) return send(res, 404, { detail: "connection not found" });
+      // The S3 test assumes the customer's role, which this mock can never
+      // do: it fails the way the real one does before the trust policy names
+      // this system. The Salesforce test passes.
+      const ok = row.provider === "salesforce";
+      const detail = ok
+        ? `obtained a client-credentials token from ${row.instance_url}`
+        : `could not list s3://${row.settings.bucket}/${row.settings.prefix} as ${row.settings.role_arn}: AccessDenied`;
+      row.last_checked_at = new Date().toISOString();
+      row.last_check_ok = ok;
+      row.last_check_detail = detail;
+      return send(res, 200, { id: row.id, ok, detail });
+    }
+    if ((match = /^\/v1\/orgs\/([^/]+)\/connections\/([^/]+)$/.exec(path))) {
+      const [, org, id] = match;
+      const row = (state.connections[org] ?? []).find((c) => c.id === id && c.active);
+      if (req.method === "GET") {
+        return row ? send(res, 200, row) : send(res, 404, { detail: "connection not found" });
+      }
+      if (req.method === "PATCH") {
+        if (!row) return send(res, 404, { detail: "connection not found" });
+        const body = await readBody(req);
+        if (typeof body.display_name === "string") {
+          row.display_name = body.display_name.trim() || null;
+        }
+        if (Array.isArray(body.directions)) row.directions = body.directions;
+        return send(res, 200, row);
+      }
+      if (req.method === "DELETE") {
+        if (!row) return send(res, 200, { deleted: false });
+        const uses = (state.bindings[org] ?? [])
+          .filter((b) => b.connection_id === id)
+          .map(
+            (b) =>
+              `${b.direction === "ingress" ? "source" : "destination"} binding ${b.id} on dataset '${b.dataset}'`,
+          );
+        if (uses.length > 0) {
+          return send(res, 409, {
+            detail: `connection ${id} is in use by ${uses.join("; ")}; remove those first`,
+          });
+        }
+        row.active = false;
+        return send(res, 200, { deleted: true });
+      }
+    }
+    if (
+      (match = /^\/v1\/orgs\/([^/]+)\/datasets\/([^/]+)\/bindings$/.exec(path)) &&
+      req.method === "GET"
+    ) {
+      return send(
+        res,
+        200,
+        (state.bindings[match[1]] ?? [])
+          .filter((b) => b.dataset === match[2])
+          .map((b) => bindingView(match[1], b)),
+      );
+    }
+    if (
+      (match = /^\/v1\/orgs\/([^/]+)\/datasets\/([^/]+)\/bindings$/.exec(path)) &&
+      req.method === "POST"
+    ) {
+      const [, org, ds] = match;
+      const body = await readBody(req);
+      const refuse = (status, detail) => send(res, status, { detail });
+      const connection = (state.connections[org] ?? []).find(
+        (c) => c.id === body.connection_id && c.active,
+      );
+      if (!connection) {
+        return refuse(404, `no connection '${String(body.connection_id)}' in org '${org}'`);
+      }
+      if (!connection.directions.includes(body.direction)) {
+        return refuse(
+          422,
+          `connection '${connection.name}' does not carry ${String(body.direction)}; its directions are ${JSON.stringify(connection.directions)}`,
+        );
+      }
+      bindingSeq += 1;
+      const base = {
+        id: `01jmbindnew${String(bindingSeq).padStart(15, "0")}`,
+        dataset: ds,
+        connection_id: connection.id,
+        provider: connection.provider,
+        direction: body.direction,
+        source: null,
+        read: null,
+        cadence: null,
+        schedule_id: null,
+        result_kinds: null,
+        format: null,
+        trigger: null,
+        path_template: null,
+        created_at: new Date().toISOString(),
+      };
+      const rows = (state.bindings[org] ??= []);
+      let row;
+      if (body.direction === "ingress") {
+        const source = String(body.source ?? "").trim();
+        const known = sourceNames(state.configs[org]?.yaml);
+        if (!known.includes(source)) {
+          return refuse(
+            422,
+            `source '${source}' is not in the dataset's published config (it declares ${known.join(", ") || "no sources"})`,
+          );
+        }
+        if (connection.provider === "salesforce" && body.cadence === "continuous") {
+          return refuse(
+            422,
+            "a salesforce source needs a cron cadence (each pull is an extract job); `continuous` polling is for object storage",
+          );
+        }
+        if (connection.provider === "salesforce" && !String(body.read?.object ?? "").trim()) {
+          return refuse(422, 'read is required for a salesforce source: {"object": "Contact"}');
+        }
+        if (
+          rows.some((b) => b.dataset === ds && b.direction === "ingress" && b.source === source)
+        ) {
+          return refuse(
+            409,
+            `source '${source}' already has a binding; one binding feeds a source`,
+          );
+        }
+        const pattern = body.read?.key_pattern ?? "{source}/*.csv";
+        if (connection.provider === "s3" && !/^([^{}*]+\/)?\{source\}\/\*\.csv$/.test(pattern)) {
+          return refuse(
+            422,
+            `read.key_pattern ${JSON.stringify(pattern)} must have the shape [<dir>/]{source}/*.csv`,
+          );
+        }
+        row = {
+          ...base,
+          source,
+          read: connection.provider === "salesforce" ? body.read : { key_pattern: pattern },
+          cadence: body.cadence,
+          schedule_id:
+            body.cadence === "continuous"
+              ? null
+              : `01jmschedbind${String(bindingSeq).padStart(13, "0")}`,
+        };
+        // A source on a cron owns one `extract` schedule, written with it —
+        // the cadence rides on the scheduler, never a second one.
+        if (row.schedule_id && connection.provider === "salesforce") {
+          (state.schedules[org] ??= []).push({
+            id: row.schedule_id,
+            kind: "extract",
+            cron: row.cadence,
+            enabled: true,
+            source: "binding",
+            last_enqueued_at: null,
+            params: scheduleParamsView("extract", {
+              connection_id: connection.id,
+              source,
+              ...row.read,
+            }),
+          });
+        }
+      } else if (body.direction === "egress") {
+        if (connection.provider !== "s3") {
+          return refuse(
+            422,
+            "a salesforce connection cannot be a file destination; Salesforce writeback is configured through writeback policies",
+          );
+        }
+        if (body.format === "csv" && (body.result_kinds ?? []).includes("duplicates")) {
+          return refuse(
+            422,
+            "duplicates are delivered as jsonl or parquet: a group's member list does not flatten into CSV; choose another format, or deliver duplicates to their own destination",
+          );
+        }
+        row = {
+          ...base,
+          result_kinds: body.result_kinds,
+          format: body.format,
+          trigger: body.trigger,
+          path_template: body.path_template ?? "{dataset}/{run_id}/{kind}.{format}",
+        };
+      } else {
+        return refuse(
+          422,
+          `direction ${JSON.stringify(body.direction)} is neither ingress nor egress`,
+        );
+      }
+      rows.push(row);
+      return send(res, 201, bindingView(org, row));
+    }
+    // A destination's delivery journal and "deliver now / retry" (#1607). The
+    // refusals are er-server's, in its words: an absent binding is a 404, a
+    // source a 422, no succeeded run a 409, an unknown run a 404.
+    if (
+      (match = /^\/v1\/orgs\/([^/]+)\/datasets\/([^/]+)\/bindings\/([^/]+)\/deliveries$/.exec(
+        path,
+      )) &&
+      req.method === "GET"
+    ) {
+      const [, org, ds, id] = match;
+      const binding = (state.bindings[org] ?? []).find((b) => b.id === id && b.dataset === ds);
+      if (!binding) return send(res, 404, { detail: `no binding '${id}' on dataset '${ds}'` });
+      if (binding.direction !== "egress") {
+        return send(res, 422, {
+          detail: `binding '${id}' is a source; deliveries go to a destination`,
+        });
+      }
+      const raw = Number.parseInt(url.searchParams.get("limit") ?? "", 10);
+      const limit = Math.min(Math.max(Number.isNaN(raw) ? 50 : raw, 1), 200);
+      return send(
+        res,
+        200,
+        journalFor(org, id)
+          .slice(0, limit)
+          .map((row) => deliveryItem(org, row)),
+      );
+    }
+    if (
+      (match = /^\/v1\/orgs\/([^/]+)\/datasets\/([^/]+)\/bindings\/([^/]+)\/deliveries$/.exec(
+        path,
+      )) &&
+      req.method === "POST"
+    ) {
+      const [, org, ds, id] = match;
+      const body = await readBody(req);
+      if (Object.keys(body).some((key) => key !== "run_id")) {
+        return send(res, 422, { detail: "unknown field in the delivery request" });
+      }
+      const binding = (state.bindings[org] ?? []).find((b) => b.id === id && b.dataset === ds);
+      if (!binding) return send(res, 404, { detail: `no binding '${id}' on dataset '${ds}'` });
+      if (binding.direction !== "egress") {
+        return send(res, 422, {
+          detail: `binding '${id}' is a source; deliveries go to a destination`,
+        });
+      }
+      // The run is pinned now: the latest succeeded as of this request.
+      const runId = typeof body.run_id === "string" ? body.run_id : null;
+      const run = (state.jobs[org] ?? []).find(
+        (job) =>
+          job.state === "succeeded" &&
+          DELIVERABLE_RUNS.includes(job.kind) &&
+          (runId === null || job.id === runId),
+      );
+      if (!run) {
+        return runId === null
+          ? send(res, 409, {
+              detail: `no run has succeeded on dataset '${ds}' yet; there is nothing to deliver`,
+            })
+          : send(res, 404, { detail: `no succeeded run '${runId}' on dataset '${ds}'` });
+      }
+      deliverSeq += 1;
+      // Queued, and nothing journaled yet: the job writes its rows when it
+      // runs, which `/__deliver` plays.
+      const job = {
+        id: `01jmdeliver${String(deliverSeq).padStart(15, "0")}`,
+        org_id: org,
+        kind: "deliver",
+        params: { binding_id: binding.id, run_id: run.id, trigger: "manual" },
+        state: "queued",
+        priority: 0,
+        idempotency_key: null,
+        run_id: null,
+        attempt: 0,
+        max_attempts: 3,
+        error_class: null,
+        error_detail: null,
+        ...jobTimestamps(),
+      };
+      (state.jobs[org] ??= []).unshift(job);
+      return send(res, 202, { job_id: job.id, run_id: run.id, state: job.state });
+    }
+    if ((match = /^\/v1\/orgs\/([^/]+)\/datasets\/([^/]+)\/bindings\/([^/]+)$/.exec(path))) {
+      const [, org, ds, id] = match;
+      const rows = state.bindings[org] ?? [];
+      const row = rows.find((b) => b.id === id && b.dataset === ds);
+      if (req.method === "GET") {
+        return row
+          ? send(res, 200, bindingView(org, row))
+          : send(res, 404, { detail: "binding not found" });
+      }
+      if (req.method === "PATCH") {
+        if (!row) return send(res, 404, { detail: "binding not found" });
+        const body = await readBody(req);
+        for (const key of [
+          "read",
+          "cadence",
+          "result_kinds",
+          "format",
+          "trigger",
+          "path_template",
+        ]) {
+          if (body[key] !== undefined) row[key] = body[key];
+        }
+        // A cadence change retargets the same schedule.
+        const owned = (state.schedules[org] ?? []).find((sc) => sc.id === row.schedule_id);
+        if (owned && typeof body.cadence === "string") owned.cron = body.cadence;
+        return send(res, 200, bindingView(org, row));
+      }
+      if (req.method === "DELETE") {
+        const index = rows.findIndex((b) => b.id === id && b.dataset === ds);
+        if (index >= 0) {
+          const [gone] = rows.splice(index, 1);
+          // The schedule goes with the binding that owns it.
+          state.schedules[org] = (state.schedules[org] ?? []).filter(
+            (sc) => sc.id !== gone.schedule_id,
+          );
+        }
+        return send(res, 200, { deleted: index >= 0 });
+      }
     }
     if (
       (match = /^\/v1\/orgs\/([^/]+)\/datasets\/(?:[^/]+)\/schedules$/.exec(path)) &&
@@ -4399,13 +6062,37 @@ const server = http.createServer((req, res) => {
       req.method === "POST"
     ) {
       const body = await readBody(req);
+      // The server's two refusals, in its words: a kind it will not schedule,
+      // and a pull whose params the extract parser rejects (a bare `{}` would
+      // enqueue a job that fails at planning on every tick).
+      if (!SCHEDULABLE_KINDS.includes(body.kind)) {
+        return send(res, 422, { detail: `kind '${String(body.kind)}' is not schedulable` });
+      }
+      if (body.kind === "extract") {
+        for (const key of ["connection_id", "object", "source"]) {
+          const value = body.params?.[key];
+          if (typeof value !== "string" || value.trim() === "") {
+            return send(res, 422, {
+              detail: `param: ${key} is required and must be a non-empty string`,
+            });
+          }
+        }
+      }
+      // A counter, not the list length: two specs creating and deleting in
+      // one org would otherwise mint the same id twice and delete each
+      // other's rows.
+      scheduleSeq += 1;
       const schedule = {
-        id: `01jmschednew${String((state.schedules[match[1]] ?? []).length)}`,
+        id: `01jmschednew${String(scheduleSeq).padStart(14, "0")}`,
         kind: String(body.kind ?? ""),
         cron: String(body.cron ?? ""),
         enabled: true,
         source: "api",
         last_enqueued_at: null,
+        // The list serves the params through the kind's allowlist, as
+        // er-server's `schedule_params_view` does (#1648): only the keys the
+        // kind's job reads, so a stray key is never echoed back.
+        params: scheduleParamsView(String(body.kind ?? ""), body.params),
       };
       (state.schedules[match[1]] ??= []).push(schedule);
       // `ScheduleCreated` is the id, the kind and the cron, not the row (#1354).
@@ -4527,6 +6214,9 @@ const server = http.createServer((req, res) => {
           url: w.url,
           events: w.events,
           active: w.active,
+          // `WebhookItem.dataset` (#1609): the dataset by name, or null for a
+          // subscription that receives every dataset's events.
+          dataset: w.dataset ?? null,
         })),
       );
     }
@@ -4548,6 +6238,7 @@ const server = http.createServer((req, res) => {
         url: target,
         events: Array.isArray(body.events) ? body.events.map(String) : [],
         active: true,
+        dataset: typeof body.dataset === "string" && body.dataset ? body.dataset : null,
       };
       rows.push(made);
       // The signing secret is returned once and never listed again.
@@ -4698,6 +6389,286 @@ const server = http.createServer((req, res) => {
       const pairs = Array.isArray(body.pairs) ? body.pairs : [];
       (state.lexicons ??= {})[match[1]] = pairs;
       return send(res, 200, { pairs, apply_job: "job_mocklexicon" });
+    }
+    // #1717: the config studio's assistants, er-server's since the model
+    // calls moved there. Shapes are er-server's `ConfigExplainOut` and
+    // `ConfigProposalOut`; nothing is stored here, exactly as there.
+    if (
+      (match = /^\/v1\/orgs\/([^/]+)\/datasets\/(?:[^/]+)\/config\/explain$/.exec(path)) &&
+      req.method === "POST"
+    ) {
+      const body = await readBody(req);
+      return send(res, 200, {
+        block: String(body.block ?? ""),
+        explanation:
+          "This rule decides which record pairs are even compared. Removing it would compare every record against every other, which is the cost this block exists to bound.",
+        abstention: null,
+        model: "claude-opus-5-5",
+      });
+    }
+    // The draft echoes the PUBLISHED config with the review threshold nudged,
+    // because er-server refuses an unchanged document as a draft — a mock that
+    // returned the input verbatim would exercise only the decline path.
+    if (
+      (match = /^\/v1\/orgs\/([^/]+)\/datasets\/(?:[^/]+)\/config\/draft$/.exec(path)) &&
+      req.method === "POST"
+    ) {
+      await readBody(req);
+      const current = String(state.configs[match[1]]?.yaml ?? "entity_type: person\nsources: []\n");
+      const edited = current.includes("review_low:")
+        ? current.replace(/review_low:\s*[0-9.]+/, "review_low: 0.72")
+        : `${current.trimEnd()}\nthresholds:\n  review_low: 0.72\n  auto_merge: 0.95\n`;
+      return send(res, 200, {
+        drafted: true,
+        yaml: edited,
+        summary: "Raised the review threshold to 0.72.",
+        model: "claude-opus-5-5",
+      });
+    }
+    // The starter: the three matching blocks only, on an attribute every
+    // fixture config maps.
+    if (
+      (match = /^\/v1\/orgs\/([^/]+)\/datasets\/(?:[^/]+)\/config\/starter$/.exec(path)) &&
+      req.method === "POST"
+    ) {
+      return send(res, 200, {
+        drafted: true,
+        yaml: 'blocking:\n  - { key_type: email_exact, expr: "email" }\ncomparisons:\n  email:\n    levels: [exact]\nthresholds:\n  review_low: 0.62\n  auto_merge: 0.96\n',
+        summary: "Blocks on email, scores it exactly, conservative auto-merge at 0.96.",
+        model: "claude-opus-5-5",
+      });
+    }
+    // #1718: the profile narrative and enrichment, er-server's since the model
+    // calls moved there. The redaction and the allowlist are er-server's now,
+    // pinned by its own tests (`profile_narrative`, `er-ai`'s `enrich`), so
+    // these answer as er-server does after validation.
+    if (
+      (match = /^\/v1\/orgs\/([^/]+)\/datasets\/(?:[^/]+)\/profile\/explain$/.exec(path)) &&
+      req.method === "POST"
+    ) {
+      await readBody(req);
+      return send(res, 200, {
+        summary:
+          "This corpus is 800 rows across three columns and is mostly complete.\n\nTwo things will hurt matching: one postcode value covers 31% of the rows, so blocking on it would put 248 records in a single block, and the email column holds four placeholder values that compare equal to each other.\n\nMap the placeholders to NULL at standardisation, and prefer email over postcode as the blocking key.",
+        blocking: ["email", "postcode + family_name"],
+        abstention: null,
+        model: "claude-opus-5-5",
+      });
+    }
+    if (
+      (match = /^\/v1\/orgs\/([^/]+)\/datasets\/(?:[^/]+)\/golden-records\/([^/]+)\/enrich$/.exec(
+        path,
+      )) &&
+      req.method === "POST"
+    ) {
+      return send(res, 200, {
+        suggestions: [
+          {
+            field: "addr_unit",
+            value: "Suite 410",
+            reason: "Unit is empty but the street address implies a multi-unit building.",
+          },
+        ],
+        refused: false,
+        model: "claude-opus-5-5",
+      });
+    }
+    // #1617: the survivorship suggestion, scripted over the draft it is sent:
+    // email moves to `recency` and phone to `source_priority` (each unless the
+    // draft already says so), and the trust order puts `billing` last. The
+    // shape is er-server's `SurvivorshipSuggestOut`; the statistics arrays are
+    // left empty, because the screen reads only the rules and the order.
+    if (
+      (match = /^\/v1\/orgs\/([^/]+)\/datasets\/(?:[^/]+)\/survivorship\/suggest$/.exec(path)) &&
+      req.method === "POST"
+    ) {
+      const body = await readBody(req);
+      const yamlText = String(body.yaml ?? state.configs[match[1]]?.yaml ?? "");
+      const chainOf = (attribute) => {
+        const found = new RegExp(`\\n\\s*${attribute}:\\s*\\[([^\\]]*)\\]`).exec(yamlText);
+        return found
+          ? found[1]
+              .split(",")
+              .map((r) => r.trim())
+              .filter(Boolean)
+          : [];
+      };
+      const rules = [];
+      const suggest = (attribute, suggested, confidence, reason) => {
+        const current = chainOf(attribute);
+        if (current.join(",") !== suggested.join(",")) {
+          rules.push({ attribute, current, suggested, confidence, reason, basis: "profile" });
+        }
+      };
+      suggest(
+        "email",
+        ["recency", "source_priority"],
+        0.85,
+        "Where sources disagree on email (20 entities), the most recent record carries the value the other sources agree on 100% of the time.",
+      );
+      suggest(
+        "phone_e164",
+        ["source_priority", "recency"],
+        0.85,
+        "crm's phone_e164 agrees with another source 100% of the time and billing's 0%: trust the source, not the date.",
+      );
+      const billingLast = /\n {2}billing:[ \t]*\n(?: {4}.*\n)*? {4}priority_rank:[ \t]*3\b/.test(
+        yamlText,
+      );
+      return send(res, 200, {
+        snapshot: 42,
+        ai_status: "answered",
+        ai_detail: null,
+        model: "claude-opus-5-5",
+        rules,
+        trust: billingLast
+          ? null
+          : {
+              order: [
+                { source: "crm", rank: 1, current_rank: 1 },
+                { source: "webforms", rank: 2, current_rank: 3 },
+                { source: "billing", rank: 3, current_rank: 2 },
+              ],
+              reason:
+                "Ordered by how often each source's values agree with another source where source trust decides (phone_e164: crm 100% against billing 0%).",
+              basis: "profile",
+            },
+        contests: [],
+        statistics: [],
+      });
+    }
+    // #1616: the survivorship preview. Deterministic over the draft it is
+    // sent: it turns the sampled
+    // entity's "Bob" into "Robert" once the given-name chain carries `longest`;
+    // anything else leaves the sample as it is.
+    // The draft is kept so a spec can assert what the studio actually sent.
+    if (
+      (match = /^\/v1\/orgs\/([^/]+)\/datasets\/(?:[^/]+)\/survivorship\/preview$/.exec(path)) &&
+      req.method === "POST"
+    ) {
+      const body = await readBody(req);
+      const yamlText = String(body.yaml ?? "");
+      (state.survivorshipPreviews ??= []).push(yamlText);
+      const longest = /given_name:\s*\[[^\]]*longest/.test(yamlText);
+      const field = (column, current, proposed, source, rule) => ({
+        column,
+        attribute: column,
+        current_value: current,
+        proposed_value: proposed,
+        current_source: "crm",
+        proposed_source: source,
+        current_rule: "source_priority",
+        proposed_rule: rule,
+        changed: current !== proposed,
+      });
+      const fields = [
+        field(
+          "given_name",
+          "Bob",
+          longest ? "Robert" : "Bob",
+          longest ? "billing" : "crm",
+          longest ? "longest" : "source_priority",
+        ),
+        field("family_name", "Chen", "Chen", "crm", "source_priority"),
+        field("email", "robert.chen@example.com", "robert.chen@example.com", "crm", "validated"),
+      ];
+      const changed = fields.filter((f) => f.changed).length;
+      return send(res, 200, {
+        snapshot: 42,
+        sampled: 1,
+        changed_entities: changed > 0 ? 1 : 0,
+        changed_fields: changed,
+        entities: [{ entity_id: "ent_mock_chen", members: 3, changed: changed > 0, fields }],
+      });
+    }
+    // #1615: the transform preview. Three delivered values of whatever column
+    // the draft maps the attribute from, run through the draft's own rules by
+    // a small interpreter of the plain operations — enough for a spec to watch
+    // a rule it added change the raw values. The engine's SQL is the authority
+    // (er-cli's lake e2e proves the preview equals the stage); this only has to
+    // be deterministic.
+    if (
+      (match = /^\/v1\/orgs\/([^/]+)\/datasets\/(?:[^/]+)\/transforms\/preview$/.exec(path)) &&
+      req.method === "POST"
+    ) {
+      const body = await readBody(req);
+      let doc = {};
+      try {
+        doc = parseYaml(String(body.yaml ?? "")) ?? {};
+      } catch {
+        return send(res, 422, { detail: "config is not valid YAML or does not match S6" });
+      }
+      const column = doc.sources?.[body.source]?.columns?.[body.attribute];
+      if (typeof column !== "string") {
+        return send(res, 422, {
+          detail: `source "${String(body.source)}" maps no attribute "${String(body.attribute)}"`,
+        });
+      }
+      const rules = Array.isArray(doc.transforms?.[body.attribute])
+        ? doc.transforms[body.attribute]
+        : [];
+      const apply = (value, rule) => {
+        if (value === null) return null;
+        switch (rule.op) {
+          case "trim":
+            return value.trim();
+          case "lower":
+            return value.toLowerCase();
+          case "upper":
+            return value.toUpperCase();
+          case "strip":
+            return [...String(rule.chars ?? "")].reduce((v, c) => v.split(c).join(""), value);
+          case "replace":
+            return value.split(String(rule.from ?? "")).join(String(rule.to ?? ""));
+          case "regex_replace":
+            return value.replace(
+              new RegExp(String(rule.pattern ?? ""), "g"),
+              String(rule.replacement ?? ""),
+            );
+          case "default":
+            return value.trim() === "" ? String(rule.value ?? "") : value;
+          default:
+            return value;
+        }
+      };
+      const raws = [
+        ["  Ada@Example.COM ", 12, "C001"],
+        ["grace@example.com", 7, "C002"],
+        ["N/A", 3, "C003"],
+      ];
+      const values = raws.slice(0, Number(body.sample ?? 20)).map(([raw, records, id]) => {
+        const steps = [];
+        let acc = raw;
+        for (const rule of rules) {
+          acc = apply(acc, rule);
+          steps.push(acc);
+        }
+        const finalValue = rules.length > 0 ? acc : raw;
+        const std =
+          finalValue === null || finalValue.trim() === "" || finalValue === "N/A"
+            ? null
+            : finalValue.trim().toLowerCase();
+        return {
+          raw,
+          records,
+          example_record_id: id,
+          steps,
+          final_value: finalValue,
+          standardized: [
+            { column: body.attribute === "phone" ? "phone_e164" : body.attribute, value: std },
+          ],
+        };
+      });
+      return send(res, 200, {
+        snapshot: 42,
+        source: body.source,
+        attribute: body.attribute,
+        column,
+        rules,
+        records: 22,
+        distinct_values: 3,
+        values,
+      });
     }
     if (
       (match = /^\/v1\/orgs\/([^/]+)\/datasets\/(?:[^/]+)\/config\/versions$/.exec(path)) &&

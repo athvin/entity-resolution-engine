@@ -14,9 +14,24 @@ const PUBLIC_PATHS = [
   "/api/invites",
   "/reset",
   "/api/auth/password-reset",
+  // Google sign-in (#1399): `start` and `callback`. Signed-out by definition —
+  // the callback is how a session is created. Both answer 404 while the
+  // feature flag is off, and `start?intent=link` checks its own session.
+  "/api/auth/sso",
+  // The first-sign-in router's two destinations and Join (#1400). Signed out
+  // by definition — they exist to create the session — and each reads the
+  // sealed pending-identity cookie only the Google callback can write.
+  "/join",
+  "/welcome",
+  "/api/auth/join",
+  // Self-serve signup (#1402): the founder has no session until it answers.
+  // Only this one route — status and retry need the session it creates.
+  "/api/auth/signup/workspace",
   // CSP violation reports: the browser posts these with no credentials, and the
   // ones from the login page — before any session exists — are the most useful.
   "/api/csp-report",
+  // Anonymous, consent-gated counts of allowlisted marketing pages.
+  "/api/site-analytics",
   // The container's own readiness probe. A kubelet carries no session cookie, so
   // without this entry the probe gets a 401 and the pod never becomes ready —
   // and the cutover gate that reads it would be waiting on a 401 forever. Safe
@@ -26,6 +41,10 @@ const PUBLIC_PATHS = [
   // The public OpenAPI document (#867): no session, no credential, the same
   // contract /docs/api renders. See src/app/api/openapi/route.ts.
   "/api/openapi",
+  // The public API (#1527): `api.dupezero.com/v1/…`. The caller's API key is
+  // the credential and has no session; src/lib/bff/public-api.ts admits only
+  // operations in the public contract and forwards the key as sent.
+  "/v1",
   // O11's embeddable widget. Both halves are public because the signed,
   // record-scoped, expiring token in the path IS the credential — a redirect to
   // /login would break the iframe for the tenant who embedded it deliberately.

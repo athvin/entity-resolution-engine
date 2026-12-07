@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 
 import { writeAudit } from "@/lib/bff/audit";
+import { googleSsoEnabled } from "@/lib/auth/google-sso";
 import { createInvite, inviteLink, listMembers } from "@/lib/bff/members";
 import { relayEmail } from "@/lib/bff/relay";
 import { BffFailure, requireOrgAccess, respond } from "@/lib/bff/proxy";
@@ -61,7 +62,15 @@ export async function POST(
       org,
     );
     return NextResponse.json(
-      { invite_id: invite.invite_id, expires_at: invite.expires_at, link, emailed },
+      {
+        invite_id: invite.invite_id,
+        expires_at: invite.expires_at,
+        link,
+        emailed,
+        // Whether the invitee can skip the link and sign in with Google using
+        // this email (#1400): the admin is told so only where it is true.
+        google: googleSsoEnabled(),
+      },
       { status: 201 },
     );
   });

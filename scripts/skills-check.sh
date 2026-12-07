@@ -1281,7 +1281,7 @@ gen_tiers_and_thresholds() {
 		unit | component) cmd='`pnpm test`' ;;
 		functional) cmd='`pnpm test:e2e`' ;;
 		driver) cmd='`pnpm test:driver` — needs a real PostgreSQL; outside `vitest.config.ts`'"'"'s `include`' ;;
-		e2e) cmd='`make frontend-e2e` — release gate, needs Docker (~10 min)' ;;
+		e2e) cmd='`make frontend-e2e` — release gate; the chart in a local kind cluster, needs Docker + kind' ;;
 		*) cmd='—' ;;
 		esac
 		printf '| %s | `frontend/tests/%s/` | %s |\n' "$t" "$t" "$cmd"

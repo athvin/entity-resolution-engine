@@ -6,6 +6,7 @@ import { useTheme } from "next-themes";
 import {
   Building2,
   ChevronsUpDown,
+  CircleHelp,
   Layers,
   LifeBuoy,
   LogOut,
@@ -17,6 +18,7 @@ import {
   Sun,
 } from "lucide-react";
 
+import { useTourReplay } from "@/components/tour/first-run";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -45,6 +47,8 @@ export function TopBar({ org, user, memberships, impersonating, onOpenPalette }:
   const { resolvedTheme, setTheme } = useTheme();
   const ds = useDatasetSlug();
   const datasets = useDatasets(org);
+  // Help → Start tour (#1404): only where a tour can run here.
+  const replayTour = useTourReplay(org, impersonating);
 
   async function signOut() {
     await bffFetch("/api/auth/logout", { method: "POST" });
@@ -53,7 +57,7 @@ export function TopBar({ org, user, memberships, impersonating, onOpenPalette }:
   }
 
   return (
-    <header className="bg-background/95 sticky top-0 z-40 flex h-14 items-center gap-2 border-b px-4 backdrop-blur">
+    <header className="bg-background/95 sticky top-0 z-40 flex h-14 items-center gap-1 border-b px-2 backdrop-blur sm:gap-2 sm:px-4">
       {/* Org switcher (or a plain label when the user belongs to just this org). */}
       {memberships.length > 1 ? (
         <DropdownMenu>
@@ -61,12 +65,13 @@ export function TopBar({ org, user, memberships, impersonating, onOpenPalette }:
             <Button
               variant="ghost"
               size="sm"
-              className="gap-2 font-semibold"
+              className="min-w-11 gap-2 font-semibold max-[360px]:gap-1 max-[360px]:px-1 max-sm:h-11 max-sm:px-2"
+              aria-label={`Switch workspace, ${org}`}
               data-testid="org-switcher"
             >
               <Building2 className="size-4" />
-              {org}
-              <ChevronsUpDown className="text-muted-foreground size-3" />
+              <span className="truncate">{org}</span>
+              <ChevronsUpDown className="text-muted-foreground hidden size-3 sm:block" />
             </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="start">
@@ -87,11 +92,11 @@ export function TopBar({ org, user, memberships, impersonating, onOpenPalette }:
         </DropdownMenu>
       ) : (
         <span
-          className="flex items-center gap-2 px-2 text-sm font-semibold"
+          className="flex min-w-0 items-center gap-2 px-2 text-sm font-semibold"
           data-testid="org-label"
         >
           <Building2 className="size-4" />
-          {org}
+          <span className="truncate">{org}</span>
         </span>
       )}
 
@@ -106,12 +111,14 @@ export function TopBar({ org, user, memberships, impersonating, onOpenPalette }:
           <Button
             variant="ghost"
             size="sm"
-            className="gap-2 font-medium"
+            className="min-w-11 gap-2 font-medium max-[360px]:gap-1 max-[360px]:px-1 max-sm:h-11 max-sm:px-2"
+            aria-label={`Switch dataset, ${ds}`}
             data-testid="dataset-switcher"
+            data-tour="dataset-switcher"
           >
             <Layers className="size-4" />
-            {ds}
-            <ChevronsUpDown className="text-muted-foreground size-3" />
+            <span className="truncate">{ds}</span>
+            <ChevronsUpDown className="text-muted-foreground hidden size-3 sm:block" />
           </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="start">
@@ -146,12 +153,12 @@ export function TopBar({ org, user, memberships, impersonating, onOpenPalette }:
         </DropdownMenuContent>
       </DropdownMenu>
 
-      <div className="flex-1" />
+      <div className="hidden flex-1 sm:block" />
 
       <Button
         variant="outline"
         size="sm"
-        className="text-muted-foreground gap-2 lg:w-56 lg:justify-start"
+        className="text-muted-foreground gap-2 max-sm:ml-auto max-sm:size-11 max-sm:shrink-0 lg:w-56 lg:justify-start"
         onClick={onOpenPalette}
         data-testid="open-palette"
         aria-label="Search and commands"
@@ -166,6 +173,7 @@ export function TopBar({ org, user, memberships, impersonating, onOpenPalette }:
       <Button
         variant="ghost"
         size="icon"
+        className="shrink-0"
         aria-label="Toggle theme"
         onClick={() => {
           setTheme(resolvedTheme === "dark" ? "light" : "dark");
@@ -177,7 +185,13 @@ export function TopBar({ org, user, memberships, impersonating, onOpenPalette }:
 
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
-          <Button variant="ghost" size="icon" aria-label="Account" data-testid="user-menu">
+          <Button
+            variant="ghost"
+            size="icon"
+            className="shrink-0"
+            aria-label="Account"
+            data-testid="user-menu"
+          >
             <span className="bg-primary text-primary-foreground flex size-7 items-center justify-center rounded-full text-xs font-semibold">
               {user.displayName.slice(0, 1).toUpperCase()}
             </span>
@@ -197,6 +211,21 @@ export function TopBar({ org, user, memberships, impersonating, onOpenPalette }:
               </Link>
             </DropdownMenuItem>
           )}
+          {replayTour && (
+            <>
+              <DropdownMenuLabel className="text-muted-foreground text-xs font-normal">
+                Help
+              </DropdownMenuLabel>
+              <DropdownMenuItem onSelect={replayTour} data-testid="start-tour-menu">
+                <CircleHelp />
+                Start tour
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+            </>
+          )}
+          <DropdownMenuItem asChild>
+            <Link href="/legal/cookies">Cookies and privacy choices</Link>
+          </DropdownMenuItem>
           <DropdownMenuItem asChild>
             <Link href={SUPPORT_CONTACT_PATH}>
               <LifeBuoy />

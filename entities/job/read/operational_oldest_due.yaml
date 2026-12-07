@@ -1,0 +1,8 @@
+kind: statement
+operation: read
+description: "The dispatcher's queue-wait gauge: when the oldest claimable job became due, aggregated across tenants; no tenant identity leaves this query. Excludes jobs not yet due and jobs behind claim's writer lock or org cap; counts a job held only by an unreleased remote attempt."
+params:
+  - { name: default_cap, type: bigint }
+reads: [org]
+returns:
+  - { name: oldest_due_at, type: timestamp }

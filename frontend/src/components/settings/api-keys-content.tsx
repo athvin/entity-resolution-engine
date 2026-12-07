@@ -8,6 +8,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
 import { BffRequestError } from "@/lib/api/client";
+import { CONTRACT_API_BASE, firstCall } from "@/lib/domain/public-api";
 import {
   MINTABLE_ROLES,
   useApiKeys,
@@ -36,6 +37,12 @@ export interface ApiKeysViewProps {
   onCreate: () => void;
   onCopy: () => void;
   onRevoke: (keyId: string) => void;
+  /** Where the public API is called from (`publicApiBase`). */
+  apiBase?: string | undefined;
+  /** The dataset the first call reads back; the organization when null. */
+  dataset?: string | null | undefined;
+  callCopied?: boolean | undefined;
+  onCopyCall?: (() => void) | undefined;
 }
 
 /**
@@ -48,6 +55,7 @@ export interface ApiKeysViewProps {
  */
 export function ApiKeysView(props: ApiKeysViewProps) {
   const { org, isAdmin, keys, loading, created } = props;
+  const call = firstCall(props.apiBase ?? CONTRACT_API_BASE, org, props.dataset ?? null);
   if (!isAdmin) {
     return (
       <p className="text-muted-foreground text-sm" data-testid="api-keys-admin-only">
@@ -58,7 +66,7 @@ export function ApiKeysView(props: ApiKeysViewProps) {
   const rows = keys ?? [];
   return (
     <div className="flex w-full flex-col gap-4 lg:gap-6" data-testid="api-keys-page">
-      <Card data-testid="api-keys-new">
+      <Card data-testid="api-keys-new" data-tour="api-first-call">
         <CardHeader className="p-4 pb-1 lg:p-6 lg:pb-2">
           <CardTitle className="text-muted-foreground text-xs font-medium tracking-wide uppercase">
             Create a key
@@ -90,6 +98,7 @@ export function ApiKeysView(props: ApiKeysViewProps) {
             </div>
             <Button
               data-testid="api-key-create"
+              data-tour="api-key-create"
               data-er-action="keys.mint"
               disabled={props.busy}
               onClick={props.onCreate}
@@ -127,12 +136,40 @@ export function ApiKeysView(props: ApiKeysViewProps) {
                 Shown once and never again: only a hash is stored, so nobody, including us, can show
                 it to you later. Store it now in your secret manager.
               </p>
-              <p className="text-muted-foreground text-xs">Check it works:</p>
-              <pre className="bg-background overflow-x-auto rounded border p-2 font-mono text-xs">
-                {`curl -H "Authorization: Bearer $ER_API_KEY" \\\n  "$ER_API_ORIGIN/v1/orgs/${org}"`}
-              </pre>
+              <p className="text-muted-foreground text-xs" data-testid="api-keys-first-call">
+                Check it works with the first call below: put this key in{" "}
+                <code className="font-mono">ER_API_KEY</code> and run it.
+              </p>
             </div>
           )}
+
+          <div className="flex flex-col gap-2 rounded-md border p-3" data-testid="api-first-call">
+            <p className="text-sm font-medium">Your first call</p>
+            <p className="text-muted-foreground text-xs">
+              {props.dataset
+                ? `Reads the ${props.dataset} dataset back`
+                : "Reads this organization back"}{" "}
+              with a key from this page. The key goes in{" "}
+              <code className="font-mono">ER_API_KEY</code>; the command never contains it.
+            </p>
+            <pre
+              className="bg-background overflow-x-auto rounded border p-2 font-mono text-xs"
+              data-testid="api-first-call-command"
+            >
+              {call}
+            </pre>
+            <Button
+              variant="outline"
+              className="self-start"
+              data-testid="api-first-call-copy"
+              data-tour="api-first-call-copy"
+              onClick={props.onCopyCall}
+              aria-label="Copy the first call"
+            >
+              {props.callCopied ? <Check /> : <Copy />}{" "}
+              {props.callCopied ? "Copied" : "Copy the call"}
+            </Button>
+          </div>
         </CardContent>
       </Card>
 
@@ -223,7 +260,15 @@ export function ApiKeysView(props: ApiKeysViewProps) {
   );
 }
 
-export function ApiKeysContent({ org }: { org: string }) {
+export function ApiKeysContent({
+  org,
+  apiBase,
+  dataset = null,
+}: {
+  org: string;
+  apiBase?: string | undefined;
+  dataset?: string | null | undefined;
+}) {
   const session = useSession();
   const isAdmin = effectiveRole(session.data, org) === "admin";
   const keys = useApiKeys(org, isAdmin);
@@ -232,6 +277,7 @@ export function ApiKeysContent({ org }: { org: string }) {
   const [role, setRole] = useState<MintableRole>("viewer");
   const [created, setCreated] = useState<ApiKeyCreated | null>(null);
   const [copied, setCopied] = useState(false);
+  const [callCopied, setCallCopied] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
 
   function fail(cause: unknown) {
@@ -270,6 +316,19 @@ export function ApiKeysContent({ org }: { org: string }) {
       onRevoke={(keyId) => {
         setFailure(null);
         revoke.mutateAsync(keyId).catch(fail);
+      }}
+      apiBase={apiBase}
+      dataset={dataset}
+      callCopied={callCopied}
+      onCopyCall={() => {
+        navigator.clipboard
+          .writeText(firstCall(apiBase ?? CONTRACT_API_BASE, org, dataset))
+          .then(() => {
+            setCallCopied(true);
+          })
+          .catch(() => {
+            setFailure("could not copy; select the call and copy it by hand");
+          });
       }}
     />
   );

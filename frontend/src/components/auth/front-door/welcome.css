@@ -1,0 +1,249 @@
+/* /welcome's scene (welcome-stage.tsx) and the card's beat change.
+
+   Every piece's box exists from the first render — a dashed slot on empty
+   ground — so a phase landing fills a slot rather than growing the page.
+   Landing is one transform-and-opacity animation, two keyframes, and it runs
+   only on a piece SEEN to land (`welcome-piece-arrived`); a piece already
+   landed when the page drew is at rest. All piece text is `--foreground`, so
+   the brief fade never takes muted text below the AA floor. */
+
+/* The ground is as tall as what is on it, centred in the stage: a plot, not
+   a frame around empty space. */
+.welcome-scene {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  justify-content: center;
+  gap: 14px;
+  min-height: 0;
+  margin: 0;
+}
+
+.welcome-plot {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+  align-content: start;
+  width: 100%;
+  max-width: 620px;
+  padding: 24px;
+  border: 1px dashed var(--border);
+  border-radius: calc(var(--radius) + 4px);
+}
+.welcome-plot[data-ready="true"] {
+  border-style: solid;
+}
+
+.welcome-plot-head {
+  display: flex;
+  grid-column: 1 / -1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.welcome-plot-name {
+  overflow: hidden;
+  font-size: 22px;
+  font-weight: 500;
+  letter-spacing: -0.02em;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.welcome-plot-slug {
+  overflow: hidden;
+  color: var(--muted-foreground);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* The record the workspace will hold. Its slot is reserved; it is drawn from
+   the "What do you deduplicate?" beat on, and swaps without motion when the
+   choice changes, because the choice is often made with the arrow keys. */
+.welcome-plot-kind {
+  position: relative;
+  grid-column: 1 / -1;
+  max-width: 320px;
+  min-width: 0;
+}
+/* Until the kind is chosen its slot is ground like the pieces': a dashed
+   outline the size of the record that will stand there. */
+.welcome-plot-kind > .scene-record {
+  visibility: hidden;
+}
+.welcome-plot-kind[data-shown="true"] > .scene-record {
+  visibility: visible;
+}
+.welcome-plot-kind-slot {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  padding: 0 16px;
+  border: 1px dashed var(--border);
+  border-radius: 12px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+.welcome-plot-kind[data-shown="true"] > .welcome-plot-kind-slot {
+  display: none;
+}
+
+.welcome-pieces {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  align-content: start;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.welcome-piece {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr);
+  grid-template-rows: auto auto;
+  column-gap: 10px;
+  align-items: center;
+  min-height: 46px;
+  padding: 6px 10px;
+  border: 1px dashed var(--border);
+  border-radius: calc(var(--radius) - 2px);
+}
+.welcome-piece[data-landed="true"] {
+  border-style: solid;
+  background: var(--card);
+}
+/* The payoff, inverted: the one strongest mark on the ground. */
+.welcome-piece[data-phase="active"][data-landed="true"] {
+  border-color: var(--foreground);
+  background: var(--foreground);
+  color: var(--background);
+}
+.welcome-piece-glyph {
+  display: inline-flex;
+  grid-row: 1 / span 2;
+  width: 18px;
+  height: 18px;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+}
+.welcome-piece[data-landed="true"] .welcome-piece-glyph {
+  border-color: currentColor;
+}
+.welcome-piece-glyph svg {
+  width: 12px;
+  height: 12px;
+}
+.welcome-piece-label {
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.3;
+}
+.welcome-piece-detail {
+  overflow: hidden;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 1.3;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* The phone band shows the ground from provisioning on, compactly: the
+   pieces in two columns, the kind mark folded away. */
+@media (max-width: 1023px) {
+  .welcome-plot {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+    padding: 12px;
+  }
+  .welcome-plot-name {
+    font-size: 17px;
+  }
+  .welcome-plot-kind {
+    display: none;
+  }
+  .welcome-pieces {
+    gap: 6px;
+  }
+  .welcome-piece {
+    min-height: 40px;
+    padding: 4px 8px;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .welcome-piece-arrived {
+    animation: welcome-land 480ms var(--motion-ease-emphasized) both;
+  }
+  .welcome-beat-moved {
+    animation: welcome-beat 320ms var(--motion-ease-emphasized) both;
+  }
+}
+
+@keyframes welcome-land {
+  0% {
+    opacity: 0;
+    transform: translateY(10px) scale(0.97);
+  }
+  100% {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* The card's next beat arrives from where the reader is heading. Pointer
+   only: a beat taken with Enter or Space changes without moving. */
+@keyframes welcome-beat {
+  0% {
+    transform: translateX(16px);
+  }
+  100% {
+    transform: none;
+  }
+}
+
+/* The two kinds, each drawn with the record marks, as one radio group. */
+.welcome-kinds {
+  display: grid;
+  gap: 10px;
+}
+.welcome-kind {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr);
+  gap: 10px;
+  align-items: start;
+  min-height: 44px;
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: calc(var(--radius) - 2px);
+  cursor: pointer;
+}
+.welcome-kind:has(input:checked) {
+  border-color: var(--brand);
+  box-shadow: inset 0 0 0 1px var(--brand);
+}
+.welcome-kind:has(input:focus-visible) {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+.welcome-kind input {
+  width: 16px;
+  height: 16px;
+  margin-top: 2px;
+  accent-color: var(--brand-ink);
+}
+.welcome-kind-text {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+.welcome-kind-mark {
+  font-size: 12px;
+}

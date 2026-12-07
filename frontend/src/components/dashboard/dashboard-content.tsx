@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, type ReactNode } from "react";
 import Link from "next/link";
 import { useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, CheckCircle2, Circle } from "lucide-react";
@@ -11,6 +11,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { PageHeader } from "@/components/ui/page-header";
 import { StatusChip, type StatusTone } from "@/components/ui/status-chip";
 import { attributeLabel } from "@/lib/domain/attributes";
+import { goldenRecordLabel } from "@/lib/domain/grain";
 import { BffRequestError } from "@/lib/api/client";
 import {
   useDataQuality,
@@ -22,9 +23,17 @@ import {
   type RunRow,
 } from "@/lib/query/hooks";
 import { useSubmitJob } from "@/lib/query/steward";
+import { useDataset } from "@/lib/query/datasets";
+import {
+  allowanceStanding,
+  onFreePlan,
+  useRecordUsage,
+  type RecordUsage,
+} from "@/lib/query/record-usage";
 import { JobRail } from "@/components/runs/pipeline-rail";
-import { RUN_OPEN_TYPES, RunMorph } from "@/components/runs/run-morph";
+import { RunMorph, runOpenLink } from "@/components/runs/run-morph";
 import { FirstResultsCard } from "@/components/dashboard/first-results";
+import { ContinueTourCard, useFounderTourUnfinished } from "@/components/tour/continue-tour";
 import { isFirstResults } from "@/lib/domain/first-results";
 import { queryKeys } from "@/lib/query/keys";
 import { useDatasetSlug } from "@/lib/use-dataset-slug";
@@ -41,6 +50,31 @@ const RESOLVING_KINDS = new Set([
   "apply_corrections",
 ]);
 
+/**
+ * One checklist step's mark, in a box that never changes size. A step seen
+ * to complete while the dashboard is open marks itself (`mark-in`), as a run
+ * rail's station does; a dashboard opened after the fact shows it at rest.
+ */
+function StepMark({ done, id }: { done: boolean; id: string }) {
+  const seen = useObservedChange(done);
+  return (
+    <span className="mt-0.5 flex size-4 shrink-0 items-center justify-center">
+      <span
+        key={seen}
+        className={cn("flex", seen > 0 && done && "animate-mark-in")}
+        data-testid={`onboarding-mark-${id}`}
+        data-done={done ? "true" : "false"}
+      >
+        {done ? (
+          <CheckCircle2 className="text-positive size-4" />
+        ) : (
+          <Circle className="text-muted-foreground size-4" />
+        )}
+      </span>
+    </span>
+  );
+}
+
 /** The fresh-tenant path (design §5.5's precondition, made a checklist instead
  * of a surprise): deliver files → train → resolve. Renders only while the
  * corpus is empty, and reads progress from real job history. */
@@ -54,6 +88,7 @@ function OnboardingChecklist({ org, jobs }: { org: string; jobs: JobRow[] }) {
 
   const steps = [
     {
+      id: "deliver",
       done: delivered,
       label: "Deliver your first files",
       body: (
@@ -68,6 +103,7 @@ function OnboardingChecklist({ org, jobs }: { org: string; jobs: JobRow[] }) {
       ),
     },
     {
+      id: "train",
       done: trained,
       label: "Train the matching model",
       body: (
@@ -88,6 +124,7 @@ function OnboardingChecklist({ org, jobs }: { org: string; jobs: JobRow[] }) {
       ),
     },
     {
+      id: "run",
       done: false,
       label: "Run the first resolution",
       body: (
@@ -117,11 +154,7 @@ function OnboardingChecklist({ org, jobs }: { org: string; jobs: JobRow[] }) {
       <CardContent className="flex flex-col gap-3 p-4 pt-2 text-sm lg:p-6 lg:pt-2">
         {steps.map((step) => (
           <div key={step.label} className="flex items-start gap-2">
-            {step.done ? (
-              <CheckCircle2 className="text-foreground mt-0.5 size-4 shrink-0" />
-            ) : (
-              <Circle className="text-muted-foreground mt-0.5 size-4 shrink-0" />
-            )}
+            <StepMark done={step.done} id={step.id} />
             <div>
               <span className="font-medium">{step.label}</span>
               <p className="text-muted-foreground mt-0.5">{step.body}</p>
@@ -178,20 +211,45 @@ function Tile({
         {value === undefined ? (
           <Skeleton className="h-8 w-20" />
         ) : (
-          // Fading the number in covers the skeleton-to-value swap, which is
-          // otherwise a hard cut from a grey block to a figure. 240ms is short
-          // enough to be felt rather than watched.
-          <div
-            className={cn(
-              "animate-fade-in text-2xl font-semibold tabular-nums lg:text-3xl",
-              emphasis === "caution" && value > 0 && "text-caution",
-            )}
+          // Still when the figure first arrives (motion.md, "Seen while
+          // watching"): it used to fade in on every load. A figure that changes
+          // while watched shows its new value rising in — the old value, then
+          // the new one, never a count between them.
+          <TileFigure
+            value={value}
+            className={cn(emphasis === "caution" && value > 0 && "text-caution")}
           >
             {value.toLocaleString()}
-          </div>
+          </TileFigure>
         )}
       </CardContent>
     </Card>
+  );
+}
+
+/** A tile's figure: at rest on arrival, rising in when it is seen to change. */
+function TileFigure({
+  value,
+  className,
+  children,
+}: {
+  value: number;
+  className?: string | false | undefined;
+  children: ReactNode;
+}) {
+  const seen = useObservedChange(value);
+  return (
+    <div
+      key={seen}
+      className={cn(
+        "text-2xl font-semibold tabular-nums lg:text-3xl",
+        seen > 0 && "animate-rise-in",
+        className,
+      )}
+      data-testid="tile-figure"
+    >
+      {children}
+    </div>
   );
 }
 
@@ -216,9 +274,7 @@ function PctTile({
         {value === undefined ? (
           <Skeleton className="h-8 w-20" />
         ) : (
-          <div className="animate-fade-in text-2xl font-semibold tabular-nums lg:text-3xl">
-            {Math.round(value * 100)}%
-          </div>
+          <TileFigure value={value}>{Math.round(value * 100)}%</TileFigure>
         )}
       </CardContent>
     </Card>
@@ -302,12 +358,43 @@ interface Nudge {
   /** The state in one word, for the chip. */
   label: string;
   /** Where the nudge is acted on, under the dataset. */
-  to: "reviews" | "runs";
+  to: "reviews" | "runs" | "";
+  /** An org-level destination instead, when the fix is not the dataset's. */
+  href?: string;
   cta: string;
 }
 
-function nudges(reviewCount: number | undefined, jobs: JobRow[] | undefined): Nudge[] {
+function nudges(
+  reviewCount: number | undefined,
+  jobs: JobRow[] | undefined,
+  usage: RecordUsage | undefined,
+  org: string,
+): Nudge[] {
   const items: Nudge[] = [];
+  // The record allowance first: a refused import blocks everything after it.
+  const standing = usage ? allowanceStanding(usage) : null;
+  if (standing === "refusing") {
+    items.push({
+      text:
+        usage && onFreePlan(usage)
+          ? `New records are refused: the free plan's ${(usage.allowance ?? 0).toLocaleString("en-US")} records are used`
+          : "New records are refused: your record allowance and its buffer are used",
+      tone: "negative",
+      label: "refused",
+      href: `/${org}/settings/usage`,
+      to: "",
+      cta: "See usage",
+    });
+  } else if (standing === "over" && usage?.limit != null) {
+    items.push({
+      text: `Over your record allowance — new records are accepted up to ${usage.limit.toLocaleString("en-US")}`,
+      tone: "caution",
+      label: "over allowance",
+      href: `/${org}/settings/usage`,
+      to: "",
+      cta: "See usage",
+    });
+  }
   if (reviewCount !== undefined && reviewCount > 0) {
     items.push({
       text:
@@ -337,10 +424,12 @@ function nudges(reviewCount: number | undefined, jobs: JobRow[] | undefined): Nu
 
 export function DashboardContent({ org }: { org: string }) {
   const ds = useDatasetSlug();
+  const dataset = useDataset(org, ds);
   const metrics = useMetrics(org, ds);
   const runs = useRuns(org, ds);
   const jobs = useJobs(org, ds);
   const dq = useDataQuality(org, ds);
+  const founderTour = useFounderTourUnfinished(org);
   const reviewCount = metrics.data?.open_reviews;
   // Which job is in flight: `undefined` until the jobs have loaded, `null` for
   // none. So a job seen to START moves the strip in, and a dashboard opened
@@ -388,7 +477,8 @@ export function DashboardContent({ org }: { org: string }) {
 
   const activeJob = (jobs.data ?? []).find((job) => ACTIVE_STATES.has(job.state));
   const lastRun = runs.data?.[0];
-  const attention = nudges(reviewCount, jobs.data);
+  const recordUsage = useRecordUsage(org);
+  const attention = nudges(reviewCount, jobs.data, recordUsage.data, org);
 
   return (
     <div
@@ -396,6 +486,13 @@ export function DashboardContent({ org }: { org: string }) {
       data-testid="dashboard"
     >
       <PageHeader
+        // The dataset's grain is the one fact about it that frames every
+        // number below: these are counts of accounts, or of people (#1612).
+        eyebrow={
+          dataset.data && (
+            <span data-testid="dataset-grain">{goldenRecordLabel(dataset.data.entity_type)}</span>
+          )
+        }
         title="Dashboard"
         description="What your data looks like after the last update, and what needs you."
         actions={
@@ -425,7 +522,7 @@ export function DashboardContent({ org }: { org: string }) {
                 <StatusChip tone={item.tone}>{item.label}</StatusChip>
                 <span className="min-w-0 flex-1">{item.text}</span>
                 <Link
-                  href={`/${org}/${ds}/${item.to}`}
+                  href={item.href ?? `/${org}/${ds}/${item.to}`}
                   className="text-brand-ink font-medium underline-offset-4 hover:underline"
                 >
                   {item.cta}
@@ -467,7 +564,14 @@ export function DashboardContent({ org }: { org: string }) {
       {firstResults && metrics.data ? (
         <FirstResultsCard org={org} ds={ds} metrics={metrics.data} watched={firstResultsSeen > 0} />
       ) : (
-        metrics.data?.records === 0 && <OnboardingChecklist org={org} jobs={jobs.data ?? []} />
+        metrics.data?.records === 0 &&
+        // While a founder's tour is unfinished it is the one set of
+        // instructions here (#1406); the checklist returns once it is done.
+        (founderTour ? (
+          <ContinueTourCard org={org} />
+        ) : (
+          <OnboardingChecklist org={org} jobs={jobs.data ?? []} />
+        ))
       )}
 
       {(metrics.data?.records ?? 0) > 0 && <DataQualitySection dq={dq.data} />}
@@ -482,11 +586,11 @@ export function DashboardContent({ org }: { org: string }) {
         //
         // It moves without fading: it carries muted text (Trap 3).
         //
-        // A typed link into the run's page, whose header it opens into (#1351).
+        // A watch link into the run's page, whose header it opens into (#1351).
         <Link
           key={activeJob.id}
           href={`/${org}/${ds}/runs/${activeJob.id}`}
-          transitionTypes={RUN_OPEN_TYPES}
+          {...runOpenLink(activeJob.id)}
           data-testid="active-job-strip-link"
         >
           <RunMorph jobId={activeJob.id}>

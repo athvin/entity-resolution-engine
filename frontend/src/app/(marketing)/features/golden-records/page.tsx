@@ -10,8 +10,7 @@ import {
 } from "@/components/marketing/pages/page-kit";
 import { ProductScreenshot } from "@/components/marketing/pages/examples";
 import { ProvenanceExplorer } from "@/components/marketing/provenance-explorer";
-import { SceneBeats, ScrollScene } from "@/components/marketing/scene/scroll-scene";
-import { SurvivorshipStage } from "@/components/marketing/scene/survivorship-stage";
+import { GoldenRulesProvider, RuleDesk } from "@/components/marketing/scene/golden-rules";
 import { WayBack } from "@/components/marketing/scene/way-back";
 
 export const dynamic = "force-static";
@@ -20,43 +19,8 @@ export const metadata = pageMetadata({
   path: "/features/golden-records",
   title: "Golden records",
   description:
-    "One record per person or company, built by field rules you choose, traceable to every source record behind it, and written back to the systems it came from.",
+    "One record per person or company, built by field rules you choose or accept from a suggestion based on your data's quality, traceable to every source record behind it, written back into Salesforce and exported anywhere else.",
 });
-
-/**
- * The scene's beats: the problem, then one field per beat in the order the
- * rules are listed below. Every rule named is one of those rules.
- */
-const ASSEMBLED_BEATS = [
-  {
-    title: "Three records, three answers.",
-    body: "Salesforce, a CSV upload and the API each hold Meridian Supply, and they disagree on the email, the phone, the name and the address.",
-  },
-  {
-    title: "Email: the most recent value.",
-    body: "The API record changed most recently, so its email wins. The others stay in the history.",
-  },
-  {
-    title: "Phone: the most common value.",
-    body: "Two of the three hold the same number once it is cleaned, so that number wins.",
-  },
-  {
-    title: "Name: the source you trust most.",
-    body: "You trust Salesforce for the company name, so its spelling wins and the others stay linked.",
-  },
-  {
-    title: "Address: fields that belong together.",
-    body: (
-      <>
-        Number, street and suite come from one record, the most complete. Every value now says where
-        it came from.{" "}
-        <a className="story-text-link" href="#rules">
-          All the rules
-        </a>
-      </>
-    ),
-  },
-];
 
 export default function GoldenRecordsPage() {
   return (
@@ -73,65 +37,78 @@ export default function GoldenRecordsPage() {
         secondary={{ href: "/integrations", label: "See integrations" }}
       />
 
-      <Section
-        id="assembled"
-        eyebrow="Watch one being built"
-        title="One golden record, value by value."
-        intro={<p>Scroll through how each field picks its value. The records are illustrative.</p>}
-      >
-        <ScrollScene
-          name="survivorship"
-          beats={ASSEMBLED_BEATS.length}
-          stage={<SurvivorshipStage />}
+      <GoldenRulesProvider>
+        <Section
+          id="assembled"
+          eyebrow="Set the rules"
+          title="One golden record, built by your rules."
+          intro={
+            <>
+              <p>
+                Salesforce, a CSV upload and the API each hold Meridian Supply, and they disagree.
+                Pick a rule for each field and drag the sources into the order you trust them. The
+                golden record rebuilds value by value, each value marked with the source it came
+                from, and beside it is the configuration that does the same through the API.
+              </p>
+              <p>
+                Or ask which rule should win each field and which source to trust most. The
+                suggestion comes from how full, valid and consistent each source&apos;s values are,
+                with a reason in numbers, shown beside your rules. Accept any part, and the record
+                shows what it does before anything is published. The model sees statistics, never
+                values, and only when AI is on for your organisation; otherwise the suggestion comes
+                from the statistics alone. The records and the statistics are illustrative.
+              </p>
+            </>
+          }
         >
-          <SceneBeats beats={ASSEMBLED_BEATS} />
-        </ScrollScene>
-      </Section>
+          <RuleDesk />
+        </Section>
 
-      <Section
-        id="rules"
-        title="Choose which value wins."
-        intro={<p>Each field can follow its own rule. Among them:</p>}
-      >
-        <Bullets
-          items={[
-            "The most recent value, or the most common one.",
-            "The most complete value, or the longest or shortest.",
-            "The value from the source you trust most.",
-            "The highest or lowest number.",
-            "Every value combined, for fields that hold lists.",
-            "Fields that belong together, such as the parts of an address, taken from the same record.",
-          ]}
-        />
-      </Section>
+        <Section
+          id="rules"
+          title="More rules than these four."
+          intro={<p>Each field can follow its own rule. Among them:</p>}
+        >
+          <Bullets
+            items={[
+              "The most recent value, or the most common one.",
+              "The most complete value, or the longest or shortest.",
+              "The value from the source you trust most.",
+              "The highest or lowest number.",
+              "Every value combined, for fields that hold lists.",
+              "Fields that belong together, such as the parts of an address, taken from the same record.",
+            ]}
+          />
+        </Section>
 
-      <Section
-        id="trace"
-        title="Every record keeps its sources."
-        intro={
-          <p>
-            Open a golden record to see each source record behind it and its history of changes:
-            when records joined and when one was split out. The original values stay attached.
-          </p>
-        }
-      >
-        <ProvenanceExplorer />
-        <ProductScreenshot screen="golden" />
-      </Section>
+        <Section
+          id="trace"
+          title="Every record keeps its sources."
+          intro={
+            <p>
+              Open a golden record to see each source record behind it and its history of changes:
+              when records joined and when one was split out. The original values stay attached.
+              Trace any field of the record you just built.
+            </p>
+          }
+        >
+          <ProvenanceExplorer />
+          <ProductScreenshot screen="golden" />
+        </Section>
+      </GoldenRulesProvider>
 
       <Section
         id="out"
-        title="Clean records go back where they came from."
+        title="Clean records go where they are needed."
         intro={
           <>
             <p>
-              Golden records are written back to the systems they came from, so your Salesforce org
-              and your other connected systems all hold the same deduplicated data.
+              Golden records are written back into your Salesforce org, each change previewed,
+              approved and recorded in a journal that can undo it.
             </p>
             <p>
-              You can also download a filtered set of golden records as CSV, up to 10,000 per
-              download, or have DupeZero notify your systems by signed webhook when records are
-              created, merged or split.
+              Every other system takes them as a CSV download of a filtered set, up to 10,000 per
+              download, or hears by signed webhook when records are created, merged or split.
             </p>
           </>
         }

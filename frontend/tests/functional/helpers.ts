@@ -1,4 +1,4 @@
-import { expect, type Page, type Request } from "@playwright/test";
+import { expect, type BrowserContext, type Page, type Request } from "@playwright/test";
 
 /** Fixture identities installed by ERWEB_TEST_FIXTURES=1 (see src/lib/db/test-fixtures.ts). */
 export const USERS = {
@@ -158,6 +158,43 @@ export function webhookOrg(projectName: string): string {
   return org;
 }
 
+/** The Connections page's own org per project (#1608): registering, testing
+ * and retiring a connection each mutate the org's list. */
+export function connectionsOrg(projectName: string): string {
+  const byProject: Record<string, string> = {
+    "desktop-chromium": "connections-dev",
+    "mobile-safari": "connections-ios",
+    "mobile-chrome": "connections-android",
+  };
+  const org = byProject[projectName];
+  if (!org) throw new Error(`no connections org for project ${projectName}`);
+  return org;
+}
+
+/** The Pipeline's own org per project (#1608): two mapped sources and three
+ * connections, and every binding an admin attaches mutates the pipeline. */
+export function pipelineOrg(projectName: string): string {
+  const byProject: Record<string, string> = {
+    "desktop-chromium": "pipeline-dev",
+    "mobile-safari": "pipeline-ios",
+    "mobile-chrome": "pipeline-android",
+  };
+  const org = byProject[projectName];
+  if (!org) throw new Error(`no pipeline org for project ${projectName}`);
+  return org;
+}
+
+/**
+ * Open the email-and-password form on /login. The functional tier runs with
+ * Google sign-in on, so /login is the front door (#1403): "Continue with
+ * Google" first, the password form behind a "Use email and password"
+ * disclosure. A spec that drives that form through the UI opens it first.
+ */
+export async function openPasswordForm(page: Page): Promise<void> {
+  await page.getByTestId("login-password-toggle").click();
+  await expect(page.getByLabel("Email")).toBeVisible();
+}
+
 /** Sign in through the real BFF; page.request shares the page's cookie jar. */
 export async function login(page: Page, email: string): Promise<void> {
   const response = await page.request.post("/api/auth/login", {
@@ -271,4 +308,39 @@ export function trackRecordPairReads(page: Page): { settled: () => Promise<void>
       await expect.poll(() => pending.size).toBe(0);
     },
   };
+}
+
+/** Who the mock IdP's account chooser picks (tests/mock-erserver/oidc.mjs), plus
+ * the tamper knobs its negative cases use. */
+export interface ChosenAccount {
+  sub?: string;
+  email?: string;
+  email_verified?: boolean;
+  hd?: string;
+  name?: string;
+  aud?: string;
+  nonce?: string;
+  exp_offset?: number;
+  state?: string;
+}
+
+/**
+ * Choose the Google account for this browser context (#1399): the mock reads a
+ * `mock_oidc` cookie on localhost. Per context, because the device projects
+ * share one mock server. `null` is the person cancelling at the chooser.
+ */
+export async function chooseGoogleAccount(
+  context: BrowserContext,
+  account: ChosenAccount | null,
+): Promise<void> {
+  await context.clearCookies({ name: "mock_oidc" });
+  if (account === null) return;
+  await context.addCookies([
+    {
+      name: "mock_oidc",
+      value: Buffer.from(JSON.stringify(account)).toString("base64url"),
+      domain: "localhost",
+      path: "/",
+    },
+  ]);
 }

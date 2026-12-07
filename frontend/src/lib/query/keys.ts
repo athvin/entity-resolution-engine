@@ -14,6 +14,11 @@ const ds = (org: string, dataset: string) => ["org", org, "ds", dataset] as cons
 
 export const queryKeys = {
   session: () => ["session"] as const,
+  /** Your own sign-in methods (#1399): user-scoped, so no org in the key. */
+  identities: () => ["identities"] as const,
+  /** Your own first-run state in one workspace (#1404): user-scoped, but
+   * rooted at the org so an org switch clears it with everything else. */
+  onboarding: (org: string) => ["org", org, "onboarding"] as const,
   org: (org: string) => ["org", org] as const,
   /** The dataset-rooted prefix itself — for prefix invalidations across every
    * surface of one dataset (a merge changes goldens AND entities). */
@@ -21,6 +26,7 @@ export const queryKeys = {
   datasets: (org: string) => ["org", org, "datasets"] as const,
   dataset: (org: string, dataset: string) => [...ds(org, dataset), "detail"] as const,
   metrics: (org: string, dataset: string) => [...ds(org, dataset), "metrics"] as const,
+  distributions: (org: string, dataset: string) => [...ds(org, dataset), "distributions"] as const,
   runs: (org: string, dataset: string) => [...ds(org, dataset), "runs"] as const,
   jobs: (org: string, dataset: string, params?: Record<string, string>) =>
     [...ds(org, dataset), "jobs", params ?? {}] as const,
@@ -52,6 +58,28 @@ export const queryKeys = {
   insightSources: (org: string, dataset: string) =>
     [...ds(org, dataset), "insights", "sources"] as const,
   webhooks: (org: string) => ["org", org, "webhooks"] as const,
+  // A connection is an org fact — one Salesforce org can feed several
+  // datasets — so the key is org-rooted, like the webhooks beside it.
+  connections: (org: string) => ["org", org, "connections"] as const,
+  // The deployment's principal is the same for every org, but the read is
+  // org-scoped and guarded there, so the cache is keyed the same way. Not
+  // under `connections`: a connection's write invalidates that prefix, and
+  // the principal does not change with one.
+  awsPrincipal: (org: string) => ["org", org, "aws-principal"] as const,
+  // Dataset-rooted: a schedule and a config source belong to one dataset, and
+  // the Schedules screen's pull picker offers these sources by name — a cache
+  // hit from the dataset viewed before would offer another dataset's.
+  schedules: (org: string, dataset: string) => [...ds(org, dataset), "schedules"] as const,
+  // Dataset-rooted: a binding attaches an org's connection to ONE dataset, so
+  // a cache hit from the dataset viewed before would draw its pipeline here.
+  bindings: (org: string, dataset: string) => [...ds(org, dataset), "bindings"] as const,
+  // Under its binding, so reading the bindings again reads the journals too.
+  deliveries: (org: string, dataset: string, bindingId: string) =>
+    [...ds(org, dataset), "bindings", bindingId, "deliveries"] as const,
+  // One source's newest delivery receipt — the Pipeline's "last landed" line.
+  sourceReceipt: (org: string, dataset: string, source: string) =>
+    [...ds(org, dataset), "receipts", "source", source] as const,
+  sources: (org: string, dataset: string) => [...ds(org, dataset), "sources"] as const,
   apiKeys: (org: string) => ["org", org, "api-keys"] as const,
   webhookEvents: (org: string) => ["org", org, "webhook-events"] as const,
   // The filtered key nests under the unfiltered one so invalidating the
@@ -108,6 +136,8 @@ export const queryKeys = {
     [...ds(org, dataset), "review-recommendations"] as const,
   reviewRecommendations: (org: string, dataset: string, reviewIds: string[]) =>
     [...ds(org, dataset), "review-recommendations", reviewIds] as const,
+  /** The model's decisions on a dataset's grey band (#1613), newest first. */
+  aiDecisions: (org: string, dataset: string) => [...ds(org, dataset), "ai-decisions"] as const,
   adminOrgs: () => ["admin", "orgs"] as const,
   adminOrg: (org: string) => ["admin", "orgs", org] as const,
   adminJobs: (params?: Record<string, string>) => ["admin", "jobs", params ?? {}] as const,

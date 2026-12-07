@@ -1,6 +1,17 @@
 import operations from "./operations.json";
 import schema from "@/lib/api/openapi.json";
+import publicContract from "@/lib/api/openapi.public.json";
+import Link from "next/link";
+
 import { CodeExample } from "./code-example";
+
+const METHODS = new Set(["get", "put", "post", "delete", "patch"]);
+
+/** Counted from the public document itself, so the sentence cannot go stale. */
+const PUBLIC_OPERATIONS = Object.values(publicContract.paths).reduce(
+  (total, item) => total + Object.keys(item).filter((method) => METHODS.has(method)).length,
+  0,
+);
 
 const GROUPS = [
   {
@@ -105,9 +116,11 @@ export function DeveloperReference() {
       <section id="schemas">
         <h2>Schema reference</h2>
         <p>
-          The generated OpenAPI {schema.openapi} document currently contains component schemas and{" "}
-          <strong>no operation definitions</strong>. It cannot yet generate a complete working
-          customer client. The reference above is derived separately from the routed implementation.
+          The public OpenAPI {publicContract.openapi} document declares{" "}
+          <strong>{PUBLIC_OPERATIONS} operations</strong> with their schemas and error statuses; the{" "}
+          <Link href="/docs/api">API reference</Link> renders it operation by operation, and it is
+          served at <code>/api/openapi</code> for a client generator. The reference above is derived
+          separately, from the routed implementation.
         </p>
         <p>
           These schemas describe registered wire types. A response envelope may wrap one or more

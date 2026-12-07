@@ -9,7 +9,7 @@ const IN = [
 ] as const;
 const OUT = [
   { key: "salesforce", label: "Salesforce", detail: "written back" },
-  { key: "api", label: "Other systems", detail: "written back" },
+  { key: "api", label: "Other systems", detail: "by export and webhook" },
   { key: "csv", label: "CSV download", detail: "up to 10,000" },
   { key: "webhook", label: "Signed webhook", detail: "on every change" },
 ] as const;

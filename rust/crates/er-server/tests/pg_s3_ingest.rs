@@ -148,6 +148,7 @@ async fn s3_ingest_columns_sweep_and_cursor() {
         Some("etag-1"),
         10,
         "delivery-1",
+        None,
     )
     .await
     .unwrap();
@@ -167,6 +168,7 @@ async fn s3_ingest_columns_sweep_and_cursor() {
         Some("etag-2"),
         20,
         "delivery-2",
+        None,
     )
     .await
     .unwrap();
@@ -193,7 +195,7 @@ async fn s3_ingest_columns_sweep_and_cursor() {
     );
 
     // A second source is a second row, not a replacement: the natural key is
-    // (org, source), and collapsing it to (org) would mean one source's drop
+    // (dataset, source), and collapsing it to (dataset) would mean one source's drop
     // marked every other source as read.
     er_entities::s3_ingest_cursor::create::advance(
         &client,
@@ -205,6 +207,7 @@ async fn s3_ingest_columns_sweep_and_cursor() {
         None,
         5,
         "delivery-3",
+        None,
     )
     .await
     .unwrap();

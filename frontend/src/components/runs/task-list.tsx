@@ -5,6 +5,7 @@ import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
+import { isLiveTry } from "@/lib/domain/pipeline";
 import { type TaskRow, useClearTask, useJobTasks } from "@/lib/query/hooks";
 import { cn } from "@/lib/utils";
 import { StateChip } from "./runs-content";
@@ -70,8 +71,8 @@ export function TaskList({
   }
 
   const rows = tasks.data ?? [];
-  const live = rows.filter((t) => t.live !== false);
-  const archived = rows.filter((t) => t.live === false);
+  const live = rows.filter(isLiveTry);
+  const archived = rows.filter((t) => !isLiveTry(t));
 
   return (
     <Card data-testid="job-tasks">

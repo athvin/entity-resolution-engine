@@ -43,10 +43,16 @@ test.describe("run cost", () => {
     await expect(page.getByTestId("run-cost-candidate")).toContainText("1,842");
     await expect(panel).toContainText("124,750");
     await expect(page.getByTestId("run-cost-avoided")).toContainText("98.5%");
+    // The same fact in a sentence (#1523): 124,750 / 1,842 is one compared
+    // pair in about 68 possible.
+    await expect(page.getByTestId("run-cost-sentence")).toContainText("1 in 68");
 
     // The marginal column is what says whether a rule is pulling its weight:
     // the third rule adds 127 pairs where the first adds 1,203.
     await expect(panel).toContainText("1,203");
+    // Each rule's bar is its share of the pairs scored: 1,203 of 1,842 is 65%.
+    const first = panel.locator('[data-testid^="run-cost-bar-"]').first();
+    expect(await first.evaluate((node) => node.style.getPropertyValue("--bar-w"))).toMatch(/^65\./);
     await expect(panel).toContainText("127");
 
     // An oversized block dominates a run on its own, so it is named.

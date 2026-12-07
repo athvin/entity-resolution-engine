@@ -6,7 +6,9 @@
 //! publish to any second dataset overwrote the default dataset's config file,
 //! classified its tier against the default's document and repointed the org;
 //! `GET …/config` read the same org pointer, so every dataset was served the
-//! default's config. Phase 3 pins both.
+//! default's config. Phase 3 pins both. Phase 1 and phase 4 pin #1671: an
+//! auto-provisioned dataset's starter is published on that dataset, and a
+//! store the bug already wrote heals at boot.
 //!
 //! ONE test with sequential phases (the file-level rule `pg_serial.rs` checks).
 //!   ER_TEST_PG_DSN='host=localhost port=5432 user=er password=er dbname=er' \
@@ -81,6 +83,26 @@ async fn draft_and_publish(
     (version, published)
 }
 
+/// The auto-provisioned `web` dataset's starter, version 1.
+async fn web_starter(router: &axum::Router, key: &str) -> Value {
+    let (status, versions) = call(
+        router,
+        "GET",
+        "/v1/orgs/acme/datasets/web/config/versions",
+        key,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{versions}");
+    versions
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|v| v["version"] == 1)
+        .cloned()
+        .unwrap_or_else(|| panic!("web has a starter v1: {versions}"))
+}
+
 #[tokio::test]
 async fn a_tenant_admin_configures_its_own_dataset() {
     let Some(db) = common::fresh_db("dataset_config").await else {
@@ -99,9 +121,11 @@ async fn a_tenant_admin_configures_its_own_dataset() {
         mode: Mode::Local,
         root: root.clone(),
         config_template: template,
+        account_config_template: None,
         maint_dsn: None,
         data_template: None,
         env_extra: serde_json::Map::new(),
+        account_env_extra: serde_json::Map::new(),
     };
     let router =
         app(AppState::with_pg("op-secret".to_string(), dsn.clone())
@@ -152,6 +176,13 @@ async fn a_tenant_admin_configures_its_own_dataset() {
     let (status, web) = call(&router, "GET", "/v1/orgs/acme/datasets/web", &admin, None).await;
     assert_eq!(status, StatusCode::OK, "{web}");
     assert_eq!(web["display_name"], "Web leads");
+    // #1671: the starter is published on THIS dataset. Creation passed the
+    // org id where the dataset id belonged, so the publish matched no row and
+    // the dataset's active config stayed a draft with no `published_at`.
+    let starter = web_starter(&router, &admin).await;
+    assert_eq!(starter["state"], "published", "{starter}");
+    assert_eq!(starter["tier"], "C", "{starter}");
+    assert!(starter["published_at"].is_string(), "{starter}");
     // Operator-managed paths stay operator power.
     let (status, refused) = call(
         &router,
@@ -262,6 +293,49 @@ async fn a_tenant_admin_configures_its_own_dataset() {
             "{needle}: {problems:?}"
         );
     }
+    // #1612: every answer carries the per-source grain findings, and a valid
+    // document has none that block.
+    assert!(
+        ok["findings"]
+            .as_array()
+            .is_some_and(|f| f.iter().all(|f| f["blocking"] == false)),
+        "{ok}"
+    );
+    // A mapping that names an attribute twice still parses — the map keeps
+    // the last column — so it is refused from the document text, coded and
+    // counted as a blocking finding, and listed among the problems too.
+    let doubled = YAML.replacen(
+        "      email:        email_address\n",
+        "      email:        email_address\n      email:        work_email\n",
+        1,
+    );
+    let twice = validate(doubled.clone()).await;
+    assert_eq!(twice["valid"], false, "{twice}");
+    let p016: Vec<&Value> = twice["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|f| f["code"] == "P016")
+        .collect();
+    assert_eq!(p016.len(), 1, "{twice}");
+    assert_eq!(p016[0]["blocking"], true, "{twice}");
+    assert_eq!(p016[0]["source"], "crm", "{twice}");
+    assert_eq!(p016[0]["column_name"], "email", "{twice}");
+    assert!(
+        p016[0]["message"]
+            .as_str()
+            .unwrap()
+            .contains("so `email_address` is silently ignored"),
+        "{twice}"
+    );
+    assert!(
+        twice["problems"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|p| p.as_str().unwrap().contains("(P016)")),
+        "{twice}"
+    );
     let unparsable = validate("sources: [".to_owned()).await;
     assert_eq!(unparsable["valid"], false, "{unparsable}");
     assert!(unparsable["config_hash"].is_null(), "{unparsable}");
@@ -327,6 +401,161 @@ async fn a_tenant_admin_configures_its_own_dataset() {
         refused["detail"].as_str().unwrap().contains("givn_name"),
         "{refused}"
     );
+    // And the coded grain refusal, the same way (#1612).
+    let (status, created) = call(
+        &router,
+        "POST",
+        &format!("{base}/config/versions"),
+        &admin,
+        Some(json!({ "yaml": doubled })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    let (status, refused) = call(
+        &router,
+        "POST",
+        &format!("{base}/config/versions/{}/publish", created["version"]),
+        &admin,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{refused}");
+    assert!(
+        refused["detail"].as_str().unwrap().contains("(P016)"),
+        "{refused}"
+    );
+
+    // #1616: the survivorship preview is steward+, refuses a chain the golden
+    // stage would refuse before it opens the lake, and stores nothing.
+    let preview = format!("{base}/survivorship/preview");
+    let (status, _) = call(
+        &router,
+        "POST",
+        &preview,
+        &viewer,
+        Some(json!({ "yaml": YAML })),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::FORBIDDEN,
+        "a viewer cannot enumerate golden values"
+    );
+    let (status, refused) = call(
+        &router,
+        "POST",
+        &preview,
+        &admin,
+        Some(json!({
+            "yaml": YAML.replace(
+                "given_name:  [source_priority, frequency, completeness]",
+                "given_name:  [loudest, completeness]"
+            )
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{refused}");
+    assert!(
+        refused["detail"].as_str().unwrap().contains("loudest"),
+        "{refused}"
+    );
+    let (status, refused) = call(
+        &router,
+        "POST",
+        &preview,
+        &admin,
+        Some(json!({ "yaml": format!("entity_type: account\n{YAML}") })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{refused}");
+    assert!(
+        refused["detail"]
+            .as_str()
+            .unwrap()
+            .contains("entity type is fixed"),
+        "{refused}"
+    );
+    let (status, _) = call(
+        &router,
+        "POST",
+        "/v1/orgs/acme/datasets/missing/survivorship/preview",
+        &admin,
+        Some(json!({ "yaml": YAML })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    // #1615: the transform preview is steward+ and refuses a source or an
+    // attribute the draft does not map before it opens the lake.
+    let transforms = format!("{base}/transforms/preview");
+    let ask = |source: &str, attribute: &str| json!({ "yaml": YAML, "source": source, "attribute": attribute });
+    let (status, _) = call(
+        &router,
+        "POST",
+        &transforms,
+        &viewer,
+        Some(ask("crm", "email")),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::FORBIDDEN,
+        "a viewer cannot read raw values"
+    );
+    let (status, refused) = call(
+        &router,
+        "POST",
+        &transforms,
+        &admin,
+        Some(ask("erp", "email")),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{refused}");
+    assert!(
+        refused["detail"]
+            .as_str()
+            .unwrap()
+            .contains("no source \"erp\""),
+        "{refused}"
+    );
+    let (status, refused) = call(
+        &router,
+        "POST",
+        &transforms,
+        &admin,
+        Some(ask("crm", "domain")),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{refused}");
+    assert!(
+        refused["detail"]
+            .as_str()
+            .unwrap()
+            .contains("maps no attribute"),
+        "{refused}"
+    );
+    let (status, refused) = call(
+        &router,
+        "POST",
+        &transforms,
+        &admin,
+        Some(json!({
+            "yaml": format!("entity_type: account\n{YAML}"),
+            "source": "crm",
+            "attribute": "email",
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{refused}");
+    let (status, _) = call(
+        &router,
+        "POST",
+        "/v1/orgs/acme/datasets/missing/transforms/preview",
+        &admin,
+        Some(ask("crm", "email")),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
 
     // --- 3. The publish lands on THIS dataset -------------------------------
     let default_before = std::fs::read_to_string(&default_path).unwrap();
@@ -369,6 +598,63 @@ async fn a_tenant_admin_configures_its_own_dataset() {
         validated["changed_blocks"],
         json!(["thresholds"]),
         "{validated}"
+    );
+
+    // --- 4. A store the bug already wrote (#1671) heals at boot -------------
+    // Put web's starter back the way the bug left it, and forget that the
+    // backfill ran, as on a store that predates it.
+    let web_id: String = client
+        .query_one(
+            "SELECT d.id FROM public.datasets d JOIN public.orgs o ON o.id = d.org_id \
+             WHERE o.name = 'acme' AND d.name = 'web'",
+            &[],
+        )
+        .await
+        .unwrap()
+        .get(0);
+    client
+        .execute(
+            "UPDATE public.config_versions SET state = 'draft', tier = NULL, published_at = NULL \
+             WHERE dataset_id = $1 AND version = 1",
+            &[&web_id],
+        )
+        .await
+        .unwrap();
+    client
+        .execute(
+            "DELETE FROM public.fixups WHERE name = '0010_publish_active_starter_configs'",
+            &[],
+        )
+        .await
+        .unwrap();
+    assert_eq!(web_starter(&router, &admin).await["state"], "draft");
+    pg::ensure_schema(&mut client).await.unwrap();
+    let healed = web_starter(&router, &admin).await;
+    assert_eq!(healed["state"], "published", "{healed}");
+    assert_eq!(healed["tier"], "C", "{healed}");
+    assert_eq!(
+        healed["published_at"], healed["created_at"],
+        "published as of when the dataset began pointing at it: {healed}"
+    );
+    // A real draft is left alone: web's v2 (drafted in phase 1, never
+    // published because the dataset was still provisioning) is not active.
+    let (_, versions) = call(
+        &router,
+        "GET",
+        "/v1/orgs/acme/datasets/web/config/versions",
+        &admin,
+        None,
+    )
+    .await;
+    let v2 = versions
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|v| v["version"] == 2)
+        .unwrap_or_else(|| panic!("web has a v2 draft: {versions}"));
+    assert_eq!(
+        v2["state"], "draft",
+        "an inactive draft stays a draft: {v2}"
     );
 
     let _ = std::fs::remove_dir_all(&root);

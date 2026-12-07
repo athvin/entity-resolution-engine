@@ -5,8 +5,9 @@
  * Every "how it helps" line names a capability marked VERIFIED in
  * docs/feature-inventory.md, and links to the page that describes it. How data
  * reaches DupeZero (the Salesforce app on AppExchange and API connections to
- * other systems) is owner-confirmed, 2026-11-20; the copy does not claim that
- * results are written back to Salesforce, which the owner has not confirmed. The
+ * other systems) is owner-confirmed, 2026-11-20. Writing results back is
+ * claimed for Salesforce only (owner decision, 2026-12-02, #1519): every other
+ * system takes them by export and signed webhook. The
  * "where duplicates hurt" lines describe the visitor's situation, not the
  * product, and carry no statistics: none were supplied. Industry pages make no
  * compliance claim; each says so, and where regulated data is likely
@@ -68,7 +69,7 @@ const INTEGRATIONS = "/integrations";
 
 export const CONNECT_NOTE = {
   title: "How your data reaches DupeZero",
-  body: "Connect your Salesforce org with the DupeZero app on the Salesforce AppExchange, or connect other systems through their APIs. DupeZero pulls the records in, resolves the duplicates, and writes the clean records back to the systems they came from, so every system holds the same deduplicated data. A CSV upload works too, for a one-off list.",
+  body: "Connect your Salesforce org with the DupeZero app on the Salesforce AppExchange, or connect other systems through their APIs. DupeZero pulls the records in, resolves the duplicates, and writes the clean records back into Salesforce; other systems take them by CSV export and signed webhook. A CSV upload works too, for a one-off list.",
 };
 
 const NO_CERTIFICATION =
@@ -204,8 +205,8 @@ export const ROLES: readonly Solution[] = [
         {
           source: "Billing",
           name: "HARBORLINE LOGISTICS LLC",
-          label: "Email",
-          value: "billing@harborline.example",
+          label: "Website",
+          value: "www.harborline.example",
         },
         {
           source: "Marketing list",
@@ -335,7 +336,7 @@ export const ROLES: readonly Solution[] = [
       },
       {
         title: "Limit what leaves Salesforce",
-        body: "DupeZero reads the objects and fields you map and writes the resolved records back to them. Agree that list before a team connects your org.",
+        body: "DupeZero reads the objects and fields you map, and writes back only changes someone approved, each recorded in a journal. Agree that list before a team connects your org.",
       },
       {
         title: "Check outgoing calls",
@@ -343,8 +344,8 @@ export const ROLES: readonly Solution[] = [
       },
     ],
     note: {
-      title: "What we do not offer yet",
-      body: "Sign-in is by email and password. Single sign-on and multi-factor sign-in are not available, and DupeZero holds no security certification today.",
+      title: "Sign-in options",
+      body: "Sign in with a password or, where enabled, a verified Google account. Ask about your security requirements before connecting data.",
     },
     scene: {
       records: [
@@ -357,8 +358,8 @@ export const ROLES: readonly Solution[] = [
         {
           source: "Procurement",
           name: "BRIGHTWELL SYSTEMS INC.",
-          label: "Email",
-          value: "ap@brightwell.example",
+          label: "Website",
+          value: "www.Brightwell.example",
         },
         { source: "CRM account", name: "Brightwell", label: "Phone", value: "(415) 555-0170" },
       ],
@@ -420,8 +421,8 @@ export const INDUSTRIES: readonly Solution[] = [
         {
           source: "Product signups",
           name: "lumencloud",
-          label: "Email",
-          value: "admin@lumencloud.example",
+          label: "Website",
+          value: "LumenCloud.example",
         },
         {
           source: "CRM account",
@@ -432,8 +433,8 @@ export const INDUSTRIES: readonly Solution[] = [
         {
           source: "Billing",
           name: "LUMEN CLOUD INC.",
-          label: "Email",
-          value: "finance@lumencloud.example",
+          label: "Website",
+          value: "www.lumencloud.example",
         },
       ],
       resolved: {
@@ -567,8 +568,8 @@ export const INDUSTRIES: readonly Solution[] = [
         {
           source: "Billing",
           name: "Ostrander Kail",
-          label: "Email",
-          value: "accounts@ostranderkail.example",
+          label: "Website",
+          value: "www.ostranderkail.example",
         },
       ],
       resolved: {
@@ -635,8 +636,8 @@ export const INDUSTRIES: readonly Solution[] = [
         {
           source: "ERP vendor",
           name: "CALDER MEDICAL SUPPLY CO",
-          label: "Email",
-          value: "orders@calder.example",
+          label: "Website",
+          value: "Calder.example",
         },
         { source: "CRM account", name: "Calder Medical", label: "Phone", value: "(608) 555-0119" },
       ],
@@ -703,8 +704,8 @@ export const INDUSTRIES: readonly Solution[] = [
         {
           source: "Events",
           name: "The Westbrook Foundation",
-          label: "Email",
-          value: "events@westbrook.example",
+          label: "Website",
+          value: "www.westbrook.example",
         },
         { source: "Grants sheet", name: "WESTBROOK FDN", label: "Phone", value: "(503) 555-0186" },
       ],
@@ -834,8 +835,8 @@ export const INDUSTRIES: readonly Solution[] = [
         {
           source: "Purchasing",
           name: "KESTREL FASTENERS LTD",
-          label: "Email",
-          value: "sales@kestrel.example",
+          label: "Website",
+          value: "www.Kestrel.example",
         },
         { source: "Quality list", name: "Kestrel", label: "Phone", value: "(414) 555-0137" },
       ],
@@ -874,8 +875,8 @@ export const USE_CASES: readonly { title: string; body: string; href: string }[]
     href: REVIEW,
   },
   {
-    title: "Clean data in every system",
-    body: "Resolved records go back to the systems they came from, so every team works from the same clean data.",
+    title: "One clean record everywhere",
+    body: "Resolved records go back into Salesforce and out to your other systems by export and webhook, so every team works from the same clean data.",
     href: GOLDEN,
   },
   {
@@ -891,18 +892,23 @@ export const INDUSTRY_BASE = "/solutions/industries";
 /** /solutions: one company, seen three ways by three teams, resolved once. */
 export const SOLUTIONS_SCENE: ResolutionScene = {
   records: [
-    { source: "Sales · CRM", name: "Meridian Supply", label: "Account", value: "ACCT-042" },
+    {
+      source: "Sales · CRM",
+      name: "Meridian Supply",
+      label: "Website",
+      value: "meridiansupply.example",
+    },
     {
       source: "Finance · billing",
       name: "MERIDIAN SUPPLY INC.",
-      label: "Account",
-      value: "acct-042",
+      label: "Website",
+      value: "www.MeridianSupply.example",
     },
     {
       source: "Support · helpdesk",
       name: "Meridian Supply Co",
-      label: "Email",
-      value: "accounts@meridiansupply.example",
+      label: "Website",
+      value: "meridian-supply.example",
     },
   ],
   resolved: {

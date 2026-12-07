@@ -282,3 +282,100 @@ fn survivorship_group_tokens_must_be_sql_identifier_fragments() {
     );
     assert!(load_config_str(&valid).is_ok());
 }
+
+/// The review policy (#1613) is read by the job that runs AFTER a run, so it
+/// is versioned with the document but kept out of `config_hash`: hashing it
+/// would make switching AI review on promote the next incremental run to a
+/// full rebuild that computes the same corpus.
+#[test]
+fn the_review_policy_is_versioned_but_never_hashed() {
+    let plain = load_config_str(fixture("test.yaml")).unwrap();
+    assert!(plain.review.is_default());
+    assert!(!plain.review.ai.is_active());
+
+    let deciding = load_config_str(&format!(
+        "{}\nreview:\n  ai:\n    mode: decide\n    min_confidence: 0.95\n    max_decisions_per_run: 50\n",
+        fixture("test.yaml")
+    ))
+    .expect("a review.ai block parses");
+    assert_eq!(deciding.review.ai.mode, er_config::AiReviewMode::Decide);
+    assert!((deciding.review.ai.min_confidence - 0.95).abs() < f64::EPSILON);
+    assert_eq!(deciding.review.ai.max_decisions_per_run, 50);
+    assert!(deciding.review.ai.is_active());
+
+    assert_eq!(
+        config_hash(&plain),
+        config_hash(&deciding),
+        "the review policy must not move the run fingerprint"
+    );
+    assert!(!canonical_document(&deciding).contains("\"review\":"));
+
+    // Versioned: a round trip through the published YAML keeps the block.
+    let yaml = serde_norway::to_string(&deciding).expect("serialises");
+    assert!(yaml.contains("review:"), "{yaml}");
+    let reread = load_config_str(&yaml).expect("re-reads");
+    assert_eq!(reread.review, deciding.review);
+
+    // And an unconfigured block serialises away, so a document that never
+    // named it reads back exactly as it was written.
+    let plain_yaml = serde_norway::to_string(&plain).expect("serialises");
+    assert!(!plain_yaml.contains("review:"), "{plain_yaml}");
+}
+
+/// Each field defaults on its own: a document naming only the mode acts at
+/// 0.9 and caps a run at 200 pairs.
+#[test]
+fn the_review_policy_defaults_field_by_field() {
+    let recommend = load_config_str(&format!(
+        "{}\nreview:\n  ai:\n    mode: recommend\n",
+        fixture("test.yaml")
+    ))
+    .expect("a mode-only block parses");
+    assert_eq!(recommend.review.ai.mode, er_config::AiReviewMode::Recommend);
+    assert!(
+        (recommend.review.ai.min_confidence - er_config::DEFAULT_AI_MIN_CONFIDENCE).abs()
+            < f64::EPSILON
+    );
+    assert_eq!(
+        recommend.review.ai.max_decisions_per_run,
+        er_config::DEFAULT_AI_MAX_DECISIONS_PER_RUN
+    );
+    assert_eq!(er_config::DEFAULT_AI_MAX_DECISIONS_PER_RUN, 200);
+}
+
+/// Out-of-range values are refused at load, naming the field, rather than
+/// becoming a policy that acts on everything (a confidence of 0) or on
+/// nothing forever.
+#[test]
+fn an_unusable_review_policy_is_refused() {
+    for (block, needle) in [
+        ("    min_confidence: 1.5\n", "review.ai.min_confidence"),
+        ("    min_confidence: -0.1\n", "review.ai.min_confidence"),
+        (
+            "    max_decisions_per_run: 0\n",
+            "review.ai.max_decisions_per_run",
+        ),
+        (
+            "    max_decisions_per_run: 100000\n",
+            "review.ai.max_decisions_per_run",
+        ),
+        ("    min_confidence: .nan\n", "review.ai.min_confidence"),
+    ] {
+        let yaml = format!(
+            "{}\nreview:\n  ai:\n    mode: decide\n{block}",
+            fixture("test.yaml")
+        );
+        let error = load_config_str(&yaml).unwrap_err();
+        assert!(error.to_string().contains(needle), "{block}: {error}");
+    }
+    for bad in [
+        "review:\n  ai:\n    mode: always\n",
+        "review:\n  ai:\n    mode: decide\n    confidence: 0.9\n",
+        "review:\n  humans: true\n",
+    ] {
+        assert!(
+            load_config_str(&format!("{}\n{bad}", fixture("test.yaml"))).is_err(),
+            "{bad} must be refused"
+        );
+    }
+}

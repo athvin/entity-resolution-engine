@@ -37,6 +37,19 @@ resource "aws_efs_file_system" "this" {
   kms_key_id      = aws_kms_key.this.arn
   throughput_mode = "elastic"
 
+  # A file untouched for 30 days moves to Infrequent Access ($0.016 vs $0.30
+  # per GB-month) and comes back on its first read. Measured on 2026-12-05: dev
+  # held 37.9 GB, 35.3 GB of it one perf tenant (`data/p3live`,
+  # `drop/p3live-spill10m`) written on 2026-11-28/29, while prod held 1.9 MB.
+  # Lifecycle only moves files of 128 KiB or more, so config YAML stays in
+  # Standard and only bulk lake and drop files move.
+  lifecycle_policy {
+    transition_to_ia = "AFTER_30_DAYS"
+  }
+  lifecycle_policy {
+    transition_to_primary_storage_class = "AFTER_1_ACCESS"
+  }
+
   tags = { Name = var.name }
 
   lifecycle {

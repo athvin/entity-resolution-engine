@@ -76,7 +76,7 @@ export default function ConfirmResetPage({ params }: { params: Promise<{ token: 
               </Button>
             </div>
           ) : (
-            <form onSubmit={(event) => void onSubmit(event)} className="grid gap-4">
+            <form method="post" onSubmit={(event) => void onSubmit(event)} className="grid gap-4">
               <div className="grid gap-2">
                 <Label htmlFor="password">New password</Label>
                 <Input

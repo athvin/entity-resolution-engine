@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import "@/components/marketing/story.css";
 
+import { SiteAnalytics } from "@/components/marketing/site-analytics";
 import { MarketingFooter } from "@/components/marketing/marketing-footer";
 import { MarketingHeader } from "@/components/marketing/marketing-header";
 import { CANONICAL_ORIGIN } from "@/lib/site/routes";
@@ -35,9 +36,18 @@ export const metadata: Metadata = {
 
 export default function MarketingLayout({ children }: { children: React.ReactNode }) {
   return (
-    <div className="marketing-site flex min-h-dvh flex-col">
+    <div className="marketing-site dark bg-background flex min-h-dvh flex-col">
+      <a
+        href="#marketing-main"
+        className="focus:bg-background sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50 focus:px-4 focus:py-3 focus:underline"
+      >
+        Skip to main content
+      </a>
       <MarketingHeader />
-      <main className="flex-1">{children}</main>
+      {process.env.ERWEB_STATIC_PREVIEW !== "1" && <SiteAnalytics />}
+      <main id="marketing-main" tabIndex={-1} className="flex-1 scroll-mt-16">
+        {children}
+      </main>
       <MarketingFooter />
     </div>
   );

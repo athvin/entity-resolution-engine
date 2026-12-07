@@ -30,8 +30,8 @@ import {
 import { useDatasetSlug } from "@/lib/use-dataset-slug";
 import { cn } from "@/lib/utils";
 import { StatusChip, type StatusTone } from "@/components/ui/status-chip";
+import { ROLE_RANK } from "@/lib/domain/roles";
 
-const ROLE_RANK = { viewer: 0, steward: 1, admin: 2 } as const;
 const STATUSES = [
   { id: "planned", label: "Planned" },
   { id: "approved", label: "Approved" },
@@ -122,7 +122,7 @@ export function WritebackContent({ org }: { org: string }) {
     >
       <PageHeader
         title="Writeback"
-        description="Changes waiting to go back to your source systems, and what was already sent."
+        description="Changes waiting to go back into Salesforce, and what was already sent."
         tabs={
           <div className="flex flex-wrap gap-1" role="tablist" aria-label="Preview status">
             {STATUSES.map((entry) => (

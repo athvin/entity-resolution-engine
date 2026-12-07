@@ -253,6 +253,10 @@ most likely to block an otherwise-finished change — check it before you start.
   one-lake-per-tenant model its §7 sets out and the survivorship rules in §10.
 - [references/connectors.md](references/connectors.md) — the CRM-agnostic
   ingress/egress seam: what a connector owes, and what stays out of it.
+- [references/ai-execution.md](references/ai-execution.md) — where AI runs
+  when nobody is watching: the control plane owns unattended and public-API
+  AI through the `er-ai` crate, the web app keeps the interactive assistant,
+  and the data boundary per use (#1611).
 - [references/research-cloudingo.md](references/research-cloudingo.md) — the
   competitor feature bar the parity matrix in those two documents is measured
   against. Kept because they cite it for their own meaning, not as market

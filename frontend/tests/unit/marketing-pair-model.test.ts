@@ -20,11 +20,11 @@ describe("Try a pair's scoring", () => {
     expect(outcome.decision).toBe("join");
   });
 
-  it("keeps records with different account IDs apart, whatever the score", () => {
+  it("keeps records at different addresses apart, whatever the score", () => {
     const best = Object.fromEntries(PAIR_FIELDS.map((f) => [f.key, f.levels[0].key])) as Parameters<
       typeof scorePair
     >[0];
-    const outcome = scorePair({ ...best, account: "different" });
+    const outcome = scorePair({ ...best, address: "different" });
     expect(outcome.ruledOut).toBe(true);
     // The score alone would still have joined them: the rule is what decides.
     expect(outcome.decision).toBe("join");

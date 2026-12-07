@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useId, useRef, useState } from "react";
+import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 
 import { Button } from "@/components/ui/button";
@@ -29,6 +30,16 @@ export function validateContact(values: { name: string; email: string; message: 
   return errors;
 }
 
+/**
+ * The website contact form (#1394): a same-origin POST to the intake route,
+ * which queues the message for delivery to the topic's monitored inbox and
+ * answers with a receipt. It renders only while intake is enabled; otherwise
+ * the page's direct inbox links are the way in.
+ *
+ * Consent is the visitor's, explicitly (#1752): the form names what it
+ * collects, links the privacy policy, and sends nothing until the visitor
+ * agrees to be contacted about the enquiry.
+ */
 export function ContactForm() {
   return CONTACT_INTAKE_PATH ? <ContactFormFields endpoint={CONTACT_INTAKE_PATH} /> : null;
 }
@@ -41,6 +52,8 @@ function ContactFormFields({ endpoint }: { endpoint: string }) {
   const [email, setEmail] = useState("");
   const [message, setMessage] = useState("");
   const [errors, setErrors] = useState<Errors>({});
+  const [consent, setConsent] = useState(false);
+  const [consentError, setConsentError] = useState(false);
   const [enabled, setEnabled] = useState(false);
   const [pending, setPending] = useState(false);
   const [outcome, setOutcome] = useState<{ receipt: string } | { error: string } | null>(null);
@@ -76,9 +89,14 @@ function ContactFormFields({ endpoint }: { endpoint: string }) {
     const next = validateContact(values);
     setErrors(next);
     setOutcome(null);
+    setConsentError(!consent);
     const first = (["name", "email", "message"] as const).find((field) => next[field]);
     if (first) {
       document.getElementById(`${id}-${first}`)?.focus();
+      return;
+    }
+    if (!consent) {
+      document.getElementById(`${id}-consent`)?.focus();
       return;
     }
 
@@ -110,6 +128,7 @@ function ContactFormFields({ endpoint }: { endpoint: string }) {
         setName("");
         setEmail("");
         setMessage("");
+        setConsent(false);
       } else {
         setOutcome({
           error:
@@ -231,13 +250,41 @@ function ContactFormFields({ endpoint }: { endpoint: string }) {
           )}
         </div>
 
+        <p className="text-sm">
+          DupeZero receives your name, work email, topic and message to reply to you. Leave out
+          customer records, passwords and payment details. Read our{" "}
+          <Link href="/legal/privacy" className="story-text-link">
+            privacy policy
+          </Link>
+          .
+        </p>
+        <div className="grid gap-2">
+          <label className="flex min-h-11 items-center gap-3 text-sm">
+            <input
+              id={`${id}-consent`}
+              type="checkbox"
+              checked={consent}
+              disabled={pending}
+              aria-invalid={consentError}
+              aria-describedby={consentError ? `${id}-consent-error` : undefined}
+              onChange={(e) => {
+                setConsent(e.target.checked);
+                if (e.target.checked) setConsentError(false);
+              }}
+              data-testid="contact-consent"
+            />
+            I agree to be contacted about this enquiry (required).
+          </label>
+          {consentError && (
+            <p id={`${id}-consent-error`} className="text-negative text-sm">
+              Agree to be contacted so we can reply.
+            </p>
+          )}
+        </div>
         <div>
           <Button type="submit" size="lg" disabled={pending} data-testid="contact-submit">
             {pending ? "Sending…" : "Send message"}
           </Button>
-          <p className="text-muted-foreground mt-3 text-sm">
-            Keep passwords and customer records out of your message.
-          </p>
         </div>
         <p role="status" className="text-sm font-medium" data-testid="contact-status">
           {outcome &&

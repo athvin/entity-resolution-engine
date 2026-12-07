@@ -217,6 +217,205 @@ columns:
 "#,
     ),
     (
+        "ai_adjudication",
+        r#"kind: entity
+version: 1
+name: ai_adjudication
+relation: ai_adjudications
+description: "One grey-zone review pair a model judged without a person present (#1613): what it was shown the scores of, what it answered, what the dataset's policy did with the answer, and what it cost. A pair is judged once — the row is also the cursor the next run resumes from — so a pair the model left for a person, or a decision a person undid, is never sent again."
+key: [id]
+natural_key: [dataset_id, review_id]
+generate:
+  stores: [postgres]
+  languages: [rust]
+columns:
+  - name: id
+    type: varchar
+    nullable: false
+    description: "UUIDv7, minted by the application."
+  - name: org_id
+    type: varchar
+    nullable: false
+    references: { relation: orgs, column: id }
+    description: "The tenant; denormalized beside the dataset scope per V17."
+  - name: dataset_id
+    type: varchar
+    nullable: false
+    references: { relation: datasets, column: id }
+    description: "The dataset whose review queue the pair is in."
+  - name: job_id
+    type: varchar
+    nullable: false
+    description: "The ai_review job that judged it."
+  - name: run_id
+    type: varchar
+    description: "The run whose finish queued that job; null when it was started by hand."
+  - name: review_id
+    type: varchar
+    nullable: false
+    description: "The lake review the pair is, by its content-derived id."
+  - name: rec_a_key
+    type: varchar
+    nullable: false
+    description: "The pair's lower record key."
+  - name: rec_b_key
+    type: varchar
+    nullable: false
+    description: "The pair's higher record key."
+  - name: match_probability
+    type: double
+    description: "The matcher's probability the model was shown — its opinion, not a verdict."
+  - name: review_created_at
+    type: timestamp
+    nullable: false
+    description: "When the queue raised the review (the lake row's run-logical created_at). With review_id it is the order pairs are judged in, and the newest row is where the next run resumes."
+  - name: outcome
+    type: varchar
+    nullable: false
+    accepted_values: [decided, left, abstained]
+    description: "`decided`: the policy acted and a resolution was staged under the model's name. `left`: the model answered but the pair stays for a person (mode recommend, a `skip`, a confidence below the policy's, or AI switched off before it could act). `abstained`: a refusal, a truncated answer or an unusable one — never a verdict."
+  - name: verdict
+    type: varchar
+    accepted_values: [match, no_match, skip]
+    description: "What the model answered; null when it abstained."
+  - name: confidence
+    type: double
+    description: "The model's own confidence (0–1); null when it abstained."
+  - name: reasoning
+    type: varchar
+    description: "The model's one- or two-sentence reason, kept with the decision so a person can judge it; null when it abstained."
+  - name: abstention
+    type: varchar
+    accepted_values: [refused, truncated, unusable, no_record]
+    description: "Why there is no verdict, when there is none. `no_record` means a record of the pair has left the corpus, so nothing was asked and nothing was spent."
+  - name: model
+    type: varchar
+    nullable: false
+    description: "The model that answered (after a server-side fallback, the fallback), else the one asked."
+  - name: input_tokens
+    type: bigint
+    nullable: false
+    description: "Input tokens the call consumed, as the API reported them."
+  - name: output_tokens
+    type: bigint
+    nullable: false
+    description: "Output tokens the call consumed; an abstention still costs them."
+  - name: resolution
+    type: varchar
+    accepted_values: [match, no_match]
+    description: "The resolution staged, when the outcome is `decided`."
+  - name: action_id
+    type: varchar
+    description: "The staged steward action that carries the resolution, when one was staged — the same id the lake's derived assertion takes."
+  - name: decided_by
+    type: varchar
+    description: "The actor the resolution was staged as, `ai:<model>`, when one was staged."
+  - name: overridden_by
+    type: varchar
+    description: "The person who undid the decision, when one did (#1655). An undone decision is never judged again: the cursor has passed it."
+  - name: overridden_at
+    type: timestamp
+    description: "When the decision was undone; null while it stands."
+  - name: created_at
+    type: timestamp
+    nullable: false
+    default: "now()"
+    volatile: true
+    description: "When the judgement was recorded."
+  - name: updated_at
+    type: timestamp
+    nullable: false
+    default: "now()"
+    volatile: true
+    description: "When the row last changed."
+indexes:
+  - name: ai_adjudications_dataset_review
+    columns: [dataset_id, review_id]
+    unique: true
+  # The cursor: the newest judged pair in queue order.
+  - name: ai_adjudications_dataset_cursor
+    columns: [dataset_id, review_created_at, review_id]
+  - name: ai_adjudications_org
+    columns: [org_id, dataset_id]
+"#,
+    ),
+    (
+        "ai_usage_record",
+        r#"kind: entity
+version: 1
+name: ai_usage_record
+relation: ai_usage_records
+description: "Model calls er-server made for a tenant, per job (or request), use and model (#1613, #1614): the meter for AI work er-server does. Every call is counted, an abstention included — a call that produced nothing usable still cost its tokens. Metering, not billing: there is no price here."
+key: [id]
+natural_key: [dataset_id, job_id, purpose, model]
+generate:
+  stores: [postgres]
+  languages: [rust]
+columns:
+  - name: id
+    type: varchar
+    nullable: false
+    description: "UUIDv7, minted by the application."
+  - name: org_id
+    type: varchar
+    nullable: false
+    references: { relation: orgs, column: id }
+    description: "The tenant the calls were made for."
+  - name: dataset_id
+    type: varchar
+    nullable: false
+    references: { relation: datasets, column: id }
+    description: "The dataset the calls were about."
+  - name: job_id
+    type: varchar
+    nullable: false
+    description: "The job that made them, or `request:<id>` for calls a person's request made directly (a source analysis, a survivorship suggestion), so each request is its own row."
+  - name: purpose
+    type: varchar
+    nullable: false
+    accepted_values: [review_adjudicate, source_analysis, survivorship_suggest, config_explain, config_author, profile_narrative, enrich]
+    description: "What the calls were for. Closed: a use nobody records is a line on a usage panel that always reads zero. Widening it on a live store needs a fixup (`0008_ai_usage_purposes` is the pattern): the reconciler does not compare CHECK constraints."
+  - name: model
+    type: varchar
+    nullable: false
+    description: "The model asked."
+  - name: calls
+    type: bigint
+    nullable: false
+    description: "Calls that reached the API, answered or not."
+  - name: abstentions
+    type: bigint
+    nullable: false
+    description: "Of those, the calls that produced no verdict (refused, truncated, unusable)."
+  - name: input_tokens
+    type: bigint
+    nullable: false
+    description: "Input tokens across the calls."
+  - name: output_tokens
+    type: bigint
+    nullable: false
+    description: "Output tokens across the calls."
+  - name: created_at
+    type: timestamp
+    nullable: false
+    default: "now()"
+    volatile: true
+    description: "When the calls were recorded."
+  - name: updated_at
+    type: timestamp
+    nullable: false
+    default: "now()"
+    volatile: true
+    description: "When the row last changed."
+indexes:
+  - name: ai_usage_records_job_purpose_model
+    columns: [dataset_id, job_id, purpose, model]
+    unique: true
+  - name: ai_usage_records_org_recent
+    columns: [org_id, created_at]
+"#,
+    ),
+    (
         "api_key",
         r#"kind: entity
 version: 1
@@ -717,6 +916,97 @@ indexes:
 "#,
     ),
     (
+        "connection",
+        r#"kind: entity
+version: 1
+name: connection
+relation: connections
+description: "An org's connection to an external system — a credential and an endpoint, plus the directions it may carry data in — set up once and attached to any number of datasets. Provider-agnostic: what a provider adds (Salesforce's OAuth credential, S3's role to assume) is either non-secret `settings` here or a provider-detail row this one points at. A Salesforce connection SHARES its id with its `salesforce_connections` row, so every extract job, cursor, writeback policy and delegated grant that names the old id names this connection unchanged. Not history: true, for the reason salesforce_connection gives — the row is safe today, but a provider that stores a secret reference here must not have it copied into an append-only companion."
+key: [id]
+# No natural_key: it would render as a table-wide UNIQUE (org_id, name), and a
+# retired connection would then hold its name forever. Uniqueness is among
+# ACTIVE connections — the partial index below.
+generate:
+  stores: [postgres]
+  languages: [rust]
+columns:
+  - name: id
+    type: varchar
+    nullable: false
+    description: "UUIDv7, minted by the application. For a Salesforce connection, the same id as its salesforce_connections row."
+  - name: org_id
+    type: varchar
+    nullable: false
+    references: { relation: orgs, column: id }
+    description: "The tenant that owns the connection; every read is scoped by it."
+  - name: name
+    type: varchar
+    nullable: false
+    description: "The handle, unique per org among active connections — what a binding or an operator names."
+  - name: display_name
+    type: varchar
+    description: "A human label for the app; NULL shows the name."
+  - name: provider
+    type: varchar
+    nullable: false
+    description: "Which external system: s3 or salesforce today (sftp and https later). Validated in the handler rather than by accepted_values, because a CHECK constraint would make adding a provider a schema change."
+  - name: directions
+    type: json
+    nullable: false
+    default: "'[]'::jsonb"
+    description: "The directions this connection may carry: a subset of [\"ingress\", \"egress\"] the provider supports. A binding is refused for a direction not listed."
+  - name: settings
+    type: json
+    nullable: false
+    default: "'{}'::jsonb"
+    description: "The provider's NON-secret settings (S3: bucket, prefix, region, role_arn, external_id). Empty for Salesforce, whose settings live on the provider-detail row. Never a credential."
+  - name: salesforce_connection_id
+    type: varchar
+    references: { relation: salesforce_connections, column: id }
+    description: "The provider-detail row for a Salesforce connection (equal to id); NULL for every other provider."
+  - name: secret_ref
+    visibility: internal
+    type: varchar
+    description: "Where this connection's credential lives — a pointer, never the credential. `salesforce_connections` for Salesforce (the client secret stays on the detail row under its own discipline); NULL for S3, which holds no shared secret: access is by assuming the customer's role with the external id."
+  - name: last_checked_at
+    type: timestamp
+    description: "When POST …/test last ran against this connection."
+  - name: last_check_ok
+    type: boolean
+    description: "Whether that test succeeded."
+  - name: last_check_detail
+    type: varchar
+    description: "What that test found, in words. Built from status codes and error classes, never from a credential or a raw provider response body."
+  - name: active
+    type: boolean
+    nullable: false
+    default: "true"
+    description: "Whether the connection may be used. Deletion is deactivation, so a past job's connection_id still resolves to what it ran under."
+  - name: created_at
+    type: timestamp
+    nullable: false
+    default: "now()"
+    volatile: true
+    description: "When the connection was created."
+  - name: updated_at
+    type: timestamp
+    nullable: false
+    default: "now()"
+    volatile: true
+    description: "Wall-clock last-write time."
+indexes:
+  # V15: the org-scoped listing.
+  - name: connections_org
+    columns: [org_id, created_at]
+  # A name is unique among an org's ACTIVE connections, so a retired one does
+  # not hold its name forever.
+  - name: connections_org_name_active
+    columns: [org_id, name]
+    unique: true
+    where: "active"
+"#,
+    ),
+    (
         "contact_submission",
         r#"kind: entity
 version: 1
@@ -852,6 +1142,9 @@ columns:
     default: "'active'"
     accepted_values: [provisioning, active, suspended, purging]
     description: "Dataset lifecycle state. The org's own state gates the whole tenant above this."
+  - name: sample
+    type: boolean
+    description: "True for a sample dataset loaded by the founder tour (#1787): its records are left out of the org's record allowance, up to the bundled sample's size org-wide, and any beyond that count. Set only at creation and only by the operator token, because a flag a tenant could set would be unlimited free records. NULL (every dataset before #1787, and every ordinary one) is not a sample. Nullable with no default so the reconciler adds it to a live store as a safe change."
   - name: created_at
     type: timestamp
     nullable: false
@@ -867,6 +1160,104 @@ columns:
 indexes:
   - name: datasets_org_state
     columns: [org_id, state]
+"#,
+    ),
+    (
+        "dataset_binding",
+        r#"kind: entity
+version: 1
+name: dataset_binding
+relation: dataset_bindings
+description: "A connection attached to one dataset in one direction (#1605). A SOURCE binding (ingress) names the config source it feeds, what to read and how often; a DESTINATION binding (egress) names which results to deliver, in what format, when, and under what path. One connection may back many datasets, and a dataset may have many of each. A source binding's cron rides on the existing `schedules` machinery: the binding owns one `extract` schedule and removing the binding removes it — there is no second scheduler."
+key: [id]
+generate:
+  stores: [postgres]
+  languages: [rust]
+columns:
+  - name: id
+    type: varchar
+    nullable: false
+    description: "UUIDv7, minted by the application."
+  - name: org_id
+    type: varchar
+    nullable: false
+    references: { relation: orgs, column: id }
+    description: "The tenant; denormalized so a scope-safe lookup is one query, and what the connection-delete check reads across datasets."
+  - name: dataset_id
+    type: varchar
+    nullable: false
+    references: { relation: datasets, column: id }
+    description: "The dataset the binding attaches to; every read filters on it."
+  - name: connection_id
+    type: varchar
+    nullable: false
+    references: { relation: connections, column: id }
+    description: "The connection the data moves through."
+  - name: direction
+    type: varchar
+    nullable: false
+    accepted_values: [ingress, egress]
+    description: "ingress — a source feeding the dataset; egress — a destination its results are delivered to."
+  - name: source
+    type: varchar
+    description: "Source bindings: the published config source this binding feeds (`sources.<name>`). NULL for a destination."
+  - name: read_spec
+    type: json
+    description: "Source bindings: what to read. Salesforce: {object, where?, mode?, exclude_converted_leads?}, validated by the extract job's own parser; S3: {key_pattern?}. NULL for a destination."
+  - name: cadence
+    type: varchar
+    description: "Source bindings: a 5-field cron, or `continuous` for object-store polling. NULL for a destination."
+  - name: schedule_id
+    type: varchar
+    references: { relation: schedules, column: id }
+    description: "The schedule a cron binding owns: `extract` for a Salesforce source, `deliver` for a destination whose trigger is a cron (#1607). NULL for a continuous source or an `after_run` destination."
+  - name: result_kinds
+    type: json
+    description: "Destination bindings: which results to deliver — a non-empty subset of golden, duplicates, lineage, entity_events. NULL for a source."
+  - name: format
+    type: varchar
+    description: "Destination bindings: csv, jsonl or parquet. NULL for a source."
+  - name: delivery_trigger
+    type: varchar
+    description: "Destination bindings: `after_run` (a `deliver` job is queued when each run of the dataset succeeds), or a 5-field cron (the binding's own `deliver` schedule delivers the latest succeeded run not yet delivered). NULL for a source."
+  - name: path_template
+    type: varchar
+    description: "Destination bindings: where under the connection's prefix each delivery lands, with {dataset}, {kind}, {run_id}, {snapshot}, {date} and {format} placeholders. NULL for a source."
+  - name: last_polled_at
+    type: timestamp
+    description: "Source bindings on object storage: when the poller last listed the source (#1606). A cron cadence polls once in each minute its cron matches, and this is how a second tick in the same minute knows it already has."
+  - name: active
+    type: boolean
+    nullable: false
+    default: "true"
+    description: "Whether the binding is in force. Removal is deactivation, so a delivery's provenance can still name the binding that produced it."
+  - name: created_at
+    type: timestamp
+    nullable: false
+    default: "now()"
+    volatile: true
+    description: "When the binding was created."
+  - name: updated_at
+    type: timestamp
+    nullable: false
+    default: "now()"
+    volatile: true
+    description: "Wall-clock last-write time."
+indexes:
+  # V17: the dataset-scoped listing.
+  - name: dataset_bindings_dataset
+    columns: [dataset_id, created_at]
+  # V15: the org-scoped read.
+  - name: dataset_bindings_org
+    columns: [org_id, created_at]
+  # The connection-delete check: which bindings use this connection.
+  - name: dataset_bindings_connection
+    columns: [connection_id]
+  # One binding feeds a source: two would race two schedules into one source.
+  - name: dataset_bindings_one_per_source
+    columns: [dataset_id, source]
+    unique: true
+    where: "direction = 'ingress' AND active"
 "#,
     ),
     (
@@ -1049,12 +1440,15 @@ columns:
     description: "When it was last changed."
 indexes:
   # The natural-key upsert target: re-asserting a link corrects it rather than
-  # stacking a second row saying the same thing.
-  - name: entity_links_org_pair_kind
-    columns: [org_id, parent_entity_id, child_entity_id, kind]
+  # stacking a second row saying the same thing. Per DATASET (#1670): entity
+  # ids are lake-local. An index rather than only the in-table UNIQUE so live
+  # stores get it from the baseline replay; it replaces
+  # `entity_links_org_pair_kind`, which fixup 0013 drops.
+  - name: entity_links_dataset_pair_kind
+    columns: [dataset_id, parent_entity_id, child_entity_id, kind]
     unique: true
   # "what is linked to this entity", from the child's side. The parent's side is
-  # served by the unique index above, which leads with org_id + parent.
+  # served by the unique index above, which leads with dataset_id + parent.
   - name: entity_links_org_child
     columns: [org_id, child_entity_id]
   # V17: the dataset-scoped read path.
@@ -2936,6 +3330,10 @@ columns:
   - name: record_allowance
     type: bigint
     description: "The org's record allowance: the most connected records (standardized source records, summed over its datasets) it may hold before new deliveries are refused with 402. NULL is unlimited. The commercial unit is connected records (#518); the operator sets it per pilot."
+  - name: plan
+    type: varchar
+    accepted_values: [free]
+    description: "The org's plan. `free` is the free plan (#1619): an allowance of 200 connected records held exactly, with no soft buffer above it. NULL is no plan: an operator-set allowance, which keeps the buffer, or none. Set with the allowance in one statement, so an operator setting an allowance takes the org off the free plan."
   - name: created_at
     type: timestamp
     nullable: false
@@ -2951,12 +3349,68 @@ columns:
 "#,
     ),
     (
+        "org_ai_setting",
+        r#"kind: entity
+version: 1
+name: org_ai_setting
+relation: org_ai_settings
+description: "An org's AI switch and model choice (#1613): the one row every AI path reads, interactive or unattended. `enabled: false` stops all of them, including a dataset whose review policy says `decide`. No row means the deployment's default. A bring-your-own key is not stored here — the web app still seals it — so this row only records that the org has one."
+key: [id]
+natural_key: [org_id]
+generate:
+  stores: [postgres]
+  languages: [rust]
+columns:
+  - name: id
+    type: varchar
+    nullable: false
+    description: "UUIDv7, minted by the application."
+  - name: org_id
+    type: varchar
+    nullable: false
+    references: { relation: orgs, column: id }
+    description: "The org the switch belongs to. One row per org: AI is an org decision, not a dataset's."
+  - name: enabled
+    type: boolean
+    nullable: false
+    description: "Whether any AI path may run for this org. Outranks every dataset policy."
+  - name: model
+    type: varchar
+    description: "The model id the org chose; null inherits the deployment's default for each use."
+  - name: own_key
+    type: boolean
+    nullable: false
+    default: "false"
+    description: "Whether the org brought its own model key (sealed by the web app, never here). Unattended work runs only on the deployment key until er-server can seal keys, so an org with its own key is not run unattended."
+  - name: updated_by
+    type: varchar
+    nullable: false
+    description: "The actor that last wrote the row."
+  - name: created_at
+    type: timestamp
+    nullable: false
+    default: "now()"
+    volatile: true
+    description: "When the org first chose."
+  - name: updated_at
+    type: timestamp
+    nullable: false
+    default: "now()"
+    volatile: true
+    description: "When the row last changed."
+indexes:
+  - name: org_ai_settings_org
+    columns: [org_id]
+    unique: true
+"#,
+    ),
+    (
         "pair_label",
         r#"kind: entity
 version: 1
 name: pair_label
 relation: pair_labels
-description: "A human (or model) verdict on one candidate pair — the training signal the engine has always been able to learn from and never had. One row per (org, pair): a re-label corrects the previous verdict rather than stacking another."
+description: "A human (or model) verdict on one candidate pair — the training signal the engine has always been able to learn from and never had. One row per (dataset, pair) — record keys are lake-local — and a re-label corrects the previous verdict rather than stacking another."
 key: [id]
 natural_key: [dataset_id, rec_a_key, rec_b_key]
 generate:
@@ -3023,9 +3477,14 @@ columns:
     default: now()
     description: "When it was last corrected."
 indexes:
-  # The tenant's label set, and the natural-key upsert target.
-  - name: pair_labels_org_pair
-    columns: [org_id, rec_a_key, rec_b_key]
+  # The natural-key upsert target, per DATASET (#1670): record keys are
+  # lake-local, so two datasets of one org may both label `crm:1`/`crm:2`.
+  # Declared as an index although the natural key's in-table UNIQUE says the
+  # same, because the baseline replay creates an index on a live store and
+  # never rewrites an existing table's UNIQUE. It replaces
+  # `pair_labels_org_pair`, which fixup 0013 drops.
+  - name: pair_labels_dataset_pair
+    columns: [dataset_id, rec_a_key, rec_b_key]
     unique: true
   # "what has this tenant labelled lately", and the training read.
   - name: pair_labels_org_recent
@@ -3518,6 +3977,136 @@ columns:
 "#,
     ),
     (
+        "result_delivery",
+        r#"kind: entity
+version: 1
+name: result_delivery
+relation: result_deliveries
+description: "One result kind of one run delivered to one destination binding (#1607): the delivery journal. The row is the exactly-once guard — at most one per (binding, run, kind) — so a retried job, a replayed settle or a second trigger finds the kind already `sent` and writes nothing. It also records what was written where (the object and manifest keys, rows, bytes, sha256), and why an attempt failed, so a failure is visible and retryable without reading a log."
+key: [id]
+natural_key: [dataset_id, dataset_binding_id, run_id, kind]
+generate:
+  stores: [postgres]
+  languages: [rust]
+columns:
+  - name: id
+    type: varchar
+    nullable: false
+    description: "UUIDv7, minted by the application. Also the delivery id the object carries in its metadata and its temporary key, which is how a retry recognises its own write."
+  - name: org_id
+    type: varchar
+    nullable: false
+    references: { relation: orgs, column: id }
+    description: "The tenant; denormalized beside the dataset scope per V17."
+  - name: dataset_id
+    type: varchar
+    nullable: false
+    references: { relation: datasets, column: id }
+    description: "The dataset whose results were delivered; every read filters on it."
+  - name: dataset_binding_id
+    type: varchar
+    nullable: false
+    references: { relation: dataset_bindings, column: id }
+    description: "The destination binding delivered to."
+  - name: connection_id
+    type: varchar
+    nullable: false
+    references: { relation: connections, column: id }
+    description: "The connection written through, as the binding named it when the delivery was queued."
+  - name: run_id
+    type: varchar
+    nullable: false
+    description: "The run whose results these are (its job id)."
+  - name: kind
+    type: varchar
+    nullable: false
+    accepted_values: [golden, duplicates, lineage, entity_events]
+    description: "The result kind."
+  - name: format
+    type: varchar
+    nullable: false
+    accepted_values: [csv, jsonl, parquet]
+    description: "The file format written."
+  - name: snapshot
+    type: bigint
+    nullable: false
+    description: "The lake snapshot holding the run's results; every row delivered is as of it."
+  - name: config_version
+    type: bigint
+    description: "The dataset's published config version when the delivery was queued; null when it had none."
+  - name: delivery_trigger
+    type: varchar
+    nullable: false
+    accepted_values: [after_run, schedule, manual]
+    description: "What first queued it: the run settling, the binding's cron, or a person through the API."
+  - name: state
+    type: varchar
+    nullable: false
+    default: "'queued'"
+    accepted_values: [queued, sent, failed]
+    description: "`queued`: a delivery job will write it. `sent`: the object and its manifest are at their keys — terminal. `failed`: the last attempt failed; `error_class` says why, and a retry re-queues it."
+  - name: attempts
+    type: bigint
+    nullable: false
+    default: "0"
+    description: "Settled attempts, sent or failed."
+  - name: job_id
+    type: varchar
+    description: "The `deliver` job that last queued it."
+  - name: object_key
+    type: varchar
+    description: "The key written under the connection's bucket — the binding's path template rendered for this run and kind, under the connection's prefix. Set at queue time, so a failed row still says where it was going."
+  - name: manifest_key
+    type: varchar
+    description: "The manifest written beside the object (`<object_key>.manifest.json`) once it was sent."
+  - name: rows
+    type: bigint
+    description: "Rows (or groups, for duplicates) in the object, once sent."
+  - name: bytes
+    type: bigint
+    description: "The object's size in bytes, once sent."
+  - name: sha256
+    type: varchar
+    description: "Hex SHA-256 of the object's bytes, once sent; the manifest carries the same value."
+  - name: error_class
+    type: varchar
+    accepted_values: [access, transient, conflict, precondition, internal]
+    description: "Why the last attempt failed. `access`: the destination refused this system (the role could not be assumed, or the bucket refused the write) — also recorded on the connection's health. `transient`: a network or service failure worth retrying. `conflict`: another delivery's object holds the key, and it is never overwritten. `precondition`: the run's results cannot be delivered as configured. `internal`: anything else."
+  - name: error_detail
+    type: varchar
+    description: "One bounded line saying what failed: a status and an error code, never row data or a credential."
+  - name: sent_at
+    type: timestamp
+    description: "When the object and its manifest were in place."
+  - name: created_at
+    type: timestamp
+    nullable: false
+    default: "now()"
+    volatile: true
+    description: "When the delivery was first queued."
+  - name: updated_at
+    type: timestamp
+    nullable: false
+    default: "now()"
+    volatile: true
+    description: "Wall-clock last-write time."
+indexes:
+  # The exactly-once guard.
+  - name: result_deliveries_once
+    columns: [dataset_id, dataset_binding_id, run_id, kind]
+    unique: true
+  # The journal of one destination, newest first.
+  - name: result_deliveries_binding
+    columns: [dataset_binding_id, created_at]
+  # V17: the dataset-scoped listing.
+  - name: result_deliveries_dataset
+    columns: [dataset_id, created_at]
+  # V15: the org-scoped read.
+  - name: result_deliveries_org
+    columns: [org_id, created_at]
+"#,
+    ),
+    (
         "review",
         r#"kind: entity
 version: 1
@@ -3871,7 +4460,7 @@ columns:
 version: 1
 name: s3_ingest_cursor
 relation: s3_ingest_cursors
-description: "What the auto-ingest poller has already read, one row per (org, source). The poller runs on every dispatcher tick and the newest object under a prefix stays the newest until a new one arrives, so without this row the same CSV would be re-ingested every few seconds forever — an unbounded run loop over the tenant's own lake. An upsert rather than a log: the question it answers is 'what is already in', not 'what has ever been in', and the audit log already answers the second."
+description: "What the auto-ingest poller has already read, one row per (dataset, source). The poller runs on every dispatcher tick and the newest object under a prefix stays the newest until a new one arrives, so without this row the same CSV would be re-ingested every few seconds forever — an unbounded run loop over the tenant's own lake. An upsert rather than a log: the question it answers is 'what is already in', not 'what has ever been in', and the audit log already answers the second."
 key: [id]
 natural_key: [dataset_id, source]
 generate:
@@ -3912,6 +4501,10 @@ columns:
     type: varchar
     nullable: false
     description: "The delivery this object became, tying the cursor to the audit row and the run it enqueued."
+  - name: dataset_binding_id
+    type: varchar
+    references: { relation: dataset_bindings, column: id }
+    description: "The source binding this cursor polls for (#1606); NULL only for a cursor written before bindings, which the next binding-driven poll adopts."
   - name: created_at
     type: timestamp
     nullable: false
@@ -3925,13 +4518,20 @@ columns:
     default: now()
     description: "When it was last auto-ingested."
 indexes:
-  # The poller's read, and the natural-key upsert target.
-  - name: s3_ingest_cursors_org_source
-    columns: [org_id, source]
-    unique: true
-  # V17: the dataset-scoped read path.
-  - name: s3_ingest_cursors_dataset
+  # The natural-key upsert target, per DATASET (#1670), and V17's
+  # dataset-scoped read path: two datasets may each have a source named `crm`.
+  # An index rather than only the in-table UNIQUE so live stores get it from
+  # the baseline replay. It replaced `s3_ingest_cursors_org_source` and the
+  # non-unique `s3_ingest_cursors_dataset` on the same columns; fixup 0013
+  # drops both from live stores.
+  - name: s3_ingest_cursors_dataset_source
     columns: [dataset_id, source]
+    unique: true
+  # V15: the org-scoped read path. Not unique, and not the old name: the old
+  # `s3_ingest_cursors_org_source` is a UNIQUE index on live stores, and
+  # `CREATE INDEX IF NOT EXISTS` under its name would keep that one.
+  - name: s3_ingest_cursors_org
+    columns: [org_id, source]
 "#,
     ),
     (
@@ -4463,6 +5063,10 @@ columns:
     type: varchar
     nullable: false
     description: "The sObject API name extracted (Lead, Contact, Account, …)."
+  - name: dataset_binding_id
+    type: varchar
+    references: { relation: dataset_bindings, column: id }
+    description: "The source binding whose schedule produced the extract (#1605); NULL for an extract queued by hand or by a schedule no binding owns."
   - name: delivery_sha256
     type: varchar
     nullable: false

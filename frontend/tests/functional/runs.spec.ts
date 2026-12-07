@@ -33,7 +33,7 @@ test.describe("runs monitor", () => {
     // every run; this assertion pinned that. The mock's running fixture is two
     // tasks in, and the rail says so.
     await expect(page.getByTestId("rail-summary")).toHaveText(
-      "2 of 7 steps done. Standardize: running.",
+      "2 of 8 steps done. Standardize: running.",
     );
     await expect(page.getByTestId("job-cancel")).toBeVisible();
   });
@@ -95,7 +95,7 @@ test.describe("runs monitor", () => {
   test("finished run detail visual baseline @visual", async ({ page }, testInfo) => {
     await login(page, USERS.steward);
     await page.goto(`/${watchOrg(testInfo.project.name)}/${DS}/runs/${WATCH_DONE_JOB}`);
-    await expect(page.getByTestId("rail-summary")).toHaveText("All 7 steps done.");
+    await expect(page.getByTestId("rail-summary")).toHaveText("All 8 steps done.");
     await expect(page.getByTestId("job-success")).toBeVisible();
     await expect(page).toHaveScreenshot("run-detail-finished.png", { fullPage: true });
   });
@@ -104,7 +104,7 @@ test.describe("runs monitor", () => {
     await login(page, USERS.viewer);
     await page.goto(`/${ORG}/${DS}/runs/${FAILED_JOB}`);
     await expect(page.getByTestId("rail-summary")).toHaveText(
-      "Stopped at assemble. Failed: transient io.",
+      "Stopped at publish. Failed: transient io.",
     );
     await expect(page.getByTestId("job-error")).toBeVisible();
     await expect(page).toHaveScreenshot("run-detail-failed.png", { fullPage: true });

@@ -29,13 +29,19 @@ metadata:
     app.kubernetes.io/component: web-api
     {{- include "er-platform.labels" . | nindent 4 }}
 spec:
-  type: ClusterIP
+  {{- /* NodePort only on kind's full-stack tier (`api.service.nodePort`),
+       which maps the node port to a host loopback port; ClusterIP
+       everywhere else. */}}
+  type: {{ if .Values.api.service.nodePort }}NodePort{{ else }}ClusterIP{{ end }}
   selector:
     {{- include "er-platform.selectorLabels" (dict "root" . "name" "web-api" "color" $active) | nindent 4 }}
   ports:
     - name: http
       port: 8000
       targetPort: api
+      {{- with .Values.api.service.nodePort }}
+      nodePort: {{ . }}
+      {{- end }}
 ---
 # The inactive colour's control plane, for the cutover's preflight. Deliberately
 # present even when that colour is at `replicas: 0`: a Service with no endpoints

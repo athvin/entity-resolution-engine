@@ -19,6 +19,28 @@ import { expect, test } from "@playwright/test";
  */
 
 test.describe("marketing", () => {
+  test("a keyboard user can skip navigation and review an enquiry before opening their email app", async ({
+    page,
+    isMobile,
+  }) => {
+    test.skip(isMobile, "Desktop keyboard traversal");
+    await page.goto("/contact");
+    await page.keyboard.press("Tab");
+    const skip = page.getByRole("link", { name: "Skip to main content" });
+    await expect(skip).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(page.getByRole("main")).toBeFocused();
+    const consent = page.getByRole("checkbox", { name: /contacted about this enquiry/ });
+    const open = page.getByRole("button", { name: "Open email draft" });
+    await open.focus();
+    await page.keyboard.press("Enter");
+    await expect(consent).toBeFocused();
+    await page.keyboard.press("Space");
+    await expect(consent).toBeChecked();
+    await page.keyboard.press("Tab");
+    await expect(open).toBeFocused();
+  });
+
   test("the landing page renders every section anonymously", async ({ page }) => {
     const response = await page.goto("/");
     expect(response?.status()).toBe(200);
@@ -73,6 +95,7 @@ test.describe("marketing", () => {
     await page.getByRole("textbox", { name: "Name", exact: true }).fill("Sam");
     await page.getByRole("textbox", { name: "Work email" }).fill("sam@example.com");
     await page.getByRole("textbox", { name: "Message" }).fill("I need help with the API.");
+    await page.getByRole("checkbox", { name: /contacted about this enquiry/ }).check();
     await page.getByRole("button", { name: "Send message" }).click();
     await expect(page.getByTestId("contact-status")).toContainText("We received your message.");
   });
@@ -182,6 +205,10 @@ test.describe("marketing", () => {
     await expect(
       page.getByTestId("pipeline-demo").getByRole("button", { name: "Pause pipeline" }),
     ).toBeDisabled();
+    // Scrolling the whole hero into the mobile screenshot can place the sticky header over it.
+    await page.addStyleTag({
+      content: '[data-testid="marketing-header"] { visibility: hidden; }',
+    });
     await expect(page.getByTestId("marketing-hero")).toHaveScreenshot("marketing-hero.png");
   });
 
@@ -197,6 +224,15 @@ test.describe("marketing", () => {
       );
     });
   }
+
+  test("landing usage visual baseline @visual", async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.goto("/");
+    await page.addStyleTag({
+      content: '[data-testid="marketing-header"] { visibility: hidden; }',
+    });
+    await expect(page.getByTestId("marketing-usage")).toHaveScreenshot("marketing-usage.png");
+  });
 
   test("landing closing cta visual baseline @visual", async ({ page }) => {
     await page.goto("/");

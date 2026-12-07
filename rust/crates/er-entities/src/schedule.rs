@@ -182,6 +182,42 @@ WHERE NOT EXISTS (
         ::er_span::rows(&__span, __n);
         Ok(__n)
     }
+
+    /// The schedule a source binding's cron owns (#1605): the same `schedules` row the dispatcher's tick already fires, marked `source = 'binding'` so the schedules API can refuse to remove it out from under its binding. There is no second scheduler.
+    pub async fn for_binding(
+        client: &impl ::tokio_postgres::GenericClient,
+        schedule_id: &str,
+        org_id: &str,
+        dataset_id: &str,
+        kind: &str,
+        params: &::serde_json::Value,
+        cron: &str,
+    ) -> ::std::result::Result<u64, ::tokio_postgres::Error> {
+        const SQL: &str =
+            "INSERT INTO public.schedules (id, org_id, dataset_id, kind, params, cron, source)
+VALUES ($1, $2, $3, $4, $5, $6, 'binding')
+";
+        let __span = ::er_span::sql_span(
+            ::er_span::Store::Control,
+            "schedule",
+            "create",
+            "for_binding",
+            "schedules",
+            SQL,
+        );
+        let __result = ::er_span::instrument(
+            &__span,
+            client.execute(
+                SQL,
+                &[&schedule_id, &org_id, &dataset_id, &kind, &params, &cron],
+            ),
+        )
+        .await;
+        let __entered = __span.enter();
+        let __n = ::er_span::check(&__span, __result)?;
+        ::er_span::rows(&__span, __n);
+        Ok(__n)
+    }
 }
 
 pub mod delete {
@@ -213,6 +249,58 @@ pub mod delete {
 
 pub mod read {
     //! @generated query functions for this entity + operation.
+    /// The extract schedules that pull through one connection, across every dataset of the org — what retiring that connection would silently break, so the delete refuses while any exist. Org-scoped on purpose: a connection belongs to the org, and its users are in any of its datasets.
+    pub async fn by_connection(
+        client: &impl ::tokio_postgres::GenericClient,
+        org_id: &str,
+        connection_id: &str,
+    ) -> ::std::result::Result<Vec<super::Schedule>, ::tokio_postgres::Error> {
+        const SQL: &str = "SELECT
+  id,
+  org_id, dataset_id,
+  kind,
+  params,
+  cron,
+  enabled,
+  source,
+  last_enqueued_at,
+  created_at,
+  updated_at
+FROM public.schedules
+WHERE org_id = $1 AND kind = 'extract' AND params ->> 'connection_id' = $2
+ORDER BY created_at
+";
+        let __span = ::er_span::sql_span(
+            ::er_span::Store::Control,
+            "schedule",
+            "read",
+            "by_connection",
+            "schedules",
+            SQL,
+        );
+        let __result =
+            ::er_span::instrument(&__span, client.query(SQL, &[&org_id, &connection_id])).await;
+        let __entered = __span.enter();
+        let rows = ::er_span::check(&__span, __result)?;
+        ::er_span::rows(&__span, rows.len() as u64);
+        Ok(rows
+            .iter()
+            .map(|row| super::Schedule {
+                id: row.get("id"),
+                org_id: row.get("org_id"),
+                dataset_id: row.get("dataset_id"),
+                kind: row.get("kind"),
+                params: row.get("params"),
+                cron: row.get("cron"),
+                enabled: row.get("enabled"),
+                source: row.get("source"),
+                last_enqueued_at: row.get("last_enqueued_at"),
+                created_at: row.get("created_at"),
+                updated_at: row.get("updated_at"),
+            })
+            .collect())
+    }
+
     /// Every enabled schedule belonging to an active org, for the dispatcher's scheduler tick. Suspended orgs are excluded so a suspended tenant does not accumulate scheduled runs.
     pub async fn due(
         client: &impl ::tokio_postgres::GenericClient,
@@ -333,6 +421,37 @@ WHERE id = $1
             SQL,
         );
         let __result = ::er_span::instrument(&__span, client.execute(SQL, &[&schedule_id])).await;
+        let __entered = __span.enter();
+        let __n = ::er_span::check(&__span, __result)?;
+        ::er_span::rows(&__span, __n);
+        Ok(__n)
+    }
+
+    /// Retarget the schedule a source binding owns when its cadence or read spec changes. Guarded by source = 'binding', so it can never rewrite a schedule something else created.
+    pub async fn set_binding(
+        client: &impl ::tokio_postgres::GenericClient,
+        cron: &str,
+        params: &::serde_json::Value,
+        dataset_id: &str,
+        schedule_id: &str,
+    ) -> ::std::result::Result<u64, ::tokio_postgres::Error> {
+        const SQL: &str = "UPDATE public.schedules
+SET cron = $1, params = $2, updated_at = now()
+WHERE dataset_id = $3 AND id = $4 AND source = 'binding'
+";
+        let __span = ::er_span::sql_span(
+            ::er_span::Store::Control,
+            "schedule",
+            "update",
+            "set_binding",
+            "schedules",
+            SQL,
+        );
+        let __result = ::er_span::instrument(
+            &__span,
+            client.execute(SQL, &[&cron, &params, &dataset_id, &schedule_id]),
+        )
+        .await;
         let __entered = __span.enter();
         let __n = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, __n);

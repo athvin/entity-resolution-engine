@@ -241,10 +241,14 @@ async fn a_live_older_store_boots_through_the_deferred_replay() {
     // The default-dataset sweep reads `orgs` BEFORE the reconciler adds
     // columns. Reading through the generated full-row statement failed every
     // deploy of #518 on `column "record_allowance" does not exist`; the sweep
-    // must name only what it reads. Age the store by the newest org column,
-    // with an org present so the sweep has a row to read.
+    // must name only what it reads. Age the store by the newest org columns
+    // (`plan`, #1651, and `record_allowance` before it), with an org present
+    // so the sweep has a row to read.
     client
-        .batch_execute("ALTER TABLE public.orgs DROP COLUMN record_allowance")
+        .batch_execute(
+            "ALTER TABLE public.orgs DROP COLUMN plan;
+             ALTER TABLE public.orgs DROP COLUMN record_allowance",
+        )
         .await
         .unwrap();
     let orgs: i64 = client
@@ -260,11 +264,45 @@ async fn a_live_older_store_boots_through_the_deferred_replay() {
         .query_one(
             "SELECT count(*) FROM information_schema.columns
              WHERE table_schema = 'public' AND table_name = 'orgs'
-               AND column_name = 'record_allowance'",
+               AND column_name IN ('record_allowance', 'plan')",
             &[],
         )
         .await
         .unwrap()
         .get(0);
-    assert_eq!(restored, 1, "the reconciler adds the column back");
+    assert_eq!(restored, 2, "the reconciler adds both columns back");
+
+    // ---- phase 7: a store that predates `datasets.sample` boots (#1787) ----
+    // The same hazard, one table along: the default-dataset sweep INSERTs a
+    // dataset through the generated `dataset::create::ensure` BEFORE the
+    // reconciler runs. That insert must never name `sample`, or a store
+    // without the column fails every boot. Age the store by it, and add an org
+    // with no dataset so the sweep really does insert one.
+    client
+        .batch_execute(
+            "ALTER TABLE public.datasets DROP COLUMN sample;
+             INSERT INTO public.orgs (id, name, config_path)
+             VALUES ('replay-no-dataset', 'replay-no-dataset', '/tmp/replay.yaml')",
+        )
+        .await
+        .unwrap();
+    pg::ensure_schema(&mut client)
+        .await
+        .expect("a store behind datasets.sample must boot");
+    let sample_column: i64 = client
+        .query_one(
+            "SELECT count(*) FROM information_schema.columns
+             WHERE table_schema = 'public' AND table_name = 'datasets'
+               AND column_name = 'sample'",
+            &[],
+        )
+        .await
+        .unwrap()
+        .get(0);
+    assert_eq!(sample_column, 1, "the reconciler adds datasets.sample back");
+    let seeded = pg::get_dataset(&client, "replay-no-dataset", "default")
+        .await
+        .unwrap()
+        .expect("the pre-reconcile sweep inserted the org's default dataset");
+    assert!(!seeded.sample, "a swept-in dataset is not a sample");
 }

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, type CSSProperties } from "react";
 import { Calculator } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -26,6 +26,16 @@ function avoided(candidate: number, total: number): string {
   if (share <= 0) return "0%";
   const pct = share * 100;
   return `${pct >= 99.9 ? pct.toFixed(4) : pct.toFixed(1)}%`;
+}
+
+/**
+ * "1 in 1,620": how many possible pairs the blocking rules leave per pair they
+ * compare. The cartesian total dwarfs the candidates by orders of magnitude, so
+ * a bar of one against the other is invisible; a ratio reads.
+ */
+export function oneIn(candidate: number, total: number): string | null {
+  if (candidate <= 0 || total <= 0 || candidate >= total) return null;
+  return `1 in ${Math.round(total / candidate).toLocaleString("en-US")}`;
 }
 
 /**
@@ -82,6 +92,16 @@ export function RunCost({ org }: { org: string }) {
           </p>
         ) : (
           <div className="flex flex-col gap-4">
+            <p className="text-sm" data-testid="run-cost-sentence">
+              Your blocking rules compare{" "}
+              <strong className="tabular-nums">{count(estimate.data.candidate_pairs)}</strong> pairs
+              instead of every possible{" "}
+              <span className="tabular-nums">{count(estimate.data.total_possible_pairs)}</span>
+              {oneIn(estimate.data.candidate_pairs, estimate.data.total_possible_pairs) && (
+                <> — {oneIn(estimate.data.candidate_pairs, estimate.data.total_possible_pairs)}</>
+              )}
+              . Only those pairs are scored; every other pair is never compared.
+            </p>
             <div className="flex flex-wrap gap-6">
               <div>
                 <p className="text-muted-foreground text-xs uppercase">Pairs to score</p>
@@ -109,6 +129,9 @@ export function RunCost({ org }: { org: string }) {
                   <tr className="text-muted-foreground border-b text-left text-xs uppercase">
                     <th className="py-1.5 pr-4 font-medium">Blocking rule</th>
                     <th className="py-1.5 pr-4 font-medium">Adds</th>
+                    <th className="w-1/4 py-1.5 pr-4 font-medium">
+                      <span className="sr-only">Share of the pairs scored</span>
+                    </th>
                     <th className="py-1.5 pr-4 font-medium">Running total</th>
                     <th className="py-1.5 font-medium">Blocks</th>
                   </tr>
@@ -119,6 +142,29 @@ export function RunCost({ org }: { org: string }) {
                       <td className="py-2 pr-4 font-mono text-xs">{rule.blocking_rule}</td>
                       <td className="py-2 pr-4 font-medium tabular-nums">
                         {count(rule.marginal_pairs)}
+                      </td>
+                      <td className="py-2 pr-4" aria-hidden="true">
+                        {/* The rule's share of the pairs scored: every bar against the same
+                            total, so they compare (frontend-data-ui: width from a custom
+                            property, no layout animation). */}
+                        <span className="bg-muted relative block h-1.5 rounded-full">
+                          <span
+                            className="bg-foreground/70 absolute inset-y-0 left-0 w-(--bar-w) rounded-full"
+                            style={
+                              {
+                                "--bar-w": `${String(
+                                  estimate.data.candidate_pairs > 0
+                                    ? Math.min(
+                                        100,
+                                        (rule.marginal_pairs / estimate.data.candidate_pairs) * 100,
+                                      )
+                                    : 0,
+                                )}%`,
+                              } as CSSProperties
+                            }
+                            data-testid={`run-cost-bar-${String(rule.match_key)}`}
+                          />
+                        </span>
                       </td>
                       <td className="text-muted-foreground py-2 pr-4 tabular-nums">
                         {count(rule.cumulative_pairs)}

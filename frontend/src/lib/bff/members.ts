@@ -1,10 +1,11 @@
 import "server-only";
 import { createHash, randomBytes } from "node:crypto";
-import { and, eq, isNull, sql } from "drizzle-orm";
+import { and, eq, gte, isNotNull, isNull, sql } from "drizzle-orm";
 import { ulid } from "ulidx";
 
-import { db, schema } from "@/lib/db";
+import { db, schema, type Db } from "@/lib/db";
 import { env } from "@/lib/env";
+import { recordOnboarding } from "./onboarding";
 import { BffFailure } from "./proxy";
 
 import type { Membership } from "@/lib/auth/session";
@@ -275,36 +276,84 @@ export async function acceptInvite(
     }
     userId = existingId;
   }
-  await database
+  await applyInvite(database, invite, userId);
+  return { user_id: userId, org: invite.org, created_account: createdAccount };
+}
+
+/**
+ * What accepting an invite writes, shared by every way of accepting one — the
+ * link with a password (`acceptInvite`) and Join after Google sign-in (#1400,
+ * `src/lib/auth/join.ts`): the membership at the invite's role, and the invite
+ * marked used. Idempotent on the membership, so a double submit cannot add a
+ * second one.
+ *
+ * A membership this creates is first-time in its workspace, so it also gets
+ * the member's first-run state (#1404). One that already existed does not: an
+ * admin re-inviting a current member is not a new arrival.
+ */
+export async function applyInvite(
+  database: Pick<Db, "insert" | "update">,
+  invite: { id: string; org: string; role: Membership["role"]; invitedBy: string },
+  userId: string,
+): Promise<void> {
+  const created = await database
     .insert(schema.orgMembers)
     .values({ userId, org: invite.org, role: invite.role, addedBy: invite.invitedBy })
-    .onConflictDoNothing();
+    .onConflictDoNothing()
+    .returning({ userId: schema.orgMembers.userId });
+  if (created.length > 0) {
+    await recordOnboarding(database, { userId, org: invite.org, kind: "member" });
+  }
   await database
     .update(schema.invites)
     .set({ acceptedAt: new Date() })
     .where(eq(schema.invites.id, invite.id));
-  return { user_id: userId, org: invite.org, created_account: createdAccount };
 }
 
 export async function createPasswordReset(
   email: string,
 ): Promise<{ token: string; userId: string } | null> {
   const database = await db();
-  const rows = await database
-    .select({ id: schema.users.id })
-    .from(schema.users)
-    .where(and(eq(schema.users.email, email.trim().toLowerCase()), isNull(schema.users.disabledAt)))
-    .limit(1);
-  const user = rows[0];
-  if (!user) return null; // the caller still answers 200 — no account enumeration
-  const token = newToken();
-  await database.insert(schema.passwordResets).values({
-    id: ulid().toLowerCase(),
-    userId: user.id,
-    tokenHash: hashToken(token),
-    expiresAt: new Date(Date.now() + RESET_HOURS * 60 * 60 * 1000),
+  return database.transaction(async (tx) => {
+    const rows = await tx
+      .select({ id: schema.users.id })
+      .from(schema.users)
+      .where(
+        and(
+          eq(schema.users.email, email.trim().toLowerCase()),
+          isNull(schema.users.disabledAt),
+          // A Google-only account has no password to reset (#1398): no token is
+          // minted, and the caller's answer is the same 202 as for an unknown
+          // address, so the request cannot reveal which kind of account it is.
+          isNotNull(schema.users.passwordHash),
+        ),
+      )
+      .limit(1)
+      .for("update");
+    const user = rows[0];
+    if (!user) return null; // the caller still answers 202 — no account enumeration
+    // Serialize requests for the same mailbox across pods. A retry gets the
+    // usual 202 while the first link is on its way, including during the cooldown.
+    const [recent] = await tx
+      .select({ id: schema.passwordResets.id })
+      .from(schema.passwordResets)
+      .where(
+        and(
+          eq(schema.passwordResets.userId, user.id),
+          gte(schema.passwordResets.createdAt, new Date(Date.now() - 60_000)),
+        ),
+      )
+      .limit(1);
+    if (recent) return null;
+    const token = newToken();
+    await tx.insert(schema.passwordResets).values({
+      id: ulid().toLowerCase(),
+      userId: user.id,
+      tokenHash: hashToken(token),
+      expiresAt: new Date(Date.now() + RESET_HOURS * 60 * 60 * 1000),
+    });
+    return { token, userId: user.id };
   });
-  return { token, userId: user.id };
 }
 
 export function resetLink(token: string): string {

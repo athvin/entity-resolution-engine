@@ -125,31 +125,7 @@ export function usePublish(org: string, ds: string) {
     onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: configKey(org, ds) });
       void queryClient.invalidateQueries({ queryKey: queryKeys.jobs(org, ds) });
-      void queryClient.invalidateQueries({ queryKey: [...queryKeys.org(org), "sources"] });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.sources(org, ds) });
     },
-  });
-}
-
-interface ScoreRow {
-  match_probability: number;
-}
-
-/** A sample of recent scored pairs + open reviews — the histogram's input. */
-export function useScoreSample(org: string, ds: string) {
-  return useQuery({
-    queryKey: [...queryKeys.org(org), "score-sample"],
-    queryFn: async () => {
-      const [scores, reviews] = await Promise.all([
-        bffFetch<{ items: ScoreRow[] }>(`/api/orgs/${org}/datasets/${ds}/match-scores?limit=200`),
-        bffFetch<{ items: { match_probability: number | null }[] }>(
-          `/api/orgs/${org}/datasets/${ds}/reviews?limit=200`,
-        ),
-      ]);
-      return [
-        ...scores.items.map((row) => row.match_probability),
-        ...reviews.items.map((row) => row.match_probability).filter((p): p is number => p !== null),
-      ];
-    },
-    staleTime: 60_000,
   });
 }

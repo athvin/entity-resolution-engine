@@ -108,6 +108,7 @@ async fn republishing_an_earlier_version_restores_its_results() {
         mode: Mode::Local,
         root: root.clone(),
         config_template: template.clone(),
+        account_config_template: None,
         maint_dsn: None,
         data_template: None,
         env_extra: serde_json::from_value(json!({
@@ -119,6 +120,7 @@ async fn republishing_an_earlier_version_restores_its_results() {
             "ER_TF_SNAPSHOT_ID": "01JWMDTFSNAP00000000000001",
         }))
         .unwrap(),
+        account_env_extra: serde_json::Map::new(),
     };
     let router = app(AppState::with_pg("op-secret".to_string(), dsn.clone())
         .with_provision(Ok(Some(profile.clone()))));

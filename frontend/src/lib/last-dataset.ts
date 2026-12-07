@@ -1,3 +1,5 @@
+import { allowsDatasetMemory, browserCookies, DATASET_COOKIE_PREFIX } from "./site/privacy-choices";
+
 /**
  * The last dataset a person worked in, per org.
  *
@@ -16,12 +18,10 @@
 /** Cookie name for `org`. Slug-shaped by construction — both the BFF and the
  * `[ds]` layout reject anything else long before it reaches here. */
 export function lastDatasetCookie(org: string): string {
-  return `er_last_ds_${org}`;
+  return DATASET_COOKIE_PREFIX + org;
 }
 
-/** A year: the memory should outlive a holiday, and the worst case is landing
- * in a dataset you have to switch out of. */
-const MAX_AGE_SECONDS = 365 * 24 * 60 * 60;
+const MAX_AGE_SECONDS = 30 * 24 * 60 * 60;
 
 /**
  * Remember `ds` as `org`'s last dataset.
@@ -32,7 +32,7 @@ const MAX_AGE_SECONDS = 365 * 24 * 60 * 60;
  * carries nothing worth protecting from it.
  */
 export function rememberDataset(org: string, ds: string): void {
-  if (typeof document === "undefined") return;
+  if (!allowsDatasetMemory(browserCookies())) return;
   const secure = window.location.protocol === "https:" ? "; Secure" : "";
   document.cookie = `${lastDatasetCookie(org)}=${encodeURIComponent(ds)}; Path=/; Max-Age=${String(MAX_AGE_SECONDS)}; SameSite=Lax${secure}`;
 }
@@ -46,6 +46,7 @@ export function rememberDataset(org: string, ds: string): void {
  * not-found rather than somewhere useful.
  */
 export function readLastDataset(cookieHeader: string, org: string): string | null {
+  if (!allowsDatasetMemory(cookieHeader)) return null;
   const name = lastDatasetCookie(org);
   for (const part of cookieHeader.split(";")) {
     const eq = part.indexOf("=");

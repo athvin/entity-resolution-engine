@@ -15,6 +15,7 @@ import BlogPostPage, {
 import BlogPage, { metadata as blogMeta } from "@/app/(marketing)/blog/page";
 import ContactPage, { metadata as contactMeta } from "@/app/(marketing)/contact/page";
 import FaqPage, { metadata as faqMeta } from "@/app/(marketing)/faq/page";
+import DataPrepPage, { metadata as dataPrepMeta } from "@/app/(marketing)/features/data-prep/page";
 import GoldenPage, { metadata as goldenMeta } from "@/app/(marketing)/features/golden-records/page";
 import MatchingPage, { metadata as matchingMeta } from "@/app/(marketing)/features/matching/page";
 import ReviewPage, { metadata as reviewMeta } from "@/app/(marketing)/features/review/page";
@@ -40,6 +41,7 @@ import { CANONICAL_ORIGIN, MARKETING_PATHS, MARKETING_UNLISTED_PATHS } from "@/l
 vi.mock("next/navigation", () => ({
   useSearchParams: () => new URLSearchParams(),
   usePathname: () => "/product",
+  useRouter: () => ({ prefetch: () => undefined }),
   notFound: () => {
     throw new Error("notFound");
   },
@@ -47,6 +49,7 @@ vi.mock("next/navigation", () => ({
 
 const PAGES: [string, () => React.ReactElement, Metadata][] = [
   ["/product", ProductPage, productMeta],
+  ["/features/data-prep", DataPrepPage, dataPrepMeta],
   ["/features/matching", MatchingPage, matchingMeta],
   ["/features/review", ReviewPage, reviewMeta],
   ["/features/golden-records", GoldenPage, goldenMeta],
@@ -141,6 +144,7 @@ describe("per-page metadata", () => {
       const og = m.openGraph?.images;
       expect(JSON.stringify(og), path).toContain(SHARE_IMAGE.url);
       expect(JSON.stringify(m.twitter), path).toContain(SHARE_IMAGE.url);
+      expect(JSON.stringify(m.twitter), path).toContain(SHARE_IMAGE.alt);
     }
   });
 });

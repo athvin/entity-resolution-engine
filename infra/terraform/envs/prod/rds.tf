@@ -52,20 +52,30 @@ resource "random_password" "db" {
   special = false
 }
 
-# DuckLake snapshot expiry can drop many inlined-data tables in one transaction.
-# Match the local/dev lock budget; the engine default of 64 is insufficient.
-# This static setting requires rebooting the instances after association, then
-# confirming SHOW max_locks_per_transaction before the maintenance probe.
+# No overrides, deliberately — read this before adding `max_locks_per_transaction`.
+#
+# DuckLake snapshot expiry drops many inlined-data tables in one transaction, and
+# locally the default of 64 fails it with "out of shared memory". That limit is
+# not per transaction: PostgreSQL sizes ONE shared lock table at
+# max_locks_per_transaction × (max_connections + background slots), and a single
+# transaction may lock more objects "as long as the locks of all transactions fit
+# in the lock table". Locally that is 64 × 100 connections ≈ 6K slots, which is
+# why 1024 (≈100K) fixes it there. Aurora caps max_connections at 2,000 for a
+# 0.5 ACU minimum, so the engine default here is already 64 × ~2,000 ≈ 130K.
+#
+# Setting 1024 anyway (#991) made it ~2M slots, and on Serverless v2 shared
+# memory sets the floor: from the minute this group took 1024 the idle instance
+# sat at 2.0 ACU instead of 0.5 — ~$130/month (#1573). AWS documents the effect:
+# https://aws.amazon.com/blogs/database/understanding-how-certain-database-parameters-impact-scaling-in-amazon-aurora-serverless-v2/
+#
+# The group stays attached so a future parameter is an in-place edit, not a
+# cluster modification. Removing a parameter resets it to the engine default; a
+# static one takes effect at the next instance start. `description` is ForceNew —
+# leave it alone or the group is replaced.
 resource "aws_rds_cluster_parameter_group" "prod" {
   name        = "er-prod"
   family      = data.aws_rds_engine_version.aurora_pg.parameter_group_family
   description = "Prod Aurora parameters for DuckLake maintenance"
-
-  parameter {
-    name         = "max_locks_per_transaction"
-    value        = "1024"
-    apply_method = "pending-reboot"
-  }
 }
 
 resource "aws_rds_cluster" "prod" {

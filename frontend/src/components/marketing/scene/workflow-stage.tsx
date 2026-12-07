@@ -13,7 +13,7 @@ const MAPPING = [
 ] as const;
 
 /** The rail's names for the seven steps, in order. */
-const RAIL = ["Dataset", "Sources", "Mapping", "Rules", "Run", "Review", "Write back"] as const;
+const RAIL = ["Dataset", "Sources", "Mapping", "Rules", "Run", "Review", "Send back"] as const;
 
 const SCORE = formatProbability(matchProbability(MERIDIAN_PAIRS.close.map((c) => c.weight)));
 
@@ -145,7 +145,7 @@ export function WorkflowStage() {
                   <strong>Salesforce org</strong> <span>written back</span>
                 </li>
                 <li data-out="1">
-                  <strong>Other systems</strong> <span>written back</span>
+                  <strong>API</strong> <span>golden record to read</span>
                 </li>
                 <li data-out="2">
                   <strong>CSV</strong> <span>ready to download</span>

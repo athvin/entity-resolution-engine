@@ -1,6 +1,9 @@
 //! Tenant auto-provisioning (D8) over a real Postgres (behind `ER_TEST_PG_DSN`):
 //! the `POST /v1/orgs` auto branch, the `provision` job that finishes the work,
-//! and the unconfigured 503 that was the only behaviour before this. Run with:
+//! the unconfigured 503 that was the only behaviour before this, the
+//! founder's choice of people or accounts reaching the default dataset
+//! (#1721), and what a replay does to an active, a failed and a suspended org
+//! (#1732). Run with:
 //!   ER_TEST_PG_DSN='host=localhost port=5433 user=er password=er dbname=er' \
 //!     cargo test -p er-server --test pg_provision
 //!
@@ -25,6 +28,9 @@ use crate::common;
 use crate::executor_harness;
 
 const TEST_YAML: &str = include_str!("../../er-cli/tests/fixtures/test.yaml");
+/// The account starter: the account fixture coherent with the account model,
+/// the same file the dev stack provisions accounts from.
+const ACCOUNT_YAML: &str = include_str!("../../../../fixtures/static/acct_10/config.yaml");
 
 fn op(method: &str, uri: &str, body: Body) -> Request<Body> {
     Request::builder()
@@ -108,9 +114,11 @@ async fn provisioning_a_tenant_end_to_end() {
             mode: Mode::Local,
             root: root.clone(),
             config_template: template.clone(),
+            account_config_template: None,
             maint_dsn: None,
             data_template: None,
             env_extra: serde_json::from_str(r#"{"ER_DUCKDB_THREADS":"2"}"#).unwrap(),
+            account_env_extra: serde_json::Map::new(),
         }))),
     );
     let resp = router
@@ -244,9 +252,11 @@ async fn provisioning_a_tenant_end_to_end() {
             mode: Mode::Local,
             root: root.clone(),
             config_template: template.clone(),
+            account_config_template: None,
             maint_dsn: None,
             data_template: None,
             env_extra: serde_json::from_str(r#"{"ER_DUCKDB_THREADS":"2"}"#).unwrap(),
+            account_env_extra: serde_json::Map::new(),
         }));
         let queued = pg::list_jobs(&client, &org.id)
             .await
@@ -304,5 +314,393 @@ async fn provisioning_a_tenant_end_to_end() {
         eprintln!("skipping the provision-job phase (set DEDUPE_E2E_DUCKLAKE=1 to run)");
     }
 
+    replays(&client, &router, &root).await;
+    entity_types(&client, &dsn, &router, &root, &template).await;
+
     let _ = std::fs::remove_dir_all(&root);
+}
+
+/// POST a body to `/v1/orgs` as the operator; the status and the `detail`.
+async fn post_org(router: &axum::Router, body: &str) -> (StatusCode, String) {
+    let resp = router
+        .clone()
+        .oneshot(op("POST", "/v1/orgs", Body::from(body.to_string())))
+        .await
+        .unwrap();
+    let status = resp.status();
+    let detail = json_body(resp).await["detail"]
+        .as_str()
+        .unwrap_or_default()
+        .to_string();
+    (status, detail)
+}
+
+/// Rows of `table` belonging to `org_id`. The table name is a literal at
+/// every call site.
+async fn count_for(client: &tokio_postgres::Client, table: &str, org_id: &str) -> i64 {
+    client
+        .query_one(
+            &format!("SELECT count(*) FROM public.{table} WHERE org_id = $1"),
+            &[&org_id],
+        )
+        .await
+        .unwrap()
+        .get(0)
+}
+
+/// POST `{"name": org}` as the operator; the status and the body.
+async fn replay(router: &axum::Router, org: &str) -> (StatusCode, serde_json::Value) {
+    let resp = router
+        .clone()
+        .oneshot(op(
+            "POST",
+            "/v1/orgs",
+            Body::from(serde_json::json!({ "name": org }).to_string()),
+        ))
+        .await
+        .unwrap();
+    (resp.status(), json_body(resp).await)
+}
+
+/// #1732: what a replay of `POST /v1/orgs` does at each point of an org's
+/// provisioning.
+async fn replays(client: &tokio_postgres::Client, router: &axum::Router, root: &std::path::Path) {
+    // ---- an ACTIVE org is answered as it is, and nothing is written ------
+    // Phase 5 activated acme when the lake tier ran; otherwise do what its
+    // `activate` step does, so this phase runs on every Postgres tier.
+    let org = pg::get_org(client, "acme").await.unwrap().unwrap();
+    if org.state != "active" {
+        client
+            .execute(
+                "UPDATE public.jobs SET state = 'succeeded' WHERE org_id = $1 AND kind = 'provision'",
+                &[&org.id],
+            )
+            .await
+            .unwrap();
+        assert!(
+            pg::set_org_state(client, "acme", "active", "provisioning")
+                .await
+                .unwrap()
+        );
+        client
+            .execute(
+                "UPDATE public.datasets SET state = 'active' WHERE org_id = $1",
+                &[&org.id],
+            )
+            .await
+            .unwrap();
+    }
+    let provision_job = pg::list_jobs(client, &org.id)
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|j| j.kind == "provision")
+        .unwrap()
+        .id;
+    // The tenant has made the workspace its own since.
+    let config_path = root.join("acme/config.yaml");
+    let customised = format!(
+        "{}\n# the tenant's own edit\n",
+        std::fs::read_to_string(&config_path).unwrap()
+    );
+    std::fs::write(&config_path, &customised).unwrap();
+    let keys = count_for(client, "api_keys", &org.id).await;
+    let versions = count_for(client, "config_versions", &org.id).await;
+
+    let (status, body) = replay(router, "acme").await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "a replay of a provisioned org answers it as it is, not as a new provisioning: {body}"
+    );
+    assert_eq!(body["state"], "active", "{body}");
+    assert_eq!(body["job_id"], provision_job.as_str(), "{body}");
+    assert_eq!(body["config_version"], 1, "{body}");
+    assert!(
+        body.get("admin_key").is_none(),
+        "no second one-time key: {body}"
+    );
+    let after = pg::get_org(client, "acme").await.unwrap().unwrap();
+    assert_eq!(
+        after.state, "active",
+        "the replay used to step the org back to provisioning, where nothing promotes it again"
+    );
+    assert_eq!(
+        pg::get_dataset(client, &org.id, "default")
+            .await
+            .unwrap()
+            .unwrap()
+            .state,
+        "active"
+    );
+    assert_eq!(
+        count_for(client, "api_keys", &org.id).await,
+        keys,
+        "no key minted"
+    );
+    assert_eq!(
+        count_for(client, "config_versions", &org.id).await,
+        versions,
+        "the starter is not published again over the tenant's config"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&config_path).unwrap(),
+        customised,
+        "the workspace is not rewritten from the template"
+    );
+
+    // ---- a PROVISIONING org whose provision job failed is retried --------
+    let (status, first) = replay(router, "replayco").await;
+    assert_eq!(status, StatusCode::CREATED, "{first}");
+    let replayco = pg::get_org(client, "replayco").await.unwrap().unwrap();
+    let failed = first["job_id"].as_str().unwrap().to_string();
+    client
+        .execute(
+            "UPDATE public.jobs SET state = 'failed' WHERE id = $1",
+            &[&failed],
+        )
+        .await
+        .unwrap();
+    let versions = count_for(client, "config_versions", &replayco.id).await;
+    let (status, retried) = replay(router, "replayco").await;
+    assert_eq!(
+        status,
+        StatusCode::CREATED,
+        "a resumed provisioning: {retried}"
+    );
+    assert_eq!(retried["state"], "provisioning", "{retried}");
+    let retry = retried["job_id"].as_str().unwrap().to_string();
+    assert_ne!(
+        retry, failed,
+        "handing back the failed job would leave the org provisioning for good"
+    );
+    assert_eq!(
+        count_for(client, "config_versions", &replayco.id).await,
+        versions,
+        "the starter the first attempt published is kept, not stacked"
+    );
+    // ...and a replay of THAT finds the retry rather than queueing a third.
+    let (status, again) = replay(router, "replayco").await;
+    assert_eq!(status, StatusCode::CREATED, "{again}");
+    assert_eq!(again["job_id"], retry.as_str(), "{again}");
+
+    // ---- a SUSPENDED org is refused, and nothing is written --------------
+    assert!(
+        pg::set_org_state(client, "replayco", "suspended", "provisioning")
+            .await
+            .unwrap()
+    );
+    let keys = count_for(client, "api_keys", &replayco.id).await;
+    let (status, refused) = replay(router, "replayco").await;
+    assert_eq!(status, StatusCode::CONFLICT, "{refused}");
+    assert_eq!(
+        pg::get_org(client, "replayco")
+            .await
+            .unwrap()
+            .unwrap()
+            .state,
+        "suspended"
+    );
+    assert_eq!(
+        count_for(client, "api_keys", &replayco.id).await,
+        keys,
+        "no key for an org an operator stopped"
+    );
+}
+
+/// The type `org`'s default dataset was born as.
+async fn default_type(client: &tokio_postgres::Client, org: &str) -> String {
+    let row = pg::get_org(client, org).await.unwrap().unwrap();
+    pg::get_dataset(client, &row.id, "default")
+        .await
+        .unwrap()
+        .expect("the default dataset exists from the org's first moment")
+        .entity_type
+}
+
+/// #1721: the founder's choice of people or accounts reaches the default
+/// dataset. Each case gets its own org name, so none inherits another's state.
+///
+/// `person_only` is phase 3's router, whose profile names a person starter
+/// only — every profile configured before the split looks like that.
+async fn entity_types(
+    client: &tokio_postgres::Client,
+    dsn: &str,
+    person_only: &axum::Router,
+    root: &std::path::Path,
+    person_template: &std::path::Path,
+) {
+    let account_template = root.join("starter-account.yaml");
+    std::fs::write(&account_template, ACCOUNT_YAML).unwrap();
+    let profile = |account: Option<std::path::PathBuf>| {
+        app(
+            AppState::with_pg("op-secret".to_string(), dsn.to_string()).with_provision(Ok(Some(
+                Profile {
+                    mode: Mode::Local,
+                    root: root.to_path_buf(),
+                    config_template: person_template.to_path_buf(),
+                    account_config_template: account,
+                    maint_dsn: None,
+                    data_template: None,
+                    env_extra: serde_json::Map::new(),
+                    account_env_extra: serde_json::Map::new(),
+                },
+            ))),
+        )
+    };
+    let both = profile(Some(account_template.clone()));
+
+    // No entity_type is today's behaviour: phase 3's org is a person org.
+    assert_eq!(default_type(client, "acme").await, "person");
+
+    // ---- accounts asked for: an account dataset, from the account starter --
+    let (status, detail) = post_org(&both, r#"{"name":"globex","entity_type":"account"}"#).await;
+    assert_eq!(status, StatusCode::CREATED, "{detail}");
+    assert_eq!(
+        default_type(client, "globex").await,
+        "account",
+        "a founder who chose accounts gets an account workspace"
+    );
+    assert_eq!(
+        std::fs::read_to_string(root.join("globex/config.yaml")).unwrap(),
+        ACCOUNT_YAML,
+        "the account starter is what lands on disk"
+    );
+    let globex = pg::get_org(client, "globex").await.unwrap().unwrap();
+    let ds = pg::get_dataset(client, &globex.id, "default")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        ds.active_config_version,
+        Some(1),
+        "the account starter is published as the account dataset's v1"
+    );
+
+    // ...and the provision JOB finishes it with the same starter. Its
+    // `create_catalog` writes the workspace config when the request side did
+    // not, and must pick the starter by the default dataset's type rather than
+    // the person one. The file is removed first so the job has to write it.
+    if std::env::var("DEDUPE_E2E_DUCKLAKE").as_deref() == Ok("1") {
+        std::fs::remove_file(root.join("globex/config.yaml")).unwrap();
+        let queued = pg::list_jobs(client, &globex.id)
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|j| j.kind == "provision")
+            .expect("the provision job is queued");
+        let profile = Ok(Some(Profile {
+            mode: Mode::Local,
+            root: root.to_path_buf(),
+            config_template: person_template.to_path_buf(),
+            account_config_template: Some(account_template.clone()),
+            maint_dsn: None,
+            data_template: None,
+            env_extra: serde_json::Map::new(),
+            account_env_extra: serde_json::Map::new(),
+        }));
+        let mut harness =
+            executor_harness::Harness::start_with_profile(dsn, root.to_path_buf(), profile).await;
+        let settled = harness
+            .run_to_settlement(client, &globex.id, &queued.id)
+            .await;
+        assert_eq!(settled, "succeeded", "the account provision job");
+        assert_eq!(
+            std::fs::read_to_string(root.join("globex/config.yaml")).unwrap(),
+            ACCOUNT_YAML,
+            "the job wrote the account starter, not the person one"
+        );
+        assert_eq!(default_type(client, "globex").await, "account");
+    }
+
+    // ---- people asked for, explicitly: as if nothing were asked ------------
+    let (status, detail) = post_org(&both, r#"{"name":"hooli","entity_type":"person"}"#).await;
+    assert_eq!(status, StatusCode::CREATED, "{detail}");
+    assert_eq!(default_type(client, "hooli").await, "person");
+    assert_eq!(
+        std::fs::read_to_string(root.join("hooli/config.yaml")).unwrap(),
+        TEST_YAML
+    );
+
+    // ---- an unknown type is a 422, and creates nothing ---------------------
+    let (status, detail) =
+        post_org(&both, r#"{"name":"initech","entity_type":"organisation"}"#).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{detail}");
+    assert!(detail.contains("organisation"), "{detail}");
+    assert!(pg::get_org(client, "initech").await.unwrap().is_none());
+
+    // ---- a replay asking for the other type is refused, and changes nothing
+    let (status, detail) = post_org(&both, r#"{"name":"globex","entity_type":"person"}"#).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{detail}");
+    assert_eq!(default_type(client, "globex").await, "account");
+    // ...while a replay asking for the same type is idempotent (#1732): an org
+    // the gated phase above activated is answered as it is (200), and one
+    // still provisioning resumes (201).
+    let expected = if pg::get_org(client, "globex").await.unwrap().unwrap().state == "active" {
+        StatusCode::OK
+    } else {
+        StatusCode::CREATED
+    };
+    let (status, detail) = post_org(&both, r#"{"name":"globex","entity_type":"account"}"#).await;
+    assert_eq!(status, expected, "{detail}");
+    assert_eq!(default_type(client, "globex").await, "account");
+
+    // ---- entity_type is auto-provisioning's; bring-your-own refuses it -----
+    let (status, detail) = post_org(
+        &both,
+        r#"{"name":"byo","entity_type":"account","config_path":"/configs/byo.yaml"}"#,
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{detail}");
+    assert!(pg::get_org(client, "byo").await.unwrap().is_none());
+
+    // ---- no account starter configured: refused, never the person one -----
+    let (status, detail) = post_org(
+        person_only,
+        r#"{"name":"umbrella","entity_type":"account"}"#,
+    )
+    .await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{detail}");
+    assert!(
+        detail.contains("ER_PROVISION_CONFIG_TEMPLATE_ACCOUNT"),
+        "the refusal names the variable to set, got {detail:?}"
+    );
+    assert!(pg::get_org(client, "umbrella").await.unwrap().is_none());
+
+    // ---- a starter in the wrong slot is the operator's error, said so ------
+    let misfiled = profile(Some(person_template.to_path_buf()));
+    let (status, detail) =
+        post_org(&misfiled, r#"{"name":"vandelay","entity_type":"account"}"#).await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{detail}");
+    assert!(
+        detail.contains("declares entity_type `person`")
+            && detail.contains("ER_PROVISION_CONFIG_TEMPLATE_ACCOUNT"),
+        "{detail}"
+    );
+    assert!(pg::get_org(client, "vandelay").await.unwrap().is_none());
+
+    // ---- a tenant admin's account dataset gets the account starter too -----
+    //
+    // The dataset auto path read the one template whatever the type, so an
+    // account dataset's v1 was the person starter. `hooli` is a person org;
+    // its account dataset must still start from accounts.
+    assert!(
+        pg::set_org_state(client, "hooli", "active", "provisioning")
+            .await
+            .unwrap()
+    );
+    let resp = both
+        .clone()
+        .oneshot(op(
+            "POST",
+            "/v1/orgs/hooli/datasets",
+            Body::from(r#"{"name":"crm","entity_type":"account"}"#),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::ACCEPTED);
+    assert_eq!(
+        std::fs::read_to_string(root.join("hooli/crm/config.yaml")).unwrap(),
+        ACCOUNT_YAML
+    );
 }

@@ -31,9 +31,35 @@ for repo in er-api er-web; do
 		# Tagged images only (#1225): an untagged digest is a platform child
 		# of a tagged index, and it carries no sha, so the staleness guard
 		# below could not verify it and would silently abstain.
-		d="$(aws ecr describe-images --repository-name "$repo" \
-			--query 'reverse(sort_by(imageDetails[?imageTags],&imagePushedAt))[0].imageDigest' \
-			--output json 2>/dev/null | tr -d '"' || true)"
+		#
+		# And the newest image BUILT FROM AN ANCESTOR of DEPLOY_SHA, not
+		# merely the newest one. A dev-only release (deploy.yml's
+		# `environment: dev`) pushes an image tagged with an unmerged
+		# commit. That image is newer than every main build, so "newest"
+		# picked it for the next frontend-only merge, and the staleness guard
+		# then correctly refused: two dev AND prod deploys failed on
+		# 2026-12-03 (runs 47007375189, 47009130317). A digest built from
+		# outside DEPLOY_SHA's history is never what main is running. The
+		# plain newest stays as the fallback, so the guard below still
+		# decides when no ancestor qualifies (e.g. a tag that is not a
+		# commit in this checkout).
+		d=""
+		while IFS=$'\t' read -r tag digest; do
+			[ -n "$tag" ] && [ -n "$digest" ] || continue
+			if git cat-file -e "${tag}^{commit}" 2>/dev/null &&
+				git merge-base --is-ancestor "$tag" "$DEPLOY_SHA" 2>/dev/null; then
+				d="$digest"
+				break
+			fi
+		done < <(aws ecr describe-images --repository-name "$repo" \
+			--query 'reverse(sort_by(imageDetails[?imageTags],&imagePushedAt))[:100].[imageTags[0],imageDigest]' \
+			--output json 2>/dev/null | jq -r '.[] | @tsv' || true)
+		if [ -z "$d" ]; then
+			d="$(aws ecr describe-images --repository-name "$repo" \
+				--query 'reverse(sort_by(imageDetails[?imageTags],&imagePushedAt))[0].imageDigest' \
+				--output json 2>/dev/null | tr -d '"' || true)"
+			echo "::warning title=$repo has no image built from an ancestor of $DEPLOY_SHA::fell back to the newest tagged digest ($d); the staleness check below decides"
+		fi
 		# A WARNING, not just a log line. Reusing a digest is correct when
 		# that tree genuinely did not change — but it also happens when the
 		# build that should have produced one was skipped or never ran, and
@@ -52,8 +78,8 @@ for repo in er-api er-web; do
 		# build that was skipped when it should not have been. The staleness
 		# REFUSE below is what separates those two; this annotation only has to
 		# stay visible.
-		echo "::warning title=$repo reused a stale digest::no image tagged $DEPLOY_SHA; rolled the newest digest in ECR instead ($d). Correct if that tree did not change in this commit — but if its build was skipped or failed, this deploy shipped older code than $DEPLOY_SHA."
-		echo "$repo: no image tagged $DEPLOY_SHA — REUSED newest digest $d"
+		echo "::warning title=$repo reused a stale digest::no image tagged $DEPLOY_SHA; rolled the newest digest built from its history instead ($d). Correct if that tree did not change in this commit — but if its build was skipped or failed, this deploy shipped older code than $DEPLOY_SHA."
+		echo "$repo: no image tagged $DEPLOY_SHA — REUSED newest ancestor-built digest $d"
 		echo "reused_${repo//-/_}=1" >> "$GITHUB_OUTPUT"
 
 		# REFUSE, rather than warn, when the tree that builds this image

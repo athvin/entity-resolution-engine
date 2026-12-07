@@ -60,7 +60,7 @@ These are not preferences. Each comes from the existing implementation, and the 
 
 | Constraint | Source | Consequence for infrastructure |
 |---|---|---|
-| `max_locks_per_transaction = 1024` | `docker/compose.yaml:47`, [frontend/dev/compose.yaml:40](../../../../frontend/dev/compose.yaml) — DuckLake's maintenance sweep drops every expired inlined-data table in one transaction, and the default of 64 fails it with "out of shared memory", poisoning the catalog connection | A cluster parameter group in prod; a `-c` flag on the pod in dev, exactly as both compose files already do |
+| `max_locks_per_transaction = 1024` | `docker/compose.yaml:47`, [frontend/dev/compose.yaml:40](../../../../frontend/dev/compose.yaml) — DuckLake's maintenance sweep drops every expired inlined-data table in one transaction, and the default of 64 fails it with "out of shared memory", poisoning the catalog connection | A `-c` flag on the pod in dev, exactly as both compose files already do. **Not** in prod: the shared lock table is `max_locks_per_transaction × max_connections`, and Aurora's 2,000 connections already give ~130K slots at the default 64 — more than 1024 × 100 locally. Overriding it on Serverless v2 pinned the idle floor at 2 ACU instead of 0.5 (#1573) |
 | `ERSERVER_MAINT_DSN` needs `CREATEDB`; one `CREATE DATABASE` per tenant | `tenant_db_name` at `server/src/erserver/provision.py:79` | Rules out Aurora Serverless v1 and DSQL. Serverless **v2** is fine. A dedicated `er_provisioner` role, never superuser |
 | Advisory locks are session-scoped (the dispatcher's `erserver.claim` leader lock, and the boot-time `erserver.ensure_schema` transaction lock) | `pg_advisory_lock`/`pg_advisory_xact_lock` in `rust/crates/er-server/src/pg.rs`. The per-run tenant writer lock this row once cited (`tenant_lock` in the deleted `src/er/lake/catalog.py`) is now the `jobs_one_active_per_dataset` partial unique index in `entities/job/entity.yaml` — §6.4's amendment below | No RDS Proxy or transaction-mode pooler between dispatcher and database. A dying pod releasing its lock is designed behaviour, not an accident |
 | The job queue and the tenant advisory lock are described as needing one Postgres cluster | [backend-design.md](../../er-server-control-plane/references/backend-design.md) §5; the lock citation was the deleted `src/er/lake/catalog.py` — see the row above for what replaced it | One Postgres *instance* per environment holding the control-plane DB and every tenant catalog DB. **Worth verifying** — PostgreSQL advisory locks are scoped per database, not per cluster, so this may be over-stated (§18.1). The design satisfies it either way |
@@ -114,6 +114,8 @@ One VPC per environment, `/16`, three availability zones, public and private sub
 **Prod, when it exists: internet-facing, behind WAF.** Customers arrive from the internet, so the boundary moves from network to WAF plus application auth. The non-negotiable rules are rate-based: the frontend exposes five unauthenticated paths — six once SSO lands, with [frontend-design.md](../../frontend-design-system/references/frontend-design.md) §2.4 adding `/api/auth/sso` — and three of them — `/api/auth/login`, `/api/auth/password-reset` (which also sends email), and `/api/invites` — accept unauthenticated writes with no in-app rate limiting anywhere today; the SSO start and callback routes join the rate-ruled set the day they exist. WAF rate rules scope to URI paths with thresholds down to 10 requests per window, at roughly $8/mo all-in.
 
 **`er-api` is on no load balancer in any environment.** Already true by construction, and it needs only to be kept true: the frontend defines zero `NEXT_PUBLIC_*` variables by stated policy, every browser call is same-origin to the BFF, and `ERSERVER_BASE_URL` lives in server-only modules. Only `er-web` gets an Ingress; erserver stays a ClusterIP service. One loose end to close while here: FastAPI serves `/docs`, `/redoc`, and `/openapi.json` unauthenticated by default and nothing disables them (§14.1) — harmless in-cluster, pointless to leave on.
+
+**The public API does not change that (#1527, owner decision 2026-12-03).** Customers call `https://api.<edge_domain>/v1/…`, and that hostname is served by the **web** target group: `envs/prod/edge.tf` forwards `/v1/*` on it (and 404s everything else there, and `/v1/*` on the apex), and the web app's `/v1/[...path]` route forwards only operations in the public OpenAPI contract, with the caller's own API key and never the operator token, to the ClusterIP er-server (`frontend/src/lib/bff/public-api.ts`). The rejected alternative was a target group on er-api's port 8000; it would have needed a NetworkPolicy and security-group hole and a second TargetGroupBinding in the blue/green deploy, and it would have ended this paragraph. The hostname lets that choice be revisited without moving the base URL customers code against. The API host has its own WAF rate rule (`rate-api`, 3,000 per address per 5 minutes).
 
 ## 5. Compute: EKS
 
@@ -345,7 +347,7 @@ The DuckLake catalog is the least ephemeral thing in the system (table definitio
 | Form | `postgres:16` StatefulSet, one per developer namespace | Aurora PostgreSQL 16 Serverless v2 |
 | Storage | 50 GiB gp3 PVC | Aurora storage |
 | Capacity | 1 vCPU / 2 GiB | 0.5 → 16 ACU |
-| `max_locks_per_transaction` | `-c` flag on the pod | `aws_rds_cluster_parameter_group.prod`, 1024; static, so it takes effect only after an instance reboot — and prod is single-instance, so that reboot is an outage, not a failover |
+| `max_locks_per_transaction` | `-c` flag on the pod | engine default (64). Aurora's `max_connections` sizes the shared lock table past what dev's 1024 buys; 1024 here held Serverless v2 at a 2 ACU floor (#1573). `aws_rds_cluster_parameter_group.prod` stays attached, empty |
 | Availability | single-AZ, pinned by its EBS volume | one Serverless v2 instance; storage is replicated across AZs, but there is no reader and so **no automatic failover** (#1096) |
 | Backups | none — prod is the system of record | 14-day PITR (owner confirmed in #553) |
 | Idle cost | **~$4/mo of EBS** | ~$50/mo |
@@ -551,8 +553,11 @@ er/{env}/{namespace}/erserver
    MAINT_DSN/TENANT_DSN_TEMPLATE — the Rust plane uses one DSN)
 er/{env}/{namespace}/erweb
   ERWEB_DATABASE_URL, ERWEB_SESSION_SECRET, ERWEB_CREDENTIAL_KEY, ANTHROPIC_API_KEY,
-  ERWEB_OIDC_{GOOGLE,MICROSOFT,SALESFORCE}_{CLIENT_ID,CLIENT_SECRET}   ← frontend-design §2.4
+  ERWEB_OIDC_GOOGLE_{CLIENT_ID,CLIENT_SECRET}   ← §9.4; added by hand, optional
 ```
+
+`ERWEB_PUBLIC_BASE_URL` is **not** a secret and is not in that list: it is the
+chart value `web.publicBaseUrl` (§9.4).
 
 ### 9.1 Rotation needs a restart, which `envFrom` does not give you
 
@@ -595,6 +600,67 @@ What changed is that the Python mailer was deleted with the rest of the Python s
 
 The cost is a dependency, not a credential: `aws-config` + `aws-sdk-sesv2` enter er-server's build graph. Both are pinned `default-features = false` to exclude aws-lc-rs (its `-sys` crate needs cmake the `rust:1-bookworm` build image lacks) and the SSO credential providers (which require Rust 1.88 and would silently raise the declared MSRV of 1.85). The consequence to know: `aws sso login` credentials do **not** work for a locally-run er-server, which is why dev uses `ER_MAIL_BACKEND=log`.
 
+### 9.4 Google sign-in: the OAuth client, its secret and the public origin
+
+Google sign-in (E31, #1396) is direct OIDC in the BFF, so it needs one thing
+Terraform cannot create and one thing the chart did not set.
+
+**The client is the owner's, not Terraform's.** The Google Cloud project
+"DupeZero" and its OAuth consent screen and clients are created by hand in the
+Google Cloud console by the owner (the dupezero.com Google Workspace admin) —
+there is no Google provider in `infra/terraform/`, and the consent screen's
+branding review is a human step with lead time. There are **two clients**, one
+for dev and one for prod, so rotating the dev secret can never break prod. Each
+is a *Web application* client with scopes `openid email profile` only.
+
+**Redirect URIs, registered exactly** — Google compares byte for byte and takes
+no wildcards:
+
+| Client | Redirect URI |
+|---|---|
+| prod | `https://dupezero.com/api/auth/sso/google/callback` |
+| dev | `http://localhost:3000/api/auth/sso/google/callback` (local `pnpm dev`, or a port-forward to a dev pod) |
+| dev | `https://<ns>.dev.dupezero.com/api/auth/sso/google/callback` — one per dev namespace with an Ingress, added when one is turned on |
+
+The app builds that URI from `ERWEB_PUBLIC_BASE_URL` and **never** from the
+request's Host header (`frontend/src/lib/auth/google-config.ts`), so a
+deployment with no configured origin simply has Google sign-in off.
+
+**The origin is a chart value.** `ERWEB_PUBLIC_BASE_URL` comes from the
+`er-platform.publicBaseUrl` helper: `web.publicBaseUrl` when set, else the
+Ingress host when the Ingress is on, else nothing. Prod sets
+`web.publicBaseUrl: https://dupezero.com` in `values-prod.yaml` because it has
+no Ingress — before #1397 the variable rendered only under `ingress.enabled`,
+so prod had no origin and its invite links were relative. `charts-check.py`
+renders all three cases. The dev `ci` namespace has no Ingress today, so it has
+no origin and no Google sign-in unless one is set for it.
+
+**The secret lives in Secrets Manager only** — never in git, a values file or
+CI. The two keys are merged into the existing `er/<env>/<ns>/erweb` entry by
+hand, because `envs/prod/secrets.tf` sets `ignore_changes = [secret_string]` on
+it (an apply would otherwise rotate the credential-sealing key, §9.1). ESO's
+`dataFrom.extract` turns every key into an environment variable, so the chart
+needs no change for them. Merge rather than overwrite, and never print a value:
+
+```sh
+id=er/prod/app/erweb
+aws secretsmanager get-secret-value --secret-id "$id" --query SecretString --output text \
+  | jq --arg id "$CLIENT_ID" --arg secret "$CLIENT_SECRET" \
+      '. + {ERWEB_OIDC_GOOGLE_CLIENT_ID: $id, ERWEB_OIDC_GOOGLE_CLIENT_SECRET: $secret}' \
+  | aws secretsmanager put-secret-value --secret-id "$id" --secret-string file:///dev/stdin
+```
+
+Both are optional to the app (`frontend/src/lib/env.ts`): absent or empty, the
+app boots with Google sign-in off. Verify presence **by name only**:
+`kubectl -n app exec deploy/web-api-<colour> -c er-web -- printenv | cut -d= -f1 | grep OIDC`.
+
+**Rotation.** Add a second secret on the client in the Google console, merge it
+in as above, wait for ESO's refresh (`externalSecrets.refreshInterval`), make sure
+the pod picked it up — the web-api Deployments carry the reloader annotation
+(§9.1), but no secret has rotated through it yet, so if the pod did not roll,
+`kubectl rollout restart` the live colour — confirm a sign-in works, then
+delete the old secret in the console. The client id does not change on a secret rotation.
+
 ## 10. Observability
 
 Container stdout reaches CloudWatch (a Fluent Bit DaemonSet, task 1.8), every Rust entry point installs a `tracing` subscriber that writes one structured JSON object per event to stderr, and **spans now leave the process**: `er-obs` exports them over OTLP to the collector, which fans out to CloudWatch and to a self-hosted OpenObserve (§10.5). Verified end to end against a real `run-all` — one trace carrying `job -> run -> stage -> statement` with per-statement durations, and a PII probe over the exported payload finding none of nine real fixture values.
@@ -603,11 +669,11 @@ Container stdout reaches CloudWatch (a Fluent Bit DaemonSet, task 1.8), every Ru
 
 Tenant, dataset, job and statement identity remain span/table attributes, never metric dimensions. Resource classes and stage labels are bounded at the emitter. Unknown values collapse to `other`, so a new task or malformed legacy row cannot create an unbounded series family.
 
-The chart enables `ER_OPERATIONAL_METRICS` only for dev/ci and prod/app. Separate developer databases do not publish into the shared operational series; their traces remain available. The `operational-observability` Terraform module defines the shared dev/ci operations dashboard and queue-backlog, snapshot-silence, OOM and eviction alarms. The dashboard distinguishes current gauges from interval counters and links to the tenant data-quality surface. Missing heartbeat data is a breach; quiet failure counters are not. The queue alarm uses the minimum simultaneous total over three five-minute periods, avoiding a false backlog formed by adding unrelated class peaks. Task counters can lose observations on process death; durable task rows remain the accounting authority. Production collector deployment and module wiring remain #944; a declared dev alarm is not production coverage.
+The chart enables `ER_OPERATIONAL_METRICS` only for dev/ci and prod/app. Separate developer databases do not publish into the shared operational series; their traces remain available. The `operational-observability` Terraform module defines the shared dev/ci operations dashboard and the snapshot-silence, queue-age, Pending-pod and attempt-failure alarms; queue backlog, OOM, eviction and spot interruptions are charts on that dashboard, not alarms (#1637). The module pages only through `page_topic_arn`, which prod sets to `er-alerts` and dev leaves null. The dashboard distinguishes current gauges from interval counters and links to the tenant data-quality surface. Missing heartbeat data is a breach; quiet failure counters are not. The queue-depth chart is the minimum simultaneous total, not a sum of unrelated class peaks. Task counters can lose observations on process death; durable task rows remain the accounting authority. Production wires the same module (#944).
 
-**Age alerts extend the snapshot surface (#1050).** `er.jobs.queue.oldest_age` is seconds since creation of the oldest currently queued job, including backoff. `er.pods.pending.oldest_age` is the maximum age since Kubernetes creation among current managed Pending pods; a launch intent without a Pod is not evidence. The executor reuses its namespace-scoped `PodApi` and managed selector for the observation, with a bounded LIST. Healthy empty snapshots emit zero; a failed LIST or a Pending pod missing its creation timestamp publishes no successful observation. A dispatcher restart does not reset the age because the source time belongs to Kubernetes.
+**Age alerts extend the snapshot surface (#1050).** `er.jobs.queue.oldest_age` is seconds since the oldest claimable job became due: `COALESCE(not_before, created_at)` over queued jobs that are due and held by neither their dataset's writer lock nor their org's concurrency cap (#1744). A purge's seven-day grace adds nothing until it ends, and a resumed job counts from its resume. A job held only by an unreleased remote attempt still counts, because a fence that outlives its job is reconciliation stuck. The queue-age alarm needs three consecutive breaching minutes: a job released from a hold shows its held time for one 30-second snapshot before the next claim, at most 5 seconds later, takes it. `er.pods.pending.oldest_age` is the maximum age since Kubernetes creation among current managed Pending pods; a launch intent without a Pod is not evidence. The executor reuses its namespace-scoped `PodApi` and managed selector for the observation, with a bounded LIST. Healthy empty snapshots emit zero; a failed LIST or a Pending pod missing its creation timestamp publishes no successful observation. A dispatcher restart does not reset the age because the source time belongs to Kubernetes.
 
-`er.ops.snapshots` (database) and `er.pods.snapshots` (Kubernetes) are independent health signals. Check the matching heartbeat before trusting an age gauge: a failed observation can leave the SDK exporting its last gauge value. The age alarms use second-valued maxima; missing/zero heartbeats breach their own alarms, while missing age data is not itself a threshold breach. Thresholds and SNS routing are pinned by the operational module's mock-provider tests. The dashboard shows both ages and both heartbeats. For a Pending alert inspect scheduling, image pulls, node capacity and account vCPU quotas; for queue age inspect dispatcher readiness, backoff and concurrency before changing capacity. These alarms do not enable the CUR cost model or establish production collector coverage.
+`er.ops.snapshots` (database) and `er.pods.snapshots` (Kubernetes) are independent health signals. Check the matching heartbeat before trusting an age gauge: a failed observation can leave the SDK exporting its last gauge value. The age alarms use second-valued maxima; missing/zero heartbeats breach their own alarms, while missing age data is not itself a threshold breach. Thresholds and SNS routing are pinned by the operational module's mock-provider tests. The dashboard shows both ages and both heartbeats. For a Pending alert inspect scheduling, image pulls, node capacity and account vCPU quotas; for queue age inspect dispatcher readiness, claim errors and unreleased remote attempts before changing capacity. These alarms do not enable the CUR cost model or establish production collector coverage.
 
 **OpenTelemetry to one collector** is the foundation, exporter swappable — the four system-specific reasons, and the one-collector-but-not-one-backend split, are in D-OTEL.
 

@@ -1,0 +1,7 @@
+kind: statement
+operation: read
+mode: full
+description: "A dataset's active bindings, oldest first."
+params:
+  - { name: dataset_id, type: varchar }
+returns: entity

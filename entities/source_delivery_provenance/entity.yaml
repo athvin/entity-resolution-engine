@@ -44,6 +44,10 @@ columns:
     type: varchar
     nullable: false
     description: "The sObject API name extracted (Lead, Contact, Account, …)."
+  - name: dataset_binding_id
+    type: varchar
+    references: { relation: dataset_bindings, column: id }
+    description: "The source binding whose schedule produced the extract (#1605); NULL for an extract queued by hand or by a schedule no binding owns."
   - name: delivery_sha256
     type: varchar
     nullable: false

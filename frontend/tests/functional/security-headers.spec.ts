@@ -59,9 +59,7 @@ test("the CSP ships report-only, with a reporting endpoint and no external origi
   const csp = headers["content-security-policy-report-only"];
   expect(csp, "CSP-Report-Only must be set").toBeDefined();
 
-  // Enforcing CSP must stay ABSENT until the nonce work lands; if it ever
-  // appears by accident, the static pages are the thing that breaks.
-  expect(headers["content-security-policy"]).toBeUndefined();
+  expect(headers["content-security-policy"]).toBe("frame-src 'none'; object-src 'none'");
 
   expect(csp).toContain("default-src 'self'");
   expect(csp).toContain("frame-ancestors 'none'");

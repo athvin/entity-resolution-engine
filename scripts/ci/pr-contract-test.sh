@@ -194,13 +194,62 @@ EOF
 # judge separately from the tick. This is the case the grouping exists for.
 got=$(loose <<EOF
 $PR_LEDGER_BEGIN
-- [x] **follow-ups** — everything deferred here is owned by
+- [x] **follow-ups** — deferred, and owned by
       ticket #810, filed before the merge
 $PR_LEDGER_END
 EOF
 )
 [ "$got" = 0 ] && ok 'a ticket on a continuation line still counts' ||
 	bad 'a ticket on a continuation line still counts' 0 "$got"
+
+# THE TEMPLATE'S OWN WORDS ARE NOT A DEFERRAL. Its follow-ups item reads "are
+# open for everything deferred here", so a word match flagged every ticked
+# `n/a` box — #1729, #1737 and #1739 were reported LOOSE-DEFER for saying
+# nothing was deferred (#1756). These are their lines, verbatim.
+for line in \
+	'n/a — nothing deferred.' \
+	'none deferred.' \
+	'n/a — nothing was deferred. One thing worth knowing: a resumed provisioning still issues a fresh admin key on each replay.'; do
+	got=$(loose <<EOF
+$PR_LEDGER_BEGIN
+- [x] **follow-ups** are open for everything deferred here — numbers: $line
+$PR_LEDGER_END
+EOF
+)
+	[ "$got" = 0 ] && ok "the template's follow-ups prose is not a deferral: ${line%%.*}" ||
+		bad "the template's follow-ups prose is not a deferral: ${line%%.*}" 0 "$got"
+done
+
+# ...while the annotation itself still is, wherever the box puts it: after the
+# template's prompt, in backticks on a continuation line, or straight after a
+# bold label.
+got=$(loose <<EOF
+$PR_LEDGER_BEGIN
+- [x] **follow-ups** are open for everything deferred here — numbers: deferred — no ticket yet
+$PR_LEDGER_END
+EOF
+)
+[ "$got" = 1 ] && ok 'a deferral after the template prompt, with no ticket, is LOOSE' ||
+	bad 'a deferral after the template prompt, with no ticket, is LOOSE' 1 "$got"
+
+got=$(loose <<EOF
+$PR_LEDGER_BEGIN
+- [x] **deploy** converged — proved by a line the running process emitted:
+      \`deferred — the cluster was unreachable\`
+$PR_LEDGER_END
+EOF
+)
+[ "$got" = 1 ] && ok 'a backticked deferral on a continuation line is LOOSE' ||
+	bad 'a backticked deferral on a continuation line is LOOSE' 1 "$got"
+
+got=$(loose <<EOF
+$PR_LEDGER_BEGIN
+- [x] **images** Deferred until the base image lands
+$PR_LEDGER_END
+EOF
+)
+[ "$got" = 1 ] && ok 'a deferral straight after the bold label is LOOSE' ||
+	bad 'a deferral straight after the bold label is LOOSE' 1 "$got"
 
 got=$(loose <<EOF
 $PR_LEDGER_BEGIN

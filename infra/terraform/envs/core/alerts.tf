@@ -80,6 +80,6 @@ resource "aws_sns_topic_policy" "alerts" {
 }
 
 output "alerts_topic_arn" {
-  description = "SNS topic every CloudWatch alarm in this account notifies. Consumed by envs/dev/alarms.tf."
+  description = "SNS topic the paging prod alarms notify. Dev alarms notify nothing (#1637)."
   value       = aws_sns_topic.alerts.arn
 }

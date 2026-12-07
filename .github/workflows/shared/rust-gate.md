@@ -71,7 +71,7 @@ steps:
     # later `main` build consumes. `sccache.tf` trusts
     # `repo:athvin/entity-resolution-engine:*`, so this is assumable from
     # `workflow_run` and `schedule` as well as from a pull request.
-    uses: aws-actions/configure-aws-credentials@61815dcd50bd041e203e49132bacad1fd04d2708 # v5.1.1
+    uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
     with:
       aws-region: us-east-2
       role-to-assume: arn:aws:iam::797781631727:role/er-ci-sccache-read
@@ -86,7 +86,7 @@ steps:
       # 10 GB per-repository Actions cache does not fit this workspace twice,
       # and an agent must not be able to evict the entry every PR depends on.
       save-if: false
-  - uses: taiki-e/install-action@68a389c788b2cd04016ce8c80ee23b80d2ab3d68 # v2.88.1
+  - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
     with:
       tool: cargo-deny
 ---

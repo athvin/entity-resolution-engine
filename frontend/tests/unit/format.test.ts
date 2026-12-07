@@ -121,6 +121,13 @@ describe("jobKindLabel", () => {
     expect(jobKindLabel("apply_corrections")).toBe("Apply decisions");
   });
 
+  it("names the kinds a schedule starts the way the Schedules screen does", () => {
+    expect(jobKindLabel("extract")).toBe("Salesforce pull");
+    expect(jobKindLabel("profile")).toBe("Data profile");
+    expect(jobKindLabel("lake_maintain")).toBe("Storage maintenance");
+    expect(jobKindLabel("deliver")).toBe("Result delivery");
+  });
+
   it("makes an unknown kind readable without inventing a name", () => {
     expect(jobKindLabel("rebuild_index")).toBe("Rebuild index");
     expect(jobKindLabel("___")).toBe("___");

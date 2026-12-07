@@ -141,6 +141,73 @@ const FIXUPS: &[(&str, Phase, Kind)] = &[
         // default name failed with a unique violation.
         Kind::Safe,
     ),
+    (
+        "0008_ai_usage_purposes",
+        Phase::AfterReconcile,
+        // Re-syncs `ai_usage_records.purpose`'s CHECK to the catalog's
+        // accepted values, which gained `source_analysis` (#1614). The
+        // reconciler compares neither CHECKs nor `accepted_values`, and the
+        // baseline only ADDs a CHECK when the column has none — so a store
+        // born on #1613's release keeps refusing the new purpose without this.
+        // Safe: it only widens the accepted set, and no release reads the
+        // constraint.
+        Kind::Safe,
+    ),
+    (
+        "0009_ai_usage_purposes_survivorship",
+        Phase::AfterReconcile,
+        // The same re-sync for `survivorship_suggest` (#1617). A new ledger
+        // name rather than re-running 0008: a store that already applied 0008
+        // never runs it again. Safe for 0008's reason.
+        Kind::Safe,
+    ),
+    (
+        "0010_publish_active_starter_configs",
+        Phase::AfterReconcile,
+        // Marks published the starter configs that auto-provisioning made
+        // ACTIVE but never published (#1671): it passed the org id where the
+        // dataset id belonged, so the publish matched no row. Safe: data-only,
+        // and it only makes a version's state agree with the dataset that
+        // already points at it. Every release reads the pointer, not the
+        // state, to choose a config, so no running code changes course.
+        Kind::Safe,
+    ),
+    (
+        "0011_ai_usage_purposes_config",
+        Phase::AfterReconcile,
+        // The same re-sync as 0008 for the config studio's assistants,
+        // `config_explain` and `config_author` (#1717). Safe for 0008's reason.
+        Kind::Safe,
+    ),
+    (
+        "0012_ai_usage_purposes_narrative",
+        Phase::AfterReconcile,
+        // The same re-sync for the profile narrative and enrichment,
+        // `profile_narrative` and `enrich` (#1718). Safe for 0008's reason.
+        Kind::Safe,
+    ),
+    (
+        "0013_drop_org_scoped_unique_keys",
+        Phase::AfterReconcile,
+        // The contract half of #1670. Drops `pair_labels_org_pair`,
+        // `s3_ingest_cursors_org_source` and `entity_links_org_pair_kind`: the
+        // org-scoped uniques that let a second dataset's row take the first's.
+        // A CONTRACT, not Safe like 0006/0007, because releases before the
+        // expand half named these indexes as their `ON CONFLICT` arbiter, so a
+        // pod of such a release fails every upsert once they are gone. The
+        // expand half (#1699, merged as 76306d09) re-pointed every upsert at
+        // the per-dataset uniques, and `after` is ITS catalog. Until a store
+        // has recorded that catalog, an older pod may still be serving.
+        //
+        // Also drops `s3_ingest_cursors_dataset`, a non-unique index on the
+        // exact columns of the new `s3_ingest_cursors_dataset_source` unique.
+        // Nothing names an index in a query, so no release relies on it, and
+        // its removal from the catalog is also what gives this release a
+        // catalog of its own to contract from.
+        Kind::Contract {
+            after: "e25bfd292b19ea03d2c44d74853fc2861bd7aa4b50b9c29ca9688c07603046c0",
+        },
+    ),
 ];
 
 /// May a contract fixup run, given the catalog versions this store has recorded?
@@ -253,6 +320,23 @@ async fn run_fixup(tx: &tokio_postgres::Transaction<'_>, name: &str) -> Result<(
             .await?;
             Ok(())
         }
+        "0008_ai_usage_purposes"
+        | "0009_ai_usage_purposes_survivorship"
+        | "0011_ai_usage_purposes_config"
+        | "0012_ai_usage_purposes_narrative" => {
+            resync_accepted_values(tx, "ai_usage_records", "purpose").await
+        }
+        "0010_publish_active_starter_configs" => publish_active_starter_configs(tx).await,
+        "0013_drop_org_scoped_unique_keys" => {
+            tx.batch_execute(
+                "DROP INDEX IF EXISTS public.pair_labels_org_pair;\n\
+                 DROP INDEX IF EXISTS public.s3_ingest_cursors_org_source;\n\
+                 DROP INDEX IF EXISTS public.entity_links_org_pair_kind;\n\
+                 DROP INDEX IF EXISTS public.s3_ingest_cursors_dataset;",
+            )
+            .await?;
+            Ok(())
+        }
         // Reaching this is a FIXUPS entry without a body — a bug in this
         // module, not in any database.
         other => unreachable!("fixup {other} is listed but has no body"),
@@ -301,6 +385,13 @@ const DATASET_SCOPED: &[(&str, bool)] = &[
     ("upsert_applies", true),
     ("lead_conversions", true),
     ("lead_conversion_applies", true),
+    // Shipped after the re-key (#1613), listed for the same aged-store reason.
+    ("ai_adjudications", true),
+    ("ai_usage_records", true),
+    // Shipped after the re-key (#1605), listed for the same aged-store reason.
+    ("dataset_bindings", true),
+    // Shipped after the re-key (#1607), listed for the same aged-store reason.
+    ("result_deliveries", true),
     ("jobs", false),
     ("task_instances", false),
 ];
@@ -492,6 +583,15 @@ pub(crate) async fn ensure_default_dataset_for(
         }
         None => "person",
     };
+    ensure_default_dataset_typed(client, org, entity_type).await
+}
+
+/// The ensure itself, with the entity type decided by the caller.
+async fn ensure_default_dataset_typed(
+    client: &impl tokio_postgres::GenericClient,
+    org: &OrgSeed,
+    entity_type: &str,
+) -> Result<(), SchemaError> {
     er_entities::dataset::create::ensure(
         client,
         &er_ids::new_v7(),
@@ -508,6 +608,27 @@ pub(crate) async fn ensure_default_dataset_for(
         &org.state,
     )
     .await?;
+    Ok(())
+}
+
+/// [`ensure_default_dataset_for`] by org name, born AS `entity_type` — the
+/// auto-provisioning entry (#1721). Provisioning converges the dataset before
+/// it publishes the starter as v1, so the active-config lookup would find
+/// nothing and answer `person` for every tenant; the caller knows the type of
+/// the starter it is about to publish and says so. ON CONFLICT DO NOTHING like
+/// every ensure: an existing default dataset keeps the type it was born with.
+pub(crate) async fn ensure_default_dataset_as(
+    client: &Client,
+    name: &str,
+    entity_type: &str,
+) -> Result<(), SchemaError> {
+    if let Some(org) = er_entities::org::read::by_name(client, name)
+        .await?
+        .into_iter()
+        .next()
+    {
+        ensure_default_dataset_typed(client, &OrgSeed::from(org), entity_type).await?;
+    }
     Ok(())
 }
 
@@ -574,6 +695,36 @@ async fn dataset_id_required(tx: &tokio_postgres::Transaction<'_>) -> Result<(),
     Ok(())
 }
 
+/// 0010: the starter configs auto-provisioning activated but never published
+/// (#1671) become what they always were in effect: published, tier `C`, as of
+/// when they were created, which is when the dataset began pointing at them.
+///
+/// The match is narrow on purpose. A version that is the dataset's ACTIVE one
+/// yet still `draft` with no `published_at` has exactly one origin: every
+/// other path that moves the pointer publishes the version in the same call
+/// (`pg::publish_config_version`). Any other draft is a real draft and is left
+/// alone.
+async fn publish_active_starter_configs(
+    tx: &tokio_postgres::Transaction<'_>,
+) -> Result<(), SchemaError> {
+    let fixed = tx
+        .execute(
+            "UPDATE public.config_versions cv
+             SET state = 'published', tier = coalesce(cv.tier, 'C'),
+                 published_at = cv.created_at, updated_at = now()
+             FROM public.datasets d
+             WHERE d.id = cv.dataset_id AND d.active_config_version = cv.version
+               AND cv.state = 'draft' AND cv.published_at IS NULL",
+            &[],
+        )
+        .await?;
+    tracing::info!(
+        er.rows = fixed,
+        "active starter configs that were never published are now published"
+    );
+    Ok(())
+}
+
 /// 0005: `tags.kind` arrived NOT NULL, and the differ reads a missing NOT NULL
 /// column as breaking regardless of its default — so the column is added here,
 /// before the reconcile that would otherwise refuse it. Postgres fills the
@@ -591,6 +742,61 @@ async fn tag_kind(tx: &tokio_postgres::Transaction<'_>) -> Result<(), SchemaErro
         "ALTER TABLE public.tags
          ADD COLUMN IF NOT EXISTS kind text NOT NULL DEFAULT 'user'",
     )
+    .await?;
+    Ok(())
+}
+
+/// Replace every single-column CHECK on `relation.column` with the one the
+/// compiled catalog declares for it.
+///
+/// Reads the values from the catalog rather than restating them, so the next
+/// widening is one new ledger name calling this again, with nothing to keep in
+/// step. Dropped by what Postgres recorded rather than by name, because the
+/// baseline's CHECK is unnamed and a store may carry it under either name the
+/// two DDL paths (inline at CREATE, or the `ADD CHECK` block) produce.
+async fn resync_accepted_values(
+    tx: &tokio_postgres::Transaction<'_>,
+    relation: &str,
+    column: &str,
+) -> Result<(), SchemaError> {
+    let catalog = er_entities::catalog::catalog();
+    let values = catalog
+        .entities()
+        .iter()
+        .find(|e| e.relation == relation)
+        .and_then(|e| e.columns.iter().find(|c| c.name == column))
+        .and_then(|c| c.accepted_values.clone())
+        .unwrap_or_else(|| {
+            // A fixup naming a column the catalog does not constrain is a bug
+            // in this module, not in any database.
+            unreachable!("{relation}.{column} declares no accepted_values")
+        });
+    let rows = tx
+        .query(
+            "SELECT c.conname FROM pg_constraint c
+             JOIN pg_class rel ON rel.oid = c.conrelid
+             JOIN pg_namespace nsp ON nsp.oid = rel.relnamespace
+             JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1]
+             WHERE nsp.nspname = 'public' AND rel.relname = $1 AND c.contype = 'c'
+               AND cardinality(c.conkey) = 1 AND a.attname = $2",
+            &[&relation, &column],
+        )
+        .await?;
+    for row in rows {
+        let name: String = row.get(0);
+        tx.batch_execute(&format!(
+            "ALTER TABLE public.{relation} DROP CONSTRAINT IF EXISTS \"{name}\""
+        ))
+        .await?;
+    }
+    let set = values
+        .iter()
+        .map(|v| format!("'{}'", v.replace('\'', "''")))
+        .collect::<Vec<_>>()
+        .join(", ");
+    tx.batch_execute(&format!(
+        "ALTER TABLE public.{relation} ADD CHECK ({column} IN ({set}))"
+    ))
     .await?;
     Ok(())
 }
@@ -759,7 +965,18 @@ mod tests {
         // their INSERTs. 0006 drops an org-wide unique the per-dataset one
         // replaces — Safe because it only loosens, and no release relied on it.
         // 0007 does the same for matching_models' two org-scoped uniques
-        // (#1444): every model statement was already dataset-scoped.
+        // (#1444): every model statement was already dataset-scoped. 0008
+        // widens `ai_usage_records.purpose`'s CHECK (#1614) — Safe because a
+        // wider accepted set refuses nothing an older release writes. 0009 is
+        // the same widening for `survivorship_suggest` (#1617). 0010 publishes
+        // the active starter configs auto-provisioning never published (#1671)
+        // — Safe because it is data-only and every release picks a config by
+        // the dataset's pointer, not by the version's state. 0011 is the purpose
+        // widening for the config assistants (#1717), and 0012 for the
+        // narrative and enrichment (#1718). 0013 drops the
+        // org-scoped uniques the per-dataset ones replaced (#1670) — a
+        // Contract, gated on the expand half's catalog, because releases
+        // before it named them as their ON CONFLICT arbiter.
         let kinds: Vec<&str> = super::FIXUPS
             .iter()
             .map(|(_, _, k)| match k {
@@ -770,7 +987,10 @@ mod tests {
             .collect();
         assert_eq!(
             kinds,
-            vec!["safe", "ungated", "contract", "safe", "safe", "safe"]
+            vec![
+                "safe", "ungated", "contract", "safe", "safe", "safe", "safe", "safe", "safe",
+                "safe", "safe", "contract"
+            ]
         );
     }
 

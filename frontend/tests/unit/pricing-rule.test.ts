@@ -25,12 +25,6 @@ const ROOT = join(__dirname, "..", "..");
  */
 const EXCEPTIONS: readonly { file: string; phrase: string; reason: string }[] = [
   {
-    file: "src/app/(marketing)/legal/terms/page.tsx",
-    phrase: "priced per Salesforce org",
-    reason:
-      "Legal text: the owner has it reviewed rather than edited here (pricing-consistency-audit.md).",
-  },
-  {
     file: "src/lib/pricing/savings.ts",
     phrase: "cost per user",
     reason: "The ROI estimate's input: the visitor's own staff cost, not DupeZero's price.",

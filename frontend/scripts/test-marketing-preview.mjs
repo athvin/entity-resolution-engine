@@ -30,6 +30,13 @@ for (const file of files) {
 }
 assert.match(await readFile(resolve(root, "_headers"), "utf8"), /X-Robots-Tag: noindex, nofollow/);
 assert.match(await readFile(resolve(root, "robots.txt"), "utf8"), /Disallow: \//);
+assert.match(
+  await readFile(resolve(root, "_redirects"), "utf8"),
+  /^\/api\/openapi https:\/\/dupezero\.com\/api\/openapi 302$/m,
+);
+for (const asset of ["favicon.ico", "opengraph-image.png"]) {
+  assert((await stat(resolve(root, asset))).size > 0, `Missing preview asset: ${asset}`);
+}
 const mime = {
   ".html": "text/html",
   ".js": "text/javascript",
@@ -69,14 +76,25 @@ const origin = `http://127.0.0.1:${server.address().port}`;
 let browser;
 try {
   browser = await chromium.launch();
-  const page = await browser.newPage();
-  page.setDefaultTimeout(15_000);
   const errors = [];
-  page.on("pageerror", (error) => errors.push(error.message));
-  page.on("response", (response) => {
-    if (response.status() >= 400) errors.push(`${response.status()} ${response.url()}`);
-  });
+  const external = new Set();
+  async function openPage() {
+    const page = await browser.newPage();
+    page.setDefaultTimeout(15_000);
+    page.on("request", (request) => {
+      const url = new URL(request.url());
+      if (["http:", "https:"].includes(url.protocol) && url.origin !== origin) {
+        external.add(url.origin);
+      }
+    });
+    page.on("pageerror", (error) => errors.push(error.message));
+    page.on("response", (response) => {
+      if (response.status() >= 400) errors.push(`${response.status()} ${response.url()}`);
+    });
+    return page;
+  }
   for (const route of routes) {
+    const page = await openPage();
     console.log(`Checking ${route}`);
     const response = await page.goto(origin + route);
     assert.equal(response.status(), 200, route);
@@ -96,8 +114,20 @@ try {
       .evaluateAll((images) =>
         images.filter((img) => !img.complete || img.naturalWidth === 0).map((img) => img.src),
       );
+    assert.equal(
+      await page.locator("img:not([alt])").count(),
+      0,
+      `Missing image alternative: ${route}`,
+    );
+    assert.equal(
+      await page.locator("iframe, embed, object").count(),
+      0,
+      `Unexpected embed: ${route}`,
+    );
     assert.deepEqual(brokenImages, [], `Broken images: ${route}`);
+    await page.close();
   }
+  const page = await openPage();
   await page.goto(origin);
   await page.waitForLoadState("networkidle");
   await page.evaluate(() => {
@@ -129,6 +159,7 @@ try {
   for (const path of ["/api/health", "/login", "/app", "/admin"]) {
     assert.equal((await fetch(origin + path)).status, 404, `App route exposed: ${path}`);
   }
+  assert.deepEqual([...external], [], "Unexpected third-party request");
   assert.deepEqual(errors, [], "Browser errors or missing assets");
   console.log(
     `Verified ${routes.length} static marketing routes, assets, dark theme and client navigation.`,

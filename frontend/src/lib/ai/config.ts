@@ -1,6 +1,7 @@
 import "server-only";
 import { eq } from "drizzle-orm";
 
+import { forward, type EffectiveOrgAccess } from "@/lib/bff/proxy";
 import { db, schema } from "@/lib/db";
 import { open, seal } from "@/lib/db/crypto";
 import { env } from "@/lib/env";
@@ -21,6 +22,88 @@ import {
  * being used as a model key, and the reverse holds too.
  */
 const VAULT_ROLE = "ai";
+
+/**
+ * Where the org's AI switch lives (#1613).
+ *
+ * **er-server owns the switch and the model; this app owns only the key.** An
+ * AI decision made after a scheduled run happens in er-server with nobody
+ * signed in, and it must read the same row a person's request does — so
+ * `enabled: false` stops every AI path from one place. The bring-your-own key
+ * stays sealed here until er-server can seal keys of its own; er-server only
+ * learns that the org HAS one (`own_key`), because unattended work runs on
+ * the deployment key and an org with its own is not run unattended.
+ *
+ * `erweb.org_ai_settings` keeps `enabled`/`model` written in step, so a
+ * rollback to a release that reads them finds the current choice.
+ */
+interface ServerAiSettings {
+  enabled: boolean;
+  model: string | null;
+  own_key: boolean;
+  configured: boolean;
+  updated_by: string | null;
+  updated_at: string | null;
+}
+
+function settingsPath(access: EffectiveOrgAccess): string {
+  return `/v1/orgs/${access.org}/ai-settings`;
+}
+
+async function readServer(access: EffectiveOrgAccess): Promise<ServerAiSettings> {
+  return forward<ServerAiSettings>(access, settingsPath(access));
+}
+
+async function writeServer(
+  access: EffectiveOrgAccess,
+  body: { enabled: boolean; model: string | null; own_key: boolean },
+): Promise<ServerAiSettings> {
+  return forward<ServerAiSettings>(access, settingsPath(access), {
+    method: "PUT",
+    role: "admin",
+    body,
+  });
+}
+
+/**
+ * er-server's row, copying this app's older row across the first time it is
+ * missing there.
+ *
+ * Before #1613 the choice lived only in `erweb.org_ai_settings`. An org that
+ * switched AI off there must not read as "inherited, on" to the job that
+ * decides review pairs, so the first read that finds er-server unconfigured
+ * and a row here writes the row's choice up. That write is the app restoring
+ * the org admin's own earlier choice, not the caller's, which is why it goes
+ * as the org's admin service key whatever role is reading. A failed copy
+ * degrades to this app's row for the decision at hand, and is retried on the
+ * next read.
+ */
+async function serverSettings(
+  access: EffectiveOrgAccess,
+  row: StoredRow,
+): Promise<ServerAiSettings | null> {
+  const server = await readServer(access);
+  if (server.configured || row === null) return server;
+  try {
+    return await writeServer(
+      { ...access, role: "admin" },
+      { enabled: row.enabled, model: row.model, own_key: row.ciphertext !== null },
+    );
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The switch and model in force, for `resolveAi`: er-server's row when the org
+ * has chosen, else this app's row, else null (inherit).
+ */
+function effective(server: ServerAiSettings | null, row: StoredRow): AiSettingsRow | null {
+  if (server?.configured) {
+    return { enabled: server.enabled, model: server.model, hasKey: row?.ciphertext != null };
+  }
+  return asSettings(row);
+}
 
 /** What the settings surface may know. Deliberately has no `apiKey` field. */
 export interface AiSettingsView {
@@ -82,13 +165,27 @@ function asSettings(row: StoredRow): AiSettingsRow | null {
     : { enabled: row.enabled, model: row.model, hasKey: row.ciphertext !== null };
 }
 
+/**
+ * An organization's own model key, opened, or null when it has none (or it
+ * will not open). For the public API's AI operations (#1618): a caller there
+ * has an API key, not a session, so there is no `EffectiveOrgAccess` to
+ * resolve through — and none is needed, because er-server decides whether to
+ * use the key (only for an org it records as bringing its own) after its own
+ * auth has matched the caller to the org. A key handed over for a request the
+ * server then refuses is never spent and never echoed.
+ */
+export async function sealedOrgKey(org: string): Promise<string | null> {
+  return decrypt(org, await readRow(org));
+}
+
 /** The effective configuration for one call, or why there isn't one. */
 export async function resolveAiConfig(
-  org: string,
+  access: EffectiveOrgAccess,
   purpose: AiPurpose,
 ): Promise<AiResolved | AiUnavailable> {
-  const row = await readRow(org);
-  return resolveAi(asSettings(row), decrypt(org, row), deployment(), purpose);
+  const row = await readRow(access.org);
+  const server = await serverSettings(access, row);
+  return resolveAi(effective(server, row), decrypt(access.org, row), deployment(), purpose);
 }
 
 /**
@@ -102,16 +199,17 @@ export async function resolveAiConfig(
  * tenant's own stored key is what the call will really use.
  */
 export async function previewAiConfig(
-  org: string,
+  access: EffectiveOrgAccess,
   write: AiSettingsWrite,
   purpose: AiPurpose,
 ): Promise<AiResolved | AiUnavailable> {
-  const row = await readRow(org);
-  const storedKey = decrypt(org, row);
+  const row = await readRow(access.org);
+  const current = effective(await serverSettings(access, row), row);
+  const storedKey = decrypt(access.org, row);
   const key = write.apiKey === undefined ? storedKey : write.apiKey;
   const merged: AiSettingsRow = {
     enabled: write.enabled,
-    model: write.model === undefined ? (row?.model ?? null) : write.model,
+    model: write.model === undefined ? (current?.model ?? null) : write.model,
     hasKey: key !== null,
   };
   return resolveAi(merged, key, deployment(), purpose);
@@ -129,18 +227,21 @@ function deployment() {
 
 /** The settings surface's read. Resolves the no-row case so the UI shows the
  * state that is actually in force rather than an empty form. */
-export async function readAiSettings(org: string): Promise<AiSettingsView> {
-  const row = await readRow(org);
+export async function readAiSettings(access: EffectiveOrgAccess): Promise<AiSettingsView> {
+  const row = await readRow(access.org);
+  const server = await serverSettings(access, row);
+  const settings = effective(server, row);
   const deploymentHasKey = (env().ANTHROPIC_API_KEY ?? "") !== "";
+  const chosen = server?.configured === true;
   return {
-    enabled: row?.enabled ?? deploymentHasKey,
-    model: row?.model ?? null,
+    enabled: settings?.enabled ?? deploymentHasKey,
+    model: settings?.model ?? null,
     key_set: row?.ciphertext != null,
     key_set_at: row?.keySetAt?.toISOString() ?? null,
-    configured: row !== null,
-    updated_by: row?.updatedBy ?? null,
+    configured: settings !== null,
+    updated_by: (chosen ? server.updated_by : null) ?? row?.updatedBy ?? null,
     // No `?.` after `updatedAt`: the column is NOT NULL, unlike `keySetAt`.
-    updated_at: row?.updatedAt.toISOString() ?? null,
+    updated_at: (chosen ? server.updated_at : null) ?? row?.updatedAt.toISOString() ?? null,
     deployment_has_key: deploymentHasKey,
   };
 }
@@ -162,12 +263,14 @@ export interface AiSettingsWrite {
  * time an admin flipped the toggle.
  */
 export async function writeAiSettings(
-  org: string,
+  access: EffectiveOrgAccess,
   by: string,
   write: AiSettingsWrite,
 ): Promise<void> {
+  const org = access.org;
   const database = await db();
   const existing = await readRow(org);
+  const current = effective(await serverSettings(access, existing), existing);
 
   let ciphertext = existing?.ciphertext ?? null;
   let nonce = existing?.nonce ?? null;
@@ -183,7 +286,7 @@ export async function writeAiSettings(
     keySetAt = new Date();
   }
 
-  const model = write.model === undefined ? (existing?.model ?? null) : write.model;
+  const model = write.model === undefined ? (current?.model ?? null) : write.model;
   const values = {
     org,
     enabled: write.enabled,
@@ -198,4 +301,7 @@ export async function writeAiSettings(
     .insert(schema.orgAiSettings)
     .values(values)
     .onConflictDoUpdate({ target: schema.orgAiSettings.org, set: values });
+  // The key first, then the switch: a failure here surfaces as a failed save
+  // the admin retries, and the key write above is idempotent.
+  await writeServer(access, { enabled: write.enabled, model, own_key: ciphertext !== null });
 }

@@ -461,10 +461,10 @@ pub(crate) async fn aws_mail_config() -> aws_config::SdkConfig {
             aws_smithy_http_client::tls::rustls_provider::CryptoMode::Ring,
         ))
         .build_https();
-    aws_config::defaults(aws_config::BehaviorVersion::latest())
-        .http_client(http)
-        .load()
-        .await
+    let loader = aws_config::defaults(aws_config::BehaviorVersion::latest()).http_client(http);
+    // Keep the SDK configuration future on the heap: the SDK grew it past
+    // Clippy's large-future threshold in the executor paths (#1746).
+    Box::pin(loader.load()).await
 }
 
 fn ses_request(

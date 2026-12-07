@@ -9,7 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { effectiveRole, useJobs, useRuns, useSession, type RunRow } from "@/lib/query/hooks";
-import { RUN_OPEN_TYPES, RunMorph } from "@/components/runs/run-morph";
+import { RunMorph, runOpenLink } from "@/components/runs/run-morph";
 import { useSubmitJob } from "@/lib/query/steward";
 import { JobRail } from "./pipeline-rail";
 import { RunCost } from "./run-cost";
@@ -18,8 +18,7 @@ import { jobKindLabel, RUN_KINDS } from "@/lib/domain/run-kinds";
 import { JobStateChip } from "@/components/ui/status-chip";
 import { PageHeader } from "@/components/ui/page-header";
 import { useDatasetSlug } from "@/lib/use-dataset-slug";
-
-const ROLE_RANK = { viewer: 0, steward: 1, admin: 2 } as const;
+import { ROLE_RANK } from "@/lib/domain/roles";
 
 const ACTIVE = new Set(["queued", "dispatching", "running", "retrying", "canceling"]);
 
@@ -173,11 +172,11 @@ export function RunsContent({ org }: { org: string }) {
       )}
 
       {activeJob && (
-        // Opens into the run page's header (#1351): a typed link, so this is
+        // Opens into the run page's header (#1351): a watch link, so this is
         // the one way onto that page that morphs.
         <Link
           href={`/${org}/${ds}/runs/${activeJob.id}`}
-          transitionTypes={RUN_OPEN_TYPES}
+          {...runOpenLink(activeJob.id)}
           data-testid="active-job-link"
         >
           <RunMorph jobId={activeJob.id}>
@@ -197,7 +196,7 @@ export function RunsContent({ org }: { org: string }) {
 
       {isSteward && <RunCost org={org} />}
 
-      <Card data-testid="jobs-table">
+      <Card data-testid="jobs-table" data-tour="run-status">
         <CardHeader className="p-4 pb-1 lg:p-6 lg:pb-2">
           <CardTitle className="text-muted-foreground text-xs font-medium tracking-wide uppercase">
             Jobs
@@ -250,7 +249,7 @@ export function RunsContent({ org }: { org: string }) {
         </CardContent>
       </Card>
 
-      <Card data-testid="runs-table">
+      <Card data-testid="runs-table" data-tour="latest-run">
         <CardHeader className="p-4 pb-1 lg:p-6 lg:pb-2">
           <CardTitle className="text-muted-foreground text-xs font-medium tracking-wide uppercase">
             Run history (lake)

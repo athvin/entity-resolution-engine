@@ -17,7 +17,7 @@ export const FAQ_ITEMS: readonly FaqItem[] = [
   },
   {
     q: "What happens to my data once it is deduplicated?",
-    a: "DupeZero writes the clean records back to the systems they came from, so your Salesforce org and your other connected systems all hold the same deduplicated data. Every golden record also keeps the history of how it was formed.",
+    a: "DupeZero writes them back into your Salesforce org, each merge or update previewed, approved, and recorded in a journal that can undo it. Your other systems take golden records as CSV downloads and hear about changes by signed webhook. Every golden record also keeps the history of how it was formed.",
     link: { href: "/product#how-it-works", label: "How it works" },
   },
   {
@@ -26,7 +26,7 @@ export const FAQ_ITEMS: readonly FaqItem[] = [
   },
   {
     q: "Will it merge records without asking?",
-    a: "Only above the confidence score you set. Pairs in the band below it wait in a review queue for a person, and pairs under that band stay separate.",
+    a: "Pairs above your automatic merge threshold can merge without a person reviewing them. Pairs in the review band normally wait for a reviewer. If you enable automatic AI decisions for a dataset, AI can decide eligible pairs there too.",
     link: { href: "/features/review", label: "How review works" },
   },
   {
@@ -44,21 +44,21 @@ export const FAQ_ITEMS: readonly FaqItem[] = [
   },
   {
     q: "Do you use AI?",
-    a: "Only if your organisation turns it on. AI can suggest how to map a file's columns and recommend a decision on a review pair, with its reasons. It never acts by itself, and you can use your own AI provider key.",
+    a: "Only if your organisation turns it on. AI can suggest how to map a file's columns and recommend a decision on a review pair, with its reasons. You can also let AI decide the uncertain pairs it is sure about, dataset by dataset, at a confidence you set. Each decision is marked as the AI's, shows its reasons, and can be undone, and turning AI off for your organisation stops it. Those decisions run on DupeZero's own AI key, so ask us to switch them on; your own AI provider key, if you use one, serves recommendations and suggestions.",
   },
   {
     q: "Who can see and change our data?",
-    a: "Only members of your organisation, by role. Viewers can read, stewards can review and correct, and admins can change the rules and manage members.",
+    a: "Workspace roles control member access. Viewers can read, stewards can review and correct, and admins can change the rules and manage members. A DupeZero platform administrator can also enter a workspace under a time-limited role. Starting that access creates an audit entry.",
     link: { href: "/security", label: "Security and data handling" },
   },
   {
     q: "How is pricing worked out?",
-    a: "Pricing is based on the total number of records you connect, added together across every system, in tiers by record count. Every tier has every feature and unlimited users. The pricing page has the tiers and a calculator.",
+    a: "Pricing is based on the total number of records you connect, added together across every system, in tiers by record count. Paid tiers include all product features and unlimited users. The pricing page has the tiers and a calculator.",
     link: { href: "/pricing", label: "See pricing" },
   },
   {
     q: "Do I pay more for connecting more systems?",
-    a: "No. Standard connectors are included at no extra charge, and the number of systems, connectors, orgs or users never changes the price. Records from every system you connect are added together, and that total sets your tier. Records in free sandbox or test environments do not count. Integration work built for your own system is a separate project; contact us for a quote.",
+    a: "No. Standard connectors are included at no extra charge, and the number of systems, connectors, orgs or users never changes the price. Records from every system you connect are added together, and that total sets your tier. Integration work built for your own system is a separate project; contact us for a quote.",
     link: { href: "/pricing", label: "See pricing" },
   },
   {

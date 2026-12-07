@@ -30,6 +30,7 @@ impl ColumnRule for ColumnIsEmpty {
             conforming: P001_GOOD,
             violating: P001_BAD,
             severity: Severity::Warning,
+            blocks: false,
         }
     }
 
@@ -97,6 +98,7 @@ impl ColumnRule for ColumnIsMostlyEmpty {
             conforming: P002_GOOD,
             violating: P002_BAD,
             severity: Severity::Warning,
+            blocks: false,
         }
     }
 

@@ -272,11 +272,13 @@ export function ReviewInbox({ org, isSteward }: { org: string; isSteward: boolea
   });
   // Constant for a snapshot, so the first page is the answer.
   const unscoredHidden = inbox.data?.pages[0]?.unscored_hidden ?? 0;
-  const resolve = useResolveReview(org, ds);
   const bulk = useBulkResolve(org, ds);
   const [cursor, setCursor] = useState(0);
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
   const [lastResult, setLastResult] = useState<{ applyJob: string | null } | null>(null);
+  const resolve = useResolveReview(org, ds, () => {
+    setLastResult({ applyJob: null });
+  });
   const [selectingAll, setSelectingAll] = useState<number | null>(null);
   const [selectionNote, setSelectionNote] = useState<string | null>(null);
   const [pendingBulk, setPendingBulk] = useState<Resolution | null>(null);
@@ -387,14 +389,7 @@ export function ReviewInbox({ org, isSteward }: { org: string; isSteward: boolea
       // button carrying the attribute as well would count one press twice.
       // After the early return, so a disabled-path press records nothing.
       recordAction(REVIEW_ACTIONS[resolution], source);
-      resolve.mutate(
-        { reviewId: active.id, resolution },
-        {
-          onSuccess: () => {
-            setLastResult({ applyJob: null });
-          },
-        },
-      );
+      resolve.mutate({ reviewId: active.id, resolution });
       setCursor((position) => Math.max(0, Math.min(position, rows.length - 2)));
     },
     [active, isSteward, resolve, rows.length],
@@ -485,6 +480,7 @@ export function ReviewInbox({ org, isSteward }: { org: string; isSteward: boolea
           <CardContent
             className="text-muted-foreground flex flex-col items-center gap-3 p-12 text-center text-sm"
             data-testid="inbox-empty"
+            data-tour="review-queue"
           >
             <span
               key={emptiedSeen}
@@ -842,8 +838,13 @@ export function ReviewInbox({ org, isSteward }: { org: string; isSteward: boolea
         )}
       </div>
 
-      {/* Mobile: one swipeable card + the accessible button bar. */}
-      <div className="flex min-h-0 flex-1 flex-col gap-3 lg:hidden">
+      {/* Mobile: one swipeable card + the accessible button bar. It is the
+          phone's decision panel, so it carries the same tour anchor; only the
+          rendered one is ever pointed at. */}
+      <div
+        className="flex min-h-0 flex-1 flex-col gap-3 lg:hidden"
+        data-tour={active ? "review-decision" : undefined}
+      >
         {active && (
           <>
             <SwipeCard key={active.id} org={org} review={active} onResolve={act} />

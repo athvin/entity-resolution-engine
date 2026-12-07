@@ -61,6 +61,30 @@ export const RULES = [
       "UNAUTHENTICATED_DIRS beside csp-report, which genuinely has no session.",
   },
   {
+    // The public API's door (#1527). Not a session route: the caller's API key
+    // is the credential, verified by er-server, and the guard here is the
+    // contract allowlist — only operations in openapi.public.json are
+    // forwarded, with the caller's own key and never the operator token.
+    dir: path.join("src", "app", "v1"),
+    required: "forwardPublicApi",
+    hint:
+      "Route every handler through forwardPublicApi(request) " +
+      "(src/lib/bff/public-api.ts). It refuses any operation outside the public " +
+      "contract and any request without a bearer key, and never attaches the " +
+      "operator token.",
+  },
+  {
+    // The signed-in user's own state (#1404's first-run state). Keyed by the
+    // session's user id, so there is nobody else's row to reach; a handler
+    // that takes an org also checks the session's membership of it.
+    dir: path.join("src", "app", "api", "me"),
+    required: "requireIdentity",
+    hint:
+      "Call requireIdentity() first, and key every read and write by " +
+      "identity.user.id. Anything scoped to an org must also check the " +
+      "session holds a membership of it, answering 404 when it does not.",
+  },
+  {
     dir: path.join("src", "app", "api", "impersonation"),
     // EITHER guard. Starting an impersonation is a super-admin act; ENDING one
     // needs only that you are the person inside it, so a plain identity check
@@ -88,6 +112,7 @@ const UNAUTHENTICATED_DIRS = {
   contact: "public inquiry intake validates the submission and resolves a fixed recipient",
   auth: "login, logout and password reset — how a session is obtained in the first place",
   invites: "the token in the URL is the credential; a session does not exist yet",
+  "site-analytics": "accepts only a consented, same-origin count of a known public page",
   "csp-report": "the browser posts these with no credentials, and the pre-login ones matter most",
   widget: "O11's embeddable widget: a signed, record-scoped, expiring token is the credential",
   openapi:

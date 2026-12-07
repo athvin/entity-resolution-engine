@@ -2,6 +2,8 @@ import "server-only";
 import { NextResponse } from "next/server";
 
 import { identityFromCookies, type Identity, type Membership } from "@/lib/auth/session";
+import { ROLE_RANK } from "@/lib/domain/roles";
+import { allowsAnalytics } from "@/lib/site/privacy-choices";
 import type { BffError, BffErrorCode } from "./errors";
 import { upstreamFetch } from "./upstream";
 
@@ -9,8 +11,6 @@ import { upstreamFetch } from "./upstream";
  * The heart of the BFF: session → effective identity → credential → typed
  * fetch to erserver → the shared error envelope. Route handlers stay thin.
  */
-
-const ROLE_RANK: Record<Membership["role"], number> = { viewer: 0, steward: 1, admin: 2 };
 
 /**
  * The shape erserver mints an org name in — enforced on the provisioning path by
@@ -191,6 +191,10 @@ function mapUpstreamError(status: number, detail: string): BffFailure {
     401: ["internal", 502], // our stored credential was rejected — a BFF fault, not the user's
     403: ["forbidden", 403],
     404: ["not_found", 404],
+    // The org's record allowance and its soft buffer are used. A customer
+    // state with its own remedy (raise the allowance), never a BFF fault: it
+    // used to fall through to 502 "internal" (#1522).
+    402: ["allowance_reached", 402],
     409: [conflictCode(detail), 409],
     413: ["payload_too_large", 413],
     422: ["validation", 422],
@@ -207,6 +211,8 @@ export interface ForwardOptions {
   searchParams?: URLSearchParams;
   body?: unknown;
   idempotencyKey?: string;
+  /** An org's own model key for an er-server AI route (`UpstreamCall.aiKey`). */
+  aiKey?: string | undefined;
 }
 
 /** Call erserver as the effective identity; returns the raw `Response` once the
@@ -235,6 +241,7 @@ async function rawFetch(
       json: options.body,
       idempotencyKey: options.idempotencyKey,
       actingUser: access.identity.user.email,
+      aiKey: options.aiKey,
     });
   } catch {
     throw new BffFailure(502, "internal", "the control plane is unreachable");
@@ -358,7 +365,9 @@ export async function respond(run: () => Promise<NextResponse>): Promise<NextRes
   const { ACTION_HEADER, isUiAction } = await import("@/lib/telemetry/actions");
   const claimed = requestHeaders.get(ACTION_HEADER);
   const context =
-    claimed !== null && isUiAction(claimed) ? { ...resolved, action: claimed } : resolved;
+    claimed !== null && isUiAction(claimed) && allowsAnalytics(requestHeaders.get("cookie") ?? "")
+      ? { ...resolved, action: claimed }
+      : resolved;
 
   return withRequestContext(context, async () => {
     try {

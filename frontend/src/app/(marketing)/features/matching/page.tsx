@@ -1,3 +1,5 @@
+import Link from "next/link";
+
 import {
   Bullets,
   CardGrid,
@@ -10,6 +12,7 @@ import {
   Related,
   Section,
 } from "@/components/marketing/pages/page-kit";
+import { MappingDesk } from "@/components/marketing/scene/mapping-desk";
 import { MatchingStage } from "@/components/marketing/scene/matching-stage";
 import { SceneBeats, ScrollScene } from "@/components/marketing/scene/scroll-scene";
 import { TryAPair } from "@/components/marketing/scene/try-a-pair";
@@ -20,7 +23,7 @@ export const metadata = pageMetadata({
   path: "/features/matching",
   title: "Matching",
   description:
-    "How DupeZero decides two records are the same person or company: value cleanup, configurable comparisons, hard rules, and a model trained on your data.",
+    "How DupeZero turns rows into one record per person or company: map a source by hand or with AI's analysis, checked against the dataset's grain, then value cleanup, configurable comparisons, hard rules, and a model trained on your data.",
 });
 
 /**
@@ -33,8 +36,9 @@ const SCORED_BEATS = [
     title: "Clean the values first.",
     body: (
       <>
-        Emails lose their capitals and plus tags, phone numbers take one international format, and a
-        legal suffix you chose to ignore is dropped. The originals stay.{" "}
+        A website becomes its domain, emails lose their capitals and plus tags, US and Canadian
+        phone numbers take one format, and a legal suffix you chose to ignore is dropped. The
+        originals stay.{" "}
         <a className="story-text-link" href="#cleanup">
           How values are cleaned
         </a>
@@ -56,8 +60,8 @@ const SCORED_BEATS = [
     title: "Settle the rules before the score.",
     body: (
       <>
-        A rule no score can override is checked first. This one keeps records with different account
-        IDs apart; here it does not apply.{" "}
+        A rule no score can override is checked first. This one keeps records at different addresses
+        apart; here it does not apply.{" "}
         <a className="story-text-link" href="#rules">
           Rules
         </a>
@@ -97,10 +101,38 @@ export default function MatchingPage() {
         morph="/features/matching"
         eyebrow="Feature / Matching"
         title="Matching rules you can read, and change."
-        lead="Duplicates rarely match exactly. One record says Bob, the other Robert; one email has capitals, the other a plus tag. DupeZero cleans the values first, then compares them the way you tell it to."
+        lead="Map each source onto your dataset, by hand or with AI's suggestions. Duplicates rarely match exactly, so DupeZero then cleans the values and compares them the way you tell it to, until the rows that are one company are one record."
         primary={DEMO}
         secondary={{ href: "/features/review", label: "See how review works" }}
       />
+
+      <Section
+        id="map"
+        eyebrow="Map a source"
+        title="Accounts: one golden record per account."
+        intro={
+          <>
+            <p>
+              A dataset holds one kind of record, companies or people, and keeps one golden record
+              for each. Each source is mapped onto it once: which column is the company name, which
+              the phone, and which names each row.
+            </p>
+            <p>
+              Every source is checked against that grain. Drop the contacts file on this Accounts
+              dataset: it maps cleanly, and the check still flags it, naming the column that repeats
+              and the person columns. It warns; it does not block.
+            </p>
+            <p>
+              Drag a column onto an attribute, or ask AI to analyse the file: it proposes the record
+              id from the file&apos;s statistics, suggests the mapping with a reason for each, and
+              reports the grain check. Check each suggestion before you go on, then find the
+              accounts. Both files are illustrative.
+            </p>
+          </>
+        }
+      >
+        <MappingDesk />
+      </Section>
 
       <Section
         id="scored"
@@ -108,8 +140,8 @@ export default function MatchingPage() {
         title="One pair, five steps, one decision."
         intro={
           <p>
-            Scroll through the steps every pair of records goes through. The records and weights are
-            illustrative.
+            Which rows are one account is decided a pair at a time. Scroll through the steps every
+            pair of records goes through. The records and weights are illustrative.
           </p>
         }
       >
@@ -122,13 +154,21 @@ export default function MatchingPage() {
         id="cleanup"
         title="Clean the values before comparing them."
         intro={
-          <p>Each record keeps its original values. The cleaned copies are used to compare.</p>
+          <p>
+            Each record keeps its original values. The cleaned copies are used to compare. Where a
+            source needs more, write your own cleanup rules and try them on its values first:{" "}
+            <Link className="story-text-link" href="/features/data-prep">
+              Data prep
+            </Link>
+            .
+          </p>
         }
       >
         <Bullets
           items={[
             "Emails are lower-cased, plus tags are removed, and placeholder addresses are ignored.",
-            "Phone numbers are put in one international format.",
+            "Websites are reduced to their domain: no scheme, no www, no capitals.",
+            "US and Canadian phone numbers are put in one format.",
             "Names are normalised, and common nicknames are recognised, so Bob can match Robert.",
             "Addresses are split into parts, such as number and street, so they can be compared part by part.",
             "Words you choose to ignore, such as legal suffixes in company names, are dropped.",
@@ -149,7 +189,7 @@ export default function MatchingPage() {
             },
             {
               title: "Places",
-              body: "Address parts compared one by one, or two locations within a set distance.",
+              body: "Address parts compared one by one: street, city, region and postcode.",
             },
             {
               title: "Emails",
@@ -221,6 +261,7 @@ export default function MatchingPage() {
       />
       <Related
         links={[
+          { href: "/features/data-prep", label: "Data prep" },
           { href: "/features/review", label: "Review" },
           { href: "/features/golden-records", label: "Golden records" },
           { href: "/resources/matching-rules-explained", label: "Matching rules, explained" },

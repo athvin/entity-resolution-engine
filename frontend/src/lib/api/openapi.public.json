@@ -9,6 +9,12 @@
     },
     "version": "1.0.0"
   },
+  "servers": [
+    {
+      "url": "https://api.dupezero.com",
+      "description": "Production"
+    }
+  ],
   "paths": {
     "/healthz": {
       "get": {
@@ -128,6 +134,256 @@
           },
           "404": {
             "$ref": "#/components/responses/Error404"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "501": {
+            "$ref": "#/components/responses/Error501"
+          },
+          "default": {
+            "description": "Application error. Request-extractor or infrastructure rejections may use a different body.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "detail"
+                  ],
+                  "properties": {
+                    "detail": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": [
+              "viewer"
+            ]
+          }
+        ]
+      }
+    },
+    "/v1/orgs/{org}/ai-settings": {
+      "get": {
+        "summary": "the org's AI switch",
+        "operationId": "get_orgs_by_org_ai_settings",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "2XX": {
+            "description": "Successful response. Payload types are described only at envelope granularity.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "501": {
+            "$ref": "#/components/responses/Error501"
+          },
+          "default": {
+            "description": "Application error. Request-extractor or infrastructure rejections may use a different body.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "detail"
+                  ],
+                  "properties": {
+                    "detail": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": [
+              "viewer"
+            ]
+          }
+        ]
+      },
+      "put": {
+        "summary": "set the org's AI switch",
+        "operationId": "put_orgs_by_org_ai_settings",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "enabled"
+                ],
+                "properties": {
+                  "enabled": {
+                    "type": "boolean"
+                  },
+                  "model": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "own_key": {
+                    "type": "boolean"
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "2XX": {
+            "description": "Successful response. Payload types are described only at envelope granularity.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "501": {
+            "$ref": "#/components/responses/Error501"
+          },
+          "default": {
+            "description": "Application error. Request-extractor or infrastructure rejections may use a different body.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "detail"
+                  ],
+                  "properties": {
+                    "detail": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": [
+              "admin"
+            ]
+          }
+        ]
+      }
+    },
+    "/v1/orgs/{org}/ai-usage": {
+      "get": {
+        "summary": "the org's model calls er-server made, summed per purpose over the last `days`",
+        "operationId": "get_orgs_by_org_ai_usage",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "days",
+            "in": "query",
+            "description": "How far back to sum, in days: 1 to 366, default 30.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "2XX": {
+            "description": "Successful response. Payload types are described only at envelope granularity.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "days": {},
+                    "rows": {},
+                    "since": {}
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422"
           },
           "500": {
             "$ref": "#/components/responses/Error500"
@@ -530,7 +786,7 @@
     },
     "/v1/orgs/{org}/connections": {
       "get": {
-        "summary": "list an org's active Salesforce connections",
+        "summary": "list an org's active connections, every provider",
         "operationId": "get_orgs_by_org_connections",
         "parameters": [
           {
@@ -550,7 +806,7 @@
                 "schema": {
                   "type": "array",
                   "items": {
-                    "$ref": "#/components/schemas/SalesforceConnectionItem"
+                    "$ref": "#/components/schemas/ConnectionItem"
                   }
                 }
               }
@@ -599,7 +855,7 @@
         ]
       },
       "post": {
-        "summary": "register a Salesforce connection",
+        "summary": "register a connection",
         "operationId": "post_orgs_by_org_connections",
         "parameters": [
           {
@@ -617,10 +873,7 @@
               "schema": {
                 "type": "object",
                 "required": [
-                  "name",
-                  "instance_url",
-                  "client_id",
-                  "client_secret"
+                  "name"
                 ],
                 "properties": {
                   "api_version": {
@@ -644,16 +897,78 @@
                     ]
                   },
                   "client_id": {
-                    "type": "string"
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
                   },
                   "client_secret": {
-                    "type": "string"
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "directions": {
+                    "anyOf": [
+                      {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "display_name": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
                   },
                   "instance_url": {
-                    "type": "string"
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
                   },
                   "name": {
                     "type": "string"
+                  },
+                  "provider": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "settings": {
+                    "anyOf": [
+                      {},
+                      {
+                        "type": "null"
+                      }
+                    ]
                   }
                 },
                 "additionalProperties": false
@@ -664,19 +979,18 @@
         },
         "responses": {
           "2XX": {
-            "description": "Successful response. Payload types are described only at envelope granularity.",
+            "description": "Successful response.",
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "properties": {
-                    "active": {},
-                    "api_version": {},
-                    "auth_kind": {},
-                    "id": {},
-                    "instance_url": {},
-                    "name": {}
-                  }
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/SalesforceConnectionItem"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ConnectionItem"
+                    }
+                  ]
                 }
               }
             }
@@ -730,9 +1044,148 @@
         ]
       }
     },
+    "/v1/orgs/{org}/connections/aws-principal": {
+      "get": {
+        "summary": "the AWS principal an S3 connection's role must trust",
+        "operationId": "get_orgs_by_org_connections_aws_principal",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "2XX": {
+            "description": "Successful response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AwsPrincipalItem"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          },
+          "default": {
+            "description": "Application error. Request-extractor or infrastructure rejections may use a different body.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "detail"
+                  ],
+                  "properties": {
+                    "detail": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": [
+              "viewer"
+            ]
+          }
+        ]
+      }
+    },
     "/v1/orgs/{org}/connections/{connection_id}": {
+      "get": {
+        "summary": "one connection",
+        "operationId": "get_orgs_by_org_connections_by_connection_id",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "connection_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "2XX": {
+            "description": "Successful response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectionItem"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "501": {
+            "$ref": "#/components/responses/Error501"
+          },
+          "default": {
+            "description": "Application error. Request-extractor or infrastructure rejections may use a different body.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "detail"
+                  ],
+                  "properties": {
+                    "detail": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": [
+              "viewer"
+            ]
+          }
+        ]
+      },
       "delete": {
-        "summary": "retire a Salesforce connection",
+        "summary": "retire a connection",
         "operationId": "delete_orgs_by_org_connections_by_connection_id",
         "parameters": [
           {
@@ -759,6 +1212,209 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Deleted"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "501": {
+            "$ref": "#/components/responses/Error501"
+          },
+          "default": {
+            "description": "Application error. Request-extractor or infrastructure rejections may use a different body.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "detail"
+                  ],
+                  "properties": {
+                    "detail": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": [
+              "admin"
+            ]
+          }
+        ]
+      },
+      "patch": {
+        "summary": "change a connection's label, directions or — for S3 — settings",
+        "operationId": "patch_orgs_by_org_connections_by_connection_id",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "connection_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "directions": {
+                    "anyOf": [
+                      {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "display_name": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "settings": {
+                    "anyOf": [
+                      {},
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "2XX": {
+            "description": "Successful response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectionItem"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "501": {
+            "$ref": "#/components/responses/Error501"
+          },
+          "default": {
+            "description": "Application error. Request-extractor or infrastructure rejections may use a different body.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "detail"
+                  ],
+                  "properties": {
+                    "detail": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": [
+              "admin"
+            ]
+          }
+        ]
+      }
+    },
+    "/v1/orgs/{org}/connections/{connection_id}/test": {
+      "post": {
+        "summary": "test a connection",
+        "operationId": "post_orgs_by_org_connections_by_connection_id_test",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "connection_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "2XX": {
+            "description": "Successful response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectionTested"
                 }
               }
             }
@@ -1323,6 +1979,16 @@
                         "type": "null"
                       }
                     ]
+                  },
+                  "sample": {
+                    "anyOf": [
+                      {
+                        "type": "boolean"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
                   }
                 }
               }
@@ -1595,7 +2261,8 @@
                       }
                     ]
                   }
-                }
+                },
+                "additionalProperties": false
               }
             }
           },
@@ -1620,6 +2287,171 @@
           },
           "404": {
             "$ref": "#/components/responses/Error404"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "501": {
+            "$ref": "#/components/responses/Error501"
+          },
+          "default": {
+            "description": "Application error. Request-extractor or infrastructure rejections may use a different body.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "detail"
+                  ],
+                  "properties": {
+                    "detail": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": [
+              "admin"
+            ]
+          }
+        ]
+      }
+    },
+    "/v1/orgs/{org}/datasets/{ds}/ai-adjudications": {
+      "get": {
+        "summary": "what the model said about this dataset's grey band",
+        "operationId": "get_orgs_by_org_datasets_by_ds_ai_adjudications",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "ds",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "2XX": {
+            "description": "Successful response. Payload types are described only at envelope granularity.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "items": {},
+                    "next_cursor": {}
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "501": {
+            "$ref": "#/components/responses/Error501"
+          },
+          "default": {
+            "description": "Application error. Request-extractor or infrastructure rejections may use a different body.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "detail"
+                  ],
+                  "properties": {
+                    "detail": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": [
+              "viewer"
+            ]
+          }
+        ]
+      }
+    },
+    "/v1/orgs/{org}/datasets/{ds}/ai-review": {
+      "post": {
+        "summary": "judge the dataset's grey band now",
+        "operationId": "post_orgs_by_org_datasets_by_ds_ai_review",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "ds",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "2XX": {
+            "description": "Successful response. Payload types are described only at envelope granularity.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "job": {}
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
           },
           "500": {
             "$ref": "#/components/responses/Error500"
@@ -2072,6 +2904,797 @@
         ]
       }
     },
+    "/v1/orgs/{org}/datasets/{ds}/bindings": {
+      "get": {
+        "summary": "a dataset's bindings",
+        "operationId": "get_orgs_by_org_datasets_by_ds_bindings",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "ds",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "2XX": {
+            "description": "Successful response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/BindingItem"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "501": {
+            "$ref": "#/components/responses/Error501"
+          },
+          "default": {
+            "description": "Application error. Request-extractor or infrastructure rejections may use a different body.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "detail"
+                  ],
+                  "properties": {
+                    "detail": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": [
+              "viewer"
+            ]
+          }
+        ]
+      },
+      "post": {
+        "summary": "attach a connection to a dataset",
+        "operationId": "post_orgs_by_org_datasets_by_ds_bindings",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "ds",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "connection_id",
+                  "direction"
+                ],
+                "properties": {
+                  "cadence": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "connection_id": {
+                    "type": "string"
+                  },
+                  "direction": {
+                    "type": "string"
+                  },
+                  "format": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "path_template": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "read": {
+                    "anyOf": [
+                      {},
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "result_kinds": {
+                    "anyOf": [
+                      {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "source": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "trigger": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "2XX": {
+            "description": "Successful response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BindingItem"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "501": {
+            "$ref": "#/components/responses/Error501"
+          },
+          "default": {
+            "description": "Application error. Request-extractor or infrastructure rejections may use a different body.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "detail"
+                  ],
+                  "properties": {
+                    "detail": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": [
+              "admin"
+            ]
+          }
+        ]
+      }
+    },
+    "/v1/orgs/{org}/datasets/{ds}/bindings/{binding_id}": {
+      "get": {
+        "summary": "one binding",
+        "operationId": "get_orgs_by_org_datasets_by_ds_bindings_by_binding_id",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "ds",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "binding_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "2XX": {
+            "description": "Successful response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BindingItem"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "501": {
+            "$ref": "#/components/responses/Error501"
+          },
+          "default": {
+            "description": "Application error. Request-extractor or infrastructure rejections may use a different body.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "detail"
+                  ],
+                  "properties": {
+                    "detail": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": [
+              "viewer"
+            ]
+          }
+        ]
+      },
+      "delete": {
+        "summary": "remove a binding",
+        "operationId": "delete_orgs_by_org_datasets_by_ds_bindings_by_binding_id",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "ds",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "binding_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "2XX": {
+            "description": "Successful response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Deleted"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "501": {
+            "$ref": "#/components/responses/Error501"
+          },
+          "default": {
+            "description": "Application error. Request-extractor or infrastructure rejections may use a different body.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "detail"
+                  ],
+                  "properties": {
+                    "detail": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": [
+              "admin"
+            ]
+          }
+        ]
+      },
+      "patch": {
+        "summary": "change a binding's read spec, cadence or delivery settings",
+        "operationId": "patch_orgs_by_org_datasets_by_ds_bindings_by_binding_id",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "ds",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "binding_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "cadence": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "format": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "path_template": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "read": {
+                    "anyOf": [
+                      {},
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "result_kinds": {
+                    "anyOf": [
+                      {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "trigger": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "2XX": {
+            "description": "Successful response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BindingItem"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "501": {
+            "$ref": "#/components/responses/Error501"
+          },
+          "default": {
+            "description": "Application error. Request-extractor or infrastructure rejections may use a different body.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "detail"
+                  ],
+                  "properties": {
+                    "detail": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": [
+              "admin"
+            ]
+          }
+        ]
+      }
+    },
+    "/v1/orgs/{org}/datasets/{ds}/bindings/{binding_id}/deliveries": {
+      "get": {
+        "summary": "a destination's delivery journal, newest first",
+        "operationId": "get_orgs_by_org_datasets_by_ds_bindings_by_binding_id_deliveries",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "ds",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "binding_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Maximum items to return; an integer, clamped to the endpoint's range when out of it.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "2XX": {
+            "description": "Successful response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/DeliveryItem"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "501": {
+            "$ref": "#/components/responses/Error501"
+          },
+          "default": {
+            "description": "Application error. Request-extractor or infrastructure rejections may use a different body.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "detail"
+                  ],
+                  "properties": {
+                    "detail": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": [
+              "viewer"
+            ]
+          }
+        ]
+      },
+      "post": {
+        "summary": "deliver a run to a destination now, or retry what failed",
+        "operationId": "post_orgs_by_org_datasets_by_ds_bindings_by_binding_id_deliveries",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "ds",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "binding_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "run_id": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "2XX": {
+            "description": "Successful response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeliveryQueued"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "501": {
+            "$ref": "#/components/responses/Error501"
+          },
+          "default": {
+            "description": "Application error. Request-extractor or infrastructure rejections may use a different body.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "detail"
+                  ],
+                  "properties": {
+                    "detail": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": [
+              "steward"
+            ]
+          }
+        ]
+      }
+    },
     "/v1/orgs/{org}/datasets/{ds}/blocking-estimate": {
       "get": {
         "summary": "what a run would cost before it runs",
@@ -2236,6 +3859,322 @@
         ]
       }
     },
+    "/v1/orgs/{org}/datasets/{ds}/config/draft": {
+      "post": {
+        "summary": "draft a config change from a sentence",
+        "operationId": "post_orgs_by_org_datasets_by_ds_config_draft",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "ds",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "instruction"
+                ],
+                "properties": {
+                  "instruction": {
+                    "type": "string"
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "2XX": {
+            "description": "Successful response. Payload types are described only at envelope granularity.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "drafted": {},
+                    "model": {},
+                    "summary": {},
+                    "yaml": {}
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "501": {
+            "$ref": "#/components/responses/Error501"
+          },
+          "502": {
+            "$ref": "#/components/responses/Error502"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          },
+          "default": {
+            "description": "Application error. Request-extractor or infrastructure rejections may use a different body.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "detail"
+                  ],
+                  "properties": {
+                    "detail": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": [
+              "admin"
+            ]
+          }
+        ]
+      }
+    },
+    "/v1/orgs/{org}/datasets/{ds}/config/explain": {
+      "post": {
+        "summary": "explain one config rule in plain language",
+        "operationId": "post_orgs_by_org_datasets_by_ds_config_explain",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "ds",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "block",
+                  "rule"
+                ],
+                "properties": {
+                  "block": {
+                    "type": "string"
+                  },
+                  "rule": {
+                    "type": "string"
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "2XX": {
+            "description": "Successful response. Payload types are described only at envelope granularity.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "501": {
+            "$ref": "#/components/responses/Error501"
+          },
+          "502": {
+            "$ref": "#/components/responses/Error502"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          },
+          "default": {
+            "description": "Application error. Request-extractor or infrastructure rejections may use a different body.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "detail"
+                  ],
+                  "properties": {
+                    "detail": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": [
+              "viewer"
+            ]
+          }
+        ]
+      }
+    },
+    "/v1/orgs/{org}/datasets/{ds}/config/starter": {
+      "post": {
+        "summary": "propose a starting matching config for the dataset's mapped attributes",
+        "operationId": "post_orgs_by_org_datasets_by_ds_config_starter",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "ds",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "2XX": {
+            "description": "Successful response. Payload types are described only at envelope granularity.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "drafted": {},
+                    "model": {},
+                    "summary": {},
+                    "yaml": {}
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "501": {
+            "$ref": "#/components/responses/Error501"
+          },
+          "502": {
+            "$ref": "#/components/responses/Error502"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          },
+          "default": {
+            "description": "Application error. Request-extractor or infrastructure rejections may use a different body.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "detail"
+                  ],
+                  "properties": {
+                    "detail": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": [
+              "admin"
+            ]
+          }
+        ]
+      }
+    },
     "/v1/orgs/{org}/datasets/{ds}/config/validate": {
       "post": {
         "summary": "validate a candidate config against a dataset without storing it",
@@ -2301,6 +4240,9 @@
           },
           "501": {
             "$ref": "#/components/responses/Error501"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
           },
           "default": {
             "description": "Application error. Request-extractor or infrastructure rejections may use a different body.",
@@ -2720,6 +4662,91 @@
                 "schema": {
                   "$ref": "#/components/schemas/DataQuality"
                 }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "501": {
+            "$ref": "#/components/responses/Error501"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          },
+          "default": {
+            "description": "Application error. Request-extractor or infrastructure rejections may use a different body.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "detail"
+                  ],
+                  "properties": {
+                    "detail": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": [
+              "viewer"
+            ]
+          }
+        ]
+      }
+    },
+    "/v1/orgs/{org}/datasets/{ds}/distributions": {
+      "get": {
+        "summary": "the shape of the resolved corpus",
+        "operationId": "get_orgs_by_org_datasets_by_ds_distributions",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "ds",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "snapshot",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "2XX": {
+            "description": "Successful response. Payload types are described only at envelope granularity.",
+            "content": {
+              "application/json": {
+                "schema": {}
               }
             }
           },
@@ -3915,6 +5942,104 @@
           {
             "bearerAuth": [
               "viewer"
+            ]
+          }
+        ]
+      }
+    },
+    "/v1/orgs/{org}/datasets/{ds}/golden-records/{entity_id}/enrich": {
+      "post": {
+        "summary": "propose fills and normalizations for one golden record",
+        "operationId": "post_orgs_by_org_datasets_by_ds_golden_records_by_entity_id_enrich",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "ds",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "entity_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "2XX": {
+            "description": "Successful response. Payload types are described only at envelope granularity.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "model": {},
+                    "refused": {},
+                    "suggestions": {}
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "501": {
+            "$ref": "#/components/responses/Error501"
+          },
+          "502": {
+            "$ref": "#/components/responses/Error502"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          },
+          "default": {
+            "description": "Application error. Request-extractor or infrastructure rejections may use a different body.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "detail"
+                  ],
+                  "properties": {
+                    "detail": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": [
+              "steward"
             ]
           }
         ]
@@ -8671,6 +10796,125 @@
         ]
       }
     },
+    "/v1/orgs/{org}/datasets/{ds}/profile/explain": {
+      "post": {
+        "summary": "narrate a corpus stage's latest profile",
+        "operationId": "post_orgs_by_org_datasets_by_ds_profile_explain",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "ds",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "subject",
+                  "tier"
+                ],
+                "properties": {
+                  "source": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "subject": {
+                    "type": "string"
+                  },
+                  "tier": {
+                    "type": "integer"
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "2XX": {
+            "description": "Successful response. Payload types are described only at envelope granularity.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "501": {
+            "$ref": "#/components/responses/Error501"
+          },
+          "502": {
+            "$ref": "#/components/responses/Error502"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          },
+          "default": {
+            "description": "Application error. Request-extractor or infrastructure rejections may use a different body.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "detail"
+                  ],
+                  "properties": {
+                    "detail": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": [
+              "viewer"
+            ]
+          }
+        ]
+      }
+    },
     "/v1/orgs/{org}/datasets/{ds}/quality": {
       "get": {
         "summary": "the corpus's data-quality picture",
@@ -10717,6 +12961,100 @@
         ]
       }
     },
+    "/v1/orgs/{org}/datasets/{ds}/reviews/{review_id}/recommend": {
+      "post": {
+        "summary": "ask the model about one review pair",
+        "operationId": "post_orgs_by_org_datasets_by_ds_reviews_by_review_id_recommend",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "ds",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "review_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "2XX": {
+            "description": "Successful response. Payload types are described only at envelope granularity.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "501": {
+            "$ref": "#/components/responses/Error501"
+          },
+          "502": {
+            "$ref": "#/components/responses/Error502"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          },
+          "default": {
+            "description": "Application error. Request-extractor or infrastructure rejections may use a different body.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "detail"
+                  ],
+                  "properties": {
+                    "detail": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": [
+              "steward"
+            ]
+          }
+        ]
+      }
+    },
     "/v1/orgs/{org}/datasets/{ds}/reviews/{review_id}/resolve": {
       "post": {
         "summary": "stage a review resolution",
@@ -10790,6 +13128,93 @@
           },
           "422": {
             "$ref": "#/components/responses/Error422"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "501": {
+            "$ref": "#/components/responses/Error501"
+          },
+          "default": {
+            "description": "Application error. Request-extractor or infrastructure rejections may use a different body.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "detail"
+                  ],
+                  "properties": {
+                    "detail": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": [
+              "steward"
+            ]
+          }
+        ]
+      }
+    },
+    "/v1/orgs/{org}/datasets/{ds}/reviews/{review_id}/undo-ai": {
+      "post": {
+        "summary": "undo a decision a model made on a review",
+        "operationId": "post_orgs_by_org_datasets_by_ds_reviews_by_review_id_undo_ai",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "ds",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "review_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "2XX": {
+            "description": "Successful response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StagedBatchApplied"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
           },
           "500": {
             "$ref": "#/components/responses/Error500"
@@ -11341,6 +13766,9 @@
           "404": {
             "$ref": "#/components/responses/Error404"
           },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
           "500": {
             "$ref": "#/components/responses/Error500"
           },
@@ -11557,6 +13985,257 @@
         ]
       }
     },
+    "/v1/orgs/{org}/datasets/{ds}/source-analysis": {
+      "post": {
+        "summary": "propose a source's record key, change time, mapping, grain fit and cleanup",
+        "operationId": "post_orgs_by_org_datasets_by_ds_source_analysis",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "ds",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "sample": {
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "required": [
+                          "row_count",
+                          "columns"
+                        ],
+                        "properties": {
+                          "columns": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "required": [
+                                "name",
+                                "fill_rate"
+                              ],
+                              "properties": {
+                                "distinct_ratio": {
+                                  "anyOf": [
+                                    {
+                                      "type": "number"
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                },
+                                "distinct_ratio_approx": {
+                                  "anyOf": [
+                                    {
+                                      "type": "number"
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                },
+                                "fill_rate": {
+                                  "type": "number"
+                                },
+                                "length_avg": {
+                                  "anyOf": [
+                                    {
+                                      "type": "number"
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                },
+                                "length_max": {
+                                  "anyOf": [
+                                    {
+                                      "type": "integer"
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                },
+                                "name": {
+                                  "type": "string"
+                                },
+                                "padded_share": {
+                                  "anyOf": [
+                                    {
+                                      "type": "number"
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                },
+                                "parses_as_boolean": {
+                                  "anyOf": [
+                                    {
+                                      "type": "number"
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                },
+                                "parses_as_date": {
+                                  "anyOf": [
+                                    {
+                                      "type": "number"
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                },
+                                "parses_as_integer": {
+                                  "anyOf": [
+                                    {
+                                      "type": "number"
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                },
+                                "parses_as_number": {
+                                  "anyOf": [
+                                    {
+                                      "type": "number"
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                },
+                                "parses_as_timestamp": {
+                                  "anyOf": [
+                                    {
+                                      "type": "number"
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                },
+                                "shapes": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string"
+                                  }
+                                }
+                              },
+                              "additionalProperties": false
+                            }
+                          },
+                          "row_count": {
+                            "type": "integer"
+                          }
+                        },
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "source": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "2XX": {
+            "description": "Successful response. Payload types are described only at envelope granularity.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "501": {
+            "$ref": "#/components/responses/Error501"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          },
+          "default": {
+            "description": "Application error. Request-extractor or infrastructure rejections may use a different body.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "detail"
+                  ],
+                  "properties": {
+                    "detail": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": [
+              "steward"
+            ]
+          }
+        ]
+      }
+    },
     "/v1/orgs/{org}/datasets/{ds}/staged": {
       "get": {
         "summary": "how many steward actions await the next reconcile",
@@ -11628,6 +14307,229 @@
           {
             "bearerAuth": [
               "viewer"
+            ]
+          }
+        ]
+      }
+    },
+    "/v1/orgs/{org}/datasets/{ds}/survivorship/preview": {
+      "post": {
+        "summary": "preview a draft's golden-record rules against real golden records",
+        "operationId": "post_orgs_by_org_datasets_by_ds_survivorship_preview",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "ds",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "yaml"
+                ],
+                "properties": {
+                  "entity_ids": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "sample": {
+                    "anyOf": [
+                      {
+                        "type": "integer"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "yaml": {
+                    "type": "string"
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "2XX": {
+            "description": "Successful response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SurvivorshipPreview"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "501": {
+            "$ref": "#/components/responses/Error501"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          },
+          "default": {
+            "description": "Application error. Request-extractor or infrastructure rejections may use a different body.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "detail"
+                  ],
+                  "properties": {
+                    "detail": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": [
+              "steward"
+            ]
+          }
+        ]
+      }
+    },
+    "/v1/orgs/{org}/datasets/{ds}/survivorship/suggest": {
+      "post": {
+        "summary": "suggest survivorship rules and a source trust order from each source's field quality",
+        "operationId": "post_orgs_by_org_datasets_by_ds_survivorship_suggest",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "ds",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "yaml": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "2XX": {
+            "description": "Successful response. Payload types are described only at envelope granularity.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "501": {
+            "$ref": "#/components/responses/Error501"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          },
+          "default": {
+            "description": "Application error. Request-extractor or infrastructure rejections may use a different body.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "detail"
+                  ],
+                  "properties": {
+                    "detail": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": [
+              "steward"
             ]
           }
         ]
@@ -12143,6 +15045,125 @@
         ]
       }
     },
+    "/v1/orgs/{org}/datasets/{ds}/transforms/preview": {
+      "post": {
+        "summary": "preview a draft's cleanse rules against a source's real raw values",
+        "operationId": "post_orgs_by_org_datasets_by_ds_transforms_preview",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "ds",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "yaml",
+                  "source",
+                  "attribute"
+                ],
+                "properties": {
+                  "attribute": {
+                    "type": "string"
+                  },
+                  "sample": {
+                    "anyOf": [
+                      {
+                        "type": "integer"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "source": {
+                    "type": "string"
+                  },
+                  "yaml": {
+                    "type": "string"
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "2XX": {
+            "description": "Successful response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TransformPreview"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "501": {
+            "$ref": "#/components/responses/Error501"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          },
+          "default": {
+            "description": "Application error. Request-extractor or infrastructure rejections may use a different body.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "detail"
+                  ],
+                  "properties": {
+                    "detail": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": [
+              "steward"
+            ]
+          }
+        ]
+      }
+    },
     "/v1/orgs/{org}/datasets/{ds}/uploads": {
       "post": {
         "summary": "open a resumable upload",
@@ -12492,6 +15513,9 @@
           },
           "401": {
             "$ref": "#/components/responses/Error401"
+          },
+          "402": {
+            "$ref": "#/components/responses/Error402"
           },
           "403": {
             "$ref": "#/components/responses/Error403"
@@ -13999,6 +17023,16 @@
                   "url"
                 ],
                 "properties": {
+                  "dataset": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
                   "events": {
                     "type": "array",
                     "items": {
@@ -14018,7 +17052,8 @@
                   "url": {
                     "type": "string"
                   }
-                }
+                },
+                "additionalProperties": false
               }
             }
           },
@@ -14651,6 +17686,13 @@
           "name": {
             "type": "string"
           },
+          "plan": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`free`, or null for an operator-set allowance (or none)."
+          },
           "record_allowance": {
             "type": [
               "integer",
@@ -14913,6 +17955,24 @@
           }
         }
       },
+      "AwsPrincipalItem": {
+        "type": "object",
+        "description": "`GET /v1/orgs/{org}/connections/aws-principal`: who an S3 connection's\nrole must trust. The trust policy allows `sts:AssumeRole` to `principal`\nwhen `sts:ExternalId` equals the connection's `external_id` and\n`aws:PrincipalArn` is like `principal_arn_like`.",
+        "required": [
+          "principal",
+          "principal_arn_like"
+        ],
+        "properties": {
+          "principal": {
+            "type": "string",
+            "description": "The trust policy's `Principal.AWS`: this deployment's AWS account, as\n`arn:aws:iam::<account>:root`."
+          },
+          "principal_arn_like": {
+            "type": "string",
+            "description": "The `aws:PrincipalArn` the trust policy accepts (`ArnLike`): only this\ndeployment's own roles in that account, e.g.\n`arn:aws:iam::<account>:role/er-prod-*`."
+          }
+        }
+      },
       "BatchDecisionOut": {
         "type": "object",
         "description": "The outcome of a batch decision, item by item.",
@@ -14958,6 +18018,108 @@
             "format": "int32",
             "description": "The HTTP status the single-item route would have answered.",
             "minimum": 0
+          }
+        }
+      },
+      "BindingItem": {
+        "type": "object",
+        "description": "One binding of a dataset.",
+        "required": [
+          "id",
+          "dataset",
+          "connection_id",
+          "provider",
+          "direction",
+          "created_at"
+        ],
+        "properties": {
+          "cadence": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Source: the cron, or `continuous`."
+          },
+          "connection_id": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "dataset": {
+            "type": "string",
+            "description": "The dataset, by name."
+          },
+          "direction": {
+            "type": "string",
+            "description": "`ingress` or `egress`."
+          },
+          "format": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Destination: the file format."
+          },
+          "id": {
+            "type": "string"
+          },
+          "last_delivery": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/LastDelivery",
+                "description": "Destination: how its most recent delivery went (#1607), or null when\nit has delivered nothing yet. The journal is\n`GET …/bindings/{binding_id}/deliveries`."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "path_template": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Destination: the key template under the connection's prefix."
+          },
+          "provider": {
+            "type": "string",
+            "description": "The connection's provider: `s3` or `salesforce`."
+          },
+          "read": {
+            "description": "Source: what is read."
+          },
+          "result_kinds": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "Destination: the result kinds delivered."
+          },
+          "schedule_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Source: the `extract` schedule a cron cadence owns."
+          },
+          "source": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Source: the config source fed."
+          },
+          "trigger": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Destination: `after_run` or a cron."
           }
         }
       },
@@ -15523,7 +18685,8 @@
         "required": [
           "valid",
           "problems",
-          "changed_blocks"
+          "changed_blocks",
+          "findings"
         ],
         "properties": {
           "changed_blocks": {
@@ -15539,6 +18702,13 @@
               "null"
             ],
             "description": "The canonical document's hash, the value a run records as the config\nit executed under; null when the YAML does not load."
+          },
+          "findings": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SourceFinding"
+            },
+            "description": "Each source checked against the dataset's grain — its record key, its\nmapping and how many rows its latest delivery carries per entity\n(#1612). A `blocking` finding is also listed in `problems` and makes the\ndocument invalid; the rest are advisory."
           },
           "problems": {
             "type": "array",
@@ -15785,6 +18955,119 @@
           }
         }
       },
+      "ConnectionItem": {
+        "type": "object",
+        "description": "One connection, without its credentials.",
+        "required": [
+          "id",
+          "name",
+          "active",
+          "provider",
+          "directions",
+          "settings",
+          "created_at"
+        ],
+        "properties": {
+          "active": {
+            "type": "boolean"
+          },
+          "api_version": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Salesforce only: the REST version segment."
+          },
+          "auth_kind": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Salesforce only: the OAuth flow."
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "directions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "What this connection may carry: `ingress`, `egress` or both."
+          },
+          "display_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The human label, when one was given."
+          },
+          "id": {
+            "type": "string"
+          },
+          "instance_url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Salesforce only (`null` otherwise): the My Domain URL. The listing\nserved exactly these Salesforce fields before connections were\ngeneric, so they stay where its clients read them; `settings` carries\nthem too."
+          },
+          "last_check_detail": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What it found."
+          },
+          "last_check_ok": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Whether it succeeded."
+          },
+          "last_checked_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When `POST …/test` last ran."
+          },
+          "name": {
+            "type": "string"
+          },
+          "provider": {
+            "type": "string",
+            "description": "`s3` or `salesforce`."
+          },
+          "settings": {
+            "description": "The provider's non-secret settings. Never a credential."
+          }
+        }
+      },
+      "ConnectionTested": {
+        "type": "object",
+        "description": "`POST /v1/orgs/{org}/connections/{connection_id}/test`: what the test found.",
+        "required": [
+          "id",
+          "ok",
+          "detail"
+        ],
+        "properties": {
+          "detail": {
+            "type": "string",
+            "description": "What happened, in words: statuses and error classes, never a\ncredential or a raw provider response."
+          },
+          "id": {
+            "type": "string"
+          },
+          "ok": {
+            "type": "boolean"
+          }
+        }
+      },
       "ContradictionItem": {
         "type": "object",
         "description": "One CONTRADICTION-1 finding: a `never` pair forced together by `always`\nrules, so the next reconcile cannot honour both.",
@@ -15988,6 +19271,13 @@
             ],
             "description": "Key prefix under `s3_ingest_bucket`, with one directory per config source beneath it. A column rather than a key in `env` deliberately, for the same reason as the org's: `env` is handed to the engine subprocess, while this is read by the control plane itself."
           },
+          "sample": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "True for a sample dataset loaded by the founder tour (#1787): its records are left out of the org's record allowance, up to the bundled sample's size org-wide, and any beyond that count. Set only at creation and only by the operator token, because a flag a tenant could set would be unlimited free records. NULL (every dataset before #1787, and every ordinary one) is not a sample. Nullable with no default so the reconciler adds it to a live store as a safe change."
+          },
           "state": {
             "type": "string",
             "description": "Dataset lifecycle state. The org's own state gates the whole tenant above this."
@@ -16040,7 +19330,8 @@
         "description": "One dataset's share of an org's usage.",
         "required": [
           "name",
-          "records"
+          "records",
+          "sample"
         ],
         "properties": {
           "name": {
@@ -16050,6 +19341,10 @@
             "type": "integer",
             "format": "int64",
             "description": "Connected records: standardized source records at `snapshot`."
+          },
+          "sample": {
+            "type": "boolean",
+            "description": "The founder tour's sample (#1787): these records count toward the\norg's `records` only past `SAMPLE_RECORDS`, org-wide."
           },
           "snapshot": {
             "type": [
@@ -16068,6 +19363,7 @@
           "name",
           "entity_type",
           "state",
+          "sample",
           "created_at",
           "updated_at"
         ],
@@ -16093,6 +19389,10 @@
           },
           "name": {
             "type": "string"
+          },
+          "sample": {
+            "type": "boolean",
+            "description": "True for the founder tour's sample dataset (#1787): its records are\nleft out of the org's record allowance, up to the bundled sample's\nsize. Set at creation by the operator only."
           },
           "state": {
             "type": "string"
@@ -16127,6 +19427,188 @@
           },
           "job": {
             "$ref": "#/components/schemas/Job"
+          }
+        }
+      },
+      "DeliveryFailureSummary": {
+        "type": "object",
+        "description": "One kind a delivery did not deliver.",
+        "required": [
+          "kind"
+        ],
+        "properties": {
+          "error_class": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "kind": {
+            "type": "string"
+          }
+        }
+      },
+      "DeliveryItem": {
+        "type": "object",
+        "description": "One row of a destination's delivery journal (#1607): one result kind of one\nrun, at most once per destination.",
+        "required": [
+          "id",
+          "binding_id",
+          "connection_id",
+          "run_id",
+          "kind",
+          "format",
+          "snapshot",
+          "trigger",
+          "state",
+          "attempts",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "attempts": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Settled attempts, sent or failed."
+          },
+          "binding_id": {
+            "type": "string"
+          },
+          "bytes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "config_version": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The dataset's published config version when the delivery was queued."
+          },
+          "connection_id": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "error_class": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why the last attempt failed: `access` (the destination refused this\nsystem — the connection's health says so too), `transient`,\n`conflict` (another delivery's object holds the key; it is never\noverwritten), `precondition` or `internal`."
+          },
+          "error_detail": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "format": {
+            "type": "string",
+            "description": "`csv`, `jsonl` or `parquet`."
+          },
+          "id": {
+            "type": "string",
+            "description": "The journal row's id. The object it wrote carries it in its metadata\n(`x-amz-meta-er-delivery-id`), and so does its manifest."
+          },
+          "job_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The `deliver` job that last tried it."
+          },
+          "key": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The key under the connection's bucket."
+          },
+          "kind": {
+            "type": "string",
+            "description": "`golden`, `duplicates`, `lineage` or `entity_events`."
+          },
+          "location": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`s3://<bucket>/<key>`."
+          },
+          "manifest": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`s3://<bucket>/<key>.manifest.json`, once sent: the run, snapshot,\nconfig version, row count and SHA-256 of the object."
+          },
+          "rows": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "run_id": {
+            "type": "string",
+            "description": "The run delivered (its job id)."
+          },
+          "sent_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sha256": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Hex SHA-256 of the object, once sent."
+          },
+          "snapshot": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The lake snapshot every delivered row is as of."
+          },
+          "state": {
+            "type": "string",
+            "description": "`queued`, `sent` (terminal: the object and its manifest are in place)\nor `failed` (retry with `POST …/deliveries`)."
+          },
+          "trigger": {
+            "type": "string",
+            "description": "What first queued it: `after_run`, `schedule` or `manual`."
+          },
+          "updated_at": {
+            "type": "string"
+          }
+        }
+      },
+      "DeliveryQueued": {
+        "type": "object",
+        "description": "A delivery accepted.",
+        "required": [
+          "job_id",
+          "run_id",
+          "state"
+        ],
+        "properties": {
+          "job_id": {
+            "type": "string",
+            "description": "The `deliver` job; `GET …/jobs/{job_id}` follows it."
+          },
+          "run_id": {
+            "type": "string",
+            "description": "The run it delivers."
+          },
+          "state": {
+            "type": "string"
           }
         }
       },
@@ -17259,6 +20741,45 @@
           }
         }
       },
+      "LastDelivery": {
+        "type": "object",
+        "description": "A destination's most recent delivery, summarised over its result kinds.",
+        "required": [
+          "run_id",
+          "state",
+          "sent",
+          "failed",
+          "at"
+        ],
+        "properties": {
+          "at": {
+            "type": "string",
+            "description": "When the journal last changed for this run."
+          },
+          "failed": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DeliveryFailureSummary"
+            },
+            "description": "The kinds not delivered, each with why: `access`, `transient`,\n`conflict`, `precondition` or `internal`."
+          },
+          "run_id": {
+            "type": "string",
+            "description": "The run delivered."
+          },
+          "sent": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The kinds delivered."
+          },
+          "state": {
+            "type": "string",
+            "description": "`sent` when every kind reached the destination, `failed` when any did\nnot, `queued` while a delivery job is on its way."
+          }
+        }
+      },
       "LeadConversionPage": {
         "type": "object",
         "description": "A page of Lead conversion proposals.",
@@ -18370,6 +21891,13 @@
             "type": "string",
             "description": "The tenant's unique name (the routing handle; URLs stay name-based)."
           },
+          "plan": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The org's plan. `free` is the free plan (#1619): an allowance of 200 connected records held exactly, with no soft buffer above it. NULL is no plan: an operator-set allowance, which keeps the buffer, or none. Set with the allowance in one statement, so an operator setting an allowance takes the org off the free plan."
+          },
           "record_allowance": {
             "type": [
               "integer",
@@ -18400,6 +21928,43 @@
             "type": "string",
             "format": "date-time",
             "description": "Wall-clock last-write time (database default; advanced by mutations once the entity migrates)."
+          }
+        }
+      },
+      "OrgAlreadyProvisioned": {
+        "type": "object",
+        "description": "`POST /v1/orgs` replayed for an org whose provisioning already finished:\nthe org as it is (#1732). Nothing was written, so no admin key is minted.\nThe first call's key was the one-time key, and a lost one is replaced by\nissuing a new key, not by re-provisioning.",
+        "required": [
+          "name",
+          "state"
+        ],
+        "properties": {
+          "config_version": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The default dataset's active config version."
+          },
+          "job_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The provision job that finished the org, when it was auto-provisioned."
+          },
+          "name": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          },
+          "tenant": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },
@@ -18514,6 +22079,8 @@
         "required": [
           "unit",
           "records",
+          "exempt",
+          "over_allowance",
           "at_limit",
           "datasets"
         ],
@@ -18528,13 +22095,37 @@
           },
           "at_limit": {
             "type": "boolean",
-            "description": "True once `records >= allowance`: new deliveries are refused with 402."
+            "description": "True once `records >= limit`: new deliveries are refused with 402."
           },
           "datasets": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/DatasetUsage"
             }
+          },
+          "exempt": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Sample records (#1787) left out of `records`: what the org's sample\ndatasets hold, up to `SAMPLE_RECORDS`. Zero without a sample."
+          },
+          "limit": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Where new deliveries start to be refused: the allowance plus its\nsoft buffer (`ALLOWANCE_BUFFER_PERCENT`), or the allowance itself on\nthe free plan. Null when unlimited."
+          },
+          "over_allowance": {
+            "type": "boolean",
+            "description": "True once `records > allowance`: the org is inside its soft buffer.\nDeliveries are still accepted until `limit`; this is the moment to\nraise the allowance, not a refusal (#1522). The free plan has no\nbuffer, so there it is never true without `at_limit`."
+          },
+          "plan": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The org's plan: `free` (#1619), or null for an operator-set\nallowance or none."
           },
           "records": {
             "type": "integer",
@@ -18550,7 +22141,7 @@
           },
           "unit": {
             "type": "string",
-            "description": "Always `records`: connected records, summed over every dataset."
+            "description": "Always `records`: connected records, summed over every dataset, less\n`exempt`."
           }
         }
       },
@@ -18593,7 +22184,7 @@
       },
       "PairLabel": {
         "type": "object",
-        "description": "A human (or model) verdict on one candidate pair — the training signal the engine has always been able to learn from and never had. One row per (org, pair): a re-label corrects the previous verdict rather than stacking another.",
+        "description": "A human (or model) verdict on one candidate pair — the training signal the engine has always been able to learn from and never had. One row per (dataset, pair) — record keys are lake-local — and a re-label corrects the previous verdict rather than stacking another.",
         "required": [
           "id",
           "org_id",
@@ -19830,7 +23421,7 @@
       },
       "S3IngestCursor": {
         "type": "object",
-        "description": "What the auto-ingest poller has already read, one row per (org, source). The poller runs on every dispatcher tick and the newest object under a prefix stays the newest until a new one arrives, so without this row the same CSV would be re-ingested every few seconds forever — an unbounded run loop over the tenant's own lake. An upsert rather than a log: the question it answers is 'what is already in', not 'what has ever been in', and the audit log already answers the second.",
+        "description": "What the auto-ingest poller has already read, one row per (dataset, source). The poller runs on every dispatcher tick and the newest object under a prefix stays the newest until a new one arrives, so without this row the same CSV would be re-ingested every few seconds forever — an unbounded run loop over the tenant's own lake. An upsert rather than a log: the question it answers is 'what is already in', not 'what has ever been in', and the audit log already answers the second.",
         "required": [
           "id",
           "org_id",
@@ -19847,6 +23438,13 @@
             "type": "string",
             "format": "date-time",
             "description": "When this source was first auto-ingested."
+          },
+          "dataset_binding_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The source binding this cursor polls for (#1606); NULL only for a cursor written before bindings, which the next binding-driven poll adopts."
           },
           "dataset_id": {
             "type": "string",
@@ -19893,7 +23491,7 @@
       },
       "SalesforceConnectionItem": {
         "type": "object",
-        "description": "One Salesforce connection, without its credentials.",
+        "description": "One Salesforce connection, without its credentials: the answer to the\nSalesforce registration body this route took before connections were\ngeneric, kept exactly so a client written against it sees no change.",
         "required": [
           "id",
           "name",
@@ -20018,7 +23616,8 @@
           "kind",
           "cron",
           "enabled",
-          "source"
+          "source",
+          "params"
         ],
         "properties": {
           "cron": {
@@ -20039,6 +23638,10 @@
               "string",
               "null"
             ]
+          },
+          "params": {
+            "type": "object",
+            "description": "What each job this schedule enqueues runs with: for a Salesforce pull\n(`extract`) the connection, object, source and mode; for a `profile`\nits subject. Limited to the keys the kind's job reads, so a key nothing\nreads is never echoed back. Never a credential: a pull names its\nconnection by `connection_id`, and the connection's secret stays on the\nconnection."
           },
           "source": {
             "type": "string",
@@ -20102,6 +23705,48 @@
           "scored_at": {
             "type": "string",
             "description": "Naive lake text (`YYYY-MM-DD HH:MM:SS[.ffffff]`), not RFC 3339."
+          }
+        }
+      },
+      "SourceFinding": {
+        "type": "object",
+        "description": "One source checked against its dataset's grain (`config/validate`, #1612).\n\nThe codes are the profile-findings registry's (P013–P017), the same ones a\nraw profile of the source stores, so a finding seen at validation and the\none on the source's profile are the same rule saying the same thing.",
+        "required": [
+          "source",
+          "code",
+          "severity",
+          "blocking",
+          "column_name",
+          "message",
+          "detail"
+        ],
+        "properties": {
+          "blocking": {
+            "type": "boolean",
+            "description": "True when the finding makes the document invalid: publish refuses it."
+          },
+          "code": {
+            "type": "string",
+            "description": "The registry code, e.g. `P013`."
+          },
+          "column_name": {
+            "type": "string",
+            "description": "The delivered column, or the attribute, it is about."
+          },
+          "detail": {
+            "description": "The measurements behind the message: counts and column names, never\na delivered value."
+          },
+          "message": {
+            "type": "string",
+            "description": "One sentence carrying its numbers and its remedy."
+          },
+          "severity": {
+            "type": "string",
+            "description": "`error`, `warning` or `info`."
+          },
+          "source": {
+            "type": "string",
+            "description": "The config source it is about."
           }
         }
       },
@@ -20419,6 +24064,141 @@
             "type": "string",
             "format": "date-time",
             "description": "Wall-clock last-write time (database default; advanced by mutations once the entity migrates)."
+          }
+        }
+      },
+      "SurvivorshipPreview": {
+        "type": "object",
+        "description": "`POST …/survivorship/preview`: what a draft's golden-record rules would do\nto real golden records (#1616).",
+        "required": [
+          "snapshot",
+          "sampled",
+          "changed_entities",
+          "changed_fields",
+          "entities"
+        ],
+        "properties": {
+          "changed_entities": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Of those, the entities whose golden record changes."
+          },
+          "changed_fields": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Golden fields that change across the sample."
+          },
+          "entities": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SurvivorshipPreviewEntity"
+            }
+          },
+          "sampled": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Entities assembled."
+          },
+          "snapshot": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The lake snapshot both assemblies read."
+          }
+        }
+      },
+      "SurvivorshipPreviewEntity": {
+        "type": "object",
+        "description": "One previewed entity.",
+        "required": [
+          "entity_id",
+          "members",
+          "changed",
+          "fields"
+        ],
+        "properties": {
+          "changed": {
+            "type": "boolean",
+            "description": "Whether any of its golden values changes."
+          },
+          "entity_id": {
+            "type": "string",
+            "description": "The resolved entity."
+          },
+          "fields": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SurvivorshipPreviewField"
+            }
+          },
+          "members": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The member records the rules chose among."
+          }
+        }
+      },
+      "SurvivorshipPreviewField": {
+        "type": "object",
+        "description": "One golden field of one previewed entity, under the active config and the\ndraft.",
+        "required": [
+          "column",
+          "attribute",
+          "changed"
+        ],
+        "properties": {
+          "attribute": {
+            "type": "string",
+            "description": "The survivorship token that decides it under the draft (`address`\ndecides every address column at once)."
+          },
+          "changed": {
+            "type": "boolean",
+            "description": "Whether the golden value changes."
+          },
+          "column": {
+            "type": "string",
+            "description": "The golden-record column."
+          },
+          "current_rule": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The rule that decided the active value (`tiebreak_deterministic` when\nevery rule tied)."
+          },
+          "current_source": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The source system of the member record that supplied the active value."
+          },
+          "current_value": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The golden value under the active config."
+          },
+          "proposed_rule": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The rule that would decide the draft's."
+          },
+          "proposed_source": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The source system of the member record that would supply the draft's."
+          },
+          "proposed_value": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The golden value under the draft."
           }
         }
       },
@@ -20943,6 +24723,130 @@
           }
         }
       },
+      "TransformPreview": {
+        "type": "object",
+        "description": "`POST …/transforms/preview`: a draft's cleanse rules over real raw values,\nrule by rule (#1615).",
+        "required": [
+          "snapshot",
+          "source",
+          "attribute",
+          "column",
+          "rules",
+          "records",
+          "distinct_values",
+          "values"
+        ],
+        "properties": {
+          "attribute": {
+            "type": "string"
+          },
+          "column": {
+            "type": "string",
+            "description": "The delivered column the attribute is mapped from."
+          },
+          "distinct_values": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Distinct raw values among them; `values` holds at most the sample."
+          },
+          "records": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Live records of the source considered."
+          },
+          "rules": {
+            "type": "array",
+            "items": {},
+            "description": "The draft's rules for the attribute, in order, as configured."
+          },
+          "snapshot": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The lake snapshot sampled."
+          },
+          "source": {
+            "type": "string"
+          },
+          "values": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TransformPreviewValue"
+            }
+          }
+        }
+      },
+      "TransformPreviewColumn": {
+        "type": "object",
+        "description": "One standardized column of a previewed value.",
+        "required": [
+          "column"
+        ],
+        "properties": {
+          "column": {
+            "type": "string",
+            "description": "The standardized column (`phone_e164`, `addr_street`, …)."
+          },
+          "value": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Its value as the standardize stage computes it from the final value."
+          }
+        }
+      },
+      "TransformPreviewValue": {
+        "type": "object",
+        "description": "One distinct raw value and what the draft's rules make of it.",
+        "required": [
+          "records",
+          "example_record_id",
+          "steps",
+          "standardized"
+        ],
+        "properties": {
+          "example_record_id": {
+            "type": "string",
+            "description": "One of those records' source id: the row the standardized columns\nwere computed from."
+          },
+          "final_value": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What standardization reads — the last rule's output, or the raw value\nwhen the attribute has no rules."
+          },
+          "raw": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The value as delivered; null when absent or NULL."
+          },
+          "records": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Live records of the source carrying this raw value."
+          },
+          "standardized": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TransformPreviewColumn"
+            },
+            "description": "The attribute's standardized columns."
+          },
+          "steps": {
+            "type": "array",
+            "items": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "description": "Each rule's output, in rule order."
+          }
+        }
+      },
       "UncertainPair": {
         "type": "object",
         "description": "One pair the labelling session should look at next: the active score plus\nthe shipped `confidence` (always present — every uncertain pair is scored).",
@@ -21451,6 +25355,13 @@
             "type": "boolean",
             "description": "Always true."
           },
+          "dataset": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The dataset this webhook is scoped to, by name; `null` is org-wide."
+          },
           "events": {
             "type": "array",
             "items": {
@@ -21627,6 +25538,13 @@
           "active": {
             "type": "boolean"
           },
+          "dataset": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The dataset whose events this webhook receives, by name; `null`\nreceives every dataset's events and the org-level ones."
+          },
           "events": {
             "description": "Subscribed event names; empty subscribes to all."
           },
@@ -21660,7 +25578,7 @@
         ],
         "properties": {
           "connection": {
-            "description": "Salesforce credentials and watermark for an extract task; null\notherwise."
+            "description": "Salesforce credentials and watermark for an extract task, the\ndeployment model key for an `ai_review` adjudicate task; null\notherwise."
           },
           "dataset_id": {
             "type": [

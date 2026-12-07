@@ -82,6 +82,21 @@ er.dupezero.com/color: {{ . }}
 {{- .Values.ingress.host | default (printf "%s.dev.%s" (include "er-platform.developer" .) .Values.ingress.domain) -}}
 {{- end }}
 
+{{/* The app's own absolute origin, ERWEB_PUBLIC_BASE_URL (#1397). An explicit
+     `web.publicBaseUrl` wins — prod sets it, because prod has no Ingress and
+     its origin is the edge's, not anything derivable here. Otherwise the
+     Ingress host when there is one, else EMPTY, and the template renders no
+     variable at all: invite links stay relative and Google sign-in stays off,
+     because an OIDC redirect URI must match a registered one exactly and must
+     never be guessed from a request's Host header. */}}
+{{- define "er-platform.publicBaseUrl" -}}
+{{- if .Values.web.publicBaseUrl -}}
+{{- .Values.web.publicBaseUrl | trimSuffix "/" -}}
+{{- else if .Values.ingress.enabled -}}
+https://{{ include "er-platform.host" . }}
+{{- end -}}
+{{- end }}
+
 {{/* Env shared by er-api and er-dispatcher: everything non-secret the two
      erserver processes read (settings.py); secrets arrive via envFrom from
      the ExternalSecret-projected er-erserver-env. */}}
@@ -224,3 +239,36 @@ capabilities:
 {{- end -}}
 {{- $roles | toJson -}}
 {{- end -}}
+
+{{/* The deployment's model key for unattended AI work (#1613), for the two
+     processes that need it — er-api and er-dispatcher — and for nothing else
+     that shares erserverEnv (the cron and migrate jobs never call a model).
+     er-api hands it to an ai_review pod in that attempt's work order; the
+     dispatcher only checks it is there before launching one. It is the SAME
+     secret key the web app reads, so the two never disagree about whether AI
+     is available: one value to set, one to rotate. `optional` because a
+     deployment without AI is a real one — the key is absent, the job refuses
+     naming this variable, and nothing else changes. Never in the task
+     template, which carries no secret by design. */}}
+{{/* The self-serve provisioning profile (#1722) from `erserver.provision`, a
+     map of variable -> value; nothing when it is empty. On er-api and the
+     dispatcher only: the cron, migrate and task pods never provision. A key
+     outside `ER_PROVISION_*` fails the render rather than shipping. */}}
+{{- define "er-platform.provisionEnv" -}}
+{{- range $name, $value := .Values.erserver.provision }}
+{{- if not (hasPrefix "ER_PROVISION_" $name) }}
+{{- fail (printf "erserver.provision.%s: only ER_PROVISION_* variables belong in the provisioning profile" $name) }}
+{{- end }}
+- name: {{ $name }}
+  value: {{ $value | toString | quote }}
+{{- end }}
+{{- end }}
+
+{{- define "er-platform.anthropicEnv" -}}
+- name: ER_ANTHROPIC_API_KEY
+  valueFrom:
+    secretKeyRef:
+      name: er-erweb-env
+      key: ANTHROPIC_API_KEY
+      optional: true
+{{- end }}

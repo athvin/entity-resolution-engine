@@ -7,8 +7,10 @@ import { TrailBridges } from "./demo/trail-bridges";
 import { StoryFlow } from "./demo/story-flow";
 import { UsageStream } from "./demo/usage-stream";
 import { AuditStory } from "./demo/audit-story";
+import { PriceCrescendo } from "./demo/price-crescendo";
 import { SourceLogo, sourceBrand } from "./demo/source-logo";
 import {
+  CUSTOM_SOURCES,
   DEMO_DATASETS,
   SOURCE_NAMES,
   DEFAULT_VOLUME_POSITION,
@@ -48,7 +50,7 @@ export function InteractiveStory() {
             </option>
           ))}
         </select>
-        <p>{active.rule}</p>
+        <p>{active.grainLine}</p>
       </div>
       <div className="story-source-picker">
         <span id={`${id}-sources-label`}>Sources for {active.name}</span>
@@ -74,11 +76,11 @@ export function InteractiveStory() {
               <span aria-hidden="true">{sources.includes(i) ? "−" : "+"}</span>
               <SourceLogo name={name} size={14} />
               {name}
-              {name === "ZoomInfo" ? "*" : ""}
+              {CUSTOM_SOURCES.has(name) ? "*" : ""}
             </button>
           ))}
         </div>
-        <p>* ZoomInfo is a proposed custom integration.</p>
+        <p>* A custom integration, scoped and built with you.</p>
       </div>
       <VolumeControl id={`${id}-volume`} position={volumePosition} onChange={setVolumePosition} />
       <p role="status" style={{ visibility: auditing ? "visible" : "hidden" }}>
@@ -93,6 +95,10 @@ export function InteractiveStory() {
         revision={`${String(dataset)}-${sources.join(",")}`}
         paused={paused}
         count={sources.length ? count : 0}
+        sources={sources.flatMap((i) => {
+          const name = SOURCE_NAMES[i];
+          return name ? [name] : [];
+        })}
       />
       <StoryFlow
         dataset={dataset}
@@ -118,18 +124,21 @@ export function InteractiveStory() {
       <AuditStory onRunning={setAuditing} />
       <section id="usage" className="story-section story-usage" data-testid="marketing-usage">
         <div className="story-section-heading">
-          <p className="story-eyebrow">07 / A workload that looks like yours</p>
+          <p className="story-eyebrow">07 / What it costs</p>
           <h2>
-            Start with your data.
+            Your records set the price.
             <br />
-            <span className="story-muted">See what flows.</span>
+            <span className="story-muted">Nothing else does.</span>
           </h2>
-          <p>Choose your sources. Set the volume. Explore the shape of a run.</p>
+          <p>
+            Choose the sources and the records across them. The estimate is the pricing page&rsquo;s
+            own for the same count.
+          </p>
         </div>
         <div className="story-usage-summary">
           <div>
             <strong>{volumeLabel(volume)}</strong>
-            <span>records per run</span>
+            <span>records across your sources</span>
           </div>
           <div>
             <strong>{sources.length}</strong>
@@ -147,19 +156,17 @@ export function InteractiveStory() {
           volume={volume}
           volumePosition={volumePosition}
         />
+        <PriceCrescendo records={volume} sources={sources.length} />
         <div className="story-pricing-note">
           <h3>Pricing follows your records.</h3>
           <p>
             Pricing is based on the total records you connect, added together across every system,
-            never on the number of systems, connectors or users. This illustration shows the shape
-            of a run, not a price; the pricing page has the tiers.
+            never on the number of systems, connectors or users. The estimate is the yearly price
+            without the support add-on; the pricing page has every term.
           </p>
-          <p>
-            Adding a source redistributes the selected total. Animation density is illustrative, not
-            a throughput or capacity benchmark.
-          </p>
+          <p>Animation density is illustrative, not a throughput or capacity benchmark.</p>
           <Link href="/docs#usage" className="story-text-link">
-            Read the usage details →
+            Read how usage is measured →
           </Link>
         </div>
         <a href="#questions" className="story-next">

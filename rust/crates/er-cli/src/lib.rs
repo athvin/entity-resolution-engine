@@ -22,8 +22,12 @@ mod dictionary;
 mod pair_budget;
 pub use dictionary::{parse_dictionary_csv, read_dictionary_file};
 pub mod golden_task;
+pub mod grain;
 pub mod profile;
 pub mod related;
+pub mod survivorship_preview;
+pub mod survivorship_stats;
+pub mod transform_preview;
 
 use std::path::Path;
 
@@ -465,10 +469,9 @@ pub fn resolve_record(
 ///
 /// - the frozen term-frequency tables, by CSV path, model version and TF
 ///   snapshot: they are read from the CSV once, not once per request;
-/// - the corpus's blocking keys (`record_key` plus every column a blocking rule
-///   reads), by lake snapshot, relation and column set. The blocking prefilter
-///   scans this in-memory table rather than the lake, and only the matching
-///   records' full rows are read from the lake.
+/// - the whole corpus with its precomputed blocking keys, indexed, by lake
+///   snapshot, relation and column set. A call's indexed lookups copy its
+///   candidates' rows out of it; neither the lake nor a data file is read.
 ///
 /// A cache belongs to one [`Session`]: it names that session's temp tables.
 #[derive(Default)]
@@ -538,8 +541,6 @@ impl ResolveCache {
 #[derive(Clone, Debug)]
 pub struct DetachedCorpus {
     corpus: String,
-    /// The corpus's data files, so a call can read just its candidates' rows.
-    files: String,
     membership: Option<String>,
     snapshot: i64,
     stamp: String,
@@ -568,28 +569,12 @@ pub fn detach_corpus(
     stamp: &str,
 ) -> Result<std::result::Result<DetachedCorpus, String>> {
     let corpus_rel = std_corpus(config);
-    let Some((corpus, files)) = relation_files(session, corpus_rel)? else {
+    let Some(corpus) = relation_files(session, corpus_rel)? else {
         return Ok(Err(format!(
             "{corpus_rel} is not readable from its data files alone \
              (missing, empty, delete files, or inlined rows)"
         )));
     };
-    // A resolve then reads these files on every call, and on a network
-    // filesystem each read is a round trip (#1429). DuckDB's external file cache
-    // keeps what was read in the buffer pool, but by default it caches only
-    // remote files and reopens a file to revalidate each entry. A DuckLake data
-    // file is written once under a unique name, and this session re-lists the
-    // files whenever the catalog changes, so local entries skip revalidation;
-    // remote ones keep it. The parsed footers are cached the same way. The
-    // prefetch gap is pinned to DuckDB's default (16 KiB) because the cost
-    // model that would tune it opens the file to estimate its throughput, which
-    // is the round trip the cache removed.
-    session.execute_batch(
-        "SET GLOBAL cache_local_files = true; \
-         SET validate_external_file_cache = 'VALIDATE_REMOTE'; \
-         SET parquet_metadata_cache = true; \
-         SET parquet_prefetch_column_gap = 16384;",
-    )?;
     let membership = session
         .copy_lake_table(
             "entity_membership",
@@ -604,7 +589,6 @@ pub fn detach_corpus(
         .then(|| RESOLVE_MEMBERSHIP.to_string());
     Ok(Ok(DetachedCorpus {
         corpus,
-        files,
         membership,
         snapshot: session.latest_snapshot_version().unwrap_or(0),
         stamp: stamp.to_string(),
@@ -634,22 +618,35 @@ pub fn attach_lake(
 
 /// `read_parquet([...])` over one lake relation's data files, or `None` when
 /// they would not reproduce the table exactly (`Session::lake_data_files`).
-fn relation_files(lake: &Session, relation: &str) -> Result<Option<(String, String)>> {
+/// A resolve reads it once per listing, into its in-memory corpus copy.
+fn relation_files(lake: &Session, relation: &str) -> Result<Option<String>> {
     Ok(lake.lake_data_files(relation)?.map(|files| {
         let listed = files
             .iter()
             .map(|f| format!("'{}'", f.replace('\'', "''")))
             .collect::<Vec<_>>()
             .join(", ");
-        (
-            format!("read_parquet([{listed}], union_by_name = true)"),
-            format!("[{listed}]"),
-        )
+        format!("read_parquet([{listed}], union_by_name = true)")
     }))
 }
 
-/// The session temp table holding the cached blocking keys.
-const RESOLVE_KEYS: &str = "__resolve_corpus_keys";
+/// The in-memory database a resolve session keeps its corpus copy in,
+/// compressed: a temp table would hold every string uncompressed.
+const RESOLVE_CACHE_DB: &str = "__resolve_cache";
+
+/// The cached corpus rows with their precomputed blocking keys.
+const RESOLVE_ROWS: &str = "__resolve_cache.main.corpus";
+
+/// Where the prefilter's time went, logged with `resolve timings` (#1429). On
+/// er-dev the prefilter cost about 120 ms against about 5 ms locally, and the
+/// phase total could not say which step, or why.
+#[derive(Default)]
+struct PrefilterTimings {
+    /// Reading the probe's own blocking-key values.
+    keys_ms: f64,
+    /// The indexed lookups that copy the candidates out of the cached corpus.
+    lookup_ms: f64,
+}
 
 /// The views and tables one resolve call creates, dropped when it returns.
 /// Without this, a session kept between requests gained three views and three
@@ -704,6 +701,7 @@ pub fn resolve_record_cached(
     dictionaries: Dictionaries<'_>,
     limit: usize,
 ) -> Result<ResolveResult> {
+    let entered = std::time::Instant::now();
     if !config.sources.contains_key(source) {
         let known: Vec<&str> = config.sources.keys().map(String::as_str).collect();
         anyhow::bail!(
@@ -761,6 +759,7 @@ pub fn resolve_record_cached(
     // lexicon is large, and re-inserting it on every call was CPU the probe
     // did not need.
     let started = std::time::Instant::now();
+    let ms = |d: std::time::Duration| d.as_secs_f64() * 1000.0;
     let dictionaries_hash = {
         use std::hash::{Hash, Hasher};
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
@@ -829,6 +828,7 @@ pub fn resolve_record_cached(
     // the per-request concat no longer copies the whole standardized corpus.
     let candidates_table = "__resolve_candidates";
     session.execute_batch(&format!("drop table if exists {candidates_table}"))?;
+    let mut prefilter = PrefilterTimings::default();
     let corpus = match blocking_prefilter(&settings.blocking_rules) {
         Some(Prefilter { raw: condition, .. }) if !cache.persistent => {
             session.execute_batch(&format!(
@@ -860,59 +860,65 @@ pub fn resolve_record_cached(
                     .join(";")
             );
             if cache.keys.as_deref() != Some(key.as_str()) {
-                let projection = std::iter::once("__c.record_key".to_string())
-                    .chain(
-                        columns
-                            .iter()
-                            .filter(|c| *c != "record_key")
-                            .map(|c| format!("__c.\"{c}\"")),
-                    )
-                    .chain(keys.iter().map(|(name, expr)| format!("{expr} as {name}")))
-                    .chain(
-                        detached
-                            .is_some()
-                            .then(|| {
-                                [
-                                    "__c.filename as __file".to_string(),
-                                    "__c.file_row_number as __row".to_string(),
-                                ]
-                            })
-                            .into_iter()
-                            .flatten(),
-                    )
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                // A detached corpus also records where each row lives, so a call
-                // reads only its candidates' rows rather than every file.
+                // The whole corpus, each row with its precomputed keys, in a
+                // compressed in-memory database: a call reads its candidates
+                // from here, never from Parquet. Reading even one row from a
+                // data file decodes the whole row group holding it, so a probe
+                // whose candidates sat in five of er-dev's fifteen files decoded
+                // five files per call, about 120 ms of its prefilter on one CPU,
+                // cached bytes or not (#1429). An attached-catalog session read
+                // them through the lake on every call instead.
                 let source = match &detached {
-                    Some(d) => format!(
-                        "read_parquet({}, union_by_name = true, filename = true, \
-                         file_row_number = true)",
-                        d.files
-                    ),
+                    Some(d) => d.corpus.clone(),
                     None => corpus.physical.clone(),
                 };
+                let projection = std::iter::once("__c.*".to_string())
+                    .chain(keys.iter().map(|(name, expr)| format!("{expr} as {name}")))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                let lap = std::time::Instant::now();
                 session.execute_batch(&format!(
-                    "create or replace temp table {RESOLVE_KEYS} as
+                    "ATTACH IF NOT EXISTS ':memory:' AS {RESOLVE_CACHE_DB} (COMPRESS);
+                     create or replace table {RESOLVE_ROWS} as
                      select {projection} from {source} __c"
                 ))?;
                 // An index per precomputed key, so a call looks up the probe's
                 // keys instead of scanning every corpus key (#1429).
                 for (name, _) in &keys {
                     session.execute_batch(&format!(
-                        "create index __resolve_{name} on {RESOLVE_KEYS} ({name})"
+                        "create index __resolve_{name} on {RESOLVE_ROWS} ({name})"
                     ))?;
                 }
+                // Once per corpus change: what the copy cost to build and hold.
+                let size = session
+                    .query_scratch_strings(&format!(
+                        "select (select count(*) from {RESOLVE_ROWS}), memory_usage \
+                         from pragma_database_size() where database_name = '{RESOLVE_CACHE_DB}'"
+                    ))
+                    .ok()
+                    .and_then(|rows| rows.into_iter().next())
+                    .unwrap_or_default();
+                tracing::info!(
+                    build_ms = ms(lap.elapsed()),
+                    rows = size.first().map_or("", String::as_str),
+                    memory = size.get(1).map_or("", String::as_str),
+                    "resolve corpus cached"
+                );
                 cache.keys = Some(key);
             }
             // The candidates: an indexed point lookup per precomputed key with
             // the probe's own value (a NULL key matches nothing, as `=` would),
-            // plus a scan for any rule without one.
-            let locator = if detached.is_some() {
-                "__c.__file, __c.__row"
-            } else {
-                "__c.record_key"
-            };
+            // plus a scan for any rule without one. Each lookup returns its
+            // rows whole: the index fetches them directly, where filtering the
+            // copy by row id scanned every row group holding a candidate. A
+            // record two rules both find is kept once. The corpus's own column
+            // list, so the keys stay behind.
+            let columns = corpus
+                .columns
+                .iter()
+                .map(|c| format!("__c.\"{}\"", c.replace('"', "\"\"")))
+                .collect::<Vec<_>>()
+                .join(", ");
             let mut lookups = Vec::new();
             if !probes.is_empty() {
                 let select = probes
@@ -920,11 +926,13 @@ pub fn resolve_record_cached(
                     .map(|e| format!("typeof({e})::varchar, ({e})::varchar"))
                     .collect::<Vec<_>>()
                     .join(", ");
+                let lap = std::time::Instant::now();
                 let probe_row = session
                     .query_scratch_strings(&format!("select {select} from {std} __p"))?
                     .into_iter()
                     .next()
                     .unwrap_or_default();
+                prefilter.keys_ms = ms(lap.elapsed());
                 for (i, (name, _)) in keys.iter().enumerate() {
                     let (Some(ty), Some(value)) = (probe_row.get(2 * i), probe_row.get(2 * i + 1))
                     else {
@@ -934,7 +942,7 @@ pub fn resolve_record_cached(
                         continue;
                     }
                     lookups.push(format!(
-                        "select {locator} from {RESOLVE_KEYS} __c \
+                        "select __c.rowid as __rid, {columns} from {RESOLVE_ROWS} __c \
                          where __c.{name} = cast('{}' as {ty})",
                         value.replace('\'', "''")
                     ));
@@ -942,78 +950,23 @@ pub fn resolve_record_cached(
             }
             if !scan.is_empty() {
                 lookups.push(format!(
-                    "select {locator} from {RESOLVE_KEYS} __c, {std} __p where {}",
+                    "select __c.rowid as __rid, {columns} from {RESOLVE_ROWS} __c, {std} __p \
+                     where {}",
                     scan.join(" or ")
                 ));
             }
-            let hits_sql = if lookups.is_empty() {
-                format!("select {locator} from {RESOLVE_KEYS} __c where false")
+            let found = if lookups.is_empty() {
+                format!("select __c.rowid as __rid, {columns} from {RESOLVE_ROWS} __c where false")
             } else {
-                lookups.join(" union ")
+                lookups.join("\nunion all\n")
             };
-            match &detached {
-                Some(d) => {
-                    let hits = session.query_scratch_strings(&hits_sql)?;
-                    let mut by_file: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
-                    for hit in &hits {
-                        if let (Some(file), Some(row)) = (hit.first(), hit.get(1)) {
-                            by_file.entry(file).or_default().push(row);
-                        }
-                    }
-                    let filter = if by_file.is_empty() {
-                        "false".to_string()
-                    } else {
-                        by_file
-                            .iter()
-                            .map(|(file, rows)| {
-                                format!(
-                                    "(filename = '{}' and file_row_number in ({}))",
-                                    file.replace('\'', "''"),
-                                    rows.join(", ")
-                                )
-                            })
-                            .collect::<Vec<_>>()
-                            .join(" or ")
-                    };
-                    // Only the files holding a candidate, with the corpus's own
-                    // column list: on a network filesystem, opening every file
-                    // per call was most of this step. A hit file missing one of
-                    // the corpus's columns (schema evolution) falls back to the
-                    // whole file set, whose union has them all.
-                    let hit_files = format!(
-                        "[{}]",
-                        by_file
-                            .keys()
-                            .map(|f| format!("'{}'", f.replace('\'', "''")))
-                            .collect::<Vec<_>>()
-                            .join(", ")
-                    );
-                    let columns = corpus
-                        .columns
-                        .iter()
-                        .map(|c| format!("\"{}\"", c.replace('"', "\"\"")))
-                        .collect::<Vec<_>>()
-                        .join(", ");
-                    let fetch = |files: &str| {
-                        session.execute_batch(&format!(
-                            "create or replace temp table {candidates_table} as
-                             select {columns}
-                             from read_parquet({files}, union_by_name = true, filename = true,
-                                               file_row_number = true)
-                             where {filter}"
-                        ))
-                    };
-                    if by_file.is_empty() || fetch(&hit_files).is_err() {
-                        fetch(&d.files)?;
-                    }
-                }
-                None => session.execute_batch(&format!(
-                    "create temp table {candidates_table} as
-                     select * from {corpus}
-                     where record_key in ({hits_sql})",
-                    corpus = corpus.physical,
-                ))?,
-            }
+            let lap = std::time::Instant::now();
+            session.execute_batch(&format!(
+                "create temp table {candidates_table} as
+                 select * exclude (__rid) from ({found})
+                 qualify row_number() over (partition by __rid) = 1"
+            ))?;
+            prefilter.lookup_ms = ms(lap.elapsed());
             let candidates = session.register_table(candidates_table, corpus_rel)?;
             objects.view(&candidates);
             candidates
@@ -1153,8 +1106,8 @@ pub fn resolve_record_cached(
 
     // One event per call with where the time went, so a slow deployment can be
     // read from its logs rather than reproduced (#1429).
-    let ms = |d: std::time::Duration| d.as_secs_f64() * 1000.0;
     tracing::info!(
+        setup_ms = ms(started.duration_since(entered)),
         seed_ms = ms(seeded),
         standardize_ms = ms(standardized.saturating_sub(seeded)),
         prefilter_ms = ms(prefiltered.saturating_sub(standardized)),
@@ -1164,6 +1117,8 @@ pub fn resolve_record_cached(
         total_ms = ms(started.elapsed()),
         corpus_candidates,
         persistent = cache.persistent,
+        prefilter_keys_ms = prefilter.keys_ms,
+        prefilter_lookup_ms = prefilter.lookup_ms,
         "resolve timings"
     );
     let decision = decide(&candidates).to_string();
@@ -3494,6 +3449,17 @@ pub fn apply_staged_action_labeled(
                 }
             }
         }
+        // Undoing a decision (#1655): the review goes back to `open`, as the
+        // run left it. Staged beside a `retract_assertion` of the assertion
+        // the decision wrote, so the pair is a question again rather than a
+        // rule — and the correction pass that applies both re-clusters it.
+        Some("reopen_review") => {
+            er_entities::review::update::reopen(
+                session.connection(),
+                applied_at,
+                field("review_id"),
+            )?;
+        }
         // Mass-update: set (override_field) or clear (clear_field) one golden
         // field for one entity. Latest-wins per (entity_id, attribute); the
         // override is applied over golden_records on the next assemble.
@@ -4081,7 +4047,13 @@ pub fn reconcile_lake_schema(session: &Session) -> Result<usize> {
 ///
 /// # Errors
 /// Propagates lake DDL / query / write errors.
-pub fn run_reconcile(session: &Session, config: &Config, run_id: &str, run_at: &str) -> Result<()> {
+pub fn run_reconcile(
+    session: &Session,
+    config: &Config,
+    run_id: &str,
+    run_at: &str,
+) -> Result<ReconcileReport> {
+    let mut report = ReconcileReport::default();
     create_ddl_table(session, "entity_membership")?;
     create_ddl_table(session, "entities")?;
     create_ddl_table(session, "entity_events")?;
@@ -4223,7 +4195,9 @@ pub fn run_reconcile(session: &Session, config: &Config, run_id: &str, run_at: &
         .iter()
         .map(|a| (a.rec_a_key.clone(), a.rec_b_key.clone()))
         .collect();
+    let before_never = edges.len();
     edges.retain(|(a, b, _)| !never_pairs.contains(&(a.clone(), b.clone())));
+    report.links_cut = before_never - edges.len();
     // never-cut: sever the lowest-probability edge on any path still
     // co-clustering a never pair through OTHER records (S4.4.2). An edge
     // touching a protected record is off-limits; a never pair reachable only
@@ -4243,7 +4217,10 @@ pub fn run_reconcile(session: &Session, config: &Config, run_id: &str, run_at: &
             .iter()
             .map(|c| (c.rec_a_key.clone(), c.rec_b_key.clone()))
             .collect();
+        let before_cut = edges.len();
         edges.retain(|(a, b, _)| !cutset.contains(&(a.clone(), b.clone())));
+        report.links_cut += before_cut - edges.len();
+        report.never_unsatisfiable = result.escalations.len();
         // Surface protect-induced contradictions: a never pair that could not be
         // separated without cutting a protected record is a `never_unsatisfiable`
         // review item (the designed reason code, already shown in the review UI).
@@ -4263,6 +4240,7 @@ pub fn run_reconcile(session: &Session, config: &Config, run_id: &str, run_at: &
         }
     }
     let edges: Vec<(String, String)> = edges.into_iter().map(|(a, b, _)| (a, b)).collect();
+    report.links = edges.len();
 
     // Prior active membership (empty on the first run), MINUS the records that
     // have left the corpus.
@@ -4298,6 +4276,9 @@ pub fn run_reconcile(session: &Session, config: &Config, run_id: &str, run_at: &
             .push(record_key.clone());
     }
     let p_new: Vec<Vec<String>> = by_label.into_values().collect();
+    report.records = p_new.iter().map(Vec::len).sum();
+    report.entities = p_new.len();
+    report.multi_record_entities = p_new.iter().filter(|members| members.len() > 1).count();
 
     // Continue the entity-id counter past every entity ever minted, so a new
     // phase's ids never collide with persisted ones.
@@ -4506,7 +4487,31 @@ pub fn run_reconcile(session: &Session, config: &Config, run_id: &str, run_at: &
         er_entities::entity_event::create::append_from_src(session.connection(), run_at)?;
     }
     session.execute_batch("drop table __event_src")?;
-    Ok(())
+    Ok(report)
+}
+
+/// What one reconcile did, for the task ledger and the run page (#1526).
+///
+/// Counted where reconcile already holds the values, so describing a run costs
+/// no extra read: the edge set it clustered, the links it removed to keep
+/// `never` pairs apart, and the partition it produced.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ReconcileReport {
+    /// Links clustered: auto-merge pairs plus `always` assertions, after
+    /// suppression and after every `never` cut.
+    pub links: usize,
+    /// Links removed so no `never` pair (a steward's or a declared constraint's)
+    /// ends up in one entity: the direct pair edges plus the fixpoint's cuts.
+    pub links_cut: usize,
+    /// `never` pairs that could not be separated without cutting a protected
+    /// record, each now a `never_unsatisfiable` review item.
+    pub never_unsatisfiable: usize,
+    /// Records placed in an entity this run.
+    pub records: usize,
+    /// Entities the records form.
+    pub entities: usize,
+    /// Of those, entities holding more than one record: the duplicates found.
+    pub multi_record_entities: usize,
 }
 
 /// S4.6 golden: assemble `lake.main.golden_lineage` (who won each attribute +
@@ -5310,6 +5315,15 @@ fn auto_profile_delivery(
         account: !config.entity_type.is_person(),
         captured_at: ingested_at,
         ingest_batch_id: Some(&batch_id),
+        // The delivery just landed under this config, so its key and mapping
+        // are the ones to check it against (#1612).
+        grain: config
+            .sources
+            .get(source)
+            .map(|spec| crate::profile::SourceGrain {
+                entity_type: config.entity_type,
+                spec,
+            }),
     };
     if let Err(e) = crate::profile::run_profile(session, &inputs) {
         eprintln!("run {run_id}: profiling the {source} delivery failed: {e:#}");
@@ -5366,6 +5380,7 @@ fn auto_profile_standardized(session: &Session, config: &Config, run_id: &str, r
         // Not a delivery: this describes the whole standardized corpus, which
         // every source contributed to.
         ingest_batch_id: None,
+        grain: None,
     };
     if let Err(e) = crate::profile::run_profile(session, &inputs) {
         eprintln!("run {run_id}: profiling the standardized corpus failed: {e:#}");
@@ -5453,9 +5468,8 @@ pub fn stage_reconcile(
     session: &Session,
     config: &Config,
     inputs: &PipelineInputs<'_>,
-) -> Result<()> {
-    run_reconcile(session, config, inputs.run_id, inputs.run_at)?;
-    Ok(())
+) -> Result<ReconcileReport> {
+    run_reconcile(session, config, inputs.run_id, inputs.run_at)
 }
 
 /// The `assemble` stage: golden records, the review queue, then metrics and
@@ -5742,6 +5756,10 @@ pub struct TrainReport {
     /// Iterations the slowest session took, so "converged" can be read as
     /// "converged quickly" or "only just".
     pub max_iterations: usize,
+    /// Each session's convergence trace, `(blocking rule, change per step)`:
+    /// how fast the parameters settled, which a single "converged" cannot say
+    /// (#1526).
+    pub convergence: Vec<(String, Vec<f64>)>,
     /// Levels whose m or u is the built-in default because training measured
     /// nothing for them, as `comparison / level (m and u)` lines.
     ///
@@ -5849,6 +5867,11 @@ pub fn run_train(
             .map(|s| s.iterations.len())
             .max()
             .unwrap_or(0),
+        convergence: outcome
+            .em_sessions
+            .iter()
+            .map(|s| (s.blocking_rule.clone(), s.step_changes()))
+            .collect(),
         // Filled in below, once the model is final: the label pass can still
         // supply `m` for a level EM never observed, so reading it here would
         // report a fallback that the next few lines go on to remove. The scale

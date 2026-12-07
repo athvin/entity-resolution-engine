@@ -710,6 +710,103 @@ WHERE org_id = $1 AND idempotency_key = $2
             .collect())
     }
 
+    /// An org's ingest runs that are queued or running, with the params that pin each one's delivery: the deliveries accepted but not yet landed, which count against the record allowance alongside what the lake already holds (#1687).
+    #[derive(Debug, Clone, PartialEq, ::serde::Serialize)]
+    pub struct InflightDeliveriesRow {
+        pub dataset_id: Option<String>,
+        pub params: ::serde_json::Value,
+    }
+
+    pub async fn inflight_deliveries(
+        client: &impl ::tokio_postgres::GenericClient,
+        org_id: &str,
+    ) -> ::std::result::Result<Vec<InflightDeliveriesRow>, ::tokio_postgres::Error> {
+        const SQL: &str = "SELECT dataset_id, params
+FROM public.jobs
+WHERE org_id = $1
+  AND kind = 'run_all_incremental'
+  AND state IN ('queued', 'running')
+ORDER BY id
+";
+        let __span = ::er_span::sql_span(
+            ::er_span::Store::Control,
+            "job",
+            "read",
+            "inflight_deliveries",
+            "jobs",
+            SQL,
+        );
+        let __result = ::er_span::instrument(&__span, client.query(SQL, &[&org_id])).await;
+        let __entered = __span.enter();
+        let rows = ::er_span::check(&__span, __result)?;
+        ::er_span::rows(&__span, rows.len() as u64);
+        let decoded = rows
+            .iter()
+            .map(|row| {
+                Ok(InflightDeliveriesRow {
+                    dataset_id: row.try_get("dataset_id")?,
+                    params: row.try_get("params")?,
+                })
+            })
+            .collect();
+        ::er_span::check(&__span, decoded)
+    }
+
+    /// A dataset's most recent succeeded run — or, given `run_id`, that run only if it is one — with the lake snapshot its `finish` task published (#1232). What a scheduled or hand-started result delivery (#1607) resolves to: the control plane cannot open a lake, so the snapshot holding a run's results is read from the run's own durable output.
+    #[derive(Debug, Clone, PartialEq, ::serde::Serialize)]
+    pub struct LatestSucceededRunRow {
+        pub id: String,
+        pub kind: String,
+        pub finished_at: Option<::chrono::DateTime<::chrono::Utc>>,
+        pub snapshot: Option<i64>,
+    }
+
+    pub async fn latest_succeeded_run(
+        client: &impl ::tokio_postgres::GenericClient,
+        dataset_id: &str,
+        run_id: Option<&str>,
+    ) -> ::std::result::Result<Vec<LatestSucceededRunRow>, ::tokio_postgres::Error> {
+        const SQL: &str = "SELECT
+  j.id,
+  j.kind,
+  j.finished_at,
+  CAST(t.output -> 'doc' ->> 'snapshot' AS BIGINT) AS snapshot
+FROM public.jobs AS j
+JOIN public.task_instances AS t ON t.job_id = j.id AND t.task_id = 'finish' AND t.live
+WHERE j.dataset_id = $1
+  AND j.state = 'succeeded'
+  AND j.kind IN ('run_all_full', 'run_all_incremental', 'correct', 'apply_corrections')
+  AND ($2::text IS NULL OR j.id = $2)
+ORDER BY j.finished_at DESC, j.id DESC
+LIMIT 1
+";
+        let __span = ::er_span::sql_span(
+            ::er_span::Store::Control,
+            "job",
+            "read",
+            "latest_succeeded_run",
+            "jobs",
+            SQL,
+        );
+        let __result =
+            ::er_span::instrument(&__span, client.query(SQL, &[&dataset_id, &run_id])).await;
+        let __entered = __span.enter();
+        let rows = ::er_span::check(&__span, __result)?;
+        ::er_span::rows(&__span, rows.len() as u64);
+        let decoded = rows
+            .iter()
+            .map(|row| {
+                Ok(LatestSucceededRunRow {
+                    id: row.try_get("id")?,
+                    kind: row.try_get("kind")?,
+                    finished_at: row.try_get("finished_at")?,
+                    snapshot: row.try_get("snapshot")?,
+                })
+            })
+            .collect();
+        ::er_span::check(&__span, decoded)
+    }
+
     /// The queue view, newest first, optionally filtered by org and/or state (the operator console).
     pub async fn list(
         client: &impl ::tokio_postgres::GenericClient,
@@ -884,19 +981,77 @@ FOR UPDATE
             .collect())
     }
 
-    /// The dispatcher's operational queue gauge, aggregated across tenants; no tenant identity leaves this query. Includes delayed jobs because they still occupy the waiting queue.
+    /// The dispatcher's queue-wait gauge: when the oldest claimable job became due, aggregated across tenants; no tenant identity leaves this query. Excludes jobs not yet due and jobs behind claim's writer lock or org cap; counts a job held only by an unreleased remote attempt.
+    #[derive(Debug, Clone, PartialEq, ::serde::Serialize)]
+    pub struct OperationalOldestDueRow {
+        pub oldest_due_at: Option<::chrono::DateTime<::chrono::Utc>>,
+    }
+
+    pub async fn operational_oldest_due(
+        client: &impl ::tokio_postgres::GenericClient,
+        default_cap: i64,
+    ) -> ::std::result::Result<Vec<OperationalOldestDueRow>, ::tokio_postgres::Error> {
+        const SQL: &str =
+            "-- When the oldest job the dispatcher could claim right now became due: a
+-- delayed job (a purge's seven-day grace) is not due yet, and a resumed or
+-- reopened job is due from its resume, not its first enqueue.
+SELECT min(COALESCE(j.not_before, j.created_at)) AS oldest_due_at
+FROM public.jobs j
+WHERE j.state = 'queued' AND (j.not_before IS NULL OR j.not_before <= now())
+  -- The two holds claim.sql applies by design, copied from it. A job behind
+  -- its dataset's writer lock or its org's concurrency cap is waiting its
+  -- turn, not stuck, and nobody has to act on it.
+  AND NOT EXISTS (
+    SELECT 1 FROM public.jobs a
+    WHERE a.state IN ('dispatching', 'running', 'canceling')
+      AND ((j.dataset_id IS NOT NULL
+              AND (a.dataset_id = j.dataset_id
+                     OR (a.org_id = j.org_id AND a.dataset_id IS NULL)))
+        OR (j.dataset_id IS NULL AND a.org_id = j.org_id)))
+  AND (SELECT count(*) FROM public.jobs c
+       WHERE c.org_id = j.org_id
+         AND c.state IN ('dispatching', 'running', 'canceling'))
+      < coalesce((SELECT o.max_concurrent_jobs FROM public.orgs o
+                  WHERE o.id = j.org_id), $1)
+  -- claim.sql's third hold, an unreleased remote attempt, is deliberately NOT
+  -- copied. That fence lasts until reconciliation establishes the attempt's
+  -- outcome; one that outlives its job by fifteen minutes is reconciliation
+  -- stuck and the dataset wedged, which is someone's to act on.
+";
+        let __span = ::er_span::sql_span(
+            ::er_span::Store::Control,
+            "job",
+            "read",
+            "operational_oldest_due",
+            "jobs",
+            SQL,
+        );
+        let __result = ::er_span::instrument(&__span, client.query(SQL, &[&default_cap])).await;
+        let __entered = __span.enter();
+        let rows = ::er_span::check(&__span, __result)?;
+        ::er_span::rows(&__span, rows.len() as u64);
+        let decoded = rows
+            .iter()
+            .map(|row| {
+                Ok(OperationalOldestDueRow {
+                    oldest_due_at: row.try_get("oldest_due_at")?,
+                })
+            })
+            .collect();
+        ::er_span::check(&__span, decoded)
+    }
+
+    /// The dispatcher's operational queue depth, aggregated across tenants; no tenant identity leaves this query. Includes delayed jobs because they still occupy the waiting queue. How long a job has waited is operational_oldest_due's.
     #[derive(Debug, Clone, PartialEq, ::serde::Serialize)]
     pub struct OperationalQueueRow {
         pub resource_class: Option<String>,
         pub depth: Option<i64>,
-        pub oldest_created_at: Option<::chrono::DateTime<::chrono::Utc>>,
     }
 
     pub async fn operational_queue(
         client: &impl ::tokio_postgres::GenericClient,
     ) -> ::std::result::Result<Vec<OperationalQueueRow>, ::tokio_postgres::Error> {
-        const SQL: &str =
-            "SELECT resource_class, count(*) AS depth, min(created_at) AS oldest_created_at
+        const SQL: &str = "SELECT resource_class, count(*) AS depth
 FROM public.jobs
 WHERE state = 'queued'
 GROUP BY resource_class
@@ -919,7 +1074,6 @@ GROUP BY resource_class
                 Ok(OperationalQueueRow {
                     resource_class: row.try_get("resource_class")?,
                     depth: row.try_get("depth")?,
-                    oldest_created_at: row.try_get("oldest_created_at")?,
                 })
             })
             .collect();

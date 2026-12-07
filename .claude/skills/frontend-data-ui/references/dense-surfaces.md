@@ -40,12 +40,14 @@ Every `useSearchParams` call site. While this list reaches no further
 than the login screen, no filtered or searched view in the tenant
 surface can be linked, bookmarked or restored by the back button:
 
-- `frontend/src/app/(auth)/login/page.tsx`
+- `frontend/src/components/auth/front-door/login-door.tsx`
+- `frontend/src/components/auth/login-form.tsx`
 - `frontend/src/components/marketing/pages/contact-form.tsx`
+- `frontend/src/components/settings/sign-in-methods.tsx`
 
 ### Semantic tables
 
-Files under `frontend/src` rendering a `<table>` element: **32**.
+Files under `frontend/src` rendering a `<table>` element: **35**.
 Tabular data gets a real `<table>`; the records browser's grid-of-rows is
 what virtualization costs, not the house pattern to copy by default.
 <!-- END GENERATED: dense-surface-facts -->

@@ -23,6 +23,47 @@ entity spec); a dotted edge means the referencing column is nullable.
 
 ```mermaid
 erDiagram
+    ai_adjudications {
+        varchar id PK
+        varchar org_id FK
+        varchar dataset_id FK
+        varchar job_id
+        varchar run_id
+        varchar review_id
+        varchar rec_a_key
+        varchar rec_b_key
+        double match_probability
+        timestamp review_created_at
+        varchar outcome "in {abstained, decided, left}"
+        varchar verdict "in {match, no_match, skip}"
+        double confidence
+        varchar reasoning
+        varchar abstention "in {no_record, refused, truncated, unusable}"
+        varchar model
+        bigint input_tokens
+        bigint output_tokens
+        varchar resolution "in {match, no_match}"
+        varchar action_id
+        varchar decided_by
+        varchar overridden_by
+        timestamp overridden_at
+        timestamp created_at
+        timestamp updated_at
+    }
+    ai_usage_records {
+        varchar id PK
+        varchar org_id FK
+        varchar dataset_id FK
+        varchar job_id
+        varchar purpose "in {config_author, config_explain, enrich, profile_narrative, review_adjudicate, source_analysis, survivorship_suggest}"
+        varchar model
+        bigint calls
+        bigint abstentions
+        bigint input_tokens
+        bigint output_tokens
+        timestamp created_at
+        timestamp updated_at
+    }
     api_keys {
         varchar id PK
         varchar org_id FK
@@ -69,6 +110,23 @@ erDiagram
         timestamp published_at
         timestamp updated_at
     }
+    connections {
+        varchar id PK
+        varchar org_id FK
+        varchar name
+        varchar display_name
+        varchar provider
+        json directions
+        json settings
+        varchar salesforce_connection_id FK
+        varchar secret_ref
+        timestamp last_checked_at
+        boolean last_check_ok
+        varchar last_check_detail
+        boolean active
+        timestamp created_at
+        timestamp updated_at
+    }
     contact_submissions {
         varchar id PK
         varchar topic "in {general, support}"
@@ -96,6 +154,26 @@ erDiagram
         varchar s3_ingest_prefix
         bigint active_config_version
         varchar state "in {active, provisioning, purging, suspended}"
+        boolean sample
+        timestamp created_at
+        timestamp updated_at
+    }
+    dataset_bindings {
+        varchar id PK
+        varchar org_id FK
+        varchar dataset_id FK
+        varchar connection_id FK
+        varchar direction "in {egress, ingress}"
+        varchar source
+        json read_spec
+        varchar cadence
+        varchar schedule_id FK
+        json result_kinds
+        varchar format
+        varchar delivery_trigger
+        varchar path_template
+        timestamp last_polled_at
+        boolean active
         timestamp created_at
         timestamp updated_at
     }
@@ -342,6 +420,17 @@ erDiagram
         varchar state "in {active, provisioning, purging, suspended}"
         bigint max_concurrent_jobs
         bigint record_allowance
+        varchar plan "in {free}"
+        timestamp created_at
+        timestamp updated_at
+    }
+    org_ai_settings {
+        varchar id PK
+        varchar org_id FK, UK
+        boolean enabled
+        varchar model
+        boolean own_key
+        varchar updated_by
         timestamp created_at
         timestamp updated_at
     }
@@ -377,6 +466,32 @@ erDiagram
         timestamp created_at
         timestamp updated_at
     }
+    result_deliveries {
+        varchar id PK
+        varchar org_id FK
+        varchar dataset_id FK
+        varchar dataset_binding_id FK
+        varchar connection_id FK
+        varchar run_id
+        varchar kind "in {duplicates, entity_events, golden, lineage}"
+        varchar format "in {csv, jsonl, parquet}"
+        bigint snapshot
+        bigint config_version
+        varchar delivery_trigger "in {after_run, manual, schedule}"
+        varchar state "in {failed, queued, sent}"
+        bigint attempts
+        varchar job_id
+        varchar object_key
+        varchar manifest_key
+        bigint rows
+        bigint bytes
+        varchar sha256
+        varchar error_class "in {access, conflict, internal, precondition, transient}"
+        varchar error_detail
+        timestamp sent_at
+        timestamp created_at
+        timestamp updated_at
+    }
     run_costs {
         varchar id PK
         varchar org_id FK
@@ -405,6 +520,7 @@ erDiagram
         varchar etag
         bigint size_bytes
         varchar delivery_id
+        varchar dataset_binding_id FK
         timestamp created_at
         timestamp updated_at
     }
@@ -496,6 +612,7 @@ erDiagram
         varchar source
         varchar salesforce_connection_id FK
         varchar object
+        varchar dataset_binding_id FK
         varchar delivery_sha256
         varchar source_sha256
         timestamp created_at
@@ -688,10 +805,20 @@ erDiagram
         timestamp created_at
         timestamp updated_at
     }
+    ai_adjudications }o--|| orgs : "org_id → id"
+    ai_adjudications }o--|| datasets : "dataset_id → id"
+    ai_usage_records }o--|| orgs : "org_id → id"
+    ai_usage_records }o--|| datasets : "dataset_id → id"
     api_keys }o--|| orgs : "org_id → id"
     config_versions }o--|| orgs : "org_id → id"
     config_versions }o--|| datasets : "dataset_id → id"
+    connections }o--|| orgs : "org_id → id"
+    connections }o..|| salesforce_connections : "salesforce_connection_id → id"
     datasets }o--|| orgs : "org_id → id"
+    dataset_bindings }o--|| orgs : "org_id → id"
+    dataset_bindings }o--|| datasets : "dataset_id → id"
+    dataset_bindings }o--|| connections : "connection_id → id"
+    dataset_bindings }o..|| schedules : "schedule_id → id"
     entity_links }o--|| orgs : "org_id → id"
     entity_links }o--|| datasets : "dataset_id → id"
     jobs }o--|| orgs : "org_id → id"
@@ -731,15 +858,21 @@ erDiagram
     merge_restore_steps }o--|| orgs : "org_id → id"
     merge_restore_steps }o--|| datasets : "dataset_id → id"
     merge_restore_steps }o--|| merge_restores : "merge_restore_id → id"
+    org_ai_settings }o--|| orgs : "org_id → id"
     pair_labels }o--|| orgs : "org_id → id"
     pair_labels }o--|| datasets : "dataset_id → id"
     remote_attempts }o--|| orgs : "org_id → id"
     remote_attempts }o--|| datasets : "dataset_id → id"
     remote_attempts }o--|| jobs : "job_id → id"
     remote_attempts }o--|| task_instances : "task_instance_id → id"
+    result_deliveries }o--|| orgs : "org_id → id"
+    result_deliveries }o--|| datasets : "dataset_id → id"
+    result_deliveries }o--|| dataset_bindings : "dataset_binding_id → id"
+    result_deliveries }o--|| connections : "connection_id → id"
     run_costs }o--|| orgs : "org_id → id"
     s3_ingest_cursors }o--|| orgs : "org_id → id"
     s3_ingest_cursors }o--|| datasets : "dataset_id → id"
+    s3_ingest_cursors }o..|| dataset_bindings : "dataset_binding_id → id"
     salesforce_connections }o--|| orgs : "org_id → id"
     salesforce_delegated_grants }o--|| orgs : "org_id → id"
     salesforce_delegated_grants }o--|| salesforce_connections : "salesforce_connection_id → id"
@@ -752,6 +885,7 @@ erDiagram
     source_delivery_provenance }o--|| orgs : "org_id → id"
     source_delivery_provenance }o--|| datasets : "dataset_id → id"
     source_delivery_provenance }o--|| salesforce_connections : "salesforce_connection_id → id"
+    source_delivery_provenance }o..|| dataset_bindings : "dataset_binding_id → id"
     staged_steward_actions }o--|| orgs : "org_id → id"
     staged_steward_actions }o--|| datasets : "dataset_id → id"
     tags }o--|| orgs : "org_id → id"
@@ -785,12 +919,16 @@ erDiagram
 
 | relation | description |
 | --- | --- |
+| `ai_adjudications` | One grey-zone review pair a model judged without a person present (#1613): what it was shown the scores of, what it answered, what the dataset's policy did with the answer, and what it cost. A pair is judged once — the row is also the cursor the next run resumes from — so a pair the model left for a person, or a decision a person undid, is never sent again. |
+| `ai_usage_records` | Model calls er-server made for a tenant, per job (or request), use and model (#1613, #1614): the meter for AI work er-server does. Every call is counted, an abstention included — a call that produced nothing usable still cost its tokens. Metering, not billing: there is no price here. |
 | `api_keys` | An org-scoped API key: its role and the at-rest hash of the secret. |
 | `audit_log` | The append-only audit ledger: one row per authenticated mutation (actor, action, optional org scope, and structured detail). Append-only constrains writes, not lifetime: rows past the deployment retention window (ER_AUDIT_RETENTION_DAYS, floor 400 days per the infra D-RETENTION decision) are retired by the dispatcher's retention sweep through delete/purge_expired. |
 | `compute_rates` | The self-calibrated price of one runner pod-hour per (resource class, billing period) (#667): the CUR's billed cost of every instance that hosted a runner attempt — usage, spot and the EKS Auto Mode fee — divided by the attempt-hours those instances hosted. Self-calibrated rather than read from the Pricing API, so it folds the family mix, the spot/on-demand mix and the Auto Mode fee in, and converges rather than drifts. Not tenant-scoped: it is the platform's own price. |
 | `config_versions` | A versioned config document for a tenant: its YAML, hash and publish state. |
+| `connections` | An org's connection to an external system — a credential and an endpoint, plus the directions it may carry data in — set up once and attached to any number of datasets. Provider-agnostic: what a provider adds (Salesforce's OAuth credential, S3's role to assume) is either non-secret `settings` here or a provider-detail row this one points at. A Salesforce connection SHARES its id with its `salesforce_connections` row, so every extract job, cursor, writeback policy and delegated grant that names the old id names this connection unchanged. Not history: true, for the reason salesforce_connection gives — the row is safe today, but a provider that stores a secret reference here must not have it copied into an append-only companion. |
 | `contact_submissions` | A durable website inquiry and the state of its delivery to a DupeZero inbox. |
 | `datasets` | One of a tenant's resolution domains: its own lake location, config pointer, entity type and lifecycle state. The lake env points at a DuckLake catalog of its own (a METADATA_SCHEMA inside the org's metadata database, or a file catalog locally), so two datasets never share tables. |
+| `dataset_bindings` | A connection attached to one dataset in one direction (#1605). A SOURCE binding (ingress) names the config source it feeds, what to read and how often; a DESTINATION binding (egress) names which results to deliver, in what format, when, and under what path. One connection may back many datasets, and a dataset may have many of each. A source binding's cron rides on the existing `schedules` machinery: the binding owns one `extract` schedule and removing the binding removes it — there is no second scheduler. |
 | `ddl_log` | The DDL ledger: one row per DDL command executed against the control database, captured by the er_ddl_audit event triggers (migrations, operator DDL — boot replays are suppressed). |
 | `entity_links` | A relationship between two resolved entities that is NOT a merge: a household, a corporate hierarchy, a 'these are related but distinct' note. The product has one answer to 'these two records belong together' — merge them — and that answer is wrong for a husband and wife at one address, or a subsidiary and its parent. Merging them loses the distinction and no later run can recover it; refusing to record anything loses the relationship. A link records it without collapsing either side. |
 | `fixups` | The control-plane fixup ledger: one row per named, idempotent data/constraint fixup ensure_schema has applied. Fixups are what the declarative reconciler deliberately never does — backfills, constraint swaps, natural-key changes, NOT NULL tightening — expressed as ordered Rust steps that run semantics-once between the baseline replay and the reconcile pass. |
@@ -807,10 +945,12 @@ erDiagram
 | `merge_restores` | The undo of one applied merge (#996): never-match assertions so resolution does not re-propose it, victims undeleted from the Salesforce Recycle Bin (recreated from the apply's preimage when the bin no longer has them), and the master's fields reverted where Salesforce still holds the values the apply wrote. At most one per apply; a repeated undo returns it. Records reparented by the merge are NOT moved back. |
 | `merge_restore_steps` | One compensation of an undo (#996), written IN FLIGHT before its provider call and settled after, so a retry after a partial restore resumes rather than repeats. A recreated victim's step carries the old→new identity mapping. |
 | `orgs` | A tenant: its config pointer, lake env, lifecycle state and active config version. |
-| `pair_labels` | A human (or model) verdict on one candidate pair — the training signal the engine has always been able to learn from and never had. One row per (org, pair): a re-label corrects the previous verdict rather than stacking another. |
+| `org_ai_settings` | An org's AI switch and model choice (#1613): the one row every AI path reads, interactive or unattended. `enabled: false` stops all of them, including a dataset whose review policy says `decide`. No row means the deployment's default. A bring-your-own key is not stored here — the web app still seals it — so this row only records that the org has one. |
+| `pair_labels` | A human (or model) verdict on one candidate pair — the training signal the engine has always been able to learn from and never had. One row per (dataset, pair) — record keys are lake-local — and a re-label corrects the previous verdict rather than stacking another. |
 | `remote_attempts` | Write-ahead remote execution identity and dataset fence; unresolved attempts survive task termination and dispatcher restarts. No SQL, parameters, profiles or credentials are stored. |
+| `result_deliveries` | One result kind of one run delivered to one destination binding (#1607): the delivery journal. The row is the exactly-once guard — at most one per (binding, run, kind) — so a retried job, a replayed settle or a second trigger finds the kind already `sent` and writes nothing. It also records what was written where (the object and manifest keys, rows, bytes, sha256), and why an attempt failed, so a failure is visible and retryable without reading a log. |
 | `run_costs` | What one runner attempt cost (#667). allocated_usd is (wait + run) hours × the class's rate — available as soon as the attempt finishes; billed_usd is the attempt's share of its instance's CUR cost, which arrives 24–48h late and is revised, hence billed_as_of. Wait is part of the cost: a node was provisioned for that attempt. An entity rather than a view because task_instances.live goes NULL on archive, and the retried attempts are exactly what the failure-spend share needs. |
-| `s3_ingest_cursors` | What the auto-ingest poller has already read, one row per (org, source). The poller runs on every dispatcher tick and the newest object under a prefix stays the newest until a new one arrives, so without this row the same CSV would be re-ingested every few seconds forever — an unbounded run loop over the tenant's own lake. An upsert rather than a log: the question it answers is 'what is already in', not 'what has ever been in', and the audit log already answers the second. |
+| `s3_ingest_cursors` | What the auto-ingest poller has already read, one row per (dataset, source). The poller runs on every dispatcher tick and the newest object under a prefix stays the newest until a new one arrives, so without this row the same CSV would be re-ingested every few seconds forever — an unbounded run loop over the tenant's own lake. An upsert rather than a log: the question it answers is 'what is already in', not 'what has ever been in', and the audit log already answers the second. |
 | `salesforce_connections` | A tenant's Salesforce org credential: the instance URL and the OAuth client-credentials pair the extract job authenticates with. Org-scoped — one connection is one Salesforce org (connectors.md §4.1), and a credential is a tenant-level fact that several datasets may extract through. Deliberately NOT history: true — the history trigger copies whole rows as jsonb into an append-only companion, which would duplicate the client secret into a table nothing ever deletes from. |
 | `salesforce_delegated_grants` | A Salesforce user's delegated consent for writeback through one connection (#994): the refresh token, and the provider org and user it is bound to. Writeback acts as this user, never as the extraction's client credentials. Revoked when Salesforce refuses the refresh (consent withdrawn) or on request; a revoked grant authorizes nothing. |
 | `salesforce_oauth_states` | One in-flight delegated authorization (#994): the OAuth `state` (stored only as its SHA-256), the PKCE verifier, and who started it for which connection. Single-use and short-lived: completing consumes it, and the completing principal must be the one who started it, so a code from one tenant's flow cannot bind another tenant's connection. |
@@ -851,6 +991,16 @@ erDiagram
         text trace_id
         text user_id
     }
+    identities {
+        timestamptz created_at
+        text email_at_link
+        text hd_at_link
+        text id PK
+        timestamptz last_login_at
+        text provider
+        text subject
+        text user_id FK
+    }
     invites {
         timestamptz accepted_at
         timestamptz created_at
@@ -890,9 +1040,12 @@ erDiagram
     }
     orgs_registry {
         text display_name
+        text founded_by_subject UK
+        text founded_entity_type
         text notes
         text org PK
         text provision_job_id
+        text provision_state
         text provisioned_by_user
         timestamptz registered_at
     }
@@ -937,6 +1090,7 @@ erDiagram
         timestamptz updated_at
     }
     sessions {
+        boolean absolute_expiry
         timestamptz created_at
         timestamptz expires_at
         text id PK
@@ -957,6 +1111,18 @@ erDiagram
         text unit
         double units
     }
+    user_onboarding {
+        timestamptz completed_at
+        timestamptz created_at
+        timestamptz dismissed_at
+        text last_step
+        timestamptz offered_at
+        text org PK
+        timestamptz started_at
+        tour_kind tour_kind PK "in {founder, member}"
+        integer tour_version
+        text user_id PK, FK
+    }
     users {
         timestamptz created_at
         timestamptz disabled_at
@@ -965,10 +1131,14 @@ erDiagram
         text id PK
         boolean is_super_admin
         text password_hash
+        super_admin_source super_admin_source "in {google_domain, manual}"
+        timestamptz terms_accepted_at
     }
+    identities }o--|| users : "user_id → id, on delete cascade"
     org_members }o--|| users : "user_id → id, on delete cascade"
     password_resets }o--|| users : "user_id → id, on delete cascade"
     sessions }o--|| users : "user_id → id, on delete cascade"
+    user_onboarding }o--|| users : "user_id → id, on delete cascade"
 ```
 
 ## Data plane — DuckLake `lake.main`

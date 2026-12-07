@@ -8,6 +8,7 @@ import {
   Related,
   Section,
 } from "@/components/marketing/pages/page-kit";
+import { ConnectionsBoard } from "@/components/marketing/scene/connections-board";
 import { RoundTripStage } from "@/components/marketing/scene/round-trip-stage";
 import { SceneBeats, ScrollScene } from "@/components/marketing/scene/scroll-scene";
 
@@ -17,22 +18,22 @@ export const metadata = pageMetadata({
   path: "/integrations",
   title: "Integrations",
   description:
-    "How records get into DupeZero and how clean records get back to your systems: the Salesforce AppExchange app, API connections, CSV and signed webhooks.",
+    "How records get into DupeZero and how clean records get out: the Salesforce AppExchange app, API connections and CSV in; Salesforce writeback, CSV and signed webhooks out.",
 });
 
 /** The round trip's beats, in the words the sections below use. */
 const ROUND_TRIP = [
   {
     title: "Records come in three ways.",
-    body: "Your Salesforce org through the DupeZero app, other systems through their APIs, and CSV files you upload. Each becomes a source in a dataset.",
+    body: "Your Salesforce org through the DupeZero app, other systems through their APIs, and CSV files you upload. Each connection is attached to the datasets it feeds.",
   },
   {
     title: "One way through.",
     body: "However a record arrives, it lands in the same dataset, is mapped to the same fields and resolved by the same rules.",
   },
   {
-    title: "Clean records go back.",
-    body: "Resolved records are written back to the systems they came from. You can also download them as CSV, and your systems hear about each change by signed webhook.",
+    title: "Clean records go out.",
+    body: "Resolved records are written back into Salesforce. Every other system takes them as a CSV download, and hears about each change by signed webhook.",
   },
   {
     title: "The Salesforce round trip.",
@@ -55,15 +56,32 @@ export default function IntegrationsPage() {
         morph="/integrations"
         eyebrow="Integrations"
         title="Records in, clean records back."
-        lead="DupeZero connects to the systems that hold your records, resolves the duplicates, and writes the clean records back, so every system ends up with the same data."
+        lead="DupeZero connects to the systems that hold your records, resolves the duplicates, writes the clean records back into Salesforce, and hands them to every other system as exports and signed webhooks."
         primary={{ href: "/contact", label: "Ask about your systems" }}
         secondary={{ href: "/docs", label: "Read the developer docs" }}
       />
 
       <Section
+        id="connections"
+        eyebrow="Connections"
+        title="Connect once. Use it anywhere."
+        intro={
+          <p>
+            A Salesforce connection belongs to your organisation: register it once, and any dataset
+            can pull from it on a schedule or have its golden records written back to it. CSV files,
+            API calls and signed webhooks are set up for each dataset. Drag a connection onto a
+            dataset&apos;s in side or out side, or press In or Out on its card. The datasets are
+            illustrative.
+          </p>
+        }
+      >
+        <ConnectionsBoard />
+      </Section>
+
+      <Section
         id="round-trip"
         eyebrow="Watch the round trip"
-        title="In through one door, back out to every system."
+        title="In through one door, out to the systems that need it."
         intro={<p>Scroll through how a record travels. The records are illustrative.</p>}
       >
         <ScrollScene name="round-trip" beats={ROUND_TRIP.length} stage={<RoundTripStage />}>
@@ -80,7 +98,7 @@ export default function IntegrationsPage() {
             },
             {
               title: "Other systems, by API",
-              body: "Connect other systems through their APIs, and each one becomes a source in a dataset.",
+              body: "Your other systems push records through the API into the datasets they feed, and read the golden records back the same way.",
             },
             {
               title: "CSV upload",
@@ -90,12 +108,12 @@ export default function IntegrationsPage() {
         />
       </Section>
 
-      <Section id="out" title="Sending clean records back">
+      <Section id="out" title="Sending clean records out">
         <CardGrid
           items={[
             {
-              title: "Back to the source systems",
-              body: "Once records are resolved, DupeZero writes the clean records back to the systems they came from: your Salesforce org through the app, and your other connected systems through their APIs.",
+              title: "Back into Salesforce",
+              body: "Once records are resolved, DupeZero writes them back into your Salesforce org: merges, updates and Lead conversions, each previewed, approved, and recorded in a journal that can undo it.",
             },
             {
               title: "CSV download",
@@ -121,8 +139,8 @@ export default function IntegrationsPage() {
       <Section id="salesforce" title="Salesforce">
         <Note title="How Salesforce fits">
           The DupeZero app connects your org. DupeZero pulls the records in, you review the close
-          calls, and the clean records are written back to your org, so Salesforce and your other
-          systems hold the same deduplicated data.
+          calls, and the clean records are written back to your org. Your other systems take the
+          same golden records by export and signed webhook.
         </Note>
       </Section>
 

@@ -517,6 +517,85 @@ ORDER BY rec_a_key, rec_b_key
         AutoMergeEdgesPerModelRow::from_batches(&batches)
     }
 
+    /// One row of `score_histogram`: Every stored pair's score at a pinned snapshot, in a hundred 0.01-wide buckets (bucket 99 holds 0.99 through 1.0): the full histogram, not a sample (#1523). A hundredth is the step the thresholds move in, so every band count at a threshold the config studio can set is exact. A pair counts once at its highest active score, so an ensemble's members do not count it twice. Only pairs at or above review_low are stored, so the buckets below it are empty by construction, not by measurement. The bucket is floor(p * 100) written with casts, because the analyser's planner has no floor: DuckDB's cast rounds and DataFusion's truncates, and stepping back one whenever the cast lands above the value is floor under either. The 1e-9 nudge keeps a score that is exactly a hundredth (0.29 multiplies to 28.999…) in its own bucket.
+    #[derive(Debug, Clone, PartialEq, ::serde::Serialize, ::utoipa::ToSchema)]
+    pub struct ScoreHistogramRow {
+        pub bucket: Option<i64>,
+        pub pairs: Option<i64>,
+    }
+
+    impl ScoreHistogramRow {
+        /// The declared result schema, the compiled-in expected shape.
+        #[must_use]
+        pub fn expected_fields() -> Vec<(&'static str, ::arrow::datatypes::DataType)> {
+            vec![
+                ("bucket", ::arrow::datatypes::DataType::Int64),
+                ("pairs", ::arrow::datatypes::DataType::Int64),
+            ]
+        }
+
+        /// Convert Arrow batches to typed rows; any shape, type or null
+        /// violation is an `Err`, never a panic.
+        pub fn from_batches(
+            batches: &[::arrow::record_batch::RecordBatch],
+        ) -> ::duckdb::Result<Vec<Self>> {
+            let expected = Self::expected_fields();
+            let mut out = Vec::new();
+            for batch in batches {
+                crate::batch::check_columns(batch, &expected)?;
+                let c0: &::arrow::array::Int64Array = crate::batch::col(batch, 0, "bucket")?;
+                let c1: &::arrow::array::Int64Array = crate::batch::col(batch, 1, "pairs")?;
+                for i in 0..batch.num_rows() {
+                    out.push(Self {
+                        bucket: crate::batch::opt_i64(c0, i),
+                        pairs: crate::batch::opt_i64(c1, i),
+                    });
+                }
+            }
+            Ok(out)
+        }
+    }
+
+    /// Every stored pair's score at a pinned snapshot, in a hundred 0.01-wide buckets (bucket 99 holds 0.99 through 1.0): the full histogram, not a sample (#1523). A hundredth is the step the thresholds move in, so every band count at a threshold the config studio can set is exact. A pair counts once at its highest active score, so an ensemble's members do not count it twice. Only pairs at or above review_low are stored, so the buckets below it are empty by construction, not by measurement. The bucket is floor(p * 100) written with casts, because the analyser's planner has no floor: DuckDB's cast rounds and DataFusion's truncates, and stepping back one whenever the cast lands above the value is floor under either. The 1e-9 nudge keeps a score that is exactly a hundredth (0.29 multiplies to 28.999…) in its own bucket.
+    pub fn score_histogram(
+        conn: &::duckdb::Connection,
+        snapshot: i64,
+    ) -> ::duckdb::Result<Vec<ScoreHistogramRow>> {
+        const SQL: &str = "SELECT CASE WHEN b >= 100 THEN CAST(99 AS BIGINT) ELSE b END AS bucket,
+       count(*) AS pairs
+FROM (
+  SELECT CASE WHEN CAST(x AS BIGINT) > x
+              THEN CAST(x AS BIGINT) - 1
+              ELSE CAST(x AS BIGINT)
+         END AS b
+  FROM (
+    SELECT max(match_probability) * 100 + 0.000000001 AS x
+    FROM lake.main.match_scores AT (VERSION => {snapshot})
+    WHERE is_active
+    GROUP BY rec_a_key, rec_b_key
+  ) s
+) t
+GROUP BY CASE WHEN b >= 100 THEN CAST(99 AS BIGINT) ELSE b END
+ORDER BY bucket
+";
+        let __span = ::er_span::sql_span(
+            ::er_span::Store::Lake,
+            "match_score",
+            "read",
+            "score_histogram",
+            "match_scores",
+            SQL,
+        );
+        let __entered = __span.enter();
+        let sql = SQL.replace("{snapshot}", &snapshot.to_string());
+        let mut stmt = ::er_span::check(&__span, conn.prepare(&sql))?;
+        let batches =
+            ::er_span::check(&__span, stmt.query_arrow(::duckdb::params![]))?.collect::<Vec<_>>();
+        ::er_span::rows(&__span, batches.iter().map(|b| b.num_rows() as u64).sum());
+        drop(__entered);
+        ScoreHistogramRow::from_batches(&batches)
+    }
+
     /// One row of `uncertain_page`: Active pairs ordered by how UNSURE the model is about them — nearest the decision threshold first. This is uncertainty sampling, and it is the difference between a labelling session that teaches the model something and one that does not: pairs it already scores at 0.99 or 0.01 confirm what it knows, while the pairs either side of the threshold are where its m/u estimates are actually wrong. Tie-broken by the pair so the order is deterministic and a second request returns the same page. Measured (#833): reads the whole probability band of active scores (~60% in the harness). p50 254 ms at 2M active scores and 784 ms at 8M. Accepted at current scale; a probability-sorted layout is a candidate in #1440.
     #[derive(Debug, Clone, PartialEq, ::serde::Serialize, ::utoipa::ToSchema)]
     pub struct UncertainPageRow {

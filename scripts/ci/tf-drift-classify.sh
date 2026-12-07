@@ -147,11 +147,20 @@ extracted="$(
       | (($r.change.after  // {})) as $a
       # A first static upload fills this computed flag from null to false.
       # Only that measured transition is noise; false/null -> true stays loud.
+      #
+      # An email subscription moving from pending to confirmed is the owner
+      # clicking the AWS confirmation link, which Terraform cannot do and is the outcome
+      # #1107 asked for, not a change to undo. Measured in drift run
+      # 47613717454 as the only real finding on core. Only true -> false:
+      # a subscription going back to pending stays loud.
       | ((($b | keys) + ($a | keys)) | unique
          | map(select($b[.] != $a[.])
                | select(. != "uses_functions"
                         or $r.type != "cloudflare_pages_project"
-                        or $b[.] != null or $a[.] != false))) as $diff
+                        or $b[.] != null or $a[.] != false)
+               | select(. != "pending_confirmation"
+                        or $r.type != "aws_sns_topic_subscription"
+                        or $b[.] != true or $a[.] != false))) as $diff
       | "\($r.address)\t\($r.type)\t\($diff | join(","))"
     ' "$json" 2>/dev/null
 )" || die "could not parse $json as a terraform plan JSON document"

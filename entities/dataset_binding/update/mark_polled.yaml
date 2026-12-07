@@ -1,0 +1,7 @@
+kind: statement
+operation: update
+mode: partial
+description: "Stamp a source binding as polled now (#1606), so a cron cadence lists its source once per matching minute however many dispatcher ticks fall inside it."
+params:
+  - { name: binding_id, type: varchar }
+returns: none

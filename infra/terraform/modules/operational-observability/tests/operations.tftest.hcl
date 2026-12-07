@@ -4,7 +4,7 @@ variables {
   environment      = "test"
   region           = "us-east-2"
   metric_namespace = "ER/Test"
-  alerts_topic_arn = "arn:aws:sns:us-east-2:123456789012:alerts"
+  page_topic_arn   = "arn:aws:sns:us-east-2:123456789012:alerts"
 }
 
 run "operational_signal_contract" {
@@ -12,30 +12,14 @@ run "operational_signal_contract" {
 
   assert {
     condition = (
-      aws_cloudwatch_metric_alarm.queue_depth.metric_name == "er.jobs.queue.total" &&
-      aws_cloudwatch_metric_alarm.queue_depth.statistic == "Minimum" &&
-      aws_cloudwatch_metric_alarm.queue_depth.period == 300 &&
-      aws_cloudwatch_metric_alarm.queue_depth.datapoints_to_alarm == 3
-    )
-    error_message = "Backlog must use the simultaneous total and three sustained periods, never sum independent class peaks."
-  }
-  assert {
-    condition = (
       aws_cloudwatch_metric_alarm.snapshot_missing.treat_missing_data == "breaching" &&
       aws_cloudwatch_metric_alarm.snapshot_missing.metric_name == "er.ops.snapshots" &&
       aws_cloudwatch_metric_alarm.snapshot_missing.dimensions["OTelLib"] == "er-obs" &&
-      length(aws_cloudwatch_metric_alarm.snapshot_missing.dimensions) == 1
+      length(aws_cloudwatch_metric_alarm.snapshot_missing.dimensions) == 1 &&
+      aws_cloudwatch_metric_alarm.snapshot_missing.alarm_actions == toset([var.page_topic_arn]) &&
+      aws_cloudwatch_metric_alarm.snapshot_missing.ok_actions == toset([var.page_topic_arn])
     )
-    error_message = "An absent snapshot must page; otherwise an idle queue and a dead producer look identical."
-  }
-  assert {
-    condition = alltrue([
-      for alarm in aws_cloudwatch_metric_alarm.pod_failure :
-      alarm.alarm_actions == toset([var.alerts_topic_arn]) &&
-      alarm.threshold == 0 && alarm.treat_missing_data == "notBreaching" &&
-      length(alarm.metric_query) == 5
-    ])
-    error_message = "Both pod failure alarms must cover all classes, ignore genuinely quiet periods, and notify the existing topic."
+    error_message = "An absent snapshot must page; otherwise an idle queue and a dead producer look identical. It caught #1567 ten minutes after the database stopped."
   }
   assert {
     condition = (
@@ -45,13 +29,16 @@ run "operational_signal_contract" {
       aws_cloudwatch_metric_alarm.age["pending"].metric_name == "er.pods.pending.oldest_age" &&
       alltrue([for alarm in aws_cloudwatch_metric_alarm.age :
         alarm.comparison_operator == "GreaterThanThreshold" && alarm.statistic == "Maximum" &&
-        alarm.period == 60 && alarm.evaluation_periods == 1 && alarm.datapoints_to_alarm == 1 &&
+        alarm.period == 60 && alarm.evaluation_periods == alarm.datapoints_to_alarm &&
         alarm.treat_missing_data == "notBreaching" &&
         alarm.dimensions == tomap({ OTelLib = "er-obs" }) &&
-        alarm.alarm_actions == toset([var.alerts_topic_arn]) && alarm.ok_actions == toset([var.alerts_topic_arn])
-      ])
+        alarm.alarm_actions == toset([var.page_topic_arn]) &&
+        alarm.ok_actions == toset([var.page_topic_arn])
+      ]) &&
+      aws_cloudwatch_metric_alarm.age["pending"].evaluation_periods == 1 &&
+      aws_cloudwatch_metric_alarm.age["queue"].evaluation_periods == 3
     )
-    error_message = "Age alerts must compare current second-valued maxima against the required bounds and notify the existing topic."
+    error_message = "Age alerts must compare current second-valued maxima against the required bounds, and both page. The queue needs three consecutive minutes, so a job released from a writer-lock or org-cap hold, which shows its held time for one snapshot before it is claimed, never pages (#1744)."
   }
   assert {
     condition = (
@@ -63,7 +50,7 @@ run "operational_signal_contract" {
       aws_cloudwatch_metric_alarm.pod_snapshot_missing.evaluation_periods == 3 &&
       aws_cloudwatch_metric_alarm.pod_snapshot_missing.datapoints_to_alarm == 3 &&
       aws_cloudwatch_metric_alarm.pod_snapshot_missing.treat_missing_data == "breaching" &&
-      aws_cloudwatch_metric_alarm.pod_snapshot_missing.alarm_actions == toset([var.alerts_topic_arn])
+      aws_cloudwatch_metric_alarm.pod_snapshot_missing.alarm_actions == toset([var.page_topic_arn])
     )
     error_message = "A failed pod observation must page independently of healthy database snapshots."
   }
@@ -71,13 +58,13 @@ run "operational_signal_contract" {
     condition = alltrue(flatten([
       for widget in jsondecode(aws_cloudwatch_dashboard.operations.dashboard_body).widgets : [
         for row in try(widget.properties.metrics, []) :
-        can(row[0].expression) ? true : (
+        can(row[0].expression) ? true : row[0] == "AWS/Events" ? row[1] == "MatchedEvents" : (
           contains(row, "OTelLib") && contains(row, "er-obs") &&
           contains(["er.http.requests", "er.http.duration", "er.jobs.queue.depth", "er.tasks.active", "er.jobs.dispatch.duration", "er.ops.snapshots", "er.tasks.duration", "er.tasks.retries", "er.tasks.completed", "er.pods.failures", "er.jobs.queue.oldest_age", "er.pods.pending.oldest_age", "er.pods.snapshots"], row[1])
         )
       ]
     ]))
-    error_message = "Every metric widget must query a declared instrument with awsemf's actual OTelLib dimension."
+    error_message = "Every er-obs widget must query a declared instrument with awsemf's actual OTelLib dimension; the one other row is the spot rule's own match count."
   }
 }
 
@@ -89,6 +76,7 @@ run "standalone_alarms_877" {
       length(aws_cloudwatch_metric_alarm.attempt_failure_rate.metric_query) == 9 &&
       aws_cloudwatch_metric_alarm.attempt_failure_rate.threshold == 0.25 &&
       aws_cloudwatch_metric_alarm.attempt_failure_rate.treat_missing_data == "notBreaching" &&
+      aws_cloudwatch_metric_alarm.attempt_failure_rate.alarm_actions == toset([var.page_topic_arn]) &&
       alltrue([for q in aws_cloudwatch_metric_alarm.attempt_failure_rate.metric_query :
         q.metric[0].period == 3600 if length(q.metric) > 0
       ])
@@ -97,11 +85,32 @@ run "standalone_alarms_877" {
   }
   assert {
     condition = (
-      aws_cloudwatch_metric_alarm.spot_interruptions.namespace == "AWS/Events" &&
-      aws_cloudwatch_metric_alarm.spot_interruptions.metric_name == "MatchedEvents" &&
-      aws_cloudwatch_metric_alarm.spot_interruptions.dimensions["RuleName"] == "er-test-spot-interruption" &&
-      jsondecode(aws_cloudwatch_event_rule.spot_interruption.event_pattern)["detail-type"] == ["EC2 Spot Instance Interruption Warning"]
+      jsondecode(aws_cloudwatch_event_rule.spot_interruption.event_pattern)["detail-type"] == ["EC2 Spot Instance Interruption Warning"] &&
+      anytrue([for widget in jsondecode(aws_cloudwatch_dashboard.operations.dashboard_body).widgets :
+        try(widget.properties.metrics[0] == ["AWS/Events", "MatchedEvents", "RuleName", "er-test-spot-interruption"], false)
+      ])
     )
-    error_message = "Spot interruptions are counted from the interruption-warning rule's own matches."
+    error_message = "Spot interruptions are counted from the interruption-warning rule's own matches and charted, not alarmed (#1637)."
+  }
+}
+
+# Dev passes no topic. Every alarm keeps its state and history and emails
+# nobody, so a dev pod OOM can never land in the inbox prod being down does.
+run "dev_pages_nobody" {
+  command = plan
+
+  variables {
+    environment    = "dev"
+    page_topic_arn = null
+  }
+
+  assert {
+    condition = alltrue([
+      for alarm in concat(
+        [aws_cloudwatch_metric_alarm.snapshot_missing, aws_cloudwatch_metric_alarm.pod_snapshot_missing, aws_cloudwatch_metric_alarm.attempt_failure_rate],
+        values(aws_cloudwatch_metric_alarm.age),
+      ) : length(alarm.alarm_actions) == 0 && length(alarm.ok_actions) == 0
+    ])
+    error_message = "With no page topic, no alarm may carry an action (#1637)."
   }
 }

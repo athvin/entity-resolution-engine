@@ -1,30 +1,44 @@
 "use client";
 
 import { useState } from "react";
+import Link from "next/link";
 import { CalendarClock, Trash2 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
 import { PageHeader } from "@/components/ui/page-header";
 import { BffRequestError } from "@/lib/api/client";
+import { carries, connectionLabel, hostOf } from "@/lib/domain/connections";
+import { describeCron } from "@/lib/domain/cron";
+import { jobKindLabel } from "@/lib/domain/run-kinds";
+import { SCHEDULE_KINDS, describeSchedule, scheduleParams } from "@/lib/domain/schedule-kinds";
+import { useConnections } from "@/lib/query/connections";
 import { effectiveRole, useSession } from "@/lib/query/hooks";
 import {
   useCreateSchedule,
   useDeleteSchedule,
   useSchedules,
+  useSources,
   useToggleSchedule,
 } from "@/lib/query/steward";
 import { CronBuilder } from "./cron-builder";
 import { useDatasetSlug } from "@/lib/use-dataset-slug";
 
-const KINDS = ["run_all_incremental", "run_all_full", "correct", "lake_maintain"] as const;
+const SELECT =
+  "border-input bg-background h-11 w-full min-w-0 rounded-md border px-3 text-sm lg:h-9";
+
+/** Standard objects offered as suggestions; any API name, custom ones too, is accepted. */
+const SALESFORCE_OBJECTS = ["Account", "Contact", "Lead"] as const;
 
 /** The origin label per schedule source; system rows are never editable. */
 function originLabel(source: string): string {
   if (source === "config:correction_pass") return "config (correction pass)";
   if (source === "system:lake_maintain") return "system (weekly maintenance)";
+  // A source binding's cadence (#1605): changed or removed on the Pipeline.
+  if (source === "binding") return "pipeline";
   return source === "api" ? "manual" : source;
 }
 
@@ -38,6 +52,27 @@ export function SchedulesContent({ org }: { org: string }) {
   const isAdmin = effectiveRole(session.data, org) === "admin";
   const [error, setError] = useState<string | null>(null);
   const [cron, setCron] = useState("0 6 * * *");
+  const [kind, setKind] = useState<string>(SCHEDULE_KINDS[0]?.kind ?? "run_all_incremental");
+  const isPull = kind === "extract";
+  // A listed pull is described by its connection's NAME, so the connections
+  // load for any reader once one is on the screen; otherwise only once an
+  // admin starts composing a pull.
+  const listsPull = (schedules.data ?? []).some((schedule) => schedule.kind === "extract");
+  const connections = useConnections(org, (isAdmin && isPull) || listsPull);
+  const sources = useSources(org, ds, isAdmin && isPull);
+  // The list carries every provider since #1604; a pull reads Salesforce, and
+  // only through a connection allowed to carry data in.
+  const connectionRows = (connections.data ?? []).filter(
+    (connection) => connection.provider === "salesforce" && carries(connection, "ingress"),
+  );
+  const sourceRows = sources.data?.sources ?? [];
+  const pullBlocked =
+    isPull &&
+    (connections.isPending ||
+      sources.isPending ||
+      connectionRows.length === 0 ||
+      sourceRows.length === 0);
+  const hint = SCHEDULE_KINDS.find((entry) => entry.kind === kind)?.hint ?? null;
 
   return (
     <div
@@ -56,11 +91,11 @@ export function SchedulesContent({ org }: { org: string }) {
                 No schedules — nightly automation starts here.
               </p>
             ) : (
-              <table className="w-full min-w-[36rem] text-sm">
+              <table className="w-full min-w-[40rem] text-sm">
                 <thead>
                   <tr className="text-muted-foreground border-b text-left text-xs uppercase">
                     <th className="px-4 py-2.5 font-medium">Kind</th>
-                    <th className="px-4 py-2.5 font-medium">Cron</th>
+                    <th className="px-4 py-2.5 font-medium">When</th>
                     <th className="px-4 py-2.5 font-medium">Origin</th>
                     <th className="px-4 py-2.5 font-medium">Last fired</th>
                     <th className="px-4 py-2.5 font-medium">Enabled</th>
@@ -70,20 +105,59 @@ export function SchedulesContent({ org }: { org: string }) {
                 <tbody>
                   {(schedules.data ?? []).map((schedule) => {
                     const system = schedule.source !== "api";
+                    const label = jobKindLabel(schedule.kind);
+                    const words = describeCron(schedule.cron);
+                    const what = describeSchedule(
+                      schedule.kind,
+                      schedule.params,
+                      connections.data ?? null,
+                    );
                     return (
                       <tr
                         key={schedule.id}
                         className="border-b last:border-0"
                         data-testid={`schedule-${schedule.kind}`}
                       >
-                        <td className="px-4 py-2.5 font-medium">
-                          <span className="flex items-center gap-2">
-                            <CalendarClock className="text-muted-foreground size-4" />
-                            {schedule.kind}
+                        <td className="px-4 py-2.5">
+                          <span className="flex items-start gap-2">
+                            <CalendarClock className="text-muted-foreground mt-0.5 size-4 shrink-0" />
+                            <span className="flex flex-col">
+                              <span className="font-medium">{label}</span>
+                              {what && (
+                                <span
+                                  className="text-sm"
+                                  data-testid={`schedule-what-${schedule.id}`}
+                                >
+                                  {what}
+                                </span>
+                              )}
+                              {/* The raw kind stays one step away, never removed. */}
+                              <span className="text-muted-foreground font-mono text-xs">
+                                {schedule.kind}
+                              </span>
+                            </span>
                           </span>
                         </td>
-                        <td className="px-4 py-2.5 font-mono text-xs whitespace-nowrap">
-                          {schedule.cron}
+                        <td className="px-4 py-2.5">
+                          <span className="flex flex-col">
+                            {words && (
+                              <span
+                                className="whitespace-nowrap"
+                                data-testid={`schedule-words-${schedule.kind}`}
+                              >
+                                {words}
+                              </span>
+                            )}
+                            <span
+                              className={
+                                words
+                                  ? "text-muted-foreground font-mono text-xs whitespace-nowrap"
+                                  : "font-mono text-xs whitespace-nowrap"
+                              }
+                            >
+                              {schedule.cron}
+                            </span>
+                          </span>
                         </td>
                         <td className="text-muted-foreground px-4 py-2.5 text-xs">
                           {originLabel(schedule.source)}
@@ -100,7 +174,7 @@ export function SchedulesContent({ org }: { org: string }) {
                             // thumb position — so the name must come from here
                             // or a screen reader hears an anonymous control
                             // (the first violation the #767 sweep caught).
-                            aria-label={`${schedule.enabled ? "Disable" : "Enable"} the ${schedule.kind} schedule`}
+                            aria-label={`${schedule.enabled ? "Disable" : "Enable"} the ${label} schedule`}
                             disabled={!isAdmin || system || toggle.isPending}
                             data-testid={`schedule-toggle-${schedule.kind}`}
                             onClick={() => {
@@ -124,7 +198,7 @@ export function SchedulesContent({ org }: { org: string }) {
                             <Button
                               variant="ghost"
                               size="icon"
-                              aria-label={`Delete ${schedule.kind} schedule`}
+                              aria-label={`Delete the ${label} schedule`}
                               onClick={() => {
                                 remove.mutate(schedule.id);
                               }}
@@ -157,9 +231,22 @@ export function SchedulesContent({ org }: { org: string }) {
                 event.preventDefault();
                 setError(null);
                 const form = new FormData(event.currentTarget);
-                const kind = form.get("kind");
+                const field = (name: string) => {
+                  const value = form.get(name);
+                  return typeof value === "string" ? value : "";
+                };
+                const composed = scheduleParams(kind, {
+                  connection_id: field("connection_id"),
+                  object: field("object"),
+                  source: field("source"),
+                  mode: field("mode"),
+                });
+                if (!composed.ok) {
+                  setError(composed.error);
+                  return;
+                }
                 create.mutate(
-                  { kind: typeof kind === "string" ? kind : "", cron },
+                  { kind, cron, params: composed.params },
                   {
                     onError: (cause) => {
                       setError(
@@ -170,23 +257,147 @@ export function SchedulesContent({ org }: { org: string }) {
                 );
               }}
             >
-              <div className="flex flex-wrap items-end gap-3">
-                <div className="grid gap-1.5">
-                  <Label htmlFor="kind">Kind</Label>
-                  <select
-                    id="kind"
-                    name="kind"
-                    className="border-input bg-background h-11 rounded-md border px-3 text-sm lg:h-9"
-                    data-testid="schedule-kind"
-                  >
-                    {KINDS.map((kind) => (
-                      <option key={kind} value={kind}>
-                        {kind}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <Button type="submit" disabled={create.isPending} data-testid="schedule-create">
+              <div className="grid gap-1.5 sm:max-w-xs">
+                <Label htmlFor="kind">Kind</Label>
+                <select
+                  id="kind"
+                  name="kind"
+                  value={kind}
+                  onChange={(event) => {
+                    setKind(event.target.value);
+                    setError(null);
+                  }}
+                  className={SELECT}
+                  data-testid="schedule-kind"
+                >
+                  {SCHEDULE_KINDS.map((entry) => (
+                    <option key={entry.kind} value={entry.kind}>
+                      {entry.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              {hint && (
+                <p className="text-muted-foreground text-sm" data-testid="schedule-kind-hint">
+                  {hint}
+                </p>
+              )}
+
+              {isPull && (
+                <fieldset className="grid gap-3 sm:grid-cols-2" data-testid="schedule-pull-fields">
+                  <legend className="sr-only">What to pull</legend>
+                  <div className="grid min-w-0 gap-1.5">
+                    <Label htmlFor={connectionRows.length > 0 ? "schedule-connection" : undefined}>
+                      Salesforce connection
+                    </Label>
+                    {connections.isPending ? (
+                      <Skeleton className="h-11 w-full lg:h-9" />
+                    ) : connectionRows.length === 0 ? (
+                      <p
+                        className="text-muted-foreground text-sm"
+                        data-testid="schedule-no-connection"
+                      >
+                        {connections.isError ? (
+                          "Connections could not be loaded — reload to try again."
+                        ) : (
+                          <>
+                            No Salesforce connection yet —{" "}
+                            <Link
+                              href={`/${org}/settings/connections`}
+                              className="text-brand-ink underline"
+                            >
+                              add one under Connections
+                            </Link>
+                            , and it appears here.
+                          </>
+                        )}
+                      </p>
+                    ) : (
+                      <select
+                        id="schedule-connection"
+                        name="connection_id"
+                        className={SELECT}
+                        data-testid="schedule-connection"
+                      >
+                        {connectionRows.map((connection) => (
+                          <option key={connection.id} value={connection.id}>
+                            {connectionLabel(connection)} · {hostOf(connection.instance_url ?? "")}
+                          </option>
+                        ))}
+                      </select>
+                    )}
+                  </div>
+                  <div className="grid min-w-0 gap-1.5">
+                    <Label htmlFor="schedule-object">Salesforce object</Label>
+                    <Input
+                      id="schedule-object"
+                      name="object"
+                      list="schedule-objects"
+                      placeholder="Account"
+                      autoComplete="off"
+                      spellCheck={false}
+                      data-testid="schedule-object"
+                    />
+                    <datalist id="schedule-objects">
+                      {SALESFORCE_OBJECTS.map((name) => (
+                        <option key={name} value={name} />
+                      ))}
+                    </datalist>
+                  </div>
+                  <div className="grid min-w-0 gap-1.5">
+                    <Label htmlFor={sourceRows.length > 0 ? "schedule-source" : undefined}>
+                      Lands in source
+                    </Label>
+                    {sources.isPending ? (
+                      <Skeleton className="h-11 w-full lg:h-9" />
+                    ) : sourceRows.length === 0 ? (
+                      <p className="text-muted-foreground text-sm" data-testid="schedule-no-source">
+                        No sources in this dataset yet —{" "}
+                        <Link href={`/${org}/${ds}/sources`} className="text-brand-ink underline">
+                          add one under Sources
+                        </Link>{" "}
+                        first.
+                      </p>
+                    ) : (
+                      <select
+                        id="schedule-source"
+                        name="source"
+                        className={SELECT}
+                        data-testid="schedule-source"
+                      >
+                        {sourceRows.map((source) => (
+                          <option key={source.name} value={source.name}>
+                            {source.name}
+                          </option>
+                        ))}
+                      </select>
+                    )}
+                  </div>
+                  <div className="grid min-w-0 gap-1.5">
+                    <Label htmlFor="schedule-mode">Each pull fetches</Label>
+                    <select
+                      id="schedule-mode"
+                      name="mode"
+                      defaultValue="incremental"
+                      className={SELECT}
+                      data-testid="schedule-mode"
+                    >
+                      <option value="incremental">Records changed since the last pull</option>
+                      <option value="full">Every record</option>
+                    </select>
+                  </div>
+                </fieldset>
+              )}
+
+              {/* The cron is composed, shown raw, and previewed before it exists. */}
+              <CronBuilder value={cron} onChange={setCron} />
+
+              <div className="flex flex-wrap items-center gap-3">
+                <Button
+                  type="submit"
+                  disabled={create.isPending || pullBlocked}
+                  data-testid="schedule-create"
+                >
                   Create
                 </Button>
                 {error && (
@@ -195,8 +406,6 @@ export function SchedulesContent({ org }: { org: string }) {
                   </p>
                 )}
               </div>
-              {/* The cron is composed, shown raw, and previewed before it exists. */}
-              <CronBuilder value={cron} onChange={setCron} />
             </form>
           </CardContent>
         </Card>

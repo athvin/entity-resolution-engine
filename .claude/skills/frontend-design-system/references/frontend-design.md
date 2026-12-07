@@ -144,10 +144,18 @@ on beside this, not a rebuild.
 `PUBLIC_PATHS` in `proxy.ts` gains exactly one entry — `/api/auth/sso` — whose prefix
 matching covers both routes.
 
-**Schema: one new table, one nullable column.** `erweb.identities` — `id`, `user_id` (FK,
-cascade), `provider`, `subject`, `email_at_link`, `created_at`, `last_login_at`; unique
-`(provider, subject)`; a user can hold several. And `users.password_hash` becomes nullable,
-with password login rejecting null-hash users. Nothing else in §2.2 moves.
+**Schema (as built, #1398 — migrations `0009` generated from `schema.ts`, `0010` the
+backfill).** `erweb.identities` — `id`, `user_id` (FK, cascade), `provider` (`google` only
+today), `subject`, `email_at_link`, `hd_at_link` (Google's `hd`; NULL for a consumer
+account), `created_at`, `last_login_at`; unique `(provider, subject)`, indexed on `user_id`;
+a user can hold several. On `users`: `password_hash` is nullable, and a null hash is
+indistinguishable from a wrong password at login (same 401, and the same single argon2
+verification, against a decoy hash); reset mints no token for it and still answers 202; a
+password change is refused. `super_admin_source` (`manual` | `google_domain`, nullable)
+records *why* someone is a super admin, so the automatic staff grant (#1401) can be revoked
+automatically without ever touching a hand-made one — every super admin that predates it was
+backfilled `manual`, and NULL reads as `manual`. `terms_accepted_at` is set by self-serve
+signup (#1402). Nothing else in §2.2 moves.
 
 **Subject keying is the security-critical part** — never email:
 
@@ -156,6 +164,18 @@ with password login rejecting null-hash users. Nothing else in §2.2 moves.
 | Google | `sub` | Stable and documented |
 | Microsoft | `tid:oid` | The `email` claim is mutable and enabled the nOAuth account-takeover class; Microsoft's guidance is to key on oid+tid. `xms_edov` serves as a verified-domain signal for linking UX |
 | Salesforce | `organization_id:user_id` | Salesforce user IDs are unique only *per org*; the id_token `sub` is an identity URL containing both |
+
+> **Amended 2026-11-28 by the owner (epic #1396).** Google is the only provider being built.
+> Auto-provisioning **is** now allowed, for one case: a verified Google account with no
+> identity, no invite and no password account becomes the founder of a new self-serve
+> workspace (#1402). A member is recognised by an invite link **or** by a verified email
+> matching a **pending invite** — never by matching an existing account, so the
+> no-auto-linking rule below stands unchanged. Staff is a verified Google account whose `hd`
+> claim and email domain are both `dupezero.com` (#1401): granted only to a password-less
+> account, re-checked on every Google sign-in, and ridden on a 12-hour absolute session — see
+> the security skill's `authn-session.md`. The first-sign-in router (#1400)
+> applies these in a fixed order. Where the list below says "no auto-provisioning", read it
+> through this amendment.
 
 **Linking rule — the invite is the authorization; SSO is only authentication.** The product
 is invite-only (§2.2: the user row is created at invite accept), and that makes the classic
@@ -275,6 +295,13 @@ possible contrast with Cloudingo's most-cited complaint ("a lot going on", deep 
     cards, evidence bars, mono eyebrow labels and the "from Salesforce, the source you trust
     most" provenance sentence are shared objects, and a person's name, a relative time and a
     plain field label come before an identifier.
+  - **Exceptions, each scoped and none in `globals.css`.** The marketing site's own
+    additions (the audit film's flag red and corrected green, third-party source colours)
+    live in `story.css` under `.marketing-site`. **The front door** (owner, 2026-11-28, epic
+    #1396 / #1403) carries that look one step further, to exactly `/login` while Google
+    sign-in is on, `/welcome`, `/join` and the tour intro card (#1404): those pages render
+    inside `.marketing-site` and tell the Meridian story onward. In-app coachmarks (#1405)
+    and every other app surface keep this section's closed set.
 - **Explain, don't gate.** Where Cloudingo has no embedded help, every score, tier label, and
   state chip in our UI is hoverable/expandable to a plain-language explanation ("0.93 — just
   below your auto-merge threshold of 0.95; that's why it's asking you").

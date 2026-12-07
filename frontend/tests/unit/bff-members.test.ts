@@ -1,3 +1,4 @@
+import { eq } from "drizzle-orm";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 /**
@@ -30,6 +31,7 @@ delete process.env.ERWEB_TEST_FIXTURES;
 const { db, schema } = await import("@/lib/db");
 const { BffFailure } = await import("@/lib/bff/proxy");
 const members = await import("@/lib/bff/members");
+const { TOUR_VERSIONS } = await import("@/lib/domain/onboarding");
 
 const ORG = "acme-dev";
 let seq = 0;
@@ -43,7 +45,9 @@ let seq = 0;
 const fakeHasher = (password: string): Promise<string> => Promise.resolve(`fake-hash:${password}`);
 
 /** A user row, with a unique email per call so cases cannot collide. */
-async function makeUser(overrides: Partial<{ email: string; isSuperAdmin: boolean }> = {}) {
+async function makeUser(
+  overrides: Partial<{ email: string; isSuperAdmin: boolean; passwordHash: string | null }> = {},
+) {
   seq += 1;
   const id = `user-${String(seq).padStart(4, "0")}`;
   const email = overrides.email ?? `user${String(seq)}@acme.dev`;
@@ -52,7 +56,8 @@ async function makeUser(overrides: Partial<{ email: string; isSuperAdmin: boolea
     id,
     email,
     displayName: `User ${String(seq)}`,
-    passwordHash: "argon2-placeholder",
+    passwordHash:
+      overrides.passwordHash === undefined ? "argon2-placeholder" : overrides.passwordHash,
     isSuperAdmin: overrides.isSuperAdmin ?? false,
   });
   return { id, email };
@@ -176,6 +181,38 @@ describe("invites", () => {
     expect(rows.members.find((row) => row.email === "newcomer@acme.dev")?.role).toBe("steward");
   });
 
+  it("gives a new member first-run state, and an existing member none (#1404)", async () => {
+    const inviter = await makeUser();
+    await addMember(inviter.id, "admin");
+    const created = await members.createInvite(ORG, "fresh@acme.dev", "viewer", inviter.id);
+    const accepted = await members.acceptInvite(
+      created.token,
+      "a-strong-password-1!",
+      "Fresh",
+      fakeHasher,
+    );
+    const database = await db();
+    const firstRun = async (userId: string) =>
+      (
+        await database
+          .select()
+          .from(schema.userOnboarding)
+          .where(eq(schema.userOnboarding.userId, userId))
+      ).map((row) => [row.org, row.tourKind, row.tourVersion]);
+    expect(await firstRun(accepted.user_id)).toEqual([[ORG, "member", TOUR_VERSIONS.member]]);
+
+    // Join after Google sign-in goes through the same helper (#1400). For
+    // someone who is already a member there is no new arrival, so no row.
+    const current = await makeUser();
+    await addMember(current.id, "steward");
+    await members.applyInvite(
+      database,
+      { id: "no-such-invite", org: ORG, role: "viewer", invitedBy: inviter.id },
+      current.id,
+    );
+    expect(await firstRun(current.id)).toEqual([]);
+  });
+
   it("stores only the token's hash, never the token", async () => {
     const inviter = await makeUser();
     await addMember(inviter.id, "admin");
@@ -224,6 +261,21 @@ describe("invites", () => {
 });
 
 describe("password resets", () => {
+  it("coalesces simultaneous requests for one mailbox and permits a later retry", async () => {
+    const user = await makeUser({ email: "cooldown@acme.dev" });
+    const results = await Promise.all([
+      members.createPasswordReset(user.email),
+      members.createPasswordReset(user.email),
+    ]);
+    expect(results.filter(Boolean)).toHaveLength(1);
+    const database = await db();
+    await database
+      .update(schema.passwordResets)
+      .set({ createdAt: new Date(Date.now() - 61_000) })
+      .where(eq(schema.passwordResets.userId, user.id));
+    expect(await members.createPasswordReset(user.email)).not.toBeNull();
+  });
+
   it("round-trips: request, then confirm with the token", async () => {
     const user = await makeUser({ email: "reset@acme.dev" });
     await addMember(user.id, "viewer");
@@ -273,6 +325,22 @@ describe("password resets", () => {
     // not throw for an unknown address, which is what would leak it.
     const result = await members.createPasswordReset("nobody@nowhere.test");
     expect(result).toBeNull();
+  });
+
+  it("mints nothing for an account with no password (Google sign-in only)", async () => {
+    // #1398: the route still answers the same 202, so the request cannot tell a
+    // Google-only account from an unknown address — and no row is written.
+    const user = await makeUser({ email: "google-only@acme.dev", passwordHash: null });
+    await addMember(user.id, "viewer");
+    const result = await members.createPasswordReset("google-only@acme.dev");
+    expect(result).toBeNull();
+
+    const database = await db();
+    const rows = await database
+      .select()
+      .from(schema.passwordResets)
+      .where(eq(schema.passwordResets.userId, user.id));
+    expect(rows).toEqual([]);
   });
 });
 

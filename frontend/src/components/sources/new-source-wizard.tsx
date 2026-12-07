@@ -1,8 +1,9 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { useQueryClient } from "@tanstack/react-query";
 import {
   ArrowLeft,
   ArrowRight,
@@ -10,7 +11,6 @@ import {
   Circle,
   CircleAlert,
   FileUp,
-  Loader2,
   Sparkles,
 } from "lucide-react";
 
@@ -18,7 +18,9 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { PageHeader } from "@/components/ui/page-header";
-import { BffRequestError } from "@/lib/api/client";
+import { BffRequestError, bffFetch } from "@/lib/api/client";
+import type { JobRow } from "@/lib/query/hooks";
+import { queryKeys } from "@/lib/query/keys";
 import { addSourceBlock } from "@/lib/domain/config";
 import {
   canonicalAttributes,
@@ -33,9 +35,15 @@ import {
 import { useActiveConfig, useCreateDraft, useOrgEntityType, usePublish } from "@/lib/query/config";
 import { checkIntegrity, hasBlocker } from "@/lib/domain/integrity";
 import { IntegrityPanel } from "./integrity-panel";
-import { useSuggestMapping } from "@/lib/query/schema-ai";
-import { redactProfile } from "@/lib/schema-ai/redact";
+import { useSourceAnalysis, type SourceAnalysis } from "@/lib/query/source-analysis";
+import { sampleOf } from "@/lib/source-analysis/sample";
+import { AnalysisNotes, AnalysisSource, sure } from "./source-analysis";
 import { useImportFile, useSources } from "@/lib/query/steward";
+import { RunMorph, openRun } from "@/components/runs/run-morph";
+import { useTour } from "@/components/tour/tour-provider";
+import { SAMPLE_PATHS, SAMPLE_SOURCE_NAME } from "@/lib/tour/meridian-sample";
+import { Working } from "@/components/ui/working";
+import { useObservedChange } from "@/lib/use-motion";
 import { cn } from "@/lib/utils";
 import { useDatasetSlug } from "@/lib/use-dataset-slug";
 
@@ -45,8 +53,50 @@ const STEPS = ["Sample", "Profile", "Map", "Identity", "Review"] as const;
 const MAX_IMPORT_BYTES = 256 * 1024 * 1024;
 
 /** The activation pipeline's phases, in order; retries re-enter at the failed one. */
-type ActivationPhase = "draft" | "publish" | "upload";
-const ACTIVATION_PHASES: ActivationPhase[] = ["draft", "publish", "upload"];
+/** A run id no job has, used only to load the run page's code ahead of time. */
+const RUN_PAGE_PREFETCH = "prefetch";
+
+/** `done` is after the last step: the sample's run was accepted and the page is leaving. */
+type ActivationPhase = "draft" | "publish" | "upload" | "done";
+const ACTIVATION_PHASES: ActivationPhase[] = ["draft", "publish", "upload", "done"];
+
+type StepLook = "done" | "running" | "failed" | "waiting";
+
+/** The activation card, named after the sample's run once there is one (`RunMorph`). */
+function LandingMorph({ jobId, children }: { jobId: string | null; children: ReactNode }) {
+  return jobId ? <RunMorph jobId={jobId}>{children}</RunMorph> : <>{children}</>;
+}
+
+/**
+ * One activation step's mark, in a box that never changes size: hollow while
+ * it waits, the house's working dots while its request is in flight, a check
+ * that marks itself in when the request is seen to land, a cross on failure.
+ * These are the browser's own requests, not a job, so their landing is the
+ * thing to show.
+ */
+function ActivationMark({ look, step }: { look: StepLook; step: string }) {
+  const seen = useObservedChange(look);
+  return (
+    <span className="flex size-4 shrink-0 items-center justify-center">
+      <span
+        key={seen}
+        className={cn("flex", seen > 0 && look === "done" && "animate-mark-in")}
+        data-testid={`activation-mark-${step}`}
+        data-look={look}
+      >
+        {look === "done" ? (
+          <CheckCircle2 className="text-positive size-4" />
+        ) : look === "running" ? (
+          <Working className="text-brand-ink" />
+        ) : look === "failed" ? (
+          <CircleAlert className="text-negative size-4" />
+        ) : (
+          <Circle className="text-muted-foreground size-4" />
+        )}
+      </span>
+    </span>
+  );
+}
 
 interface Activation {
   phase: ActivationPhase;
@@ -89,6 +139,7 @@ function describeError(cause: unknown, fallback: string): string {
 export function NewSourceWizard({ org }: { org: string }) {
   const ds = useDatasetSlug();
   const router = useRouter();
+  const queryClient = useQueryClient();
   const activeConfig = useActiveConfig(org, ds);
   const entityType = useOrgEntityType(org, ds);
   const canonical = canonicalAttributes(entityType);
@@ -100,12 +151,45 @@ export function NewSourceWizard({ org }: { org: string }) {
   const [rankTouched, setRankTouched] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [draftVersion, setDraftVersion] = useState<number | null>(null);
-  // V8: the model's answers land in `state.mapping` like any other
-  // suggestion; these two only carry what it SAID and why.
-  const suggest = useSuggestMapping(org, ds);
+  // #1614: the analysis' answers land in `state` like any other suggestion;
+  // these only carry what it SAID and why. Its key and change-time picks
+  // replace the name heuristic's only until a person chooses one themselves.
+  const analyse = useSourceAnalysis(org, ds);
+  const [analysis, setAnalysis] = useState<SourceAnalysis | null>(null);
   const [aiNote, setAiNote] = useState<string | null>(null);
   const [aiReasons, setAiReasons] = useState<Record<string, string>>({});
+  const [identityReasons, setIdentityReasons] = useState<{
+    key?: string | undefined;
+    updated?: string | undefined;
+  }>({});
+  const [idTouched, setIdTouched] = useState(false);
+  const [updatedTouched, setUpdatedTouched] = useState(false);
   const [activation, setActivation] = useState<Activation | null>(null);
+  // The sample's run, once its upload is accepted. The activation card is
+  // renamed after it and the run is marked as opening (`openRun`) before the
+  // push, so the card opens into the run page's header (#1351) instead of
+  // cutting to it.
+  const [landing, setLanding] = useState<string | null>(null);
+  // Steps enter when the reader moves between them, never on first load
+  // (motion.md, "Seen while watching").
+  // The activation card replaces the review step, which on a phone was read
+  // scrolled down to its button: bring the card into view, at once, so the
+  // reader sees the requests land, and so its morph into the run can pair.
+  // React leaves out a view-transition pair that is off screen, and with the
+  // card above the viewport no transition started at all (#1524).
+  const activationRef = useRef<HTMLDivElement>(null);
+  const activating = activation !== null;
+  useEffect(() => {
+    if (activating) activationRef.current?.scrollIntoView({ block: "start", behavior: "instant" });
+  }, [activating]);
+  const stepSeen = useObservedChange(step);
+  const stepIn = stepSeen > 0 ? "animate-rise-in" : undefined;
+  useEffect(() => {
+    if (landing) {
+      openRun(landing);
+      router.push(`/${org}/${ds}/runs/${landing}`);
+    }
+  }, [landing, router, org, ds]);
   const [state, setState] = useState<WizardState>({
     fileName: "",
     file: null,
@@ -165,53 +249,95 @@ export function NewSourceWizard({ org }: { org: string }) {
   }, [nextFreeRank, rankTouched]);
 
   /**
-   * Fill the unmapped attributes from the model (V8).
+   * Analyse the sample (#1614): its record key, change time, the attributes
+   * the name table left unmapped, whether its rows fit the dataset's grain,
+   * and cleanup.
    *
-   * Only the REDACTED profile is sent — `redactProfile` turns each sample into
-   * a shape — and only the attributes the heuristic left blank are asked about.
-   * Every answer lands in the same `state.mapping` the selects read, so it is a
-   * suggestion the person confirms exactly like the regex one.
+   * Only statistics and value SHAPES are sent — `sampleOf` carries no value,
+   * and er-server re-shapes the shapes before a model sees them. Every answer
+   * lands where the person's own choice would, as a suggestion they confirm;
+   * nothing they already chose is overwritten.
    */
-  function askForMapping() {
+  function analyseSample() {
     setAiNote(null);
-    const taken = Object.entries(state.mapping).filter(([, column]) => Boolean(column));
-    suggest.mutate(
+    analyse.mutate(
+      { sample: sampleOf(state.header, state.sampledRows) },
       {
-        ...redactProfile(state.columns, state.rowCount, entityType),
-        taken_columns: taken.map(([, column]) => column),
-        taken_attributes: taken.map(([attribute]) => attribute),
-      },
-      {
-        onSuccess: ({ mappings }) => {
-          if (mappings.length === 0) {
-            // Distinguished from a failure: the prompt ASKS for omission over a
-            // guess, so "nothing confident to add" is a real answer.
-            setAiNote("nothing it was confident about — map the rest yourself");
-            return;
-          }
+        onSuccess: (result) => {
+          setAnalysis(result);
+          const fresh = result.mappings.filter(
+            (suggestion) =>
+              (canonical as readonly string[]).includes(suggestion.attribute) &&
+              !state.mapping[suggestion.attribute as CanonicalAttribute],
+          );
+          const key = result.record_key[0];
+          const updated = result.updated_at[0];
           setState((current) => {
             const mapping = { ...current.mapping };
-            for (const suggestion of mappings) {
-              // Never overwrite: a person may have mapped something while the
-              // request was in flight, and their choice outranks the model's.
-              if (!mapping[suggestion.attribute]) mapping[suggestion.attribute] = suggestion.column;
+            for (const suggestion of fresh) {
+              const attribute = suggestion.attribute as CanonicalAttribute;
+              // A person may have mapped this while the request was in flight,
+              // and their choice outranks the analysis'.
+              if (!mapping[attribute]) mapping[attribute] = suggestion.column;
             }
-            return { ...current, mapping };
+            return {
+              ...current,
+              mapping,
+              idColumn: key && !idTouched ? key.column : current.idColumn,
+              updatedAtColumn:
+                updated && !updatedTouched ? updated.column : current.updatedAtColumn,
+            };
           });
           setAiReasons((current) => {
             const next = { ...current };
-            for (const suggestion of mappings) next[suggestion.attribute] = suggestion.reason;
+            for (const suggestion of fresh) next[suggestion.attribute] = suggestion.reason;
             return next;
           });
-          setAiNote(`filled ${String(mappings.length)} — check each before continuing`);
+          setIdentityReasons({
+            ...(key && !idTouched ? { key: `${key.reason} (${sure(key.confidence)})` } : {}),
+            ...(updated && !updatedTouched
+              ? { updated: `${updated.reason} (${sure(updated.confidence)})` }
+              : {}),
+          });
+          if (result.ai_status !== "answered") {
+            setAiNote(result.ai_detail ?? "the statistics alone suggested these");
+          } else if (fresh.length === 0 && !key && !updated) {
+            // Distinguished from a failure: the analysis prefers omission to a
+            // guess, so "nothing confident to add" is a real answer.
+            setAiNote("nothing it was confident about — map the rest yourself");
+          } else {
+            setAiNote(`filled ${String(fresh.length)} — check each before continuing`);
+          }
         },
         onError: (error) => {
           setAiNote(
-            error instanceof BffRequestError ? error.message : "could not suggest a mapping",
+            error instanceof BffRequestError ? error.message : "could not analyse the sample",
           );
         },
       },
     );
+  }
+
+  // The founder tour (#1406) offers its bundled sample in place of a file of
+  // the founder's own. Only while that tour runs: the sample is fictional, and
+  // a button that loads it has no business in an ordinary dataset.
+  const tour = useTour();
+  const offerSample = tour?.active?.tourId === "founder";
+  const [loadingSample, setLoadingSample] = useState(false);
+
+  async function loadSample() {
+    setError(null);
+    setLoadingSample(true);
+    try {
+      const response = await fetch(SAMPLE_PATHS[entityType]);
+      if (!response.ok) throw new Error(String(response.status));
+      const text = await response.text();
+      await onFile(new File([text], `${SAMPLE_SOURCE_NAME}.csv`, { type: "text/csv" }));
+    } catch {
+      setError("the sample file did not load — try again, or upload a CSV of your own");
+    } finally {
+      setLoadingSample(false);
+    }
   }
 
   async function onFile(file: File) {
@@ -293,6 +419,15 @@ export function NewSourceWizard({ org }: { org: string }) {
   /** The activate pipeline, re-enterable at the phase a retry names. */
   async function activate(from: ActivationPhase = "draft") {
     setError(null);
+    // Load the run page's code while the requests below are in flight. The
+    // morph into it pairs only if that page renders its header in the
+    // navigation's first commit; a page whose code is not loaded yet suspends
+    // first, and no pair forms (Next, "Designing view transitions"). A watch
+    // <Link> has this done by its viewport prefetch; a pushed route does not.
+    // The page's code is the same for every run, so a placeholder id loads it
+    // before the real one exists. It raises the share of loaded runs that
+    // pair; it does not make the morph certain (see motion.md).
+    router.prefetch(`/${org}/${ds}/runs/${RUN_PAGE_PREFETCH}`);
     let version = draftVersion;
     if (from === "draft") {
       setActivation({ phase: "draft", running: true, error: null });
@@ -345,7 +480,20 @@ export function NewSourceWizard({ org }: { org: string }) {
     }
     try {
       const result = await importFile.mutateAsync({ source: state.name, file: state.file });
-      router.push(`/${org}/${ds}/runs/${result.job.id}`);
+      setActivation({ phase: "done", running: false, error: null });
+      // A watch <Link> has prefetched its run by the time it is clicked; a
+      // pushed route has not, so ask for it while the row is read.
+      router.prefetch(`/${org}/${ds}/runs/${result.job.id}`);
+      // Hold the run's row before leaving, so its page renders its header in
+      // the navigation's first commit: that is what pairs the morph (#1351).
+      // A failed read only costs the morph, never the navigation.
+      await queryClient
+        .query({
+          queryKey: queryKeys.job(org, ds, result.job.id),
+          queryFn: () => bffFetch<JobRow>(`/api/orgs/${org}/datasets/${ds}/jobs/${result.job.id}`),
+        })
+        .catch(() => undefined);
+      setLanding(result.job.id);
     } catch (cause) {
       setActivation({
         phase: "upload",
@@ -368,97 +516,113 @@ export function NewSourceWizard({ org }: { org: string }) {
     ];
     return (
       <div
+        ref={activationRef}
         className="mx-auto flex w-full max-w-xl min-w-0 flex-col gap-4"
         data-testid="wizard-activate"
+        data-tour="source-wizard"
       >
-        <Card>
-          <CardHeader>
-            <CardTitle className="text-lg">Activating {state.name}</CardTitle>
-            <CardDescription>
-              The queue runs these in order: retrain, full rebuild, then your sample file's own run
-              — you land on that run to watch it.
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="flex flex-col gap-3 text-sm">
-            {rows.map((row, index) => (
-              <div key={row.key} className="flex items-center gap-2">
-                {index < phaseIndex ? (
-                  <CheckCircle2 className="text-foreground size-4" />
-                ) : index === phaseIndex && activation.running ? (
-                  <Loader2 className="text-brand-ink size-4 animate-spin" />
-                ) : index === phaseIndex && activation.error ? (
-                  <CircleAlert className="text-negative size-4" />
-                ) : (
-                  <Circle className="text-muted-foreground size-4" />
-                )}
-                <span className={index === phaseIndex ? "font-medium" : ""}>{row.label}</span>
-              </div>
-            ))}
-            {activation.error && (
-              <div className="flex flex-col gap-2 pt-1" role="alert" data-testid="activation-error">
-                <p className="text-negative">{activation.error}</p>
-                {activation.phase === "publish" ? (
-                  <div className="flex gap-2">
-                    <Button
-                      size="sm"
-                      onClick={() => void activate("publish")}
-                      data-testid="activation-retry"
-                    >
-                      Retry publish
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      onClick={() => {
-                        setActivation(null);
-                      }}
-                    >
-                      Keep as draft
-                    </Button>
-                  </div>
-                ) : activation.phase === "upload" ? (
-                  <>
-                    <p className="text-muted-foreground text-xs">
-                      {state.name} is live and the rebuild is queued — only the sample upload
-                      failed. Retry it, or import the file any time from the Sources page.
-                    </p>
+        <LandingMorph jobId={landing}>
+          <Card>
+            <CardHeader>
+              <CardTitle className="text-lg">Activating {state.name}</CardTitle>
+              <CardDescription>
+                The queue runs these in order: retrain, full rebuild, then your sample file's own
+                run — you land on that run to watch it.
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="flex flex-col gap-3 text-sm">
+              {rows.map((row, index) => (
+                <div key={row.key} className="flex items-center gap-2">
+                  <ActivationMark
+                    step={row.key}
+                    look={
+                      index < phaseIndex
+                        ? "done"
+                        : index === phaseIndex && activation.running
+                          ? "running"
+                          : index === phaseIndex && activation.error
+                            ? "failed"
+                            : "waiting"
+                    }
+                  />
+                  <span className={index === phaseIndex ? "font-medium" : ""}>{row.label}</span>
+                </div>
+              ))}
+              {landing && (
+                <p className="text-muted-foreground animate-rise-in text-xs" role="status">
+                  Opening the sample&apos;s run…
+                </p>
+              )}
+              {activation.error && (
+                <div
+                  className="flex flex-col gap-2 pt-1"
+                  role="alert"
+                  data-testid="activation-error"
+                >
+                  <p className="text-negative">{activation.error}</p>
+                  {activation.phase === "publish" ? (
                     <div className="flex gap-2">
                       <Button
                         size="sm"
-                        onClick={() => void activate("upload")}
+                        onClick={() => void activate("publish")}
                         data-testid="activation-retry"
                       >
-                        Retry upload
+                        Retry publish
                       </Button>
-                      <Button size="sm" variant="outline" asChild>
-                        <Link href={`/${org}/${ds}/sources`}>Go to sources</Link>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => {
+                          setActivation(null);
+                        }}
+                      >
+                        Keep as draft
                       </Button>
                     </div>
-                  </>
-                ) : (
-                  <div className="flex gap-2">
-                    <Button
-                      size="sm"
-                      onClick={() => void activate("draft")}
-                      data-testid="activation-retry"
-                    >
-                      Retry
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      onClick={() => {
-                        setActivation(null);
-                      }}
-                    >
-                      Back to review
-                    </Button>
-                  </div>
-                )}
-              </div>
-            )}
-          </CardContent>
-        </Card>
+                  ) : activation.phase === "upload" ? (
+                    <>
+                      <p className="text-muted-foreground text-xs">
+                        {state.name} is live and the rebuild is queued — only the sample upload
+                        failed. Retry it, or import the file any time from the Sources page.
+                      </p>
+                      <div className="flex gap-2">
+                        <Button
+                          size="sm"
+                          onClick={() => void activate("upload")}
+                          data-testid="activation-retry"
+                        >
+                          Retry upload
+                        </Button>
+                        <Button size="sm" variant="outline" asChild>
+                          <Link href={`/${org}/${ds}/sources`}>Go to sources</Link>
+                        </Button>
+                      </div>
+                    </>
+                  ) : (
+                    <div className="flex gap-2">
+                      <Button
+                        size="sm"
+                        onClick={() => void activate("draft")}
+                        data-testid="activation-retry"
+                      >
+                        Retry
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => {
+                          setActivation(null);
+                        }}
+                      >
+                        Back to review
+                      </Button>
+                    </div>
+                  )}
+                </div>
+              )}
+            </CardContent>
+          </Card>
+        </LandingMorph>
       </div>
     );
   }
@@ -486,8 +650,9 @@ export function NewSourceWizard({ org }: { org: string }) {
               the Sources page to run the pipeline over it.
             </p>
             <p className="text-muted-foreground">
-              Match preview before commit ("would merge / would review") still needs the engine's
-              score-only mode and remains on the roadmap. Your mapping is saved — nothing to redo.
+              Once records have landed, <strong>Duplicates → Match preview</strong> dry-runs the
+              model over them and shows what it would merge and what it would send to review,
+              writing nothing. Your mapping is saved — nothing to redo.
             </p>
           </CardContent>
         </Card>
@@ -502,6 +667,7 @@ export function NewSourceWizard({ org }: { org: string }) {
     <div
       className="mx-auto flex w-full max-w-2xl min-w-0 flex-col gap-4"
       data-testid="new-source-wizard"
+      data-tour="source-wizard"
     >
       <div>
         <Link
@@ -548,7 +714,7 @@ export function NewSourceWizard({ org }: { org: string }) {
        * clamp. The panel arrives while the breadcrumb above it recolours,
        * which together read as one move forward. */}
       {step === 0 && (
-        <Card className="animate-rise-in">
+        <Card className={stepIn}>
           <CardContent className="flex flex-col items-center gap-3 p-10 text-center">
             <FileUp className="text-muted-foreground size-8" />
             <p className="text-sm font-medium">Upload a sample of the new source</p>
@@ -568,12 +734,24 @@ export function NewSourceWizard({ org }: { org: string }) {
               }}
               className="text-sm"
             />
+            {offerSample && (
+              <Button
+                variant="outline"
+                data-testid="wizard-use-sample"
+                disabled={loadingSample}
+                onClick={() => {
+                  void loadSample();
+                }}
+              >
+                {loadingSample ? "Loading the sample…" : "Use our sample file"}
+              </Button>
+            )}
           </CardContent>
         </Card>
       )}
 
       {step === 1 && (
-        <Card className="animate-rise-in" data-testid="wizard-profile">
+        <Card className={stepIn} data-testid="wizard-profile">
           <CardHeader className="p-4 pb-1">
             <CardTitle className="text-base">
               {state.fileName} — {state.rowCount} sample rows, {state.columns.length} columns
@@ -631,7 +809,7 @@ export function NewSourceWizard({ org }: { org: string }) {
       )}
 
       {step === 2 && (
-        <Card className="animate-rise-in" data-testid="wizard-map">
+        <Card className={stepIn} data-testid="wizard-map">
           <CardHeader className="p-4 pb-1">
             <CardTitle className="text-base">Map columns to canonical attributes</CardTitle>
             <CardDescription>
@@ -640,32 +818,30 @@ export function NewSourceWizard({ org }: { org: string }) {
             </CardDescription>
           </CardHeader>
           <CardContent className="flex flex-col gap-3 p-4 pt-2">
-            {/* V8. Offered only when something is actually unmapped — on a file
-                whose headers the regex table already understood, a model call
-                would spend a tenant's tokens to re-derive `email -> email`. */}
-            {canonical.some((attribute) => !state.mapping[attribute]) && (
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                <Button
-                  variant="outline"
-                  size="sm"
-                  disabled={suggest.isPending}
-                  onClick={askForMapping}
-                  data-testid="wizard-ai-map"
-                >
-                  <Sparkles className="size-3.5" aria-hidden />
-                  {suggest.isPending ? "Looking…" : "Suggest the rest"}
-                </Button>
-                <span className="text-muted-foreground text-xs" data-testid="wizard-ai-privacy">
-                  Sends column names and value <em>shapes</em> (<code>aaa@aaa.aaa</code>) — never
-                  your data.
+            {/* #1614. Offered on every file, not only one with gaps: besides
+                the mapping it proposes the record key and change time and
+                checks the rows against the dataset's grain. */}
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={analyse.isPending}
+                onClick={analyseSample}
+                data-testid="wizard-ai-map"
+              >
+                <Sparkles className="size-3.5" aria-hidden />
+                {analyse.isPending ? "Analysing…" : "Suggest from the sample"}
+              </Button>
+              <span className="text-muted-foreground text-xs" data-testid="wizard-ai-privacy">
+                Sends column names, fill rates and value <em>shapes</em> (<code>aaa@aaa.aaa</code>)
+                — never your data.
+              </span>
+              {aiNote !== null && (
+                <span className="text-muted-foreground text-xs" data-testid="wizard-ai-note">
+                  {aiNote}
                 </span>
-                {aiNote !== null && (
-                  <span className="text-muted-foreground text-xs" data-testid="wizard-ai-note">
-                    {aiNote}
-                  </span>
-                )}
-              </div>
-            )}
+              )}
+            </div>
             <div className="grid gap-3 sm:grid-cols-2">
               {canonical.map((attribute) => (
                 <label key={attribute} className="flex flex-col gap-1 text-sm">
@@ -696,18 +872,24 @@ export function NewSourceWizard({ org }: { org: string }) {
                       className="text-muted-foreground text-xs"
                       data-testid={`why-${attribute}`}
                     >
-                      AI: {aiReasons[attribute]}
+                      Suggested: {aiReasons[attribute]}
                     </span>
                   )}
                 </label>
               ))}
             </div>
+            {analysis && (
+              <div className="flex flex-col gap-3" data-testid="wizard-analysis">
+                <AnalysisSource analysis={analysis} />
+                <AnalysisNotes analysis={analysis} />
+              </div>
+            )}
           </CardContent>
         </Card>
       )}
 
       {step === 3 && state.columns.length > 0 && (
-        <Card className="animate-rise-in" data-testid="wizard-integrity">
+        <Card className={stepIn} data-testid="wizard-integrity">
           <CardHeader className="p-4 pb-1">
             <CardTitle className="text-base">File check</CardTitle>
             <CardDescription>
@@ -721,7 +903,7 @@ export function NewSourceWizard({ org }: { org: string }) {
       )}
 
       {step === 3 && (
-        <Card className="animate-rise-in" data-testid="wizard-identity">
+        <Card className={stepIn} data-testid="wizard-identity">
           <CardHeader className="p-4 pb-1">
             <CardTitle className="text-base">Identity & ordering</CardTitle>
           </CardHeader>
@@ -748,6 +930,8 @@ export function NewSourceWizard({ org }: { org: string }) {
                 value={state.idColumn}
                 data-testid="wizard-id-column"
                 onChange={(event) => {
+                  setIdTouched(true);
+                  setIdentityReasons((current) => ({ ...current, key: undefined }));
                   setState((current) => ({ ...current, idColumn: event.target.value }));
                 }}
                 className="border-input bg-background h-9 rounded-md border px-2 text-sm"
@@ -759,6 +943,11 @@ export function NewSourceWizard({ org }: { org: string }) {
                   </option>
                 ))}
               </select>
+              {identityReasons.key !== undefined && (
+                <span className="text-muted-foreground text-xs" data-testid="why-id-column">
+                  Suggested: {identityReasons.key}
+                </span>
+              )}
             </label>
             <label className="flex flex-col gap-1 text-sm">
               <span className="font-medium">Updated-at column</span>
@@ -766,6 +955,8 @@ export function NewSourceWizard({ org }: { org: string }) {
                 value={state.updatedAtColumn}
                 data-testid="wizard-updated-column"
                 onChange={(event) => {
+                  setUpdatedTouched(true);
+                  setIdentityReasons((current) => ({ ...current, updated: undefined }));
                   setState((current) => ({ ...current, updatedAtColumn: event.target.value }));
                 }}
                 className="border-input bg-background h-9 rounded-md border px-2 text-sm"
@@ -777,6 +968,11 @@ export function NewSourceWizard({ org }: { org: string }) {
                   </option>
                 ))}
               </select>
+              {identityReasons.updated !== undefined && (
+                <span className="text-muted-foreground text-xs" data-testid="why-updated-column">
+                  Suggested: {identityReasons.updated}
+                </span>
+              )}
             </label>
             <label className="flex flex-col gap-1 text-sm">
               <span className="font-medium">Survivorship priority rank</span>
@@ -810,13 +1006,13 @@ export function NewSourceWizard({ org }: { org: string }) {
       )}
 
       {step === 4 && (
-        <Card className="animate-rise-in" data-testid="wizard-review">
+        <Card className={stepIn} data-testid="wizard-review">
           <CardHeader className="p-4 pb-1">
             <CardTitle className="text-base">Review — this becomes config YAML</CardTitle>
             <CardDescription>
               "Activate & run" publishes this config, uploads {state.fileName || "your sample"}, and
               queues the pipeline so you can watch the data cluster. "Save draft only" leaves a
-              draft for operator review instead.
+              draft for an admin to publish from Settings → Config instead.
             </CardDescription>
           </CardHeader>
           <CardContent className="p-4 pt-2">

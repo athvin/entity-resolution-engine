@@ -4,9 +4,18 @@ import { describe, expect, it } from "vitest";
 import { CompactRail, PipelineRail } from "@/components/runs/pipeline-rail";
 import type { TaskRow } from "@/lib/query/hooks";
 
-const CHAIN = ["init", "ingest", "standardize", "match", "reconcile", "assemble", "finish"];
+const CHAIN = [
+  "init",
+  "ingest",
+  "standardize",
+  "match",
+  "reconcile",
+  "golden",
+  "assemble",
+  "finish",
+];
 
-/** The ledger of a seven-task run whose first `frontier` tasks are done. */
+/** The ledger of an eight-task run whose first `frontier` tasks are done. */
 function ledger(frontier: number, at: "running" | "failed" = "running"): TaskRow[] {
   return CHAIN.map((taskId, index) => {
     const state = index < frontier ? "succeeded" : index === frontier ? at : "none";
@@ -48,7 +57,7 @@ describe("PipelineRail", () => {
     expect(mark("standardize").dataset.look).toBe("running");
     expect(mark("match").dataset.look).toBe("waiting");
     expect(screen.getByTestId("rail-summary")).toHaveTextContent(
-      "2 of 7 steps done. Standardize: running.",
+      "2 of 8 steps done. Standardize: running.",
     );
   });
 
@@ -90,7 +99,71 @@ describe("CompactRail", () => {
     const { container } = render(<CompactRail tasks={ledger(6)} jobState="running" />);
     expect(container.querySelector(CHANGE_MOTION)).toBeNull();
     expect(screen.getByTestId("rail-summary")).toHaveTextContent(
-      "6 of 7 steps done. Finish: running.",
+      "6 of 8 steps done. Publish: running.",
     );
+  });
+});
+
+/** The same ledger, with what `finish` counted on its row once it has finished. */
+function withChanges(rows: TaskRow[]): TaskRow[] {
+  return rows.map((row) =>
+    row.task_id === "finish" && row.state === "succeeded"
+      ? {
+          ...row,
+          facts: {
+            entityChanges: [
+              { kind: "created", n: 12 },
+              { kind: "merged", n: 3 },
+            ],
+          },
+        }
+      : row.task_id === "ingest" && row.state === "succeeded"
+        ? { ...row, facts: { deliveries: 3 } }
+        : row,
+  );
+}
+
+describe("PipelineRail's results", () => {
+  it("shows what each finished step reported, at rest on first render", () => {
+    const { container } = render(
+      <PipelineRail tasks={withChanges(ledger(8))} jobState="succeeded" autoMergedPairs={2341} />,
+    );
+    expect(container.querySelector(CHANGE_MOTION)).toBeNull();
+    expect(screen.getByTestId("rail-result-ingest")).toHaveTextContent("3 deliveries");
+    expect(screen.getByTestId("rail-result-match")).toHaveTextContent("2,341 to merge");
+    // `finish` counted it, and the clustering step made it.
+    expect(screen.getByTestId("rail-result-reconcile")).toHaveTextContent("12 new · 3 merged");
+  });
+
+  it("lets a result rise in only when a poll is seen to bring it", () => {
+    const { rerender } = render(<PipelineRail tasks={withChanges(ledger(1))} jobState="running" />);
+    expect(screen.getByTestId("rail-result-ingest").className).not.toContain("animate-rise-in");
+    rerender(<PipelineRail tasks={withChanges(ledger(2))} jobState="running" />);
+    expect(screen.getByTestId("rail-result-ingest")).toHaveTextContent("3 deliveries");
+    expect(screen.getByTestId("rail-result-ingest").className).toContain("animate-rise-in");
+  });
+
+  it("reserves each result line's box before it has words, so nothing below moves", () => {
+    render(<PipelineRail tasks={ledger(2)} jobState="running" />);
+    // A non-breaking space holds the line's height while it waits.
+    expect(screen.getByTestId("rail-result-match").textContent).toBe(" ");
+  });
+
+  it("makes each station a button that opens its panel when selectable", () => {
+    const opened: (string | null)[] = [];
+    render(
+      <PipelineRail
+        tasks={ledger(3)}
+        jobState="running"
+        selected="match"
+        onSelect={(id) => opened.push(id)}
+      />,
+    );
+    const match = screen.getByTestId("rail-open-match");
+    expect(match).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByTestId("rail-open-ingest")).toHaveAttribute("aria-expanded", "false");
+    screen.getByTestId("rail-open-ingest").click();
+    match.click();
+    expect(opened).toEqual(["ingest", null]);
   });
 });

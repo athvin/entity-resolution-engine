@@ -112,6 +112,7 @@ async fn previews_come_only_from_provider_provenanced_members() {
         mode: Mode::Local,
         root: root.clone(),
         config_template: template.clone(),
+        account_config_template: None,
         maint_dsn: None,
         data_template: None,
         env_extra: serde_json::from_value(json!({
@@ -123,6 +124,7 @@ async fn previews_come_only_from_provider_provenanced_members() {
             "ER_TF_SNAPSHOT_ID": "01JWMDTFSNAP00000000000001",
         }))
         .unwrap(),
+        account_env_extra: serde_json::Map::new(),
     };
     let router = app(AppState::with_pg("op-secret".to_string(), dsn.clone())
         .with_provision(Ok(Some(profile.clone()))));
@@ -214,6 +216,7 @@ C002,Priya,Raghavan,priya.raghavan@example.com,(415) 555-0132,88 Harbor Street #
             source: "crm",
             connection_id: &conn,
             object: "Contact",
+            dataset_binding_id: None,
             delivery_sha256: "d",
             source_sha256: "s",
         },

@@ -25,6 +25,8 @@ export interface Org {
   max_concurrent_jobs: number | null;
   /** The org's record allowance: the most connected records (standardized source records, summed over its datasets) it may hold before new deliveries are refused with 402. NULL is unlimited. The commercial unit is connected records (#518); the operator sets it per pilot. */
   record_allowance: number | null;
+  /** The org's plan. `free` is the free plan (#1619): an allowance of 200 connected records held exactly, with no soft buffer above it. NULL is no plan: an operator-set allowance, which keeps the buffer, or none. Set with the allowance in one statement, so an operator setting an allowance takes the org off the free plan. */
+  plan: string | null;
   /** When the tenant was created. */
   created_at: string;
   /** Wall-clock last-write time (database default; advanced by mutations once the entity migrates). */

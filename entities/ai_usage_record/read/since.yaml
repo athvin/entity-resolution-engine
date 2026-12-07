@@ -1,0 +1,11 @@
+kind: statement
+operation: read
+description: "An org's model calls er-server made since a moment, summed per purpose: calls, the abstentions among them, and tokens in and out together. What the usage panel shows beside the web app's own meter (#1696), so every model call is counted once, wherever it ran. The moment crosses as text — `$since::text` first, so Postgres types the parameter as text — and is cast to timestamptz in SQL, the house convention for timestamp params."
+params:
+  - { name: org_id, type: varchar }
+  - { name: since, type: varchar }
+returns:
+  - { name: purpose, type: varchar, nullable: false }
+  - { name: calls, type: bigint }
+  - { name: abstentions, type: bigint }
+  - { name: tokens, type: bigint }

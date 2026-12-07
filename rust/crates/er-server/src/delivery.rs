@@ -116,6 +116,19 @@ impl DeliveryPin {
         })
     }
 
+    /// Where this delivery's published CSV lives under its dataset's drop
+    /// root, or `None` for an identity that could never have been published.
+    /// For counting what a queued delivery carries (#1687); a consumer reads
+    /// through [`Self::read`], which verifies the bytes.
+    #[must_use]
+    pub fn published_csv(&self, root: &Path) -> Option<PathBuf> {
+        identity(&self.source, &self.delivery_id).ok()?;
+        Some(
+            root.join("deliveries")
+                .join(format!("{}.csv", self.delivery_id)),
+        )
+    }
+
     /// Validate scope and mapping before opening any delivery file.
     ///
     /// # Errors

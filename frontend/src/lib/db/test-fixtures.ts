@@ -125,14 +125,29 @@ export const TRIAGE_ORGS = [
   "morph-dev",
   "morph-ios",
   "morph-android",
+  // The Connections page and the dataset Pipeline (#1608): registering,
+  // retiring and binding connections all mutate the org, so each surface
+  // gets one org per device project.
+  "connections-dev",
+  "connections-ios",
+  "connections-android",
+  "pipeline-dev",
+  "pipeline-ios",
+  "pipeline-android",
 ] as const;
 
 export async function installTestFixtures(db: Db): Promise<void> {
   const passwordHash = await hashPassword(TEST_PASSWORD);
   const users = [
-    { email: TEST_USERS.superAdmin, displayName: "Root Operator", isSuperAdmin: true },
+    {
+      email: TEST_USERS.superAdmin,
+      displayName: "Root Operator",
+      isSuperAdmin: true,
+      superAdminSource: "manual" as const,
+    },
     { email: TEST_USERS.admin, displayName: "Ada Admin", isSuperAdmin: false },
     { email: TEST_USERS.steward, displayName: "Sam Steward", isSuperAdmin: false },
+    { email: "password-only@acme.dev", displayName: "Password Only", isSuperAdmin: false },
     { email: TEST_USERS.viewer, displayName: "Vic Viewer", isSuperAdmin: false },
   ].map((user) => ({ ...user, id: ulid().toLowerCase(), passwordHash }));
   await db.insert(schema.users).values(users);
@@ -159,6 +174,30 @@ export async function installTestFixtures(db: Db): Promise<void> {
       { userId: idOf(TEST_USERS.steward), org, role: "steward" as const },
     ]),
   ]);
+
+  // An invite that has already expired (#1400): the first-sign-in router's
+  // "your invite expired" page needs one, and an invite can only be created
+  // live. Nobody can accept it, so every device project can read it at once.
+  await db.insert(schema.invites).values({
+    id: "fixture-expired-invite",
+    org: TEST_ORG,
+    email: "lapsed@acme.dev",
+    role: "viewer",
+    tokenHash: "fixture-expired-invite-has-no-usable-token",
+    invitedBy: TEST_USERS.admin,
+    expiresAt: new Date("2026-01-01T00:00:00Z"),
+  });
+  // A live invite nobody accepts: the accessibility sweep signs in through
+  // Google as this address to reach /join's member view, and never presses Join.
+  await db.insert(schema.invites).values({
+    id: "fixture-a11y-invite",
+    org: TEST_ORG,
+    email: "a11y-join@acme.dev",
+    role: "viewer",
+    tokenHash: "fixture-a11y-invite-has-no-usable-token",
+    invitedBy: TEST_USERS.admin,
+    expiresAt: new Date("2099-01-01T00:00:00Z"),
+  });
 
   const key = Buffer.from(env().ERWEB_CREDENTIAL_KEY, "base64");
   await db.insert(schema.orgCredentials).values(

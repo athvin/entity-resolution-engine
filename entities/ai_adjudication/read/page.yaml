@@ -1,0 +1,12 @@
+kind: statement
+operation: read
+mode: partial
+description: "One keyset page of a dataset's AI judgements, newest first (#1655): every decision with its reasoning for the review screen's \"Decided by AI\", or the judgements of a given set of reviews (chr(31)-joined ids) so the queue can show what the model said about the pairs it left. Partial because the id list is split with Postgres `string_to_array`, which the analyser cannot plan."
+params:
+  - { name: org_id, type: varchar }
+  - { name: dataset_id, type: varchar }
+  - { name: outcome, type: varchar, nullable: true }
+  - { name: review_ids, type: varchar, nullable: true }
+  - { name: before_id, type: varchar, nullable: true }
+  - { name: limit, type: bigint }
+returns: entity

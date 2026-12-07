@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useState } from "react";
 import Link from "next/link";
 
 import { Button } from "@/components/ui/button";
@@ -22,6 +22,7 @@ import {
   type OptionResult,
   type Term,
 } from "@/lib/pricing/calculator";
+import { DEMO_PATH } from "@/components/marketing/site-links";
 import { PRICING_CONFIG as CONFIG } from "@/lib/pricing/config";
 
 import { RollingFigure } from "./rolling-figure";
@@ -162,6 +163,19 @@ export function PricingCalculator() {
   const [support, setSupport] = useState(false);
   const [metric, setMetric] = useState<GridMetric>("perYear");
 
+  // Opened from home's price (`/pricing?records=<n>#calculator`): start on the
+  // visitor's count. Read in the browser, after hydration, because the page is
+  // force-static and has no request to read it from; a value that is not a
+  // count leaves the default.
+  useEffect(() => {
+    const opened = new URLSearchParams(window.location.search).get("records");
+    if (opened === null) return;
+    const next = parseRecords(opened);
+    if (!next.ok) return;
+    setText(formatRecords(next.records));
+    setRecords(next.records);
+  }, []);
+
   const parsed = parseRecords(text);
   const error = parsed.ok ? null : RECORDS_ERROR_MESSAGES[parsed.error];
   const result = useMemo(
@@ -185,7 +199,7 @@ export function PricingCalculator() {
   const maxPerYear = priced ? Math.max(...TERMS.map((t) => priced.options[t].perYearCents)) : 0;
 
   return (
-    <div className="pricing-calculator" data-testid="pricing-calculator">
+    <div className="pricing-calculator" id="calculator" data-testid="pricing-calculator">
       <div className="pricing-controls">
         <div className="pricing-field">
           <label className="pricing-label" htmlFor={`${id}-records`}>
@@ -459,15 +473,12 @@ export function PricingCalculator() {
       <section className="pricing-cta" aria-label="Get started">
         <div className="pricing-cta-buttons">
           <Button asChild size="lg">
-            <Link href={CONFIG.TRIAL_URL}>Start {CONFIG.TRIAL_DAYS}-day free trial</Link>
+            <Link href={DEMO_PATH}>Book a demo</Link>
           </Button>
           <Button asChild size="lg" variant="outline">
             <a href={CONFIG.SALES_URL}>Talk to sales</a>
           </Button>
         </div>
-        <p className="story-muted">
-          Records in free sandbox or test environments do not count toward your tier.
-        </p>
         <p className="story-muted" data-testid="pricing-bespoke">
           Need an integration built for your own system? Contact us for a project quote.
         </p>
@@ -475,10 +486,10 @@ export function PricingCalculator() {
 
       <ul className="pricing-footnotes story-muted">
         <li>
-          Price depends only on your total records, counted across every system you connect,
-          Salesforce and any other supported system combined. Records are the rows in the objects
-          you choose to scan, such as leads, contacts, accounts and custom objects; activities,
-          tasks and other objects we do not process are not counted.
+          Price depends only on your total records, counted across every system you connect, added
+          together. A record is one person or company record a system sends: counted once however
+          often it is re-delivered or updated, and never for activities, tasks or other data we do
+          not resolve.
         </li>
         <li>
           Records are counted at signup and again at renewal. In between, each tier has a{" "}
@@ -490,8 +501,14 @@ export function PricingCalculator() {
           onboarding, which is free on prepaid terms. The number of systems, connectors or orgs
           never changes the price.
         </li>
-        <li>Records in free sandbox or test environments do not count toward your tier.</li>
-        <li>Every tier includes every feature and unlimited users.</li>
+        <li>Paid tiers include all product features and unlimited users.</li>
+        <li>
+          See the{" "}
+          <Link className="story-text-link" href="/legal/refunds">
+            refund policy
+          </Link>{" "}
+          for billing questions.
+        </li>
         <li>Prices are in {CONFIG.currency} and subject to change.</li>
       </ul>
     </div>

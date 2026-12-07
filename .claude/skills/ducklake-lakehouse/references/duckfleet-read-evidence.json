@@ -10,7 +10,7 @@
   "temporary_state_and_rollback": true,
   "typed_null_value_parity": true,
   "worker_sessions_after_close": 0,
-  "upstream_revision": "778dbe023203570f55e1265a91d4ec26885b250a",
-  "image_id": "sha256:58495afefec4cf3cde4607e6b0292d740ae08e95e25fd8f9913d73a11964f53c",
+  "upstream_revision": "d3a2ec72394b7c26c41daac1954e0608a8ecbffb",
+  "image_id": "sha256:bffd17aac6924d2b0304db134cad7552cd3ea41326fa6eb8142bef9328d8b5fb",
   "scope": "Rust generated read; disposable Compose; not production qualification"
 }

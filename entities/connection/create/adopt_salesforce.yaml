@@ -1,0 +1,7 @@
+kind: statement
+operation: create
+mode: partial
+description: "Give every Salesforce connection that has no connection row one, under the same id: the connections that predate the generic object (#1604), and any a previous release registered during a rolling deploy. Idempotent — run at every boot — and it copies `active`, so a retired credential stays retired. ON CONFLICT DO NOTHING: a name an active connection of another provider already holds must not stop the boot — that Salesforce connection keeps working through its own id and is adopted once the name is free."
+reads: [salesforce_connection]
+params: []
+returns: none

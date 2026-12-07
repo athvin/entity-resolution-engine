@@ -1,0 +1,17 @@
+kind: statement
+operation: create
+mode: partial
+description: "Record a model's verdict on one pair only when the pair has no label yet (#1613). A decision a model made under a dataset's review policy implies an `llm` label, which training excludes; were it allowed to correct an existing row as `record` does, it would overwrite a person's verdict and drop it from the training set. Zero rows means a label was already there and stays."
+params:
+  - { name: label_id, type: varchar }
+  - { name: org_id, type: varchar }
+  - { name: dataset_id, type: varchar, nullable: true }
+  - { name: rec_a_key, type: varchar }
+  - { name: rec_b_key, type: varchar }
+  - { name: verdict, type: varchar }
+  - { name: origin, type: varchar }
+  - { name: labeled_by, type: varchar }
+  - { name: model_version, type: varchar, nullable: true }
+  - { name: score_at_label, type: double, nullable: true }
+  - { name: note, type: varchar, nullable: true }
+returns: entity

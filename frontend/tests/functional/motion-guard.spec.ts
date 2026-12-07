@@ -1,6 +1,15 @@
 import { expect, test, type Page } from "@playwright/test";
 
-import { DS, framesSettled, login, ORG, trackRecordPairReads, triageOrg, USERS } from "./helpers";
+import {
+  chooseGoogleAccount,
+  DS,
+  framesSettled,
+  login,
+  ORG,
+  trackRecordPairReads,
+  triageOrg,
+  USERS,
+} from "./helpers";
 import {
   animationsSettled,
   countViewTransitions,
@@ -128,6 +137,40 @@ test.describe("keyboard paths start no motion", () => {
     expect(await viewTransitions(page)).toBe(0);
   });
 
+  // A tour's spotlight moves between anchors (#1405), and is held to the same
+  // gate: ← and → step the tour from the keyboard, so they move nothing. A
+  // pointer press on Next does move it, and that is checked first, on the same
+  // page, so the recorder is known to see this animation before its absence
+  // is allowed to mean anything.
+  test("a tour's ← and → step it with nothing moving", async ({ page }) => {
+    await countViewTransitions(page);
+    await login(page, USERS.steward);
+    // From the records list, which is calm (see ⌘K above). The tour's first
+    // step waits for Records to be open, which it already is.
+    await page.goto(`/${ORG}/${DS}/records?tour=engine-check`);
+    const coachmark = page.getByTestId("tour-coachmark");
+    await expect(coachmark).toHaveAttribute("data-step", "open-records");
+    await expect(page.getByTestId("records-list")).toBeVisible();
+    await page.waitForLoadState("networkidle");
+    await animationsSettled(page);
+
+    await recordAnimations(page);
+    await page.getByTestId("tour-next").click();
+    await expect(coachmark).toHaveAttribute("data-step", "search-records");
+    await expect.poll(() => seenAnimations(page)).toContain("script:tour-spotlight");
+    await animationsSettled(page);
+
+    await recordAnimations(page);
+    await expect(coachmark).toBeFocused();
+    await page.keyboard.press("ArrowLeft");
+    await expect(coachmark).toHaveAttribute("data-step", "open-records");
+    await page.keyboard.press("ArrowRight");
+    await expect(coachmark).toHaveAttribute("data-step", "search-records");
+    await framesSettled(page);
+    expect(await motionStarted(page)).toEqual([]);
+    expect(await viewTransitions(page)).toBe(0);
+  });
+
   // The run page's header is one end of a named morph (#1351), so this is the
   // case that could go wrong: only a typed "watch" link may start it. A row of
   // the jobs table and the back button carry no type, and must open and leave
@@ -146,5 +189,46 @@ test.describe("keyboard paths start no motion", () => {
     await page.goBack();
     await expect(table).toBeVisible();
     expect(await viewTransitions(page)).toBe(0);
+  });
+
+  // /welcome's beats (#1403): a beat taken with the pointer slides in; the
+  // same beats taken with Enter and Space change without moving. The pointer
+  // pass is the instrument's proof on this page, so the keyboard pass's empty
+  // list means something.
+  async function arriveAsFounder(page: Page, label: string): Promise<void> {
+    const email = `${label}.${test.info().project.name}@founders.test`;
+    await chooseGoogleAccount(page.context(), { sub: `sub-${email}`, email });
+    await page.goto("/api/auth/sso/google/start");
+    await expect(page.getByTestId("welcome-continue")).toBeEnabled();
+    await animationsSettled(page);
+  }
+
+  test("a /welcome beat taken with the pointer slides in (the instrument works here)", async ({
+    page,
+  }) => {
+    await arriveAsFounder(page, "motion-pointer");
+    await recordAnimations(page);
+    await page.getByTestId("welcome-continue").click();
+    await expect(page.getByTestId("welcome-name")).toBeVisible();
+    await expect.poll(() => motionStarted(page)).toContain("welcome-beat");
+  });
+
+  test("/welcome's beats taken with the keyboard move nothing", async ({ page }) => {
+    await arriveAsFounder(page, "motion-keys");
+    await recordAnimations(page);
+    await page.getByTestId("welcome-continue").focus();
+    await page.keyboard.press("Enter");
+    await expect(page.getByTestId("welcome-heading")).toHaveText("Name your workspace");
+    await page.getByTestId("welcome-name").focus();
+    await page.keyboard.type("Still Ops");
+    await page.keyboard.press("Enter");
+    await expect(page.getByTestId("welcome-heading")).toHaveText("What do you deduplicate?");
+    await page.getByTestId("welcome-type-person").focus();
+    await page.keyboard.press("ArrowDown");
+    await page.getByTestId("welcome-back").focus();
+    await page.keyboard.press("Enter");
+    await expect(page.getByTestId("welcome-heading")).toHaveText("Name your workspace");
+    await framesSettled(page);
+    expect(await motionStarted(page)).toEqual([]);
   });
 });

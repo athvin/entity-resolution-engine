@@ -62,6 +62,35 @@ const ROW_THRESHOLD = 4;
  * real. `key` is `<best-matching entity>.<field>`.
  */
 const EXPLAINED: Record<string, string> = {
+  // Connections (#1604) and dataset bindings (#1605): the response structs
+  // compose and rename. ConnectionItem keeps the pre-#1604 Salesforce fields
+  // at the top level, read from the provider-detail table, not the entity.
+  "connection.instance_url":
+    "ConnectionItem composes it from salesforce_connections, null for s3 (er-server/src/lib.rs)",
+  "connection.auth_kind":
+    "ConnectionItem composes it from salesforce_connections, null for s3 (er-server/src/lib.rs)",
+  "connection.api_version":
+    "ConnectionItem composes it from salesforce_connections, null for s3 (er-server/src/lib.rs)",
+  "dataset_binding.dataset":
+    "BindingItem names the dataset rather than its dataset_id (er-server/src/lib.rs)",
+  "dataset_binding.provider":
+    "BindingItem composes the connection's provider (er-server/src/lib.rs)",
+  "dataset_binding.read": "BindingItem renames read_spec (er-server/src/lib.rs)",
+  "dataset_binding.trigger": "BindingItem renames delivery_trigger (er-server/src/lib.rs)",
+  // A destination's delivery journal (#1607): `DeliveryItem` renames three
+  // columns and composes the two S3 URIs from the connection's bucket.
+  "result_delivery.binding_id":
+    "DeliveryItem renames dataset_binding_id (binding_deliveries, er-server/src/lib.rs)",
+  "result_delivery.trigger":
+    "DeliveryItem renames delivery_trigger (binding_deliveries, er-server/src/lib.rs)",
+  "result_delivery.key":
+    "DeliveryItem renames object_key (binding_deliveries, er-server/src/lib.rs)",
+  "result_delivery.location":
+    "DeliveryItem composes s3://<connection bucket>/<object_key> (binding_deliveries, er-server/src/lib.rs)",
+  "result_delivery.manifest":
+    "DeliveryItem composes s3://<connection bucket>/<manifest_key> (binding_deliveries, er-server/src/lib.rs)",
+  "webhook.dataset":
+    "WebhookItem names the dataset rather than its dataset_id, null when org-wide (#1609, er-server/src/lib.rs)",
   // Writeback review (#997): the server's response structs rename and compose.
   "merge_preview.connection_id":
     "MergePreviewSummary renames salesforce_connection_id (er-server/src/lib.rs)",
@@ -93,6 +122,8 @@ const EXPLAINED: Record<string, string> = {
     "UpsertPreviewView composes the upsert_apply row's detail (er-server/src/lib.rs)",
   "merge_auto_approval.connection_id":
     "AutoApprovalView renames salesforce_connection_id (er-server/src/lib.rs)",
+  "org_ai_setting.configured":
+    "AiSettingsOut composes whether an org_ai_settings row exists at all — false is the inherited default (er-server/src/lib.rs)",
   // These are the mock's ORG detail rows. The dataset entity mirrors the org's
   // routing/lifecycle columns by design (datasets program), so best-match
   // attribution ties and lands on `dataset` — the attribution limit this
@@ -108,6 +139,13 @@ const EXPLAINED: Record<string, string> = {
     "a wire rename: the entity's `id` column is serialized as `assertion_id` (er-server/src/lib.rs:5974)",
   "run.auto_merged_pairs":
     "derived on read from the auto_merge threshold (er-server/src/read.rs:1020), asserted by pg_golden_read.rs",
+  // `init`'s task output is a `run_plan` document, not a runs row: it shares
+  // mode/rebuild_reason/model_version with `run`, so best-match attribution
+  // calls it one. The two below are RunPlan's own fields
+  // (er-server/src/dags/plans.rs), served inside the ledger row's `output`.
+  "run.run_at": "RunPlan.run_at, the run's logical clock, in init's task output (dags/plans.rs)",
+  "run.corpus_records":
+    "RunPlan.corpus_records, the corpus size init measured, in its task output (dags/plans.rs)",
   "matching_model.comparator_algorithm_version":
     "derived on read from the stored settings document in model_summary (er-server/src/lib.rs), never a column",
   // The five below are one response, not five strays. `model_version_evaluation`

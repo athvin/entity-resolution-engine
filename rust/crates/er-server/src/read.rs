@@ -2126,7 +2126,7 @@ pub fn records_by_key(
 /// whose review/assertion/run/ingest-tracking stages haven't populated these
 /// relations yet, in which case the reader returns an empty page rather than an
 /// error.
-fn is_missing_table(err: &str, relation: &str) -> bool {
+pub(crate) fn is_missing_table(err: &str, relation: &str) -> bool {
     err.contains(&format!(
         "Catalog Error: Table with name {relation} does not exist"
     ))
@@ -3355,6 +3355,37 @@ pub fn connected_records(session: &Session, account: bool) -> Result<(i64, i64),
     }
 }
 
+/// How many of `record_keys` (chr(31)-joined `source:record_id` keys) a
+/// dataset already holds as connected records at its latest snapshot: the
+/// part of a delivery that would add nothing to usage (#1667). A lake with no
+/// standardized table yet holds none of them.
+///
+/// # Errors
+/// Propagates a lake error other than the table's absence.
+pub fn held_record_keys(
+    session: &Session,
+    account: bool,
+    record_keys: &str,
+) -> Result<i64, String> {
+    let snapshot = latest_snapshot(session)?;
+    let counted = if account {
+        er_entities::acct_int_std_record::read::count_keys(
+            session.connection(),
+            snapshot,
+            record_keys,
+        )
+        .map(|rows| rows.first().and_then(|r| r.n).unwrap_or(0))
+    } else {
+        er_entities::int_std_record::read::count_keys(session.connection(), snapshot, record_keys)
+            .map(|rows| rows.first().and_then(|r| r.n).unwrap_or(0))
+    };
+    match counted {
+        Ok(n) => Ok(n),
+        Err(e) if e.to_string().contains("does not exist") => Ok(0),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
 /// The golden-record count at `snapshot` via the declared statement.
 /// An account dataset counts `acct_golden_records`, through the completeness
 /// statement's `n` (#1367).
@@ -3382,6 +3413,109 @@ fn dup_group_stats(session: &Session, snapshot: i64) -> Result<(i64, i64), Strin
         row.and_then(|r| r.groups).unwrap_or(0),
         row.and_then(|r| r.records_in_groups).unwrap_or(0),
     ))
+}
+
+/// How many buckets [`Distributions::scores`] has: a hundred over `[0, 1]`,
+/// as the declared `match_score.score_histogram` buckets them. A hundredth is
+/// the step a threshold moves in, so a band count at any threshold is exact.
+pub const SCORE_BUCKETS: usize = 100;
+
+/// One bucket of the score histogram: the stored pairs scoring in
+/// `[lower, upper)` (the last bucket closes at 1.0).
+#[derive(Debug, Clone, PartialEq, serde::Serialize, utoipa::ToSchema)]
+pub struct ScoreBucket {
+    pub lower: f64,
+    pub upper: f64,
+    pub pairs: i64,
+}
+
+/// How many entities hold `size` records.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, utoipa::ToSchema)]
+pub struct ClusterSize {
+    pub size: i64,
+    pub entities: i64,
+}
+
+/// `GET …/distributions`: the shape of the resolved corpus at one snapshot
+/// (#1523): every stored pair's score, and how big the entities are.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, utoipa::ToSchema)]
+pub struct Distributions {
+    /// The lake snapshot both distributions were read at.
+    pub snapshot: i64,
+    /// All hundred buckets, lowest first, including the empty ones. Pairs
+    /// below the review threshold are never stored, so the buckets under it
+    /// are empty by construction. A pair counts once, at its highest score.
+    pub scores: Vec<ScoreBucket>,
+    /// One row per entity size that occurs, smallest first.
+    pub cluster_sizes: Vec<ClusterSize>,
+}
+
+/// Every bucket from the statement's `(bucket, pairs)` rows, empty ones
+/// included so a chart has every slot; a bucket outside `0..100` is dropped.
+fn score_buckets(rows: impl Iterator<Item = (i64, i64)>) -> Vec<ScoreBucket> {
+    let mut counts = [0_i64; SCORE_BUCKETS];
+    for (bucket, pairs) in rows {
+        if let Some(slot) = usize::try_from(bucket).ok().and_then(|b| counts.get_mut(b)) {
+            *slot += pairs;
+        }
+    }
+    counts
+        .iter()
+        .zip(0_u8..)
+        .map(|(&pairs, i)| ScoreBucket {
+            // i / 100 rather than i * 0.01, so 0.29 is 0.29 on the wire and not
+            // 0.29000000000000004.
+            lower: f64::from(i) / 100.0,
+            upper: f64::from(i + 1) / 100.0,
+            pairs,
+        })
+        .collect()
+}
+
+/// The score histogram and the cluster-size distribution at `snapshot`.
+/// A lake that has never matched or clustered reads as empty, not an error.
+///
+/// # Errors
+/// A lake read that fails for any reason other than a missing table.
+pub fn distributions(session: &Session, snapshot: i64) -> Result<Distributions, String> {
+    let scores =
+        match er_entities::match_score::read::score_histogram(session.connection(), snapshot) {
+            Ok(rows) => score_buckets(
+                rows.into_iter()
+                    .filter_map(|row| Some((row.bucket?, row.pairs?))),
+            ),
+            Err(e) => {
+                let s = e.to_string();
+                if !is_missing_table(&s, "match_scores") {
+                    return Err(s);
+                }
+                score_buckets(std::iter::empty())
+            }
+        };
+    let cluster_sizes =
+        match er_entities::entity_membership::read::cluster_sizes(session.connection(), snapshot) {
+            Ok(rows) => rows
+                .into_iter()
+                .filter_map(|row| {
+                    Some(ClusterSize {
+                        size: row.size?,
+                        entities: row.entities?,
+                    })
+                })
+                .collect(),
+            Err(e) => {
+                let s = e.to_string();
+                if !is_missing_table(&s, "entity_membership") {
+                    return Err(s);
+                }
+                Vec::new()
+            }
+        };
+    Ok(Distributions {
+        snapshot,
+        scores,
+        cluster_sizes,
+    })
 }
 
 /// `GET …/metrics`: the dashboard counters, snapshot-pinned.
@@ -3822,6 +3956,21 @@ pub struct ProfileFinding {
     pub column_name: Option<String>,
     pub message: String,
     pub detail: Option<Value>,
+    /// Whether a finding of this code refuses a config at `config/validate`
+    /// and publish today: a source record key that repeats or is blank, or a
+    /// mapping that names an attribute twice (P013, P014, P016). Every other
+    /// finding is advisory.
+    pub blocking: bool,
+}
+
+/// Whether a finding code refuses a config, from the registry rather than the
+/// stored row: the question is what validation does NOW, so a code reclassified
+/// since the profile ran answers with its current behaviour.
+#[must_use]
+pub fn finding_blocks(code: &str) -> bool {
+    er_profile::rule_infos()
+        .iter()
+        .any(|info| info.blocks && info.code.0 == code)
 }
 
 /// One measured candidate blocking key, cheapest first.
@@ -4000,6 +4149,7 @@ pub fn profile(
                 column_name: (!f.column_name.is_empty()).then(|| f.column_name.clone()),
                 message: f.message.clone(),
                 detail: f.detail.clone(),
+                blocking: finding_blocks(&f.code),
             })
             .collect(),
         // Cheapest key first, as the statement ordered them. `key_columns` is
@@ -4020,6 +4170,69 @@ pub fn profile(
             })
             .collect(),
     })))
+}
+
+/// A delivered source's latest raw profile, as a source analysis reads it
+/// (#1614): the run, every column's statistics, and the findings already on it.
+#[derive(Debug, Clone)]
+pub struct RawSourceProfile {
+    pub profile_run_id: String,
+    pub row_count: i64,
+    pub columns: Vec<er_entities::column_profile::read::ForRunRow>,
+    pub findings: Vec<ProfileFinding>,
+}
+
+/// The latest tier-1 raw profile of `source`: every delivery writes one, for
+/// every adapter, so this is what "analyse any source" reads. `None` when the
+/// source has never been delivered (or nothing has been profiled at all).
+///
+/// The columns come back WITH their values: the caller reduces them to shapes
+/// and never forwards one. That is why this is not [`profile`], whose whole
+/// job is deciding who may see the values.
+///
+/// # Errors
+/// Propagates the lake read.
+pub fn latest_raw_profile(
+    session: &Session,
+    snapshot: i64,
+    source: &str,
+) -> Result<Option<RawSourceProfile>, String> {
+    let runs = match er_entities::profile_run::read::latest(
+        session.connection(),
+        snapshot,
+        "raw",
+        source,
+        1,
+    ) {
+        Ok(rows) => rows,
+        Err(e) if is_missing_relation(&e.to_string()) => return Ok(None),
+        Err(e) => return Err(e.to_string()),
+    };
+    let Some(run) = runs.into_iter().next() else {
+        return Ok(None);
+    };
+    let columns =
+        er_entities::column_profile::read::for_run(session.connection(), snapshot, &run.id)
+            .map_err(|e| e.to_string())?;
+    let findings =
+        er_entities::profile_finding::read::for_run(session.connection(), snapshot, &run.id)
+            .map_err(|e| e.to_string())?
+            .into_iter()
+            .map(|f| ProfileFinding {
+                blocking: finding_blocks(&f.code),
+                code: f.code,
+                severity: f.severity,
+                column_name: (!f.column_name.is_empty()).then_some(f.column_name),
+                message: f.message,
+                detail: f.detail,
+            })
+            .collect();
+    Ok(Some(RawSourceProfile {
+        profile_run_id: run.id,
+        row_count: run.row_count,
+        columns,
+        findings,
+    }))
 }
 
 /// Fields of a `column_profile` row that echo a value **as stored**, and so
@@ -4364,5 +4577,54 @@ mod pin_requested_tests {
                 requested: 7
             })
         );
+    }
+}
+
+#[cfg(test)]
+mod score_bucket_tests {
+    use super::*;
+
+    #[test]
+    fn a_hundred_buckets_every_time_with_clean_edges() {
+        let buckets = score_buckets([(0, 3), (99, 7), (99, 1)].into_iter());
+        assert_eq!(buckets.len(), 100);
+        assert_eq!(
+            buckets[0],
+            ScoreBucket {
+                lower: 0.0,
+                upper: 0.01,
+                pairs: 3
+            }
+        );
+        assert_eq!(
+            buckets[29],
+            ScoreBucket {
+                lower: 0.29,
+                upper: 0.3,
+                pairs: 0
+            }
+        );
+        assert_eq!(
+            buckets[99],
+            ScoreBucket {
+                lower: 0.99,
+                upper: 1.0,
+                pairs: 8
+            }
+        );
+    }
+
+    #[test]
+    fn a_bucket_out_of_range_is_dropped_not_misfiled() {
+        let buckets = score_buckets([(-1, 5), (100, 5), (7, 2)].into_iter());
+        assert_eq!(buckets.iter().map(|b| b.pairs).sum::<i64>(), 2);
+        assert_eq!(buckets[7].pairs, 2);
+    }
+
+    #[test]
+    fn no_rows_is_a_hundred_empty_buckets() {
+        let buckets = score_buckets(std::iter::empty());
+        assert_eq!(buckets.len(), 100);
+        assert!(buckets.iter().all(|b| b.pairs == 0));
     }
 }

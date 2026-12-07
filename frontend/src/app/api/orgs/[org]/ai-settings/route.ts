@@ -21,8 +21,8 @@ export async function GET(
 ): Promise<NextResponse> {
   return respond(async () => {
     const { org } = await params;
-    await requireOrgAccess(org, "viewer");
-    return NextResponse.json(await readAiSettings(org));
+    const access = await requireOrgAccess(org, "viewer");
+    return NextResponse.json(await readAiSettings(access));
   });
 }
 
@@ -77,7 +77,7 @@ export async function PUT(
     // matter; `previewAiConfig` does the merge because only it can read the
     // stored key.
     if (enabled) {
-      const effective = await previewAiConfig(org, write, "assistant");
+      const effective = await previewAiConfig(access, write, "assistant");
       if (!effective.ok) {
         throw new BffFailure(422, "validation", `cannot enable AI: ${effective.reason}`);
       }
@@ -86,7 +86,7 @@ export async function PUT(
 
     // The email, matching `segments.created_by`: this is attribution for a
     // human reading "last changed by" on the settings page, not a join key.
-    await writeAiSettings(org, access.identity.user.email, write);
-    return NextResponse.json(await readAiSettings(org));
+    await writeAiSettings(access, access.identity.user.email, write);
+    return NextResponse.json(await readAiSettings(access));
   });
 }

@@ -1,62 +1,64 @@
 "use client";
 
-import type { CSSProperties, ReactNode } from "react";
-import { Check, Split } from "lucide-react";
+import { useRef, type CSSProperties, type ReactNode } from "react";
+import { Check, CheckCheck, CircleSlash, Merge, Split, Undo2 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 
 import {
+  AI_FLOOR,
   AUDIT_STEPS,
-  CLOSE_EXPLAINED,
+  CALL_LABEL,
   CLOSE_PROBABILITY,
   CLOSE_SCORE,
+  GREY_PAIRS,
+  MODE_LABEL,
+  QUEUE_RECORDS,
   RECORD,
   RULE_LABEL,
-  USUAL_DECISION,
   WRONG_SCORE,
   ZONE_PAIRS,
   ZONE_WIDTHS,
+  allCalls,
+  answerHeadline,
+  callOn,
+  creditFor,
   entitiesAt,
+  entityCount,
+  explainScore,
   historyAt,
+  longestHistory,
   nextRunAt,
+  pendingPairs,
+  percent,
   rulesAt,
   stepOf,
+  withUsualCalls,
   zonePosition,
-  type AuditDecision,
   type AuditScene,
   type AuditState,
+  type Call,
   type Entity,
+  type GreyPair,
+  type Mode,
+  type PairId,
   type RecordKey,
   type Rule,
 } from "./audit-model";
-import { EvidenceBar, RecordCard, ThresholdScale } from "./marks";
-import {
-  MERIDIAN_APART_ENTITY,
-  MERIDIAN_ENTITY,
-  MERIDIAN_LTD_ENTITY,
-  MERIDIAN_NAME,
-  MERIDIAN_PAIRS,
-  MERIDIAN_SOURCES,
-  MERIDIAN_THRESHOLDS,
-} from "./meridian";
+import { MERIDIAN_ENTITY, MERIDIAN_LTD_ENTITY, MERIDIAN_THRESHOLDS } from "./meridian";
 import { decide } from "./score";
 import "./audit-desk.css";
 
 /** The entity the unmerged record becomes: drawn in every state, so the shot keeps its height. */
 const SPLIT: Entity = { id: MERIDIAN_LTD_ENTITY, name: RECORD.ltd.name, members: ["ltd"] };
-/** The longest the history gets: the end of each branch. */
-const FULL_HISTORIES = (["match", "apart"] as const).map((decision) =>
-  historyAt({ scene: "holds", decision, ticked: true }),
-);
+/** The longest the history gets, held invisibly so its card never grows. */
+const FULL_HISTORY = longestHistory();
 /** The rule an unmerge writes, held in place before it is written. */
 const UNMERGE_RULE: Rule = { kind: "never", a: "ltd", b: "salesforce", why: "your unmerge" };
 
 /** Which in-stage control "Play it for me" is about to press. */
-export type AuditPress = "match" | "tick" | "unmerge" | null;
+export type AuditPress = "ai" | Call | "tick" | "unmerge" | null;
 
-const CLOSE = MERIDIAN_PAIRS.close;
-const MAX_WEIGHT = Math.max(...CLOSE.map((comparison) => Math.abs(comparison.weight)));
-const [SALESFORCE, , API] = MERIDIAN_SOURCES;
 const { review, autoJoin } = MERIDIAN_THRESHOLDS;
 
 /** The window's title per moment: the app moving from the run to the queue to a record. */
@@ -151,9 +153,10 @@ function ZoneShot({ active }: { active: boolean }) {
             <dd>Under {review.toFixed(2)}: the records stay separate.</dd>
           </div>
           <div>
-            <dt>A person decides</dt>
+            <dt>You decide</dt>
             <dd>
-              {review.toFixed(2)} to {autoJoin.toFixed(2)}: the pair waits in your review queue.
+              {review.toFixed(2)} to {autoJoin.toFixed(2)}: the pair waits for your call, or for
+              AI&apos;s within your policy.
             </dd>
           </div>
           <div>
@@ -163,141 +166,281 @@ function ZoneShot({ active }: { active: boolean }) {
         </dl>
       </div>
       <p className="audit-zone-note">
-        Most pairs decide themselves. The three in your review band wait for a person.
+        Most pairs decide themselves. The three in your review band wait for your call.
       </p>
     </Shot>
   );
 }
 
-/** Step 2: the close pair, its evidence, and the visitor's call. */
+/** The rule a call writes, as its row in the queue's list names it. */
+const RULE_KIND = { merge: "= Always match", apart: "⊘ Never match" } as const;
+/** The longest credit a row can carry, held invisibly so every row keeps one height. */
+const LONGEST_CREDIT = [
+  creditFor({ pair: "meridian", call: "merge", by: "ai" }),
+  ...(["left", "undone", null] as const).map((ai) =>
+    creditFor({ pair: "meridian", call: "merge", by: "you", ai }),
+  ),
+].reduce((a, b) => (b.length > a.length ? b : a));
+
+/** A slot's pair: its company, then which two records (dropped on a phone). */
+function SlotPair({ pair }: { pair: GreyPair }) {
+  return (
+    <span className="audit-slot-pair">
+      {pair.name}
+      <span className="audit-slot-link"> · {pair.link}</span>
+    </span>
+  );
+}
+
+/**
+ * Step 2: the review queue. The pairs wait in a stack, the two large controls
+ * under it decide the pair on top, and every call writes its rule into the
+ * list beside it, where it can be taken back. With "Let AI decide" on, the
+ * policy decides the pairs AI is sure enough about after the run: each leaves
+ * the stack, and its slot says "Decided by AI" with an Undo that hands it back
+ * for good. The pair AI is not sure about stays with the person. Nothing is
+ * decided without the visitor's press: turning the policy on is one.
+ */
 function CallShot({
   active,
   state,
   ready,
-  advice,
-  onAdvice,
+  onMode,
   onDecide,
+  onUndo,
+  onTakeBack,
 }: {
   active: boolean;
   state: AuditState;
   ready: boolean;
-  advice: boolean;
-  onAdvice: () => void;
-  onDecide: (decision: AuditDecision) => void;
+  onMode: (mode: Mode) => void;
+  onDecide: (pair: PairId, call: Call) => void;
+  onUndo: (pair: PairId) => void;
+  onTakeBack: (pair: PairId) => void;
 }) {
-  const decided = state.scene === "called" ? state.decision : null;
-  const card = (source: (typeof MERIDIAN_SOURCES)[number], name: string) => (
-    <RecordCard
-      className="audit-card"
-      data-card={name}
-      source={source.label}
-      title={source.raw.name}
-      fields={[
-        { label: "Account", value: source.raw.account || "—" },
-        { label: "Email", value: source.raw.email },
-        { label: "Phone", value: source.raw.phone },
-        { label: "Address", value: source.raw.address },
-      ]}
-    />
+  const controls = useRef<HTMLDivElement>(null);
+  const pending = pendingPairs(state);
+  const [top] = pending;
+  const count = entityCount(state);
+  // A control that disappears takes the keyboard's place with it, so after a
+  // take-back or an undo the focus goes to the call the visitor makes next.
+  const refocus = () => {
+    requestAnimationFrame(() => {
+      controls.current?.querySelector<HTMLButtonElement>('[data-call="merge"]')?.focus();
+    });
+  };
+  const callButton = (call: Call) => (
+    <Button
+      size="lg"
+      variant="outline"
+      className="audit-call-button"
+      data-call={call}
+      data-press-target={call}
+      aria-disabled={top ? undefined : true}
+      aria-describedby={top ? `audit-why-${top.id}` : undefined}
+      onClick={() => {
+        if (top) onDecide(top.id, call);
+      }}
+    >
+      {call === "merge" ? <Merge aria-hidden="true" /> : <CircleSlash aria-hidden="true" />}
+      {CALL_LABEL[call]}
+    </Button>
   );
   return (
     <Shot name="call" active={active} className="audit-call">
-      <p className="audit-queue">
-        <strong>Review queue</strong>
-        <span>1 of 3</span>
-        <span className="audit-queue-score">{CLOSE_SCORE} · waiting for you</span>
-      </p>
-      <div className="audit-pair">
-        <div className="audit-slot">
-          {card(SALESFORCE, "salesforce")}
-          <span className="audit-tag">{MERIDIAN_ENTITY}</span>
-        </div>
-        <div className="audit-slot">
-          {/* Under the API card: a match folds the card away and uncovers this. */}
-          <div className="audit-result" aria-hidden={decided !== "match"}>
-            <span className="audit-golden-eyebrow">Golden record · {MERIDIAN_ENTITY}</span>
-            <strong>{MERIDIAN_NAME}</strong>
-            <span>3 source records: Salesforce, CSV upload and API</span>
-            <span className="audit-result-rule">= Always match · your decision</span>
-          </div>
-          {card(API, "api")}
-          <span className="audit-tag">{MERIDIAN_APART_ENTITY}</span>
-        </div>
-        {/* A mark, not a label: the words are in "Never-match rule written". */}
-        <span className="audit-pair-rule" aria-hidden="true">
-          ⊘
-        </span>
-      </div>
-      <div className="audit-call-grid">
-        <div className="audit-evidence" aria-hidden="true">
-          {CLOSE.map((comparison) => (
-            <EvidenceBar
-              key={comparison.field}
-              label={comparison.field}
-              detail={comparison.level}
-              weight={comparison.weight}
-              max={MAX_WEIGHT}
-            />
+      <div className="audit-queue-head">
+        <p className="audit-queue">
+          <strong>Review queue</strong>
+          <span className="audit-queue-count">
+            {pending.length} of {GREY_PAIRS.length} waiting
+          </span>
+        </p>
+        {/* The switch's words stay in place from the server render on, and a
+            button is laid over each once it can do something, as the rail's. */}
+        <div className="audit-mode" role="group" aria-label="Who makes the call">
+          {(["you", "ai"] as const).map((mode) => (
+            <span
+              key={mode}
+              className="audit-mode-option"
+              data-on={state.mode === mode}
+              data-press-target={mode === "ai" ? "ai" : undefined}
+            >
+              <span aria-hidden={ready || undefined}>{MODE_LABEL[mode]}</span>
+              {ready && (
+                <button
+                  type="button"
+                  className="audit-mode-hit"
+                  aria-pressed={state.mode === mode}
+                  aria-label={MODE_LABEL[mode]}
+                  onClick={() => {
+                    onMode(mode);
+                  }}
+                />
+              )}
+            </span>
           ))}
         </div>
-        <div className="audit-verdict">
-          <ThresholdScale
-            className="audit-call-scale"
-            probability={CLOSE_PROBABILITY}
-            thresholds={MERIDIAN_THRESHOLDS}
-          />
-          <p className="audit-explain">{CLOSE_EXPLAINED}</p>
-          <div className="audit-decide">
-            {decided ? (
-              <p className="audit-written">
-                <Check aria-hidden="true" />
-                {decided === "match" ? "Always-match rule written" : "Never-match rule written"}
-              </p>
-            ) : (
-              ready && (
-                <>
-                  <Button
-                    data-press-target="match"
-                    onClick={() => {
-                      onDecide("match");
-                    }}
-                  >
-                    Match
-                  </Button>
-                  <Button
-                    variant="outline"
-                    onClick={() => {
-                      onDecide("apart");
-                    }}
-                  >
-                    Not a match
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    className="audit-ask"
-                    aria-expanded={advice}
-                    aria-controls="audit-advice"
-                    aria-label={
-                      advice ? "Hide the AI recommendation" : "Ask AI for a recommendation"
-                    }
-                    onClick={onAdvice}
-                  >
-                    <span data-length="long">
-                      {advice ? "Hide the AI recommendation" : "Ask AI for a recommendation"}
-                    </span>
-                    <span data-length="short">{advice ? "Hide AI" : "Ask AI"}</span>
-                  </Button>
-                </>
-              )
+      </div>
+      <div className="audit-queue-grid">
+        <div className="audit-queue-main">
+          <div className="audit-stack">
+            <div className="audit-clear" aria-hidden={pending.length > 0}>
+              <Check aria-hidden="true" />
+              <strong>Queue clear</strong>
+              <span>{allCalls(state).length} rules written. Any of them can be taken back.</span>
+            </div>
+            {GREY_PAIRS.map((pair, index) => {
+              const depth = pending.indexOf(pair);
+              const made = callOn(state, pair.id);
+              return (
+                <article
+                  key={pair.id}
+                  className="audit-stack-card"
+                  data-pair={pair.id}
+                  data-depth={depth < 0 ? undefined : depth}
+                  data-gone={made?.call}
+                  aria-hidden={depth !== 0}
+                  aria-label={`${pair.name}, pair ${String(index + 1)} of ${String(GREY_PAIRS.length)}`}
+                  style={{ "--depth": Math.max(depth, 0) } as CSSProperties}
+                >
+                  <div className="audit-stack-face">
+                    <p className="audit-pair-meta">
+                      <span className="audit-pair-score">{pair.score}</span>
+                      <span>{pair.evidence}</span>
+                    </p>
+                    <ul className="audit-pair-records">
+                      {pair.records.map((record) => (
+                        <li key={record.entity}>
+                          <span className="audit-pair-source">{record.source}</span>
+                          <strong>{record.name}</strong>
+                          <span className="audit-pair-detail">{record.detail}</span>
+                          <span className="audit-pair-entity">{record.entity}</span>
+                        </li>
+                      ))}
+                    </ul>
+                    {/* Both readings sit in one cell, so turning AI on changes
+                        what the card says and never how tall it is. */}
+                    <div className="audit-why" id={`audit-why-${pair.id}`}>
+                      <p data-for="you" aria-hidden={state.mode !== "you"}>
+                        {explainScore(pair)}
+                      </p>
+                      <p
+                        data-for="ai"
+                        data-verdict={pair.ai.verdict}
+                        aria-hidden={state.mode !== "ai"}
+                      >
+                        <strong>{answerHeadline(pair, state.undone.includes(pair.id))}</strong>
+                        <span>{pair.ai.reason}</span>
+                      </p>
+                      {/* The longer wording an undone answer takes, held
+                          invisibly so undoing never grows the card. */}
+                      <p data-for="ghost" aria-hidden="true">
+                        <strong>{answerHeadline(pair, true)}</strong>
+                        <span>{pair.ai.reason}</span>
+                      </p>
+                    </div>
+                  </div>
+                </article>
+              );
+            })}
+          </div>
+          <div
+            ref={controls}
+            className="audit-calls"
+            role="group"
+            aria-label={top ? `Your call on ${top.name}` : "The review queue is clear"}
+          >
+            {ready && (
+              <>
+                {callButton("merge")}
+                {callButton("apart")}
+              </>
             )}
           </div>
-          {advice && !decided && (
-            <p id="audit-advice" className="audit-advice">
-              <strong>Recommends: same company.</strong> The names agree once cleaned and the
-              address agrees; a second phone line explains the different number. The decision stays
-              yours. <small>Illustrative recommendation.</small>
+          <div className="audit-assist" data-mode={state.mode}>
+            <p data-for="you" aria-hidden={state.mode !== "you"}>
+              <strong>{MODE_LABEL.ai}</strong> hands AI the pairs it is sure of, within your policy.
+              Off by default.
             </p>
-          )}
+            {/* The policy's floor sits where the old control's slot was, in
+                the server render and in both modes, so turning AI on never
+                changes the row's height. */}
+            <div data-for="ai" aria-hidden={state.mode !== "ai"}>
+              <span className="audit-floor">
+                <CheckCheck aria-hidden="true" />
+                Decides at {percent(AI_FLOOR)} sure or more
+              </span>
+              <span className="audit-confident">
+                Under that, or not sure, the pair is yours. Every decision can be undone.
+              </span>
+            </div>
+          </div>
+        </div>
+        <div className="audit-ledger">
+          <div className="audit-count">
+            <p className="audit-kicker">Entities</p>
+            <strong key={count} className="audit-count-value">
+              {count}
+            </strong>
+            <span>from {QUEUE_RECORDS} records</span>
+          </div>
+          <div className="audit-ledger-rules">
+            <p className="audit-kicker">Rules written</p>
+            <ul>
+              {GREY_PAIRS.map((pair) => {
+                const made = callOn(state, pair.id);
+                return (
+                  <li key={pair.id} data-slot={pair.id} data-made={made?.call}>
+                    {/* Both shapes a slot can take, at their longest, held
+                        invisibly in its cell with the same type as the real
+                        ones: the slot is as tall as either will ever be. */}
+                    <span className="audit-slot-ghost" aria-hidden="true">
+                      <span className="audit-slot-head audit-rule-kind">{RULE_KIND.apart}</span>
+                      <SlotPair pair={pair} />
+                      <small>{LONGEST_CREDIT}</small>
+                    </span>
+                    <span className="audit-slot-ghost" aria-hidden="true">
+                      <span className="audit-slot-head">Waiting for a call</span>
+                      <SlotPair pair={pair} />
+                    </span>
+                    {made ? (
+                      <span className="audit-slot-rule">
+                        <span className="audit-slot-head audit-rule-kind">
+                          {RULE_KIND[made.call]}
+                        </span>
+                        <SlotPair pair={pair} />
+                        <small>{creditFor(made)}</small>
+                      </span>
+                    ) : (
+                      <span className="audit-slot-empty">
+                        <span className="audit-slot-head">Waiting for a call</span>
+                        <SlotPair pair={pair} />
+                      </span>
+                    )}
+                    {ready && made && (
+                      <Button
+                        variant="ghost"
+                        className="audit-takeback"
+                        aria-label={
+                          made.by === "ai"
+                            ? `Undo the AI's decision on ${pair.name}`
+                            : `Take back the call on ${pair.name}`
+                        }
+                        onClick={() => {
+                          if (made.by === "ai") onUndo(pair.id);
+                          else onTakeBack(pair.id);
+                          refocus();
+                        }}
+                      >
+                        <Undo2 aria-hidden="true" />
+                        <span>{made.by === "ai" ? "Undo" : "Take back"}</span>
+                      </Button>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
         </div>
       </div>
     </Shot>
@@ -330,9 +473,9 @@ function AuditShot({
     ? ["salesforce", "csv", "api", "ltd"]
     : ["salesforce", "csv", "ltd", "api"];
   const count = entity.members.length;
-  // Both rules are always drawn for the same reason: the review decision (the
+  // Both rules are always drawn for the same reason: the review call (the
   // usual one until it is made) and the unmerge's, shown once it is written.
-  const written = rulesAt({ ...state, decision: state.decision ?? USUAL_DECISION });
+  const written = rulesAt({ ...state, calls: withUsualCalls(state) });
   const shown = rulesAt(state);
   return (
     <Shot name="audit" active={active} className="audit-record">
@@ -436,8 +579,7 @@ function AuditShot({
                     <span className="audit-flag-mark" aria-hidden="true">
                       ⚑
                     </span>
-                    Doesn’t belong: the account number, name and email agree, but it is a different
-                    company.
+                    Doesn’t belong: the name and domain agree, but it is a different company.
                   </span>
                   <span className="audit-applied" aria-hidden={!leaving}>
                     <span>
@@ -522,9 +664,10 @@ export function AuditDesk({
   ready,
   press,
   segment,
-  advice,
-  onAdvice,
+  onMode,
   onDecide,
+  onUndo,
+  onTakeBack,
   onTick,
   onUnmerge,
   onJump,
@@ -535,9 +678,10 @@ export function AuditDesk({
   press: AuditPress;
   /** How long the current moment plays, in ms, so a press lands at its end. */
   segment: number;
-  advice: boolean;
-  onAdvice: () => void;
-  onDecide: (decision: AuditDecision) => void;
+  onMode: (mode: Mode) => void;
+  onDecide: (pair: PairId, call: Call) => void;
+  onUndo: (pair: PairId) => void;
+  onTakeBack: (pair: PairId) => void;
   onTick: (ticked: boolean) => void;
   onUnmerge: () => void;
   onJump: (step: number) => void;
@@ -548,7 +692,7 @@ export function AuditDesk({
     <div
       className="audit-desk"
       data-scene={state.scene}
-      data-decision={state.decision ?? "none"}
+      data-mode={state.mode}
       data-press={press ?? undefined}
       style={{ "--step": step, "--audit-segment": `${String(segment)}ms` } as CSSProperties}
     >
@@ -611,9 +755,10 @@ export function AuditDesk({
               active={step === 1}
               state={state}
               ready={ready}
-              advice={advice}
-              onAdvice={onAdvice}
+              onMode={onMode}
               onDecide={onDecide}
+              onUndo={onUndo}
+              onTakeBack={onTakeBack}
             />
             <AuditShot
               active={step === 2}
@@ -627,19 +772,17 @@ export function AuditDesk({
         </div>
         <aside className="audit-history" aria-labelledby="audit-history-title">
           <h3 id="audit-history-title">History</h3>
-          {/* Both branches' full records sit invisibly in the same cell, so the
-              card is as tall as it will ever be and nothing below it moves. */}
+          {/* The longest record it can hold sits invisibly in the same cell, so
+              the card is as tall as it will ever be and nothing below it moves. */}
           <div className="audit-history-frame">
-            {FULL_HISTORIES.map((entries, index) => (
-              <ol key={index} className="audit-history-ghost" aria-hidden="true">
-                {entries.map((entry) => (
-                  <li key={entry.who + entry.what}>
-                    <span className="audit-history-who">{entry.who}</span>
-                    {entry.what}
-                  </li>
-                ))}
-              </ol>
-            ))}
+            <ol className="audit-history-ghost" aria-hidden="true">
+              {FULL_HISTORY.map((entry) => (
+                <li key={entry.who + entry.what}>
+                  <span className="audit-history-who">{entry.who}</span>
+                  {entry.what}
+                </li>
+              ))}
+            </ol>
             {history.length === 0 ? (
               <p className="audit-history-empty">No decisions yet — make the first call.</p>
             ) : (

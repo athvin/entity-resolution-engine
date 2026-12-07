@@ -60,8 +60,8 @@ Distinct `resource "aws_*"` blocks across `infra/terraform/`, by count:
 ```
   31  aws_iam_role_policy
   29  aws_iam_role
-  16  aws_cloudwatch_metric_alarm
   14  aws_eks_pod_identity_association
+  13  aws_cloudwatch_metric_alarm
   10  aws_s3_bucket
   10  aws_s3_bucket_public_access_block
    8  aws_iam_role_policy_attachment
@@ -74,6 +74,7 @@ Distinct `resource "aws_*"` blocks across `infra/terraform/`, by count:
    4  aws_eks_addon
    4  aws_kms_alias
    4  aws_kms_key
+   4  aws_lb_listener_rule
    4  aws_s3_bucket_versioning
    4  aws_security_group
    4  aws_ssoadmin_account_assignment
@@ -81,7 +82,10 @@ Distinct `resource "aws_*"` blocks across `infra/terraform/`, by count:
    3  aws_eks_access_entry
    3  aws_ssoadmin_managed_policy_attachment
    3  aws_vpc_security_group_ingress_rule
+   2  aws_acm_certificate
+   2  aws_acm_certificate_validation
    2  aws_budgets_budget
+   2  aws_cloudwatch_dashboard
    2  aws_db_subnet_group
    2  aws_ecr_lifecycle_policy
    2  aws_ecr_repository
@@ -99,15 +103,13 @@ Distinct `resource "aws_*"` blocks across `infra/terraform/`, by count:
    2  aws_sns_topic_subscription
    2  aws_ssoadmin_permission_set_inline_policy
    2  aws_subnet
-   1  aws_acm_certificate
-   1  aws_acm_certificate_validation
    1  aws_athena_workgroup
    1  aws_bcmdataexports_export
    1  aws_bedrock_foundation_model_agreement
    1  aws_bedrock_use_case_for_model_access
    1  aws_cloudtrail
-   1  aws_cloudwatch_dashboard
    1  aws_cloudwatch_event_rule
+   1  aws_cloudwatch_query_definition
    1  aws_config_configuration_recorder
    1  aws_config_configuration_recorder_status
    1  aws_config_delivery_channel
@@ -127,7 +129,7 @@ Distinct `resource "aws_*"` blocks across `infra/terraform/`, by count:
    1  aws_iam_user_policy_attachment
    1  aws_internet_gateway
    1  aws_lb
-   1  aws_lb_listener_rule
+   1  aws_lb_listener_certificate
    1  aws_lb_target_group
    1  aws_nat_gateway
    1  aws_organizations_account
@@ -169,10 +171,10 @@ drops off this list on the next regeneration, so an absence here cannot rot.
 
 | Resource type | Declared |
 |---|---|
-| `aws_cloudwatch_metric_alarm` | 16 |
+| `aws_cloudwatch_metric_alarm` | 13 |
 | `aws_sns_topic` | 2 |
 | `aws_sns_topic_subscription` | 2 |
-| `aws_cloudwatch_dashboard` | 1 |
+| `aws_cloudwatch_dashboard` | 2 |
 | `aws_cloudwatch_log_metric_filter` | 0 |
 | `aws_budgets_budget` | 2 |
 | `aws_cloudwatch_log_group` | 4 |

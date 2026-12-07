@@ -148,13 +148,24 @@ palette-utility lint rule remain unchanged.
   redefines them. Eyebrows, story links, focus rings, primary buttons and the
   next-chapter button carry it; everything else stays grayscale. One accent,
   no gradients, no second hue.
-- **Source logos on the home page's source buttons** (`demo/source-logo.tsx`).
-  Google Sheets, Salesforce, S3, Shopify and HubSpot carry their Simple Icons
-  marks (CC0, inlined as path data); ZoomInfo carries its own logomark. Each has
-  a `--brand-<key>` colour: a tint when off, the solid colour under
-  `--brand-on-fill` ink when on (5.6:1 or better; ZoomInfo's red takes white).
-  Scoped to those two pickers by `data-brand`; SFTP and Custom API stay
-  grayscale. A brand colour used anywhere else is a new exception to ask for.
+- **Source colours on the home page's source buttons.** The two pickers use
+  `data-brand` and the scoped `--brand-<key>` tokens. SFTP and Custom API
+  stay grayscale. Each button shows its source name and a decorative text
+  abbreviation. The same abbreviation identifies records in monochrome
+  throughout the demo (`demo/source-logo.tsx`). Keep evidence of permission
+  and any required attribution with a third-party image before publishing it.
+
+**Where the marketing look reaches beyond the site: the front door.** The
+owner extended it on 2026-11-28 (epic #1396, #1403) to exactly four places:
+`/login` while Google sign-in is on, `/welcome`, `/join`, and the tour intro
+card (#1404). They render inside `.marketing-site` through
+`components/auth/front-door/front-door-frame.tsx`, so `story.css` and the
+scene marks apply, and they tell the Meridian story onward (the login poster,
+the founder's ground, the workspace that makes room). The same three
+exceptions above are all the colour they get, and nothing is added to
+`globals.css`. **In-app coachmarks (#1405) stay on the app's palette**, and so
+does every other app screen. With Google sign-in off, `/login` is today's
+`AuthFrame` card, untouched.
 
 The header shows the logo, with both theme variants in the markup from
 `public/brand/`; the favicon `src/app/icon.svg` is the mark on a solid tile.
@@ -168,7 +179,10 @@ a server component; Replay is its only island, and reduced motion shows the
 payoff. Then come stacked ingress, organization/dataset, dedupe
 and egress panels, followed by audit, usage, and a short FAQ and closing CTA.
 Measured paths connect actual exit and entry ports across section boundaries;
-resize and dataset/source changes must preserve their alignment. The
+resize and dataset/source changes must preserve their alignment. Ingress wires
+start at the pressed source buttons themselves and thread the gaps between
+them (`demo/trail-path.ts`), which is why the phone picker is a grid rather
+than a scrolling strip. The
 header links Product, Solutions, Resources, Pricing and Contact through
 `marketing-nav.tsx`, a client island so the current page carries
 `aria-current`. From `lg` the links sit in the row; below it they move behind a
@@ -194,7 +208,9 @@ resources, about, contact) are built from `components/marketing/pages/page-kit.t
 **Their copy may describe only what `docs/feature-inventory.md` marks VERIFIED
 or the owner has confirmed** (the AppExchange app and API connections, dated in
 the inventory), including writing clean records back to the source systems,
-which has no write path in this repo; no sign-up, no certification. Where a fact is
+which has no write path in this repo; no sign-up (Google signup is built behind
+`ERWEB_SELF_SERVE_SIGNUP_ENABLED` and is off in production until #1408), no
+certification. Where a fact is
 missing (a founding year, a customer quote), write the copy so it does not need
 one; never invent it. Product screens are the app's own desktop visual
 baselines (rendered in CI with fixture data), copied to `public/screenshots/`
@@ -208,7 +224,12 @@ through the same-origin BFF when contact intake is enabled. See the
 [contact email procedure](../infra-platform/references/contact-email.md). `/pricing` is a calculator
 whose every figure is in `src/lib/pricing/config.ts` and whose rules are the
 pure `calculator.ts` beside it (see its README); the page itself does no
-arithmetic. **Pricing is records only**: total records across every connected
+arithmetic. Home's chapter 07 ends in the same price: its volume is records
+across your sources on /pricing's own slider scale, `demo/price-crescendo.tsx`
+prints what `calculate()` returns for that count (yearly, no support; "Talk to
+us" above the largest tier), and "See full pricing" opens
+`/pricing?records=<n>#calculator`, which the calculator reads in the browser so
+the page stays `force-static`. **Pricing is records only**: total records across every connected
 system, never per org, system, connector or user (the rule and where it lives
 are in `src/lib/pricing/README.md`). `tests/unit/pricing-rule.test.ts` fails on
 per-org, per-connector, per-system or per-seat language in marketing copy or
@@ -236,7 +257,10 @@ every score a scene prints comes from `scene/score.ts`, so a number on one
 page cannot contradict the bars drawn on another. The owner chose the grammar
 (2026-11-26, epic #1253): below the fold, scenes are **pinned and scrubbed by
 scroll position**; the hero plays itself; new scenes stay grayscale (the
-audit's red/green stays the audit's).
+audit's red/green stays the audit's). **A company is matched only on what an
+Account dataset holds** (`ACCOUNT_CANONICAL_ATTRIBUTES`: name, domain, phone,
+address), never an email or an account number; a person keeps an email
+(#1675). `marketing-scene-examples.test.ts` fails on a company that has one.
 
 `scene/scroll-scene.tsx` is the primitive: a tall track with a view timeline,
 a sticky `aria-hidden` stage, and the beats as ordinary copy that scrolls past.
@@ -312,17 +336,36 @@ Home's `#audit` chapter (06) is a film the visitor takes part in, not a scrub.
 `scene/audit-model.ts` holds every fact on it. It is click-driven because a
 scroll position cannot wait for a decision.
 
-- **How it plays.** It starts at 40% seen and plays each moment on one WAAPI
-  clock (`.story-audit-clock`); pausing, an off-screen section and a hidden tab
-  all hold that clock.
-- **Its two decisions:**
-  - A pair in the review band: Match leaves an always-match rule and Not a
-    match a never-match rule, as `resolve_review` does.
+- **How it plays.** It starts once 40% of its window is seen and plays each
+  moment on one WAAPI clock (`.story-audit-clock`); pausing, an off-screen
+  section and a hidden tab all hold that clock. The window, not the stage: on
+  a phone the history stacks under it, and a target taller than 2.5 screens
+  can never be 40% seen. The queue's first draft grew the stage to 1,486px on
+  the iPhone 15 profile, and the film never started there.
+- **Its two kinds of decision:**
+  - The review queue (step 2) is the chapter's centre: three pairs in the
+    review band, stacked, and two large controls under the stack decide the
+    one on top. Merge leaves an always-match rule and Keep separate a
+    never-match rule, as `resolve_review` does; each call fills that pair's
+    slot in the rule list beside the stack and changes the entity count, and
+    each slot carries Take back (rules can be deleted). Focus moves to Merge
+    after a take-back or an undo, so the keyboard is never stranded.
   - A member that joined above auto-join and does not belong: select it and
     unmerge, which writes one never-match rule against a kept member, as
     `unmerge_entity` does.
-- **Controls.** "Play it for me" makes the usual choices, and the step rail
-  jumps, filling in any decision it skips.
+- **You decide, or Let AI decide.** The switch is the dataset's review policy
+  (#1613): off by default, or AI deciding at a floor the film shows (85%; the
+  product's default is 90%, and /features/review lets a visitor move it). On,
+  it decides the pairs answered at or over the floor, as `disposition` does:
+  each slot says "Decided by AI" with its confidence, the history line carries
+  a short reason, and Undo hands the pair back for good. The pair AI is not
+  sure about stays with the visitor. AI decisions are derived from the switch,
+  never stored, so turning it off hands them back and time decides nothing.
+  `marketing-audit-model.test.ts` lets copy say the AI acted only while the
+  policy is on, and only about a pair it decided.
+- **Controls.** "Play it for me" makes the usual choices (AI deciding, so the
+  two sure pairs are decided; the unsure pair kept separate; then the
+  unmerge), and the step rail jumps, filling in any call it skips.
 - **Layout.** Its four shots share one grid cell, so the window never changes
   height as it cuts; TrailBridges measures the stage. Inactive shots are
   `inert` and `aria-hidden`.
@@ -330,15 +373,40 @@ scroll position cannot wait for a decision.
   and the baseline all show it. The film swaps the poster for its first frame
   only once the stage is within a screen of the viewport, never at hydration.
 - **Its height never changes.** Every shot draws one structure in every state,
-  and the status line and the history reserve their longest content.
+  and the status line, the history and each rule slot reserve their longest
+  content. A control that exists in only one mode still has its slot in both:
+  the old Accept button's row grew the phone window 24px when AI was turned
+  on, and the policy's floor now holds that slot in both modes.
 - **Nothing in its flow is swapped at hydration.** When React replaces an
   in-flow element (a `<span>` becoming a `<button>`), WebKit moves a reader
   parked at the foot of the page, even though the page height is unchanged.
-  So the rail lays a button over its words, and the selectable row is a
-  `<label>` from the server render on.
+  So the rail and the AI switch lay a button over their words, and the
+  selectable row is a `<label>` from the server render on.
 - **Honesty.** Never claim the product flagged the record by itself: the person
   auditing finds it, and `marketing-audit-model.test.ts` holds the status copy
   to that.
+
+Two desks run the product's own code, and a unit test holds each to it: the
+mapping desk on /features/matching and the rule desk on /features/golden-records.
+What each runs, where it mirrors Rust and how that mirror is pinned, and the
+claims it may make are in [references/feature-desks.md](references/feature-desks.md).
+Drag is mouse and pen only (a finger scrolls). Meridian has a domain, no email.
+
+/features/review's policy desk (`scene/review-policy-model.ts`) runs a
+dataset's `review.ai` policy over the home audit's three pairs (`GREY_PAIRS`)
+by er-server's `disposition`: only Decide, with the org's AI on, at or above
+the floor, resolves a pair; "not sure" never does, and an Undo is for good. It
+opens on Off, the product's default, and says "Decided by AI" only of a pair
+the policy resolved; `marketing-review-policy-model.test.ts` holds both.
+
+/features/data-prep's prep desk (`scene/prep-model.ts`, #1629) runs the
+transform builder's own operations, add-form checks and `suggestedRules` over
+a partner's CSV, and ports the delivery profile, the P001–P008 column rules,
+`apply_sql`, the account staging SQL and what source analysis sends AI;
+`marketing-prep-model.test.ts` pins figures from a DuckDB run of that SQL.
+AI proposes only `trim`, `lower`, `upper` or `strip`, and runs on the org's
+own key or ours once we switch it on. Its table pins the value as delivered
+left and the standardized one right, so the rule steps scroll between them.
 
 The hero's scene is the self-playing exception, and on phones it sits after the
 foot: the iPhone 15 profile shows 659px, and anything above the foot pushed
@@ -351,30 +419,10 @@ solutions, role, industry and /about page renders from its content data's
 `scene` (people and companies only, fictional, scanned by
 `solutions-pages.test.tsx`).
 
-Pages cut into each other through React 19.3's `<ViewTransition>` (`cut.tsx`):
-page-kit's `Page` wraps every content page, and a page that does not use `Page`
-wraps itself in a two-line default export rather than re-indenting a large file
-other sessions edit. The layout cannot host it: a layout persists across navigations
-and never enters or exits. The global clamp matches `*`, which does not reach
-`::view-transition-*`, so `cut.css` zeroes those under reduced motion itself.
-
-**The card a reader clicks opens into the page it leads to.** `PageMorph` in
-`cut.tsx` is a shared-element `<ViewTransition>` with one name per destination
-(`morphName(path)`). Today it runs from `/product`'s "What DupeZero does" grid
-(`CardGrid morph`) and from home's egress golden record into the heading of
-each feature page (`PageIntro morph="<path>"`).
-
-- **Unpaired, it is the page's own cut.** Any other way in or out plays the
-  `marketing-cut` enter and exit, so naming an element changes nothing there.
-- **It is opt-in.** A page that carries one name twice drops the whole
-  transition, cut and all. `marketing-cut.test.ts` holds the grid to distinct
-  names, and each card to a destination heading with its name.
-- **The motion is a container transform.** It runs on an opaque surface, so
-  neither page shows through, and each picture is pinned at its own size so
-  text is never magnified. It was filmed at a tenth of its speed with the
-  Chromium DevTools protocol's `Animation.setPlaybackRate`.
-- **Test by animation name, never by pseudo-element.** `page-morph-surface`
-  runs only when React paired the two elements.
+Pages cut into each other through React 19.3's `<ViewTransition>` (`cut.tsx`),
+and a card opens into the page it leads to (`PageMorph`). Where each is hosted,
+why the old page is hidden rather than faded, and how to test a morph are in
+[references/page-cuts.md](references/page-cuts.md).
 
 `/docs` is a static workflow guide and operation reference. Its committed
 `operations.json` is generated from the MCP route manifest and response-envelope

@@ -1,13 +1,49 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
 
-import { DS, login, ORG, USERS } from "./helpers";
+import { chooseGoogleAccount, DS, login, ORG, USERS, type ChosenAccount } from "./helpers";
 
 /**
  * The M5 accessibility gate: zero serious/critical axe violations on every
  * core screen, checked on real fixture data. Radix primitives carry most of
  * the weight; this catches what slips around them.
  */
+
+/**
+ * Walk /welcome to `beat` (#1403). Creation and status are stubbed: the sweep
+ * looks at each beat's markup and must not found a workspace to do it.
+ */
+async function welcomeBeat(
+  page: Page,
+  beat: "name" | "kind" | "provisioning" | "ready",
+): Promise<void> {
+  await page.route("**/api/auth/signup/workspace", (route) =>
+    route.fulfill({ status: 201, json: { org: "a11y-ops", state: "provisioning" } }),
+  );
+  await page.route("**/api/auth/signup/status**", (route) =>
+    route.fulfill({
+      json: { org: "a11y-ops", phase: beat === "ready" ? "active" : "config_ready", failed: false },
+    }),
+  );
+  await page.getByTestId("welcome-continue").click();
+  if (beat === "name") {
+    await page.getByTestId("welcome-name").fill("A11y Ops");
+    return;
+  }
+  await page.getByTestId("welcome-name").fill("A11y Ops");
+  await page.getByTestId("welcome-name-next").click();
+  await page.getByTestId("welcome-terms").check();
+  if (beat === "kind") return;
+  await page.getByTestId("welcome-submit").click();
+  if (beat === "provisioning") {
+    await expect(page.getByTestId("welcome-piece-config_ready")).toHaveAttribute(
+      "data-landed",
+      "true",
+    );
+    return;
+  }
+  await expect(page.getByTestId("welcome-ready")).toBeVisible();
+}
 
 const SCREENS: {
   name: string;
@@ -26,6 +62,12 @@ const SCREENS: {
    * message and report the actual screen clean without ever seeing it.
    */
   user?: string | undefined;
+  /**
+   * Arrive through Google sign-in as this mock-IdP account first (#1400): the
+   * screens the first-sign-in router sends people to exist only with the
+   * pending identity the callback writes. Implies no fixture login.
+   */
+  google?: ChosenAccount | undefined;
 }[] = [
   {
     // The public landing page. Listed first because it is the only screen a
@@ -69,6 +111,14 @@ const SCREENS: {
     anonymous: true,
     ready: async (page) => {
       await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+    },
+  },
+  {
+    name: "feature-data-prep",
+    path: "/features/data-prep",
+    anonymous: true,
+    ready: async (page) => {
+      await expect(page.getByTestId("prep-desk")).toBeVisible();
     },
   },
   {
@@ -200,6 +250,30 @@ const SCREENS: {
     },
   },
   {
+    name: "legal-terms",
+    path: "/legal/terms",
+    anonymous: true,
+    ready: async (page) => {
+      await expect(page.getByRole("heading", { name: "Terms of service" })).toBeVisible();
+    },
+  },
+  {
+    name: "legal-cookies",
+    path: "/legal/cookies",
+    anonymous: true,
+    ready: async (page) => {
+      await expect(page.getByRole("button", { name: "Save my choices" })).toBeVisible();
+    },
+  },
+  {
+    name: "legal-refunds",
+    path: "/legal/refunds",
+    anonymous: true,
+    ready: async (page) => {
+      await expect(page.getByRole("heading", { name: "Refund policy" })).toBeVisible();
+    },
+  },
+  {
     name: "dashboard",
     path: `/${ORG}/${DS}/dashboard`,
     ready: async (page) => {
@@ -237,6 +311,15 @@ const SCREENS: {
     path: `/${ORG}/${DS}/reviews`,
     ready: async (page) => {
       await expect(page.getByTestId("review-inbox")).toBeVisible();
+    },
+  },
+  {
+    // #1613: the tab where a person reads, and undoes, what the AI decided.
+    name: "reviews-decided-by-ai",
+    path: `/${ORG}/${DS}/reviews`,
+    ready: async (page) => {
+      await page.getByTestId("tab-ai").click();
+      await expect(page.getByTestId("ai-decision-01jmaidec00002")).toBeVisible();
     },
   },
   {
@@ -373,6 +456,58 @@ const SCREENS: {
     },
   },
   {
+    // Listed in the change that adds it (#1608). As an admin, so the sweep
+    // reads the add form's provider choice, directions and settings fields
+    // as well as the list with its badges and health.
+    name: "connections",
+    path: `/${ORG}/settings/connections`,
+    user: USERS.admin,
+    ready: async (page) => {
+      await expect(page.getByTestId("connection-new")).toBeVisible();
+      await expect(page.getByTestId("connection-health").first()).toBeVisible();
+    },
+  },
+  {
+    // Listed in the change that adds it (#1608): the steward's read-only
+    // pipeline — every lane, the run and the destinations.
+    name: "pipeline",
+    path: `/${ORG}/${DS}/pipeline`,
+    ready: async (page) => {
+      await expect(page.getByTestId("pipeline-source-crm")).toContainText("Last landed");
+      await expect(page.getByTestId("pipeline-destinations")).toContainText("Signed webhook");
+      // The destination's last delivery, refused, with the steward's Retry (#1727).
+      await expect(page.getByTestId("pipeline-destination-reason")).toContainText("Access refused");
+      await expect(page.getByTestId("pipeline-destination-deliver")).toHaveText("Retry");
+    },
+  },
+  {
+    // A destination's delivery journal, opened (#1727): per-run entries, each
+    // kind's state chip, the sent files' locations and the refusal's detail.
+    name: "pipeline-journal",
+    path: `/${ORG}/${DS}/pipeline`,
+    ready: async (page) => {
+      const destination = page.getByTestId("pipeline-destination-01jmbind000000000000000002");
+      await destination.getByTestId("pipeline-destination-journal-toggle").click();
+      await expect(destination.getByTestId("pipeline-journal-run")).toHaveCount(2);
+      await expect(destination.getByTestId("pipeline-destination-journal")).toContainText(
+        "1,204 rows",
+      );
+    },
+  },
+  {
+    // The admin's inline pull form, opened on the unbound source: the
+    // connection picker with its disabled S3 option, the object and mode
+    // fields and the schedule builder (#1608).
+    name: "pipeline-add-pull",
+    path: `/${ORG}/${DS}/pipeline`,
+    user: USERS.admin,
+    ready: async (page) => {
+      const billing = page.getByTestId("pipeline-source-billing");
+      await billing.getByTestId("pipeline-source-add").click();
+      await expect(billing.getByTestId("cron-builder")).toBeVisible();
+    },
+  },
+  {
     // Same rule as the models page above: listed in the change that adds it.
     // This one has the most form controls of any settings screen — a checkbox
     // per catalogued event and two filter selects — so it is the one most
@@ -404,6 +539,15 @@ const SCREENS: {
     },
   },
   {
+    // Listed in the change that adds it (#1522): connected records against the
+    // record allowance, readable by any member.
+    name: "usage-settings",
+    path: `/${ORG}/settings/usage`,
+    ready: async (page) => {
+      await expect(page.getByTestId("record-usage-total")).toBeVisible();
+    },
+  },
+  {
     // The two screens an unauthenticated user ever sees, and the highest-value
     // accessibility targets in the app: label/input association, error
     // announcement and focus order on a credential form (#767).
@@ -411,7 +555,12 @@ const SCREENS: {
     path: "/login",
     anonymous: true,
     ready: async (page) => {
-      await expect(page.getByTestId("login-card")).toBeVisible();
+      // The functional tier runs with Google sign-in on, so this is the front
+      // door (#1403): the scene, Google first, and the password form opened
+      // so its labels and error announcement are swept too.
+      await expect(page.getByTestId("login-scene")).toBeVisible();
+      await page.getByTestId("login-password-toggle").click();
+      await expect(page.getByLabel("Email")).toBeVisible();
     },
   },
   {
@@ -420,6 +569,74 @@ const SCREENS: {
     anonymous: true,
     ready: async (page) => {
       await expect(page.getByTestId("reset-request-card")).toBeVisible();
+    },
+  },
+  {
+    // The first-sign-in router's member destination (#1400), with a live
+    // fixture invite waiting for this address (test-fixtures.ts).
+    name: "join",
+    path: "/join",
+    anonymous: true,
+    google: { sub: "a11y-join", email: "a11y-join@acme.dev", name: "Jo Inn" },
+    ready: async (page) => {
+      await expect(page.getByTestId("join-submit")).toBeVisible();
+    },
+  },
+  {
+    // The same page when the only invite has expired (the fixture's lapsed@).
+    name: "join-expired",
+    path: "/join",
+    anonymous: true,
+    google: { sub: "a11y-lapsed", email: "lapsed@acme.dev" },
+    ready: async (page) => {
+      await expect(page.getByTestId("join-summary")).toContainText("expired");
+    },
+  },
+  {
+    // The founder destination (#1400), beat by beat (#1403). The provisioning
+    // and ready beats answer from stubs, so the sweep founds no workspace.
+    name: "welcome-identity",
+    path: "/welcome",
+    anonymous: true,
+    google: { sub: "a11y-founder", email: "a11y-founder@new.test" },
+    ready: async (page) => {
+      await expect(page.getByTestId("welcome-card")).toHaveAttribute("data-beat", "identity");
+    },
+  },
+  {
+    name: "welcome-name",
+    path: "/welcome",
+    anonymous: true,
+    google: { sub: "a11y-founder", email: "a11y-founder@new.test" },
+    ready: async (page) => {
+      await welcomeBeat(page, "name");
+    },
+  },
+  {
+    name: "welcome-kind",
+    path: "/welcome",
+    anonymous: true,
+    google: { sub: "a11y-founder", email: "a11y-founder@new.test" },
+    ready: async (page) => {
+      await welcomeBeat(page, "kind");
+    },
+  },
+  {
+    name: "welcome-provisioning",
+    path: "/welcome",
+    anonymous: true,
+    google: { sub: "a11y-founder", email: "a11y-founder@new.test" },
+    ready: async (page) => {
+      await welcomeBeat(page, "provisioning");
+    },
+  },
+  {
+    name: "welcome-ready",
+    path: "/welcome",
+    anonymous: true,
+    google: { sub: "a11y-founder", email: "a11y-founder@new.test" },
+    ready: async (page) => {
+      await welcomeBeat(page, "ready");
     },
   },
   {
@@ -492,6 +709,20 @@ const SCREENS: {
     },
   },
   {
+    // Admin-gated: the steward entry above sees the ledger only, so the
+    // create form was never swept. Composed as a Salesforce pull, because
+    // that is the form with the most controls: the connection, object,
+    // source and mode pickers on top of the cron builder (#1610).
+    name: "schedules-new-pull",
+    path: `/${ORG}/${DS}/runs/schedules`,
+    user: USERS.admin,
+    ready: async (page) => {
+      await page.getByTestId("schedule-kind").selectOption("extract");
+      await expect(page.getByTestId("schedule-connection")).toBeVisible();
+      await expect(page.getByTestId("schedule-source")).toBeVisible();
+    },
+  },
+  {
     // The wizard's first step renders statically, so it sweeps flat — the
     // decision #767 asked for, recorded here: later steps are exercised by the
     // grow-your-data functional spec, and auditing step one catches the form
@@ -534,6 +765,10 @@ test.describe("accessibility", () => {
         await page.route("**/api/contact", (route) => route.fulfill({ json: { enabled: true } }));
       }
       if (!screen.anonymous) await login(page, screen.user ?? USERS.steward);
+      if (screen.google) {
+        await chooseGoogleAccount(page.context(), screen.google);
+        await page.goto("/api/auth/sso/google/start");
+      }
       await page.goto(screen.path);
       await screen.ready(page);
       const results = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa"]).analyze();

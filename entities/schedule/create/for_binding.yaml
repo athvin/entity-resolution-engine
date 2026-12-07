@@ -1,0 +1,12 @@
+kind: statement
+operation: create
+mode: partial
+description: "The schedule a source binding's cron owns (#1605): the same `schedules` row the dispatcher's tick already fires, marked `source = 'binding'` so the schedules API can refuse to remove it out from under its binding. There is no second scheduler."
+params:
+  - { name: schedule_id, type: varchar }
+  - { name: org_id, type: varchar }
+  - { name: dataset_id, type: varchar }
+  - { name: kind, type: varchar }
+  - { name: params, type: json }
+  - { name: cron, type: varchar }
+returns: none

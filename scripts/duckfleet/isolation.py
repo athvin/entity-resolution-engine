@@ -28,6 +28,15 @@ def refused(action, statuses):
     raise AssertionError('cross-dataset operation unexpectedly succeeded')
 
 
+def refused_by_configuration(action):
+    try:
+        action()
+    except RemoteError as error:
+        assert error.status == 400 and 'disabled by configuration' in error.body, error.body
+        return
+    raise AssertionError('worker SQL wrote outside the lake')
+
+
 def run(source, output, image=None):
     project_root = 'er-duckfleet-isolation-' + uuid.uuid4().hex[:12]
     projects = []
@@ -85,8 +94,12 @@ def run(source, output, image=None):
                         remote.query('CREATE TABLE sentinel (dataset INTEGER)')
                         remote.query('INSERT INTO sentinel VALUES (?)', [i])
                         assert remote.query('SELECT dataset FROM sentinel').to_pylist() == [{'dataset': i}]
-                        remote.query("COPY sentinel TO 's3://duckfleet/artifacts/sentinel.parquet' (FORMAT PARQUET)")
-                        assert remote.query("SELECT dataset FROM read_parquet('s3://duckfleet/artifacts/sentinel.parquet')").to_pylist() == [{'dataset': i}]
+                        # Worker SQL reaches only the lake, so the object-store sentinel is
+                        # the lake table's own data file, and any other object write is refused.
+                        files = remote.query("SELECT data_file FROM ducklake_list_files('lake', 'sentinel')").to_pylist()
+                        assert len(files) == 1 and files[0]['data_file'].startswith('s3://duckfleet/lake/'), files
+                        refused_by_configuration(lambda: remote.query(
+                            "COPY sentinel TO 's3://duckfleet/artifacts/sentinel.parquet' (FORMAT PARQUET)"))
                     for i, remote in enumerate(remotes):
                         history = json.loads(remote.request('GET', '/v1/queries'))['queries']
                         own_query = next(q['query_id'] for q in history if q['session_id'] == remote.session)
@@ -112,7 +125,8 @@ def run(source, output, image=None):
                         assert all(r.token not in history_text for r in remotes)
                         assert remote.query('SELECT dataset FROM sentinel').to_pylist() == [{'dataset': i}]
                     evidence['independent_catalog_sentinels'] = 'passed'
-                    evidence['independent_artifact_sentinels'] = 'passed'
+                    evidence['independent_lake_object_sentinels'] = 'passed'
+                    evidence['sql_object_writes_outside_lake'] = 'refused by configuration'
                     evidence['credential_history_scrub'] = 'passed'
             finally:
                 cleanup_errors = []

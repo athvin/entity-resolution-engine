@@ -72,6 +72,7 @@ pub struct ApiDoc;
     crate::ResumeAccepted,
     crate::ClearAccepted,
     crate::OrgProvisioned,
+    crate::OrgAlreadyProvisioned,
     crate::OrgCreated,
     crate::OrgItem,
     crate::OrgView,
@@ -144,7 +145,14 @@ pub struct ApiDoc;
     crate::ConfigVersionItem,
     crate::ConfigDraftCreated,
     crate::ConfigValidation,
+    crate::SourceFinding,
+    crate::SurvivorshipPreview,
+    crate::SurvivorshipPreviewEntity,
+    crate::SurvivorshipPreviewField,
     crate::ConfigPublished,
+    crate::TransformPreview,
+    crate::TransformPreviewValue,
+    crate::TransformPreviewColumn,
     crate::LexiconPair,
     crate::Lexicon,
     crate::LexiconSaved,
@@ -201,6 +209,14 @@ pub struct ApiDoc;
     crate::ModelEvaluation,
     crate::pg::AuditEntry,
     crate::SalesforceConnectionItem,
+    crate::ConnectionItem,
+    crate::ConnectionTested,
+    crate::AwsPrincipalItem,
+    crate::BindingItem,
+    crate::LastDelivery,
+    crate::DeliveryFailureSummary,
+    crate::DeliveryItem,
+    crate::DeliveryQueued,
     crate::read::ImportReceipt,
     crate::EmailAccepted,
     crate::read::ProfileFinding,
@@ -220,6 +236,12 @@ pub struct ApiDoc;
 )))]
 pub struct ResponseDoc;
 
+/// Where customers call the API (#1527, #1563): `api.dupezero.com`, served by
+/// the web app's `/v1` door and forwarded to this server. Only the PUBLIC
+/// document names it; the internal one describes the in-cluster service, whose
+/// address is the caller's own configuration.
+pub const PUBLIC_API_SERVER: &str = "https://api.dupezero.com";
+
 /// The OpenAPI document as pretty-printed JSON — the exact bytes committed to
 /// `frontend/src/lib/api/openapi.json` and pinned by the snapshot test.
 #[must_use]
@@ -227,6 +249,14 @@ pub fn openapi_json(audience: Audience) -> String {
     let mut doc = ApiDoc::openapi();
     doc.merge(ResponseDoc::openapi());
     add_operations(&mut doc, audience);
+    if audience == Audience::Public {
+        doc.servers = Some(vec![
+            utoipa::openapi::server::ServerBuilder::new()
+                .url(PUBLIC_API_SERVER)
+                .description(Some("Production"))
+                .build(),
+        ]);
+    }
     let mut json = doc
         .to_pretty_json()
         .expect("serialize the OpenAPI document");
@@ -754,6 +784,103 @@ mod tests {
             ["2XX"]["content"]["application/vnd.apache.arrow.stream"]["schema"]["x-er-arrow-rows"]
             ["oneOf"];
         assert_eq!(rows.as_array().map(Vec::len), Some(2), "{rows}");
+    }
+
+    /// Every AI operation is in the PUBLIC contract (#1618), callable with a
+    /// tenant key under the role the app uses, with its refusals declared — so
+    /// a customer whose organization switched AI off reads, in the contract,
+    /// the status they will get, and never meets an undocumented 500.
+    #[test]
+    fn the_ai_operations_are_public_with_their_refusals_declared() {
+        let doc: serde_json::Value = serde_json::from_str(&openapi_json(Audience::Public)).unwrap();
+        let ds = "/v1/orgs/{org}/datasets/{ds}";
+        let expected: [(&str, String, &str, &[&str]); 11] = [
+            (
+                "post",
+                format!("{ds}/reviews/{{review_id}}/recommend"),
+                "steward",
+                &["401", "403", "404", "409", "422", "502", "503"],
+            ),
+            (
+                "post",
+                format!("{ds}/ai-review"),
+                "admin",
+                &["401", "403", "404", "409"],
+            ),
+            (
+                "get",
+                format!("{ds}/ai-adjudications"),
+                "viewer",
+                &["401", "403", "404"],
+            ),
+            (
+                "post",
+                format!("{ds}/reviews/{{review_id}}/undo-ai"),
+                "steward",
+                &["401", "403", "404", "409"],
+            ),
+            (
+                "post",
+                format!("{ds}/source-analysis"),
+                "steward",
+                &["401", "403", "404", "409", "422"],
+            ),
+            (
+                "post",
+                format!("{ds}/survivorship/suggest"),
+                "steward",
+                &["401", "403", "404", "409", "422"],
+            ),
+            (
+                "post",
+                format!("{ds}/config/explain"),
+                "viewer",
+                &["401", "403", "404", "409", "422", "502", "503"],
+            ),
+            (
+                "post",
+                format!("{ds}/config/draft"),
+                "admin",
+                &["401", "403", "404", "409", "422", "502", "503"],
+            ),
+            (
+                "post",
+                format!("{ds}/config/starter"),
+                "admin",
+                &["401", "403", "404", "409", "422", "502", "503"],
+            ),
+            (
+                "post",
+                format!("{ds}/profile/explain"),
+                "viewer",
+                &["401", "403", "404", "409", "422", "502", "503"],
+            ),
+            (
+                "post",
+                format!("{ds}/golden-records/{{entity_id}}/enrich"),
+                "steward",
+                &["401", "403", "404", "409", "502", "503"],
+            ),
+        ];
+        for (method, path, role, statuses) in expected {
+            let operation = &doc["paths"][&path][method];
+            assert!(
+                operation.is_object(),
+                "{method} {path} is not in the public contract"
+            );
+            assert_eq!(
+                operation["security"],
+                serde_json::json!([{ "bearerAuth": [role] }]),
+                "{method} {path}"
+            );
+            for status in statuses {
+                assert!(
+                    operation["responses"].get(*status).is_some(),
+                    "{method} {path} does not declare {status}: {}",
+                    operation["responses"]
+                );
+            }
+        }
     }
 
     /// The row components ARROW_ROWS names are, field for field, the Arrow
@@ -1351,6 +1478,19 @@ mod tests {
         }
         // ApiKey.key_hash, Webhook.secret, TaskInstance.token_hash at least.
         assert!(checked >= 3, "no non-public column was checked: {checked}");
+    }
+
+    #[test]
+    fn only_the_public_document_names_where_customers_call() {
+        let public: serde_json::Value =
+            serde_json::from_str(&openapi_json(Audience::Public)).unwrap();
+        assert_eq!(public["servers"][0]["url"], PUBLIC_API_SERVER);
+        let internal: serde_json::Value =
+            serde_json::from_str(&openapi_json(Audience::Internal)).unwrap();
+        assert!(
+            internal.get("servers").is_none(),
+            "the internal document describes the in-cluster service, whose address the caller configures"
+        );
     }
 
     #[test]

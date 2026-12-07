@@ -1,7 +1,7 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
 
-import { SOURCE_NAMES } from "../../src/components/marketing/demo/story-model";
+import { DEMO_DATASETS, SOURCE_NAMES } from "../../src/components/marketing/demo/story-model";
 
 /**
  * The #dedupe set piece spreads the trail over several screens (one beat
@@ -71,9 +71,9 @@ test.describe("interactive marketing", () => {
     await page.goto("/#flow");
     const flow = page.getByTestId("marketing-flow");
     await flow.getByRole("button", { name: /ZoomInfo/ }).click();
-    // Ports are numbered by position in SOURCE_NAMES; ZoomInfo is 7 since HubSpot.
-    const zoomInfoPort = `[data-node="source-${String(SOURCE_NAMES.indexOf("ZoomInfo"))}"]`;
-    await expect(flow.locator(zoomInfoPort)).toBeVisible();
+    // Wires are numbered by position in SOURCE_NAMES; ZoomInfo is 7 since HubSpot.
+    const zoomInfoWire = `[data-source="source-${String(SOURCE_NAMES.indexOf("ZoomInfo"))}"]`;
+    await expect(flow.locator(zoomInfoWire)).toHaveCount(1);
     // WebKit native selects ignore min-height; measure the actual touch target.
     for (const id of ["#flow-dataset", "#usage-dataset"]) {
       expect(
@@ -81,7 +81,7 @@ test.describe("interactive marketing", () => {
       ).toBeGreaterThanOrEqual(44);
     }
     await page.locator("#flow-dataset").selectOption("1");
-    await expect(flow.locator(zoomInfoPort)).toHaveCount(0);
+    await expect(flow.locator(zoomInfoWire)).toHaveCount(0);
     await page.locator("#flow-dataset").selectOption("0");
     await expect(flow.getByRole("button", { name: /ZoomInfo/ })).toHaveAttribute(
       "aria-pressed",
@@ -89,22 +89,55 @@ test.describe("interactive marketing", () => {
     );
     await page.locator("#flow-volume").fill("100");
     await expect(page.locator("#usage-volume")).toHaveValue("100");
-    await expect(page.getByTestId("marketing-usage")).toContainText("10,000,000");
+    await expect(page.getByTestId("marketing-usage")).toContainText("25,000,000");
     await page.locator("#usage-dataset").selectOption("1");
     await expect(page.locator("#flow-dataset")).toHaveValue("1");
-    await expect(page.getByTestId("usage-flow")).toContainText("Operations");
+    await expect(page.getByTestId("usage-flow")).toContainText("Customers");
   });
 
-  test("volume scrubs continuously on a quadratic scale with keyboard control", async ({
+  test("each dataset names its grain, and the golden record and evidence follow it", async ({
     page,
   }) => {
+    await page.goto("/#dataset");
+    const flow = page.getByTestId("marketing-flow");
+    // Hydration gate (see the volume test below): a click before it is lost.
+    await expect(flow.getByRole("button", { name: "Inspect a record" })).toBeEnabled();
+    const choices = flow.getByRole("group", { name: "Example dataset" }).getByRole("button");
+    await expect(choices).toHaveText([
+      /Companies.*Accounts.*One golden record per account/,
+      /People.*Customers.*One golden record per customer/,
+      /Companies.*Suppliers.*One golden record per supplier/,
+    ]);
+    const golden = flow.locator('[data-node="golden"]');
+    // The dedupe close-up folds the same dataset's records into the same entity.
+    const closeUp = page.locator('[data-scene="dedupe"]');
+    const closeUpGolden = closeUp.locator('[data-moment="reconcile"]');
+    await expect(golden).toContainText("Meridian Supply");
+    await expect(closeUpGolden).toContainText("Golden record · E-1042");
+    await expect(closeUpGolden).toContainText("Meridian Supply");
+    await choices.nth(2).click();
+    await expect(closeUpGolden).toContainText("Golden record · E-2742");
+    await expect(closeUpGolden).toContainText("Kestrel Fasteners");
+    await expect(closeUp.locator('[data-moment="standardize"]')).toContainText("Quality list");
+    await choices.nth(1).click();
+    await expect(choices.nth(1)).toHaveAttribute("aria-pressed", "true");
+    await expect(golden).toContainText("Nora Ellison");
+    await expect(closeUpGolden).toContainText("Golden record · E-3108");
+    await expect(closeUpGolden).toContainText("Nora Ellison");
+    await expect(closeUp.locator('[data-moment="review"]')).toContainText("Same person.");
+    await expect(page.getByTestId("trail-dedupe-panel")).toContainText("Dedupe · Customers");
+    await flow.getByRole("button", { name: "Inspect a record" }).click();
+    await expect(page.getByRole("dialog")).toContainText("nora.ellison@mail.example");
+  });
+
+  test("volume scrubs /pricing's record scale with keyboard control", async ({ page }) => {
     await page.goto("/#flow");
     // Wait for hydration before touching a CONTROLLED input. `#flow-volume` is
     // React-owned (`interactive-story.tsx` holds volumePosition in useState), so
     // a fill() that lands before hydration sets the DOM value and is then
     // silently reverted when React mounts and re-renders from its own default —
     // the input reads back DEFAULT_VOLUME_POSITION and the assertion below sees
-    // "100,000 records per run" instead of the filled value.
+    // "100,000 records across your sources" instead of the filled value.
     //
     // This is the only test in this file that interacted immediately after
     // goto(); every other one clicks something and asserts a state change first,
@@ -118,21 +151,60 @@ test.describe("interactive marketing", () => {
     const flow = page.getByTestId("marketing-flow");
     await expect(flow.getByRole("button", { name: "Inspect a record" })).toBeEnabled();
     const slider = page.locator("#flow-volume");
+    // The pricing unit on /pricing's own log scale: 10K at the start, 25M at
+    // the end, 500,000 (their geometric mean) half way.
     await slider.fill("50");
-    await expect(slider).toHaveAttribute("aria-valuetext", "2,500,750 records per run");
+    await expect(slider).toHaveAttribute("aria-valuetext", "500,000 records across your sources");
     await expect(page.locator("#usage-volume")).toHaveValue("50");
     await slider.fill("50.25");
-    await expect(slider).toHaveAttribute("aria-valuetext", "2,525,810 records per run");
+    await expect(slider).toHaveAttribute("aria-valuetext", "510,000 records across your sources");
     await slider.focus();
     await page.keyboard.press("ArrowRight");
     expect(Number(await slider.inputValue())).toBeGreaterThan(50.25);
     await page.keyboard.press("Home");
-    await expect(slider).toHaveAttribute("aria-valuetext", "1,000 records per run");
+    await expect(slider).toHaveAttribute("aria-valuetext", "10,000 records across your sources");
     await page.keyboard.press("End");
-    await expect(slider).toHaveAttribute("aria-valuetext", "10,000,000 records per run");
+    await expect(slider).toHaveAttribute(
+      "aria-valuetext",
+      "25,000,000 records across your sources",
+    );
     await page.locator("#usage-volume").fill("25");
     await expect(slider).toHaveValue("25");
-    await expect(slider).toHaveAttribute("aria-valuetext", "625,938 records per run");
+    await expect(slider).toHaveAttribute("aria-valuetext", "70,700 records across your sources");
+  });
+
+  test("the workload ends in a price, and /pricing opens on the same count", async ({ page }) => {
+    await page.goto("/#usage");
+    await expect(
+      page.getByTestId("marketing-flow").getByRole("button", { name: "Inspect a record" }),
+    ).toBeEnabled();
+    const usage = page.getByTestId("marketing-usage");
+    const tier = page.getByTestId("usage-tier");
+    // The sr-only copy: the rolling layers hold the old value while they roll.
+    const estimate = page.getByTestId("usage-estimate").locator(".sr-only");
+    await expect(tier).toHaveText("Standard");
+    await expect(estimate).toHaveText("$1,875");
+    // A source moves nothing on the price: only the record count does.
+    await usage.getByRole("button", { name: /Shopify/ }).click();
+    await expect(usage.getByRole("button", { name: /Shopify/ })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    await expect(estimate).toHaveText("$1,875");
+    // Above the largest tier there is no list price.
+    await page.locator("#usage-volume").fill("90");
+    await expect(page.getByTestId("usage-estimate")).toHaveText("Talk to us");
+    await expect(tier).toHaveText("Above 2,500,000");
+    // 1,090,000 records: Enterprise.
+    await page.locator("#usage-volume").fill("60");
+    await expect(tier).toHaveText("Enterprise");
+    await expect(estimate).toHaveText("$7,500");
+    await page.getByTestId("usage-pricing-link").click();
+    await expect(page).toHaveURL(/\/pricing\?records=1090000#calculator$/);
+    await expect(page.getByTestId("pricing-records")).toHaveValue("1,090,000");
+    await expect(page.getByTestId("pricing-tier")).toHaveText("Enterprise");
+    await expect(page.getByTestId("pricing-selected")).toContainText("$7,500");
+    await expect(page.getByTestId("pricing-calculator")).toBeInViewport();
   });
 
   test("the marketing site is always dark and offers no theme control", async ({ page }) => {
@@ -261,45 +333,152 @@ test.describe("interactive marketing", () => {
   test("removing every source stops the stream and explains the next action", async ({ page }) => {
     await page.goto("/#flow");
     const flow = page.getByTestId("marketing-flow");
-    for (const name of ["Google Sheets", "Salesforce", "S3 files", "Shopify"]) {
-      await flow.getByRole("button", { name: new RegExp(name) }).click();
+    await expect(flow.getByRole("button", { name: "Inspect a record" })).toBeEnabled();
+    // The page opens on the first dataset; take away each of its sources.
+    for (const i of DEMO_DATASETS[0].sources) {
+      await flow.getByRole("button", { name: new RegExp(SOURCE_NAMES[i]) }).click();
     }
     await expect(flow).toContainText("Choose a source above to start the flow.");
     await expect(page.getByTestId("pipeline-demo").locator("[data-packet]")).toHaveCount(0);
     await expect(page.getByTestId("trail-bridges").locator("[data-packet]")).toHaveCount(0);
     await expect(page.getByTestId("usage-flow")).toContainText("Choose a source to start");
     await flow.getByRole("button", { name: /Custom API/ }).click();
-    await expect(flow.locator('[data-node="source-5"]')).toBeVisible();
+    await expect(flow.locator('[data-source="source-5"]')).toHaveCount(1);
   });
 
-  test("connectors meet their nodes after source changes and resizing", async ({ page }) => {
+  test("each wire starts at the source button the reader picked", async ({ page }) => {
     await page.goto("/#flow");
-    await page
-      .getByTestId("marketing-flow")
-      .getByRole("button", { name: /ZoomInfo/ })
-      .click();
-    const aligned = () =>
-      page.getByTestId("trail-ingress").evaluate((root) => {
-        const graph = root.getBoundingClientRect();
-        return Array.from(
-          root.querySelectorAll<SVGPathElement>('[data-source^="source-"] [data-flow-path]'),
-        ).every((path) => {
-          const id = path.closest("[data-source]")?.getAttribute("data-source");
-          const node = root.querySelector(`[data-node="${id ?? ""}"]`)?.getBoundingClientRect();
-          if (!node) return false;
-          const p = path.getPointAtLength(0);
-          return (
-            Math.abs(p.x - (node.x + node.width / 2 - graph.x)) < 1 &&
-            Math.abs(p.y - (node.bottom - graph.y)) < 1
+    const flow = page.getByTestId("marketing-flow");
+    await expect(flow.getByRole("button", { name: "Inspect a record" })).toBeEnabled();
+    await flow.getByRole("button", { name: /ZoomInfo/ }).click();
+    // One wire per pressed button, each beginning within 2px of the middle of
+    // that button's bottom edge. Buttons sit in SOURCE_NAMES order.
+    const offsets = () =>
+      page.getByTestId("trail-ingress-panel").evaluate((panel) => {
+        const graph = panel.querySelector('[data-testid="trail-ingress"]')?.getBoundingClientRect();
+        const buttons = Array.from(panel.querySelectorAll(".trail-source-picker button"));
+        const wires = panel.querySelectorAll('[data-source^="source-"]').length;
+        const pressed = buttons.flatMap((button, index) =>
+          button.getAttribute("aria-pressed") === "true" ? [{ button, index }] : [],
+        );
+        if (!graph || !pressed.length || wires !== pressed.length) return [Infinity];
+        return pressed.map(({ button, index }) => {
+          const path = panel.querySelector<SVGPathElement>(
+            `[data-source="source-${String(index)}"] [data-flow-path]`,
+          );
+          if (!path) return Infinity;
+          const start = path.getPointAtLength(0);
+          const box = button.getBoundingClientRect();
+          return Math.max(
+            Math.abs(start.x - (box.x + box.width / 2 - graph.x)),
+            Math.abs(start.y - (box.bottom - graph.y)),
           );
         });
       });
-    await expect.poll(aligned).toBe(true);
+    const startsAtButtons = async () => (await offsets()).every((offset) => offset <= 2);
+    await expect.poll(startsAtButtons).toBe(true);
+    // A dataset switch changes which buttons are pressed; a resize moves them.
+    await page.locator("#flow-dataset").selectOption("2");
+    await expect.poll(startsAtButtons).toBe(true);
     await page.setViewportSize({ width: 760, height: 900 });
-    await expect.poll(aligned).toBe(true);
+    await expect.poll(startsAtButtons).toBe(true);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
       true,
     );
+  });
+
+  test("the key lists exactly the selected sources, then the four stages", async ({ page }) => {
+    await page.goto("/#flow");
+    const flow = page.getByTestId("marketing-flow");
+    await expect(flow.getByRole("button", { name: "Inspect a record" })).toBeEnabled();
+    const key = page.getByTestId("ingress-key");
+    const names = (indexes: readonly number[]) =>
+      [...indexes].sort((a, b) => a - b).map((i) => SOURCE_NAMES[i] ?? "");
+    const opening = DEMO_DATASETS[0].sources;
+    await expect(key.locator("[data-key-source]")).toHaveText(names(opening));
+    await flow.getByRole("button", { name: /Shopify/ }).click();
+    const shopify = SOURCE_NAMES.indexOf("Shopify");
+    await expect(key.locator("[data-key-source]")).toHaveText(names([...opening, shopify]));
+    await flow.getByRole("button", { name: /Shopify/ }).click();
+    await expect(key.locator("[data-key-source]")).toHaveText(names(opening));
+    await expect(key.locator("[data-key-stage]")).toHaveText([
+      "Raw",
+      "Cleaned",
+      "Matched",
+      "Golden",
+    ]);
+  });
+
+  test("a record mark carries its source until it becomes one golden mark", async ({ page }) => {
+    await page.goto("/#flow");
+    const flow = page.getByTestId("marketing-flow");
+    await expect(flow.getByRole("button", { name: "Inspect a record" })).toBeEnabled();
+    const ingress = page.getByTestId("trail-ingress");
+    // The selected Salesforce records carry their source identifier.
+    const salesforce = ingress.locator('[data-source="source-1"] [data-packet]').first();
+    await expect(salesforce).toHaveAttribute("data-mark-source", "Salesforce");
+    await expect(salesforce.locator('[data-glyph="Salesforce"]')).toHaveCount(1);
+    // SFTP has its own text identifier.
+    await flow.getByRole("button", { name: /SFTP/ }).click();
+    await expect(
+      ingress.locator('[data-source="source-2"] [data-packet] [data-glyph]').first(),
+    ).toHaveText("FT");
+    // From reconcile on, the trail carries one golden mark, a tick per source:
+    // the opening four and SFTP.
+    const golden = page.getByTestId("trail-bridges").locator('[data-packet][data-kind="golden"]');
+    await expect(golden.first()).toBeAttached();
+    await expect(golden.first().locator("line")).toHaveCount(DEMO_DATASETS[0].sources.length + 1);
+  });
+
+  test("reduced motion shows the hand-off poster: marked sources, then one golden mark", async ({
+    page,
+  }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.goto("/#dedupe");
+    const collapse = page.getByTestId("mark-collapse");
+    const count = DEMO_DATASETS[0].sources.length;
+    await expect(collapse.locator("[data-collapse-source]")).toHaveCount(count);
+    await expect(collapse.locator("[data-collapse-source] [data-glyph]")).toHaveCount(count);
+    await expect(collapse.locator("[data-collapse-golden] line")).toHaveCount(count);
+    for (const part of await collapse
+      .locator("[data-collapse-source], [data-collapse-golden]")
+      .all())
+      await expect(part).toHaveCSS("opacity", "1");
+    await collapse.scrollIntoViewIfNeeded();
+    await page.waitForTimeout(300);
+    expect(await collapse.evaluate((node) => node.getAnimations({ subtree: true }).length)).toBe(0);
+  });
+
+  test("the hand-off plays on screen and holds when the pipeline pauses", async ({ page }) => {
+    await page.goto("/#dedupe");
+    const collapse = page.getByTestId("mark-collapse");
+    await collapse.scrollIntoViewIfNeeded();
+    await expect(collapse).toHaveAttribute("data-playing", "true");
+    await expect
+      .poll(() =>
+        collapse.evaluate((node) =>
+          node.getAnimations({ subtree: true }).every((a) => a.playState === "running"),
+        ),
+      )
+      .toBe(true);
+    await page.getByRole("button", { name: "Pause pipeline" }).click();
+    await collapse.scrollIntoViewIfNeeded();
+    await expect(collapse).toHaveAttribute("data-playing", "false");
+  });
+
+  test("the hand-off comes back when a source is picked again", async ({ page }) => {
+    await page.goto("/#flow");
+    const flow = page.getByTestId("marketing-flow");
+    await expect(flow.getByRole("button", { name: "Inspect a record" })).toBeEnabled();
+    for (const i of DEMO_DATASETS[0].sources) {
+      await flow.getByRole("button", { name: new RegExp(SOURCE_NAMES[i]) }).click();
+    }
+    const collapse = page.getByTestId("mark-collapse");
+    await expect(collapse).toHaveCount(0);
+    await flow.getByRole("button", { name: /Shopify/ }).click();
+    await collapse.scrollIntoViewIfNeeded();
+    await expect(collapse.locator("[data-collapse-source]")).toHaveCount(1);
+    await expect(collapse).toHaveAttribute("data-playing", "true");
   });
 
   test("the trail crosses section boundaries and every next step is reachable", async ({
@@ -485,7 +664,7 @@ test.describe("interactive marketing", () => {
     await inspect.focus();
     await page.keyboard.press("Enter");
     const dialog = page.getByRole("dialog");
-    await expect(dialog).toContainText("ACCT-042");
+    await expect(dialog).toContainText("meridiansupply.example");
     await expect(dialog).toHaveScreenshot("marketing-record-decision.png");
     await page.keyboard.press("Escape");
     await expect(dialog).toHaveCount(0);

@@ -27,6 +27,13 @@ const JOB_KIND_LABELS: Readonly<Record<string, string>> = {
   train: "Model training",
   apply_corrections: "Apply decisions",
   provision: "Provisioning",
+  // The kinds a schedule can start that "Run now" does not offer. Named here
+  // so the Schedules screen and the runs list call them the same thing.
+  extract: "Salesforce pull",
+  profile: "Data profile",
+  lake_maintain: "Storage maintenance",
+  // A destination's delivery (#1607): after a run, on its cron, or by hand.
+  deliver: "Result delivery",
 };
 
 /**

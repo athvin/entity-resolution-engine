@@ -46,6 +46,17 @@ test.describe("dashboard", () => {
     }
   });
 
+  test("the tiles arrive still: no figure fades in on load (#1524)", async ({ page }) => {
+    await login(page, USERS.viewer);
+    await page.goto(`/${ORG}/${DS}/dashboard`);
+    await expect(page.getByTestId("tile-records")).toContainText(/\d/);
+    // Read from the DOM, not the animation recorder: an entrance on load
+    // starts before any recorder can be installed. A figure only carries an
+    // animation class once it is seen to change.
+    await expect(page.getByTestId("tile-figure").first()).toBeVisible();
+    await expect(page.locator('[data-testid="tile-figure"][class*="animate-"]')).toHaveCount(0);
+  });
+
   test("dashboard visual baseline @visual", async ({ page }) => {
     await expect(page.getByTestId("tile-records")).toContainText("800");
     await expect(page.getByTestId("attention-nudges")).toBeVisible();

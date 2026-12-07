@@ -68,6 +68,7 @@ export const RESOURCE_GROUPS: readonly LinkGroup[] = [
 export const PRODUCT_GROUPS: readonly LinkGroup[] = [
   {
     links: [
+      { href: "/features/data-prep", label: "Data Prep" },
       { href: "/features/matching", label: "Matching" },
       { href: "/features/review", label: "Review" },
       { href: "/features/golden-records", label: "Golden Records" },
@@ -89,6 +90,7 @@ export const FOOTER_COLUMNS: readonly FooterColumn[] = [
     heading: "Product",
     links: [
       { href: "/product", label: "Overview" },
+      { href: "/features/data-prep", label: "Data prep" },
       { href: "/features/matching", label: "Matching" },
       { href: "/features/review", label: "Review" },
       { href: "/features/golden-records", label: "Golden records" },
@@ -122,7 +124,9 @@ export const FOOTER_COLUMNS: readonly FooterColumn[] = [
       { href: SUPPORT_CONTACT_PATH, label: "Get support" },
       { href: "/security", label: "Security" },
       { href: "/legal/privacy", label: "Privacy" },
-      { href: "/legal/terms", label: "Terms" },
+      { href: "/legal/terms", label: "Terms and conditions" },
+      { href: "/legal/cookies", label: "Cookies and privacy choices" },
+      { href: "/legal/refunds", label: "Refund policy" },
     ],
   },
 ];

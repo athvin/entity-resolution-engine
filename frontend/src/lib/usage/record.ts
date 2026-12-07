@@ -25,27 +25,23 @@ import { db, schema } from "@/lib/db";
  * its event catalog: "the catalog had to be made true, not just written". A
  * kind nobody emits is a line on a usage panel that always reads zero, which a
  * reader interprets as "I am not using this" rather than "nothing records it".
+ *
+ * `ai_schema_map` left with the web app's mapping assistant (#1614): source
+ * analysis calls the model from er-server, which meters it there
+ * (`ai_usage_records`, purpose `source_analysis`). Rows already written under
+ * the old kind keep their label in `usageLabel`. `ai_adjudicate` left the same
+ * way (#1716): a pair's recommendation is er-server's call, metered there as
+ * `review_adjudicate`. `ai_config_author` and `ai_config_explain` followed
+ * (#1717), as `config_author` and `config_explain`, and `ai_enrich` and
+ * `ai_profile_narrative` (#1718), as `enrich` and `profile_narrative`. What is
+ * left is the assistant chat, which stays in this app by #1611's decision.
  */
-export const USAGE_KINDS = [
-  "ai_assistant",
-  "ai_enrich",
-  "ai_adjudicate",
-  "ai_config_author",
-  "ai_config_explain",
-  "ai_schema_map",
-  "ai_profile_narrative",
-] as const;
+export const USAGE_KINDS = ["ai_assistant"] as const;
 export type UsageKind = (typeof USAGE_KINDS)[number];
 
 /** What `units` counts for a kind. Tokens for a model call; nothing else yet. */
 export const UNIT_FOR: Record<UsageKind, string> = {
   ai_assistant: "tokens",
-  ai_enrich: "tokens",
-  ai_adjudicate: "tokens",
-  ai_config_author: "tokens",
-  ai_config_explain: "tokens",
-  ai_schema_map: "tokens",
-  ai_profile_narrative: "tokens",
 };
 
 /** The `usage` block every Anthropic reply carries. */

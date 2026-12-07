@@ -10,6 +10,9 @@
 //!     adds no second way to merge a group;
 //!   * the tag is REMOVED as it is staged, which is what makes a second tick
 //!     idempotent rather than a re-stage of everything;
+//!   * each tick that stages something enqueues its OWN apply (#1649): a later
+//!     tick, or another dataset of the org, approving as many reviews as an
+//!     earlier tick is not answered with that tick's finished apply;
 //!   * **retiring the tag disables the workflow**, because the config names a
 //!     tag by name and the lookup is of live tags only. That is the behaviour an
 //!     operator would expect from retiring it, and the reason the config holds a
@@ -181,7 +184,7 @@ async fn only_approved_reviews_are_staged_and_only_while_the_tag_lives() {
     // returns the state the job SETTLED in rather than whether it was claimed:
     // on the task path "claimed" only means planned, and an `apply_approved`
     // whose control task failed would have been claimed just the same.
-    let run = || {
+    let run = |ds: &'static str| {
         let app = app.clone();
         let admin_key = admin_key.clone();
         // Cloned per call like the two above, so the closure stays `Fn`: the
@@ -193,7 +196,7 @@ async fn only_approved_reviews_are_staged_and_only_while_the_tag_lives() {
                 .clone()
                 .oneshot(req(
                     "POST",
-                    "/v1/orgs/acme/datasets/default/jobs",
+                    &format!("/v1/orgs/acme/datasets/{ds}/jobs"),
                     &admin_key,
                     Body::from(serde_json::json!({ "kind": "apply_approved" }).to_string()),
                 ))
@@ -226,7 +229,11 @@ async fn only_approved_reviews_are_staged_and_only_while_the_tag_lives() {
     };
 
     // ---- phase 1: no gate configured, so nothing is staged -------------------
-    assert_eq!(run().await, "succeeded", "the job should have settled");
+    assert_eq!(
+        run("default").await,
+        "succeeded",
+        "the job should have settled"
+    );
     let (staged, queued) = staged_and_queued(&client, &org_id).await;
     assert_eq!(
         (staged, queued),
@@ -257,7 +264,7 @@ async fn only_approved_reviews_are_staged_and_only_while_the_tag_lives() {
             .unwrap();
     }
 
-    assert_eq!(run().await, "succeeded");
+    assert_eq!(run("default").await, "succeeded");
     let (staged, queued) = staged_and_queued(&client, &org_id).await;
     assert_eq!(staged, 2, "both approved REVIEWS staged, and only those");
     assert_eq!(queued, 1, "one apply enqueued to work through them");
@@ -294,12 +301,102 @@ async fn only_approved_reviews_are_staged_and_only_while_the_tag_lives() {
         "an approved review is untagged as it is staged"
     );
 
-    assert_eq!(run().await, "succeeded");
+    assert_eq!(run("default").await, "succeeded");
     let (staged_again, _) = staged_and_queued(&client, &org_id).await;
     assert_eq!(
         staged_again, 2,
         "a second tick with nothing newly approved stages nothing: the job is \
          idempotent because the tag is what carries the approval"
+    );
+
+    // ---- phase 2b: a later tick gets its own apply (#1649) -------------------
+    // Two newly approved reviews: as many as phase 2's tick staged. The apply
+    // was keyed `approval:{org}:{count}`, so this tick was answered with phase
+    // 2's finished job and what it staged waited for an unrelated apply.
+    let tag_reviews = async |ds: &str, reviews: &[&str]| {
+        for review in reviews {
+            let resp = app
+                .clone()
+                .oneshot(req(
+                    "POST",
+                    &format!("/v1/orgs/acme/datasets/{ds}/tags/{tag_id}/apply"),
+                    &steward_key,
+                    Body::from(
+                        serde_json::json!({ "subject_type": "review", "subject_id": review })
+                            .to_string(),
+                    ),
+                ))
+                .await
+                .unwrap();
+            assert_eq!(resp.status(), StatusCode::OK);
+        }
+    };
+    tag_reviews(
+        "default",
+        &["01jmrev0000000000000000004", "01jmrev0000000000000000005"],
+    )
+    .await;
+    assert_eq!(run("default").await, "succeeded");
+    let (staged, queued) = staged_and_queued(&client, &org_id).await;
+    assert_eq!(staged, 4, "the second tick's two approvals staged");
+    assert_eq!(
+        queued, 2,
+        "a tick approving as many reviews as an earlier one still enqueues its \
+         own apply — the key is the tick, not the count"
+    );
+
+    // ---- phase 2c: a second dataset of the org gets its own apply (#1649) ----
+    // Same count again, on another dataset: under the org-scoped key it was
+    // answered with the default dataset's apply, which never touches this
+    // dataset's staged actions.
+    let resp = app
+        .clone()
+        .oneshot(req(
+            "POST",
+            "/v1/orgs/acme/datasets",
+            "op-secret",
+            Body::from(
+                serde_json::json!({
+                    "name": "web",
+                    "config_path": gated_path.to_string_lossy(),
+                })
+                .to_string(),
+            ),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::CREATED);
+    client
+        .execute(
+            "UPDATE public.datasets SET env = $2 WHERE org_id = $1 AND name = 'web'",
+            &[
+                &org_id,
+                &serde_json::json!({ "ER_CONFIG_PATH": gated_path.to_string_lossy() }),
+            ],
+        )
+        .await
+        .unwrap();
+    tag_reviews(
+        "web",
+        &["01jmrev0000000000000000006", "01jmrev0000000000000000007"],
+    )
+    .await;
+    assert_eq!(run("web").await, "succeeded");
+    let (staged, _) = staged_and_queued(&client, &org_id).await;
+    assert_eq!(staged, 6, "the web dataset's two approvals staged");
+    let web_applies: i64 = client
+        .query_one(
+            "SELECT count(*) FROM public.jobs j JOIN public.datasets d ON d.id = j.dataset_id \
+             WHERE j.org_id = $1 AND d.name = 'web' AND j.kind = 'apply_corrections'",
+            &[&org_id],
+        )
+        .await
+        .unwrap()
+        .get(0);
+    assert_eq!(
+        web_applies, 1,
+        "the web dataset's approvals enqueue an apply ON web — not the default \
+         dataset's finished one back"
     );
 
     // ---- phase 3: retiring the tag disables the workflow ---------------------
@@ -331,10 +428,10 @@ async fn only_approved_reviews_are_staged_and_only_while_the_tag_lives() {
         .unwrap();
     assert_eq!(resp.status(), StatusCode::OK);
 
-    assert_eq!(run().await, "succeeded");
+    assert_eq!(run("default").await, "succeeded");
     let (after_retire, _) = staged_and_queued(&client, &org_id).await;
     assert_eq!(
-        after_retire, 2,
+        after_retire, 6,
         "retiring the tag disables the gate — the config names a tag by NAME and \
          the lookup is of live tags only, so a retired gate stages nothing even \
          though a review still carries the tagging"

@@ -1,1 +1,1 @@
-DupeZero — Entity resolution you can defend. Resolve. Review. Reconcile. Any source, any destination.
+DupeZero — Entity resolution you can defend. Resolve. Review. Reconcile. Your sources, your rules, the evidence behind every match.

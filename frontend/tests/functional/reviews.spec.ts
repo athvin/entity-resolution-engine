@@ -32,6 +32,10 @@ test.describe("review inbox — rendering", () => {
     const chart = page.getByTestId("waterfall-chart").first();
     await expect(chart).toContainText("email: agree — supports the match (+4.1)");
     await expect(chart).toContainText("birth date: disagree — argues against (-2.3)");
+    // The value's rarity said apart from the field's own weight (#1523).
+    await expect(chart).toContainText(
+      "family name: agree — supports the match (+2.2, +0.4 of it because the value is uncommon)",
+    );
     await expect(chart).toContainText("total match weight");
   });
 

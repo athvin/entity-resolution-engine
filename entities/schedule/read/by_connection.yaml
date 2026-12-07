@@ -1,0 +1,8 @@
+kind: statement
+operation: read
+mode: partial
+description: "The extract schedules that pull through one connection, across every dataset of the org — what retiring that connection would silently break, so the delete refuses while any exist. Org-scoped on purpose: a connection belongs to the org, and its users are in any of its datasets."
+params:
+  - { name: org_id, type: varchar }
+  - { name: connection_id, type: varchar }
+returns: entity

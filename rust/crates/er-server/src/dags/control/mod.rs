@@ -20,6 +20,11 @@
 
 use er_dag::{ControlCtx, ControlTask, Outcome, Plan, TaskError};
 
+mod ai_review;
+mod delivery;
+pub use ai_review::{PrepareAiReview, SettleAiReview};
+pub use delivery::{PrepareDelivery, SettleDelivery};
+
 use super::PgClient;
 use super::plans::{
     CatalogCreated, DrainedActions, ExtractReport, LakeInitialized, ModelRegistered, OrgActivated,
@@ -85,6 +90,28 @@ impl ControlTask<PgClient> for AdvanceSfCursor {
                 "extract report delivery scope does not match the job",
             )));
         }
+        // The org's record allowance, the check every delivery path shares
+        // (#1687): an extract that would take the org past its limit, counting
+        // what is still in flight, queues no run. The job fails with the
+        // plan's own reason — where an extract reports — and the watermark
+        // stays put, so the same rows are pulled again once the allowance
+        // allows them. The published delivery is discarded: nothing will
+        // read it.
+        if let Some(root) = ctx.order.drop_root.as_deref() {
+            let root = std::path::Path::new(root);
+            if let Some(detail) = crate::published_delivery_refusal(
+                ctx.client,
+                &ctx.order.org_id,
+                &dataset_id,
+                pin,
+                root,
+            )
+            .await
+            {
+                let _ = crate::delivery::discard(root, &report.delivery_id);
+                return Err(TaskError::Failed(er_errors::ErError::precondition(detail)));
+            }
+        }
         let idem = format!("extract:{}", report.delivery_id);
         let job = crate::pg::enqueue(
             ctx.client,
@@ -104,6 +131,29 @@ impl ControlTask<PgClient> for AdvanceSfCursor {
             )
         })?;
 
+        // The binding whose schedule queued this extract (#1605), recorded on
+        // the provenance so a run and its delivery say which binding produced
+        // them. Taken from the job's params only when it checks out — a live
+        // source binding of THIS dataset, through the same connection, for
+        // the same source — so a hand-queued extract cannot claim one.
+        let binding_id = match ctx
+            .order
+            .params
+            .get("binding_id")
+            .and_then(serde_json::Value::as_str)
+        {
+            None => None,
+            Some(id) => er_entities::dataset_binding::read::by_id(ctx.client, &dataset_id, id)
+                .await
+                .ok()
+                .and_then(|rows| rows.into_iter().next())
+                .filter(|b| {
+                    b.direction == "ingress"
+                        && b.connection_id == report.connection_id
+                        && b.source.as_deref() == Some(report.source.as_str())
+                })
+                .map(|b| b.id),
+        };
         // Provenance (#1296) is NOT best-effort: it is what may later let a
         // landed record acquire a Salesforce identity for writeback. Written
         // after the idempotent enqueue (the run id is the job id) and before
@@ -120,6 +170,7 @@ impl ControlTask<PgClient> for AdvanceSfCursor {
                 source: &report.source,
                 connection_id: &report.connection_id,
                 object: &report.object,
+                dataset_binding_id: binding_id.as_deref(),
                 delivery_sha256: &pin.sha256,
                 source_sha256: &pin.source_sha256,
             },
@@ -844,8 +895,13 @@ impl ControlTask<PgClient> for EmitWriteBack {
             })));
         }
         // Nothing to do when no subscriber wants it.
-        match crate::pg::webhooks_for_delivery(ctx.client, &ctx.order.org_id, "entity.write_back")
-            .await
+        match crate::pg::webhooks_for_delivery(
+            ctx.client,
+            &ctx.order.org_id,
+            ctx.order.dataset_id.as_deref(),
+            "entity.write_back",
+        )
+        .await
         {
             Ok(targets) if targets.is_empty() => {
                 return Ok(Outcome::NoOp(Plan(crate::dags::plans::WriteBackEmitted {
@@ -984,7 +1040,30 @@ impl ControlTask<PgClient> for CreateCatalog {
             ))
         })?;
         let plan = profile.plan(&org.name);
-        crate::provision::create_workspace(&plan, &profile.config_template)
+        // The starter for the type the org's default dataset was born as
+        // (#1721), so a workspace the request side did not get to finish
+        // writing is completed with the config it published, not the person
+        // one. An org predating datasets has none and is a person org.
+        let entity_type = match crate::pg::get_dataset(ctx.client, &org.id, "default").await {
+            Ok(Some(d)) => crate::provision::parse_entity_type(&d.entity_type)
+                .unwrap_or(er_config::EntityType::Person),
+            Ok(None) => er_config::EntityType::Person,
+            Err(e) => {
+                return Err(TaskError::Failed(
+                    er_errors::ErError::stage_failure(format!("reading the default dataset: {e}"))
+                        .with_class(er_errors::ErrorClass::TransientIo),
+                ));
+            }
+        };
+        let template = profile.config_template_for(entity_type).ok_or_else(|| {
+            TaskError::Failed(er_errors::ErError::config(format!(
+                "auto-provisioning has no starter config for `{}` workspaces on this dispatcher \
+                 ({})",
+                crate::provision::entity_type_name(entity_type),
+                crate::provision::template_var(entity_type)
+            )))
+        })?;
+        crate::provision::create_workspace(&plan, template)
             .map_err(|e| TaskError::Failed(er_errors::ErError::config(e)))?;
         match profile.mode {
             crate::provision::Mode::Local => crate::provision::create_local_lake(&plan)
@@ -1577,7 +1656,14 @@ impl ControlTask<PgClient> for StageApproved {
         let mut enqueued = false;
         if staged > 0 {
             let params = serde_json::json!({ "skip_ingest": true });
-            let idem = format!("approval:{}:{}", ctx.order.org_id, approved.len());
+            // Keyed on THIS job — the tick — which belongs to exactly one
+            // dataset, so a retried tick dedupes and nothing else does (#1649).
+            // The old `approval:{org}:{count}` collided on the (org, key)
+            // unique: a second dataset approving as many reviews as the first,
+            // or a later tick on the same dataset approving as many as an
+            // earlier one, got that finished apply back, and what it had just
+            // staged waited for some unrelated apply to come along.
+            let idem = format!("approval:{}", ctx.order.job_id);
             crate::pg::enqueue(
                 ctx.client,
                 &ctx.order.org_id,

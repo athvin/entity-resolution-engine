@@ -44,7 +44,7 @@ export async function POST(
     // deployment's env otherwise. The 503 now says WHICH of "switched off for
     // this tenant" and "never configured here" it is, because only one of them
     // is something the reader can act on.
-    const ai = await resolveAiConfig(org, "assistant");
+    const ai = await resolveAiConfig(access, "assistant");
     if (!ai.ok) {
       throw new BffFailure(503, "internal", `the assistant is unavailable: ${ai.reason}`);
     }

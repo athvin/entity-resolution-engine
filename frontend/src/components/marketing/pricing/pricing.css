@@ -28,6 +28,8 @@
   grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
   gap: 32px;
   align-items: start;
+  /* Linked as /pricing?records=<n>#calculator from home; clear the sticky header. */
+  scroll-margin-top: 80px;
 }
 .pricing-controls,
 .pricing-result {

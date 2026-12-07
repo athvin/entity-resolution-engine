@@ -1,6 +1,6 @@
 import { EvidenceBar, RecordCard, ThresholdScale } from "./marks";
 import { MERIDIAN_PAIRS, MERIDIAN_SOURCES, MERIDIAN_THRESHOLDS } from "./meridian";
-import { ACCOUNT_RULE } from "./pair-model";
+import { ADDRESS_RULE } from "./pair-model";
 import { formatProbability, matchProbability } from "./score";
 import "./matching-stage.css";
 
@@ -44,10 +44,9 @@ export function MatchingStage() {
             title={<Roll from={source.raw.name} to={source.clean.name} />}
             fields={[
               {
-                label: "Account",
-                value: <Roll from={source.raw.account} to={source.clean.account} />,
+                label: "Domain",
+                value: <Roll from={source.raw.domain} to={source.clean.domain} />,
               },
-              { label: "Email", value: <Roll from={source.raw.email} to={source.clean.email} /> },
               { label: "Phone", value: <Roll from={source.raw.phone} to={source.clean.phone} /> },
             ]}
           />
@@ -55,8 +54,8 @@ export function MatchingStage() {
       </div>
       <p className="match-rule" data-moment="rules">
         <strong>Rule</strong>
-        <span>{ACCOUNT_RULE}</span>
-        <span className="match-rule-result">Not triggered: one record has no account ID.</span>
+        <span>{ADDRESS_RULE}</span>
+        <span className="match-rule-result">Not triggered: both records give 18 Mercer St.</span>
       </p>
       <div className="match-evidence" data-moment="compare">
         {CLOSE.map((comparison) => (

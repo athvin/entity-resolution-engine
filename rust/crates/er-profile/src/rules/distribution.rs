@@ -41,6 +41,7 @@ impl ColumnRule for OneValueDominates {
             conforming: P003_GOOD,
             violating: P003_BAD,
             severity: Severity::Warning,
+            blocks: false,
         }
     }
 
@@ -133,6 +134,7 @@ impl ColumnRule for PlaceholderValuesPresent {
             conforming: P004_GOOD,
             violating: P004_BAD,
             severity: Severity::Error,
+            blocks: false,
         }
     }
 
@@ -210,6 +212,7 @@ impl ColumnRule for NormalizationCollapsesValues {
             conforming: P005_GOOD,
             violating: P005_BAD,
             severity: Severity::Warning,
+            blocks: false,
         }
     }
 
@@ -276,6 +279,7 @@ impl ColumnRule for ColumnIsConstant {
             conforming: P007_GOOD,
             violating: P007_BAD,
             severity: Severity::Warning,
+            blocks: false,
         }
     }
 
@@ -360,6 +364,7 @@ impl ColumnRule for IdentifierIsNotUnique {
             conforming: P008_GOOD,
             violating: P008_BAD,
             severity: Severity::Error,
+            blocks: false,
         }
     }
 

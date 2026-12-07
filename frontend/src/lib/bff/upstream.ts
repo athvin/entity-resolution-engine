@@ -76,6 +76,14 @@ export interface UpstreamCall {
    * the upstream cannot parse. Mutually exclusive with `json`.
    */
   body?: BodyInit | undefined;
+  /**
+   * The caller's own `content-type` for a pre-encoded `body`, passed through
+   * as sent. Only the public API pass-through sets it (#1527): there the body
+   * is whatever the customer's client encoded — JSON, a CSV, a multipart
+   * upload with its boundary — and er-server decodes it by this header.
+   * Ignored with `json`, which sets its own.
+   */
+  contentType?: string | undefined;
   idempotencyKey?: string | undefined;
   /**
    * The person the call acts for, sent as `x-acting-user`.
@@ -87,6 +95,13 @@ export interface UpstreamCall {
    * written from the httpOnly cookie.
    */
   actingUser?: string | undefined;
+  /**
+   * An org's OWN model key, sent as `x-er-ai-key` for the one request that
+   * needs it (#1614). er-server holds no bring-your-own key: the web app seals
+   * it, and an AI route on er-server spends it only when handed it like this.
+   * Set only by a route that resolved the org's AI config itself.
+   */
+  aiKey?: string | undefined;
 }
 
 /** Build and send an erserver request. Returns the raw `Response`, OK or not. */
@@ -114,12 +129,14 @@ export async function upstreamFetch(call: UpstreamCall): Promise<Response> {
 
   if (call.actingUser !== undefined) headers["x-acting-user"] = call.actingUser;
   if (call.json !== undefined) headers["content-type"] = "application/json";
+  else if (call.contentType !== undefined) headers["content-type"] = call.contentType;
   if (call.idempotencyKey !== undefined) headers["idempotency-key"] = call.idempotencyKey;
+  if (call.aiKey !== undefined) headers["x-er-ai-key"] = call.aiKey;
 
   const body: BodyInit | null =
     call.json !== undefined ? JSON.stringify(call.json) : (call.body ?? null);
 
-  return fetch(url, {
+  const init: RequestInit & { duplex?: "half" } = {
     method: call.method ?? "GET",
     headers,
     body,
@@ -127,7 +144,13 @@ export async function upstreamFetch(call: UpstreamCall): Promise<Response> {
     // original paths omitted this; a cached control-plane response is a
     // correctness bug, not a performance win.
     cache: "no-store",
-  });
+  };
+  // A streamed body (the public API pass-through forwards the caller's as it
+  // arrives, #1527) must say so: Node's fetch refuses a ReadableStream body
+  // without `duplex: "half"`, and buffering an import in the web pod instead
+  // would make its memory the limit on an upload.
+  if (body instanceof ReadableStream) init.duplex = "half";
+  return fetch(url, init);
 }
 
 /**

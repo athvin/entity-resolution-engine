@@ -33,6 +33,33 @@ describe("evidence parsing", () => {
     expect(describeRow(birth)).toBe("birth date: disagree — argues against (-2.3)");
   });
 
+  it("says how much of a weight is the value's rarity, and which way it moved", () => {
+    const family = parseEvidence(BLOB).rows.find((row) => row.column === "family_name");
+    if (!family) throw new Error("family_name row missing");
+    expect(family.tfAdjustment).toBeCloseTo(0.4);
+    expect(describeRow(family)).toBe(
+      "family name: agree — supports the match (+2.2, +0.4 of it because the value is uncommon)",
+    );
+    const common = parseEvidence({ gamma_city: 1, mw_city: 2.0, mw_tf_adj_city: -1.5 }).rows[0];
+    if (!common) throw new Error("city row missing");
+    expect(describeRow(common)).toBe(
+      "city: agree — supports the match (+0.5, -1.5 of it because the value is common)",
+    );
+  });
+
+  it("calls the top level of a two-level comparison agreement, not partial", () => {
+    // family_name is `levels: [exact, null]`: one non-null level, gamma 1 is exact.
+    const exact = parseEvidence({ gamma_family_name: 1, mw_family_name: 3.2 }).rows[0];
+    if (!exact) throw new Error("row missing");
+    expect(describeRow(exact)).toBe("family name: agree — supports the match (+3.2)");
+  });
+
+  it("says a blank side is no evidence either way, never a disagreement", () => {
+    const blank = parseEvidence({ gamma_phone: -1, mw_phone: 0 }).rows[0];
+    if (!blank) throw new Error("row missing");
+    expect(describeRow(blank)).toBe("phone: one side is blank — no evidence either way (+0.0)");
+  });
+
   it("tolerates an empty or missing blob", () => {
     expect(parseEvidence(null).rows).toEqual([]);
     expect(parseEvidence({}).totalWeight).toBeNull();

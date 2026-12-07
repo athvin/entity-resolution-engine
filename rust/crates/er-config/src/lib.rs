@@ -875,6 +875,130 @@ pub struct SurvivorshipGroup {
     pub controlling: Option<String>,
 }
 
+/// What happens to a run's review queue after the run (#1613).
+///
+/// A block of its own rather than a field of [`Thresholds`]: the thresholds
+/// decide which pairs reach the queue, this decides who may answer them. Today
+/// it holds only the AI policy; the block is where the next queue policy goes.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReviewPolicy {
+    #[serde(default)]
+    pub ai: AiReviewPolicy,
+}
+
+impl ReviewPolicy {
+    /// Whether nothing differs from the default, for `skip_serializing_if`.
+    #[must_use]
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+/// Whether a model may answer the dataset's grey-zone pairs, and how far.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AiReviewMode {
+    /// No model sees the queue unattended. The default, and what every config
+    /// written before the policy existed means.
+    #[default]
+    Off,
+    /// The model's recommendation is recorded on each pair; a person decides.
+    Recommend,
+    /// A `match` or `no_match` at or above `min_confidence` is resolved, as a
+    /// steward's resolution would be, under the model's name. Everything else
+    /// stays in the queue with the recommendation attached.
+    Decide,
+}
+
+impl AiReviewMode {
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::Recommend => "recommend",
+            Self::Decide => "decide",
+        }
+    }
+}
+
+/// The confidence `decide` acts at when the document names none.
+pub const DEFAULT_AI_MIN_CONFIDENCE: f64 = 0.9;
+
+/// How many pairs one run may send to the model when the document names no
+/// cap. A cost guard first: every pair is one paid call.
+pub const DEFAULT_AI_MAX_DECISIONS_PER_RUN: u32 = 200;
+
+/// The largest per-run cap a document may set. One run's pairs are judged by
+/// one task attempt; past this the attempt's runtime, not the bill, is the
+/// constraint, and the remainder is simply picked up by the next run.
+pub const MAX_AI_DECISIONS_PER_RUN: u32 = 2_000;
+
+fn default_ai_min_confidence() -> f64 {
+    DEFAULT_AI_MIN_CONFIDENCE
+}
+
+fn default_ai_max_decisions_per_run() -> u32 {
+    DEFAULT_AI_MAX_DECISIONS_PER_RUN
+}
+
+/// `review.ai`: the dataset's policy for unattended AI review (#1613).
+///
+/// The org's AI switch outranks it: with AI off for the org, `decide` does
+/// nothing. The policy only narrows what the switch allows.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AiReviewPolicy {
+    #[serde(default)]
+    pub mode: AiReviewMode,
+    /// The model's own confidence (0–1) a `decide` verdict must reach to be
+    /// acted on. Not the matcher's probability: the pair is in the grey band
+    /// precisely because that one is undecided.
+    #[serde(default = "default_ai_min_confidence")]
+    pub min_confidence: f64,
+    /// How many pairs one run sends to the model. Every pair is one call, so
+    /// this caps the run's cost and its decisions both; the pairs past it stay
+    /// in the queue and the next run starts where this one stopped.
+    #[serde(default = "default_ai_max_decisions_per_run")]
+    pub max_decisions_per_run: u32,
+}
+
+impl Default for AiReviewPolicy {
+    fn default() -> Self {
+        Self {
+            mode: AiReviewMode::Off,
+            min_confidence: DEFAULT_AI_MIN_CONFIDENCE,
+            max_decisions_per_run: DEFAULT_AI_MAX_DECISIONS_PER_RUN,
+        }
+    }
+}
+
+impl AiReviewPolicy {
+    /// Whether a run's queue is sent to the model at all.
+    #[must_use]
+    pub fn is_active(&self) -> bool {
+        self.mode != AiReviewMode::Off
+    }
+
+    /// Why the policy is not usable, or `None` when it is.
+    fn invalid(&self) -> Option<String> {
+        if !(0.0..=1.0).contains(&self.min_confidence) {
+            return Some(format!(
+                "review.ai.min_confidence must be between 0 and 1, not {}",
+                self.min_confidence
+            ));
+        }
+        if !(1..=MAX_AI_DECISIONS_PER_RUN).contains(&self.max_decisions_per_run) {
+            return Some(format!(
+                "review.ai.max_decisions_per_run must be between 1 and {MAX_AI_DECISIONS_PER_RUN}, \
+                 not {}",
+                self.max_decisions_per_run
+            ));
+        }
+        None
+    }
+}
+
 /// Which tag gates an automated merge (O5c).
 ///
 /// Empty means no scheduled job ever merges on a tenant's behalf, and that is
@@ -994,6 +1118,19 @@ pub struct Config {
     /// unchanged — the rule V1, E3 and E11a each followed.
     #[serde(default, skip_serializing_if = "Approval::is_empty")]
     pub approval: Approval,
+    /// What may answer the review queue after a run (#1613). Skipped when
+    /// default, so a config without the block reads back without it.
+    ///
+    /// **Not part of `config_hash`**, unlike every other block, and that is a
+    /// decision rather than an oversight: [`canonical_document`] removes it.
+    /// `config_hash` is the run fingerprint's identity of *what a run
+    /// computes*, and a change to it promotes the next incremental run to a
+    /// full rebuild. This block acts on a run's output after the run and
+    /// changes nothing the run computes, so hashing it would make switching
+    /// the policy on cost a rebuild that produces the same corpus. It is still
+    /// versioned: the published YAML carries it like any other block.
+    #[serde(default, skip_serializing_if = "ReviewPolicy::is_default")]
+    pub review: ReviewPolicy,
     pub tenant: String,
     pub thresholds: Thresholds,
     /// The matching ensemble: an ordered list of registry model names, each
@@ -1088,6 +1225,8 @@ pub enum ConfigError {
     InvalidSurvivorshipGroupToken(String),
     #[error("invalid replacement dictionary: {0}")]
     InvalidReplacementDictionary(String),
+    #[error("{0}")]
+    InvalidReviewPolicy(String),
 }
 
 impl ConfigError {
@@ -1117,6 +1256,98 @@ pub fn normalize(mut config: Config) -> Config {
     config
 }
 
+/// The attributes each source's mapping names MORE THAN ONCE in the document
+/// text, keyed by source, each with every column the document gave it in
+/// document order (#1612).
+///
+/// [`SourceSpec::columns`] cannot carry this: a YAML map that repeats a key
+/// still parses, and the map keeps the LAST entry — so `email: Email` followed
+/// by `email: WorkEmail` loads as the work address alone, with no error, and
+/// the parsed config is the one thing that cannot say what was lost. This reads
+/// the `sources` block as ordered pairs instead, before anything collapses
+/// them.
+///
+/// Deliberately separate from [`load_config_str`] rather than a refusal inside
+/// it: the loader also reads every published config at run time, and a
+/// document that has been running with a repeated key must keep running until
+/// someone publishes a fix. Validation and publish call this and refuse; the
+/// dispatcher does not. A document that does not parse returns nothing — the
+/// loader's own error is the one to report.
+#[must_use]
+pub fn repeated_source_attributes(yaml: &str) -> BTreeMap<String, Vec<(String, Vec<String>)>> {
+    let Ok(doc) = serde_norway::from_str::<raw_mapping::Doc>(yaml) else {
+        return BTreeMap::new();
+    };
+    let mut out = BTreeMap::new();
+    for (source, spec) in doc.sources.0 {
+        let mut by_attribute: IndexMap<String, Vec<String>> = IndexMap::new();
+        for (attribute, column) in spec.columns.0 {
+            by_attribute.entry(attribute).or_default().push(column);
+        }
+        let repeated: Vec<(String, Vec<String>)> = by_attribute
+            .into_iter()
+            .filter(|(_, columns)| columns.len() > 1)
+            .collect();
+        if !repeated.is_empty() {
+            out.insert(source, repeated);
+        }
+    }
+    out
+}
+
+/// The `sources` block read as ordered pairs, keeping every repeated key.
+mod raw_mapping {
+    use std::fmt;
+    use std::marker::PhantomData;
+
+    use serde::Deserialize;
+    use serde::de::{Deserializer, MapAccess, Visitor};
+
+    #[derive(Deserialize)]
+    pub struct Doc {
+        #[serde(default)]
+        pub sources: Pairs<Source>,
+    }
+
+    #[derive(Deserialize)]
+    pub struct Source {
+        #[serde(default)]
+        pub columns: Pairs<String>,
+    }
+
+    /// A YAML map as the list of entries it was written as.
+    pub struct Pairs<V>(pub Vec<(String, V)>);
+
+    impl<V> Default for Pairs<V> {
+        fn default() -> Self {
+            Self(Vec::new())
+        }
+    }
+
+    impl<'de, V: Deserialize<'de>> Deserialize<'de> for Pairs<V> {
+        fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+            struct PairVisitor<V>(PhantomData<V>);
+            impl<'de, V: Deserialize<'de>> Visitor<'de> for PairVisitor<V> {
+                type Value = Pairs<V>;
+                fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                    f.write_str("a map")
+                }
+                fn visit_unit<E>(self) -> Result<Self::Value, E> {
+                    Ok(Pairs(Vec::new()))
+                }
+                fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                    let mut entries = Vec::new();
+                    while let Some((key, value)) = map.next_entry::<String, V>()? {
+                        entries.push((key, value));
+                    }
+                    Ok(Pairs(entries))
+                }
+            }
+            deserializer.deserialize_map(PairVisitor(PhantomData))
+        }
+    }
+}
+
 /// Parse an S6 document from YAML text and apply S6.1 normalization — the form
 /// `config_hash` is computed over. (Full V1–V16 validation is not yet ported.)
 pub fn load_config_str(yaml: &str) -> Result<Config, ConfigError> {
@@ -1139,6 +1370,9 @@ pub fn load_config_str(yaml: &str) -> Result<Config, ConfigError> {
     if let Some(field) = nonfinite_number_field(&config) {
         return Err(ConfigError::NonFiniteNumber(field));
     }
+    if let Some(reason) = config.review.ai.invalid() {
+        return Err(ConfigError::InvalidReviewPolicy(reason));
+    }
     Ok(normalize(config))
 }
 
@@ -1151,6 +1385,7 @@ fn nonfinite_number_field(config: &Config) -> Option<String> {
 
     check(config.thresholds.auto_merge, "thresholds.auto_merge")
         .or_else(|| check(config.thresholds.review_low, "thresholds.review_low"))
+        .or_else(|| check(config.review.ai.min_confidence, "review.ai.min_confidence"))
         .or_else(|| {
             check_optional(
                 config.thresholds.full_agreement_bits,
@@ -1226,7 +1461,11 @@ pub fn canonical_document(config: &Config) -> String {
         nonfinite_number_field(config).is_none(),
         "config contains a nonfinite numeric field"
     );
-    let value = serde_json::to_value(config).expect("Config serialises to JSON");
+    let mut value = serde_json::to_value(config).expect("Config serialises to JSON");
+    // The review policy is versioned but not hashed; see `Config::review`.
+    if let Some(document) = value.as_object_mut() {
+        document.remove("review");
+    }
     serde_json::to_string(&value).expect("JSON value serialises")
 }
 
@@ -1243,6 +1482,44 @@ mod tests {
     use super::*;
 
     const DEFAULT_YAML: &str = include_str!("../tests/fixtures/default.yaml");
+
+    /// #1612: a mapping that names an attribute twice still loads, keeping the
+    /// last column — so the repeat is read from the text, where it survives.
+    #[test]
+    fn a_repeated_mapping_key_is_read_from_the_text_the_loader_collapses() {
+        assert!(repeated_source_attributes(DEFAULT_YAML).is_empty());
+        let (source, spec) = load_config_str(DEFAULT_YAML)
+            .unwrap()
+            .sources
+            .into_iter()
+            .next()
+            .unwrap();
+        let email = spec.columns["email"].clone();
+        let line = DEFAULT_YAML
+            .lines()
+            .find(|l| l.trim_start().starts_with("email:") && l.trim_end().ends_with(&email))
+            .expect("the fixture maps email on its own line");
+        let indent = &line[..line.len() - line.trim_start().len()];
+        let doubled = DEFAULT_YAML.replacen(
+            &format!("{line}\n"),
+            &format!("{line}\n{indent}email: work_email\n"),
+            1,
+        );
+        // The loader accepts it and keeps the last column, silently.
+        let loaded = load_config_str(&doubled).unwrap();
+        assert_eq!(loaded.sources[&source].columns["email"], "work_email");
+        // The text still says what was lost.
+        let repeated = repeated_source_attributes(&doubled);
+        assert_eq!(
+            repeated.get(&source),
+            Some(&vec![(
+                "email".to_string(),
+                vec![email, "work_email".to_string()]
+            )]),
+            "{repeated:?}"
+        );
+        assert!(repeated_source_attributes("sources: [").is_empty());
+    }
 
     #[test]
     fn ignore_words_renders_a_token_filter_against_the_seeded_map() {

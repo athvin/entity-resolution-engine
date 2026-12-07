@@ -1,5 +1,5 @@
-import Link from "next/link";
 import type { Metadata } from "next";
+import Link from "next/link";
 
 import { Breadcrumbs, LastUpdated, PAGE_UPDATED, SHARE_IMAGE } from "@/components/marketing/seo";
 import { ApiStoryboard } from "@/components/marketing/docs/api-storyboard";
@@ -8,8 +8,11 @@ import { DeveloperReference } from "@/components/marketing/docs/developer-refere
 import "@/components/marketing/docs/docs.css";
 import { MarketingCut } from "@/components/marketing/cut";
 import { SceneBeats, ScrollScene } from "@/components/marketing/scene/scroll-scene";
-
+import { PRICING_CONFIG } from "@/lib/pricing/config";
 import { SUPPORT_CONTACT_PATH } from "@/lib/site/contacts";
+
+/** The free plan's records, as er-server enforces them (#1619). */
+const FREE_PLAN_RECORDS = PRICING_CONFIG.FREE_PLAN_RECORDS.toLocaleString("en-US");
 
 export const dynamic = "force-static";
 export const metadata: Metadata = {
@@ -21,7 +24,7 @@ export const metadata: Metadata = {
   twitter: {
     card: "summary_large_image",
     title: "DupeZero developer docs",
-    images: [SHARE_IMAGE.url],
+    images: [{ url: SHARE_IMAGE.url, alt: SHARE_IMAGE.alt }],
   },
 };
 const CONTENTS: [string, string][] = [
@@ -34,6 +37,7 @@ const CONTENTS: [string, string][] = [
   ["jobs", "Run & monitor"],
   ["results", "Retrieve results"],
   ["corrections", "Review & correct"],
+  ["ai", "AI through the API"],
   ["integrations", "Integrations"],
   ["errors", "Errors & retries"],
   ["usage", "Usage & pricing"],
@@ -125,14 +129,16 @@ function DocsPageContent() {
             cookie is not a control-plane API credential.
           </p>
           <p>
-            Obtain your deployment’s API origin and an organization-scoped key from your
-            administrator. Public production API onboarding and a complete OpenAPI operation
-            contract are not yet established by this repository. The examples use environment
-            variables for your own configured deployment. For integration help,{" "}
-            <Link href={SUPPORT_CONTACT_PATH}>contact support</Link>.
+            <strong>
+              The API is at <code>https://api.dupezero.com</code>.
+            </strong>{" "}
+            The contract is published, in full, at <Link href="/docs/api">/docs/api</Link>, and an
+            organization admin creates keys under <em>Settings → API keys</em>. The examples below
+            read the origin, the organization, the dataset and the key from environment variables.
+            For integration help, <Link href={SUPPORT_CONTACT_PATH}>contact support</Link>.
           </p>
-          <CodeExample label="Client environment">{`# Use the API origin supplied for your deployment, without a trailing slash.
-export ER_API_ORIGIN='https://your-api.example.com'
+          <CodeExample label="Client environment">{`# The API origin, without a trailing slash.
+export ER_API_ORIGIN='https://api.dupezero.com'
 export ER_ORG='your-org'
 export ER_DATASET='contacts'
 # Set ER_API_KEY through your secret manager or local shell.
@@ -240,8 +246,9 @@ export ER_DATASET='contacts'
   -H "Authorization: Bearer $ER_API_KEY"`}</CodeExample>
           <p>
             This endpoint returns a bare JSON array, not an <code>items</code> envelope. Keep keys
-            in server-side integrations, rotate them through the operator-managed key lifecycle, and
-            use the least role your workflow needs.
+            in server-side integrations, rotate them yourself (an organization admin creates and
+            revokes keys under <em>Settings → API keys</em>), and use the least role your workflow
+            needs.
           </p>
         </section>
         <section id="configuration">
@@ -496,9 +503,9 @@ curl --fail-with-body -X POST "$ER_API_ORIGIN/v1/orgs/$ER_ORG/datasets/$ER_DATAS
             Three moments are distinct. A delivery is <strong>accepted</strong> when you hold its
             202 receipt; resolution is <strong>complete</strong> when that receipt’s job succeeds;
             and the results below are then the product — duplicate groups, golden records, lineage
-            and exports. Nothing is written back to your systems through this API: provider
-            writeback, such as merging records in Salesforce, is a separate, explicitly approved
-            integration.
+            and exports. Writing results back into your own systems is a separate step: for
+            Salesforce, merges, upserts and Lead conversions are previewed, approved and applied
+            through their own operations and journal, never as a side effect of a run.
           </p>
           <p>
             The golden-record list is an <strong>Apache Arrow IPC stream</strong>, not JSON. Read{" "}
@@ -534,9 +541,13 @@ curl --fail-with-body -X POST "$ER_API_ORIGIN/v1/orgs/$ER_ORG/datasets/$ER_DATAS
           <h2>Review, correct, reconcile</h2>
           <p>
             Use match evidence to understand a proposed grouping before deciding. Review policy
-            determines which matches can proceed automatically and which need a person. AI-assisted
-            review is a recommendation workflow; it does not remove the need to understand the
-            configured approval policy.
+            determines which matches can proceed automatically and which need a person. A
+            dataset&apos;s <code>review.ai</code> policy is off by default; set to{" "}
+            <code>recommend</code>, AI adds a recommendation to each pair, and set to{" "}
+            <code>decide</code>, it resolves the pairs it answers at or above{" "}
+            <code>min_confidence</code>, at most <code>max_decisions_per_run</code> per run, and
+            leaves the rest for a person. Every AI decision is logged under the AI&apos;s name with
+            its reasons and can be undone, and turning AI off for the organization stops it.
           </p>
           <p>
             Assertions record that records must match or must remain separate. Unmerge splits
@@ -617,6 +628,110 @@ curl --fail-with-body -X POST "$ER_API_ORIGIN/v1/orgs/$ER_ORG/datasets/$ER_DATAS
             precedence. The contradiction inspection operation exposes those conflicts.
           </p>
         </section>
+        <section id="ai">
+          <h2>AI through the API</h2>
+          <p>
+            Every AI feature in the app is an operation here, with your key. They all follow three
+            rules. The model sees what the operation names: statistics, value shapes and config
+            text, never your values, except where a pair&apos;s own fields are the question. Nothing
+            is applied: a suggestion is something you accept, and a decision is something you can
+            undo. If your organization has switched AI off, each operation says so in a documented
+            way instead of failing.
+          </p>
+          <table>
+            <thead>
+              <tr>
+                <th>Question</th>
+                <th>Operation</th>
+                <th>With AI off</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>Does this pair describe one entity?</td>
+                <td>
+                  <code>POST …/reviews/{"{id}"}/recommend</code> (steward): a verdict, a confidence
+                  and the reason, or an <code>abstention</code>
+                </td>
+                <td>
+                  <code>409</code> with the reason
+                </td>
+              </tr>
+              <tr>
+                <td>Let AI decide the uncertain pairs</td>
+                <td>
+                  <code>review.ai</code> in the dataset config, then <code>POST …/ai-review</code>{" "}
+                  (admin) or the next run; <code>GET …/ai-adjudications</code> lists what it
+                  decided, and <code>POST …/reviews/{"{id}"}/undo-ai</code> takes one back
+                </td>
+                <td>
+                  <code>409</code>; nothing runs
+                </td>
+              </tr>
+              <tr>
+                <td>Which column is the key, and what maps where?</td>
+                <td>
+                  <code>POST …/source-analysis</code> (steward) with a delivered <code>source</code>{" "}
+                  or a <code>sample</code> of column statistics
+                </td>
+                <td>
+                  <code>200</code> from the statistics alone, <code>ai_status: off</code>
+                </td>
+              </tr>
+              <tr>
+                <td>Which value should win each golden field?</td>
+                <td>
+                  <code>POST …/survivorship/suggest</code> (steward); apply what you accept to a
+                  draft and send it to <code>POST …/survivorship/preview</code>
+                </td>
+                <td>
+                  <code>200</code> from the statistics alone, <code>ai_status: off</code>
+                </td>
+              </tr>
+              <tr>
+                <td>What does this rule do, and can you write the change?</td>
+                <td>
+                  <code>POST …/config/explain</code> (viewer) with one rule&apos;s text;{" "}
+                  <code>POST …/config/draft</code> (admin) with a sentence, or{" "}
+                  <code>POST …/config/starter</code> (admin) for starting matching rules. Nothing is
+                  stored: send the YAML you keep to <code>POST …/config/versions</code>
+                </td>
+                <td>
+                  <code>409</code> with the reason
+                </td>
+              </tr>
+              <tr>
+                <td>What does this profile mean for matching?</td>
+                <td>
+                  <code>POST …/profile/explain</code> (viewer) with the <code>subject</code>,{" "}
+                  <code>source</code> and <code>tier</code> of a stored profile: prose, and draft
+                  blocking rules to review
+                </td>
+                <td>
+                  <code>409</code> with the reason
+                </td>
+              </tr>
+              <tr>
+                <td>Can this golden record be filled in or tidied?</td>
+                <td>
+                  <code>POST …/golden-records/{"{entity_id}"}/enrich</code> (steward): suggested
+                  values for its fields; apply one you accept as an override
+                </td>
+                <td>
+                  <code>409</code> with the reason
+                </td>
+              </tr>
+            </tbody>
+          </table>
+          <CodeExample label="Ask about one pair">{`curl --fail-with-body -X POST \
+  "$ER_API_ORIGIN/v1/orgs/$ER_ORG/datasets/$ER_DATASET/reviews/$ER_REVIEW_ID/recommend" \
+  -H "Authorization: Bearer $ER_API_KEY"`}</CodeExample>
+          <p>
+            Each call is metered against your organization. If your organization uses its own model
+            key, calls through <code>api.dupezero.com</code> use it. Without any key, the operations
+            that need one answer <code>503</code> and say why.
+          </p>
+        </section>
         <section id="integrations">
           <h2>Connect the systems you use</h2>
           <p>
@@ -626,10 +741,49 @@ curl --fail-with-body -X POST "$ER_API_ORIGIN/v1/orgs/$ER_ORG/datasets/$ER_DATAS
             contracts where supported.
           </p>
           <p>
-            <strong>ZoomInfo:</strong> the landing-page example shows a proposed custom integration
-            on both sides of the flow. This repository does not contain a verified ZoomInfo
-            connector. Read access, permitted write operations, field mappings, and account
-            entitlements must be established before promising a working read or write path.
+            <strong>Custom integrations:</strong> the landing-page example shows Google Sheets,
+            SFTP, Shopify, HubSpot and ZoomInfo as custom integrations, scoped and built with you.
+            None is a ready connector. Read access, permitted write operations, field mappings, and
+            account entitlements are established per customer before a read or write path is
+            promised.
+          </p>
+          <h3>Amazon S3 connections</h3>
+          <p>
+            An S3 connection reads deliveries from a bucket in your AWS account, sends results to
+            one, or both. DupeZero holds no access key for it. It assumes a role you create, with an
+            external ID it generates. Create the connection with the bucket, prefix, region and role
+            ARN; the response&apos;s <code>settings.external_id</code> is that ID. DupeZero always
+            generates it: a request that supplies <code>settings.external_id</code>, on create or on
+            a patch, is refused with a 422, and the ID never changes for the life of the connection.
+            Then read <code>GET /v1/orgs/&#123;org&#125;/connections/aws-principal</code> for the
+            principal to trust, give the role the trust policy below, and test the connection with{" "}
+            <code>POST /v1/orgs/&#123;org&#125;/connections/&#123;id&#125;/test</code>.
+          </p>
+          <CodeExample label="The role's trust policy">{`{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Principal": { "AWS": "<principal>" },
+      "Action": "sts:AssumeRole",
+      "Condition": {
+        "StringEquals": { "sts:ExternalId": "<the connection's external_id>" },
+        "ArnLike": { "aws:PrincipalArn": "<principal_arn_like>" }
+      }
+    }
+  ]
+}`}</CodeExample>
+          <p>
+            <code>principal</code> is DupeZero&apos;s AWS account, and{" "}
+            <code>principal_arn_like</code> narrows it to the roles of the environment serving your
+            organization. The external ID belongs to one connection, so a role that names another
+            connection&apos;s ID refuses this one, and its test fails with STS&apos;s reason. Give
+            the role only what the connection carries: <code>s3:ListBucket</code> on the bucket (the
+            test lists the prefix), <code>s3:GetObject</code> under the prefix to read deliveries,
+            and <code>s3:GetObject</code>, <code>s3:PutObject</code> and{" "}
+            <code>s3:DeleteObject</code> under it to receive results, which are staged and then
+            copied into place. A 503 from the principal route means the deployment is not set up to
+            assume a role in your account.
           </p>
           <p>
             Webhook registration and delivery operations appear in the reference. Confirm configured
@@ -670,7 +824,7 @@ Content-Type: application/json
                 ],
                 [
                   "402",
-                  "The organization reached its record allowance; deliveries resume once it is raised.",
+                  "The delivery would take the organization past its record allowance; send fewer records, or deliveries resume once it is raised.",
                 ],
                 ["413", "Reduce the delivery size to the configured cap."],
                 ["422", "Correct the request, configuration, or cursor."],
@@ -698,10 +852,10 @@ Content-Type: application/json
             replacement.
           </p>
           <p>
-            The generated OpenAPI schemas do not yet provide complete operation coverage or a
-            production compatibility guarantee. Pin your client to the deployed version and test the
-            complete workflow against that environment. No live-request console runs from this
-            public page.
+            The OpenAPI document declares every public operation and its error statuses, and a
+            release that would break the deployed contract is refused. Even so, pin your client to
+            the deployed version and test the complete workflow against that environment. No
+            live-request console runs from this public page.
           </p>
         </section>
         <section id="usage">
@@ -714,8 +868,8 @@ Content-Type: application/json
           <p>
             Pricing is based only on the total records you connect, added together across every
             system, in tiers set out on the pricing page. It does not depend on the number of
-            systems, connectors, orgs or users, or on how many runs you do. Records in free sandbox
-            or test environments do not count.
+            systems, connectors, orgs or users, or on how many runs you do. Every dataset in an
+            organization counts, test data included.
           </p>
           <h3>How usage is measured</h3>
           <p>
@@ -728,11 +882,24 @@ Content-Type: application/json
             dataset’s share, the allowance and what remains.
           </p>
           <p>
-            Each organization has a record allowance from its plan. Once the total reaches it, new
-            deliveries — JSON pushes, file imports and uploads — are refused with{" "}
-            <strong>402</strong> and a <code>detail</code> naming the total and the allowance.
-            Nothing else stops: reads, reviews, corrections and exports continue, and data already
-            accepted keeps resolving. Raising the allowance restores deliveries at once.
+            Each organization has a record allowance from its plan and, outside the free plan, a
+            soft buffer of 10% above it. Past the allowance, deliveries are still accepted and the
+            usage read reports <code>over_allowance</code> and the <code>limit</code> where refusals
+            start. A delivery that would take the total past that limit is refused whole, and
+            nothing is queued: a JSON push, a file import or a completed upload with{" "}
+            <strong>402</strong> and a <code>detail</code> naming the total, what the delivery would
+            add and the limit; an S3 object stays in its bucket until there is room; a Salesforce
+            extract fails with the same reason. A delivery is judged by the records it would add,
+            counting those in deliveries accepted but not yet run: a record the dataset already
+            holds, or one already on its way, counts once however often it is re-delivered. Nothing
+            else stops: reads, reviews, corrections and exports continue, and data already accepted
+            keeps resolving. Raising the allowance restores deliveries at once.
+          </p>
+          <p>
+            The free plan has no buffer. A workspace on it holds {FREE_PLAN_RECORDS} records, its{" "}
+            <code>limit</code> is its allowance, and a delivery that would take it past{" "}
+            {FREE_PLAN_RECORDS} — its first included — is refused with a <strong>402</strong> that
+            names the plan and how to upgrade.
           </p>
           <p>
             The web application’s usage panel meters AI calls and token units; those counts are not

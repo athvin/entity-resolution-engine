@@ -88,8 +88,11 @@ be grouped, filtered by target, or joined to a trace.
 - `er-obs/src/init.rs`
 - `er-obs/src/otlp.rs`
 - `er-obs/src/propagate.rs`
+- `er-server/src/ai_review.rs`
 - `er-server/src/contact.rs`
 - `er-server/src/cost_roll.rs`
+- `er-server/src/dags/control/ai_review.rs`
+- `er-server/src/dags/control/delivery.rs`
 - `er-server/src/dags/control/mod.rs`
 - `er-server/src/dags/tasks.rs`
 - `er-server/src/dispatcher.rs`
@@ -106,8 +109,11 @@ be grouped, filtered by target, or joined to a trace.
 - `er-server/src/ops.rs`
 - `er-server/src/pg.rs`
 - `er-server/src/remote_attempts.rs`
+- `er-server/src/result_delivery.rs`
 - `er-server/src/satoken.rs`
 - `er-server/src/shutdown.rs`
+- `er-server/src/source_analysis.rs`
+- `er-server/src/survivorship_suggest.rs`
 - `er-server/src/telemetry.rs`
 - `er-span/src/lib.rs`
 

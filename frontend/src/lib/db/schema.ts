@@ -3,6 +3,7 @@ import {
   customType,
   doublePrecision,
   index,
+  integer,
   jsonb,
   pgSchema,
   primaryKey,
@@ -20,6 +21,14 @@ export const erweb = pgSchema("erweb");
 
 export const roleEnum = erweb.enum("org_role", ["viewer", "steward", "admin"]);
 
+/** Why a user is a super admin (#1398). `manual` is a grant made by hand — the
+ * operator script, every super admin that predates this column (backfilled by
+ * migration 0010). `google_domain` is the automatic grant to a verified Google
+ * account in the staff domain (#1401), and only that kind is ever revoked
+ * automatically. NULL on a super admin reads as `manual`: the safe default is the
+ * one that never removes access by itself. */
+export const superAdminSourceEnum = erweb.enum("super_admin_source", ["manual", "google_domain"]);
+
 // Nullability is left to each column's own `.notNull()` rather than pinned here.
 // `org_credentials` always has a sealed key so both of its columns declare it;
 // `org_ai_settings` holds one only when the tenant brought a key, and pinning
@@ -36,13 +45,54 @@ export const users = erweb.table(
   {
     id: text("id").primaryKey(),
     email: text("email").notNull(),
-    passwordHash: text("password_hash").notNull(),
+    /** NULL for a user who signed up with Google and never set a password
+     * (#1398). Password login treats it exactly as a wrong password, reset never
+     * mints a token for it, and a password change is refused. */
+    passwordHash: text("password_hash"),
     displayName: text("display_name").notNull(),
     isSuperAdmin: boolean("is_super_admin").notNull().default(false),
+    superAdminSource: superAdminSourceEnum("super_admin_source"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     disabledAt: timestamp("disabled_at", { withTimezone: true }),
+    /** When a self-serve founder accepted the terms (#1402). NULL for everyone
+     * invited or provisioned by an operator. */
+    termsAcceptedAt: timestamp("terms_accepted_at", { withTimezone: true }),
   },
   (table) => [uniqueIndex("users_email_lower_idx").on(table.email)],
+);
+
+/**
+ * "This identity-provider account is that user" (#1398, frontend-design §2.4).
+ *
+ * Keyed on the provider's stable subject — Google's `sub` — and **never** on an
+ * email address: an address can change hands, and matching on it is the
+ * account-takeover vector. The email and hosted domain are recorded as they
+ * were at link time, for audit and support only; nothing authenticates on them.
+ *
+ * A user may hold several identities, and a subject belongs to exactly one user
+ * (the unique index). Deleting the user deletes its identities.
+ */
+export const identities = erweb.table(
+  "identities",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    /** `google` only, for now. */
+    provider: text("provider").notNull(),
+    /** The provider's stable account id (Google `sub`). Never an email. */
+    subject: text("subject").notNull(),
+    emailAtLink: text("email_at_link").notNull(),
+    /** Google's `hd` claim at link time; NULL for a consumer (gmail.com) account. */
+    hdAtLink: text("hd_at_link"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    lastLoginAt: timestamp("last_login_at", { withTimezone: true }),
+  },
+  (table) => [
+    uniqueIndex("identities_provider_subject_idx").on(table.provider, table.subject),
+    index("identities_user_idx").on(table.userId),
+  ],
 );
 
 export const sessions = erweb.table(
@@ -56,6 +106,10 @@ export const sessions = erweb.table(
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     lastSeenAt: timestamp("last_seen_at", { withTimezone: true }).notNull().defaultNow(),
     expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    /** The expiry never slides (#1401). Set on a session a `google_domain`
+     * super admin rides, so it dies a fixed time after it was created however
+     * active it is — Google does not tell us when someone leaves. */
+    absoluteExpiry: boolean("absolute_expiry").notNull().default(false),
     // Impersonation state lives on the session row so it is enforced on every
     // proxied request, not just at render time (design doc §2.3).
     impersonatingOrg: text("impersonating_org"),
@@ -83,6 +137,39 @@ export const orgMembers = erweb.table(
     primaryKey({ columns: [table.userId, table.org] }),
     index("org_members_org_idx").on(table.org),
   ],
+);
+
+/** Which first-run tour a membership is offered (#1404): the founder's "build
+ * it" (#1406) or the member's "find your way" (#1407). */
+export const tourKindEnum = erweb.enum("tour_kind", ["founder", "member"]);
+
+/**
+ * First-run state, per user per workspace (#1404). "First time" is asked of a
+ * (user, org) pair: someone who founded Acme and is later invited to Globex is
+ * a first-timer in Globex. Written when a membership is created — by the
+ * founder path (`founder`) and by accepting an invite (`member`) — and never
+ * backfilled, so a membership from before this table is never offered a tour.
+ * Timestamps are the server's; `last_step` is the step a tour resumes at.
+ */
+export const userOnboarding = erweb.table(
+  "user_onboarding",
+  {
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    org: text("org").notNull(),
+    tourKind: tourKindEnum("tour_kind").notNull(),
+    /** The version of the tour this row was offered. Lower than the current
+     * one means the tour has changed since, and is offered once more. */
+    tourVersion: integer("tour_version").notNull(),
+    offeredAt: timestamp("offered_at", { withTimezone: true }),
+    startedAt: timestamp("started_at", { withTimezone: true }),
+    completedAt: timestamp("completed_at", { withTimezone: true }),
+    dismissedAt: timestamp("dismissed_at", { withTimezone: true }),
+    lastStep: text("last_step"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [primaryKey({ columns: [table.userId, table.org, table.tourKind] })],
 );
 
 /** Pending membership invitations. The user row is created at ACCEPT, not here:
@@ -126,14 +213,28 @@ export const passwordResets = erweb.table(
 
 /** Every org provisioned or registered through the UI; the super-admin directory joins
  * this with erserver's GET /v1/orgs. */
-export const orgsRegistry = erweb.table("orgs_registry", {
-  org: text("org").primaryKey(),
-  displayName: text("display_name").notNull(),
-  provisionedByUser: text("provisioned_by_user"),
-  provisionJobId: text("provision_job_id"),
-  registeredAt: timestamp("registered_at", { withTimezone: true }).notNull().defaultNow(),
-  notes: text("notes"),
-});
+export const orgsRegistry = erweb.table(
+  "orgs_registry",
+  {
+    org: text("org").primaryKey(),
+    displayName: text("display_name").notNull(),
+    provisionedByUser: text("provisioned_by_user"),
+    provisionJobId: text("provision_job_id"),
+    registeredAt: timestamp("registered_at", { withTimezone: true }).notNull().defaultNow(),
+    notes: text("notes"),
+    /** Self-serve signup (#1402): the Google `sub` that founded this workspace.
+     * NULL for every workspace an operator provisioned. Unique, which is what
+     * holds "one self-serve workspace per person" against concurrent submits. */
+    foundedBySubject: text("founded_by_subject"),
+    /** What the founder chose to resolve: `person` or `account`. */
+    foundedEntityType: text("founded_entity_type"),
+    /** Self-serve provisioning's own state: `provisioning` until every step is
+     * done, `failed` when one did not finish (and "Try again" re-runs them),
+     * `ready` after. NULL for operator-provisioned workspaces. */
+    provisionState: text("provision_state"),
+  },
+  (table) => [uniqueIndex("orgs_registry_founded_by_subject_idx").on(table.foundedBySubject)],
+);
 
 /** AES-256-GCM-encrypted erserver API keys the BFF mints per org and role.
  * The one-time admin key from provisioning is displayed once and never stored. */

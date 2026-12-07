@@ -32,6 +32,16 @@ export async function POST(request: Request): Promise<NextResponse> {
       .where(eq(schema.users.id, identity.user.id))
       .limit(1);
     const current = rows[0];
+    // A Google-only account has no password to change, and setting a FIRST
+    // password is a different operation this route does not offer (#1398).
+    // The caller is signed in as that account, so saying so leaks nothing.
+    if (current && current.passwordHash === null) {
+      throw new BffFailure(
+        409,
+        "conflict",
+        "this account signs in with Google and has no password to change",
+      );
+    }
     if (!current || !(await verifyPassword(current.passwordHash, parsed.data.current_password))) {
       throw new BffFailure(403, "forbidden", "that is not your current password");
     }

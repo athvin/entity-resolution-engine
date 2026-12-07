@@ -122,16 +122,23 @@ Production placement, AWS identity and cross-dataset qualification are separate
 
 Run `make check-duckfleet-task` to build the pinned upstream revision and repeat
 that proof. Recorded `duckfleet-task-evidence.json` evidence identifies the
-source and actual worker image. It records 4 golden records, 16 lineage rows,
-3 matching scores and 10 correlated remote statements (the tenth is the publication receipt).
+source and actual worker image. It records 4 golden records, 16 lineage rows and
+3 matching scores. At `d3a2ec72` upstream history returns 26 statements correlated
+to the golden attempt: the two catalog lookups, `BEGIN`, both temp-table builds,
+the 14 override updates, both drop/create pairs, the commit message, `COMMIT` and
+the snapshot read. #1169 recorded 10 at `778dbe02`. The test asserts at least 8,
+each carrying its job, task and attempt.
 
 A separate controlled external-I/O statement (`deadline` in the evidence,
-re-measured at `778dbe02` on DuckDB 2.0.1) completed in 65.221 seconds under a
+measured at `778dbe02` on DuckDB 2.0.1) completed in 65.221 seconds under a
 120-second deadline; 601 seconds was refused. Under a one-second deadline the
-same I/O settled `timed_out` after 65.175 seconds, so external I/O observes
-cancellation late. Reproduce it with upstream `scripts/test-long-deadline.py
---image er-duckfleet-task-<rev12>:proof` (the image `make check-duckfleet-task`
-builds), using Python with PyArrow installed.
+same I/O settled `timed_out` after 65.175 seconds, so external I/O observed
+cancellation late. **It cannot be repeated at `d3a2ec72`.** Worker SQL may no
+longer read an external URL, and upstream's own
+`bash scripts/ops.sh test-long-deadline --image er-duckfleet-task-<rev12>:proof --output <file>`
+(the Rust port of the old Python script, athvin/duck-fleet@4593fb9) fails at that
+revision on exactly that refusal (athvin/duck-fleet#375). Statement-deadline admission above 60 seconds
+still passes in the compatibility probe.
 
 ## DuckDB 2.0.1 requalification
 
@@ -139,4 +146,5 @@ builds), using Python with PyArrow installed.
 sides on DuckDB 2.0.1 and DuckLake 1.0. Embedded/remote results and the rerun
 match, writer exclusion and undersized-capacity refusal hold, and both COMMIT
 faults reconcile as documented. The evidence is a qualified account golden-task
-envelope, not proof that every other task is supported remotely.
+envelope, not proof that every other task is supported remotely. #1553 reran
+it at `d3a2ec72` with every check passing and no change to ER's task code.

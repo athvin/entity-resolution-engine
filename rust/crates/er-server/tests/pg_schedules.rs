@@ -1,6 +1,8 @@
 //! Schedules CRUD over the real Postgres backend (behind `ER_TEST_PG_DSN`):
 //! create (kind + cron validation), list, enable/disable (config-owned refuse),
-//! delete, and the admin role boundary — through the HTTP surface. Run with e.g.
+//! delete, and the admin role boundary — through the HTTP surface — and (#1648)
+//! that the list says what each Salesforce pull pulls without ever serving a
+//! stored key no job reads. Run with e.g.
 //!   ER_TEST_PG_DSN='host=localhost port=5433 user=er password=er dbname=er' \
 //!     cargo test -p er-server --test pg_schedules
 
@@ -169,6 +171,7 @@ async fn schedules_crud_and_role_boundary() {
         .unwrap();
     assert_eq!(resp.status(), StatusCode::OK);
     let resp = app
+        .clone()
         .oneshot(req(
             "POST",
             "/v1/orgs/acme/datasets/default/schedules",
@@ -178,4 +181,81 @@ async fn schedules_crud_and_role_boundary() {
         .await
         .unwrap();
     assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+
+    // #1648: two Salesforce pulls on one dataset read differently, because
+    // the list says what each pulls. The params are served through the
+    // kind's allowlist: a key no job reads — here a secret an admin stored
+    // where it does not belong — never reaches a viewer.
+    for (object, extra) in [
+        ("Account", serde_json::json!({})),
+        ("Contact", serde_json::json!({ "client_secret": "hunter2" })),
+    ] {
+        let mut params = serde_json::json!({
+            "connection_id": "01jmconn000000000000000001",
+            "object": object,
+            "source": "crm",
+            "mode": "incremental",
+        });
+        params
+            .as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        let resp = app
+            .clone()
+            .oneshot(req(
+                "POST",
+                "/v1/orgs/acme/datasets/default/schedules",
+                "op-secret",
+                Body::from(
+                    serde_json::json!({ "kind": "extract", "cron": "0 2 * * *", "params": params })
+                        .to_string(),
+                ),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::CREATED, "{object}");
+    }
+    let resp = app
+        .oneshot(req(
+            "GET",
+            "/v1/orgs/acme/datasets/default/schedules",
+            &viewer_key,
+            Body::empty(),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let list = json_body(resp).await;
+    let pulls: Vec<&serde_json::Value> = list
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|s| s["kind"] == "extract")
+        .collect();
+    assert_eq!(pulls.len(), 2, "{list}");
+    let objects: Vec<&str> = pulls
+        .iter()
+        .map(|s| s["params"]["object"].as_str().unwrap())
+        .collect();
+    assert_eq!(objects, ["Account", "Contact"], "oldest first: {list}");
+    for pull in &pulls {
+        assert_eq!(pull["params"]["source"], "crm", "{pull}");
+        assert_eq!(
+            pull["params"]["connection_id"], "01jmconn000000000000000001",
+            "{pull}"
+        );
+        assert_eq!(pull["params"]["mode"], "incremental", "{pull}");
+    }
+    assert!(
+        !list.to_string().contains("hunter2") && !list.to_string().contains("client_secret"),
+        "a stored key no job reads must not be served: {list}"
+    );
+    // Every row carries params, even a kind whose job reads none.
+    assert!(
+        list.as_array()
+            .unwrap()
+            .iter()
+            .all(|s| s["params"].is_object()),
+        "{list}"
+    );
 }

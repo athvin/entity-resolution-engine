@@ -11,7 +11,9 @@ import { Label } from "@/components/ui/label";
 import { PageHeader } from "@/components/ui/page-header";
 import { BffRequestError } from "@/lib/api/client";
 import { ProvisionMark, useProvisionWatched } from "@/components/shell/provision-mark";
-import { useCreateDataset, useDataset, type EntityType } from "@/lib/query/datasets";
+import { goldenRecordLabel } from "@/lib/domain/grain";
+import { useCreateDataset, useDataset, useDatasets, type EntityType } from "@/lib/query/datasets";
+import { SAMPLE_DATASET } from "@/lib/domain/sample-dataset";
 import { cn } from "@/lib/utils";
 
 const ENTITY_TYPES: { value: EntityType; label: string; blurb: string }[] = [
@@ -46,6 +48,7 @@ function Provisioning({ org, name }: { org: string; name: string }) {
     <div
       className="mx-auto flex w-full max-w-lg min-w-0 flex-col gap-4"
       data-testid="dataset-provisioning"
+      data-tour="new-dataset"
     >
       <Card>
         <CardHeader>
@@ -53,6 +56,11 @@ function Provisioning({ org, name }: { org: string; name: string }) {
             {name}
             <ProvisionMark state={state} watched={watched} />
           </CardTitle>
+          {dataset.data && (
+            <p className="text-muted-foreground text-xs" data-testid="dataset-grain">
+              {goldenRecordLabel(dataset.data.entity_type)}
+            </p>
+          )}
           {/* Muted text moves rather than fades (Trap 3). */}
           <CardDescription key={state} className={cn(watched && "motion-safe:animate-rise-in")}>
             {state === "provisioning"
@@ -65,7 +73,7 @@ function Provisioning({ org, name }: { org: string; name: string }) {
       </Card>
       {state === "active" && (
         <div className={cn("flex flex-wrap gap-2", watched && "motion-safe:animate-rise-in")}>
-          <Button asChild data-testid="add-first-source">
+          <Button asChild data-testid="add-first-source" data-tour="add-first-source">
             <Link href={`/${org}/${name}/sources/new`}>Add a source</Link>
           </Button>
           <Button variant="outline" asChild data-testid="open-new-dataset">
@@ -88,8 +96,19 @@ function Provisioning({ org, name }: { org: string; name: string }) {
  * which publish and model activation enforce agreement with from then on. So
  * both are stated plainly rather than buried behind defaults.
  */
-export function NewDatasetWizard({ org }: { org: string }) {
+export function NewDatasetWizard({
+  org,
+  suggestSample = false,
+}: {
+  org: string;
+  /** The founder tour (#1406): suggest the sample dataset, of the kind of
+   * records the founder chose at signup (their first dataset's). */
+  suggestSample?: boolean | undefined;
+}) {
   const create = useCreateDataset(org);
+  const datasets = useDatasets(org);
+  const signupType: EntityType =
+    datasets.data?.find((dataset) => dataset.name === "default")?.entity_type ?? "person";
   const [error, setError] = useState<string | null>(null);
   const [created, setCreated] = useState<string | null>(null);
 
@@ -99,6 +118,7 @@ export function NewDatasetWizard({ org }: { org: string }) {
     <div
       className="mx-auto flex w-full max-w-lg min-w-0 flex-col gap-4"
       data-testid="new-dataset-form"
+      data-tour="new-dataset"
     >
       <div>
         <Link
@@ -135,6 +155,9 @@ export function NewDatasetWizard({ org }: { org: string }) {
               // `exactOptionalPropertyTypes`, so an explicitly-undefined
               // optional field is a type error, not an omitted one.
               ...(displayName === "" ? {} : { display_name: displayName }),
+              // The tour's sample, kept out of the allowance (#1787) — only
+              // under the name the tour suggested.
+              ...(suggestSample && name === SAMPLE_DATASET ? { sample: true as const } : {}),
             },
             {
               onSuccess: (result) => {
@@ -159,6 +182,7 @@ export function NewDatasetWizard({ org }: { org: string }) {
             title="lowercase letters, digits, - and _"
             required
             data-testid="dataset-name"
+            {...(suggestSample ? { defaultValue: SAMPLE_DATASET } : {})}
           />
           <p className="text-muted-foreground text-xs">
             Used in the address bar: <span className="font-mono">/{org}/&lt;name&gt;</span>. It
@@ -167,10 +191,17 @@ export function NewDatasetWizard({ org }: { org: string }) {
         </div>
         <div className="grid gap-2">
           <Label htmlFor="display_name">Label (optional)</Label>
-          <Input id="display_name" name="display_name" placeholder="Accounts — EMEA" />
+          <Input
+            id="display_name"
+            name="display_name"
+            placeholder="Accounts — EMEA"
+            {...(suggestSample ? { defaultValue: "Meridian sample" } : {})}
+          />
           <p className="text-muted-foreground text-xs">Shown in the switcher. Editable later.</p>
         </div>
-        <fieldset className="grid gap-2">
+        {/* Keyed by the suggestion, so the founder's choice is checked once
+            their first dataset has been read. */}
+        <fieldset className="grid gap-2" key={suggestSample ? signupType : "chosen"}>
           <legend className="mb-2 text-sm font-medium">What does it resolve?</legend>
           <div className="grid gap-2">
             {ENTITY_TYPES.map((option, index) => (
@@ -182,7 +213,7 @@ export function NewDatasetWizard({ org }: { org: string }) {
                   type="radio"
                   name="entity_type"
                   value={option.value}
-                  defaultChecked={index === 0}
+                  defaultChecked={suggestSample ? option.value === signupType : index === 0}
                   // Without this the control renders in the browser's own
                   // accent, a blue that is not the brand's and that no
                   // palette lint can see. Selection takes the brand token.
@@ -192,12 +223,23 @@ export function NewDatasetWizard({ org }: { org: string }) {
                 <span>
                   <span className="block text-sm font-medium">{option.label}</span>
                   <span className="text-muted-foreground block text-xs">{option.blurb}</span>
+                  {/* The grain, said where it is chosen (#1612): what one
+                      golden record will be, and so what every source must
+                      deliver one row of. */}
+                  <span
+                    className="text-brand-ink mt-1 block font-mono text-[11px]"
+                    data-testid={`grain-${option.value}`}
+                  >
+                    {goldenRecordLabel(option.value)}
+                  </span>
                 </span>
               </label>
             ))}
           </div>
           <p className="text-muted-foreground text-xs">
-            Fixed at creation: the published config and every model must agree with it.
+            This is the dataset&apos;s grain, fixed at creation. Every source is checked against it
+            — one row per entity, a record key that names one row — and the published config and
+            every model must agree with it.
           </p>
         </fieldset>
         {error && (

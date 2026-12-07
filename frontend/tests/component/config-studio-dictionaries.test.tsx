@@ -19,14 +19,50 @@ vi.mock("@/lib/query/config", () => ({
   }),
   useConfigVersions: () => ({ data: [], isPending: false }),
   useConfigVersion: () => ({}),
-  useScoreSample: () => ({ data: [], isPending: false }),
   useCreateDraft: () => ({ isPending: false }),
   usePublish: () => ({ isPending: false }),
+}));
+vi.mock("@/lib/query/distributions", () => ({
+  useDistributions: () => ({ data: undefined, isPending: false }),
+}));
+vi.mock("@/lib/query/blocking", () => ({
+  useBlockingEstimate: () => ({ data: undefined, isPending: false, isError: false, error: null }),
 }));
 vi.mock("@/lib/query/config-ai", () => ({
   useDraftFromProse: () => ({ isPending: false }),
   useExplainRule: () => ({ isPending: false }),
   useStarterConfig: () => ({ isPending: false }),
+}));
+// The survivorship preview (#1616) is its own query, answered elsewhere.
+vi.mock("@/lib/query/survivorship-preview", () => ({
+  useSurvivorshipPreview: () => ({ data: undefined, isFetching: false, error: null }),
+}));
+// The builder's source analysis (#1698) is a mutation nobody asks for here.
+vi.mock("@/lib/query/source-analysis", () => ({
+  useSourceAnalysis: () => ({
+    data: undefined,
+    isPending: false,
+    isError: false,
+    error: null,
+    mutate: () => undefined,
+  }),
+}));
+// The transform builder (#1615) reads its own queries, answered elsewhere.
+vi.mock("@/lib/query/transform-preview", () => ({
+  useTransformPreview: () => ({ data: undefined, isFetching: false, error: null }),
+}));
+vi.mock("@/lib/query/profile", () => ({
+  useProfile: () => ({ data: undefined, isPending: false }),
+  isProfiled: () => false,
+}));
+// The survivorship suggestion (#1617) is a mutation nobody asks for here.
+vi.mock("@/lib/query/survivorship-suggest", () => ({
+  useSurvivorshipSuggestion: () => ({
+    data: undefined,
+    isPending: false,
+    error: null,
+    mutate: () => undefined,
+  }),
 }));
 vi.mock("@/lib/query/promote", () => ({
   promotableOrgs: () => [],

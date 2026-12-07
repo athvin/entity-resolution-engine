@@ -31,6 +31,21 @@ class Cutover:
         if self.group and not self.url.startswith('https://'):
             raise ValueError('ALB cutover requires an HTTPS PUBLIC_HEALTH_URL')
 
+    def probe_mark(self, phase):
+        """Mark a phase on the deploy probe (#1578), at the selector change itself.
+
+        Only when deploy.yml launched one (DEPLOY_PROBE_ID), and never able to
+        fail the cutover: deploy-probe.sh runs soft under deploy.yml and records
+        a missed mark for its verdict step instead.
+        """
+        if not self.env.get('DEPLOY_PROBE_ID'):
+            return
+        try:
+            subprocess.run(['bash', str(Path(__file__).with_name('deploy-probe.sh')), 'mark', phase],
+                           check=False, timeout=60)
+        except (OSError, subprocess.SubprocessError) as error:
+            print(f'::warning::deploy probe mark {phase} not made: {error}', flush=True)
+
     def kube(self, *args):
         return json.loads(command(['kubectl', '-n', self.namespace, *args, '-o', 'json']))
 
@@ -144,6 +159,7 @@ class Cutover:
             if self.group:
                 self.upgrade(self.live, overlap=True)
                 self.wait_healthy(old_ips | new_ips)
+            self.probe_mark('flip')
             self.upgrade(self.target)
             if self.selected_color() != self.target:
                 raise RuntimeError('Service did not select the replacement colour')
@@ -156,6 +172,7 @@ class Cutover:
                 if self.group:
                     self.upgrade(self.live, overlap=True)
                     self.wait_healthy(old_ips)
+                self.probe_mark('flip-back')
                 self.upgrade(self.live)
                 if self.selected_color() != self.live:
                     raise RuntimeError('rollback Service selector did not converge')

@@ -1,0 +1,8 @@
+kind: statement
+operation: read
+mode: full
+description: "One active binding, scoped by dataset: another dataset's binding id reads as absent, which the handler turns into a 404."
+params:
+  - { name: dataset_id, type: varchar }
+  - { name: binding_id, type: varchar }
+returns: entity

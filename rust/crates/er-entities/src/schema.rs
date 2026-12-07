@@ -52,6 +52,7 @@ $fn$;"#,
   state text NOT NULL DEFAULT 'active' CHECK (state IN ('provisioning', 'active', 'suspended', 'purging')),
   max_concurrent_jobs bigint,
   record_allowance bigint,
+  plan text CHECK (plan IN ('free')),
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY (id),
@@ -79,6 +80,28 @@ BEGIN
   END IF;
 END
 $er$;
+DO $er$
+DECLARE added name;
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint c
+    JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1]
+    WHERE c.conrelid = 'public.orgs'::regclass AND c.contype = 'c'
+      AND cardinality(c.conkey) = 1 AND a.attname = 'plan'
+  ) THEN
+    ALTER TABLE public.orgs ADD CHECK (plan IN ('free')) NOT VALID;
+    SELECT c.conname INTO added FROM pg_constraint c
+    JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1]
+    WHERE c.conrelid = 'public.orgs'::regclass AND c.contype = 'c'
+      AND cardinality(c.conkey) = 1 AND a.attname = 'plan';
+    BEGIN
+      EXECUTE format('ALTER TABLE public.%I VALIDATE CONSTRAINT %I', 'orgs', added);
+    EXCEPTION WHEN check_violation OR foreign_key_violation THEN
+      RAISE WARNING 'constraint % on public.orgs enforces new writes only: existing rows violate it', added;
+    END;
+  END IF;
+END
+$er$;
 CREATE TABLE IF NOT EXISTS public.orgs_history (
   history_id bigserial NOT NULL,
   row_id text NOT NULL,
@@ -94,6 +117,355 @@ CREATE INDEX IF NOT EXISTS orgs_history_changed_at ON public.orgs_history (chang
 CREATE OR REPLACE TRIGGER er_history_orgs
   AFTER INSERT OR UPDATE OR DELETE ON public.orgs
   FOR EACH ROW EXECUTE FUNCTION public.er_history('orgs_history');"#,
+    r#"CREATE TABLE IF NOT EXISTS public.datasets (
+  id text NOT NULL,
+  org_id text NOT NULL REFERENCES orgs(id),
+  name text NOT NULL,
+  display_name text,
+  entity_type text NOT NULL DEFAULT 'person' CHECK (entity_type IN ('person', 'account')),
+  config_path text NOT NULL,
+  env jsonb NOT NULL DEFAULT '{}'::jsonb,
+  drop_root text,
+  s3_ingest_bucket text,
+  s3_ingest_prefix text,
+  active_config_version bigint,
+  state text NOT NULL DEFAULT 'active' CHECK (state IN ('provisioning', 'active', 'suspended', 'purging')),
+  sample boolean,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (id),
+  UNIQUE (org_id, name)
+);
+CREATE INDEX IF NOT EXISTS datasets_org_state ON public.datasets (org_id, state);
+DO $er$
+DECLARE added name;
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint c
+    JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1]
+    WHERE c.conrelid = 'public.datasets'::regclass AND c.contype = 'f'
+      AND cardinality(c.conkey) = 1 AND a.attname = 'org_id'
+  ) THEN
+    ALTER TABLE public.datasets ADD FOREIGN KEY (org_id) REFERENCES orgs(id) NOT VALID;
+    SELECT c.conname INTO added FROM pg_constraint c
+    JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1]
+    WHERE c.conrelid = 'public.datasets'::regclass AND c.contype = 'f'
+      AND cardinality(c.conkey) = 1 AND a.attname = 'org_id';
+    BEGIN
+      EXECUTE format('ALTER TABLE public.%I VALIDATE CONSTRAINT %I', 'datasets', added);
+    EXCEPTION WHEN check_violation OR foreign_key_violation THEN
+      RAISE WARNING 'constraint % on public.datasets enforces new writes only: existing rows violate it', added;
+    END;
+  END IF;
+END
+$er$;
+DO $er$
+DECLARE added name;
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint c
+    JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1]
+    WHERE c.conrelid = 'public.datasets'::regclass AND c.contype = 'c'
+      AND cardinality(c.conkey) = 1 AND a.attname = 'entity_type'
+  ) THEN
+    ALTER TABLE public.datasets ADD CHECK (entity_type IN ('person', 'account')) NOT VALID;
+    SELECT c.conname INTO added FROM pg_constraint c
+    JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1]
+    WHERE c.conrelid = 'public.datasets'::regclass AND c.contype = 'c'
+      AND cardinality(c.conkey) = 1 AND a.attname = 'entity_type';
+    BEGIN
+      EXECUTE format('ALTER TABLE public.%I VALIDATE CONSTRAINT %I', 'datasets', added);
+    EXCEPTION WHEN check_violation OR foreign_key_violation THEN
+      RAISE WARNING 'constraint % on public.datasets enforces new writes only: existing rows violate it', added;
+    END;
+  END IF;
+END
+$er$;
+DO $er$
+DECLARE added name;
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint c
+    JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1]
+    WHERE c.conrelid = 'public.datasets'::regclass AND c.contype = 'c'
+      AND cardinality(c.conkey) = 1 AND a.attname = 'state'
+  ) THEN
+    ALTER TABLE public.datasets ADD CHECK (state IN ('provisioning', 'active', 'suspended', 'purging')) NOT VALID;
+    SELECT c.conname INTO added FROM pg_constraint c
+    JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1]
+    WHERE c.conrelid = 'public.datasets'::regclass AND c.contype = 'c'
+      AND cardinality(c.conkey) = 1 AND a.attname = 'state';
+    BEGIN
+      EXECUTE format('ALTER TABLE public.%I VALIDATE CONSTRAINT %I', 'datasets', added);
+    EXCEPTION WHEN check_violation OR foreign_key_violation THEN
+      RAISE WARNING 'constraint % on public.datasets enforces new writes only: existing rows violate it', added;
+    END;
+  END IF;
+END
+$er$;
+CREATE TABLE IF NOT EXISTS public.datasets_history (
+  history_id bigserial NOT NULL,
+  row_id text NOT NULL,
+  op text NOT NULL CHECK (op IN ('insert', 'update', 'delete')),
+  changed_at timestamptz NOT NULL DEFAULT now(),
+  actor text NOT NULL,
+  old_row jsonb,
+  new_row jsonb,
+  PRIMARY KEY (history_id)
+);
+CREATE INDEX IF NOT EXISTS datasets_history_row_id ON public.datasets_history (row_id);
+CREATE INDEX IF NOT EXISTS datasets_history_changed_at ON public.datasets_history (changed_at);
+CREATE OR REPLACE TRIGGER er_history_datasets
+  AFTER INSERT OR UPDATE OR DELETE ON public.datasets
+  FOR EACH ROW EXECUTE FUNCTION public.er_history('datasets_history');"#,
+    r#"CREATE TABLE IF NOT EXISTS public.ai_adjudications (
+  id text NOT NULL,
+  org_id text NOT NULL REFERENCES orgs(id),
+  dataset_id text NOT NULL REFERENCES datasets(id),
+  job_id text NOT NULL,
+  run_id text,
+  review_id text NOT NULL,
+  rec_a_key text NOT NULL,
+  rec_b_key text NOT NULL,
+  match_probability double precision,
+  review_created_at timestamptz NOT NULL,
+  outcome text NOT NULL CHECK (outcome IN ('decided', 'left', 'abstained')),
+  verdict text CHECK (verdict IN ('match', 'no_match', 'skip')),
+  confidence double precision,
+  reasoning text,
+  abstention text CHECK (abstention IN ('refused', 'truncated', 'unusable', 'no_record')),
+  model text NOT NULL,
+  input_tokens bigint NOT NULL,
+  output_tokens bigint NOT NULL,
+  resolution text CHECK (resolution IN ('match', 'no_match')),
+  action_id text,
+  decided_by text,
+  overridden_by text,
+  overridden_at timestamptz,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (id),
+  UNIQUE (dataset_id, review_id)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS ai_adjudications_dataset_review ON public.ai_adjudications (dataset_id, review_id);
+CREATE INDEX IF NOT EXISTS ai_adjudications_dataset_cursor ON public.ai_adjudications (dataset_id, review_created_at, review_id);
+CREATE INDEX IF NOT EXISTS ai_adjudications_org ON public.ai_adjudications (org_id, dataset_id);
+DO $er$
+DECLARE added name;
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint c
+    JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1]
+    WHERE c.conrelid = 'public.ai_adjudications'::regclass AND c.contype = 'f'
+      AND cardinality(c.conkey) = 1 AND a.attname = 'org_id'
+  ) THEN
+    ALTER TABLE public.ai_adjudications ADD FOREIGN KEY (org_id) REFERENCES orgs(id) NOT VALID;
+    SELECT c.conname INTO added FROM pg_constraint c
+    JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1]
+    WHERE c.conrelid = 'public.ai_adjudications'::regclass AND c.contype = 'f'
+      AND cardinality(c.conkey) = 1 AND a.attname = 'org_id';
+    BEGIN
+      EXECUTE format('ALTER TABLE public.%I VALIDATE CONSTRAINT %I', 'ai_adjudications', added);
+    EXCEPTION WHEN check_violation OR foreign_key_violation THEN
+      RAISE WARNING 'constraint % on public.ai_adjudications enforces new writes only: existing rows violate it', added;
+    END;
+  END IF;
+END
+$er$;
+DO $er$
+DECLARE added name;
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint c
+    JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1]
+    WHERE c.conrelid = 'public.ai_adjudications'::regclass AND c.contype = 'f'
+      AND cardinality(c.conkey) = 1 AND a.attname = 'dataset_id'
+  ) THEN
+    ALTER TABLE public.ai_adjudications ADD FOREIGN KEY (dataset_id) REFERENCES datasets(id) NOT VALID;
+    SELECT c.conname INTO added FROM pg_constraint c
+    JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1]
+    WHERE c.conrelid = 'public.ai_adjudications'::regclass AND c.contype = 'f'
+      AND cardinality(c.conkey) = 1 AND a.attname = 'dataset_id';
+    BEGIN
+      EXECUTE format('ALTER TABLE public.%I VALIDATE CONSTRAINT %I', 'ai_adjudications', added);
+    EXCEPTION WHEN check_violation OR foreign_key_violation THEN
+      RAISE WARNING 'constraint % on public.ai_adjudications enforces new writes only: existing rows violate it', added;
+    END;
+  END IF;
+END
+$er$;
+DO $er$
+DECLARE added name;
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint c
+    JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1]
+    WHERE c.conrelid = 'public.ai_adjudications'::regclass AND c.contype = 'c'
+      AND cardinality(c.conkey) = 1 AND a.attname = 'outcome'
+  ) THEN
+    ALTER TABLE public.ai_adjudications ADD CHECK (outcome IN ('decided', 'left', 'abstained')) NOT VALID;
+    SELECT c.conname INTO added FROM pg_constraint c
+    JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1]
+    WHERE c.conrelid = 'public.ai_adjudications'::regclass AND c.contype = 'c'
+      AND cardinality(c.conkey) = 1 AND a.attname = 'outcome';
+    BEGIN
+      EXECUTE format('ALTER TABLE public.%I VALIDATE CONSTRAINT %I', 'ai_adjudications', added);
+    EXCEPTION WHEN check_violation OR foreign_key_violation THEN
+      RAISE WARNING 'constraint % on public.ai_adjudications enforces new writes only: existing rows violate it', added;
+    END;
+  END IF;
+END
+$er$;
+DO $er$
+DECLARE added name;
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint c
+    JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1]
+    WHERE c.conrelid = 'public.ai_adjudications'::regclass AND c.contype = 'c'
+      AND cardinality(c.conkey) = 1 AND a.attname = 'verdict'
+  ) THEN
+    ALTER TABLE public.ai_adjudications ADD CHECK (verdict IN ('match', 'no_match', 'skip')) NOT VALID;
+    SELECT c.conname INTO added FROM pg_constraint c
+    JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1]
+    WHERE c.conrelid = 'public.ai_adjudications'::regclass AND c.contype = 'c'
+      AND cardinality(c.conkey) = 1 AND a.attname = 'verdict';
+    BEGIN
+      EXECUTE format('ALTER TABLE public.%I VALIDATE CONSTRAINT %I', 'ai_adjudications', added);
+    EXCEPTION WHEN check_violation OR foreign_key_violation THEN
+      RAISE WARNING 'constraint % on public.ai_adjudications enforces new writes only: existing rows violate it', added;
+    END;
+  END IF;
+END
+$er$;
+DO $er$
+DECLARE added name;
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint c
+    JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1]
+    WHERE c.conrelid = 'public.ai_adjudications'::regclass AND c.contype = 'c'
+      AND cardinality(c.conkey) = 1 AND a.attname = 'abstention'
+  ) THEN
+    ALTER TABLE public.ai_adjudications ADD CHECK (abstention IN ('refused', 'truncated', 'unusable', 'no_record')) NOT VALID;
+    SELECT c.conname INTO added FROM pg_constraint c
+    JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1]
+    WHERE c.conrelid = 'public.ai_adjudications'::regclass AND c.contype = 'c'
+      AND cardinality(c.conkey) = 1 AND a.attname = 'abstention';
+    BEGIN
+      EXECUTE format('ALTER TABLE public.%I VALIDATE CONSTRAINT %I', 'ai_adjudications', added);
+    EXCEPTION WHEN check_violation OR foreign_key_violation THEN
+      RAISE WARNING 'constraint % on public.ai_adjudications enforces new writes only: existing rows violate it', added;
+    END;
+  END IF;
+END
+$er$;
+DO $er$
+DECLARE added name;
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint c
+    JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1]
+    WHERE c.conrelid = 'public.ai_adjudications'::regclass AND c.contype = 'c'
+      AND cardinality(c.conkey) = 1 AND a.attname = 'resolution'
+  ) THEN
+    ALTER TABLE public.ai_adjudications ADD CHECK (resolution IN ('match', 'no_match')) NOT VALID;
+    SELECT c.conname INTO added FROM pg_constraint c
+    JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1]
+    WHERE c.conrelid = 'public.ai_adjudications'::regclass AND c.contype = 'c'
+      AND cardinality(c.conkey) = 1 AND a.attname = 'resolution';
+    BEGIN
+      EXECUTE format('ALTER TABLE public.%I VALIDATE CONSTRAINT %I', 'ai_adjudications', added);
+    EXCEPTION WHEN check_violation OR foreign_key_violation THEN
+      RAISE WARNING 'constraint % on public.ai_adjudications enforces new writes only: existing rows violate it', added;
+    END;
+  END IF;
+END
+$er$;"#,
+    r#"CREATE TABLE IF NOT EXISTS public.ai_usage_records (
+  id text NOT NULL,
+  org_id text NOT NULL REFERENCES orgs(id),
+  dataset_id text NOT NULL REFERENCES datasets(id),
+  job_id text NOT NULL,
+  purpose text NOT NULL CHECK (purpose IN ('review_adjudicate', 'source_analysis', 'survivorship_suggest', 'config_explain', 'config_author', 'profile_narrative', 'enrich')),
+  model text NOT NULL,
+  calls bigint NOT NULL,
+  abstentions bigint NOT NULL,
+  input_tokens bigint NOT NULL,
+  output_tokens bigint NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (id),
+  UNIQUE (dataset_id, job_id, purpose, model)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS ai_usage_records_job_purpose_model ON public.ai_usage_records (dataset_id, job_id, purpose, model);
+CREATE INDEX IF NOT EXISTS ai_usage_records_org_recent ON public.ai_usage_records (org_id, created_at);
+DO $er$
+DECLARE added name;
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint c
+    JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1]
+    WHERE c.conrelid = 'public.ai_usage_records'::regclass AND c.contype = 'f'
+      AND cardinality(c.conkey) = 1 AND a.attname = 'org_id'
+  ) THEN
+    ALTER TABLE public.ai_usage_records ADD FOREIGN KEY (org_id) REFERENCES orgs(id) NOT VALID;
+    SELECT c.conname INTO added FROM pg_constraint c
+    JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1]
+    WHERE c.conrelid = 'public.ai_usage_records'::regclass AND c.contype = 'f'
+      AND cardinality(c.conkey) = 1 AND a.attname = 'org_id';
+    BEGIN
+      EXECUTE format('ALTER TABLE public.%I VALIDATE CONSTRAINT %I', 'ai_usage_records', added);
+    EXCEPTION WHEN check_violation OR foreign_key_violation THEN
+      RAISE WARNING 'constraint % on public.ai_usage_records enforces new writes only: existing rows violate it', added;
+    END;
+  END IF;
+END
+$er$;
+DO $er$
+DECLARE added name;
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint c
+    JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1]
+    WHERE c.conrelid = 'public.ai_usage_records'::regclass AND c.contype = 'f'
+      AND cardinality(c.conkey) = 1 AND a.attname = 'dataset_id'
+  ) THEN
+    ALTER TABLE public.ai_usage_records ADD FOREIGN KEY (dataset_id) REFERENCES datasets(id) NOT VALID;
+    SELECT c.conname INTO added FROM pg_constraint c
+    JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1]
+    WHERE c.conrelid = 'public.ai_usage_records'::regclass AND c.contype = 'f'
+      AND cardinality(c.conkey) = 1 AND a.attname = 'dataset_id';
+    BEGIN
+      EXECUTE format('ALTER TABLE public.%I VALIDATE CONSTRAINT %I', 'ai_usage_records', added);
+    EXCEPTION WHEN check_violation OR foreign_key_violation THEN
+      RAISE WARNING 'constraint % on public.ai_usage_records enforces new writes only: existing rows violate it', added;
+    END;
+  END IF;
+END
+$er$;
+DO $er$
+DECLARE added name;
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint c
+    JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1]
+    WHERE c.conrelid = 'public.ai_usage_records'::regclass AND c.contype = 'c'
+      AND cardinality(c.conkey) = 1 AND a.attname = 'purpose'
+  ) THEN
+    ALTER TABLE public.ai_usage_records ADD CHECK (purpose IN ('review_adjudicate', 'source_analysis', 'survivorship_suggest', 'config_explain', 'config_author', 'profile_narrative', 'enrich')) NOT VALID;
+    SELECT c.conname INTO added FROM pg_constraint c
+    JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1]
+    WHERE c.conrelid = 'public.ai_usage_records'::regclass AND c.contype = 'c'
+      AND cardinality(c.conkey) = 1 AND a.attname = 'purpose';
+    BEGIN
+      EXECUTE format('ALTER TABLE public.%I VALIDATE CONSTRAINT %I', 'ai_usage_records', added);
+    EXCEPTION WHEN check_violation OR foreign_key_violation THEN
+      RAISE WARNING 'constraint % on public.ai_usage_records enforces new writes only: existing rows violate it', added;
+    END;
+  END IF;
+END
+$er$;"#,
     r#"CREATE TABLE IF NOT EXISTS public.api_keys (
   id text NOT NULL,
   org_id text NOT NULL REFERENCES orgs(id),
@@ -213,106 +585,6 @@ BEGIN
   END IF;
 END
 $er$;"#,
-    r#"CREATE TABLE IF NOT EXISTS public.datasets (
-  id text NOT NULL,
-  org_id text NOT NULL REFERENCES orgs(id),
-  name text NOT NULL,
-  display_name text,
-  entity_type text NOT NULL DEFAULT 'person' CHECK (entity_type IN ('person', 'account')),
-  config_path text NOT NULL,
-  env jsonb NOT NULL DEFAULT '{}'::jsonb,
-  drop_root text,
-  s3_ingest_bucket text,
-  s3_ingest_prefix text,
-  active_config_version bigint,
-  state text NOT NULL DEFAULT 'active' CHECK (state IN ('provisioning', 'active', 'suspended', 'purging')),
-  created_at timestamptz NOT NULL DEFAULT now(),
-  updated_at timestamptz NOT NULL DEFAULT now(),
-  PRIMARY KEY (id),
-  UNIQUE (org_id, name)
-);
-CREATE INDEX IF NOT EXISTS datasets_org_state ON public.datasets (org_id, state);
-DO $er$
-DECLARE added name;
-BEGIN
-  IF NOT EXISTS (
-    SELECT 1 FROM pg_constraint c
-    JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1]
-    WHERE c.conrelid = 'public.datasets'::regclass AND c.contype = 'f'
-      AND cardinality(c.conkey) = 1 AND a.attname = 'org_id'
-  ) THEN
-    ALTER TABLE public.datasets ADD FOREIGN KEY (org_id) REFERENCES orgs(id) NOT VALID;
-    SELECT c.conname INTO added FROM pg_constraint c
-    JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1]
-    WHERE c.conrelid = 'public.datasets'::regclass AND c.contype = 'f'
-      AND cardinality(c.conkey) = 1 AND a.attname = 'org_id';
-    BEGIN
-      EXECUTE format('ALTER TABLE public.%I VALIDATE CONSTRAINT %I', 'datasets', added);
-    EXCEPTION WHEN check_violation OR foreign_key_violation THEN
-      RAISE WARNING 'constraint % on public.datasets enforces new writes only: existing rows violate it', added;
-    END;
-  END IF;
-END
-$er$;
-DO $er$
-DECLARE added name;
-BEGIN
-  IF NOT EXISTS (
-    SELECT 1 FROM pg_constraint c
-    JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1]
-    WHERE c.conrelid = 'public.datasets'::regclass AND c.contype = 'c'
-      AND cardinality(c.conkey) = 1 AND a.attname = 'entity_type'
-  ) THEN
-    ALTER TABLE public.datasets ADD CHECK (entity_type IN ('person', 'account')) NOT VALID;
-    SELECT c.conname INTO added FROM pg_constraint c
-    JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1]
-    WHERE c.conrelid = 'public.datasets'::regclass AND c.contype = 'c'
-      AND cardinality(c.conkey) = 1 AND a.attname = 'entity_type';
-    BEGIN
-      EXECUTE format('ALTER TABLE public.%I VALIDATE CONSTRAINT %I', 'datasets', added);
-    EXCEPTION WHEN check_violation OR foreign_key_violation THEN
-      RAISE WARNING 'constraint % on public.datasets enforces new writes only: existing rows violate it', added;
-    END;
-  END IF;
-END
-$er$;
-DO $er$
-DECLARE added name;
-BEGIN
-  IF NOT EXISTS (
-    SELECT 1 FROM pg_constraint c
-    JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1]
-    WHERE c.conrelid = 'public.datasets'::regclass AND c.contype = 'c'
-      AND cardinality(c.conkey) = 1 AND a.attname = 'state'
-  ) THEN
-    ALTER TABLE public.datasets ADD CHECK (state IN ('provisioning', 'active', 'suspended', 'purging')) NOT VALID;
-    SELECT c.conname INTO added FROM pg_constraint c
-    JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1]
-    WHERE c.conrelid = 'public.datasets'::regclass AND c.contype = 'c'
-      AND cardinality(c.conkey) = 1 AND a.attname = 'state';
-    BEGIN
-      EXECUTE format('ALTER TABLE public.%I VALIDATE CONSTRAINT %I', 'datasets', added);
-    EXCEPTION WHEN check_violation OR foreign_key_violation THEN
-      RAISE WARNING 'constraint % on public.datasets enforces new writes only: existing rows violate it', added;
-    END;
-  END IF;
-END
-$er$;
-CREATE TABLE IF NOT EXISTS public.datasets_history (
-  history_id bigserial NOT NULL,
-  row_id text NOT NULL,
-  op text NOT NULL CHECK (op IN ('insert', 'update', 'delete')),
-  changed_at timestamptz NOT NULL DEFAULT now(),
-  actor text NOT NULL,
-  old_row jsonb,
-  new_row jsonb,
-  PRIMARY KEY (history_id)
-);
-CREATE INDEX IF NOT EXISTS datasets_history_row_id ON public.datasets_history (row_id);
-CREATE INDEX IF NOT EXISTS datasets_history_changed_at ON public.datasets_history (changed_at);
-CREATE OR REPLACE TRIGGER er_history_datasets
-  AFTER INSERT OR UPDATE OR DELETE ON public.datasets
-  FOR EACH ROW EXECUTE FUNCTION public.er_history('datasets_history');"#,
     r#"CREATE TABLE IF NOT EXISTS public.config_versions (
   id text NOT NULL,
   org_id text NOT NULL REFERENCES orgs(id),
@@ -411,6 +683,108 @@ CREATE INDEX IF NOT EXISTS config_versions_history_changed_at ON public.config_v
 CREATE OR REPLACE TRIGGER er_history_config_versions
   AFTER INSERT OR UPDATE OR DELETE ON public.config_versions
   FOR EACH ROW EXECUTE FUNCTION public.er_history('config_versions_history');"#,
+    r#"CREATE TABLE IF NOT EXISTS public.salesforce_connections (
+  id text NOT NULL,
+  org_id text NOT NULL REFERENCES orgs(id),
+  name text NOT NULL,
+  instance_url text NOT NULL,
+  auth_kind text NOT NULL,
+  client_id text NOT NULL,
+  client_secret text NOT NULL,
+  api_version text NOT NULL,
+  active boolean NOT NULL DEFAULT true,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (id),
+  UNIQUE (org_id, name)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS salesforce_connections_org_name ON public.salesforce_connections (org_id, name);
+DO $er$
+DECLARE added name;
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint c
+    JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1]
+    WHERE c.conrelid = 'public.salesforce_connections'::regclass AND c.contype = 'f'
+      AND cardinality(c.conkey) = 1 AND a.attname = 'org_id'
+  ) THEN
+    ALTER TABLE public.salesforce_connections ADD FOREIGN KEY (org_id) REFERENCES orgs(id) NOT VALID;
+    SELECT c.conname INTO added FROM pg_constraint c
+    JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1]
+    WHERE c.conrelid = 'public.salesforce_connections'::regclass AND c.contype = 'f'
+      AND cardinality(c.conkey) = 1 AND a.attname = 'org_id';
+    BEGIN
+      EXECUTE format('ALTER TABLE public.%I VALIDATE CONSTRAINT %I', 'salesforce_connections', added);
+    EXCEPTION WHEN check_violation OR foreign_key_violation THEN
+      RAISE WARNING 'constraint % on public.salesforce_connections enforces new writes only: existing rows violate it', added;
+    END;
+  END IF;
+END
+$er$;"#,
+    r#"CREATE TABLE IF NOT EXISTS public.connections (
+  id text NOT NULL,
+  org_id text NOT NULL REFERENCES orgs(id),
+  name text NOT NULL,
+  display_name text,
+  provider text NOT NULL,
+  directions jsonb NOT NULL DEFAULT '[]'::jsonb,
+  settings jsonb NOT NULL DEFAULT '{}'::jsonb,
+  salesforce_connection_id text REFERENCES salesforce_connections(id),
+  secret_ref text,
+  last_checked_at timestamptz,
+  last_check_ok boolean,
+  last_check_detail text,
+  active boolean NOT NULL DEFAULT true,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (id)
+);
+CREATE INDEX IF NOT EXISTS connections_org ON public.connections (org_id, created_at);
+CREATE UNIQUE INDEX IF NOT EXISTS connections_org_name_active ON public.connections (org_id, name) WHERE active;
+DO $er$
+DECLARE added name;
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint c
+    JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1]
+    WHERE c.conrelid = 'public.connections'::regclass AND c.contype = 'f'
+      AND cardinality(c.conkey) = 1 AND a.attname = 'org_id'
+  ) THEN
+    ALTER TABLE public.connections ADD FOREIGN KEY (org_id) REFERENCES orgs(id) NOT VALID;
+    SELECT c.conname INTO added FROM pg_constraint c
+    JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1]
+    WHERE c.conrelid = 'public.connections'::regclass AND c.contype = 'f'
+      AND cardinality(c.conkey) = 1 AND a.attname = 'org_id';
+    BEGIN
+      EXECUTE format('ALTER TABLE public.%I VALIDATE CONSTRAINT %I', 'connections', added);
+    EXCEPTION WHEN check_violation OR foreign_key_violation THEN
+      RAISE WARNING 'constraint % on public.connections enforces new writes only: existing rows violate it', added;
+    END;
+  END IF;
+END
+$er$;
+DO $er$
+DECLARE added name;
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint c
+    JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1]
+    WHERE c.conrelid = 'public.connections'::regclass AND c.contype = 'f'
+      AND cardinality(c.conkey) = 1 AND a.attname = 'salesforce_connection_id'
+  ) THEN
+    ALTER TABLE public.connections ADD FOREIGN KEY (salesforce_connection_id) REFERENCES salesforce_connections(id) NOT VALID;
+    SELECT c.conname INTO added FROM pg_constraint c
+    JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1]
+    WHERE c.conrelid = 'public.connections'::regclass AND c.contype = 'f'
+      AND cardinality(c.conkey) = 1 AND a.attname = 'salesforce_connection_id';
+    BEGIN
+      EXECUTE format('ALTER TABLE public.%I VALIDATE CONSTRAINT %I', 'connections', added);
+    EXCEPTION WHEN check_violation OR foreign_key_violation THEN
+      RAISE WARNING 'constraint % on public.connections enforces new writes only: existing rows violate it', added;
+    END;
+  END IF;
+END
+$er$;"#,
     r#"CREATE TABLE IF NOT EXISTS public.contact_submissions (
   id text NOT NULL,
   topic text NOT NULL CHECK (topic IN ('general', 'support')),
@@ -471,6 +845,216 @@ BEGIN
   END IF;
 END
 $er$;"#,
+    r#"CREATE TABLE IF NOT EXISTS public.schedules (
+  id text NOT NULL,
+  org_id text NOT NULL REFERENCES orgs(id),
+  dataset_id text NOT NULL REFERENCES datasets(id),
+  kind text NOT NULL,
+  params jsonb NOT NULL DEFAULT '{}'::jsonb,
+  cron text NOT NULL,
+  enabled boolean NOT NULL DEFAULT true,
+  source text NOT NULL DEFAULT 'api',
+  last_enqueued_at timestamptz,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (id)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS schedules_one_correction_per_dataset ON public.schedules (dataset_id) WHERE source = 'config:correction_pass';
+CREATE UNIQUE INDEX IF NOT EXISTS schedules_one_maintenance_per_org ON public.schedules (org_id) WHERE source = 'system:lake_maintain';
+CREATE INDEX IF NOT EXISTS schedules_dataset ON public.schedules (dataset_id, source);
+DO $er$
+DECLARE added name;
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint c
+    JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1]
+    WHERE c.conrelid = 'public.schedules'::regclass AND c.contype = 'f'
+      AND cardinality(c.conkey) = 1 AND a.attname = 'org_id'
+  ) THEN
+    ALTER TABLE public.schedules ADD FOREIGN KEY (org_id) REFERENCES orgs(id) NOT VALID;
+    SELECT c.conname INTO added FROM pg_constraint c
+    JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1]
+    WHERE c.conrelid = 'public.schedules'::regclass AND c.contype = 'f'
+      AND cardinality(c.conkey) = 1 AND a.attname = 'org_id';
+    BEGIN
+      EXECUTE format('ALTER TABLE public.%I VALIDATE CONSTRAINT %I', 'schedules', added);
+    EXCEPTION WHEN check_violation OR foreign_key_violation THEN
+      RAISE WARNING 'constraint % on public.schedules enforces new writes only: existing rows violate it', added;
+    END;
+  END IF;
+END
+$er$;
+DO $er$
+DECLARE added name;
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint c
+    JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1]
+    WHERE c.conrelid = 'public.schedules'::regclass AND c.contype = 'f'
+      AND cardinality(c.conkey) = 1 AND a.attname = 'dataset_id'
+  ) THEN
+    ALTER TABLE public.schedules ADD FOREIGN KEY (dataset_id) REFERENCES datasets(id) NOT VALID;
+    SELECT c.conname INTO added FROM pg_constraint c
+    JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1]
+    WHERE c.conrelid = 'public.schedules'::regclass AND c.contype = 'f'
+      AND cardinality(c.conkey) = 1 AND a.attname = 'dataset_id';
+    BEGIN
+      EXECUTE format('ALTER TABLE public.%I VALIDATE CONSTRAINT %I', 'schedules', added);
+    EXCEPTION WHEN check_violation OR foreign_key_violation THEN
+      RAISE WARNING 'constraint % on public.schedules enforces new writes only: existing rows violate it', added;
+    END;
+  END IF;
+END
+$er$;
+CREATE TABLE IF NOT EXISTS public.schedules_history (
+  history_id bigserial NOT NULL,
+  row_id text NOT NULL,
+  op text NOT NULL CHECK (op IN ('insert', 'update', 'delete')),
+  changed_at timestamptz NOT NULL DEFAULT now(),
+  actor text NOT NULL,
+  old_row jsonb,
+  new_row jsonb,
+  PRIMARY KEY (history_id)
+);
+CREATE INDEX IF NOT EXISTS schedules_history_row_id ON public.schedules_history (row_id);
+CREATE INDEX IF NOT EXISTS schedules_history_changed_at ON public.schedules_history (changed_at);
+CREATE OR REPLACE TRIGGER er_history_schedules
+  AFTER INSERT OR UPDATE OR DELETE ON public.schedules
+  FOR EACH ROW EXECUTE FUNCTION public.er_history('schedules_history');"#,
+    r#"CREATE TABLE IF NOT EXISTS public.dataset_bindings (
+  id text NOT NULL,
+  org_id text NOT NULL REFERENCES orgs(id),
+  dataset_id text NOT NULL REFERENCES datasets(id),
+  connection_id text NOT NULL REFERENCES connections(id),
+  direction text NOT NULL CHECK (direction IN ('ingress', 'egress')),
+  source text,
+  read_spec jsonb,
+  cadence text,
+  schedule_id text REFERENCES schedules(id),
+  result_kinds jsonb,
+  format text,
+  delivery_trigger text,
+  path_template text,
+  last_polled_at timestamptz,
+  active boolean NOT NULL DEFAULT true,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (id)
+);
+CREATE INDEX IF NOT EXISTS dataset_bindings_dataset ON public.dataset_bindings (dataset_id, created_at);
+CREATE INDEX IF NOT EXISTS dataset_bindings_org ON public.dataset_bindings (org_id, created_at);
+CREATE INDEX IF NOT EXISTS dataset_bindings_connection ON public.dataset_bindings (connection_id);
+CREATE UNIQUE INDEX IF NOT EXISTS dataset_bindings_one_per_source ON public.dataset_bindings (dataset_id, source) WHERE direction = 'ingress' AND active;
+DO $er$
+DECLARE added name;
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint c
+    JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1]
+    WHERE c.conrelid = 'public.dataset_bindings'::regclass AND c.contype = 'f'
+      AND cardinality(c.conkey) = 1 AND a.attname = 'org_id'
+  ) THEN
+    ALTER TABLE public.dataset_bindings ADD FOREIGN KEY (org_id) REFERENCES orgs(id) NOT VALID;
+    SELECT c.conname INTO added FROM pg_constraint c
+    JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1]
+    WHERE c.conrelid = 'public.dataset_bindings'::regclass AND c.contype = 'f'
+      AND cardinality(c.conkey) = 1 AND a.attname = 'org_id';
+    BEGIN
+      EXECUTE format('ALTER TABLE public.%I VALIDATE CONSTRAINT %I', 'dataset_bindings', added);
+    EXCEPTION WHEN check_violation OR foreign_key_violation THEN
+      RAISE WARNING 'constraint % on public.dataset_bindings enforces new writes only: existing rows violate it', added;
+    END;
+  END IF;
+END
+$er$;
+DO $er$
+DECLARE added name;
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint c
+    JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1]
+    WHERE c.conrelid = 'public.dataset_bindings'::regclass AND c.contype = 'f'
+      AND cardinality(c.conkey) = 1 AND a.attname = 'dataset_id'
+  ) THEN
+    ALTER TABLE public.dataset_bindings ADD FOREIGN KEY (dataset_id) REFERENCES datasets(id) NOT VALID;
+    SELECT c.conname INTO added FROM pg_constraint c
+    JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1]
+    WHERE c.conrelid = 'public.dataset_bindings'::regclass AND c.contype = 'f'
+      AND cardinality(c.conkey) = 1 AND a.attname = 'dataset_id';
+    BEGIN
+      EXECUTE format('ALTER TABLE public.%I VALIDATE CONSTRAINT %I', 'dataset_bindings', added);
+    EXCEPTION WHEN check_violation OR foreign_key_violation THEN
+      RAISE WARNING 'constraint % on public.dataset_bindings enforces new writes only: existing rows violate it', added;
+    END;
+  END IF;
+END
+$er$;
+DO $er$
+DECLARE added name;
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint c
+    JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1]
+    WHERE c.conrelid = 'public.dataset_bindings'::regclass AND c.contype = 'f'
+      AND cardinality(c.conkey) = 1 AND a.attname = 'connection_id'
+  ) THEN
+    ALTER TABLE public.dataset_bindings ADD FOREIGN KEY (connection_id) REFERENCES connections(id) NOT VALID;
+    SELECT c.conname INTO added FROM pg_constraint c
+    JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1]
+    WHERE c.conrelid = 'public.dataset_bindings'::regclass AND c.contype = 'f'
+      AND cardinality(c.conkey) = 1 AND a.attname = 'connection_id';
+    BEGIN
+      EXECUTE format('ALTER TABLE public.%I VALIDATE CONSTRAINT %I', 'dataset_bindings', added);
+    EXCEPTION WHEN check_violation OR foreign_key_violation THEN
+      RAISE WARNING 'constraint % on public.dataset_bindings enforces new writes only: existing rows violate it', added;
+    END;
+  END IF;
+END
+$er$;
+DO $er$
+DECLARE added name;
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint c
+    JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1]
+    WHERE c.conrelid = 'public.dataset_bindings'::regclass AND c.contype = 'c'
+      AND cardinality(c.conkey) = 1 AND a.attname = 'direction'
+  ) THEN
+    ALTER TABLE public.dataset_bindings ADD CHECK (direction IN ('ingress', 'egress')) NOT VALID;
+    SELECT c.conname INTO added FROM pg_constraint c
+    JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1]
+    WHERE c.conrelid = 'public.dataset_bindings'::regclass AND c.contype = 'c'
+      AND cardinality(c.conkey) = 1 AND a.attname = 'direction';
+    BEGIN
+      EXECUTE format('ALTER TABLE public.%I VALIDATE CONSTRAINT %I', 'dataset_bindings', added);
+    EXCEPTION WHEN check_violation OR foreign_key_violation THEN
+      RAISE WARNING 'constraint % on public.dataset_bindings enforces new writes only: existing rows violate it', added;
+    END;
+  END IF;
+END
+$er$;
+DO $er$
+DECLARE added name;
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint c
+    JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1]
+    WHERE c.conrelid = 'public.dataset_bindings'::regclass AND c.contype = 'f'
+      AND cardinality(c.conkey) = 1 AND a.attname = 'schedule_id'
+  ) THEN
+    ALTER TABLE public.dataset_bindings ADD FOREIGN KEY (schedule_id) REFERENCES schedules(id) NOT VALID;
+    SELECT c.conname INTO added FROM pg_constraint c
+    JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1]
+    WHERE c.conrelid = 'public.dataset_bindings'::regclass AND c.contype = 'f'
+      AND cardinality(c.conkey) = 1 AND a.attname = 'schedule_id';
+    BEGIN
+      EXECUTE format('ALTER TABLE public.%I VALIDATE CONSTRAINT %I', 'dataset_bindings', added);
+    EXCEPTION WHEN check_violation OR foreign_key_violation THEN
+      RAISE WARNING 'constraint % on public.dataset_bindings enforces new writes only: existing rows violate it', added;
+    END;
+  END IF;
+END
+$er$;"#,
     r#"CREATE TABLE IF NOT EXISTS public.ddl_log (
   id bigserial NOT NULL,
   created_at timestamptz NOT NULL DEFAULT now(),
@@ -521,7 +1105,7 @@ $er$;"#,
   PRIMARY KEY (id),
   UNIQUE (dataset_id, parent_entity_id, child_entity_id, kind)
 );
-CREATE UNIQUE INDEX IF NOT EXISTS entity_links_org_pair_kind ON public.entity_links (org_id, parent_entity_id, child_entity_id, kind);
+CREATE UNIQUE INDEX IF NOT EXISTS entity_links_dataset_pair_kind ON public.entity_links (dataset_id, parent_entity_id, child_entity_id, kind);
 CREATE INDEX IF NOT EXISTS entity_links_org_child ON public.entity_links (org_id, child_entity_id);
 CREATE INDEX IF NOT EXISTS entity_links_dataset ON public.entity_links (dataset_id, child_entity_id);
 DO $er$
@@ -711,44 +1295,6 @@ BEGIN
       EXECUTE format('ALTER TABLE public.%I VALIDATE CONSTRAINT %I', 'jobs', added);
     EXCEPTION WHEN check_violation OR foreign_key_violation THEN
       RAISE WARNING 'constraint % on public.jobs enforces new writes only: existing rows violate it', added;
-    END;
-  END IF;
-END
-$er$;"#,
-    r#"CREATE TABLE IF NOT EXISTS public.salesforce_connections (
-  id text NOT NULL,
-  org_id text NOT NULL REFERENCES orgs(id),
-  name text NOT NULL,
-  instance_url text NOT NULL,
-  auth_kind text NOT NULL,
-  client_id text NOT NULL,
-  client_secret text NOT NULL,
-  api_version text NOT NULL,
-  active boolean NOT NULL DEFAULT true,
-  created_at timestamptz NOT NULL DEFAULT now(),
-  updated_at timestamptz NOT NULL DEFAULT now(),
-  PRIMARY KEY (id),
-  UNIQUE (org_id, name)
-);
-CREATE UNIQUE INDEX IF NOT EXISTS salesforce_connections_org_name ON public.salesforce_connections (org_id, name);
-DO $er$
-DECLARE added name;
-BEGIN
-  IF NOT EXISTS (
-    SELECT 1 FROM pg_constraint c
-    JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1]
-    WHERE c.conrelid = 'public.salesforce_connections'::regclass AND c.contype = 'f'
-      AND cardinality(c.conkey) = 1 AND a.attname = 'org_id'
-  ) THEN
-    ALTER TABLE public.salesforce_connections ADD FOREIGN KEY (org_id) REFERENCES orgs(id) NOT VALID;
-    SELECT c.conname INTO added FROM pg_constraint c
-    JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1]
-    WHERE c.conrelid = 'public.salesforce_connections'::regclass AND c.contype = 'f'
-      AND cardinality(c.conkey) = 1 AND a.attname = 'org_id';
-    BEGIN
-      EXECUTE format('ALTER TABLE public.%I VALIDATE CONSTRAINT %I', 'salesforce_connections', added);
-    EXCEPTION WHEN check_violation OR foreign_key_violation THEN
-      RAISE WARNING 'constraint % on public.salesforce_connections enforces new writes only: existing rows violate it', added;
     END;
   END IF;
 END
@@ -2183,6 +2729,41 @@ BEGIN
   END IF;
 END
 $er$;"#,
+    r#"CREATE TABLE IF NOT EXISTS public.org_ai_settings (
+  id text NOT NULL,
+  org_id text NOT NULL REFERENCES orgs(id),
+  enabled boolean NOT NULL,
+  model text,
+  own_key boolean NOT NULL DEFAULT false,
+  updated_by text NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (id),
+  UNIQUE (org_id)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS org_ai_settings_org ON public.org_ai_settings (org_id);
+DO $er$
+DECLARE added name;
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint c
+    JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1]
+    WHERE c.conrelid = 'public.org_ai_settings'::regclass AND c.contype = 'f'
+      AND cardinality(c.conkey) = 1 AND a.attname = 'org_id'
+  ) THEN
+    ALTER TABLE public.org_ai_settings ADD FOREIGN KEY (org_id) REFERENCES orgs(id) NOT VALID;
+    SELECT c.conname INTO added FROM pg_constraint c
+    JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1]
+    WHERE c.conrelid = 'public.org_ai_settings'::regclass AND c.contype = 'f'
+      AND cardinality(c.conkey) = 1 AND a.attname = 'org_id';
+    BEGIN
+      EXECUTE format('ALTER TABLE public.%I VALIDATE CONSTRAINT %I', 'org_ai_settings', added);
+    EXCEPTION WHEN check_violation OR foreign_key_violation THEN
+      RAISE WARNING 'constraint % on public.org_ai_settings enforces new writes only: existing rows violate it', added;
+    END;
+  END IF;
+END
+$er$;"#,
     r#"CREATE TABLE IF NOT EXISTS public.pair_labels (
   id text NOT NULL,
   org_id text NOT NULL REFERENCES orgs(id),
@@ -2200,7 +2781,7 @@ $er$;"#,
   PRIMARY KEY (id),
   UNIQUE (dataset_id, rec_a_key, rec_b_key)
 );
-CREATE UNIQUE INDEX IF NOT EXISTS pair_labels_org_pair ON public.pair_labels (org_id, rec_a_key, rec_b_key);
+CREATE UNIQUE INDEX IF NOT EXISTS pair_labels_dataset_pair ON public.pair_labels (dataset_id, rec_a_key, rec_b_key);
 CREATE INDEX IF NOT EXISTS pair_labels_org_recent ON public.pair_labels (org_id, created_at);
 CREATE INDEX IF NOT EXISTS pair_labels_dataset ON public.pair_labels (dataset_id, created_at);
 DO $er$
@@ -2745,6 +3326,236 @@ BEGIN
   END IF;
 END
 $er$;"#,
+    r#"CREATE TABLE IF NOT EXISTS public.result_deliveries (
+  id text NOT NULL,
+  org_id text NOT NULL REFERENCES orgs(id),
+  dataset_id text NOT NULL REFERENCES datasets(id),
+  dataset_binding_id text NOT NULL REFERENCES dataset_bindings(id),
+  connection_id text NOT NULL REFERENCES connections(id),
+  run_id text NOT NULL,
+  kind text NOT NULL CHECK (kind IN ('golden', 'duplicates', 'lineage', 'entity_events')),
+  format text NOT NULL CHECK (format IN ('csv', 'jsonl', 'parquet')),
+  snapshot bigint NOT NULL,
+  config_version bigint,
+  delivery_trigger text NOT NULL CHECK (delivery_trigger IN ('after_run', 'schedule', 'manual')),
+  state text NOT NULL DEFAULT 'queued' CHECK (state IN ('queued', 'sent', 'failed')),
+  attempts bigint NOT NULL DEFAULT 0,
+  job_id text,
+  object_key text,
+  manifest_key text,
+  rows bigint,
+  bytes bigint,
+  sha256 text,
+  error_class text CHECK (error_class IN ('access', 'transient', 'conflict', 'precondition', 'internal')),
+  error_detail text,
+  sent_at timestamptz,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (id),
+  UNIQUE (dataset_id, dataset_binding_id, run_id, kind)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS result_deliveries_once ON public.result_deliveries (dataset_id, dataset_binding_id, run_id, kind);
+CREATE INDEX IF NOT EXISTS result_deliveries_binding ON public.result_deliveries (dataset_binding_id, created_at);
+CREATE INDEX IF NOT EXISTS result_deliveries_dataset ON public.result_deliveries (dataset_id, created_at);
+CREATE INDEX IF NOT EXISTS result_deliveries_org ON public.result_deliveries (org_id, created_at);
+DO $er$
+DECLARE added name;
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint c
+    JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1]
+    WHERE c.conrelid = 'public.result_deliveries'::regclass AND c.contype = 'f'
+      AND cardinality(c.conkey) = 1 AND a.attname = 'org_id'
+  ) THEN
+    ALTER TABLE public.result_deliveries ADD FOREIGN KEY (org_id) REFERENCES orgs(id) NOT VALID;
+    SELECT c.conname INTO added FROM pg_constraint c
+    JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1]
+    WHERE c.conrelid = 'public.result_deliveries'::regclass AND c.contype = 'f'
+      AND cardinality(c.conkey) = 1 AND a.attname = 'org_id';
+    BEGIN
+      EXECUTE format('ALTER TABLE public.%I VALIDATE CONSTRAINT %I', 'result_deliveries', added);
+    EXCEPTION WHEN check_violation OR foreign_key_violation THEN
+      RAISE WARNING 'constraint % on public.result_deliveries enforces new writes only: existing rows violate it', added;
+    END;
+  END IF;
+END
+$er$;
+DO $er$
+DECLARE added name;
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint c
+    JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1]
+    WHERE c.conrelid = 'public.result_deliveries'::regclass AND c.contype = 'f'
+      AND cardinality(c.conkey) = 1 AND a.attname = 'dataset_id'
+  ) THEN
+    ALTER TABLE public.result_deliveries ADD FOREIGN KEY (dataset_id) REFERENCES datasets(id) NOT VALID;
+    SELECT c.conname INTO added FROM pg_constraint c
+    JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1]
+    WHERE c.conrelid = 'public.result_deliveries'::regclass AND c.contype = 'f'
+      AND cardinality(c.conkey) = 1 AND a.attname = 'dataset_id';
+    BEGIN
+      EXECUTE format('ALTER TABLE public.%I VALIDATE CONSTRAINT %I', 'result_deliveries', added);
+    EXCEPTION WHEN check_violation OR foreign_key_violation THEN
+      RAISE WARNING 'constraint % on public.result_deliveries enforces new writes only: existing rows violate it', added;
+    END;
+  END IF;
+END
+$er$;
+DO $er$
+DECLARE added name;
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint c
+    JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1]
+    WHERE c.conrelid = 'public.result_deliveries'::regclass AND c.contype = 'f'
+      AND cardinality(c.conkey) = 1 AND a.attname = 'dataset_binding_id'
+  ) THEN
+    ALTER TABLE public.result_deliveries ADD FOREIGN KEY (dataset_binding_id) REFERENCES dataset_bindings(id) NOT VALID;
+    SELECT c.conname INTO added FROM pg_constraint c
+    JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1]
+    WHERE c.conrelid = 'public.result_deliveries'::regclass AND c.contype = 'f'
+      AND cardinality(c.conkey) = 1 AND a.attname = 'dataset_binding_id';
+    BEGIN
+      EXECUTE format('ALTER TABLE public.%I VALIDATE CONSTRAINT %I', 'result_deliveries', added);
+    EXCEPTION WHEN check_violation OR foreign_key_violation THEN
+      RAISE WARNING 'constraint % on public.result_deliveries enforces new writes only: existing rows violate it', added;
+    END;
+  END IF;
+END
+$er$;
+DO $er$
+DECLARE added name;
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint c
+    JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1]
+    WHERE c.conrelid = 'public.result_deliveries'::regclass AND c.contype = 'f'
+      AND cardinality(c.conkey) = 1 AND a.attname = 'connection_id'
+  ) THEN
+    ALTER TABLE public.result_deliveries ADD FOREIGN KEY (connection_id) REFERENCES connections(id) NOT VALID;
+    SELECT c.conname INTO added FROM pg_constraint c
+    JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1]
+    WHERE c.conrelid = 'public.result_deliveries'::regclass AND c.contype = 'f'
+      AND cardinality(c.conkey) = 1 AND a.attname = 'connection_id';
+    BEGIN
+      EXECUTE format('ALTER TABLE public.%I VALIDATE CONSTRAINT %I', 'result_deliveries', added);
+    EXCEPTION WHEN check_violation OR foreign_key_violation THEN
+      RAISE WARNING 'constraint % on public.result_deliveries enforces new writes only: existing rows violate it', added;
+    END;
+  END IF;
+END
+$er$;
+DO $er$
+DECLARE added name;
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint c
+    JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1]
+    WHERE c.conrelid = 'public.result_deliveries'::regclass AND c.contype = 'c'
+      AND cardinality(c.conkey) = 1 AND a.attname = 'kind'
+  ) THEN
+    ALTER TABLE public.result_deliveries ADD CHECK (kind IN ('golden', 'duplicates', 'lineage', 'entity_events')) NOT VALID;
+    SELECT c.conname INTO added FROM pg_constraint c
+    JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1]
+    WHERE c.conrelid = 'public.result_deliveries'::regclass AND c.contype = 'c'
+      AND cardinality(c.conkey) = 1 AND a.attname = 'kind';
+    BEGIN
+      EXECUTE format('ALTER TABLE public.%I VALIDATE CONSTRAINT %I', 'result_deliveries', added);
+    EXCEPTION WHEN check_violation OR foreign_key_violation THEN
+      RAISE WARNING 'constraint % on public.result_deliveries enforces new writes only: existing rows violate it', added;
+    END;
+  END IF;
+END
+$er$;
+DO $er$
+DECLARE added name;
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint c
+    JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1]
+    WHERE c.conrelid = 'public.result_deliveries'::regclass AND c.contype = 'c'
+      AND cardinality(c.conkey) = 1 AND a.attname = 'format'
+  ) THEN
+    ALTER TABLE public.result_deliveries ADD CHECK (format IN ('csv', 'jsonl', 'parquet')) NOT VALID;
+    SELECT c.conname INTO added FROM pg_constraint c
+    JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1]
+    WHERE c.conrelid = 'public.result_deliveries'::regclass AND c.contype = 'c'
+      AND cardinality(c.conkey) = 1 AND a.attname = 'format';
+    BEGIN
+      EXECUTE format('ALTER TABLE public.%I VALIDATE CONSTRAINT %I', 'result_deliveries', added);
+    EXCEPTION WHEN check_violation OR foreign_key_violation THEN
+      RAISE WARNING 'constraint % on public.result_deliveries enforces new writes only: existing rows violate it', added;
+    END;
+  END IF;
+END
+$er$;
+DO $er$
+DECLARE added name;
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint c
+    JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1]
+    WHERE c.conrelid = 'public.result_deliveries'::regclass AND c.contype = 'c'
+      AND cardinality(c.conkey) = 1 AND a.attname = 'delivery_trigger'
+  ) THEN
+    ALTER TABLE public.result_deliveries ADD CHECK (delivery_trigger IN ('after_run', 'schedule', 'manual')) NOT VALID;
+    SELECT c.conname INTO added FROM pg_constraint c
+    JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1]
+    WHERE c.conrelid = 'public.result_deliveries'::regclass AND c.contype = 'c'
+      AND cardinality(c.conkey) = 1 AND a.attname = 'delivery_trigger';
+    BEGIN
+      EXECUTE format('ALTER TABLE public.%I VALIDATE CONSTRAINT %I', 'result_deliveries', added);
+    EXCEPTION WHEN check_violation OR foreign_key_violation THEN
+      RAISE WARNING 'constraint % on public.result_deliveries enforces new writes only: existing rows violate it', added;
+    END;
+  END IF;
+END
+$er$;
+DO $er$
+DECLARE added name;
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint c
+    JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1]
+    WHERE c.conrelid = 'public.result_deliveries'::regclass AND c.contype = 'c'
+      AND cardinality(c.conkey) = 1 AND a.attname = 'state'
+  ) THEN
+    ALTER TABLE public.result_deliveries ADD CHECK (state IN ('queued', 'sent', 'failed')) NOT VALID;
+    SELECT c.conname INTO added FROM pg_constraint c
+    JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1]
+    WHERE c.conrelid = 'public.result_deliveries'::regclass AND c.contype = 'c'
+      AND cardinality(c.conkey) = 1 AND a.attname = 'state';
+    BEGIN
+      EXECUTE format('ALTER TABLE public.%I VALIDATE CONSTRAINT %I', 'result_deliveries', added);
+    EXCEPTION WHEN check_violation OR foreign_key_violation THEN
+      RAISE WARNING 'constraint % on public.result_deliveries enforces new writes only: existing rows violate it', added;
+    END;
+  END IF;
+END
+$er$;
+DO $er$
+DECLARE added name;
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint c
+    JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1]
+    WHERE c.conrelid = 'public.result_deliveries'::regclass AND c.contype = 'c'
+      AND cardinality(c.conkey) = 1 AND a.attname = 'error_class'
+  ) THEN
+    ALTER TABLE public.result_deliveries ADD CHECK (error_class IN ('access', 'transient', 'conflict', 'precondition', 'internal')) NOT VALID;
+    SELECT c.conname INTO added FROM pg_constraint c
+    JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1]
+    WHERE c.conrelid = 'public.result_deliveries'::regclass AND c.contype = 'c'
+      AND cardinality(c.conkey) = 1 AND a.attname = 'error_class';
+    BEGIN
+      EXECUTE format('ALTER TABLE public.%I VALIDATE CONSTRAINT %I', 'result_deliveries', added);
+    EXCEPTION WHEN check_violation OR foreign_key_violation THEN
+      RAISE WARNING 'constraint % on public.result_deliveries enforces new writes only: existing rows violate it', added;
+    END;
+  END IF;
+END
+$er$;"#,
     r#"CREATE TABLE IF NOT EXISTS public.run_costs (
   id text NOT NULL,
   org_id text NOT NULL REFERENCES orgs(id),
@@ -2799,13 +3610,14 @@ $er$;"#,
   etag text,
   size_bytes bigint NOT NULL,
   delivery_id text NOT NULL,
+  dataset_binding_id text REFERENCES dataset_bindings(id),
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY (id),
   UNIQUE (dataset_id, source)
 );
-CREATE UNIQUE INDEX IF NOT EXISTS s3_ingest_cursors_org_source ON public.s3_ingest_cursors (org_id, source);
-CREATE INDEX IF NOT EXISTS s3_ingest_cursors_dataset ON public.s3_ingest_cursors (dataset_id, source);
+CREATE UNIQUE INDEX IF NOT EXISTS s3_ingest_cursors_dataset_source ON public.s3_ingest_cursors (dataset_id, source);
+CREATE INDEX IF NOT EXISTS s3_ingest_cursors_org ON public.s3_ingest_cursors (org_id, source);
 DO $er$
 DECLARE added name;
 BEGIN
@@ -2842,6 +3654,28 @@ BEGIN
     JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1]
     WHERE c.conrelid = 'public.s3_ingest_cursors'::regclass AND c.contype = 'f'
       AND cardinality(c.conkey) = 1 AND a.attname = 'dataset_id';
+    BEGIN
+      EXECUTE format('ALTER TABLE public.%I VALIDATE CONSTRAINT %I', 's3_ingest_cursors', added);
+    EXCEPTION WHEN check_violation OR foreign_key_violation THEN
+      RAISE WARNING 'constraint % on public.s3_ingest_cursors enforces new writes only: existing rows violate it', added;
+    END;
+  END IF;
+END
+$er$;
+DO $er$
+DECLARE added name;
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint c
+    JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1]
+    WHERE c.conrelid = 'public.s3_ingest_cursors'::regclass AND c.contype = 'f'
+      AND cardinality(c.conkey) = 1 AND a.attname = 'dataset_binding_id'
+  ) THEN
+    ALTER TABLE public.s3_ingest_cursors ADD FOREIGN KEY (dataset_binding_id) REFERENCES dataset_bindings(id) NOT VALID;
+    SELECT c.conname INTO added FROM pg_constraint c
+    JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1]
+    WHERE c.conrelid = 'public.s3_ingest_cursors'::regclass AND c.contype = 'f'
+      AND cardinality(c.conkey) = 1 AND a.attname = 'dataset_binding_id';
     BEGIN
       EXECUTE format('ALTER TABLE public.%I VALIDATE CONSTRAINT %I', 's3_ingest_cursors', added);
     EXCEPTION WHEN check_violation OR foreign_key_violation THEN
@@ -2996,82 +3830,6 @@ BEGIN
   END IF;
 END
 $er$;"#,
-    r#"CREATE TABLE IF NOT EXISTS public.schedules (
-  id text NOT NULL,
-  org_id text NOT NULL REFERENCES orgs(id),
-  dataset_id text NOT NULL REFERENCES datasets(id),
-  kind text NOT NULL,
-  params jsonb NOT NULL DEFAULT '{}'::jsonb,
-  cron text NOT NULL,
-  enabled boolean NOT NULL DEFAULT true,
-  source text NOT NULL DEFAULT 'api',
-  last_enqueued_at timestamptz,
-  created_at timestamptz NOT NULL DEFAULT now(),
-  updated_at timestamptz NOT NULL DEFAULT now(),
-  PRIMARY KEY (id)
-);
-CREATE UNIQUE INDEX IF NOT EXISTS schedules_one_correction_per_dataset ON public.schedules (dataset_id) WHERE source = 'config:correction_pass';
-CREATE UNIQUE INDEX IF NOT EXISTS schedules_one_maintenance_per_org ON public.schedules (org_id) WHERE source = 'system:lake_maintain';
-CREATE INDEX IF NOT EXISTS schedules_dataset ON public.schedules (dataset_id, source);
-DO $er$
-DECLARE added name;
-BEGIN
-  IF NOT EXISTS (
-    SELECT 1 FROM pg_constraint c
-    JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1]
-    WHERE c.conrelid = 'public.schedules'::regclass AND c.contype = 'f'
-      AND cardinality(c.conkey) = 1 AND a.attname = 'org_id'
-  ) THEN
-    ALTER TABLE public.schedules ADD FOREIGN KEY (org_id) REFERENCES orgs(id) NOT VALID;
-    SELECT c.conname INTO added FROM pg_constraint c
-    JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1]
-    WHERE c.conrelid = 'public.schedules'::regclass AND c.contype = 'f'
-      AND cardinality(c.conkey) = 1 AND a.attname = 'org_id';
-    BEGIN
-      EXECUTE format('ALTER TABLE public.%I VALIDATE CONSTRAINT %I', 'schedules', added);
-    EXCEPTION WHEN check_violation OR foreign_key_violation THEN
-      RAISE WARNING 'constraint % on public.schedules enforces new writes only: existing rows violate it', added;
-    END;
-  END IF;
-END
-$er$;
-DO $er$
-DECLARE added name;
-BEGIN
-  IF NOT EXISTS (
-    SELECT 1 FROM pg_constraint c
-    JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1]
-    WHERE c.conrelid = 'public.schedules'::regclass AND c.contype = 'f'
-      AND cardinality(c.conkey) = 1 AND a.attname = 'dataset_id'
-  ) THEN
-    ALTER TABLE public.schedules ADD FOREIGN KEY (dataset_id) REFERENCES datasets(id) NOT VALID;
-    SELECT c.conname INTO added FROM pg_constraint c
-    JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1]
-    WHERE c.conrelid = 'public.schedules'::regclass AND c.contype = 'f'
-      AND cardinality(c.conkey) = 1 AND a.attname = 'dataset_id';
-    BEGIN
-      EXECUTE format('ALTER TABLE public.%I VALIDATE CONSTRAINT %I', 'schedules', added);
-    EXCEPTION WHEN check_violation OR foreign_key_violation THEN
-      RAISE WARNING 'constraint % on public.schedules enforces new writes only: existing rows violate it', added;
-    END;
-  END IF;
-END
-$er$;
-CREATE TABLE IF NOT EXISTS public.schedules_history (
-  history_id bigserial NOT NULL,
-  row_id text NOT NULL,
-  op text NOT NULL CHECK (op IN ('insert', 'update', 'delete')),
-  changed_at timestamptz NOT NULL DEFAULT now(),
-  actor text NOT NULL,
-  old_row jsonb,
-  new_row jsonb,
-  PRIMARY KEY (history_id)
-);
-CREATE INDEX IF NOT EXISTS schedules_history_row_id ON public.schedules_history (row_id);
-CREATE INDEX IF NOT EXISTS schedules_history_changed_at ON public.schedules_history (changed_at);
-CREATE OR REPLACE TRIGGER er_history_schedules
-  AFTER INSERT OR UPDATE OR DELETE ON public.schedules
-  FOR EACH ROW EXECUTE FUNCTION public.er_history('schedules_history');"#,
     r#"CREATE TABLE IF NOT EXISTS public.schema_migrations (
   id text NOT NULL,
   created_at timestamptz NOT NULL DEFAULT now(),
@@ -3175,6 +3933,7 @@ $er$;"#,
   source text NOT NULL,
   salesforce_connection_id text NOT NULL REFERENCES salesforce_connections(id),
   object text NOT NULL,
+  dataset_binding_id text REFERENCES dataset_bindings(id),
   delivery_sha256 text NOT NULL,
   source_sha256 text NOT NULL,
   created_at timestamptz NOT NULL DEFAULT now(),
@@ -3244,6 +4003,28 @@ BEGIN
     JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1]
     WHERE c.conrelid = 'public.source_delivery_provenance'::regclass AND c.contype = 'f'
       AND cardinality(c.conkey) = 1 AND a.attname = 'salesforce_connection_id';
+    BEGIN
+      EXECUTE format('ALTER TABLE public.%I VALIDATE CONSTRAINT %I', 'source_delivery_provenance', added);
+    EXCEPTION WHEN check_violation OR foreign_key_violation THEN
+      RAISE WARNING 'constraint % on public.source_delivery_provenance enforces new writes only: existing rows violate it', added;
+    END;
+  END IF;
+END
+$er$;
+DO $er$
+DECLARE added name;
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint c
+    JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1]
+    WHERE c.conrelid = 'public.source_delivery_provenance'::regclass AND c.contype = 'f'
+      AND cardinality(c.conkey) = 1 AND a.attname = 'dataset_binding_id'
+  ) THEN
+    ALTER TABLE public.source_delivery_provenance ADD FOREIGN KEY (dataset_binding_id) REFERENCES dataset_bindings(id) NOT VALID;
+    SELECT c.conname INTO added FROM pg_constraint c
+    JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1]
+    WHERE c.conrelid = 'public.source_delivery_provenance'::regclass AND c.contype = 'f'
+      AND cardinality(c.conkey) = 1 AND a.attname = 'dataset_binding_id';
     BEGIN
       EXECUTE format('ALTER TABLE public.%I VALIDATE CONSTRAINT %I', 'source_delivery_provenance', added);
     EXCEPTION WHEN check_violation OR foreign_key_violation THEN

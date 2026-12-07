@@ -60,8 +60,10 @@ It also rules out three things that look like polish and are not:
 - **Progress filled in between polls**, and time estimates. Both draw a state
   the server never reported.
 - **An entrance when data first arrives**, on any surface built from now on.
-  (Some older surfaces still have one, the dashboard tiles' fade among them; each
-  is reviewed when its surface is next changed, rather than all at once.)
+  (Older surfaces had one, each reviewed when its surface is next changed. The
+  dashboard tiles' fade and the source wizard's first step were removed in
+  #1524: a tile's figure now rises in only when it is seen to change, and a
+  wizard step enters only when the reader moves to it.)
 
 ### In code: `src/lib/use-motion.ts`
 
@@ -114,14 +116,84 @@ that changes on its own: a run's task ledger, polled while the job can move.
   for a reader who saw the run finish (`data-watched`), observed as
   `state === "succeeded"`. Because `undefined` while loading is "not known
   yet", opening a finished run is not seeing it finish.
+- **Each finished station says what it reported** (#1520), on a result line
+  whose box is reserved from the first render (a non-breaking space while it
+  waits), so a landing result never resizes the station. The words come only
+  from the BFF's allowlisted `facts` (`lib/domain/task-facts.ts`) and are put
+  into sentences by `lib/domain/run-steps.ts`; they `rise-in` only when a poll
+  is seen to bring them.
+- **A station opens its panel** — what the step does on every run, and what
+  it did on this one. That is a disclosure, often opened from the keyboard,
+  so it does **not** animate.
+
+### Replay: motion the reader asks for
+
+A finished run opens still, so a reader who was not watching never sees it
+move. **Replay** (`runs/run-steps.tsx`, `lib/domain/run-replay.ts`) is the
+sanctioned way: a button that plays the recorded ledger back at a compressed
+clock, and it is the pattern for any "show me what happened" on a settled
+surface.
+
+- **It replays, never invents.** Steps run in the order the ledger recorded
+  them starting, and each lands on exactly its recorded row — state,
+  duration, result. Only the clock is compressed, and the card says so ("the
+  recorded 3m 05s, in 6s").
+- **It drives the live rail's own motion.** The replayed ledger is handed to
+  the same `PipelineRail`, so every `mark-in`, `rail-fill` and `rise-in` is
+  the change-while-watching rule firing on states the replay feeds it. There
+  is no second animation system to keep honest.
+- **It re-renders only at step boundaries**, never per frame.
+- **It is offered only where motion is allowed** (`useMotionAllowed`): under
+  reduced motion, the finished rail already is the replay's last frame, and a
+  replay in a tab that goes hidden stops rather than finishing unwatched.
 
 To see it move in the mock tier, start a run in a **watch org**
 (`watchOrg(project)` in `tests/functional/helpers.ts`). There the mock
 advances a job one task per poll of its ledger (`WATCH_ORGS` in
 `tests/mock-erserver/server.mjs`); everywhere else a submitted job stays
 queued, which other journeys rely on. `tests/functional/run-rail.spec.ts` is
-the journey: watched, revisited, under reduced motion, and a reader parked at
-the page's foot.
+the journey: watched, revisited, under reduced motion, a reader parked at the
+page's foot, and the run that explains itself — results at rest, a step's
+panel, Replay, and the narrowed ledger a viewer's browser receives.
+
+### The first hour: a hand-off that opens into the run
+
+Two first-run surfaces end in a job, and both now hand the reader to it the
+way a "watch" link does (#1524):
+
+- **The source wizard's activation** marks each of its three requests as it is
+  seen to land (`mark-in`; the house's working dots while one is in flight),
+  then holds the sample run's row in the query cache, marks the run as
+  opening (`openRun`) and navigates, its card renamed after the run
+  (`RunMorph`). Holding the
+  row first is the point: the run page then renders its header in the
+  navigation's first commit, which is what lets the pair morph. Without it the
+  page opened on a skeleton and nothing could pair.
+- **A morph's source must be on screen.** React leaves a view-transition pair
+  out when its element is outside the viewport, and when every other name
+  resolves to `none` it starts no transition at all. On a phone the review
+  step is read scrolled down to its button, so the activation card that
+  replaced it rendered above the viewport and the morph silently never ran
+  (desktop's shorter page hid this). The card now scrolls into view, instantly,
+  when activation starts. Any source that appears in place of something the
+  reader scrolled through needs the same.
+- **The pushed morph pairs every time, and the journey asserts it.** It
+  used to pair in about three runs of four (#1551): the push rode the
+  `run-open` transition type, and the type was claimed by an unrelated commit
+  while the push suspended (#1645, below). Since #1685 the wizard marks the
+  run (`openRun`) before `router.push`. Measured in #1712, side by side with
+  the build before it, `--repeat-each=60 --workers=1` per project: 23 cuts
+  in 175 runs before, each one that race; **0 in 308 after**, with the race
+  still occurring 44 times. So `grow.spec.ts` asserts one view transition
+  (#1736). Assert a morph by counting view transitions
+  (`countViewTransitions`) rather than sampling animation names: CI's Linux
+  WebKit stalls frames and the recorder once saw nothing but the working dots
+  (#1550).
+- **The config studio's publish card** follows each job the publish queued on
+  its compact rail (`JobFollow`), with "watch →" opening it into its page.
+- **The dashboard's onboarding checklist** marks a step that is seen to
+  complete, as a rail station does; a dashboard opened afterwards shows it at
+  rest.
 
 ### The receipt: a lake change, followed to where it lands
 
@@ -239,22 +311,44 @@ onto the primitive is #1378.
 Every Next navigation is a React transition, so a `<ViewTransition>` with any
 default class animates **every** navigation into or out of it, ⌘K included.
 In the app, one therefore always carries `default="none"`, and animates only
-for a `transitionTypes` tag that the specific link sets. The reduced-motion
+when the specific link asks it to: the run morph below shows how, and why a
+`transitionTypes` tag is not reliable for it. The reduced-motion
 clamp for the `::view-transition-*` pseudo-elements, which the base-layer clamp
 cannot reach, and `::view-transition { pointer-events: none }` live in
 `globals.css`, so they hold on app routes as well as marketing ones.
 
-**The worked example: the run morph** (`runs/run-morph.tsx`, #1351).
+**The worked example: the run morph** (`runs/run-morph.tsx`, #1351, #1645).
 
-- **What morphs.** An active run's dashboard strip, its runs-page card and a
-  receipt's rail each open into the run page's header. Only their "watch"
-  links carry `transitionTypes={RUN_OPEN_TYPES}`.
-- **Both ends.** Both ends sit in `RunMorph`, which has one name per run,
-  `share={{ "run-open": "run-morph", default: "none" }}` and `default="none"`.
+- **What morphs.** An active run's dashboard strip, its runs-page card, a
+  receipt's rail and the config studio's publish card each open into the run
+  page's header, and so does the source wizard's hand-off. Their "watch" links
+  carry `runOpenLink(jobId)` (an `onNavigate` that calls `openRun`); the
+  wizard calls `openRun` before its `router.push`.
+- **Both ends.** Both ends sit in `RunMorph`, which has one name per run and
+  `default="none"`. Each reads the run being opened and shares `run-morph`
+  only while it is that run's; the header (`page`) clears the mark once it has
+  mounted, and a source that unmounts first clears it too.
 - **What does not.** The back button, the sidebar, a jobs-table row and ⌘K
-  carry no type. Even with the same name on both pages, the pair resolves to
+  mark nothing. Even with the same name on both pages, the pair resolves to
   `none`, and React then starts no transition at all; the guard counts zero.
-  That was the plan's open question, settled on Chromium and WebKit.
+- **Why a mark and not a transition type.** It used to be a `run-open`
+  transition type, and that lost the morph on a phone: 3 runs in 60 of
+  `run-morph.spec.ts` alone, about one in six under parallel projects
+  (#1645). React queues transition types on the root, and the first
+  transition-lane commit claims them all, whatever it was for. When the run
+  page is not cached yet the navigation suspends; if its render is pinged and
+  suspends again, the `useDeferredValue` in Next's layout router spawns a
+  deferred lane that can commit on its own first. That commit changes
+  nothing, and it takes the type with it, so the navigation commits typeless
+  and the pair resolves to `none`. On a phone the strip is prefetched only
+  once it scrolls into view, so a tap right after scrolling hit it; on a
+  desktop the strip is on screen from the start, and its page is cached long
+  before the click. Measured with React's DevTools hook and an accessor on the
+  root's lanes: every failing run had that lone deferred-lane commit between
+  the click and the navigation, and no passing run did. With the mark, the
+  same commit still lands in about one run in seven, and the morph survives
+  it every time (60 of 60, and 40 of 40 instrumented). **Do not choose a
+  view-transition class by type for a navigation that can suspend.**
 - **What makes it pair.** The destination must render its end in the
   navigation's first commit, or there is nothing to pair with. `useJob` is
   seeded from the jobs list the link sat on, so the header is there at once

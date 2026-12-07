@@ -1,0 +1,8 @@
+kind: statement
+operation: update
+mode: partial
+description: "Remove a binding — soft, because a delivery's provenance names the binding that produced it. Runs in the same transaction as deleting the schedule it owned."
+params:
+  - { name: dataset_id, type: varchar }
+  - { name: binding_id, type: varchar }
+returns: none

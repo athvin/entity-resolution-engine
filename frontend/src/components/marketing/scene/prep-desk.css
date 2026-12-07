@@ -1,0 +1,622 @@
+/* /features/data-prep's desk (prep-desk.tsx). Grayscale: the chosen field is
+   carried by weight and a solid border, a finding's severity by its glyph and
+   its heading's words, a rule's changed output by weight, and the accent
+   marks only what the rules moved: a standardized value that differs from the
+   one with no rules, and the draft lines of the field on screen.
+
+   Its height never changes. Each field's profile, suggestions and the AI's
+   view sit in one grid cell with the others, so the cell keeps the tallest;
+   the rule list always draws four slots; the add form always holds two
+   parameter slots; the table's rows never wrap and scroll sideways instead;
+   and the status line reserves its longest sentence. Motion is the house
+   rise-in on a value that changed. */
+
+.prep-desk {
+  display: grid;
+  grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr);
+  gap: 20px;
+  align-items: start;
+  margin-top: 28px;
+  color: var(--foreground);
+}
+@media (max-width: 1000px) {
+  .prep-desk {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.prep-main,
+.prep-side {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+}
+.prep-panel {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  margin: 0;
+  padding: 14px 16px 16px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--card);
+}
+.prep-title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 22px;
+}
+.prep-title > span:not(.prep-step) {
+  display: block;
+  margin-top: 2px;
+  color: var(--muted-foreground);
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.45;
+}
+/* A numbered step's subtitle lines up with its words, not its number. */
+.prep-title:has(.prep-step) > span:not(.prep-step) {
+  padding-left: 32px;
+}
+.prep-step {
+  display: inline-grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  margin-right: 10px;
+  border: 1px solid var(--foreground);
+  border-radius: 999px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1;
+  vertical-align: top;
+}
+.prep-label {
+  margin: 0;
+  color: var(--muted-foreground);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+.prep-note {
+  margin: 0;
+  color: var(--muted-foreground);
+  font-size: 12px;
+  line-height: 1.45;
+}
+.prep-desk code {
+  font-family: var(--font-mono);
+  font-size: 0.92em;
+}
+
+/* One cell for every field's version of a part: the tallest decides. */
+.prep-stack {
+  display: grid;
+  min-width: 0;
+}
+.prep-cell {
+  grid-area: 1 / 1;
+  min-width: 0;
+}
+.prep-cell[data-shown="false"] {
+  visibility: hidden;
+}
+
+/* ── The field ───────────────────────────────────────────────────────── */
+
+.prep-fields {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.prep-fields legend {
+  float: left;
+  width: 100%;
+  margin-bottom: 2px;
+  padding: 0;
+  color: var(--muted-foreground);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+.prep-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.prep-option {
+  position: relative;
+}
+/* The native radio stays in the tab order and the tree; its label is drawn. */
+.prep-option input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+}
+.prep-option label {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 16px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  font-size: 13px;
+  cursor: pointer;
+  transition: border-color var(--duration-fast) ease-out;
+}
+.prep-option input:checked + label {
+  border-color: var(--foreground);
+  background: var(--muted);
+  font-weight: 600;
+}
+.prep-option input:focus-visible + label,
+.prep-desk [role="region"]:focus-visible,
+.prep-rule-acts button:focus-visible,
+.prep-add select:focus-visible,
+.prep-add input:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+/* ── The profile ─────────────────────────────────────────────────────── */
+
+.prep-mapped {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  align-items: baseline;
+  margin: 0 0 10px;
+  font-size: 14px;
+}
+.prep-mapped span {
+  color: var(--muted-foreground);
+  font-size: 12px;
+}
+.prep-stats {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  margin: 0 0 10px;
+}
+.prep-stats div {
+  display: grid;
+  gap: 2px;
+  align-content: start;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--background);
+}
+.prep-stats dt {
+  color: var(--muted-foreground);
+  font-size: 11px;
+  line-height: 1.3;
+}
+.prep-stats dd {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: 18px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.prep-tops {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 0 0 12px;
+  padding: 0;
+  list-style: none;
+}
+.prep-tops li {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.prep-findings {
+  display: grid;
+  gap: 8px;
+}
+.prep-severity {
+  display: grid;
+  gap: 4px;
+}
+.prep-severity-head {
+  margin: 0;
+  color: var(--muted-foreground);
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.prep-finding {
+  display: grid;
+  grid-template-columns: 14px minmax(0, 1fr);
+  gap: 8px;
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+}
+.prep-finding svg {
+  width: 14px;
+  height: 14px;
+  margin-top: 2px;
+}
+.prep-severity[data-severity="error"] .prep-finding {
+  font-weight: 500;
+}
+.prep-code {
+  color: var(--muted-foreground);
+  font-family: var(--font-mono);
+  font-size: 10px;
+}
+.prep-clean {
+  margin: 0;
+  color: var(--muted-foreground);
+  font-size: 12px;
+}
+
+/* ── The rules ───────────────────────────────────────────────────────── */
+
+.prep-suggestions {
+  display: grid;
+  gap: 8px;
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.prep-suggestions li {
+  display: grid;
+  gap: 4px;
+  justify-items: start;
+}
+.prep-reason {
+  color: var(--muted-foreground);
+  font-size: 12px;
+  line-height: 1.45;
+}
+.prep-rules {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.prep-rule {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: center;
+  min-height: 46px;
+  padding: 0 4px 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--background);
+  animation: rise-in var(--duration-base) var(--motion-ease-emphasized) both;
+}
+.prep-rule[data-empty="true"] {
+  border-style: dashed;
+  background: transparent;
+  animation: none;
+}
+.prep-rule-none {
+  grid-column: 1 / -1;
+  color: var(--muted-foreground);
+  font-size: 12px;
+}
+.prep-rule-n {
+  color: var(--muted-foreground);
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+.prep-rule-text {
+  overflow: hidden;
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.prep-rule-acts {
+  display: flex;
+}
+.prep-rule-acts button {
+  display: inline-grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--foreground);
+  cursor: pointer;
+}
+.prep-rule-acts button:hover:not(:disabled) {
+  background: var(--muted);
+}
+.prep-rule-acts button:disabled {
+  color: var(--muted-foreground);
+  cursor: default;
+  opacity: 0.4;
+}
+.prep-rule-acts svg {
+  width: 16px;
+  height: 16px;
+}
+.prep-add {
+  display: grid;
+  grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: end;
+}
+@media (max-width: 600px) {
+  .prep-add {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+  .prep-add-op,
+  .prep-add-button,
+  .prep-add-note {
+    grid-column: 1 / -1;
+  }
+}
+.prep-add label {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  font-size: 12px;
+}
+.prep-add label > span {
+  color: var(--muted-foreground);
+}
+.prep-add select,
+.prep-add input {
+  width: 100%;
+  min-width: 0;
+  height: 44px;
+  padding: 0 10px;
+  border: 1px solid var(--input);
+  border-radius: 8px;
+  background: var(--background);
+  color: var(--foreground);
+  font-size: 13px;
+}
+.prep-add input {
+  font-family: var(--font-mono);
+}
+.prep-add-note {
+  display: grid;
+  grid-column: 1 / -1;
+  margin: 0;
+  color: var(--muted-foreground);
+  font-size: 12px;
+  line-height: 1.45;
+}
+.prep-add-note > span {
+  grid-area: 1 / 1;
+}
+.prep-add-note [role="alert"] {
+  color: var(--foreground);
+  font-weight: 600;
+}
+
+/* ── Before and after ────────────────────────────────────────────────── */
+
+.prep-summary {
+  display: grid;
+  margin: 0;
+  color: var(--muted-foreground);
+  font-size: 12px;
+}
+.prep-summary > span {
+  grid-area: 1 / 1;
+}
+.prep-table-scroll,
+.prep-code-scroll {
+  overflow-x: auto;
+  border-radius: 10px;
+}
+.prep-table-scroll {
+  border: 1px solid var(--border);
+}
+.prep-table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: 12px;
+}
+.prep-table th,
+.prep-table td {
+  padding: 0 10px;
+  border-bottom: 1px solid var(--border);
+  text-align: left;
+  white-space: nowrap;
+}
+.prep-table th {
+  height: 32px;
+  color: var(--muted-foreground);
+  font-weight: 400;
+}
+.prep-table td {
+  height: 30px;
+  font-family: var(--font-mono);
+}
+.prep-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+.prep-cell-text {
+  display: block;
+}
+.prep-value {
+  animation: rise-in var(--duration-base) var(--motion-ease-emphasized) both;
+}
+.prep-table td[data-final="true"] {
+  font-weight: 600;
+}
+/* Before and after stay in view: the value as delivered at the left edge,
+   the standardized value and its records at the right, while the rules'
+   steps scroll between them. Opaque, so a step never shows through. */
+.prep-table .prep-raw,
+.prep-table .prep-pin,
+.prep-table .prep-num {
+  position: sticky;
+  z-index: 1;
+  background: var(--card);
+}
+.prep-table .prep-raw {
+  left: 0;
+  box-shadow: 1px 0 0 var(--border);
+}
+.prep-table .prep-pin {
+  right: 64px;
+  box-shadow: -1px 0 0 var(--border);
+}
+.prep-table .prep-num {
+  right: 0;
+  width: 64px;
+  min-width: 64px;
+  color: var(--muted-foreground);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+/* A standardized value the rules moved, beside the one with no rules. */
+.prep-table td[data-moved="true"] {
+  box-shadow:
+    -1px 0 0 var(--border),
+    inset 2px 0 0 var(--brand);
+  font-weight: 600;
+}
+.prep-blank {
+  color: var(--muted-foreground);
+  font-family: var(--font-sans);
+  font-style: italic;
+}
+/* On a phone every cell is a fixed width of two lines at most, so the value
+   as delivered and the standardized one both fit beside each other, and a
+   row's height never depends on what a rule wrote. */
+@media (max-width: 600px) {
+  .prep-table {
+    font-size: 11px;
+  }
+  .prep-table th,
+  .prep-table td {
+    height: 40px;
+    padding: 0 8px;
+    white-space: normal;
+  }
+  .prep-cell-text {
+    display: -webkit-box;
+    width: 108px;
+    overflow: hidden;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow-wrap: anywhere;
+    line-height: 1.35;
+  }
+  .prep-table .prep-pin {
+    right: 44px;
+  }
+  .prep-table .prep-num {
+    width: 44px;
+    min-width: 44px;
+  }
+}
+
+/* ── The side: status, AI, the API call ──────────────────────────────── */
+
+.prep-status {
+  display: grid;
+  margin: 0;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.5;
+}
+.prep-status > span {
+  grid-area: 1 / 1;
+}
+.prep-ghost {
+  visibility: hidden;
+}
+.prep-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.prep-ai pre,
+.prep-api pre {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--background);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  line-height: 1.55;
+}
+.prep-code-line {
+  display: block;
+  padding-left: 8px;
+  border-left: 2px solid transparent;
+  white-space: pre;
+}
+.prep-code-line[data-indent="true"] {
+  padding-left: 22px;
+}
+.prep-code-line[data-kind="request"] {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.prep-code-line[data-gap="true"] {
+  margin-top: 10px;
+}
+.prep-code-line[data-elided="true"] {
+  color: var(--muted-foreground);
+}
+/* The draft lines of the field on screen. */
+.prep-code-line[data-changed="true"] {
+  border-left-color: var(--brand);
+}
+.prep-ask {
+  justify-self: start;
+}
+.prep-answer-none {
+  margin: 0;
+  color: var(--muted-foreground);
+  font-size: 12px;
+}
+.prep-answer {
+  display: grid;
+  gap: 8px;
+  align-content: start;
+}
+.prep-answer ul {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.prep-answer li {
+  display: grid;
+  gap: 4px;
+  justify-items: start;
+  padding-left: 10px;
+  border-left: 2px solid var(--foreground);
+  animation: rise-in var(--duration-base) var(--motion-ease-emphasized) both;
+}
+.prep-answer li p {
+  margin: 0;
+  font-size: 13px;
+}
+/* The request is one or two lines and the draft up to a field's four rules:
+   the window holds that much, so it never changes height as rules arrive. */
+.prep-api-scroll {
+  height: calc(11.5px * 1.55 * 27 + 20px);
+  overflow-y: auto;
+}

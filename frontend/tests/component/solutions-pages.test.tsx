@@ -25,6 +25,7 @@ import { MARKETING_PATHS } from "@/lib/site/routes";
 const pathname = vi.hoisted(() => ({ current: "/solutions/roles/marketing" }));
 vi.mock("next/navigation", () => ({
   usePathname: () => pathname.current,
+  useRouter: () => ({ prefetch: () => undefined }),
   notFound: () => {
     throw new Error("notFound");
   },

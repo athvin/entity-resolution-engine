@@ -6,6 +6,7 @@ SELECT
   etag,
   size_bytes,
   delivery_id,
+  dataset_binding_id,
   created_at,
   updated_at
 FROM public.s3_ingest_cursors

@@ -105,6 +105,44 @@ fn head_or_unknown(session: &Session) -> i64 {
     session.latest_snapshot_version().unwrap_or(-1)
 }
 
+/// A whole-relation row count for a step's counters, through the catalog
+/// introspection the entity framework exempts (`Session::relation_row_count`).
+/// Best-effort, like every other description of a step's output: a count that
+/// cannot be taken is left out of the counters, never a failed step (#1526).
+fn row_count(session: &Session, relation: &str) -> Option<i64> {
+    session.relation_row_count(relation).ok().flatten()
+}
+
+/// A reconcile's report as its task counters: the partition it produced and the
+/// links it removed to keep `never` pairs apart (#1526). Shared by the three
+/// reconcile tasks (a run, a correction pass, a corrections apply), which all
+/// cluster the same way.
+fn reconcile_counters(report: &er_cli::ReconcileReport) -> er_dag::Counters {
+    er_dag::Counters(serde_json::json!({
+        "records": report.records,
+        "entities": report.entities,
+        "multi_record_entities": report.multi_record_entities,
+        "links": report.links,
+        "links_cut": report.links_cut,
+        "never_unsatisfiable": report.never_unsatisfiable,
+    }))
+}
+
+/// This run's active scored pairs at or above `threshold`, at the head the
+/// step just committed: the declared `match_score.auto_merge_counts`, read for
+/// this run only. `None` when it cannot be read (#1526).
+fn run_pairs_at_least(session: &Session, run_id: &str, threshold: f64) -> Option<i64> {
+    er_entities::match_score::read::auto_merge_counts(
+        session.connection(),
+        head_or_unknown(session),
+        threshold,
+    )
+    .ok()?
+    .into_iter()
+    .find(|row| row.run_id == run_id)
+    .map_or(Some(0), |row| row.n)
+}
+
 /// Opens the lake, makes the drift-guard mode decision ONCE, writes the `runs`
 /// row, seeds the lexicon, and emits the `RunPlan` every downstream task
 /// consumes (§3.5).
@@ -310,9 +348,12 @@ impl Task<Session> for Standardize {
         let inputs = inputs_from_plan(ctx, &run, &model, &plan.0);
         er_cli::stage_standardize(ctx.session, &run.config, &inputs)
             .map_err(|e| engine_error(&format!("{e:#}")))?;
+        // What the run page says under this step: how many records the cleaned
+        // copy now holds (#1526).
+        let rows = row_count(ctx.session, er_cli::std_relation(run.config.entity_type));
         Ok(Outcome::Done(
             LakeRef::new(head_or_unknown(ctx.session), 0),
-            er_dag::Counters::default(),
+            er_dag::Counters(serde_json::json!({ "rows": rows })),
         ))
     }
 }
@@ -366,6 +407,19 @@ impl Task<Session> for Match {
                 "mode": plan.0.mode,
                 "members": scoring.len(),
                 "segment": run.segment.as_ref().map(|(name, _)| name.clone()),
+                // What scoring kept: pairs at or above review_low are stored
+                // with their evidence, and those at or above auto_merge are
+                // the ones clustering joins without asking (#1526).
+                "pairs_stored": run_pairs_at_least(
+                    ctx.session,
+                    &ctx.order.run_id,
+                    run.config.thresholds.review_low,
+                ),
+                "pairs_auto_merge": run_pairs_at_least(
+                    ctx.session,
+                    &ctx.order.run_id,
+                    run.config.thresholds.auto_merge,
+                ),
             })),
         ))
     }
@@ -401,11 +455,11 @@ impl Task<Session> for Reconcile {
         let run = context(ctx, false)?;
         let model = run.model();
         let inputs = inputs_from_plan(ctx, &run, &model, &plan.0);
-        er_cli::stage_reconcile(ctx.session, &run.config, &inputs)
+        let report = er_cli::stage_reconcile(ctx.session, &run.config, &inputs)
             .map_err(|e| engine_error(&format!("{e:#}")))?;
         Ok(Outcome::Done(
             LakeRef::new(head_or_unknown(ctx.session), 0),
-            er_dag::Counters::default(),
+            reconcile_counters(&report),
         ))
     }
 }
@@ -429,9 +483,17 @@ impl Task<Session> for GenerateGolden {
         let run = context(ctx, false)?;
         er_cli::run_golden(ctx.session, &run.config, &plan.0.run_at)
             .map_err(|e| engine_error(&format!("{e:#}")))?;
+        // One golden record per entity: the count the run page reports (#1526).
+        let relation = if run.config.entity_type.is_person() {
+            "golden_records"
+        } else {
+            "acct_golden_records"
+        };
         Ok(Outcome::Done(
             LakeRef::new(head_or_unknown(ctx.session), 0),
-            er_dag::Counters::default(),
+            er_dag::Counters(serde_json::json!({
+                "golden_records": row_count(ctx.session, relation),
+            })),
         ))
     }
 }
@@ -458,9 +520,15 @@ impl Task<Session> for Assemble {
         let inputs = inputs_from_plan(ctx, &run, &model, &plan.0);
         er_cli::stage_assemble_after_golden(ctx.session, &run.config, &inputs)
             .map_err(|e| engine_error(&format!("{e:#}")))?;
+        let head = head_or_unknown(ctx.session);
+        // The review queue this step leaves open: the pairs waiting on a person
+        // (#1526). Best-effort, like every description of a finished step.
+        let open_reviews = er_entities::review::read::open_count(ctx.session.connection(), head)
+            .ok()
+            .and_then(|rows| rows.first().and_then(|row| row.n));
         Ok(Outcome::Done(
-            LakeRef::new(head_or_unknown(ctx.session), 0),
-            er_dag::Counters::default(),
+            LakeRef::new(head, 0),
+            er_dag::Counters(serde_json::json!({ "open_reviews": open_reviews })),
         ))
     }
 }
@@ -605,11 +673,11 @@ impl Task<Session> for CorrectReconcile {
         let run = context(ctx, false)?;
         let model = run.model();
         let inputs = inputs_from_plan(ctx, &run, &model, &plan.0);
-        er_cli::stage_reconcile(ctx.session, &run.config, &inputs)
+        let report = er_cli::stage_reconcile(ctx.session, &run.config, &inputs)
             .map_err(|e| engine_error(&format!("{e:#}")))?;
         Ok(Outcome::Done(
             LakeRef::new(head_or_unknown(ctx.session), 0),
-            er_dag::Counters::default(),
+            reconcile_counters(&report),
         ))
     }
 }
@@ -797,11 +865,11 @@ impl Task<Session> for CorrectionsReconcile {
         let run = context(ctx, false)?;
         let model = run.model();
         let inputs = inputs_from_plan(ctx, &run, &model, &plan.0);
-        er_cli::stage_reconcile(ctx.session, &run.config, &inputs)
+        let report = er_cli::stage_reconcile(ctx.session, &run.config, &inputs)
             .map_err(|e| engine_error(&format!("{e:#}")))?;
         Ok(Outcome::Done(
             LakeRef::new(head_or_unknown(ctx.session), 0),
-            er_dag::Counters::default(),
+            reconcile_counters(&report),
         ))
     }
 }
@@ -1012,7 +1080,12 @@ impl Task<Session> for ProfileCorpus {
             .and_then(serde_json::Value::as_str)
             == Some("account");
         let captured_at = crate::dispatcher::fmt_epoch(crate::dispatcher::unix_now());
-        match request.run(ctx.session, account, &captured_at) {
+        // The published config, when there is one, so a raw profile also
+        // checks its source against the dataset's record key, mapping and
+        // grain (#1612). Optional rather than required: a dataset that has
+        // not published yet still deserves its column shapes.
+        let config = published_config(&ctx.order.lake_env).ok();
+        match request.run_with_config(ctx.session, account, &captured_at, config.as_ref()) {
             Ok(report) => Ok(Outcome::Done(
                 LakeRef::new(report.snapshot, report.column_count),
                 er_dag::Counters(serde_json::json!({
@@ -1079,6 +1152,103 @@ impl Task<Session> for MaterializePreviews {
             "excluded": built.excluded,
         });
         Ok(Outcome::Done(Plan(built), er_dag::Counters(counters)))
+    }
+}
+
+/// `ai_review`'s pod half (#1613): read the open grey-band pairs after the
+/// dataset's cursor and both records of each, and ask the model about every
+/// one. Read-only on the lake — what it learns goes to `settle` as a plan,
+/// because only the control half can stage, record and meter.
+///
+/// The model key arrives in the work order's `connection`, resolved by er-api
+/// for this attempt; the task template carries no secret, and a pod whose
+/// order has none refuses rather than calling anything.
+///
+/// One retry, not two: a run of model calls that failed twice is an outage or
+/// a bad key, and a third attempt would spend tokens to learn the same thing.
+#[derive(Default)]
+pub struct AdjudicatePairs;
+
+impl Task<Session> for AdjudicatePairs {
+    const NAME: &'static str = "adjudicate";
+    const VERSION: u32 = 1;
+    type Input = (Plan<crate::ai_review::AiReviewPlan>,);
+    type Output = Plan<crate::ai_review::AiAdjudicated>;
+    const WRITES_LAKE: bool = false;
+
+    fn policy() -> NodePolicy {
+        NodePolicy {
+            retries: 1,
+            timeout_secs: Some(crate::ai_review::POD_TIMEOUT_SECS),
+            class: er_dag::ClassRule::Fixed(er_dag::ResourceClass::S),
+            ..NodePolicy::default()
+        }
+    }
+
+    fn run(
+        &mut self,
+        ctx: &mut TaskCtx<'_, Session>,
+        (plan,): Self::Input,
+    ) -> Result<Outcome<Self::Output>, TaskError> {
+        let plan = plan.0;
+        let precondition = |m: String| TaskError::Failed(er_errors::ErError::precondition(m));
+        let deployment = crate::ai_review::Deployment::from_connection(&ctx.order.connection)
+            .ok_or_else(|| {
+                precondition(
+                    "the work order carries no model key: er-api has no ER_ANTHROPIC_API_KEY"
+                        .to_string(),
+                )
+            })?;
+        let (candidates, records, left) =
+            crate::ai_review::read_candidates(ctx.session, &plan).map_err(|e| engine_error(&e))?;
+        if candidates.is_empty() {
+            return Ok(Outcome::NoOp(Plan(crate::ai_review::AiAdjudicated {
+                left,
+                ..crate::ai_review::AiAdjudicated::default()
+            })));
+        }
+        let client = crate::ai_review::client(&deployment, &plan.model).map_err(|e| {
+            precondition(format!(
+                "building the model client: {}",
+                crate::errfmt::chain(&e)
+            ))
+        })?;
+        // The pod's work is otherwise synchronous DuckDB; the model client is
+        // async, so it gets a runtime of its own for the calls.
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .map_err(|e| precondition(format!("building the call runtime: {e}")))?;
+        let cancel = ctx.cancel;
+        let fence = ctx.fence;
+        let stop = || cancel.is_canceled() || fence.load(std::sync::atomic::Ordering::SeqCst);
+        let mut out = runtime
+            .block_on(crate::ai_review::judge(
+                &client,
+                &candidates,
+                &records,
+                &stop,
+            ))
+            .map_err(|e| match e {
+                crate::ai_review::JudgeError::KeyRefused { .. } => {
+                    precondition(crate::errfmt::chain(&e))
+                }
+                crate::ai_review::JudgeError::Call(_) => TaskError::Failed(
+                    er_errors::ErError::stage_failure(crate::errfmt::chain(&e))
+                        .with_class(er_errors::ErrorClass::TransientIo),
+                ),
+            })?;
+        // Pairs judged are no longer left; the pod read `left` past the whole
+        // candidate list, so a job that stopped early adds back what it did
+        // not reach.
+        let unreached = i64::try_from(candidates.len() - out.judged.len()).unwrap_or(0);
+        out.left = left + unreached;
+        let counters = serde_json::json!({
+            "judged": out.judged.len(),
+            "left": out.left,
+            "stopped": out.stopped,
+        });
+        Ok(Outcome::Done(Plan(out), er_dag::Counters(counters)))
     }
 }
 
@@ -1173,6 +1343,113 @@ impl Task<Session> for ExportResults {
             Err(message) if message.contains("row ceiling") => Err(precondition(message)),
             Err(message) => Err(engine_error(&message)),
         }
+    }
+}
+
+/// Deliver a run's results to a destination (#1607): per kind, the export
+/// writer's artifact at the run's snapshot, through the transport to the
+/// customer's storage. Read-only on the lake, so no `reconcile_schema`.
+///
+/// A kind that fails is an OUTCOME, not a task failure: the report carries it
+/// to `settle_delivery`, which journals it. Only a fault before any kind is
+/// attempted (no runtime) fails the task itself. A refusal by the destination
+/// stops the rest — every later kind would be refused the same way, and
+/// hammering a role the customer has not trusted yet helps nobody.
+#[derive(Default)]
+pub struct DeliverResults;
+
+impl Task<Session> for DeliverResults {
+    const NAME: &'static str = "deliver_results";
+    const VERSION: u32 = 1;
+    type Input = (Plan<crate::result_delivery::DeliveryPlan>,);
+    type Output = Plan<crate::result_delivery::DeliveryReport>;
+    const WRITES_LAKE: bool = false;
+
+    fn run(
+        &mut self,
+        ctx: &mut TaskCtx<'_, Session>,
+        (plan,): Self::Input,
+    ) -> Result<Outcome<Self::Output>, TaskError> {
+        use crate::result_delivery::{
+            Failure, FailureClass, ItemOutcome, ItemState, S3Transport, deliver, write_artifact,
+        };
+        let plan = plan.0;
+        let entity_type = if ctx
+            .order
+            .lake_env
+            .get("ER_ENTITY_TYPE")
+            .and_then(serde_json::Value::as_str)
+            == Some("account")
+        {
+            er_config::EntityType::Account
+        } else {
+            er_config::EntityType::Person
+        };
+        // The pod's work is otherwise synchronous DuckDB; the S3 client is
+        // async, so it gets a runtime of its own for the calls.
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .map_err(|e| {
+                TaskError::Failed(er_errors::ErError::stage_failure(format!(
+                    "building the delivery runtime: {e}"
+                )))
+            })?;
+        let settings = plan.destination.settings();
+        // The plan was refused at planning if its id was not one this system
+        // generated; the client builder refuses it again here (#1767).
+        let client = runtime
+            .block_on(crate::connections::s3_client(
+                &settings,
+                "er-result-delivery",
+            ))
+            .map_err(|refusal| TaskError::Failed(er_errors::ErError::precondition(refusal)))?;
+        let transport = S3Transport::new(client, &plan.destination.bucket, &settings.role_arn);
+        let mut report = crate::result_delivery::DeliveryReport::default();
+        let mut refused: Option<Failure> = None;
+        for item in &plan.items {
+            let state = if let Some(failure) = &refused {
+                ItemState::Failed {
+                    failure: failure.clone(),
+                }
+            } else {
+                let session = ctx.session;
+                let delivered = runtime.block_on(deliver(&transport, &plan, item, || {
+                    write_artifact(
+                        session,
+                        entity_type,
+                        &item.kind,
+                        &plan.format,
+                        plan.snapshot,
+                        &plan.run_id,
+                        &item.delivery_id,
+                        crate::read::MAX_LIMIT,
+                        crate::exports::MAX_ROWS,
+                    )
+                }));
+                match delivered {
+                    Ok(state) => state,
+                    Err(failure) => {
+                        if failure.class == FailureClass::Access {
+                            refused = Some(failure.clone());
+                        }
+                        ItemState::Failed { failure }
+                    }
+                }
+            };
+            report.items.push(ItemOutcome {
+                delivery_id: item.delivery_id.clone(),
+                kind: item.kind.clone(),
+                key: item.key.clone(),
+                state,
+            });
+        }
+        let failed = report.failures().count();
+        let counters = serde_json::json!({
+            "sent": report.items.len() - failed,
+            "failed": failed,
+        });
+        Ok(Outcome::Done(Plan(report), er_dag::Counters(counters)))
     }
 }
 
@@ -1697,6 +1974,20 @@ impl Task<Session> for Train {
                 // the actionable half — it points at the rule whose pair
                 // population is too small or too skewed for EM to resolve.
                 "em_not_converged": report.not_converged,
+                // How each session settled, step by step: the change the
+                // stopping rule compared against its tolerance (#1526). Rounded
+                // to 6 significant digits, which a sparkline cannot outdraw.
+                "em_convergence": report
+                    .convergence
+                    .iter()
+                    .map(|(rule, changes)| serde_json::json!({
+                        "rule": rule,
+                        "changes": changes
+                            .iter()
+                            .map(|c| (c * 1e6).round() / 1e6)
+                            .collect::<Vec<f64>>(),
+                    }))
+                    .collect::<Vec<_>>(),
                 // Provenance, for the same reason: which levels the model is
                 // scoring from a built-in default rather than from this corpus.
                 // Not an error — the default is a considered prior — but the

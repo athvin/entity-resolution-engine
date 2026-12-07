@@ -30,8 +30,12 @@
 //! backend. Unit tests are network-free (`tests/http.rs`); the Postgres +
 //! DuckLake paths are gated (`ER_TEST_PG_DSN`, `DEDUPE_E2E_DUCKLAKE`).
 
+pub mod ai_review;
 pub mod api_check;
+pub mod bindings;
+pub mod config_assist;
 pub mod config_check;
+pub mod connections;
 /// Durable delivery for messages received through the website.
 pub mod contact;
 pub mod cost_aws;
@@ -60,11 +64,13 @@ pub mod openapi;
 pub mod ops;
 pub mod pg;
 pub mod preview_job;
+pub mod profile_narrative;
 pub mod profile_params;
 pub mod provision;
 pub mod purge;
 pub mod read;
 pub mod remote_attempts;
+pub mod result_delivery;
 pub mod runctx;
 pub mod s3_ingest;
 pub mod salesforce;
@@ -73,6 +79,8 @@ pub mod schema;
 pub mod sf_apply;
 pub mod sf_oauth;
 pub mod shutdown;
+pub mod source_analysis;
+pub mod survivorship_suggest;
 pub mod taskpg;
 pub mod telemetry;
 pub mod uploads;
@@ -86,6 +94,7 @@ use std::sync::{Arc, Mutex};
 
 use er_config::{Config, config_hash, load_config_str};
 
+use axum::Extension;
 use axum::Json;
 use axum::Router;
 use axum::body::Body;
@@ -163,6 +172,18 @@ pub struct AppState {
     /// this process runs as a pod. `None` leaves the attempt channel
     /// fallback-token-only, exactly as before.
     sa_verifier: Option<Arc<satoken::Verifier>>,
+    /// The deployment's model key (`ER_ANTHROPIC_API_KEY`), handed to an
+    /// `ai_review` pod in its work order and to nothing else (#1613). `None`
+    /// when the deployment holds none — the job's `prepare` then fails naming
+    /// the variable. On the state rather than read in the handler for the
+    /// reason `provision` is: a test has to set it.
+    anthropic: Option<ai_review::Deployment>,
+    /// The AWS principal an S3 connection's role must trust (#1662), from
+    /// `ER_CONNECTION_PRINCIPAL_ARN_LIKE`. `Ok(None)` when the deployment
+    /// configures none and `Err` when it configures one wrongly: both answer
+    /// 503 with what is missing, never a guessed account. On the state for the
+    /// reason `provision` is: a test has to set it.
+    aws_principal: Result<Option<connections::AwsPrincipal>, String>,
 }
 
 impl AppState {
@@ -182,6 +203,8 @@ impl AppState {
             provision_error: None,
             sa_verifier: None,
             duckfleet_reads: None,
+            anthropic: None,
+            aws_principal: Ok(None),
         }
     }
 
@@ -203,6 +226,8 @@ impl AppState {
             provision_error: None,
             sa_verifier: None,
             duckfleet_reads: None,
+            anthropic: None,
+            aws_principal: Ok(None),
         }
     }
 
@@ -248,6 +273,23 @@ impl AppState {
     #[must_use]
     pub fn with_salesforce_redirects(mut self, uris: Vec<String>) -> Self {
         self.sf_redirect_uris = uris;
+        self
+    }
+
+    /// The deployment's model key for unattended AI work (#1613).
+    #[must_use]
+    pub fn with_anthropic(mut self, deployment: Option<ai_review::Deployment>) -> Self {
+        self.anthropic = deployment;
+        self
+    }
+
+    /// The AWS principal an S3 connection's role must trust (#1662).
+    #[must_use]
+    pub fn with_aws_principal(
+        mut self,
+        principal: Result<Option<connections::AwsPrincipal>, String>,
+    ) -> Self {
+        self.aws_principal = principal;
         self
     }
 
@@ -690,6 +732,24 @@ fn compose_actor(credential: &str, user: Option<String>) -> String {
     }
 }
 
+/// Marks a route whose handler reuses what key authentication fetched
+/// ([`KeyAuth`]). Opt-in per route, so every other route still drops the
+/// authenticating connection as soon as the key is checked (#1429).
+#[derive(Clone, Copy)]
+struct ReuseKeyAuth;
+
+/// What key authentication already fetched, for a handler on a
+/// [`ReuseKeyAuth`] route: the open Postgres connection and the key's org row.
+/// Reconnecting and re-reading the org cost a second TLS handshake and a query
+/// on every resolve (#1429).
+#[derive(Clone)]
+struct KeyAuth {
+    client: std::sync::Arc<tokio_postgres::Client>,
+    org: std::sync::Arc<pg::OrgDetail>,
+    /// How long the key took to check, connection included.
+    auth_ms: f64,
+}
+
 impl FromRequestParts<AppState> for Principal {
     type Rejection = (StatusCode, Json<Value>);
 
@@ -732,6 +792,7 @@ impl FromRequestParts<AppState> for Principal {
         let Some(dsn) = &state.dsn else {
             return Err(unauthorized("invalid credential"));
         };
+        let authenticating = std::time::Instant::now();
         let client = pg::connect(dsn).await.map_err(|e| {
             (
                 StatusCode::INTERNAL_SERVER_ERROR,
@@ -744,8 +805,8 @@ impl FromRequestParts<AppState> for Principal {
             {
                 // Principal.org carries the org NAME (the routing handle every
                 // guard compares against); keys store the org's id.
-                let org_name = match pg::get_org_by_id(&client, &org_id).await {
-                    Ok(Some(o)) => o.name,
+                let org_row = match pg::get_org_by_id(&client, &org_id).await {
+                    Ok(Some(o)) => o,
                     Ok(None) => return Err(unauthorized("invalid credential")),
                     Err(e) => {
                         return Err((
@@ -754,14 +815,21 @@ impl FromRequestParts<AppState> for Principal {
                         ));
                     }
                 };
-                Ok(Principal {
+                let principal = Principal {
                     // Role and org come from the KEY, never from the header.
                     actor: compose_actor(&format!("key:{key_id}"), forwarded_actor(parts)),
-                    org: Some(org_name),
+                    org: Some(org_row.name.clone()),
                     role: Role::parse(&role).unwrap_or(Role::Viewer),
                     trace_context: forwarded_traceparent(parts),
+                };
+                if parts.extensions.get::<ReuseKeyAuth>().is_some() {
+                    parts.extensions.insert(KeyAuth {
+                        client: std::sync::Arc::new(client),
+                        org: std::sync::Arc::new(org_row),
+                        auth_ms: authenticating.elapsed().as_secs_f64() * 1000.0,
+                    });
                 }
-                .on_request_span())
+                Ok(principal.on_request_span())
             }
             Ok(_) => Err(unauthorized("invalid credential")),
             Err(e) => Err((
@@ -901,6 +969,21 @@ struct OrgProvisioned {
     admin_key: String,
 }
 
+/// `POST /v1/orgs` replayed for an org whose provisioning already finished:
+/// the org as it is (#1732). Nothing was written, so no admin key is minted.
+/// The first call's key was the one-time key, and a lost one is replaced by
+/// issuing a new key, not by re-provisioning.
+#[derive(Serialize, utoipa::ToSchema)]
+struct OrgAlreadyProvisioned {
+    name: String,
+    tenant: Option<String>,
+    /// The default dataset's active config version.
+    config_version: Option<i64>,
+    state: &'static str,
+    /// The provision job that finished the org, when it was auto-provisioned.
+    job_id: Option<String>,
+}
+
 /// An org registered without auto-provisioning: the other body of `POST /v1/orgs`.
 #[derive(Serialize, utoipa::ToSchema)]
 struct OrgCreated {
@@ -946,6 +1029,10 @@ struct DatasetView {
     entity_type: String,
     state: String,
     active_config_version: Option<i64>,
+    /// True for the founder tour's sample dataset (#1787): its records are
+    /// left out of the org's record allowance, up to the bundled sample's
+    /// size. Set at creation by the operator only.
+    sample: bool,
     created_at: String,
     updated_at: String,
 }
@@ -983,54 +1070,89 @@ struct DatasetCreated {
 /// The admin key is returned ONCE and never stored in plaintext — `issue_key`
 /// stores a hash, and this response is the only time the secret exists outside
 /// the caller's hands.
+///
+/// `entity_type` is the founder's choice (#1721): it picks the starter config
+/// and is the type the default dataset is born as.
 async fn provision_org(
     principal: &Principal,
     dsn: &str,
     profile: &provision::Profile,
     name: &str,
+    entity_type: er_config::EntityType,
 ) -> axum::response::Response {
-    let plan = profile.plan(name);
-    // Read the starter config BEFORE touching the database: a missing or
+    // Typed: an account workspace never inherits the shared env's person
+    // engine settings (#1731).
+    let plan = profile.plan_as(name, entity_type);
+    // Read and vet the starter BEFORE touching the database: a missing or
     // unreadable template is an operator error, and discovering it after the org
     // row exists would leave a half-provisioned tenant behind.
-    let yaml = match provision::starter_config(&profile.config_template) {
-        Ok(yaml) => yaml,
-        Err(e) => return detail_err(StatusCode::INTERNAL_SERVER_ERROR, e),
+    let Starter {
+        template,
+        yaml,
+        config,
+    } = match starter_for(profile, entity_type) {
+        Ok(starter) => starter,
+        Err(r) => return *r,
     };
-    // And validate it, for the same reason `create_config_version` does: a
-    // starter config that cannot load would strand every tenant provisioned
-    // from this profile.
-    let config = match load_config_str(&yaml) {
-        Ok(c) => c,
-        Err(e) => {
-            return detail_err(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                format!(
-                    "the starter config {} does not load: {}",
-                    profile.config_template.display(),
-                    errfmt::chain(&e)
-                ),
-            );
-        }
-    };
-    let problems = config_check::config_reference_problems(&config);
-    if !problems.is_empty() {
-        return detail_err(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            format!(
-                // Same correction as the publish path below: these problems are
-                // no longer only about column names.
-                "the starter config {} is not valid: {}",
-                profile.config_template.display(),
-                problems.join("; ")
-            ),
-        );
-    }
+    let wanted = provision::entity_type_name(entity_type);
 
     let client = match connect_pg(dsn).await {
         Ok(c) => c,
         Err(r) => return *r,
     };
+    // `POST /v1/orgs` may be replayed: an operator retrying a timed-out create,
+    // a founder's "Try again". What a replay does depends on how far the first
+    // call got, and every branch is decided before anything is written:
+    //
+    // - **no org**: the first call never committed, so this is the first call.
+    // - **`active`**: provisioning finished. The org is answered AS IT IS (200,
+    //   `OrgAlreadyProvisioned`), with no write at all (#1732). The replay used
+    //   to step it back to `provisioning`, where nothing ever promotes it
+    //   again because the provision job it re-enqueued had already succeeded.
+    //   It also re-published the starter over the tenant's config, minted
+    //   another admin key and rewrote the workspace.
+    // - **`provisioning`**: a partial or failed first attempt, or one still in
+    //   flight. The replay resumes it: the steps below are idempotent, a
+    //   starter already published is not published again, a fresh admin key is
+    //   issued (the first call's answer may never have arrived), and a
+    //   provision job that FAILED is retried rather than handed back.
+    // - **`suspended` / `purging`**: refused (409). Provisioning must not
+    //   resurrect an org an operator stopped, nor mint a key for one being
+    //   purged.
+    //
+    // A replay asking for the OTHER type is refused too: the default dataset's
+    // type is fixed for its life, and re-publishing the other starter over it
+    // would leave a config that every later publish refuses.
+    match pg::get_org(&client, name).await {
+        Ok(Some(existing)) => {
+            match pg::get_dataset(&client, &existing.id, "default").await {
+                Ok(Some(ds)) if ds.entity_type != wanted => {
+                    return detail_err(
+                        StatusCode::CONFLICT,
+                        format!(
+                            "org '{name}' already exists with a `{}` default dataset; it cannot \
+                             be provisioned again as `{wanted}`",
+                            ds.entity_type
+                        ),
+                    );
+                }
+                Ok(_) => {}
+                Err(e) => return pg_err(e),
+            }
+            match existing.state.as_str() {
+                "active" => return already_provisioned(&client, &plan, &existing).await,
+                "provisioning" => {}
+                other => {
+                    return detail_err(
+                        StatusCode::CONFLICT,
+                        format!("org '{name}' is {other}; it cannot be provisioned again"),
+                    );
+                }
+            }
+        }
+        Ok(None) => {}
+        Err(e) => return pg_err(e),
+    }
     let _ = pg::set_actor(&client, &principal.actor).await;
 
     let env = plan.env_json();
@@ -1052,8 +1174,8 @@ async fn provision_org(
     }
     // `upsert_byo` inserts `active`; a provisioned tenant is not usable until
     // its lake exists, so step it back to `provisioning` and let the job
-    // promote it. Expected-state guarded, so a replay of this call on an
-    // already-active tenant leaves it alone.
+    // promote it. Only a freshly inserted row is `active` here: a replay on an
+    // active org returned above, and one on a provisioning org is a no-op.
     let _ = pg::set_org_state(&client, name, "provisioning", "active").await;
 
     let org_row = match pg::get_org(&client, name).await {
@@ -1068,8 +1190,11 @@ async fn provision_org(
     };
 
     // The org's one dataset exists from its first moment rather than at the
-    // next boot's convergence sweep, so everything below can stamp it.
-    if let Err(e) = fixups::ensure_default_dataset_by_name(&client, name).await {
+    // next boot's convergence sweep, so everything below can stamp it — and
+    // it is born AS the requested type. Deriving the type from the active
+    // config, as the sweep does, cannot work here: v1 is published below, so
+    // the lookup would find nothing and answer `person` for every tenant.
+    if let Err(e) = fixups::ensure_default_dataset_as(&client, name, wanted).await {
         return detail_err(
             StatusCode::INTERNAL_SERVER_ERROR,
             format!("creating the default dataset: {e}"),
@@ -1079,21 +1204,33 @@ async fn provision_org(
 
     // The starter config as version 1, published so the tenant has an active
     // config from the start — the wizard and the upload path both require one.
-    let hash = config_hash(&config);
-    let version = match pg::create_config_version(
-        &client,
-        &org_row.id,
-        ds.as_deref(),
-        &yaml,
-        &hash,
-        &principal.actor,
-    )
-    .await
-    {
-        Ok(v) => v,
-        Err(e) => return pg_err(e),
+    // A resumed provisioning whose first attempt got this far keeps the
+    // version it published rather than stacking another copy of the starter.
+    let already = match ds.as_deref() {
+        Some(ds_id) => match pg::get_dataset_by_id(&client, ds_id).await {
+            Ok(row) => row.and_then(|d| d.active_config_version),
+            Err(e) => return pg_err(e),
+        },
+        None => None,
     };
-    if let Err(e) = provision::create_workspace(&plan, &profile.config_template) {
+    let hash = config_hash(&config);
+    let version = match already {
+        Some(v) => v,
+        None => match pg::create_config_version(
+            &client,
+            &org_row.id,
+            ds.as_deref(),
+            &yaml,
+            &hash,
+            &principal.actor,
+        )
+        .await
+        {
+            Ok(v) => v,
+            Err(e) => return pg_err(e),
+        },
+    };
+    if let Err(e) = provision::create_workspace(&plan, &template) {
         return detail_err(StatusCode::INTERNAL_SERVER_ERROR, e);
     }
     // (org_id, org_name) — the two are adjacent `&str`s, so a swap compiles and
@@ -1104,7 +1241,9 @@ async fn provision_org(
             "the default dataset was just converged yet cannot be read back",
         );
     };
-    if let Err(e) = pg::publish_config_version(&client, name, ds_id, version, Some("C"), true).await
+    if already.is_none()
+        && let Err(e) =
+            pg::publish_config_version(&client, name, ds_id, version, Some("C"), true).await
     {
         return pg_err(e);
     }
@@ -1114,22 +1253,38 @@ async fn provision_org(
         Err(e) => return pg_err(e),
     };
 
-    let idem = format!("provision:{name}");
-    // Org-level by design: the provision job creates the tenant itself.
-    let job = match pg::enqueue(
-        &client,
-        &org_row.id,
-        None,
-        "provision",
-        0,
-        Some(&idem),
-        None,
-        principal.provenance(),
-    )
-    .await
-    {
+    // Org-level by design: the provision job creates the tenant itself. A
+    // replay hands back the job already under way (the idempotency key), but
+    // a FAILED or canceled one is retried under a key naming the attempt it
+    // follows, because handing it back would leave the org provisioning for
+    // good. A replay of that replay then finds the retry.
+    let latest = match latest_provision_job(&client, &org_row.id).await {
         Ok(job) => job,
         Err(e) => return pg_err(e),
+    };
+    let job = match latest {
+        Some(job) if !matches!(job.state.as_str(), "failed" | "canceled") => job,
+        latest => {
+            let idem = match &latest {
+                Some(failed) => format!("provision:{name}:after:{}", failed.id),
+                None => format!("provision:{name}"),
+            };
+            match pg::enqueue(
+                &client,
+                &org_row.id,
+                None,
+                "provision",
+                0,
+                Some(&idem),
+                None,
+                principal.provenance(),
+            )
+            .await
+            {
+                Ok(job) => job,
+                Err(e) => return pg_err(e),
+            }
+        }
     };
     let _ = pg::audit(
         &client,
@@ -1137,7 +1292,11 @@ async fn provision_org(
         Some(name),
         None,
         "org.provision",
-        &json!({ "job_id": job.id, "mode": format!("{:?}", profile.mode).to_lowercase() }),
+        &json!({
+            "job_id": job.id,
+            "mode": format!("{:?}", profile.mode).to_lowercase(),
+            "entity_type": wanted,
+        }),
     )
     .await;
 
@@ -1156,6 +1315,113 @@ async fn provision_org(
         .into_response()
 }
 
+/// The org's newest `provision` job, if it has one.
+async fn latest_provision_job(
+    client: &tokio_postgres::Client,
+    org_id: &str,
+) -> Result<Option<Job>, tokio_postgres::Error> {
+    // Newest first; org-level jobs carry no dataset.
+    Ok(pg::list_jobs(client, org_id)
+        .await?
+        .into_iter()
+        .find(|j| j.kind == "provision" && j.dataset_id.is_none()))
+}
+
+/// The answer to a replay of `POST /v1/orgs` for an org that is already
+/// active: read-only.
+async fn already_provisioned(
+    client: &tokio_postgres::Client,
+    plan: &provision::Plan,
+    org: &pg::OrgDetail,
+) -> axum::response::Response {
+    let config_version = match pg::get_dataset(client, &org.id, "default").await {
+        Ok(ds) => ds.and_then(|d| d.active_config_version),
+        Err(e) => return pg_err(e),
+    };
+    let job_id = match latest_provision_job(client, &org.id).await {
+        Ok(job) => job.map(|j| j.id),
+        Err(e) => return pg_err(e),
+    };
+    (
+        StatusCode::OK,
+        Json(OrgAlreadyProvisioned {
+            name: org.name.clone(),
+            tenant: plan.tenant.clone(),
+            config_version,
+            state: "active",
+            job_id,
+        }),
+    )
+        .into_response()
+}
+
+/// A starter config ready to provision from: where it came from, its text, and
+/// the config it loads as.
+struct Starter {
+    template: std::path::PathBuf,
+    yaml: String,
+    config: Config,
+}
+
+/// The profile's starter for `entity_type`, read and vetted — or the refusal.
+///
+/// - **None configured for the type** is a 503 naming the variable, the same
+///   answer an unconfigured profile gets: this deployment does not provision
+///   that kind of workspace yet. Never a fallback to the other type's starter
+///   — that fallback is exactly how a founder who chose accounts got people.
+/// - **Unreadable, unloadable or invalid** is a 500: an operator error that
+///   would strand every tenant provisioned from it.
+/// - **A starter whose own `entity_type` disagrees with its slot** is a 500
+///   too. Copied in, it would be a version 1 that contradicts its dataset,
+///   which every later publish refuses.
+fn starter_for(
+    profile: &provision::Profile,
+    entity_type: er_config::EntityType,
+) -> Result<Starter, Box<axum::response::Response>> {
+    let wanted = provision::entity_type_name(entity_type);
+    let var = provision::template_var(entity_type);
+    let Some(template) = profile.config_template_for(entity_type) else {
+        return Err(Box::new(detail_err(
+            StatusCode::SERVICE_UNAVAILABLE,
+            format!(
+                "auto-provisioning has no starter config for `{wanted}` workspaces (set {var})"
+            ),
+        )));
+    };
+    let fail = |msg: String| Box::new(detail_err(StatusCode::INTERNAL_SERVER_ERROR, msg));
+    let yaml = provision::starter_config(template).map_err(fail)?;
+    let config = load_config_str(&yaml).map_err(|e| {
+        fail(format!(
+            "the starter config {} does not load: {}",
+            template.display(),
+            errfmt::chain(&e)
+        ))
+    })?;
+    let declared = provision::entity_type_name(config.entity_type);
+    if declared != wanted {
+        return Err(fail(format!(
+            "the starter config {} declares entity_type `{declared}` but is configured as the \
+             `{wanted}` starter ({var})",
+            template.display()
+        )));
+    }
+    let problems = config_check::config_reference_problems(&config);
+    if !problems.is_empty() {
+        return Err(fail(format!(
+            // Same correction as the publish path: these problems are no
+            // longer only about column names.
+            "the starter config {} is not valid: {}",
+            template.display(),
+            problems.join("; ")
+        )));
+    }
+    Ok(Starter {
+        template: template.to_path_buf(),
+        yaml,
+        config,
+    })
+}
+
 /// Org-name rule from `OrgIn` (`api.py`): 1..=128 chars, first `[a-z0-9]`, rest
 /// `[a-z0-9_-]`.
 fn valid_org_name(s: &str) -> bool {
@@ -1171,6 +1437,12 @@ fn valid_org_name(s: &str) -> bool {
 #[derive(Deserialize)]
 struct OrgIn {
     name: String,
+    /// `person` (default) or `account`: what the org's default dataset
+    /// resolves, fixed for its life, and so which starter config
+    /// auto-provisioning copies in. Auto-provisioning only — a
+    /// bring-your-own registration (`config_path`) refuses it.
+    #[serde(default)]
+    entity_type: Option<String>,
     #[serde(default)]
     config_path: Option<String>,
     #[serde(default)]
@@ -1188,9 +1460,10 @@ struct OrgIn {
 
 /// Operator: create an org (`POST /v1/orgs`). The bring-your-own-config path
 /// (a `config_path` is given) upserts the org `active` and returns `{name}`.
-/// The auto-provisioning path (no `config_path`) needs the engine seed template
-/// and dispatcher, which aren't wired in this environment, so it reports the
-/// faithful 503 that Python raises as `ProvisioningNotConfigured`.
+/// The auto-provisioning path (no `config_path`) provisions from the declared
+/// profile — the starter for the optional `entity_type` (`person` or
+/// `account`, default `person`), which the default dataset is born as — and
+/// answers 503 when no profile, or no starter for that type, is configured.
 async fn create_org(
     principal: Principal,
     State(state): State<AppState>,
@@ -1206,6 +1479,30 @@ async fn create_org(
         )
             .into_response();
     }
+    // The founder's choice (#1721). Absent is `person`, which is what every
+    // org was before the choice existed.
+    let entity_type = match body.entity_type.as_deref() {
+        None => er_config::EntityType::Person,
+        Some(raw) => match provision::parse_entity_type(raw) {
+            Some(t) => t,
+            None => {
+                return detail_err(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    format!("entity_type must be 'person' or 'account', not '{raw}'"),
+                );
+            }
+        },
+    };
+    // A bring-your-own registration names its own config and lake, and its
+    // default dataset is converged from them; accepting a type here and not
+    // applying it would discard what the caller believes they asked for.
+    if body.entity_type.is_some() && body.config_path.is_some() {
+        return detail_err(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "entity_type applies to auto-provisioning; omit it when registering an org with \
+             its own config_path",
+        );
+    }
     let Some(dsn) = &state.dsn else {
         return (
             StatusCode::NOT_IMPLEMENTED,
@@ -1218,7 +1515,9 @@ async fn create_org(
         // the 503 — that branch was the only behaviour until D8, and keeping it
         // means an operator who has not opted in sees no change.
         return match (&state.provision, &state.provision_error) {
-            (Some(profile), _) => provision_org(&principal, dsn, profile, &body.name).await,
+            (Some(profile), _) => {
+                provision_org(&principal, dsn, profile, &body.name, entity_type).await
+            }
             // Switched on and misconfigured: say which variable, rather than
             // pretending provisioning is simply off.
             (None, Some(e)) => detail_err(
@@ -1687,6 +1986,7 @@ impl From<&pg::DatasetDetail> for DatasetView {
             entity_type: d.entity_type.clone(),
             state: d.state.clone(),
             active_config_version: d.active_config_version,
+            sample: d.sample,
             created_at: d.created_at.clone(),
             updated_at: d.updated_at.clone(),
         }
@@ -1762,6 +2062,11 @@ struct DatasetIn {
     s3_ingest_bucket: Option<String>,
     #[serde(default)]
     s3_ingest_prefix: Option<String>,
+    /// `true` makes this the founder tour's sample dataset (#1787), whose
+    /// records stay out of the allowance up to `SAMPLE_RECORDS`. Operator
+    /// only, and only here: no route sets or clears it afterwards.
+    #[serde(default)]
+    sample: Option<bool>,
 }
 
 /// Admin+ (operator for a bring-your-own `config_path`): create a dataset
@@ -1771,7 +2076,9 @@ struct DatasetIn {
 /// 202 with the `dataset_provision` job to poll; the dataset is usable once that
 /// job succeeds. Supplying `config_path` (and the lake `env`, `drop_root` and
 /// S3 fields) points the dataset at operator-managed paths and needs the
-/// operator token; a tenant key sending them is refused.
+/// operator token; a tenant key sending them is refused. So does `sample:
+/// true` (#1787): a sample dataset's records are free up to the bundled
+/// sample's size, so a tenant able to flag one could mint free records.
 async fn create_dataset(
     principal: Principal,
     State(state): State<AppState>,
@@ -1782,7 +2089,8 @@ async fn create_dataset(
     // point a dataset at arbitrary paths, which is operator power. The
     // auto-provisioning path derives everything, so a tenant admin may use it
     // — it is the create-dataset wizard's whole mechanism.
-    if body.config_path.is_some() {
+    let sample = body.sample == Some(true);
+    if body.config_path.is_some() || sample {
         if let Err(e) = operator_only(&principal) {
             return e.into_response();
         }
@@ -1802,12 +2110,12 @@ async fn create_dataset(
         );
     }
     let entity_type = body.entity_type.as_deref().unwrap_or("person");
-    if !matches!(entity_type, "person" | "account") {
+    let Some(typed) = provision::parse_entity_type(entity_type) else {
         return detail_err(
             StatusCode::UNPROCESSABLE_ENTITY,
             format!("entity_type must be 'person' or 'account', not '{entity_type}'"),
         );
-    }
+    };
     let Some(dsn) = &state.dsn else {
         return (
             StatusCode::NOT_IMPLEMENTED,
@@ -1854,8 +2162,21 @@ async fn create_dataset(
                 format!("dataset '{}' already exists in org '{org}'", body.name),
             );
         }
-        let plan = profile.plan_dataset(&org, &body.name);
-        if let Err(e) = provision::create_workspace(&plan, &profile.config_template) {
+        // The starter for the dataset's own type (#1721) — an account dataset
+        // used to be seeded with the person starter, a v1 contradicting its
+        // dataset. Vetted before anything is created.
+        let Starter {
+            template,
+            yaml: starter,
+            config: starter_config,
+        } = match starter_for(profile, typed) {
+            Ok(s) => s,
+            Err(r) => return *r,
+        };
+        let starter_hash = config_hash(&starter_config);
+        // Typed, for the reason `provision_org`'s plan is (#1731).
+        let plan = profile.plan_dataset_as(&org, &body.name, typed);
+        if let Err(e) = provision::create_workspace(&plan, &template) {
             return detail_err(StatusCode::INTERNAL_SERVER_ERROR, e);
         }
         if matches!(profile.mode, provision::Mode::Local)
@@ -1863,22 +2184,6 @@ async fn create_dataset(
         {
             return detail_err(StatusCode::INTERNAL_SERVER_ERROR, e);
         }
-        let starter = match provision::starter_config(&profile.config_template) {
-            Ok(yaml) => yaml,
-            Err(e) => return detail_err(StatusCode::INTERNAL_SERVER_ERROR, e),
-        };
-        let starter_hash = match load_config_str(&starter) {
-            Ok(config) => config_hash(&config),
-            Err(e) => {
-                return detail_err(
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    format!(
-                        "the starter config template does not load: {}",
-                        errfmt::chain(&e)
-                    ),
-                );
-            }
-        };
         let ds_id = er_ids::new_v7();
         let _ = pg::set_actor(&client, &principal.actor).await;
         if let Err(e) = er_entities::dataset::create::ensure(
@@ -1900,6 +2205,9 @@ async fn create_dataset(
         {
             return pg_err(e);
         }
+        if sample && let Err(e) = pg::mark_sample(&client, &ds_id, &org_row.id).await {
+            return pg_err(e);
+        }
         let version = match pg::create_config_version(
             &client,
             &org_row.id,
@@ -1913,14 +2221,15 @@ async fn create_dataset(
             Ok(v) => v,
             Err(e) => return pg_err(e),
         };
+        // Published on THIS dataset (#1671). This called the statement
+        // directly with the ORG id in the dataset slot: two adjacent `&str`s,
+        // so it compiled, matched no row, and the discarded row count hid it —
+        // every auto-provisioned dataset's active starter stayed a draft with
+        // no `published_at`. The shared helper is what the org path uses; it
+        // repoints the dataset in the same call, and leaves the org's mirror
+        // alone because this is never the default dataset.
         if let Err(e) =
-            er_entities::config_version::update::publish(&client, Some("C"), &org_row.id, version)
-                .await
-        {
-            return pg_err(e);
-        }
-        if let Err(e) =
-            er_entities::dataset::update::set_active_config(&client, version, &ds_id).await
+            pg::publish_config_version(&client, &org, &ds_id, version, Some("C"), false).await
         {
             return pg_err(e);
         }
@@ -1946,7 +2255,12 @@ async fn create_dataset(
             Some(&org),
             Some(&body.name),
             "dataset.provision",
-            &json!({ "dataset": body.name, "entity_type": entity_type, "job_id": job.id }),
+            &json!({
+                "dataset": body.name,
+                "entity_type": entity_type,
+                "job_id": job.id,
+                "sample": sample,
+            }),
         )
         .await;
         return (
@@ -2006,13 +2320,32 @@ async fn create_dataset(
     .await
     {
         Ok(true) => {
+            // The row is this request's own (`ensure` inserted it), so its id
+            // read back by name is the one to flag.
+            if sample {
+                let flagged = match pg::get_dataset(&client, &org_row.id, &body.name).await {
+                    Ok(Some(d)) => pg::mark_sample(&client, &d.id, &org_row.id).await,
+                    Ok(None) => Ok(false),
+                    Err(e) => Err(e),
+                };
+                match flagged {
+                    Ok(true) => {}
+                    Ok(false) => {
+                        return detail_err(
+                            StatusCode::INTERNAL_SERVER_ERROR,
+                            "the dataset was created but could not be flagged as a sample",
+                        );
+                    }
+                    Err(e) => return pg_err(e),
+                }
+            }
             let _ = pg::audit(
                 &client,
                 &principal.actor,
                 Some(&org),
                 Some(&body.name),
                 "dataset.create",
-                &json!({ "dataset": body.name, "entity_type": entity_type }),
+                &json!({ "dataset": body.name, "entity_type": entity_type, "sample": sample }),
             )
             .await;
             (
@@ -2062,7 +2395,10 @@ async fn get_dataset_route(
     }
 }
 
+/// Unknown fields are refused, not ignored: a `{"sample": true}` here is a
+/// 422, so nobody can mistake a silent no-op for a flag that took (#1787).
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct DatasetPatch {
     /// The only mutable display field; `null` clears it. The `name` is the
     /// routing handle and never changes.
@@ -4077,7 +4413,18 @@ const TIER_C_BLOCKS: [&str; 6] = [
 // so a re-score, not a retrain. (A member added to the list has never scored
 // this corpus at all, which is exactly what tier B's full re-score fixes.)
 const TIER_B_BLOCKS: [&str; 3] = ["blocking", "constraints", "models"];
-const TIER_A_BLOCKS: [&str; 2] = ["thresholds", "survivorship"];
+const TIER_A_BLOCKS: [&str; 3] = ["thresholds", "survivorship", SOURCE_PRIORITY_BLOCK];
+
+/// The changed-block name for a `sources` edit confined to `priority_rank`
+/// (#1616): reordering which source is trusted most.
+///
+/// Its own name, and tier A, because `priority_rank` is read by survivorship
+/// (`source_priority`) and by master election and by nothing that matches —
+/// not ingest's `content_hash`, not standardization, not the model. Reported
+/// as `sources` it was tier C, a retrain and a full rebuild, for an edit whose
+/// whole effect is which member's value a golden record keeps. Any other
+/// change to `sources` still reports `sources` and stays tier C.
+const SOURCE_PRIORITY_BLOCK: &str = "sources.priority_rank";
 /// Blocks only an operator may change (`configsvc.py`): everything structural.
 const OPERATOR_ONLY_BLOCKS: [&str; 7] = [
     "tenant",
@@ -4105,7 +4452,26 @@ fn config_changed_blocks(old: &Config, new: &Config) -> Vec<String> {
     }
     keys.into_iter()
         .filter(|k| old_m.and_then(|m| m.get(k)) != new_m.and_then(|m| m.get(k)))
+        .map(|k| {
+            if k == "sources" && only_source_priority_changed(old, new) {
+                SOURCE_PRIORITY_BLOCK.to_string()
+            } else {
+                k
+            }
+        })
         .collect()
+}
+
+/// Whether two configs' sources differ only in their `priority_rank`s.
+fn only_source_priority_changed(old: &Config, new: &Config) -> bool {
+    let unranked = |c: &Config| {
+        let mut sources = c.sources.clone();
+        for spec in sources.values_mut() {
+            spec.priority_rank = 0;
+        }
+        sources
+    };
+    unranked(old) == unranked(new)
 }
 
 /// The publish tier for a changed-block set: C > B > A, else `None`.
@@ -4253,6 +4619,216 @@ async fn config_preflight(
     })
 }
 
+/// `POST …/transforms/preview`'s body: a draft config and the one source
+/// attribute whose cleanse rules to preview (#1615).
+#[derive(Debug, Clone, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+struct TransformPreviewIn {
+    /// The draft config document. Its `transforms` and
+    /// `replacement_dictionaries` are what the preview applies.
+    yaml: String,
+    /// The config source whose live records are sampled.
+    source: String,
+    /// The canonical attribute whose rules are previewed (`email`, `phone`, …).
+    attribute: String,
+    /// How many distinct raw values to return, most frequent first: default
+    /// 20, at most 100.
+    #[serde(default)]
+    sample: Option<i64>,
+}
+
+/// One standardized column of a previewed value.
+#[derive(Debug, Clone, PartialEq, Serialize, utoipa::ToSchema)]
+struct TransformPreviewColumn {
+    /// The standardized column (`phone_e164`, `addr_street`, …).
+    column: String,
+    /// Its value as the standardize stage computes it from the final value.
+    value: Option<String>,
+}
+
+/// One distinct raw value and what the draft's rules make of it.
+#[derive(Debug, Clone, PartialEq, Serialize, utoipa::ToSchema)]
+struct TransformPreviewValue {
+    /// The value as delivered; null when absent or NULL.
+    raw: Option<String>,
+    /// Live records of the source carrying this raw value.
+    records: i64,
+    /// One of those records' source id: the row the standardized columns
+    /// were computed from.
+    example_record_id: String,
+    /// Each rule's output, in rule order.
+    steps: Vec<Option<String>>,
+    /// What standardization reads — the last rule's output, or the raw value
+    /// when the attribute has no rules.
+    final_value: Option<String>,
+    /// The attribute's standardized columns.
+    standardized: Vec<TransformPreviewColumn>,
+}
+
+/// `POST …/transforms/preview`: a draft's cleanse rules over real raw values,
+/// rule by rule (#1615).
+#[derive(Debug, Clone, PartialEq, Serialize, utoipa::ToSchema)]
+struct TransformPreview {
+    /// The lake snapshot sampled.
+    snapshot: i64,
+    source: String,
+    attribute: String,
+    /// The delivered column the attribute is mapped from.
+    column: String,
+    /// The draft's rules for the attribute, in order, as configured.
+    rules: Vec<Value>,
+    /// Live records of the source considered.
+    records: i64,
+    /// Distinct raw values among them; `values` holds at most the sample.
+    distinct_values: i64,
+    values: Vec<TransformPreviewValue>,
+}
+
+/// Steward+: preview a draft's cleanse rules against a source's real raw
+/// values (`POST /v1/orgs/{org}/datasets/{ds}/transforms/preview`, #1615).
+///
+/// Samples the source's live records' distinct values of the attribute's
+/// column, most frequent first, and answers each with every rule's output,
+/// the final value and the standardized column(s) the stage makes of it — the
+/// stage's own SQL over the sampled rows, so the preview is what a run would
+/// standardize. Stores nothing and queues nothing.
+///
+/// Steward rather than viewer because the answer is raw delivered values, which
+/// is exactly what the profile gates to steward+.
+async fn transform_preview(
+    principal: Principal,
+    State(state): State<AppState>,
+    Path((org, ds)): Path<(String, String)>,
+    Json(body): Json<TransformPreviewIn>,
+) -> impl IntoResponse {
+    if let Err(e) = guard(&principal, &org, Role::Steward) {
+        return e.into_response();
+    }
+    let Some(dsn) = &state.dsn else {
+        return config_registry_unavailable();
+    };
+    let client = match connect_pg(dsn).await {
+        Ok(c) => c,
+        Err(r) => return *r,
+    };
+    let org_row = match org_or_404(&client, &org).await {
+        Ok(r) => r,
+        Err(r) => return *r,
+    };
+    let d = match dataset_or_404(&client, &org_row, &ds).await {
+        Ok(row) => row,
+        Err(r) => return *r,
+    };
+    let draft = match load_config_str(&body.yaml) {
+        Ok(c) => c,
+        Err(e) => return config_invalid(&e).into_response(),
+    };
+    if draft.entity_type.is_person() == (d.entity_type == "account") {
+        return detail_err(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            format!(
+                "the draft's entity_type differs from dataset '{ds}', which is `{}`; a \
+                 dataset's entity type is fixed when it is created",
+                d.entity_type
+            ),
+        );
+    }
+    let column =
+        match er_cli::transform_preview::mapped_column(&draft, &body.source, &body.attribute) {
+            Ok(c) => c,
+            Err(e) => return detail_err(StatusCode::UNPROCESSABLE_ENTITY, format!("{e:#}")),
+        };
+    let rules: Vec<Value> = draft
+        .transforms
+        .get(&body.attribute)
+        .map(|rules| {
+            rules
+                .iter()
+                .map(|r| serde_json::to_value(r).unwrap_or(Value::Null))
+                .collect()
+        })
+        .unwrap_or_default();
+    let sample = usize::try_from(body.sample.unwrap_or(20)).unwrap_or(1);
+    let (source, attribute) = (body.source, body.attribute);
+    let (src, attr) = (source.clone(), attribute.clone());
+    let result = with_dataset_lake(d, move |session, dataset| {
+        let path = |key: &str| {
+            dataset
+                .env
+                .get(key)
+                .and_then(Value::as_str)
+                .map(str::to_string)
+        };
+        let lexicon = path("ER_LEXICON_PATH")
+            .filter(|p| std::path::Path::new(p).exists())
+            .map_or_else(
+                || {
+                    DEFAULT_LEXICON
+                        .iter()
+                        .map(|(a, b)| ((*a).to_string(), (*b).to_string()))
+                        .collect()
+                },
+                |p| read_lexicon_pairs(&p),
+            );
+        let ignore_words = path("ER_IGNORE_WORDS_PATH")
+            .map(|p| read_ignore_words_rows(&p))
+            .unwrap_or_default();
+        let snapshot = session.latest_snapshot_version()?;
+        er_cli::transform_preview::preview_transforms(
+            session,
+            snapshot,
+            &draft,
+            &er_cli::transform_preview::PreviewRequest {
+                source: &src,
+                attribute: &attr,
+                sample,
+                lexicon: &lexicon,
+                ignore_words: &ignore_words,
+            },
+        )
+    })
+    .await;
+    let preview = match result {
+        Ok(Ok(p)) => p,
+        // The lake answered and the draft's own SQL did not run — an invalid
+        // regular expression, a substring past the type's range: the draft's
+        // to fix, so a 422 that says which.
+        Ok(Err(e)) => {
+            return detail_err(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                format!("the draft's rules for `{attribute}` could not be previewed: {e:#}"),
+            );
+        }
+        Err(r) => return *r,
+    };
+    Json(TransformPreview {
+        snapshot: preview.snapshot,
+        source,
+        attribute,
+        column,
+        rules,
+        records: preview.records,
+        distinct_values: preview.distinct_values,
+        values: preview
+            .values
+            .into_iter()
+            .map(|v| TransformPreviewValue {
+                raw: v.raw,
+                records: v.records,
+                example_record_id: v.example_record_id,
+                steps: v.steps,
+                final_value: v.final_value,
+                standardized: v
+                    .standardized
+                    .into_iter()
+                    .map(|(column, value)| TransformPreviewColumn { column, value })
+                    .collect(),
+            })
+            .collect(),
+    })
+    .into_response()
+}
+
 /// `POST …/config/validate`: what publishing this document would do, decided
 /// without storing or publishing anything.
 #[derive(Serialize, utoipa::ToSchema)]
@@ -4269,6 +4845,107 @@ struct ConfigValidation {
     tier: Option<String>,
     /// The top-level blocks that differ from the active config.
     changed_blocks: Vec<String>,
+    /// Each source checked against the dataset's grain — its record key, its
+    /// mapping and how many rows its latest delivery carries per entity
+    /// (#1612). A `blocking` finding is also listed in `problems` and makes the
+    /// document invalid; the rest are advisory.
+    findings: Vec<SourceFinding>,
+}
+
+/// One source checked against its dataset's grain (`config/validate`, #1612).
+///
+/// The codes are the profile-findings registry's (P013–P017), the same ones a
+/// raw profile of the source stores, so a finding seen at validation and the
+/// one on the source's profile are the same rule saying the same thing.
+#[derive(Debug, Clone, PartialEq, Serialize, utoipa::ToSchema)]
+struct SourceFinding {
+    /// The config source it is about.
+    source: String,
+    /// The registry code, e.g. `P013`.
+    code: String,
+    /// `error`, `warning` or `info`.
+    severity: String,
+    /// True when the finding makes the document invalid: publish refuses it.
+    blocking: bool,
+    /// The delivered column, or the attribute, it is about.
+    column_name: String,
+    /// One sentence carrying its numbers and its remedy.
+    message: String,
+    /// The measurements behind the message: counts and column names, never
+    /// a delivered value.
+    detail: Value,
+}
+
+/// Check every source of a candidate config against the dataset's grain.
+///
+/// Two inputs, because neither alone can see everything: the document TEXT,
+/// for a mapping that names an attribute twice (the parsed config has already
+/// kept only the last column), and each source's latest delivery in the
+/// dataset's lake, for its record key and its rows per entity.
+///
+/// The lake half is best-effort and fails OPEN: a dataset with no deliveries
+/// yet, or a lake that cannot be opened right now, is measured as "not
+/// delivered" and the delivery rules stay silent. A gate that refused every
+/// publish while the lake was unreachable would block the tenant for an outage
+/// that is not theirs. Logged, so a silent result and a failed read remain
+/// distinguishable.
+async fn config_grain_findings(
+    d: &pg::DatasetDetail,
+    config: &Config,
+    yaml: &str,
+) -> Vec<SourceFinding> {
+    let repeated = er_config::repeated_source_attributes(yaml);
+    let grain = er_cli::grain::grain_of(config.entity_type);
+    let sources: Vec<(String, er_config::SourceSpec)> = config
+        .sources
+        .iter()
+        .map(|(name, spec)| (name.clone(), spec.clone()))
+        .collect();
+    let measure = sources.clone();
+    let dataset = d.name.clone();
+    let deliveries = with_dataset_lake(d.clone(), move |session, _| {
+        let Ok(snapshot) = session.latest_snapshot_version() else {
+            return std::collections::BTreeMap::new();
+        };
+        let mut out = std::collections::BTreeMap::new();
+        for (name, spec) in &measure {
+            match er_cli::grain::measure_delivery(session, snapshot, name, spec, grain) {
+                Ok(Some(delivery)) => {
+                    out.insert(name.clone(), delivery);
+                }
+                Ok(None) => {}
+                Err(e) => tracing::warn!(
+                    er.dataset = %dataset, source = %name, error = %format!("{e:#}"),
+                    "measuring a source against its grain failed"
+                ),
+            }
+        }
+        out
+    })
+    .await
+    .unwrap_or_default();
+    let mut findings = Vec::new();
+    for (name, spec) in &sources {
+        let repeated = repeated.get(name).map_or(&[][..], Vec::as_slice);
+        for f in er_cli::grain::source_findings(grain, name, spec, repeated, deliveries.get(name)) {
+            findings.push(SourceFinding {
+                source: name.clone(),
+                code: f.code.0.to_string(),
+                severity: f.severity.as_str().to_string(),
+                blocking: f.blocks,
+                column_name: f.column_name,
+                message: f.message,
+                detail: f.detail,
+            });
+        }
+    }
+    findings
+}
+
+/// A blocking grain finding as a `problems` entry: the source, the sentence
+/// and the code to look up.
+fn grain_problem(f: &SourceFinding) -> String {
+    format!("source `{}`: {} ({})", f.source, f.message, f.code)
 }
 
 /// Admin+: validate a candidate config against a dataset without storing it
@@ -4310,6 +4987,7 @@ async fn validate_config(
                 config_hash: None,
                 tier: None,
                 changed_blocks: Vec::new(),
+                findings: Vec::new(),
             })
             .into_response();
         }
@@ -4326,14 +5004,221 @@ async fn validate_config(
             preflight.operator_only
         ));
     }
+    // The grain checks publish runs too, so a dry run cannot pass what publish
+    // then refuses.
+    let findings = config_grain_findings(&d, &config, &body.yaml).await;
+    problems.extend(findings.iter().filter(|f| f.blocking).map(grain_problem));
     Json(ConfigValidation {
         valid: problems.is_empty(),
         problems,
         config_hash: Some(config_hash(&config)),
         tier: preflight.tier.map(str::to_string),
         changed_blocks: preflight.changed,
+        findings,
     })
     .into_response()
+}
+
+/// `POST …/survivorship/preview`'s body: a draft config and which entities to
+/// assemble under it (#1616).
+#[derive(Debug, Clone, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+struct SurvivorshipPreviewIn {
+    /// The draft config document. Its `survivorship` chains,
+    /// `survivorship_groups` and each source's `priority_rank` are what the
+    /// preview applies; the other blocks are read but not checked here
+    /// (`config/validate` checks them).
+    yaml: String,
+    /// How many multi-record entities to sample when `entity_ids` is empty:
+    /// default 10, at most 50.
+    #[serde(default)]
+    sample: Option<i64>,
+    /// Preview exactly these entities instead of a sample (at most 50).
+    #[serde(default)]
+    entity_ids: Vec<String>,
+}
+
+/// One golden field of one previewed entity, under the active config and the
+/// draft.
+#[derive(Debug, Clone, PartialEq, Serialize, utoipa::ToSchema)]
+struct SurvivorshipPreviewField {
+    /// The golden-record column.
+    column: String,
+    /// The survivorship token that decides it under the draft (`address`
+    /// decides every address column at once).
+    attribute: String,
+    /// The golden value under the active config.
+    current_value: Option<String>,
+    /// The golden value under the draft.
+    proposed_value: Option<String>,
+    /// The source system of the member record that supplied the active value.
+    current_source: Option<String>,
+    /// The source system of the member record that would supply the draft's.
+    proposed_source: Option<String>,
+    /// The rule that decided the active value (`tiebreak_deterministic` when
+    /// every rule tied).
+    current_rule: Option<String>,
+    /// The rule that would decide the draft's.
+    proposed_rule: Option<String>,
+    /// Whether the golden value changes.
+    changed: bool,
+}
+
+/// One previewed entity.
+#[derive(Debug, Clone, PartialEq, Serialize, utoipa::ToSchema)]
+struct SurvivorshipPreviewEntity {
+    /// The resolved entity.
+    entity_id: String,
+    /// The member records the rules chose among.
+    members: i64,
+    /// Whether any of its golden values changes.
+    changed: bool,
+    fields: Vec<SurvivorshipPreviewField>,
+}
+
+/// `POST …/survivorship/preview`: what a draft's golden-record rules would do
+/// to real golden records (#1616).
+#[derive(Debug, Clone, PartialEq, Serialize, utoipa::ToSchema)]
+struct SurvivorshipPreview {
+    /// The lake snapshot both assemblies read.
+    snapshot: i64,
+    /// Entities assembled.
+    sampled: i64,
+    /// Of those, the entities whose golden record changes.
+    changed_entities: i64,
+    /// Golden fields that change across the sample.
+    changed_fields: i64,
+    entities: Vec<SurvivorshipPreviewEntity>,
+}
+
+impl From<&er_cli::survivorship_preview::SurvivorshipPreview> for SurvivorshipPreview {
+    fn from(p: &er_cli::survivorship_preview::SurvivorshipPreview) -> Self {
+        let entities: Vec<SurvivorshipPreviewEntity> = p
+            .entities
+            .iter()
+            .map(|e| SurvivorshipPreviewEntity {
+                entity_id: e.entity_id.clone(),
+                members: e.members,
+                changed: e.changed(),
+                fields: e
+                    .fields
+                    .iter()
+                    .map(|f| SurvivorshipPreviewField {
+                        column: f.column.clone(),
+                        attribute: f.attribute.clone(),
+                        current_value: f.current_value.clone(),
+                        proposed_value: f.proposed_value.clone(),
+                        current_source: f.current_source.clone(),
+                        proposed_source: f.proposed_source.clone(),
+                        current_rule: f.current_rule.clone(),
+                        proposed_rule: f.proposed_rule.clone(),
+                        changed: f.changed(),
+                    })
+                    .collect(),
+            })
+            .collect();
+        let count = |n: usize| i64::try_from(n).unwrap_or(i64::MAX);
+        Self {
+            snapshot: p.snapshot,
+            sampled: count(entities.len()),
+            changed_entities: count(entities.iter().filter(|e| e.changed).count()),
+            changed_fields: count(
+                entities
+                    .iter()
+                    .flat_map(|e| e.fields.iter())
+                    .filter(|f| f.changed)
+                    .count(),
+            ),
+            entities,
+        }
+    }
+}
+
+/// Steward+: preview a draft's golden-record rules against real golden
+/// records (`POST /v1/orgs/{org}/datasets/{ds}/survivorship/preview`, #1616).
+///
+/// Runs the golden stage's own survivorship and assembly twice — under the
+/// active config and under the draft — over a sample of the dataset's
+/// multi-record entities (or the `entity_ids` named), from one lake snapshot,
+/// and answers each golden field both ways with the source and the rule that
+/// won it. Stores nothing and queues nothing.
+///
+/// Steward rather than viewer for the reason the profile's value-bearing
+/// fields are steward+: the answer is golden values for entities the caller
+/// did not name, which a viewer has no other way to enumerate. Steward
+/// override pins are applied after survivorship in a run and are not part of
+/// this answer.
+async fn survivorship_preview(
+    principal: Principal,
+    State(state): State<AppState>,
+    Path((org, ds)): Path<(String, String)>,
+    Json(body): Json<SurvivorshipPreviewIn>,
+) -> impl IntoResponse {
+    if let Err(e) = guard(&principal, &org, Role::Steward) {
+        return e.into_response();
+    }
+    let Some(dsn) = &state.dsn else {
+        return config_registry_unavailable();
+    };
+    let client = match connect_pg(dsn).await {
+        Ok(c) => c,
+        Err(r) => return *r,
+    };
+    let org_row = match org_or_404(&client, &org).await {
+        Ok(r) => r,
+        Err(r) => return *r,
+    };
+    let d = match dataset_or_404(&client, &org_row, &ds).await {
+        Ok(row) => row,
+        Err(r) => return *r,
+    };
+    let draft = match load_config_str(&body.yaml) {
+        Ok(c) => c,
+        Err(e) => return config_invalid(&e).into_response(),
+    };
+    let account = d.entity_type == "account";
+    if draft.entity_type.is_person() == account {
+        return detail_err(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            format!(
+                "the draft's entity_type differs from dataset '{ds}', which is `{}`; a \
+                 dataset's entity type is fixed when it is created",
+                d.entity_type
+            ),
+        );
+    }
+    // A chain the golden stage would refuse is the draft's mistake: say so
+    // before the lake is opened, as a 422 naming the rule.
+    if let Err(e) = er_cli::survivorship_preview::assembly_sql(&draft, account, "") {
+        return detail_err(StatusCode::UNPROCESSABLE_ENTITY, format!("{e:#}"));
+    }
+    // The active config is the "current" side. With none published yet there
+    // are no golden records to compare against, so the draft stands for both.
+    let current = match d.active_config_version {
+        Some(version) => match pg::get_config_version(&client, &d.id, version).await {
+            Ok(Some(row)) => load_config_str(&row.yaml).unwrap_or_else(|_| draft.clone()),
+            Ok(None) => draft.clone(),
+            Err(e) => return pg_err(e),
+        },
+        None => draft.clone(),
+    };
+    let sample = usize::try_from(body.sample.unwrap_or(10)).unwrap_or(1);
+    let ids = body.entity_ids;
+    let result = with_dataset_lake(d, move |session, _| {
+        let snapshot = session.latest_snapshot_version()?;
+        er_cli::survivorship_preview::preview_survivorship(
+            session, snapshot, &current, &draft, &ids, sample,
+        )
+    })
+    .await;
+    match result {
+        Ok(Ok(preview)) => Json(SurvivorshipPreview::from(&preview)).into_response(),
+        Ok(Err(e)) => detail_err(
+            StatusCode::SERVICE_UNAVAILABLE,
+            format!("survivorship preview: {e:#}"),
+        ),
+        Err(r) => *r,
+    }
 }
 
 /// Admin+ (operator for structural blocks): publish a draft config version
@@ -4359,7 +5244,7 @@ async fn publish_config_version(
     let Some(dsn) = &state.dsn else {
         return config_registry_unavailable();
     };
-    let client = match connect_pg(dsn).await {
+    let mut client = match connect_pg(dsn).await {
         Ok(c) => c,
         Err(r) => return *r,
     };
@@ -4420,6 +5305,26 @@ async fn publish_config_version(
             ),
         );
     }
+    // A source whose record key would lose rows, or whose mapping names an
+    // attribute twice, is refused here — before any version is published or
+    // any rebuild queued (#1612). The advisory grain findings are left to
+    // `config/validate` and the source's profile: they describe the data, and
+    // a publish is not the place to argue with it.
+    let blocking: Vec<String> = config_grain_findings(&d, &new_config, &detail.yaml)
+        .await
+        .iter()
+        .filter(|f| f.blocking)
+        .map(grain_problem)
+        .collect();
+    if !blocking.is_empty() {
+        return detail_err(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            format!(
+                "the config cannot be published as written: {}",
+                blocking.join("; ")
+            ),
+        );
+    }
     let config_path = d.config_path.clone();
 
     // The publish EVENT, for the rebuild's idempotency key (#530): this version,
@@ -4429,6 +5334,13 @@ async fn publish_config_version(
     // no rebuild, so the bad version's results stayed. The replaced version's
     // own publish time makes each publish distinct (a v1 → v2 → v1 → v2 cycle
     // included), while a retried request still sees the same prior and dedupes.
+    //
+    // And the DATASET (#1649). `jobs_idempotency` is unique on (org, key), and
+    // an event is only unique within its dataset: every dataset's first
+    // publish is `1:from:none`, so before this the second dataset of an org to
+    // publish v1 got the FIRST dataset's long-finished jobs back, and never
+    // trained or rebuilt. The delivery path's keys carry the dataset for the
+    // same reason (`finish_delivery`).
     let publish_event = match d.active_config_version {
         Some(prior) => {
             let stamp = match pg::get_config_version(&client, &d.id, prior).await {
@@ -4467,11 +5379,23 @@ async fn publish_config_version(
         )
             .into_response();
     }
-    // History images record the acting principal (er.actor).
+    // History images record the acting principal (er.actor). Session-scoped,
+    // so it holds inside the transaction below.
     let _ = pg::set_actor(&client, &principal.actor).await;
-    if let Err(e) =
-        pg::publish_config_version(&client, &org, &d.id, version, tier, is_default).await
-    {
+    // The publish and the jobs it owes commit TOGETHER (#1672). Apart, a
+    // failed enqueue left the version published with nothing queued, and the
+    // retry could not recover it: the retry classifies against the active
+    // config, which by then IS this version, so it saw no change, enqueued
+    // nothing and answered 200 over a lake still built from the old config.
+    // In one transaction a failure rolls the publish back too, so the retry
+    // is the same first publish (same prior, same keys) and queues the jobs.
+    // An early return drops `tx`, and with it the connection, which rolls
+    // back.
+    let tx = match client.transaction().await {
+        Ok(tx) => tx,
+        Err(e) => return pg_err(e),
+    };
+    if let Err(e) = pg::publish_config_version(&tx, &org, &d.id, version, tier, is_default).await {
         return pg_err(e);
     }
     // The published document's `correction_pass.cadence` becomes a real
@@ -4479,7 +5403,7 @@ async fn publish_config_version(
     // so the periodic correction pass it describes never ran.
     if let Ok(config) = load_config_str(&detail.yaml)
         && let Err(e) = pg::ensure_correction_schedule(
-            &client,
+            &tx,
             &org_row.id,
             Some(d.id.as_str()),
             &config.correction_pass.cadence,
@@ -4490,13 +5414,13 @@ async fn publish_config_version(
     }
 
     let mut jobs_enqueued = Vec::new();
-    let rebuild_key = format!("publish:{publish_event}:rebuild");
+    let rebuild_key = format!("publish:{}:{publish_event}:rebuild", d.id);
     let rebuild_params = json!({ "skip_ingest": true });
     match tier {
         Some("C") => {
-            let train_key = format!("publish:{publish_event}:train");
+            let train_key = format!("publish:{}:{publish_event}:train", d.id);
             match pg::enqueue(
-                &client,
+                &tx,
                 &org_row.id,
                 Some(d.id.as_str()),
                 "train",
@@ -4511,7 +5435,7 @@ async fn publish_config_version(
                 Err(e) => return pg_err(e),
             }
             match pg::enqueue(
-                &client,
+                &tx,
                 &org_row.id,
                 Some(d.id.as_str()),
                 "run_all_full",
@@ -4527,7 +5451,7 @@ async fn publish_config_version(
             }
         }
         Some("A" | "B") => match pg::enqueue(
-            &client,
+            &tx,
             &org_row.id,
             Some(d.id.as_str()),
             "run_all_full",
@@ -4542,6 +5466,9 @@ async fn publish_config_version(
             Err(e) => return pg_err(e),
         },
         _ => {}
+    }
+    if let Err(e) = tx.commit().await {
+        return pg_err(e);
     }
 
     let _ = pg::audit(
@@ -5053,7 +5980,7 @@ async fn dataset_job(
     org_id: &str,
     dataset_id: &str,
     job_id: &str,
-) -> Result<Option<er_entities::job::Job>, tokio_postgres::Error> {
+) -> Result<Option<Job>, tokio_postgres::Error> {
     Ok(pg::get_job(client, org_id, job_id)
         .await?
         .filter(|job| job.dataset_id.as_deref().is_none_or(|id| id == dataset_id)))
@@ -5617,7 +6544,8 @@ struct WorkOrder {
     /// `(rec_a_key, rec_b_key)` verdict pairs, for a train task.
     #[schema(value_type = Vec<Vec<String>>)]
     labels: Vec<(String, String)>,
-    /// Salesforce credentials and watermark for an extract task; null
+    /// Salesforce credentials and watermark for an extract task, the
+    /// deployment model key for an `ai_review` adjudicate task; null
     /// otherwise.
     connection: Value,
 }
@@ -5676,8 +6604,15 @@ async fn attempt_work_order(
     // the lake env and params into everything a stage needs, and the legacy
     // in-process arm calls the same function with the same rows — so the two
     // executors cannot disagree about what a job means.
+    //
+    // By the job's DATASET id (#1731). This passed the ORG id: the statement
+    // takes its scope as a bare `&str` named `dataset_id`, so it compiled and
+    // matched nothing, every order carried no models, and every run fell back
+    // to the env's `ER_MODEL_PATH`, even for a dataset whose own model was
+    // active. An org-level job (no dataset) scores nothing.
+    let model_scope = job.dataset_id.as_deref().unwrap_or(&current.org_id);
     let models: Vec<crate::runctx::ActiveModelSpec> =
-        match pg::active_models(&client, &current.org_id).await {
+        match pg::active_models(&client, model_scope).await {
             Ok(rows) => rows
                 .into_iter()
                 .map(|m| crate::runctx::ActiveModelSpec {
@@ -5770,6 +6705,16 @@ async fn attempt_work_order(
             "api_version": row.api_version,
             "watermark": watermark,
         })
+    } else if job.kind == ai_review::KIND && current.task_id == "adjudicate" {
+        // The deployment's model key, for the one task that calls the model
+        // (#1613). Resolved per attempt like the Salesforce credential above,
+        // so a rotated key takes effect on the next try — and never through
+        // the task template, which carries no secret by design. Null when the
+        // deployment holds none; the pod then refuses, naming the variable.
+        state
+            .anthropic
+            .as_ref()
+            .map_or(Value::Null, ai_review::Deployment::connection)
     } else if job.kind == "merge_preview" {
         // The preview pod's Postgres context (#993): it cannot reach Postgres,
         // so policies, provenance and the checkpoint ride in the order —
@@ -6600,6 +7545,9 @@ struct DatasetUsage {
     name: String,
     /// Connected records: standardized source records at `snapshot`.
     records: i64,
+    /// The founder tour's sample (#1787): these records count toward the
+    /// org's `records` only past `SAMPLE_RECORDS`, org-wide.
+    sample: bool,
     /// The lake snapshot counted; null for a dataset with no lake yet.
     snapshot: Option<i64>,
 }
@@ -6607,21 +7555,438 @@ struct DatasetUsage {
 /// `GET /v1/orgs/{org}/usage`: the org's consumption of its allowance.
 #[derive(Serialize, utoipa::ToSchema)]
 struct OrgUsage {
-    /// Always `records`: connected records, summed over every dataset.
+    /// Always `records`: connected records, summed over every dataset, less
+    /// `exempt`.
     unit: &'static str,
     records: i64,
+    /// Sample records (#1787) left out of `records`: what the org's sample
+    /// datasets hold, up to `SAMPLE_RECORDS`. Zero without a sample.
+    exempt: i64,
+    /// The org's plan: `free` (#1619), or null for an operator-set
+    /// allowance or none.
+    plan: Option<String>,
     /// The allowance; null is unlimited.
     allowance: Option<i64>,
     /// `allowance - records`, never negative; null when unlimited.
     remaining: Option<i64>,
-    /// True once `records >= allowance`: new deliveries are refused with 402.
+    /// True once `records > allowance`: the org is inside its soft buffer.
+    /// Deliveries are still accepted until `limit`; this is the moment to
+    /// raise the allowance, not a refusal (#1522). The free plan has no
+    /// buffer, so there it is never true without `at_limit`.
+    over_allowance: bool,
+    /// Where new deliveries start to be refused: the allowance plus its
+    /// soft buffer (`ALLOWANCE_BUFFER_PERCENT`), or the allowance itself on
+    /// the free plan. Null when unlimited.
+    limit: Option<i64>,
+    /// True once `records >= limit`: new deliveries are refused with 402.
     at_limit: bool,
     datasets: Vec<DatasetUsage>,
 }
 
+/// The soft buffer above a record allowance, in percent: deliveries are
+/// refused only once the org holds the allowance plus this much. The pricing
+/// page promises it ("a 10% soft buffer above its record cap, then we prompt
+/// you to upgrade", `frontend/src/lib/pricing/config.ts`'s `SOFT_BUFFER_BP`),
+/// and the owner made the page the policy (#1522).
+pub const ALLOWANCE_BUFFER_PERCENT: i64 = 10;
+
+/// The record count at which new deliveries are refused: the allowance plus
+/// its soft buffer, rounded up so a small allowance still has one record of
+/// room. Saturating, so an enormous allowance cannot overflow into a refusal.
+#[must_use]
+pub fn refusal_limit(allowance: i64) -> i64 {
+    let allowance = allowance.max(0);
+    let buffer = allowance
+        .saturating_mul(ALLOWANCE_BUFFER_PERCENT)
+        .saturating_add(99)
+        / 100;
+    allowance.saturating_add(buffer)
+}
+
+/// The free plan (#1619): what a self-serve workspace starts on, as
+/// `orgs.plan` spells it. NULL there is no plan — an operator-set allowance,
+/// or none.
+pub const FREE_PLAN: &str = "free";
+
+/// The free plan's allowance, in connected records ("we will do a data set
+/// for up to 200 records for free"). It is held exactly: the free plan has no
+/// soft buffer, so an org holding this many has its next delivery refused.
+/// `frontend/src/lib/pricing/config.ts`'s `FREE_PLAN_RECORDS` is the same
+/// figure for the pricing page, and a frontend unit test holds them equal.
+pub const FREE_PLAN_RECORDS: i64 = 200;
+
+/// The founder tour's bundled sample, in records (#1787): what a sample
+/// dataset may hold without it counting against the allowance, ORG-WIDE.
+/// Records past it count, however many sample datasets hold them, so the flag
+/// is worth one sample at most. It is the row count of
+/// `frontend/public/samples/meridian-sample-{person,account}.csv`, and a test
+/// reads those files to keep it so.
+pub const SAMPLE_RECORDS: i64 = 198;
+
+/// Records that count against the allowance, given what an org's ordinary
+/// datasets hold (`regular`) and what its sample datasets hold (`sample`):
+/// the ordinary ones in full, the samples only past `SAMPLE_RECORDS`.
+#[must_use]
+pub fn counted_records(regular: i64, sample: i64) -> i64 {
+    regular.saturating_add(sample.saturating_sub(SAMPLE_RECORDS).max(0))
+}
+
+/// How many counted records adding `add` (ordinary, sample) to `base` would
+/// add: what a delivery into either kind of dataset costs the allowance.
+#[must_use]
+pub fn counted_increase(base: (i64, i64), add: (i64, i64)) -> i64 {
+    let before = counted_records(base.0, base.1);
+    let after = counted_records(base.0.saturating_add(add.0), base.1.saturating_add(add.1));
+    after.saturating_sub(before).max(0)
+}
+
+/// Where a free workspace asks for more. There is no billing, so upgrading is
+/// a conversation: the pricing page's `SALES_URL`.
+const UPGRADE_CONTACT: &str = "sales@dupezero.com";
+
+/// The record count at which an org's new deliveries are refused, by plan:
+/// the allowance itself on the free plan, the allowance plus its soft buffer
+/// (`refusal_limit`) on any other.
+#[must_use]
+pub fn plan_refusal_limit(plan: Option<&str>, allowance: i64) -> i64 {
+    if plan == Some(FREE_PLAN) {
+        allowance.max(0)
+    } else {
+        refusal_limit(allowance)
+    }
+}
+
+/// The 402 `detail` for an org at its limit, in its plan's words: the free
+/// plan names itself and how to upgrade; any other allowance names its buffer.
+fn allowance_refusal_detail(org: &str, plan: Option<&str>, records: i64, allowance: i64) -> String {
+    if plan == Some(FREE_PLAN) {
+        format!(
+            "Free plan — {allowance} records: org '{org}' holds {records} connected records, \
+             all the free plan includes, so new deliveries are refused. Reads, reviews and \
+             exports continue. To upgrade, contact {UPGRADE_CONTACT}. See GET /v1/orgs/{org}/usage"
+        )
+    } else {
+        format!(
+            "org '{org}' holds {records} connected records: its allowance of {allowance} and the \
+             {ALLOWANCE_BUFFER_PERCENT}% buffer above it (to {}) are used, so new deliveries \
+             are refused until the allowance is raised. Reads, reviews and exports continue. \
+             See GET /v1/orgs/{org}/usage",
+            refusal_limit(allowance)
+        )
+    }
+}
+
+/// The 402 `detail` for a delivery that would take its org PAST its limit
+/// (#1667): what is held, what deliveries accepted but not yet run will add
+/// (#1687), what this one would add, and the plan's limit.
+fn delivery_refusal_detail(
+    org: &str,
+    plan: Option<&str>,
+    held: i64,
+    pending: i64,
+    adding: i64,
+    allowance: i64,
+) -> String {
+    let in_flight = if pending > 0 {
+        format!(", deliveries accepted but not yet run will add {pending},")
+    } else {
+        String::new()
+    };
+    if plan == Some(FREE_PLAN) {
+        format!(
+            "Free plan — {allowance} records: org '{org}' holds {held} connected \
+             records{in_flight} and this delivery would add {adding} more, past the \
+             {allowance} the free plan includes, so it is refused and nothing is queued. \
+             Reads, reviews and exports continue. To upgrade, contact {UPGRADE_CONTACT}. \
+             See GET /v1/orgs/{org}/usage"
+        )
+    } else {
+        format!(
+            "org '{org}' holds {held} connected records{in_flight} and this delivery would \
+             add {adding} more, past its allowance of {allowance} and the \
+             {ALLOWANCE_BUFFER_PERCENT}% buffer above it (to {}), so it is refused and \
+             nothing is queued. Send fewer records, or raise the allowance. Reads, reviews \
+             and exports continue. See GET /v1/orgs/{org}/usage",
+            refusal_limit(allowance)
+        )
+    }
+}
+
+/// Would `adding` records take an org holding `held` past `limit`? Landing
+/// exactly ON the limit is allowed: the free plan holds its 200.
+#[must_use]
+fn passes_limit(held: i64, adding: i64, limit: i64) -> bool {
+    held.saturating_add(adding.max(0)) > limit
+}
+
+/// A staged delivery's rows, read as ingest reads them (`er_ingest::landing`:
+/// the `csv` crate's defaults, a header row naming the columns) — the upper
+/// bound on the records it can add. `None` when the bytes are not such a CSV:
+/// the run refuses them with its own reason, and the allowance does not guess.
+fn staged_rows(path: &std::path::Path) -> Option<i64> {
+    let mut reader = csv::Reader::from_path(path).ok()?;
+    reader.headers().ok()?;
+    let mut rows: i64 = 0;
+    let mut record = csv::StringRecord::new();
+    while reader.read_record(&mut record).ok()? {
+        rows = rows.saturating_add(1);
+    }
+    Some(rows)
+}
+
+/// A staged delivery's distinct record ids: the values of its source's
+/// record-id column, which ingest keys each record by. `None` when the bytes
+/// are not such a CSV, or carry no record-id column.
+fn staged_record_ids(path: &std::path::Path, record_id_column: &str) -> Option<BTreeSet<String>> {
+    let mut reader = csv::Reader::from_path(path).ok()?;
+    let at = reader
+        .headers()
+        .ok()?
+        .iter()
+        .position(|h| h == record_id_column)?;
+    let mut ids = BTreeSet::new();
+    let mut record = csv::StringRecord::new();
+    while reader.read_record(&mut record).ok()? {
+        ids.insert(record.get(at)?.to_owned());
+    }
+    Some(ids)
+}
+
+#[cfg(test)]
+mod delivery_count_tests {
+    use super::{passes_limit, staged_record_ids, staged_rows};
+
+    fn staged(content: &str) -> tempfile::NamedTempFile {
+        use std::io::Write;
+        let mut file = tempfile::NamedTempFile::new().unwrap();
+        file.write_all(content.as_bytes()).unwrap();
+        file
+    }
+
+    #[test]
+    fn landing_on_the_limit_is_allowed_and_one_past_it_is_not() {
+        assert!(!passes_limit(150, 50, 200));
+        assert!(passes_limit(150, 51, 200));
+        assert!(!passes_limit(0, 200, 200));
+        assert!(passes_limit(0, 201, 200));
+        assert!(!passes_limit(i64::MAX, -5, i64::MAX));
+    }
+
+    #[test]
+    fn a_delivery_is_counted_by_its_distinct_record_ids() {
+        let file = staged("crm_id,name\nC1,\"Chen, R\"\nC2,Priya\nC1,again\n");
+        assert_eq!(staged_rows(file.path()), Some(3));
+        let ids = staged_record_ids(file.path(), "crm_id").unwrap();
+        assert_eq!(ids.into_iter().collect::<Vec<_>>(), ["C1", "C2"]);
+    }
+
+    #[test]
+    fn bytes_that_are_not_the_sources_csv_are_not_counted() {
+        let file = staged("name\nChen\n");
+        assert_eq!(staged_record_ids(file.path(), "crm_id"), None);
+        let ragged = staged("crm_id,name\nC1\n");
+        assert_eq!(staged_rows(ragged.path()), None);
+        assert_eq!(
+            staged_rows(std::path::Path::new("/nonexistent/x.csv")),
+            None
+        );
+    }
+}
+
+#[cfg(test)]
+mod source_priority_tier_tests {
+    use super::{config_changed_blocks, tier_for};
+
+    const YAML: &str = include_str!("../../er-config/tests/fixtures/test.yaml");
+
+    /// #1616: reordering source trust re-elects golden values and nothing
+    /// else, so it is a tier-A re-assembly rather than a tier-C retrain; any
+    /// other change to `sources` keeps its tier C.
+    #[test]
+    fn a_source_trust_reorder_is_tier_a_and_a_mapping_change_is_not() {
+        let old = er_config::load_config_str(YAML).unwrap();
+        let mut reordered = old.clone();
+        let names: Vec<String> = reordered.sources.keys().cloned().collect();
+        let first = reordered.sources[&names[0]].priority_rank;
+        let second = reordered.sources[&names[1]].priority_rank;
+        reordered.sources.get_mut(&names[0]).unwrap().priority_rank = second;
+        reordered.sources.get_mut(&names[1]).unwrap().priority_rank = first;
+        let changed = config_changed_blocks(&old, &reordered);
+        assert_eq!(changed, ["sources.priority_rank"]);
+        assert_eq!(tier_for(&changed), Some("A"));
+
+        let mut remapped = reordered.clone();
+        remapped
+            .sources
+            .get_mut(&names[0])
+            .unwrap()
+            .updated_at_column = "modified_on".to_string();
+        let changed = config_changed_blocks(&old, &remapped);
+        assert_eq!(changed, ["sources"]);
+        assert_eq!(tier_for(&changed), Some("C"));
+    }
+}
+
+#[cfg(test)]
+mod allowance_buffer_tests {
+    use super::{
+        FREE_PLAN, FREE_PLAN_RECORDS, SAMPLE_RECORDS, allowance_refusal_detail, counted_increase,
+        counted_records, delivery_refusal_detail, plan_refusal_limit, refusal_limit,
+    };
+
+    #[test]
+    fn a_sample_is_free_up_to_the_bundled_samples_size_and_no_further() {
+        assert_eq!(counted_records(50, 0), 50);
+        assert_eq!(counted_records(50, SAMPLE_RECORDS), 50);
+        assert_eq!(counted_records(50, SAMPLE_RECORDS + 7), 57);
+        // Org-wide, not per sample dataset: two samples share one exemption.
+        assert_eq!(counted_records(0, 2 * SAMPLE_RECORDS), SAMPLE_RECORDS);
+        assert_eq!(counted_records(i64::MAX, i64::MAX), i64::MAX);
+    }
+
+    #[test]
+    fn a_delivery_costs_what_it_adds_past_the_exemption() {
+        // The tour's own sample, into an empty workspace: nothing counted.
+        assert_eq!(counted_increase((0, 0), (0, SAMPLE_RECORDS)), 0);
+        // Ten more sample records than the bundle: those ten count.
+        assert_eq!(counted_increase((0, 0), (0, SAMPLE_RECORDS + 10)), 10);
+        // A sample already full: every further sample record counts.
+        assert_eq!(counted_increase((0, SAMPLE_RECORDS), (0, 3)), 3);
+        // Part-way: only what passes the bundle counts.
+        assert_eq!(counted_increase((0, SAMPLE_RECORDS - 2), (0, 5)), 3);
+        // Ordinary records always count, whatever the samples hold.
+        assert_eq!(counted_increase((0, SAMPLE_RECORDS), (4, 0)), 4);
+        assert_eq!(counted_increase((10, 0), (4, 2)), 4);
+    }
+
+    /// `SAMPLE_RECORDS` is the founder tour's bundled sample, read from the
+    /// files the browser loads. A bigger sample would otherwise turn its extra
+    /// records into charged ones the tour put there; a smaller one would let a
+    /// sample dataset hold free records the tour never gave it.
+    #[test]
+    fn the_exemption_is_the_bundled_samples_size() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../frontend/public/samples");
+        for kind in ["person", "account"] {
+            let path = dir.join(format!("meridian-sample-{kind}.csv"));
+            let text = std::fs::read_to_string(&path)
+                .unwrap_or_else(|e| panic!("reading {}: {e}", path.display()));
+            let mut reader = csv::Reader::from_reader(text.as_bytes());
+            let mut rows: i64 = 0;
+            for record in reader.records() {
+                record.unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+                rows += 1;
+            }
+            assert_eq!(
+                rows,
+                SAMPLE_RECORDS,
+                "{} has {rows} records",
+                path.display()
+            );
+        }
+    }
+
+    #[test]
+    fn a_delivery_past_the_free_plan_is_refused_in_the_plans_words() {
+        let detail = delivery_refusal_detail("acme", Some(FREE_PLAN), 46, 0, 155, 200);
+        assert!(detail.starts_with("Free plan — 200 records: "), "{detail}");
+        assert!(detail.contains("holds 46 connected records"), "{detail}");
+        assert!(detail.contains("would add 155 more"), "{detail}");
+        assert!(detail.contains("nothing is queued"), "{detail}");
+        assert!(detail.contains("contact sales@dupezero.com"), "{detail}");
+        assert!(!detail.contains("buffer"), "{detail}");
+    }
+
+    #[test]
+    fn a_delivery_past_an_operator_allowance_names_the_buffer() {
+        let detail = delivery_refusal_detail("acme", None, 900, 0, 300, 1_000);
+        assert!(detail.contains("would add 300 more"), "{detail}");
+        assert!(detail.contains("10% buffer above it (to 1100)"), "{detail}");
+        assert!(!detail.contains("Free plan"), "{detail}");
+        assert!(!detail.contains("not yet run"), "{detail}");
+    }
+
+    #[test]
+    fn deliveries_still_in_flight_are_named_in_the_refusal() {
+        let detail = delivery_refusal_detail("acme", Some(FREE_PLAN), 0, 150, 60, 200);
+        assert!(
+            detail.contains(
+                "holds 0 connected records, deliveries accepted but not yet run will add 150, \
+                 and this delivery would add 60 more"
+            ),
+            "{detail}"
+        );
+    }
+
+    #[test]
+    fn the_free_plan_refuses_at_its_allowance_with_no_buffer() {
+        let free = Some(FREE_PLAN);
+        assert_eq!(plan_refusal_limit(free, FREE_PLAN_RECORDS), 200);
+        // Holding 199 there is room for one more; holding 200, the next is refused.
+        assert!(199 < plan_refusal_limit(free, FREE_PLAN_RECORDS));
+        assert!(200 >= plan_refusal_limit(free, FREE_PLAN_RECORDS));
+        assert_eq!(plan_refusal_limit(free, -1), 0);
+    }
+
+    #[test]
+    fn any_other_allowance_keeps_its_buffer() {
+        assert_eq!(plan_refusal_limit(None, 200), 220);
+        assert_eq!(
+            plan_refusal_limit(None, 1_000_000),
+            refusal_limit(1_000_000)
+        );
+    }
+
+    #[test]
+    fn the_free_plans_refusal_names_the_plan_and_how_to_upgrade() {
+        let detail = allowance_refusal_detail("acme", Some(FREE_PLAN), 200, 200);
+        assert!(detail.starts_with("Free plan — 200 records: "), "{detail}");
+        assert!(detail.contains("holds 200 connected records"), "{detail}");
+        assert!(
+            detail.contains("Reads, reviews and exports continue"),
+            "{detail}"
+        );
+        assert!(detail.contains("contact sales@dupezero.com"), "{detail}");
+        assert!(!detail.contains("buffer"), "{detail}");
+    }
+
+    #[test]
+    fn an_operator_allowances_refusal_names_its_buffer() {
+        let detail = allowance_refusal_detail("acme", None, 1_100, 1_000);
+        assert!(
+            detail.contains("allowance of 1000 and the 10% buffer"),
+            "{detail}"
+        );
+        assert!(detail.contains("(to 1100)"), "{detail}");
+        assert!(!detail.contains("Free plan"), "{detail}");
+    }
+
+    #[test]
+    fn refusals_start_ten_percent_above_the_allowance() {
+        assert_eq!(refusal_limit(1_000_000), 1_100_000);
+        assert_eq!(refusal_limit(250_000), 275_000);
+    }
+
+    #[test]
+    fn a_small_allowance_still_has_a_record_of_room() {
+        // 10% of 5 is half a record; the buffer rounds up, never to nothing.
+        assert_eq!(refusal_limit(5), 6);
+        assert_eq!(refusal_limit(1), 2);
+    }
+
+    #[test]
+    fn a_zero_allowance_refuses_at_once_and_nothing_overflows() {
+        assert_eq!(refusal_limit(0), 0);
+        assert_eq!(refusal_limit(-3), 0);
+        assert_eq!(refusal_limit(i64::MAX), i64::MAX);
+    }
+}
+
 /// Count every dataset's connected records. A dataset whose lake cannot be
 /// opened — still provisioning, or not yet attached — counts zero and says so
-/// with a null snapshot, rather than failing the whole report.
+/// with a null snapshot, rather than failing the whole report. The org's
+/// `records` leaves out up to `SAMPLE_RECORDS` of its sample datasets'
+/// records (#1787): `counted_records`.
 async fn measure_usage(
     client: &tokio_postgres::Client,
     org_row: &pg::OrgDetail,
@@ -6632,6 +7997,7 @@ async fn measure_usage(
     let mut out = Vec::with_capacity(datasets.len());
     for d in datasets {
         let name = d.name.clone();
+        let sample = d.sample;
         let account = d.entity_type == "account";
         let counted = with_dataset_lake(d, move |session, _| {
             read::connected_records(session, account)
@@ -6648,22 +8014,47 @@ async fn measure_usage(
         out.push(DatasetUsage {
             name,
             records,
+            sample,
             snapshot,
         });
     }
-    let records = out.iter().map(|d| d.records).sum::<i64>();
+    let (regular, samples) = usage_split(&out);
+    let records = counted_records(regular, samples);
+    let exempt = regular.saturating_add(samples).saturating_sub(records);
     let allowance = org_row.record_allowance;
+    let plan = org_row.plan.as_deref();
+    let limit = allowance.map(|a| plan_refusal_limit(plan, a));
     Ok(OrgUsage {
         unit: "records",
         records,
+        exempt,
+        plan: org_row.plan.clone(),
         allowance,
         remaining: allowance.map(|a| (a - records).max(0)),
-        at_limit: allowance.is_some_and(|a| records >= a),
+        over_allowance: allowance.is_some_and(|a| records > a),
+        limit,
+        at_limit: limit.is_some_and(|l| records >= l),
         datasets: out,
     })
 }
 
-/// The 402 a delivery gets once its org has reached its record allowance.
+/// What an org's ordinary datasets hold, and what its sample datasets hold.
+fn usage_split(datasets: &[DatasetUsage]) -> (i64, i64) {
+    datasets
+        .iter()
+        .fold((0_i64, 0_i64), |(regular, sample), d| {
+            if d.sample {
+                (regular, sample.saturating_add(d.records))
+            } else {
+                (regular.saturating_add(d.records), sample)
+            }
+        })
+}
+
+/// The 402 a delivery gets once its org has reached its refusal limit
+/// (`plan_refusal_limit`): on the free plan, its allowance; otherwise the
+/// allowance and the soft buffer above it, between which deliveries are still
+/// accepted and `GET …/usage` reports `over_allowance`.
 /// Fails open: a count that cannot be taken never blocks a customer's data.
 async fn allowance_refusal(
     client: &tokio_postgres::Client,
@@ -6677,14 +8068,324 @@ async fn allowance_refusal(
     usage.at_limit.then(|| {
         detail_err(
             StatusCode::PAYMENT_REQUIRED,
-            format!(
-                "org '{}' holds {} connected records, its allowance of {allowance}; new \
-                 deliveries are refused until the allowance is raised. Reads, reviews and \
-                 exports continue. See GET /v1/orgs/{}/usage",
-                org_row.name, usage.records, org_row.name
+            allowance_refusal_detail(
+                &org_row.name,
+                org_row.plan.as_deref(),
+                usage.records,
+                allowance,
             ),
         )
     })
+}
+
+/// The 402 for a staged delivery that would take its org PAST its refusal
+/// limit (#1667), checked once the delivery's bytes are known and before
+/// anything is published or queued: the HTTP face of [`allowance_verdict`],
+/// which every delivery path shares.
+async fn staged_delivery_refusal(
+    client: &tokio_postgres::Client,
+    org_row: &pg::OrgDetail,
+    d: &pg::DatasetDetail,
+    source: &str,
+    spec: &er_config::SourceSpec,
+    staged: &str,
+) -> Option<axum::response::Response> {
+    let detail = allowance_verdict(
+        client,
+        org_row,
+        d,
+        source,
+        &spec.record_id_column,
+        std::path::Path::new(staged),
+    )
+    .await?;
+    Some(detail_err(StatusCode::PAYMENT_REQUIRED, detail))
+}
+
+/// Why an org at its refusal limit takes nothing more, before any bytes are
+/// fetched: the S3 poller asks this before downloading an object, so a full
+/// workspace costs no transfer per poll. `None` when there is room, no
+/// allowance, or usage cannot be measured.
+pub(crate) async fn at_limit_detail(
+    client: &tokio_postgres::Client,
+    org_row: &pg::OrgDetail,
+) -> Option<String> {
+    let allowance = org_row.record_allowance?;
+    let usage = measure_usage(client, org_row).await.ok()?;
+    usage.at_limit.then(|| {
+        allowance_refusal_detail(
+            &org_row.name,
+            org_row.plan.as_deref(),
+            usage.records,
+            allowance,
+        )
+    })
+}
+
+/// A delivery accepted but not yet landed (#1687): its run is queued or
+/// running, and the lake may not hold its records yet.
+struct PendingDelivery {
+    dataset: pg::DatasetDetail,
+    source: String,
+    record_id_column: String,
+    path: std::path::PathBuf,
+}
+
+/// Every delivery of the org whose ingest run is queued or running, located
+/// on disk with the record-id column its source declares. A delivery that
+/// cannot be located — no drop root, no published config, a pin that does not
+/// parse — is passed over: the allowance fails open, never shut.
+async fn pending_deliveries(
+    client: &tokio_postgres::Client,
+    org_row: &pg::OrgDetail,
+) -> Vec<PendingDelivery> {
+    let rows = match er_entities::job::read::inflight_deliveries(client, &org_row.id).await {
+        Ok(rows) => rows,
+        Err(e) => {
+            tracing::warn!(er.org = %org_row.name, error = %e, "in-flight deliveries could not be listed; they are not counted");
+            return Vec::new();
+        }
+    };
+    let mut datasets: std::collections::HashMap<
+        String,
+        Option<(pg::DatasetDetail, er_config::Config)>,
+    > = std::collections::HashMap::new();
+    let mut out = Vec::new();
+    for row in rows {
+        let Some(dataset_id) = row.dataset_id else {
+            continue;
+        };
+        let Some(pin) = row
+            .params
+            .get("delivery")
+            .and_then(|p| serde_json::from_value::<delivery::DeliveryPin>(p.clone()).ok())
+        else {
+            continue;
+        };
+        if !datasets.contains_key(&dataset_id) {
+            let resolved = match pg::get_dataset_by_id(client, &dataset_id).await {
+                Ok(Some(d)) => dataset_active_config(client, &d).await.ok().map(|c| (d, c)),
+                _ => None,
+            };
+            datasets.insert(dataset_id.clone(), resolved);
+        }
+        let Some(Some((dataset, config))) = datasets.get(&dataset_id) else {
+            continue;
+        };
+        let (Some(root), Some(spec)) = (
+            dataset.drop_root.as_deref(),
+            config.sources.get(&pin.source),
+        ) else {
+            continue;
+        };
+        let Some(path) = pin.published_csv(std::path::Path::new(root)) else {
+            continue;
+        };
+        out.push(PendingDelivery {
+            dataset: dataset.clone(),
+            source: pin.source.clone(),
+            record_id_column: spec.record_id_column.clone(),
+            path,
+        });
+    }
+    out
+}
+
+/// How many of `keys` a dataset holds as connected records. A lake that cannot
+/// be opened or read holds none of them, as `measure_usage` counts it.
+async fn held_keys(d: &pg::DatasetDetail, keys: &BTreeSet<String>) -> i64 {
+    if keys.is_empty() {
+        return 0;
+    }
+    let joined = keys.iter().cloned().collect::<Vec<_>>().join("\u{1f}");
+    let account = d.entity_type == "account";
+    match with_dataset_lake(d.clone(), move |session, _| {
+        read::held_record_keys(session, account, &joined)
+    })
+    .await
+    {
+        Ok(Ok(n)) => n,
+        Ok(Err(e)) => {
+            tracing::warn!(er.dataset = %d.name, error = %e, "held records could not be counted; none are assumed held");
+            0
+        }
+        Err(_) => 0,
+    }
+}
+
+/// A delivery file's record keys (`source:record_id`), read off the async
+/// executor. `None` when it is not the source's CSV.
+async fn delivered_keys(
+    path: std::path::PathBuf,
+    source: String,
+    record_id_column: String,
+) -> Option<BTreeSet<String>> {
+    er_obs::spawn_blocking_in_span(move || {
+        staged_record_ids(&path, &record_id_column).map(|ids| {
+            ids.iter()
+                .filter_map(|id| er_ids::record_key(&source, id).ok())
+                .collect()
+        })
+    })
+    .await
+    .ok()
+    .flatten()
+}
+
+/// Whether a delivery may land under its org's record allowance — the one
+/// check every delivery path shares (#1667, #1687): the JSON push, a file
+/// import, an upload's completion, the S3 poller and the Salesforce extract.
+/// Returns the refusal's `detail`, or `None` to accept.
+///
+/// A delivery is judged by what it would ADD: its distinct record keys, less
+/// those the dataset already holds, because a re-delivered record is one
+/// record. Deliveries accepted but not yet landed count too, the same way and
+/// as one set per dataset, so two sent before the first run finishes cannot
+/// both fit, while re-sending records still in flight adds nothing. The rule is
+/// the same for every plan; only the limit differs (the free plan's is its
+/// allowance, any other's the allowance plus its buffer). A delivery is refused
+/// whole, never partly accepted, because it is one immutable file consumed by
+/// one run.
+///
+/// A sample dataset's new records (#1787) are free until the org's samples
+/// hold `SAMPLE_RECORDS`; past that they count like any other
+/// (`counted_increase`).
+///
+/// Rows bound what the files can add, so the key lookups run only when that
+/// bound passes the limit. Fails open — usage that cannot be measured, or a
+/// file that is not the source's CSV, never blocks a customer's data; the run
+/// reports a malformed file itself.
+pub(crate) async fn allowance_verdict(
+    client: &tokio_postgres::Client,
+    org_row: &pg::OrgDetail,
+    d: &pg::DatasetDetail,
+    source: &str,
+    record_id_column: &str,
+    staged: &std::path::Path,
+) -> Option<String> {
+    let allowance = org_row.record_allowance?;
+    let plan = org_row.plan.as_deref();
+    let Ok(usage) = measure_usage(client, org_row).await else {
+        tracing::warn!(er.org = %org_row.name, "usage could not be measured; the delivery is accepted");
+        return None;
+    };
+    if usage.at_limit {
+        return Some(allowance_refusal_detail(
+            &org_row.name,
+            plan,
+            usage.records,
+            allowance,
+        ));
+    }
+    let limit = plan_refusal_limit(plan, allowance);
+    let pending = pending_deliveries(client, org_row).await;
+
+    // The bound: every row of this delivery and of those in flight.
+    let staged_path = staged.to_path_buf();
+    let pending_paths: Vec<std::path::PathBuf> = pending.iter().map(|p| p.path.clone()).collect();
+    let rows = er_obs::spawn_blocking_in_span(move || {
+        let own = staged_rows(&staged_path)?;
+        let in_flight = pending_paths
+            .iter()
+            .filter_map(|p| staged_rows(p))
+            .fold(0_i64, i64::saturating_add);
+        Some(own.saturating_add(in_flight))
+    })
+    .await
+    .ok()
+    .flatten()?;
+    if !passes_limit(usage.records, rows, limit) {
+        return None;
+    }
+
+    // The count: per dataset, the keys in flight and, for the target, these.
+    let own = delivered_keys(
+        staged.to_path_buf(),
+        source.to_owned(),
+        record_id_column.to_owned(),
+    )
+    .await?;
+    let mut by_dataset: std::collections::BTreeMap<String, (pg::DatasetDetail, BTreeSet<String>)> =
+        std::collections::BTreeMap::new();
+    by_dataset.insert(d.id.clone(), (d.clone(), BTreeSet::new()));
+    for p in pending {
+        let Some(keys) = delivered_keys(p.path, p.source, p.record_id_column).await else {
+            continue;
+        };
+        by_dataset
+            .entry(p.dataset.id.clone())
+            .or_insert_with(|| (p.dataset.clone(), BTreeSet::new()))
+            .1
+            .extend(keys);
+    }
+    // New keys, split (ordinary, sample): a sample dataset's are free until
+    // the org's samples hold `SAMPLE_RECORDS` (#1787).
+    let bucket = |acc: &mut (i64, i64), sample: bool, n: i64| {
+        if sample {
+            acc.1 = acc.1.saturating_add(n);
+        } else {
+            acc.0 = acc.0.saturating_add(n);
+        }
+    };
+    let mut pending_add = (0_i64, 0_i64);
+    let mut with_this_add = (0_i64, 0_i64);
+    for (id, (dataset, keys)) in &by_dataset {
+        let pending_new = (len_i64(keys) - held_keys(dataset, keys).await).max(0);
+        bucket(&mut pending_add, dataset.sample, pending_new);
+        if *id == d.id {
+            let all: BTreeSet<String> = keys.union(&own).cloned().collect();
+            let all_new = (len_i64(&all) - held_keys(dataset, &all).await).max(0);
+            bucket(&mut with_this_add, dataset.sample, all_new);
+        } else {
+            bucket(&mut with_this_add, dataset.sample, pending_new);
+        }
+    }
+    let held = usage_split(&usage.datasets);
+    let in_flight = counted_increase(held, pending_add);
+    let with_this = counted_increase(held, with_this_add);
+    let adding = with_this.saturating_sub(in_flight).max(0);
+    passes_limit(usage.records, in_flight.saturating_add(adding), limit).then(|| {
+        delivery_refusal_detail(
+            &org_row.name,
+            plan,
+            usage.records,
+            in_flight,
+            adding,
+            allowance,
+        )
+    })
+}
+
+fn len_i64<T>(set: &BTreeSet<T>) -> i64 {
+    i64::try_from(set.len()).unwrap_or(i64::MAX)
+}
+
+/// The Salesforce extract's allowance check (#1687): its pod published the
+/// delivery under the order's drop root, and the control half asks this before
+/// queueing the run that would land it. `None` to accept — no allowance, or
+/// nothing it needs (the org, the dataset, its published config) can be read.
+pub(crate) async fn published_delivery_refusal(
+    client: &tokio_postgres::Client,
+    org_id: &str,
+    dataset_id: &str,
+    pin: &delivery::DeliveryPin,
+    drop_root: &std::path::Path,
+) -> Option<String> {
+    let org_row = pg::get_org_by_id(client, org_id).await.ok()??;
+    org_row.record_allowance?;
+    let d = pg::get_dataset_by_id(client, dataset_id).await.ok()??;
+    let config = dataset_active_config(client, &d).await.ok()?;
+    let spec = config.sources.get(&pin.source)?;
+    let path = pin.published_csv(drop_root)?;
+    allowance_verdict(
+        client,
+        &org_row,
+        &d,
+        &pin.source,
+        &spec.record_id_column,
+        &path,
+    )
+    .await
 }
 
 /// Viewer+: the org's usage against its allowance (`GET /v1/orgs/{org}/usage`).
@@ -6720,8 +8421,13 @@ async fn org_usage(
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct AllowanceIn {
-    /// Connected records the org may hold; null removes the limit.
+    /// Connected records the org may hold; null removes the limit. Setting it
+    /// takes the org off the free plan, which is how an operator lifts one.
     record_allowance: Option<i64>,
+    /// `free` puts the org on the free plan (#1619): an allowance of 200
+    /// connected records with no soft buffer. Send it alone; omit it to set
+    /// `record_allowance` instead.
+    plan: Option<String>,
 }
 
 /// `PATCH /v1/orgs/{org}/allowance`: the allowance now in force.
@@ -6729,10 +8435,16 @@ struct AllowanceIn {
 struct AllowanceSet {
     name: String,
     record_allowance: Option<i64>,
+    /// `free`, or null for an operator-set allowance (or none).
+    plan: Option<String>,
 }
 
-/// Operator: set or clear an org's record allowance
-/// (`PATCH /v1/orgs/{org}/allowance`) — the pilot entitlement (#518).
+/// Operator: set or clear an org's record allowance, or put it on the free
+/// plan (`PATCH /v1/orgs/{org}/allowance`) — the pilot entitlement (#518).
+/// `{"plan": "free"}` is the free plan's 200 records with no buffer, the call
+/// self-serve provisioning makes (#1402); `{"record_allowance": n}` (or null
+/// for unlimited) is an operator allowance with its 10% buffer, and takes the
+/// org off the free plan.
 async fn set_allowance(
     principal: Principal,
     State(state): State<AppState>,
@@ -6748,6 +8460,27 @@ async fn set_allowance(
             "record_allowance must be zero or more, or null for unlimited",
         );
     }
+    let (record_allowance, plan) = match body.plan.as_deref() {
+        None => (body.record_allowance, None),
+        Some(FREE_PLAN) if body.record_allowance.is_none() => {
+            (Some(FREE_PLAN_RECORDS), Some(FREE_PLAN))
+        }
+        Some(FREE_PLAN) => {
+            return detail_err(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                format!(
+                    "the free plan's allowance is {FREE_PLAN_RECORDS} records: send plan or \
+                     record_allowance, not both"
+                ),
+            );
+        }
+        Some(_) => {
+            return detail_err(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "plan must be 'free', or omitted to set record_allowance",
+            );
+        }
+    };
     let Some(dsn) = &state.dsn else {
         return detail_err(StatusCode::NOT_IMPLEMENTED, "allowances require Postgres");
     };
@@ -6756,7 +8489,7 @@ async fn set_allowance(
         Err(r) => return *r,
     };
     let _ = pg::set_actor(&client, &principal.actor).await;
-    match pg::set_record_allowance(&client, &org, body.record_allowance).await {
+    match pg::set_record_allowance(&client, &org, record_allowance, plan).await {
         Ok(true) => {
             let _ = pg::audit(
                 &client,
@@ -6764,16 +8497,257 @@ async fn set_allowance(
                 Some(&org),
                 None,
                 "org.allowance",
-                &json!({ "record_allowance": body.record_allowance }),
+                &json!({ "record_allowance": record_allowance, "plan": plan }),
             )
             .await;
             Json(AllowanceSet {
                 name: org,
-                record_allowance: body.record_allowance,
+                record_allowance,
+                plan: plan.map(str::to_owned),
             })
             .into_response()
         }
         Ok(false) => detail_err(StatusCode::NOT_FOUND, format!("no org '{org}'")),
+        Err(e) => pg_err(e),
+    }
+}
+
+/// `GET`/`PUT /v1/orgs/{org}/ai-settings`: the org's AI switch.
+#[derive(Serialize, utoipa::ToSchema)]
+struct AiSettingsOut {
+    /// Whether any AI path may run for the org, interactive or unattended. Off
+    /// outranks every dataset's review policy. When `configured` is false this
+    /// is the inherited default.
+    enabled: bool,
+    /// The model id the org chose; null inherits the deployment's default.
+    model: Option<String>,
+    /// Whether the org brought its own model key. The key itself is held by
+    /// the web app and never crosses this API; unattended work runs only on
+    /// the deployment's key, so an org with its own is not run unattended.
+    own_key: bool,
+    /// Whether the org has ever chosen, as opposed to inheriting.
+    configured: bool,
+    /// Who last changed the settings; null while inherited.
+    updated_by: Option<String>,
+    /// When the settings last changed (RFC 3339); null while inherited.
+    updated_at: Option<String>,
+}
+
+impl From<pg::AiSettings> for AiSettingsOut {
+    fn from(s: pg::AiSettings) -> Self {
+        Self {
+            enabled: s.enabled,
+            model: s.model,
+            own_key: s.own_key,
+            configured: s.configured,
+            updated_by: s.updated_by,
+            updated_at: s.updated_at.map(|at| at.to_rfc3339()),
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AiSettingsIn {
+    /// Whether any AI path may run for the org.
+    enabled: bool,
+    /// A model id, or null for the deployment's default.
+    #[serde(default)]
+    model: Option<String>,
+    /// Whether the org brought its own model key (held by the web app).
+    #[serde(default)]
+    own_key: bool,
+}
+
+/// `GET /v1/orgs/{org}/ai-usage`'s query.
+#[derive(Debug, Clone, Default, Deserialize)]
+struct AiUsageQuery {
+    /// How far back to sum, in days: 1 to 366, default 30.
+    days: Option<String>,
+}
+
+/// One purpose's model calls in the window.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+struct AiUsageRowOut {
+    /// What the calls were for: `review_adjudicate`, `source_analysis`,
+    /// `survivorship_suggest`.
+    purpose: String,
+    /// Calls that reached the model, answered or not.
+    calls: i64,
+    /// Of those, the calls that produced nothing usable.
+    abstentions: i64,
+    /// Tokens in and out together.
+    tokens: i64,
+}
+
+/// `GET /v1/orgs/{org}/ai-usage`.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+struct AiUsageOut {
+    days: i64,
+    /// The window's start (RFC 3339).
+    since: String,
+    rows: Vec<AiUsageRowOut>,
+}
+
+/// Viewer+: the org's model calls er-server made, summed per purpose over the
+/// last `days` (`GET /v1/orgs/{org}/ai-usage`, #1696) — every AI review job's,
+/// source analysis' and survivorship suggestion's call, an abstention
+/// included. Metering, not billing: tokens, not prices.
+async fn ai_usage(
+    principal: Principal,
+    State(state): State<AppState>,
+    Path(org): Path<String>,
+    Query(query): Query<AiUsageQuery>,
+) -> impl IntoResponse {
+    if let Err(e) = guard(&principal, &org, Role::Viewer) {
+        return e.into_response();
+    }
+    let days = match query.days.as_deref().map(str::parse::<i64>) {
+        None => 30,
+        Some(Ok(d)) if (1..=366).contains(&d) => d,
+        Some(_) => {
+            return detail_err(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "days must be an integer from 1 to 366",
+            );
+        }
+    };
+    let Some(dsn) = &state.dsn else {
+        return detail_err(StatusCode::NOT_IMPLEMENTED, "AI usage requires Postgres");
+    };
+    let client = match connect_pg(dsn).await {
+        Ok(c) => c,
+        Err(r) => return *r,
+    };
+    let org_row = match org_or_404(&client, &org).await {
+        Ok(r) => r,
+        Err(r) => return *r,
+    };
+    let since = chrono::Utc::now() - chrono::Duration::days(days);
+    let since_text = since.to_rfc3339();
+    match er_entities::ai_usage_record::read::since(&client, &org_row.id, &since_text).await {
+        Ok(rows) => Json(AiUsageOut {
+            days,
+            since: since_text,
+            rows: rows
+                .into_iter()
+                .map(|r| AiUsageRowOut {
+                    purpose: r.purpose,
+                    calls: r.calls.unwrap_or(0),
+                    abstentions: r.abstentions.unwrap_or(0),
+                    tokens: r.tokens.unwrap_or(0),
+                })
+                .collect(),
+        })
+        .into_response(),
+        Err(e) => pg_err(e),
+    }
+}
+
+/// The longest model id accepted. No allowlist: a wrong id is a loud failure
+/// on the first call, and an allowlist would refuse a newly released model.
+const AI_MODEL_MAX_LEN: usize = 200;
+
+/// Viewer+: the org's AI switch (`GET /v1/orgs/{org}/ai-settings`) — the one
+/// row every AI path reads (#1613). An org that has never chosen inherits the
+/// deployment default, reported with `configured: false`.
+async fn get_ai_settings(
+    principal: Principal,
+    State(state): State<AppState>,
+    Path(org): Path<String>,
+) -> impl IntoResponse {
+    if let Err(e) = guard(&principal, &org, Role::Viewer) {
+        return e.into_response();
+    }
+    let Some(dsn) = &state.dsn else {
+        return detail_err(StatusCode::NOT_IMPLEMENTED, "AI settings require Postgres");
+    };
+    let client = match connect_pg(dsn).await {
+        Ok(c) => c,
+        Err(r) => return *r,
+    };
+    let org_row = match org_or_404(&client, &org).await {
+        Ok(r) => r,
+        Err(r) => return *r,
+    };
+    match pg::ai_settings(&client, &org_row.id).await {
+        Ok(settings) => Json(AiSettingsOut::from(settings)).into_response(),
+        Err(e) => pg_err(e),
+    }
+}
+
+/// Admin+: set the org's AI switch (`PUT /v1/orgs/{org}/ai-settings`). The
+/// whole choice is replaced; turning AI off stops every AI path for the org,
+/// including a dataset whose review policy says `decide`.
+async fn set_ai_settings(
+    principal: Principal,
+    State(state): State<AppState>,
+    Path(org): Path<String>,
+    Json(body): Json<AiSettingsIn>,
+) -> impl IntoResponse {
+    if let Err(e) = guard(&principal, &org, Role::Admin) {
+        return e.into_response();
+    }
+    let model = body.model.as_deref().map(str::trim);
+    if model.is_some_and(|m| m.is_empty() || m.len() > AI_MODEL_MAX_LEN) {
+        return detail_err(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            format!("model must be 1 to {AI_MODEL_MAX_LEN} characters, or null for the default"),
+        );
+    }
+    let Some(dsn) = &state.dsn else {
+        return detail_err(StatusCode::NOT_IMPLEMENTED, "AI settings require Postgres");
+    };
+    let client = match connect_pg(dsn).await {
+        Ok(c) => c,
+        Err(r) => return *r,
+    };
+    let org_row = match org_or_404(&client, &org).await {
+        Ok(r) => r,
+        Err(r) => return *r,
+    };
+    let _ = pg::set_actor(&client, &principal.actor).await;
+    match pg::put_ai_settings(
+        &client,
+        &org_row.id,
+        body.enabled,
+        model,
+        body.own_key,
+        &principal.actor,
+    )
+    .await
+    {
+        Ok(settings) => {
+            // Off stops it NOW (#1613): an AI review already queued or running
+            // is canceled rather than left to finish and be ignored at settle.
+            // Best-effort — `settle` re-reads the switch and acts on nothing
+            // either way, so a cancel that fails here cannot act for the org.
+            let canceled = if settings.enabled {
+                0
+            } else {
+                ai_review::cancel_for_org(&client, &org_row.id)
+                    .await
+                    .unwrap_or_else(|e| {
+                        tracing::warn!(er.org = %org, error = %e, "canceling the org's AI reviews failed");
+                        0
+                    })
+            };
+            let _ = pg::audit(
+                &client,
+                &principal.actor,
+                Some(&org),
+                None,
+                "org.ai_settings",
+                &json!({
+                    "enabled": settings.enabled,
+                    "model": settings.model,
+                    "own_key": settings.own_key,
+                    "canceled_ai_reviews": canceled,
+                }),
+            )
+            .await;
+            Json(AiSettingsOut::from(settings)).into_response()
+        }
         Err(e) => pg_err(e),
     }
 }
@@ -7235,6 +9209,45 @@ async fn org_metrics(
         let account = dataset.entity_type == "account";
         match read::metrics(session, snapshot, account) {
             Ok(m) => Json::<read::Metrics>(m).into_response(),
+            Err(e) => detail_err(StatusCode::SERVICE_UNAVAILABLE, format!("lake read: {e}")),
+        }
+    })
+    .await
+    .unwrap_or_else(|response| *response)
+}
+
+/// Viewer+: the shape of the resolved corpus
+/// (`GET /v1/orgs/{org}/datasets/{ds}/distributions?snapshot=N`, #1523): every
+/// stored pair's score in a hundred 0.01-wide buckets, and how many entities hold
+/// each number of records. Read at the latest snapshot, or at a run's
+/// `snapshot` to see that run's results after a newer one.
+///
+/// The full histogram, where the config studio's was drawn from a 200-pair
+/// sample: a threshold is a cut through this distribution, so the sample
+/// could not say how many pairs a move of 0.01 would carry across.
+async fn distributions(
+    principal: Principal,
+    State(state): State<AppState>,
+    Path((org, ds)): Path<(String, String)>,
+    Query(query): Query<SnapshotQuery>,
+) -> impl IntoResponse {
+    if let Err(e) = guard(&principal, &org, Role::Viewer) {
+        return e.into_response();
+    }
+    let dataset = match dataset_for_lake(&state, &org, &ds).await {
+        Ok(dataset) => dataset,
+        Err(response) => return *response,
+    };
+    with_dataset_lake(dataset, move |session, _dataset| {
+        let snapshot = match query.snapshot {
+            Some(pinned) => pinned,
+            None => match read::latest_snapshot(session) {
+                Ok(s) => s,
+                Err(e) => return detail_err(StatusCode::SERVICE_UNAVAILABLE, format!("lake: {e}")),
+            },
+        };
+        match read::distributions(session, snapshot) {
+            Ok(d) => Json::<read::Distributions>(d).into_response(),
             Err(e) => detail_err(StatusCode::SERVICE_UNAVAILABLE, format!("lake read: {e}")),
         }
     })
@@ -8785,10 +10798,12 @@ struct ResolveIn {
 /// write nothing (#1365).
 async fn resolve_record(
     principal: Principal,
+    key_auth: Option<Extension<KeyAuth>>,
     State(state): State<AppState>,
     Path((org, ds)): Path<(String, String)>,
     Json(body): Json<ResolveIn>,
 ) -> impl IntoResponse {
+    let handling = std::time::Instant::now();
     if let Err(e) = guard(&principal, &org, Role::Viewer) {
         return e.into_response();
     }
@@ -8810,32 +10825,56 @@ async fn resolve_record(
     let Some(dsn) = &state.dsn else {
         return detail_err(StatusCode::NOT_IMPLEMENTED, "resolve requires Postgres");
     };
-    let client = match connect_pg(dsn).await {
-        Ok(c) => c,
-        Err(r) => return *r,
-    };
-    let org_row = match pg::get_org(&client, &org).await {
-        Ok(Some(o)) if o.state == "active" => o,
-        Ok(Some(o)) => {
-            return detail_err(
-                StatusCode::CONFLICT,
-                format!("org '{org}' is {}; resolve needs an active org", o.state),
-            );
+    // The key's own connection and org row when it authenticated this request
+    // (the guard has already held its org to the path's); otherwise, an
+    // operator, a connection and a read of its own.
+    let auth_ms = key_auth.as_ref().map(|Extension(k)| k.auth_ms);
+    let (client, org_row) = match key_auth {
+        Some(Extension(k)) if k.org.name == org => (k.client, k.org),
+        _ => {
+            let client = match connect_pg(dsn).await {
+                Ok(c) => c,
+                Err(r) => return *r,
+            };
+            match pg::get_org(&client, &org).await {
+                Ok(Some(o)) => (std::sync::Arc::new(client), std::sync::Arc::new(o)),
+                Ok(None) => return detail_err(StatusCode::NOT_FOUND, format!("no org '{org}'")),
+                Err(e) => return pg_err(e),
+            }
         }
-        Ok(None) => return detail_err(StatusCode::NOT_FOUND, format!("no org '{org}'")),
-        Err(e) => return pg_err(e),
     };
+    if org_row.state != "active" {
+        return detail_err(
+            StatusCode::CONFLICT,
+            format!(
+                "org '{org}' is {}; resolve needs an active org",
+                org_row.state
+            ),
+        );
+    }
     let env = match dataset_or_404(&client, &org_row, &ds).await {
         Ok(d) => d.env,
         Err(r) => return *r,
     };
+    drop(client);
+    let looked_up = handling.elapsed();
     let limit = body.limit.unwrap_or(10).clamp(1, 100);
     let source = body.source.clone();
     let record = body.record.clone();
 
-    match er_obs::spawn_blocking_in_span(move || resolve_blocking(&env, &source, &record, limit))
-        .await
-    {
+    let resolved =
+        er_obs::spawn_blocking_in_span(move || resolve_blocking(&env, &source, &record, limit))
+            .await;
+    // One event per call with where the handler's time went, beside
+    // er_cli's `resolve timings` for the resolve itself (#1429).
+    let ms = |d: std::time::Duration| d.as_secs_f64() * 1000.0;
+    tracing::info!(
+        auth_ms,
+        lookup_ms = ms(looked_up),
+        blocking_ms = ms(handling.elapsed().saturating_sub(looked_up)),
+        "resolve request timings"
+    );
+    match resolved {
         Ok(Ok(body)) => Json::<er_cli::ResolveResult>(body).into_response(),
         Ok(Err((status, msg))) => detail_err(status, msg),
         Err(e) => detail_err(
@@ -8866,7 +10905,7 @@ const RESOLVE_SESSIONS_MAX: usize = 32;
 
 /// Whether a resolve session may be kept open between requests: only over a
 /// catalog many processes can hold at once: Postgres, which every deployed lake
-/// uses (`ducklake:postgres:…` from provisioning, or a bare `postgres:`). A DuckDB-file catalog takes a process-wide lock, so a cached session
+/// uses (`postgres:` + the libpq DSN, which is what provisioning writes since #1796; or `ducklake:postgres:`). A DuckDB-file catalog takes a process-wide lock, so a cached session
 /// would shut the run that writes the lake out ("open lake: database error");
 /// such a lake opens per request, as before.
 fn resolve_session_cacheable(env: &Value) -> bool {
@@ -8888,6 +10927,10 @@ mod resolve_session_tests {
         let env = |catalog: &str| serde_json::json!({ "ER_LAKE_CATALOG": catalog });
         assert!(resolve_session_cacheable(&env(
             "postgres:dbname=lake host=pg"
+        )));
+        // What Postgres-mode provisioning writes since #1796.
+        assert!(resolve_session_cacheable(&env(
+            "postgres:postgresql://u:p@pg:5432/er_t_acme?sslmode=require"
         )));
         // What provisioning actually writes. #1476 missed it, so er-dev never
         // cached (#1429).
@@ -10111,9 +12154,6 @@ async fn push_records(
             Ok(t) => t,
             Err(r) => return r.into_response(),
         };
-    if let Some(refused) = allowance_refusal(&client, &org_row).await {
-        return refused;
-    }
     let spec = &config.sources[&body.source];
 
     // The columns this source declares, in a stable order: its record id, its
@@ -10162,6 +12202,14 @@ async fn push_records(
             StatusCode::SERVICE_UNAVAILABLE,
             format!("cannot write into {drop_root}: {e}"),
         );
+    }
+    // Judged by what it would add to the org's records (#1667), so one push
+    // cannot carry an org past its limit; refused whole, nothing queued.
+    if let Some(refused) =
+        staged_delivery_refusal(&client, &org_row, &d, &body.source, spec, &temp_path).await
+    {
+        let _ = tokio::fs::remove_file(&temp_path).await;
+        return refused;
     }
     finish_delivery(
         &client,
@@ -10353,6 +12401,21 @@ async fn upload_import(
             "a file part named 'file' is required",
         );
     };
+    // The check above refuses an org already at its limit before 256 MiB is
+    // streamed; this one judges the file by what it would add (#1667).
+    if let Some(refused) = staged_delivery_refusal(
+        &client,
+        &org_row,
+        &d,
+        source,
+        &config.sources[source],
+        &temp_path,
+    )
+    .await
+    {
+        let _ = tokio::fs::remove_file(&temp_path).await;
+        return refused;
+    }
     finish_delivery(
         &client,
         &principal.actor,
@@ -10720,6 +12783,22 @@ async fn complete_upload(
         Ok(Ok(())) => {}
         Ok(Err(e)) => return upload_err(&e),
         Err(_) => return detail_err(StatusCode::SERVICE_UNAVAILABLE, "upload storage failed"),
+    }
+    // Opening the session could not know the file's records; the assembled
+    // file is judged by what it would add (#1667). The parts are kept, so the
+    // same upload completes once the allowance allows it.
+    if let Some(refused) = staged_delivery_refusal(
+        &client,
+        &org_row,
+        &d,
+        &session.source,
+        &config.sources[&session.source],
+        &staged,
+    )
+    .await
+    {
+        let _ = tokio::fs::remove_file(&staged).await;
+        return refused;
     }
     // The upload id is the delivery's idempotency key: a second complete —
     // a retry after a lost response — converges on the first's receipt.
@@ -13447,6 +15526,15 @@ async fn create_schedule(
     if let Err(e) = guard(&principal, &org, Role::Admin) {
         return e.into_response();
     }
+    if body.kind == result_delivery::KIND {
+        // One way to schedule a delivery, so there is one place it can be
+        // turned off: the destination owns its schedule (#1607).
+        return detail_err(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "a delivery is scheduled by its destination: set the binding's trigger to a cron \
+             (PATCH …/bindings/{binding_id})",
+        );
+    }
     if !SCHEDULABLE_KINDS.contains(&body.kind.as_str()) {
         return detail_err(
             StatusCode::UNPROCESSABLE_ENTITY,
@@ -13610,6 +15698,26 @@ async fn delete_schedule(
         Ok(row) => row,
         Err(r) => return *r,
     };
+    // A binding's schedule goes with its binding (#1605): deleting it here
+    // would leave the binding pointing at nothing — and the foreign key
+    // refuses it anyway, as an opaque 500.
+    match pg::list_schedules(&client, &d.id).await {
+        Ok(rows)
+            if rows
+                .iter()
+                .any(|s| s.id == schedule_id && s.source == "binding") =>
+        {
+            return detail_err(
+                StatusCode::CONFLICT,
+                format!(
+                    "schedule {schedule_id} belongs to a dataset binding; change the binding's \
+                     cadence or remove the binding instead"
+                ),
+            );
+        }
+        Ok(_) => {}
+        Err(e) => return pg_err(e),
+    }
     // History images record the acting principal (er.actor).
     let _ = pg::set_actor(&client, &principal.actor).await;
     match pg::delete_schedule(&client, &d.id, &schedule_id).await {
@@ -13650,6 +15758,14 @@ struct ScheduleItem {
     /// `api` or `config`: a config-owned schedule is changed by publishing.
     source: String,
     last_enqueued_at: Option<String>,
+    /// What each job this schedule enqueues runs with: for a Salesforce pull
+    /// (`extract`) the connection, object, source and mode; for a `profile`
+    /// its subject. Limited to the keys the kind's job reads, so a key nothing
+    /// reads is never echoed back. Never a credential: a pull names its
+    /// connection by `connection_id`, and the connection's secret stays on the
+    /// connection.
+    #[schema(value_type = Object)]
+    params: Value,
 }
 
 impl From<&pg::ScheduleRow> for ScheduleItem {
@@ -13661,8 +15777,76 @@ impl From<&pg::ScheduleRow> for ScheduleItem {
             enabled: s.enabled,
             source: s.source.clone(),
             last_enqueued_at: s.last_enqueued_at.clone(),
+            params: schedule_params_view(&s.kind, &s.params),
         }
     }
+}
+
+/// The params keys each schedulable kind's job reads, and so the only keys
+/// the schedules list serves (#1648).
+///
+/// An allowlist rather than the stored document, because the stored document
+/// is free JSON for every kind but `extract` (validated by its executor's
+/// parser at create time) and the list is Viewer+: anything an admin stored
+/// under a key no job reads would otherwise reach every viewer of the dataset.
+/// No key here carries a credential. A pull names its connection by id; the
+/// connection's secret lives on the connection row and is never in params.
+/// A key an executor starts reading and this table does not name is simply not
+/// shown, which is the safe direction for the two to drift apart in.
+///
+/// - `extract`: what `ExtractRequest::from_params` reads.
+/// - `profile`: what `ProfileRequest::from_params` reads.
+/// - the run kinds: the two keys `RunContext::resolve` reads that a schedule
+///   can mean (the delivery pin is an upload's, never a schedule's).
+/// - `lake_maintain`, `apply_approved`: none.
+const SCHEDULE_PARAM_KEYS: [(&str, &[&str]); 8] = [
+    (
+        "extract",
+        &[
+            "connection_id",
+            "object",
+            "source",
+            "mode",
+            "where",
+            "exclude_converted_leads",
+        ],
+    ),
+    (
+        "profile",
+        &[
+            "subject",
+            "source",
+            "tier",
+            "sample",
+            "sample_seed",
+            "exact_distinct",
+        ],
+    ),
+    ("run_all_full", &["skip_ingest", "segment"]),
+    ("run_all_incremental", &["skip_ingest", "segment"]),
+    ("correct", &["skip_ingest", "segment"]),
+    ("train", &["skip_ingest", "segment"]),
+    ("lake_maintain", &[]),
+    ("apply_approved", &[]),
+];
+
+/// A schedule's stored params, projected to the keys [`SCHEDULE_PARAM_KEYS`]
+/// names for its kind. Always an object: a kind it does not name (a row older
+/// than a kind's retirement) and a non-object document both answer `{}`.
+fn schedule_params_view(kind: &str, params: &Value) -> Value {
+    let keys = SCHEDULE_PARAM_KEYS
+        .iter()
+        .find(|(k, _)| *k == kind)
+        .map_or(&[][..], |(_, keys)| *keys);
+    let mut view = serde_json::Map::new();
+    if let Some(stored) = params.as_object() {
+        for key in keys {
+            if let Some(value) = stored.get(*key) {
+                view.insert((*key).to_string(), value.clone());
+            }
+        }
+    }
+    Value::Object(view)
 }
 
 /// `POST …/schedules`: the schedule just created.
@@ -13688,15 +15872,28 @@ struct WebhookItem {
     /// Subscribed event names; empty subscribes to all.
     events: Value,
     active: bool,
+    /// The dataset whose events this webhook receives, by name; `null`
+    /// receives every dataset's events and the org-level ones.
+    dataset: Option<String>,
 }
 
-impl From<&er_entities::webhook::WebhookWire> for WebhookItem {
-    fn from(w: &er_entities::webhook::WebhookWire) -> Self {
+impl WebhookItem {
+    /// The listed form of `w`, naming its dataset scope from `dataset_names`
+    /// (dataset id → name). The row stores the id; the API speaks names,
+    /// because a name is the handle every dataset path takes.
+    fn from_wire(
+        w: &er_entities::webhook::WebhookWire,
+        dataset_names: &std::collections::HashMap<String, String>,
+    ) -> Self {
         Self {
             id: w.id.clone(),
             url: w.url.clone(),
             events: w.events.clone(),
             active: w.active,
+            dataset: w
+                .dataset_id
+                .as_ref()
+                .map(|id| dataset_names.get(id).cloned().unwrap_or_else(|| id.clone())),
         }
     }
 }
@@ -13712,6 +15909,8 @@ struct WebhookCreated {
     secret: String,
     /// Always true.
     active: bool,
+    /// The dataset this webhook is scoped to, by name; `null` is org-wide.
+    dataset: Option<String>,
 }
 
 /// `GET /v1/orgs/{org}/webhooks/deliveries`: recent delivery attempts.
@@ -13733,13 +15932,25 @@ struct WebhookEventCatalog {
     events: Vec<WebhookEventItem>,
 }
 
+/// `POST /v1/orgs/{org}/webhooks`.
+///
+/// `deny_unknown_fields` matters more here than as hygiene: the stored column
+/// is `dataset_id`, so a client that sends that name instead of `dataset` would
+/// otherwise get an org-wide subscription — every dataset's events — while
+/// believing it had scoped one. Refused, it learns the field's name instead.
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct WebhookIn {
     url: String,
     #[serde(default)]
     events: Vec<String>,
     #[serde(default)]
     secret: Option<String>,
+    /// Scope the webhook to one dataset, by name: it then receives only that
+    /// dataset's events. Omitted, it receives every dataset's events and the
+    /// org-level ones.
+    #[serde(default)]
+    dataset: Option<String>,
 }
 
 /// A fresh HMAC signing secret: 24 random bytes, hex-encoded (same shape as an
@@ -13924,6 +16135,30 @@ async fn create_webhook(
         Ok(r) => r,
         Err(r) => return *r,
     };
+    // The dataset scope (#1609), resolved within THIS org only, so another
+    // org's dataset of the same name is simply not found. A 422 rather than
+    // `dataset_or_404`'s 404: the path resource (the org) exists, and it is the
+    // body that names something absent. A purging dataset is absent too — it
+    // 404s on every route, so a subscription to it would never hear anything.
+    let dataset = match body.dataset.as_deref().map(str::trim) {
+        None => None,
+        Some("") => {
+            return detail_err(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "dataset, when given, names a dataset; omit it for an org-wide webhook",
+            );
+        }
+        Some(name) => match pg::get_dataset(&client, &org_row.id, name).await {
+            Ok(Some(d)) if d.state != "purging" => Some(d),
+            Ok(_) => {
+                return detail_err(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    format!("no dataset '{name}' in org '{org}'"),
+                );
+            }
+            Err(e) => return pg_err(e),
+        },
+    };
     let secret = body
         .secret
         .filter(|s| !s.is_empty())
@@ -13953,13 +16188,23 @@ async fn create_webhook(
     let events = json!(body.events);
     // History images record the acting principal (er.actor).
     let _ = pg::set_actor(&client, &principal.actor).await;
-    match pg::create_webhook(&client, &org_row.id, None, &body.url, &events, &secret).await {
+    match pg::create_webhook(
+        &client,
+        &org_row.id,
+        dataset.as_ref().map(|d| d.id.as_str()),
+        &body.url,
+        &events,
+        &secret,
+    )
+    .await
+    {
         Ok(webhook_id) => {
+            let dataset_name = dataset.map(|d| d.name);
             let _ = pg::audit(
                 &client,
                 &principal.actor,
                 Some(&org),
-                None,
+                dataset_name.as_deref(),
                 "webhook.create",
                 &json!({ "webhook_id": webhook_id, "url": body.url }),
             )
@@ -13972,6 +16217,7 @@ async fn create_webhook(
                     events: body.events,
                     secret,
                     active: true,
+                    dataset: dataset_name,
                 }),
             )
                 .into_response()
@@ -14001,10 +16247,22 @@ async fn webhooks_index(
         Ok(r) => r,
         Err(r) => return *r,
     };
+    // Every dataset of the org, purging ones included, so a webhook scoped to
+    // a dataset being purged still names it rather than showing a bare id.
+    let dataset_names = match pg::list_datasets(&client, &org_row.id).await {
+        Ok(ds) => ds
+            .into_iter()
+            .map(|d| (d.id, d.name))
+            .collect::<std::collections::HashMap<_, _>>(),
+        Err(e) => return pg_err(e),
+    };
     match pg::list_webhooks(&client, &org_row.id).await {
-        Ok(rows) => {
-            Json::<Vec<WebhookItem>>(rows.iter().map(WebhookItem::from).collect()).into_response()
-        }
+        Ok(rows) => Json::<Vec<WebhookItem>>(
+            rows.iter()
+                .map(|w| WebhookItem::from_wire(w, &dataset_names))
+                .collect(),
+        )
+        .into_response(),
         Err(e) => pg_err(e),
     }
 }
@@ -14850,153 +17108,208 @@ async fn delete_webhook(
     }
 }
 
+/// `POST /v1/orgs/{org}/connections`.
+///
+/// One body for every provider. Without `provider` it is the Salesforce
+/// registration this route took before connections were generic (#1604), and
+/// is answered in that route's original shape, so a client written against it
+/// keeps working unchanged.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct SalesforceConnectionIn {
-    /// The operator's label, unique per org.
+struct ConnectionIn {
+    /// The handle, unique among the org's active connections.
     name: String,
-    /// The Salesforce My Domain base URL, https.
-    instance_url: String,
-    /// The connected app's consumer key.
-    client_id: String,
-    /// The connected app's consumer secret.
-    client_secret: String,
-    /// The OAuth flow; only `client_credentials` today, which is also the default.
+    /// `s3` or `salesforce`. Omitted: a Salesforce registration in the
+    /// original shape.
+    #[serde(default)]
+    provider: Option<String>,
+    /// A human label; omitted, the app shows `name`.
+    #[serde(default)]
+    display_name: Option<String>,
+    /// A subset of `ingress`, `egress`; omitted, everything the provider carries.
+    #[serde(default)]
+    directions: Option<Vec<String>>,
+    /// The provider's non-secret settings. S3: `bucket`, `prefix`, `region` and
+    /// `role_arn`. This system generates the `external_id` and answers it in
+    /// the response; a body that supplies one is refused (422), because an id
+    /// a caller can choose could be another customer's (#1767).
+    /// Salesforce takes its settings as the top-level fields below.
+    #[serde(default)]
+    settings: Option<Value>,
+    /// Salesforce: the My Domain base URL, https.
+    #[serde(default)]
+    instance_url: Option<String>,
+    /// Salesforce: the connected app's consumer key.
+    #[serde(default)]
+    client_id: Option<String>,
+    /// Salesforce: the connected app's consumer secret. Stored, never returned.
+    #[serde(default)]
+    client_secret: Option<String>,
+    /// Salesforce: the OAuth flow; only `client_credentials`, the default.
     #[serde(default)]
     auth_kind: Option<String>,
-    /// The REST API version segment, e.g. `v62.0`; defaulted when omitted.
+    /// Salesforce: the REST API version segment, e.g. `v62.0`; defaulted.
     #[serde(default)]
     api_version: Option<String>,
 }
 
-/// The REST version a connection gets when the caller does not pin one.
+/// `PATCH /v1/orgs/{org}/connections/{connection_id}`.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ConnectionPatchIn {
+    /// A new label; an empty string clears it.
+    #[serde(default)]
+    display_name: Option<String>,
+    /// A new direction list, validated against the provider and the
+    /// connection's bindings.
+    #[serde(default)]
+    directions: Option<Vec<String>>,
+    /// Replacement provider settings (s3 only), validated whole. The external
+    /// id is kept, because the customer's trust policy names it; a body that
+    /// names `external_id` is refused (422), even with the value held (#1767).
+    /// There is no rotation: a fresh id is a new connection.
+    #[serde(default)]
+    settings: Option<Value>,
+}
+
+/// One connection, without its credentials.
+#[derive(Debug, PartialEq, Serialize, utoipa::ToSchema)]
+struct ConnectionItem {
+    id: String,
+    name: String,
+    /// Salesforce only (`null` otherwise): the My Domain URL. The listing
+    /// served exactly these Salesforce fields before connections were
+    /// generic, so they stay where its clients read them; `settings` carries
+    /// them too.
+    instance_url: Option<String>,
+    /// Salesforce only: the OAuth flow.
+    auth_kind: Option<String>,
+    /// Salesforce only: the REST version segment.
+    api_version: Option<String>,
+    active: bool,
+    /// The human label, when one was given.
+    display_name: Option<String>,
+    /// `s3` or `salesforce`.
+    provider: String,
+    /// What this connection may carry: `ingress`, `egress` or both.
+    directions: Vec<String>,
+    /// The provider's non-secret settings. Never a credential.
+    settings: Value,
+    /// When `POST …/test` last ran.
+    last_checked_at: Option<chrono::DateTime<chrono::Utc>>,
+    /// Whether it succeeded.
+    last_check_ok: Option<bool>,
+    /// What it found.
+    last_check_detail: Option<String>,
+    created_at: chrono::DateTime<chrono::Utc>,
+}
+
+/// `POST /v1/orgs/{org}/connections/{connection_id}/test`: what the test found.
+#[derive(Debug, PartialEq, Serialize, utoipa::ToSchema)]
+struct ConnectionTested {
+    id: String,
+    ok: bool,
+    /// What happened, in words: statuses and error classes, never a
+    /// credential or a raw provider response.
+    detail: String,
+}
+
+/// `GET /v1/orgs/{org}/connections/aws-principal`: who an S3 connection's
+/// role must trust. The trust policy allows `sts:AssumeRole` to `principal`
+/// when `sts:ExternalId` equals the connection's `external_id` and
+/// `aws:PrincipalArn` is like `principal_arn_like`.
+#[derive(Debug, PartialEq, Serialize, utoipa::ToSchema)]
+struct AwsPrincipalItem {
+    /// The trust policy's `Principal.AWS`: this deployment's AWS account, as
+    /// `arn:aws:iam::<account>:root`.
+    principal: String,
+    /// The `aws:PrincipalArn` the trust policy accepts (`ArnLike`): only this
+    /// deployment's own roles in that account, e.g.
+    /// `arn:aws:iam::<account>:role/er-prod-*`.
+    principal_arn_like: String,
+}
+
+/// The REST version a Salesforce connection gets when the caller does not pin one.
 const DEFAULT_SF_API_VERSION: &str = "v62.0";
 
-/// Admin+: register a Salesforce connection (`POST /v1/orgs/{org}/connections`).
-/// The client secret is stored for the extract job's client-credentials flow
-/// and is never returned by any endpoint — not even this one's 201, which
-/// echoes only the non-secret half (the caller already holds the secret; an
-/// echo would be one more place it lands).
-async fn create_salesforce_connection(
-    principal: Principal,
-    State(state): State<AppState>,
-    Path(org): Path<String>,
-    Json(body): Json<SalesforceConnectionIn>,
-) -> impl IntoResponse {
-    if let Err(e) = guard(&principal, &org, Role::Admin) {
-        return e.into_response();
-    }
-    for (field, value) in [
-        ("name", &body.name),
-        ("instance_url", &body.instance_url),
-        ("client_id", &body.client_id),
-        ("client_secret", &body.client_secret),
-    ] {
-        if value.trim().is_empty() {
-            return detail_err(
-                StatusCode::UNPROCESSABLE_ENTITY,
-                format!("{field} is required"),
-            );
+impl ConnectionItem {
+    /// The API form of `row`. `sf` is its provider-detail row when the
+    /// connection is Salesforce; its settings are read from there, never
+    /// stored twice.
+    fn from_rows(
+        row: &er_entities::connection::Connection,
+        sf: Option<&pg::SalesforceConnectionRow>,
+    ) -> Self {
+        let directions = row
+            .directions
+            .as_array()
+            .map(|a| {
+                a.iter()
+                    .filter_map(|d| d.as_str().map(str::to_string))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let settings = match sf {
+            Some(s) => {
+                connections::salesforce_settings(&s.instance_url, &s.auth_kind, &s.api_version)
+            }
+            None => row.settings.clone(),
+        };
+        Self {
+            id: row.id.clone(),
+            name: row.name.clone(),
+            instance_url: sf.map(|s| s.instance_url.clone()),
+            auth_kind: sf.map(|s| s.auth_kind.clone()),
+            api_version: sf.map(|s| s.api_version.clone()),
+            active: row.active,
+            display_name: row.display_name.clone(),
+            provider: row.provider.clone(),
+            directions,
+            settings,
+            last_checked_at: row.last_checked_at,
+            last_check_ok: row.last_check_ok,
+            last_check_detail: row.last_check_detail.clone(),
+            created_at: row.created_at,
         }
-    }
-    let auth_kind = body.auth_kind.as_deref().unwrap_or("client_credentials");
-    if auth_kind != "client_credentials" {
-        return detail_err(
-            StatusCode::UNPROCESSABLE_ENTITY,
-            format!(
-                "auth_kind {auth_kind:?} is not supported; the extract job is headless, so \
-                 only client_credentials is"
-            ),
-        );
-    }
-    let api_version = body
-        .api_version
-        .as_deref()
-        .unwrap_or(DEFAULT_SF_API_VERSION);
-    if !api_version
-        .strip_prefix('v')
-        .is_some_and(|rest| rest.chars().all(|c| c.is_ascii_digit() || c == '.'))
-    {
-        return detail_err(
-            StatusCode::UNPROCESSABLE_ENTITY,
-            format!("api_version {api_version:?} is not a version segment like v62.0"),
-        );
-    }
-    // The outbound-URL guard, exactly as webhook registration runs it: the
-    // extract pod will POST this tenant-supplied URL with credentials attached,
-    // so an internal or metadata address must be refused before it reaches the
-    // table. The work-order resolver re-checks, because DNS can change.
-    if let Err(rejection) = urlguard::check(&body.instance_url, urlguard::Egress::Guarded).await {
-        return detail_err(StatusCode::UNPROCESSABLE_ENTITY, rejection.to_string());
-    }
-    let Some(dsn) = &state.dsn else {
-        return detail_err(StatusCode::NOT_IMPLEMENTED, "connections require Postgres");
-    };
-    let client = match connect_pg(dsn).await {
-        Ok(c) => c,
-        Err(r) => return *r,
-    };
-    let org_row = match org_or_404(&client, &org).await {
-        Ok(r) => r,
-        Err(r) => return *r,
-    };
-    match pg::list_salesforce_connections(&client, &org_row.id).await {
-        Ok(rows) if rows.iter().any(|c| c.name == body.name) => {
-            return detail_err(
-                StatusCode::CONFLICT,
-                format!("a connection named {:?} already exists", body.name),
-            );
-        }
-        Ok(_) => {}
-        Err(e) => return pg_err(e),
-    }
-    match pg::create_salesforce_connection(
-        &client,
-        &org_row.id,
-        &body.name,
-        &body.instance_url,
-        auth_kind,
-        &body.client_id,
-        &body.client_secret,
-        api_version,
-    )
-    .await
-    {
-        Ok(connection_id) => {
-            // The audit detail names the connection and its URL — never the
-            // secret, the key.issue rule.
-            let _ = pg::audit(
-                &client,
-                &principal.actor,
-                Some(&org),
-                None,
-                "connection.create",
-                &json!({
-                    "connection_id": connection_id,
-                    "name": body.name,
-                    "instance_url": body.instance_url,
-                    "auth_kind": auth_kind,
-                }),
-            )
-            .await;
-            (
-                StatusCode::CREATED,
-                Json(json!({
-                    "id": connection_id,
-                    "name": body.name,
-                    "instance_url": body.instance_url,
-                    "auth_kind": auth_kind,
-                    "api_version": api_version,
-                    "active": true,
-                })),
-            )
-                .into_response()
-        }
-        Err(e) => pg_err(e),
     }
 }
 
-/// One Salesforce connection, without its credentials.
+/// One org's connection by id, with its Salesforce detail, or the 404 a
+/// missing — or another org's — id gets.
+async fn connection_or_404(
+    client: &tokio_postgres::Client,
+    org_row: &pg::OrgDetail,
+    connection_id: &str,
+) -> Result<
+    (
+        er_entities::connection::Connection,
+        Option<pg::SalesforceConnectionRow>,
+    ),
+    Box<axum::response::Response>,
+> {
+    let row = match pg::get_connection(client, &org_row.id, connection_id).await {
+        Ok(Some(row)) => row,
+        Ok(None) => {
+            return Err(Box::new(detail_err(
+                StatusCode::NOT_FOUND,
+                format!("no connection '{connection_id}' in org '{}'", org_row.name),
+            )));
+        }
+        Err(e) => return Err(Box::new(pg_err(e))),
+    };
+    let sf = match row.salesforce_connection_id.as_deref() {
+        None => None,
+        Some(_) => match pg::list_salesforce_connections(client, &org_row.id).await {
+            Ok(rows) => rows.into_iter().find(|s| s.id == row.id),
+            Err(e) => return Err(Box::new(pg_err(e))),
+        },
+    };
+    Ok((row, sf))
+}
+
+/// One Salesforce connection, without its credentials: the answer to the
+/// Salesforce registration body this route took before connections were
+/// generic, kept exactly so a client written against it sees no change.
 #[derive(Debug, PartialEq, Serialize, utoipa::ToSchema)]
 struct SalesforceConnectionItem {
     id: String,
@@ -15020,9 +17333,305 @@ impl From<&pg::SalesforceConnectionRow> for SalesforceConnectionItem {
     }
 }
 
-/// Viewer+: list an org's active Salesforce connections
-/// (`GET /v1/orgs/{org}/connections`); the client secret is never listed.
-async fn salesforce_connections_index(
+/// A validated registration, ready to write.
+enum NewConnection {
+    S3(connections::S3Settings),
+    Salesforce {
+        instance_url: String,
+        client_id: String,
+        client_secret: String,
+        auth_kind: String,
+        api_version: String,
+    },
+}
+
+/// Validate a registration body for `provider` without touching the
+/// database. Each provider's fields are refused on the other, so a body that
+/// mixes them fails loudly instead of half-applying.
+async fn validate_new_connection(
+    provider: connections::Provider,
+    body: &ConnectionIn,
+) -> Result<NewConnection, Box<axum::response::Response>> {
+    let unprocessable = |msg: String| Box::new(detail_err(StatusCode::UNPROCESSABLE_ENTITY, msg));
+    match provider {
+        connections::Provider::S3 => {
+            let salesforce_fields = [
+                ("instance_url", body.instance_url.is_some()),
+                ("client_id", body.client_id.is_some()),
+                ("client_secret", body.client_secret.is_some()),
+                ("auth_kind", body.auth_kind.is_some()),
+                ("api_version", body.api_version.is_some()),
+            ];
+            if let Some((field, _)) = salesforce_fields.iter().find(|(_, set)| *set) {
+                return Err(unprocessable(format!(
+                    "{field} is a salesforce field; an s3 connection takes bucket, prefix, \
+                     region, role_arn and external_id under settings, and no credential"
+                )));
+            }
+            let Some(settings) = &body.settings else {
+                return Err(unprocessable(
+                    "settings is required for an s3 connection (bucket, region, role_arn)".into(),
+                ));
+            };
+            connections::s3_settings(settings, None)
+                .map(NewConnection::S3)
+                .map_err(unprocessable)
+        }
+        connections::Provider::Salesforce => {
+            if body.settings.is_some() {
+                return Err(unprocessable(
+                    "a salesforce connection takes instance_url, client_id, client_secret, \
+                     auth_kind and api_version at the top level, not under settings"
+                        .into(),
+                ));
+            }
+            let mut required = Vec::new();
+            for (field, value) in [
+                ("instance_url", &body.instance_url),
+                ("client_id", &body.client_id),
+                ("client_secret", &body.client_secret),
+            ] {
+                match value.as_deref().map(str::trim) {
+                    Some(v) if !v.is_empty() => required.push(v.to_string()),
+                    _ => return Err(unprocessable(format!("{field} is required"))),
+                }
+            }
+            let auth_kind = body
+                .auth_kind
+                .clone()
+                .unwrap_or_else(|| "client_credentials".to_string());
+            if auth_kind != "client_credentials" {
+                return Err(unprocessable(format!(
+                    "auth_kind {auth_kind:?} is not supported; the extract job is headless, so \
+                     only client_credentials is"
+                )));
+            }
+            let api_version = body
+                .api_version
+                .clone()
+                .unwrap_or_else(|| DEFAULT_SF_API_VERSION.to_string());
+            if !api_version
+                .strip_prefix('v')
+                .is_some_and(|rest| rest.chars().all(|c| c.is_ascii_digit() || c == '.'))
+            {
+                return Err(unprocessable(format!(
+                    "api_version {api_version:?} is not a version segment like v62.0"
+                )));
+            }
+            // The outbound-URL guard: the extract pod will POST this
+            // tenant-supplied URL with credentials attached, so an internal or
+            // metadata address is refused before it reaches the table. The
+            // work-order resolver and the connection test re-check, because
+            // DNS can change.
+            if let Err(rejection) = urlguard::check(&required[0], urlguard::Egress::Guarded).await {
+                return Err(unprocessable(rejection.to_string()));
+            }
+            let mut required = required.into_iter();
+            Ok(NewConnection::Salesforce {
+                instance_url: required.next().unwrap_or_default(),
+                client_id: required.next().unwrap_or_default(),
+                client_secret: required.next().unwrap_or_default(),
+                auth_kind,
+                api_version,
+            })
+        }
+    }
+}
+
+/// Admin+: register a connection (`POST /v1/orgs/{org}/connections`).
+///
+/// One route for every provider. A body without `provider` is the Salesforce
+/// registration this route took before connections were generic, answered in
+/// that original shape; a body naming its provider is answered with the
+/// connection. A credential is stored and never returned by any endpoint — not
+/// even this one's 201 (the caller already holds it; an echo would be one more
+/// place it lands). An S3 connection holds no credential at all: this system
+/// assumes the customer's role with the external id the 201 shows.
+async fn create_connection(
+    principal: Principal,
+    State(state): State<AppState>,
+    Path(org): Path<String>,
+    Json(body): Json<ConnectionIn>,
+) -> impl IntoResponse {
+    if let Err(e) = guard(&principal, &org, Role::Admin) {
+        return e.into_response();
+    }
+    let name = body.name.trim().to_string();
+    if name.is_empty() {
+        return detail_err(StatusCode::UNPROCESSABLE_ENTITY, "name is required");
+    }
+    let original_shape = body.provider.is_none();
+    let provider = match body.provider.as_deref().map(connections::Provider::parse) {
+        None => connections::Provider::Salesforce,
+        Some(Ok(p)) => p,
+        Some(Err(msg)) => return detail_err(StatusCode::UNPROCESSABLE_ENTITY, msg),
+    };
+    let directions = match connections::directions(provider, body.directions.as_deref()) {
+        Ok(d) => d,
+        Err(msg) => return detail_err(StatusCode::UNPROCESSABLE_ENTITY, msg),
+    };
+    let display_name = body
+        .display_name
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    let new = match validate_new_connection(provider, &body).await {
+        Ok(n) => n,
+        Err(r) => return *r,
+    };
+    let Some(dsn) = &state.dsn else {
+        return detail_err(StatusCode::NOT_IMPLEMENTED, "connections require Postgres");
+    };
+    let mut client = match connect_pg(dsn).await {
+        Ok(c) => c,
+        Err(r) => return *r,
+    };
+    let org_row = match org_or_404(&client, &org).await {
+        Ok(r) => r,
+        Err(r) => return *r,
+    };
+    match pg::list_connections(&client, &org_row.id).await {
+        Ok(rows) if rows.iter().any(|c| c.name == name) => {
+            return detail_err(
+                StatusCode::CONFLICT,
+                format!("a connection named {name:?} already exists"),
+            );
+        }
+        Ok(_) => {}
+        Err(e) => return pg_err(e),
+    }
+    let _ = pg::set_actor(&client, &principal.actor).await;
+    let tx = match client.transaction().await {
+        Ok(tx) => tx,
+        Err(e) => return pg_err(e),
+    };
+    let directions_json = json!(directions);
+    let created = match &new {
+        NewConnection::Salesforce {
+            instance_url,
+            client_id,
+            client_secret,
+            auth_kind,
+            api_version,
+        } => {
+            let id = pg::create_salesforce_connection(
+                &tx,
+                &org_row.id,
+                &name,
+                instance_url,
+                auth_kind,
+                client_id,
+                client_secret,
+                api_version,
+            )
+            .await;
+            // The detail insert wrote the provider defaults; apply what the
+            // caller chose, in the same transaction.
+            match id {
+                Ok(id) => er_entities::connection::update::patch(
+                    &tx,
+                    display_name.as_deref(),
+                    &directions_json,
+                    &json!({}),
+                    &org_row.id,
+                    &id,
+                )
+                .await
+                .map(|_| id),
+                Err(e) => Err(e),
+            }
+        }
+        NewConnection::S3(settings) => {
+            pg::create_connection(
+                &tx,
+                &org_row.id,
+                &name,
+                display_name.as_deref(),
+                provider,
+                &directions_json,
+                &settings.to_json(),
+            )
+            .await
+        }
+    };
+    let connection_id = match created {
+        Ok(id) => id,
+        // The active-name check above passed, so this is either a concurrent
+        // registration of the same name or, for Salesforce, the detail
+        // table's own (org, name) unique: a RETIRED Salesforce connection
+        // still holds the name there.
+        Err(e) if e.code() == Some(&tokio_postgres::error::SqlState::UNIQUE_VIOLATION) => {
+            let why = match provider {
+                connections::Provider::Salesforce => {
+                    "the name is taken, possibly by a retired Salesforce connection"
+                }
+                connections::Provider::S3 => "the name is taken",
+            };
+            return detail_err(
+                StatusCode::CONFLICT,
+                format!("{why}: choose another than {name:?}"),
+            );
+        }
+        Err(e) => return pg_err(e),
+    };
+    if let Err(e) = tx.commit().await {
+        return pg_err(e);
+    }
+    // The audit detail names the connection and where it points — never a
+    // credential, the key.issue rule.
+    let target = match &new {
+        NewConnection::Salesforce { instance_url, .. } => json!({ "instance_url": instance_url }),
+        NewConnection::S3(s) => json!({ "location": s.location(), "role_arn": s.role_arn }),
+    };
+    let _ = pg::audit(
+        &client,
+        &principal.actor,
+        Some(&org),
+        None,
+        "connection.create",
+        &json!({
+            "connection_id": connection_id,
+            "name": name,
+            "provider": provider.as_str(),
+            "target": target,
+        }),
+    )
+    .await;
+    if original_shape
+        && let NewConnection::Salesforce {
+            instance_url,
+            auth_kind,
+            api_version,
+            ..
+        } = new
+    {
+        return (
+            StatusCode::CREATED,
+            Json(SalesforceConnectionItem {
+                id: connection_id,
+                name,
+                instance_url,
+                auth_kind,
+                api_version,
+                active: true,
+            }),
+        )
+            .into_response();
+    }
+    match connection_or_404(&client, &org_row, &connection_id).await {
+        Ok((row, sf)) => (
+            StatusCode::CREATED,
+            Json::<ConnectionItem>(ConnectionItem::from_rows(&row, sf.as_ref())),
+        )
+            .into_response(),
+        Err(r) => *r,
+    }
+}
+
+/// Viewer+: list an org's active connections, every provider
+/// (`GET /v1/orgs/{org}/connections`). Credentials are never listed.
+async fn connections_index(
     principal: Principal,
     State(state): State<AppState>,
     Path(org): Path<String>,
@@ -15041,20 +17650,232 @@ async fn salesforce_connections_index(
         Ok(r) => r,
         Err(r) => return *r,
     };
-    match pg::list_salesforce_connections(&client, &org_row.id).await {
-        Ok(rows) => Json::<Vec<SalesforceConnectionItem>>(
-            rows.iter().map(SalesforceConnectionItem::from).collect(),
+    let details: std::collections::HashMap<String, pg::SalesforceConnectionRow> =
+        match pg::list_salesforce_connections(&client, &org_row.id).await {
+            Ok(rows) => rows.into_iter().map(|r| (r.id.clone(), r)).collect(),
+            Err(e) => return pg_err(e),
+        };
+    match pg::list_connections(&client, &org_row.id).await {
+        Ok(rows) => Json::<Vec<ConnectionItem>>(
+            rows.iter()
+                .map(|r| ConnectionItem::from_rows(r, details.get(&r.id)))
+                .collect(),
         )
         .into_response(),
         Err(e) => pg_err(e),
     }
 }
 
-/// Admin+: retire a Salesforce connection
-/// (`DELETE /v1/orgs/{org}/connections/{connection_id}`). Soft, like webhooks:
-/// cursors and past jobs reference the id, and a queued extract against it
-/// fails with "no longer exists" rather than resolving a dangling credential.
-async fn delete_salesforce_connection(
+/// Viewer+: the AWS principal an S3 connection's role must trust
+/// (`GET /v1/orgs/{org}/connections/aws-principal`).
+///
+/// This system reads an S3 connection's bucket by assuming the customer's
+/// role with the connection's external id. The role's trust policy allows
+/// `sts:AssumeRole` to `principal` (this deployment's AWS account) on two
+/// conditions: `sts:ExternalId` equals the connection's `external_id`, and
+/// `aws:PrincipalArn` is like `principal_arn_like` (only this deployment's
+/// own roles). With those three values a trust policy can be written from the
+/// API alone. 503 when this deployment is not configured to assume a
+/// customer's role: an S3 connection there cannot be tested or used, and no
+/// account is guessed.
+async fn connections_aws_principal(
+    principal: Principal,
+    State(state): State<AppState>,
+    Path(org): Path<String>,
+) -> impl IntoResponse {
+    if let Err(e) = guard(&principal, &org, Role::Viewer) {
+        return e.into_response();
+    }
+    match &state.aws_principal {
+        Ok(Some(aws)) => Json(AwsPrincipalItem {
+            principal: aws.principal.clone(),
+            principal_arn_like: aws.principal_arn_like.clone(),
+        })
+        .into_response(),
+        Ok(None) => detail_err(
+            StatusCode::SERVICE_UNAVAILABLE,
+            format!(
+                "this deployment is not configured to assume a customer's role ({} is unset), \
+                 so an S3 connection here cannot be tested or used",
+                connections::AWS_PRINCIPAL_ENV
+            ),
+        ),
+        Err(why) => detail_err(
+            StatusCode::SERVICE_UNAVAILABLE,
+            format!("this deployment's AWS principal is misconfigured: {why}"),
+        ),
+    }
+}
+
+/// Viewer+: one connection (`GET /v1/orgs/{org}/connections/{connection_id}`),
+/// including its last test's outcome. 404 when absent, retired or another
+/// org's.
+async fn connection_detail(
+    principal: Principal,
+    State(state): State<AppState>,
+    Path((org, connection_id)): Path<(String, String)>,
+) -> impl IntoResponse {
+    if let Err(e) = guard(&principal, &org, Role::Viewer) {
+        return e.into_response();
+    }
+    let Some(dsn) = &state.dsn else {
+        return detail_err(StatusCode::NOT_IMPLEMENTED, "connections require Postgres");
+    };
+    let client = match connect_pg(dsn).await {
+        Ok(c) => c,
+        Err(r) => return *r,
+    };
+    let org_row = match org_or_404(&client, &org).await {
+        Ok(r) => r,
+        Err(r) => return *r,
+    };
+    match connection_or_404(&client, &org_row, &connection_id).await {
+        Ok((row, sf)) => {
+            Json::<ConnectionItem>(ConnectionItem::from_rows(&row, sf.as_ref())).into_response()
+        }
+        Err(r) => *r,
+    }
+}
+
+/// Admin+: change a connection's label, directions or — for S3 — settings
+/// (`PATCH /v1/orgs/{org}/connections/{connection_id}`). The result is
+/// validated whole. A Salesforce connection's URL and credential are fixed at
+/// registration: changing them is registering a new connection.
+async fn patch_connection(
+    principal: Principal,
+    State(state): State<AppState>,
+    Path((org, connection_id)): Path<(String, String)>,
+    Json(body): Json<ConnectionPatchIn>,
+) -> impl IntoResponse {
+    if let Err(e) = guard(&principal, &org, Role::Admin) {
+        return e.into_response();
+    }
+    let Some(dsn) = &state.dsn else {
+        return detail_err(StatusCode::NOT_IMPLEMENTED, "connections require Postgres");
+    };
+    let client = match connect_pg(dsn).await {
+        Ok(c) => c,
+        Err(r) => return *r,
+    };
+    let org_row = match org_or_404(&client, &org).await {
+        Ok(r) => r,
+        Err(r) => return *r,
+    };
+    let (row, _) = match connection_or_404(&client, &org_row, &connection_id).await {
+        Ok(found) => found,
+        Err(r) => return *r,
+    };
+    let provider = match connections::Provider::parse(&row.provider) {
+        Ok(p) => p,
+        Err(msg) => return detail_err(StatusCode::CONFLICT, msg),
+    };
+    let display_name = match body.display_name.as_deref().map(str::trim) {
+        None => row.display_name.clone(),
+        Some("") => None,
+        Some(label) => Some(label.to_string()),
+    };
+    let directions = match &body.directions {
+        None => row.directions.clone(),
+        Some(requested) => match connections::directions(provider, Some(requested)) {
+            Ok(d) => {
+                // A direction a binding uses cannot be dropped from under it.
+                let bound = match er_entities::dataset_binding::read::by_connection(
+                    &client,
+                    &org_row.id,
+                    &connection_id,
+                )
+                .await
+                {
+                    Ok(b) => b,
+                    Err(e) => return pg_err(e),
+                };
+                if let Some(b) = bound.iter().find(|b| !d.contains(&b.direction)) {
+                    return detail_err(
+                        StatusCode::CONFLICT,
+                        format!(
+                            "binding {} uses this connection for {}; remove it before dropping \
+                             that direction",
+                            b.id, b.direction
+                        ),
+                    );
+                }
+                json!(d)
+            }
+            Err(msg) => return detail_err(StatusCode::UNPROCESSABLE_ENTITY, msg),
+        },
+    };
+    let settings = match (provider, &body.settings) {
+        (_, None) => row.settings.clone(),
+        (connections::Provider::S3, Some(_))
+            if row.settings.get("identity").and_then(Value::as_str) == Some("host") =>
+        {
+            return detail_err(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "this connection was generated from the operator's S3 ingest configuration \
+                 and reads with this system's own identity; register a connection with your \
+                 own role instead",
+            );
+        }
+        (connections::Provider::S3, Some(raw)) => {
+            let previous = row.settings.get("external_id").and_then(Value::as_str);
+            match connections::s3_settings(raw, previous) {
+                Ok(s) => s.to_json(),
+                Err(msg) => return detail_err(StatusCode::UNPROCESSABLE_ENTITY, msg),
+            }
+        }
+        (connections::Provider::Salesforce, Some(_)) => {
+            return detail_err(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "a Salesforce connection's instance URL and credential are fixed at \
+                 registration; register a new connection to change them",
+            );
+        }
+    };
+    let _ = pg::set_actor(&client, &principal.actor).await;
+    if let Err(e) = er_entities::connection::update::patch(
+        &client,
+        display_name.as_deref(),
+        &directions,
+        &settings,
+        &org_row.id,
+        &connection_id,
+    )
+    .await
+    {
+        return pg_err(e);
+    }
+    let _ = pg::audit(
+        &client,
+        &principal.actor,
+        Some(&org),
+        None,
+        "connection.update",
+        &json!({
+            "connection_id": connection_id,
+            "display_name": body.display_name.is_some(),
+            "directions": body.directions.is_some(),
+            "settings": body.settings.is_some(),
+        }),
+    )
+    .await;
+    match connection_or_404(&client, &org_row, &connection_id).await {
+        Ok((row, sf)) => {
+            Json::<ConnectionItem>(ConnectionItem::from_rows(&row, sf.as_ref())).into_response()
+        }
+        Err(r) => *r,
+    }
+}
+
+/// Admin+: test a connection (`POST /v1/orgs/{org}/connections/{connection_id}/test`)
+/// and record the outcome as its health.
+///
+/// S3: the regional endpoint passes the outbound-URL guard, this system
+/// assumes the customer's role with the external id, and lists one page of
+/// the prefix. Salesforce: the instance URL passes the guard and the
+/// client-credentials pair is exchanged for a token, which is discarded. The
+/// outcome is a sentence built from statuses and error classes; it never
+/// carries a credential.
+async fn test_connection(
     principal: Principal,
     State(state): State<AppState>,
     Path((org, connection_id)): Path<(String, String)>,
@@ -15073,20 +17894,1358 @@ async fn delete_salesforce_connection(
         Ok(r) => r,
         Err(r) => return *r,
     };
-    match pg::delete_salesforce_connection(&client, &org_row.id, &connection_id).await {
-        Ok(deleted) => {
-            if deleted {
-                let _ = pg::audit(
-                    &client,
-                    &principal.actor,
-                    Some(&org),
-                    None,
-                    "connection.delete",
-                    &json!({ "connection_id": connection_id }),
-                )
-                .await;
+    let (row, _) = match connection_or_404(&client, &org_row, &connection_id).await {
+        Ok(found) => found,
+        Err(r) => return *r,
+    };
+    let outcome = match connections::Provider::parse(&row.provider) {
+        Ok(connections::Provider::S3) => match connections::s3_settings_stored(&row.settings) {
+            // An id a caller chose, or one another connection holds, is
+            // refused before anything leaves the process (#1767).
+            Ok(settings) => match pg::assume_refusal(&client, &settings).await {
+                Ok(Some(refusal)) => connections::CheckOutcome {
+                    ok: false,
+                    detail: refusal,
+                },
+                Ok(None) => connections::check_s3(&settings).await,
+                Err(e) => return pg_err(e),
+            },
+            Err(msg) => connections::CheckOutcome {
+                ok: false,
+                detail: format!("the stored settings are invalid: {msg}"),
+            },
+        },
+        Ok(connections::Provider::Salesforce) => {
+            match pg::salesforce_connection_credential(&client, &org_row.id, &row.id).await {
+                Ok(Some(c)) => {
+                    connections::check_salesforce(salesforce::Connection {
+                        instance_url: c.instance_url,
+                        client_id: c.client_id,
+                        client_secret: c.client_secret,
+                        api_version: c.api_version,
+                    })
+                    .await
+                }
+                Ok(None) => connections::CheckOutcome {
+                    ok: false,
+                    detail: "the Salesforce credential no longer exists".to_string(),
+                },
+                Err(e) => return pg_err(e),
             }
-            Json(Deleted { deleted }).into_response()
+        }
+        Err(msg) => connections::CheckOutcome {
+            ok: false,
+            detail: msg,
+        },
+    };
+    if let Err(e) = er_entities::connection::update::record_check(
+        &client,
+        outcome.ok,
+        &outcome.detail,
+        &org_row.id,
+        &connection_id,
+    )
+    .await
+    {
+        return pg_err(e);
+    }
+    let _ = pg::audit(
+        &client,
+        &principal.actor,
+        Some(&org),
+        None,
+        "connection.test",
+        &json!({ "connection_id": connection_id, "ok": outcome.ok }),
+    )
+    .await;
+    Json(ConnectionTested {
+        id: connection_id,
+        ok: outcome.ok,
+        detail: outcome.detail,
+    })
+    .into_response()
+}
+
+/// Admin+: retire a connection
+/// (`DELETE /v1/orgs/{org}/connections/{connection_id}`). Soft, like webhooks:
+/// cursors and past jobs reference the id, and a queued extract against it
+/// fails with "no longer exists" rather than resolving a dangling credential.
+/// Refused with a 409 naming them while anything still pulls through it.
+async fn delete_connection(
+    principal: Principal,
+    State(state): State<AppState>,
+    Path((org, connection_id)): Path<(String, String)>,
+) -> impl IntoResponse {
+    if let Err(e) = guard(&principal, &org, Role::Admin) {
+        return e.into_response();
+    }
+    let Some(dsn) = &state.dsn else {
+        return detail_err(StatusCode::NOT_IMPLEMENTED, "connections require Postgres");
+    };
+    let mut client = match connect_pg(dsn).await {
+        Ok(c) => c,
+        Err(r) => return *r,
+    };
+    let org_row = match org_or_404(&client, &org).await {
+        Ok(r) => r,
+        Err(r) => return *r,
+    };
+    match pg::connection_usages(&client, &org_row.id, &connection_id).await {
+        Ok(uses) if !uses.is_empty() => {
+            return detail_err(
+                StatusCode::CONFLICT,
+                format!(
+                    "connection {connection_id} is in use by {}; remove those first",
+                    uses.join("; ")
+                ),
+            );
+        }
+        Ok(_) => {}
+        Err(e) => return pg_err(e),
+    }
+    let _ = pg::set_actor(&client, &principal.actor).await;
+    let tx = match client.transaction().await {
+        Ok(tx) => tx,
+        Err(e) => return pg_err(e),
+    };
+    let deleted = match pg::delete_connection(&tx, &org_row.id, &connection_id).await {
+        Ok(d) => d,
+        Err(e) => return pg_err(e),
+    };
+    if let Err(e) = tx.commit().await {
+        return pg_err(e);
+    }
+    if deleted {
+        let _ = pg::audit(
+            &client,
+            &principal.actor,
+            Some(&org),
+            None,
+            "connection.delete",
+            &json!({ "connection_id": connection_id }),
+        )
+        .await;
+    }
+    Json(Deleted { deleted }).into_response()
+}
+
+/// `POST /v1/orgs/{org}/datasets/{ds}/bindings`.
+///
+/// A source (`direction: ingress`) names `source`, `read` and `cadence`; a
+/// destination (`direction: egress`) names `result_kinds`, `format`,
+/// `trigger` and optionally `path_template`. A field of the other direction
+/// is refused, so a body that mixes them fails loudly.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BindingIn {
+    /// The connection the data moves through (`GET /v1/orgs/{org}/connections`).
+    connection_id: String,
+    /// `ingress` (a source feeding the dataset) or `egress` (a destination).
+    direction: String,
+    /// Source: the published config source this binding feeds.
+    #[serde(default)]
+    source: Option<String>,
+    /// Source: what to read. Salesforce: `object`, and optionally `where`,
+    /// `mode`, `exclude_converted_leads`. S3: optionally `key_pattern`
+    /// (default `{source}/*.csv`).
+    #[serde(default)]
+    read: Option<Value>,
+    /// Source: a 5-field cron, or `continuous` (object storage only).
+    #[serde(default)]
+    cadence: Option<String>,
+    /// Destination: any of `golden`, `duplicates`, `lineage`, `entity_events`.
+    #[serde(default)]
+    result_kinds: Option<Vec<String>>,
+    /// Destination: `csv`, `jsonl` or `parquet`.
+    #[serde(default)]
+    format: Option<String>,
+    /// Destination: `after_run`, or a 5-field cron.
+    #[serde(default)]
+    trigger: Option<String>,
+    /// Destination: the key under the connection's prefix; must contain
+    /// `{run_id}`. Default `{dataset}/{run_id}/{kind}.{format}`.
+    #[serde(default)]
+    path_template: Option<String>,
+}
+
+/// `PATCH /v1/orgs/{org}/datasets/{ds}/bindings/{binding_id}`: the fields
+/// that may change. The connection, direction and source are the binding's
+/// identity; a different one is a new binding.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BindingPatchIn {
+    /// Source: a replacement read spec, validated whole.
+    #[serde(default)]
+    read: Option<Value>,
+    /// Source: a new cadence.
+    #[serde(default)]
+    cadence: Option<String>,
+    /// Destination: new result kinds.
+    #[serde(default)]
+    result_kinds: Option<Vec<String>>,
+    /// Destination: a new format.
+    #[serde(default)]
+    format: Option<String>,
+    /// Destination: a new trigger.
+    #[serde(default)]
+    trigger: Option<String>,
+    /// Destination: a new path template.
+    #[serde(default)]
+    path_template: Option<String>,
+}
+
+/// One binding of a dataset.
+#[derive(Debug, PartialEq, Serialize, utoipa::ToSchema)]
+struct BindingItem {
+    id: String,
+    /// The dataset, by name.
+    dataset: String,
+    connection_id: String,
+    /// The connection's provider: `s3` or `salesforce`.
+    provider: String,
+    /// `ingress` or `egress`.
+    direction: String,
+    /// Source: the config source fed.
+    source: Option<String>,
+    /// Source: what is read.
+    read: Option<Value>,
+    /// Source: the cron, or `continuous`.
+    cadence: Option<String>,
+    /// Source: the `extract` schedule a cron cadence owns.
+    schedule_id: Option<String>,
+    /// Destination: the result kinds delivered.
+    result_kinds: Option<Vec<String>>,
+    /// Destination: the file format.
+    format: Option<String>,
+    /// Destination: `after_run` or a cron.
+    trigger: Option<String>,
+    /// Destination: the key template under the connection's prefix.
+    path_template: Option<String>,
+    /// Destination: how its most recent delivery went (#1607), or null when
+    /// it has delivered nothing yet. The journal is
+    /// `GET …/bindings/{binding_id}/deliveries`.
+    last_delivery: Option<LastDelivery>,
+    created_at: chrono::DateTime<chrono::Utc>,
+}
+
+/// A destination's most recent delivery, summarised over its result kinds.
+#[derive(Debug, Clone, PartialEq, Serialize, utoipa::ToSchema)]
+struct LastDelivery {
+    /// The run delivered.
+    run_id: String,
+    /// `sent` when every kind reached the destination, `failed` when any did
+    /// not, `queued` while a delivery job is on its way.
+    state: String,
+    /// The kinds delivered.
+    sent: Vec<String>,
+    /// The kinds not delivered, each with why: `access`, `transient`,
+    /// `conflict`, `precondition` or `internal`.
+    failed: Vec<DeliveryFailureSummary>,
+    /// When the journal last changed for this run.
+    #[schema(value_type = String)]
+    at: chrono::DateTime<chrono::Utc>,
+}
+
+/// One kind a delivery did not deliver.
+#[derive(Debug, Clone, PartialEq, Serialize, utoipa::ToSchema)]
+struct DeliveryFailureSummary {
+    kind: String,
+    error_class: Option<String>,
+}
+
+/// Every destination's last delivery on a dataset, by binding id.
+async fn last_deliveries(
+    client: &tokio_postgres::Client,
+    dataset_id: &str,
+) -> Result<std::collections::HashMap<String, LastDelivery>, tokio_postgres::Error> {
+    let mut out: std::collections::HashMap<String, LastDelivery> = std::collections::HashMap::new();
+    for row in er_entities::result_delivery::read::latest_by_binding(client, dataset_id).await? {
+        let entry = out
+            .entry(row.dataset_binding_id.clone())
+            .or_insert_with(|| LastDelivery {
+                run_id: row.run_id.clone(),
+                state: "sent".to_string(),
+                sent: Vec::new(),
+                failed: Vec::new(),
+                at: row.updated_at,
+            });
+        entry.at = entry.at.max(row.updated_at);
+        match row.state.as_str() {
+            "sent" => entry.sent.push(row.kind),
+            "failed" => {
+                entry.state = "failed".to_string();
+                entry.failed.push(DeliveryFailureSummary {
+                    kind: row.kind,
+                    error_class: row.error_class,
+                });
+            }
+            _ => {
+                if entry.state != "failed" {
+                    entry.state = "queued".to_string();
+                }
+            }
+        }
+    }
+    Ok(out)
+}
+
+impl BindingItem {
+    fn from_row(
+        row: &er_entities::dataset_binding::DatasetBinding,
+        dataset: &str,
+        provider: &str,
+        last_delivery: Option<LastDelivery>,
+    ) -> Self {
+        Self {
+            id: row.id.clone(),
+            dataset: dataset.to_string(),
+            connection_id: row.connection_id.clone(),
+            provider: provider.to_string(),
+            direction: row.direction.clone(),
+            source: row.source.clone(),
+            read: row.read_spec.clone(),
+            cadence: row.cadence.clone(),
+            schedule_id: row.schedule_id.clone(),
+            result_kinds: row
+                .result_kinds
+                .as_ref()
+                .and_then(Value::as_array)
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|k| k.as_str().map(str::to_string))
+                        .collect()
+                }),
+            format: row.format.clone(),
+            trigger: row.delivery_trigger.clone(),
+            path_template: row.path_template.clone(),
+            last_delivery,
+            created_at: row.created_at,
+        }
+    }
+}
+
+/// A binding validated against its dataset's published config and its
+/// connection, ready to write.
+struct ValidBinding {
+    source: Option<String>,
+    read_spec: Option<Value>,
+    cadence: Option<String>,
+    /// The schedule a cron binding owns: an `extract` for a Salesforce source,
+    /// a `deliver` for a destination (#1607).
+    schedule: Option<OwnedSchedule>,
+    result_kinds: Option<Value>,
+    format: Option<String>,
+    trigger: Option<String>,
+    path_template: Option<String>,
+}
+
+/// The schedule a binding on a cron owns, written and removed with it.
+struct OwnedSchedule {
+    kind: &'static str,
+    params: Value,
+    cron: String,
+}
+
+/// The fields of a binding, whichever request carried them.
+struct BindingFields<'a> {
+    source: Option<&'a str>,
+    read: Option<&'a Value>,
+    cadence: Option<&'a str>,
+    result_kinds: Option<&'a [String]>,
+    format: Option<&'a str>,
+    trigger: Option<&'a str>,
+    path_template: Option<&'a str>,
+}
+
+/// Validate a binding's fields for `direction` on `connection`, against the
+/// dataset's published `config`. Every refusal is a 422 naming what is wrong.
+fn validate_binding(
+    binding_id: &str,
+    direction: &str,
+    connection: &er_entities::connection::Connection,
+    config: &er_config::Config,
+    f: &BindingFields<'_>,
+) -> Result<ValidBinding, String> {
+    let provider = connections::Provider::parse(&connection.provider)?;
+    let carries = connection
+        .directions
+        .as_array()
+        .is_some_and(|d| d.iter().any(|x| x.as_str() == Some(direction)));
+    if !carries {
+        return Err(format!(
+            "connection '{}' does not carry {direction}; its directions are {}",
+            connection.name, connection.directions
+        ));
+    }
+    match direction {
+        "ingress" => {
+            for (field, set) in [
+                ("result_kinds", f.result_kinds.is_some()),
+                ("format", f.format.is_some()),
+                ("trigger", f.trigger.is_some()),
+                ("path_template", f.path_template.is_some()),
+            ] {
+                if set {
+                    return Err(format!(
+                        "{field} is a destination field; a source takes source, read and cadence"
+                    ));
+                }
+            }
+            let Some(source) = f.source.map(str::trim).filter(|s| !s.is_empty()) else {
+                return Err("source is required for an ingress binding".to_string());
+            };
+            match config.sources.get(source) {
+                None => {
+                    let known: Vec<&str> = config.sources.keys().map(String::as_str).collect();
+                    return Err(format!(
+                        "source '{source}' is not in the dataset's published config (it declares {})",
+                        if known.is_empty() {
+                            "no sources".to_string()
+                        } else {
+                            known.join(", ")
+                        }
+                    ));
+                }
+                Some(spec) if spec.columns.is_empty() => {
+                    return Err(format!(
+                        "source '{source}' maps no columns in the published config; map it before binding it"
+                    ));
+                }
+                Some(_) => {}
+            }
+            let Some(cadence) = f.cadence else {
+                return Err(
+                    "cadence is required for an ingress binding: a cron, or continuous".to_string(),
+                );
+            };
+            let cadence = bindings::cadence(provider, cadence)?;
+            let (read_spec, extract_params) = match provider {
+                connections::Provider::Salesforce => {
+                    let (spec, params) =
+                        bindings::salesforce_read_spec(f.read, &connection.id, source, binding_id)?;
+                    (spec, Some(params))
+                }
+                connections::Provider::S3 => (bindings::s3_read_spec(f.read, source)?, None),
+            };
+            Ok(ValidBinding {
+                source: Some(source.to_string()),
+                read_spec: Some(read_spec),
+                schedule: (cadence != bindings::CONTINUOUS)
+                    .then_some(extract_params)
+                    .flatten()
+                    .map(|params| OwnedSchedule {
+                        kind: "extract",
+                        params,
+                        cron: cadence.clone(),
+                    }),
+                cadence: Some(cadence),
+                result_kinds: None,
+                format: None,
+                trigger: None,
+                path_template: None,
+            })
+        }
+        "egress" => {
+            for (field, set) in [
+                ("source", f.source.is_some()),
+                ("read", f.read.is_some()),
+                ("cadence", f.cadence.is_some()),
+            ] {
+                if set {
+                    return Err(format!(
+                        "{field} is a source field; a destination takes result_kinds, format, trigger and path_template"
+                    ));
+                }
+            }
+            if provider != connections::Provider::S3 {
+                return Err(format!(
+                    "a {} connection cannot be a file destination; Salesforce writeback is \
+                     configured through writeback policies",
+                    provider.as_str()
+                ));
+            }
+            let kinds = bindings::result_kinds(f.result_kinds.unwrap_or_default())?;
+            let Some(format) = f.format else {
+                return Err(
+                    "format is required for an egress binding: csv, jsonl or parquet".to_string(),
+                );
+            };
+            let format = bindings::format(format)?;
+            bindings::kinds_in_format(&kinds, &format)?;
+            let Some(trigger) = f.trigger else {
+                return Err(
+                    "trigger is required for an egress binding: after_run, or a cron".to_string(),
+                );
+            };
+            let trigger = bindings::trigger(trigger)?;
+            let template = bindings::path_template(
+                f.path_template.unwrap_or(bindings::DEFAULT_PATH_TEMPLATE),
+                &kinds,
+            )?;
+            Ok(ValidBinding {
+                source: None,
+                read_spec: None,
+                cadence: None,
+                // A cron destination owns one `deliver` schedule; `after_run`
+                // rides the run's settle instead.
+                schedule: (trigger != bindings::AFTER_RUN).then(|| OwnedSchedule {
+                    kind: result_delivery::KIND,
+                    params: result_delivery::schedule_params(binding_id),
+                    cron: trigger.clone(),
+                }),
+                result_kinds: Some(json!(kinds)),
+                format: Some(format),
+                trigger: Some(trigger),
+                path_template: Some(template),
+            })
+        }
+        other => Err(format!("direction {other:?} is neither ingress nor egress")),
+    }
+}
+
+/// Admin+: attach a connection to a dataset
+/// (`POST /v1/orgs/{org}/datasets/{ds}/bindings`).
+///
+/// Validated before anything is saved: the connection is this org's (another
+/// org's id is a 404) and carries the direction; a source is in the dataset's
+/// published config and maps columns; a Salesforce read spec parses the way
+/// its extract jobs will. A source on a cron owns one `extract` schedule,
+/// written in the same transaction — the cadence rides on the existing
+/// scheduler, never a second one.
+async fn create_binding(
+    principal: Principal,
+    State(state): State<AppState>,
+    Path((org, ds)): Path<(String, String)>,
+    Json(body): Json<BindingIn>,
+) -> impl IntoResponse {
+    if let Err(e) = guard(&principal, &org, Role::Admin) {
+        return e.into_response();
+    }
+    let Some(dsn) = &state.dsn else {
+        return detail_err(StatusCode::NOT_IMPLEMENTED, "bindings require Postgres");
+    };
+    let mut client = match connect_pg(dsn).await {
+        Ok(c) => c,
+        Err(r) => return *r,
+    };
+    let org_row = match org_or_404(&client, &org).await {
+        Ok(r) => r,
+        Err(r) => return *r,
+    };
+    let d = match dataset_or_404(&client, &org_row, &ds).await {
+        Ok(row) => row,
+        Err(r) => return *r,
+    };
+    if let Err(r) = refuse_unless_active_dataset(&org_row, &d, "bind a connection") {
+        return *r;
+    }
+    let connection = match pg::get_connection(&client, &org_row.id, &body.connection_id).await {
+        Ok(Some(c)) => c,
+        Ok(None) => {
+            return detail_err(
+                StatusCode::NOT_FOUND,
+                format!("no connection '{}' in org '{org}'", body.connection_id),
+            );
+        }
+        Err(e) => return pg_err(e),
+    };
+    let config = match dataset_active_config(&client, &d).await {
+        Ok(c) => c,
+        Err(r) => return *r,
+    };
+    let binding_id = er_ids::new_v7();
+    let valid = match validate_binding(
+        &binding_id,
+        &body.direction,
+        &connection,
+        &config,
+        &BindingFields {
+            source: body.source.as_deref(),
+            read: body.read.as_ref(),
+            cadence: body.cadence.as_deref(),
+            result_kinds: body.result_kinds.as_deref(),
+            format: body.format.as_deref(),
+            trigger: body.trigger.as_deref(),
+            path_template: body.path_template.as_deref(),
+        },
+    ) {
+        Ok(v) => v,
+        Err(msg) => return detail_err(StatusCode::UNPROCESSABLE_ENTITY, msg),
+    };
+    let _ = pg::set_actor(&client, &principal.actor).await;
+    let tx = match client.transaction().await {
+        Ok(tx) => tx,
+        Err(e) => return pg_err(e),
+    };
+    let schedule_id = match &valid.schedule {
+        Some(owned) => {
+            let id = er_ids::new_v7();
+            if let Err(e) = er_entities::schedule::create::for_binding(
+                &tx,
+                &id,
+                &org_row.id,
+                &d.id,
+                owned.kind,
+                &owned.params,
+                &owned.cron,
+            )
+            .await
+            {
+                return pg_err(e);
+            }
+            Some(id)
+        }
+        None => None,
+    };
+    let created = er_entities::dataset_binding::create::create(
+        &tx,
+        &binding_id,
+        &org_row.id,
+        &d.id,
+        &connection.id,
+        &body.direction,
+        valid.source.as_deref(),
+        valid.read_spec.as_ref(),
+        valid.cadence.as_deref(),
+        schedule_id.as_deref(),
+        valid.result_kinds.as_ref(),
+        valid.format.as_deref(),
+        valid.trigger.as_deref(),
+        valid.path_template.as_deref(),
+    )
+    .await;
+    match created {
+        Ok(_) => {}
+        Err(e) if e.code() == Some(&tokio_postgres::error::SqlState::UNIQUE_VIOLATION) => {
+            return detail_err(
+                StatusCode::CONFLICT,
+                format!(
+                    "source '{}' already has a binding; one binding feeds a source",
+                    valid.source.as_deref().unwrap_or_default()
+                ),
+            );
+        }
+        Err(e) => return pg_err(e),
+    }
+    if let Err(e) = tx.commit().await {
+        return pg_err(e);
+    }
+    let _ = pg::audit(
+        &client,
+        &principal.actor,
+        Some(&org),
+        Some(&d.name),
+        "binding.create",
+        &json!({
+            "binding_id": binding_id,
+            "connection_id": connection.id,
+            "direction": body.direction,
+            "source": valid.source,
+            "schedule_id": schedule_id,
+        }),
+    )
+    .await;
+    match er_entities::dataset_binding::read::by_id(&client, &d.id, &binding_id).await {
+        Ok(rows) => match rows.first() {
+            Some(row) => (
+                StatusCode::CREATED,
+                Json::<BindingItem>(BindingItem::from_row(
+                    row,
+                    &d.name,
+                    &connection.provider,
+                    None,
+                )),
+            )
+                .into_response(),
+            None => detail_err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "the binding was not read back",
+            ),
+        },
+        Err(e) => pg_err(e),
+    }
+}
+
+/// The provider of each of the org's connections, for listing bindings.
+async fn connection_providers(
+    client: &tokio_postgres::Client,
+    org_id: &str,
+) -> Result<std::collections::HashMap<String, String>, tokio_postgres::Error> {
+    Ok(pg::list_connections(client, org_id)
+        .await?
+        .into_iter()
+        .map(|c| (c.id, c.provider))
+        .collect())
+}
+
+/// Viewer+: a dataset's bindings (`GET /v1/orgs/{org}/datasets/{ds}/bindings`),
+/// sources and destinations, oldest first.
+async fn bindings_index(
+    principal: Principal,
+    State(state): State<AppState>,
+    Path((org, ds)): Path<(String, String)>,
+) -> impl IntoResponse {
+    if let Err(e) = guard(&principal, &org, Role::Viewer) {
+        return e.into_response();
+    }
+    let Some(dsn) = &state.dsn else {
+        return detail_err(StatusCode::NOT_IMPLEMENTED, "bindings require Postgres");
+    };
+    let client = match connect_pg(dsn).await {
+        Ok(c) => c,
+        Err(r) => return *r,
+    };
+    let org_row = match org_or_404(&client, &org).await {
+        Ok(r) => r,
+        Err(r) => return *r,
+    };
+    let d = match dataset_or_404(&client, &org_row, &ds).await {
+        Ok(row) => row,
+        Err(r) => return *r,
+    };
+    let providers = match connection_providers(&client, &org_row.id).await {
+        Ok(p) => p,
+        Err(e) => return pg_err(e),
+    };
+    let mut last = match last_deliveries(&client, &d.id).await {
+        Ok(l) => l,
+        Err(e) => return pg_err(e),
+    };
+    match er_entities::dataset_binding::read::list_for_dataset(&client, &d.id).await {
+        Ok(rows) => Json::<Vec<BindingItem>>(
+            rows.iter()
+                .map(|r| {
+                    let provider = providers.get(&r.connection_id).map_or("", String::as_str);
+                    BindingItem::from_row(r, &d.name, provider, last.remove(&r.id))
+                })
+                .collect(),
+        )
+        .into_response(),
+        Err(e) => pg_err(e),
+    }
+}
+
+/// One binding of this dataset, or the 404 an absent, removed or other
+/// dataset's binding gets.
+async fn binding_or_404(
+    client: &tokio_postgres::Client,
+    d: &pg::DatasetDetail,
+    binding_id: &str,
+) -> Result<er_entities::dataset_binding::DatasetBinding, Box<axum::response::Response>> {
+    match er_entities::dataset_binding::read::by_id(client, &d.id, binding_id).await {
+        Ok(rows) => rows.into_iter().next().ok_or_else(|| {
+            Box::new(detail_err(
+                StatusCode::NOT_FOUND,
+                format!("no binding '{binding_id}' on dataset '{}'", d.name),
+            ))
+        }),
+        Err(e) => Err(Box::new(pg_err(e))),
+    }
+}
+
+/// Viewer+: one binding (`GET /v1/orgs/{org}/datasets/{ds}/bindings/{binding_id}`).
+async fn binding_detail(
+    principal: Principal,
+    State(state): State<AppState>,
+    Path((org, ds, binding_id)): Path<(String, String, String)>,
+) -> impl IntoResponse {
+    if let Err(e) = guard(&principal, &org, Role::Viewer) {
+        return e.into_response();
+    }
+    let Some(dsn) = &state.dsn else {
+        return detail_err(StatusCode::NOT_IMPLEMENTED, "bindings require Postgres");
+    };
+    let client = match connect_pg(dsn).await {
+        Ok(c) => c,
+        Err(r) => return *r,
+    };
+    let org_row = match org_or_404(&client, &org).await {
+        Ok(r) => r,
+        Err(r) => return *r,
+    };
+    let d = match dataset_or_404(&client, &org_row, &ds).await {
+        Ok(row) => row,
+        Err(r) => return *r,
+    };
+    let row = match binding_or_404(&client, &d, &binding_id).await {
+        Ok(r) => r,
+        Err(r) => return *r,
+    };
+    let provider = match pg::get_connection(&client, &org_row.id, &row.connection_id).await {
+        Ok(c) => c.map(|c| c.provider).unwrap_or_default(),
+        Err(e) => return pg_err(e),
+    };
+    let last = match last_deliveries(&client, &d.id).await {
+        Ok(mut l) => l.remove(&row.id),
+        Err(e) => return pg_err(e),
+    };
+    Json::<BindingItem>(BindingItem::from_row(&row, &d.name, &provider, last)).into_response()
+}
+
+/// Admin+: change a binding's read spec, cadence or delivery settings
+/// (`PATCH /v1/orgs/{org}/datasets/{ds}/bindings/{binding_id}`), validated
+/// whole. A cadence change retargets the schedule the binding owns: moving to
+/// a cron creates it, moving off one removes it.
+async fn patch_binding(
+    principal: Principal,
+    State(state): State<AppState>,
+    Path((org, ds, binding_id)): Path<(String, String, String)>,
+    Json(body): Json<BindingPatchIn>,
+) -> impl IntoResponse {
+    if let Err(e) = guard(&principal, &org, Role::Admin) {
+        return e.into_response();
+    }
+    let Some(dsn) = &state.dsn else {
+        return detail_err(StatusCode::NOT_IMPLEMENTED, "bindings require Postgres");
+    };
+    let mut client = match connect_pg(dsn).await {
+        Ok(c) => c,
+        Err(r) => return *r,
+    };
+    let org_row = match org_or_404(&client, &org).await {
+        Ok(r) => r,
+        Err(r) => return *r,
+    };
+    let d = match dataset_or_404(&client, &org_row, &ds).await {
+        Ok(row) => row,
+        Err(r) => return *r,
+    };
+    let row = match binding_or_404(&client, &d, &binding_id).await {
+        Ok(r) => r,
+        Err(r) => return *r,
+    };
+    let connection = match pg::get_connection(&client, &org_row.id, &row.connection_id).await {
+        Ok(Some(c)) => c,
+        Ok(None) => {
+            return detail_err(
+                StatusCode::CONFLICT,
+                "the binding's connection has been retired; remove the binding",
+            );
+        }
+        Err(e) => return pg_err(e),
+    };
+    let config = match dataset_active_config(&client, &d).await {
+        Ok(c) => c,
+        Err(r) => return *r,
+    };
+    let current_kinds: Option<Vec<String>> = row
+        .result_kinds
+        .as_ref()
+        .and_then(Value::as_array)
+        .map(|a| {
+            a.iter()
+                .filter_map(|k| k.as_str().map(str::to_string))
+                .collect()
+        });
+    let is_source = row.direction == "ingress";
+    // The merged view: what the patch names, else what is stored. Fields of
+    // the other direction pass through as `None` so they are refused only
+    // when the PATCH itself names them.
+    let fields = BindingFields {
+        source: row.source.as_deref(),
+        read: body.read.as_ref().or(row.read_spec.as_ref()),
+        cadence: body.cadence.as_deref().or(row.cadence.as_deref()),
+        result_kinds: body.result_kinds.as_deref().or(current_kinds.as_deref()),
+        format: body.format.as_deref().or(row.format.as_deref()),
+        trigger: body.trigger.as_deref().or(row.delivery_trigger.as_deref()),
+        path_template: body
+            .path_template
+            .as_deref()
+            .or(row.path_template.as_deref()),
+    };
+    let fields = if is_source {
+        BindingFields {
+            result_kinds: body.result_kinds.as_deref(),
+            format: body.format.as_deref(),
+            trigger: body.trigger.as_deref(),
+            path_template: body.path_template.as_deref(),
+            ..fields
+        }
+    } else {
+        BindingFields {
+            read: body.read.as_ref(),
+            cadence: body.cadence.as_deref(),
+            ..fields
+        }
+    };
+    let valid = match validate_binding(&binding_id, &row.direction, &connection, &config, &fields) {
+        Ok(v) => v,
+        Err(msg) => return detail_err(StatusCode::UNPROCESSABLE_ENTITY, msg),
+    };
+    let _ = pg::set_actor(&client, &principal.actor).await;
+    let tx = match client.transaction().await {
+        Ok(tx) => tx,
+        Err(e) => return pg_err(e),
+    };
+    // Reconcile the owned schedule with the new cadence or trigger.
+    let schedule_id = match (&row.schedule_id, &valid.schedule) {
+        (Some(id), Some(owned)) => {
+            if let Err(e) = er_entities::schedule::update::set_binding(
+                &tx,
+                &owned.cron,
+                &owned.params,
+                &d.id,
+                id,
+            )
+            .await
+            {
+                return pg_err(e);
+            }
+            Some(id.clone())
+        }
+        (None, Some(owned)) => {
+            let id = er_ids::new_v7();
+            if let Err(e) = er_entities::schedule::create::for_binding(
+                &tx,
+                &id,
+                &org_row.id,
+                &d.id,
+                owned.kind,
+                &owned.params,
+                &owned.cron,
+            )
+            .await
+            {
+                return pg_err(e);
+            }
+            Some(id)
+        }
+        (Some(id), None) => {
+            // Off a cron: the binding stops owning a schedule. Cleared on the
+            // binding first, because the binding references it.
+            if let Err(e) = er_entities::dataset_binding::update::patch(
+                &tx,
+                valid.read_spec.as_ref(),
+                valid.cadence.as_deref(),
+                None,
+                valid.result_kinds.as_ref(),
+                valid.format.as_deref(),
+                valid.trigger.as_deref(),
+                valid.path_template.as_deref(),
+                &d.id,
+                &binding_id,
+            )
+            .await
+            {
+                return pg_err(e);
+            }
+            if let Err(e) = er_entities::schedule::delete::delete(&tx, &d.id, id).await {
+                return pg_err(e);
+            }
+            None
+        }
+        (None, None) => None,
+    };
+    if let Err(e) = er_entities::dataset_binding::update::patch(
+        &tx,
+        valid.read_spec.as_ref(),
+        valid.cadence.as_deref(),
+        schedule_id.as_deref(),
+        valid.result_kinds.as_ref(),
+        valid.format.as_deref(),
+        valid.trigger.as_deref(),
+        valid.path_template.as_deref(),
+        &d.id,
+        &binding_id,
+    )
+    .await
+    {
+        return pg_err(e);
+    }
+    if let Err(e) = tx.commit().await {
+        return pg_err(e);
+    }
+    let _ = pg::audit(
+        &client,
+        &principal.actor,
+        Some(&org),
+        Some(&d.name),
+        "binding.update",
+        &json!({ "binding_id": binding_id, "schedule_id": schedule_id }),
+    )
+    .await;
+    let last = match last_deliveries(&client, &d.id).await {
+        Ok(mut l) => l.remove(&binding_id),
+        Err(e) => return pg_err(e),
+    };
+    match binding_or_404(&client, &d, &binding_id).await {
+        Ok(r) => Json::<BindingItem>(BindingItem::from_row(
+            &r,
+            &d.name,
+            &connection.provider,
+            last,
+        ))
+        .into_response(),
+        Err(r) => *r,
+    }
+}
+
+/// Admin+: remove a binding
+/// (`DELETE /v1/orgs/{org}/datasets/{ds}/bindings/{binding_id}`), and the
+/// schedule it owned, in one transaction. Soft for the binding — a delivery's
+/// provenance names it — and idempotent: a second call reports
+/// `deleted: false`.
+async fn delete_binding(
+    principal: Principal,
+    State(state): State<AppState>,
+    Path((org, ds, binding_id)): Path<(String, String, String)>,
+) -> impl IntoResponse {
+    if let Err(e) = guard(&principal, &org, Role::Admin) {
+        return e.into_response();
+    }
+    let Some(dsn) = &state.dsn else {
+        return detail_err(StatusCode::NOT_IMPLEMENTED, "bindings require Postgres");
+    };
+    let mut client = match connect_pg(dsn).await {
+        Ok(c) => c,
+        Err(r) => return *r,
+    };
+    let org_row = match org_or_404(&client, &org).await {
+        Ok(r) => r,
+        Err(r) => return *r,
+    };
+    let d = match dataset_or_404(&client, &org_row, &ds).await {
+        Ok(row) => row,
+        Err(r) => return *r,
+    };
+    let row = match er_entities::dataset_binding::read::by_id(&client, &d.id, &binding_id).await {
+        Ok(rows) => rows.into_iter().next(),
+        Err(e) => return pg_err(e),
+    };
+    let Some(row) = row else {
+        return Json(Deleted { deleted: false }).into_response();
+    };
+    let _ = pg::set_actor(&client, &principal.actor).await;
+    let tx = match client.transaction().await {
+        Ok(tx) => tx,
+        Err(e) => return pg_err(e),
+    };
+    if let Some(schedule_id) = &row.schedule_id {
+        // Detach first (the binding references the schedule), then remove the
+        // schedule, so the cadence stops with the binding.
+        if let Err(e) = er_entities::dataset_binding::update::patch(
+            &tx,
+            row.read_spec.as_ref(),
+            row.cadence.as_deref(),
+            None,
+            row.result_kinds.as_ref(),
+            row.format.as_deref(),
+            row.delivery_trigger.as_deref(),
+            row.path_template.as_deref(),
+            &d.id,
+            &binding_id,
+        )
+        .await
+        {
+            return pg_err(e);
+        }
+        if let Err(e) = er_entities::schedule::delete::delete(&tx, &d.id, schedule_id).await {
+            return pg_err(e);
+        }
+    }
+    let deleted =
+        match er_entities::dataset_binding::update::deactivate(&tx, &d.id, &binding_id).await {
+            Ok(n) => n == 1,
+            Err(e) => return pg_err(e),
+        };
+    if let Err(e) = tx.commit().await {
+        return pg_err(e);
+    }
+    if deleted {
+        let _ = pg::audit(
+            &client,
+            &principal.actor,
+            Some(&org),
+            Some(&d.name),
+            "binding.delete",
+            &json!({ "binding_id": binding_id, "schedule_id": row.schedule_id }),
+        )
+        .await;
+    }
+    Json(Deleted { deleted }).into_response()
+}
+
+/// The query parameters of `binding_deliveries`.
+#[derive(Debug, Clone, Default, Deserialize)]
+struct DeliveriesQuery {
+    /// Maximum items to return; an integer, clamped to the endpoint's range when out of it.
+    limit: Option<String>,
+}
+
+/// One row of a destination's delivery journal (#1607): one result kind of one
+/// run, at most once per destination.
+#[derive(Debug, PartialEq, Serialize, utoipa::ToSchema)]
+struct DeliveryItem {
+    /// The journal row's id. The object it wrote carries it in its metadata
+    /// (`x-amz-meta-er-delivery-id`), and so does its manifest.
+    id: String,
+    binding_id: String,
+    connection_id: String,
+    /// The run delivered (its job id).
+    run_id: String,
+    /// `golden`, `duplicates`, `lineage` or `entity_events`.
+    kind: String,
+    /// `csv`, `jsonl` or `parquet`.
+    format: String,
+    /// The lake snapshot every delivered row is as of.
+    snapshot: i64,
+    /// The dataset's published config version when the delivery was queued.
+    config_version: Option<i64>,
+    /// What first queued it: `after_run`, `schedule` or `manual`.
+    trigger: String,
+    /// `queued`, `sent` (terminal: the object and its manifest are in place)
+    /// or `failed` (retry with `POST …/deliveries`).
+    state: String,
+    /// Settled attempts, sent or failed.
+    attempts: i64,
+    /// The `deliver` job that last tried it.
+    job_id: Option<String>,
+    /// The key under the connection's bucket.
+    key: Option<String>,
+    /// `s3://<bucket>/<key>`.
+    location: Option<String>,
+    /// `s3://<bucket>/<key>.manifest.json`, once sent: the run, snapshot,
+    /// config version, row count and SHA-256 of the object.
+    manifest: Option<String>,
+    rows: Option<i64>,
+    bytes: Option<i64>,
+    /// Hex SHA-256 of the object, once sent.
+    sha256: Option<String>,
+    /// Why the last attempt failed: `access` (the destination refused this
+    /// system — the connection's health says so too), `transient`,
+    /// `conflict` (another delivery's object holds the key; it is never
+    /// overwritten), `precondition` or `internal`.
+    error_class: Option<String>,
+    error_detail: Option<String>,
+    #[schema(value_type = Option<String>)]
+    sent_at: Option<chrono::DateTime<chrono::Utc>>,
+    #[schema(value_type = String)]
+    created_at: chrono::DateTime<chrono::Utc>,
+    #[schema(value_type = String)]
+    updated_at: chrono::DateTime<chrono::Utc>,
+}
+
+/// `POST …/bindings/{binding_id}/deliveries`: which run to deliver.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DeliverIn {
+    /// The run to deliver; the dataset's latest succeeded run when omitted.
+    #[serde(default)]
+    run_id: Option<String>,
+}
+
+/// A delivery accepted.
+#[derive(Serialize, utoipa::ToSchema)]
+struct DeliveryQueued {
+    /// The `deliver` job; `GET …/jobs/{job_id}` follows it.
+    job_id: String,
+    /// The run it delivers.
+    run_id: String,
+    state: String,
+}
+
+/// The destination binding `binding_id` of `d`, or the response that refuses
+/// it: absent or removed (404), or a source (422).
+async fn destination_or_refusal(
+    client: &tokio_postgres::Client,
+    d: &pg::DatasetDetail,
+    binding_id: &str,
+) -> Result<er_entities::dataset_binding::DatasetBinding, Box<axum::response::Response>> {
+    let row = binding_or_404(client, d, binding_id).await?;
+    if row.direction != "egress" {
+        return Err(Box::new(detail_err(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            format!("binding '{binding_id}' is a source; deliveries go to a destination"),
+        )));
+    }
+    Ok(row)
+}
+
+/// Viewer+: a destination's delivery journal, newest first
+/// (`GET /v1/orgs/{org}/datasets/{ds}/bindings/{binding_id}/deliveries`).
+/// One row per result kind per run: where it went, its manifest, rows and
+/// checksum once sent, and why it failed when it did.
+async fn binding_deliveries(
+    principal: Principal,
+    State(state): State<AppState>,
+    Path((org, ds, binding_id)): Path<(String, String, String)>,
+    Query(params): Query<DeliveriesQuery>,
+) -> impl IntoResponse {
+    if let Err(e) = guard(&principal, &org, Role::Viewer) {
+        return e.into_response();
+    }
+    let Some(dsn) = &state.dsn else {
+        return detail_err(StatusCode::NOT_IMPLEMENTED, "deliveries require Postgres");
+    };
+    let client = match connect_pg(dsn).await {
+        Ok(c) => c,
+        Err(r) => return *r,
+    };
+    let org_row = match org_or_404(&client, &org).await {
+        Ok(r) => r,
+        Err(r) => return *r,
+    };
+    let d = match dataset_or_404(&client, &org_row, &ds).await {
+        Ok(row) => row,
+        Err(r) => return *r,
+    };
+    let binding = match destination_or_refusal(&client, &d, &binding_id).await {
+        Ok(b) => b,
+        Err(r) => return *r,
+    };
+    // The bucket names each location; a connection retired since leaves the
+    // key, which is still where the object is.
+    let bucket = match pg::get_connection(&client, &org_row.id, &binding.connection_id).await {
+        Ok(c) => c
+            .and_then(|c| connections::s3_settings_stored(&c.settings).ok())
+            .map(|s| s.bucket),
+        Err(e) => return pg_err(e),
+    };
+    let limit = read::parse_limit(params.limit.as_deref());
+    let rows = match er_entities::result_delivery::read::list_for_binding(
+        &client,
+        &d.id,
+        &binding.id,
+        limit,
+    )
+    .await
+    {
+        Ok(rows) => rows,
+        Err(e) => return pg_err(e),
+    };
+    let uri = |key: &Option<String>| {
+        key.as_ref()
+            .zip(bucket.as_ref())
+            .map(|(k, b)| format!("s3://{b}/{k}"))
+    };
+    Json::<Vec<DeliveryItem>>(
+        rows.into_iter()
+            .map(|r| DeliveryItem {
+                location: uri(&r.object_key),
+                manifest: uri(&r.manifest_key),
+                id: r.id,
+                binding_id: r.dataset_binding_id,
+                connection_id: r.connection_id,
+                run_id: r.run_id,
+                kind: r.kind,
+                format: r.format,
+                snapshot: r.snapshot,
+                config_version: r.config_version,
+                trigger: r.delivery_trigger,
+                state: r.state,
+                attempts: r.attempts,
+                job_id: r.job_id,
+                key: r.object_key,
+                rows: r.rows,
+                bytes: r.bytes,
+                sha256: r.sha256,
+                error_class: r.error_class,
+                error_detail: r.error_detail,
+                sent_at: r.sent_at,
+                created_at: r.created_at,
+                updated_at: r.updated_at,
+            })
+            .collect(),
+    )
+    .into_response()
+}
+
+/// Steward+: deliver a run to a destination now, or retry what failed
+/// (`POST /v1/orgs/{org}/datasets/{ds}/bindings/{binding_id}/deliveries`).
+/// Body `{}` for the dataset's latest succeeded run, or `{"run_id": …}`. Only
+/// the kinds not yet `sent` are written: a kind already delivered is never
+/// delivered twice. Returns 202 and the `deliver` job.
+async fn create_delivery(
+    principal: Principal,
+    State(state): State<AppState>,
+    Path((org, ds, binding_id)): Path<(String, String, String)>,
+    Json(body): Json<DeliverIn>,
+) -> impl IntoResponse {
+    if let Err(e) = guard(&principal, &org, Role::Steward) {
+        return e.into_response();
+    }
+    let Some(dsn) = &state.dsn else {
+        return detail_err(StatusCode::NOT_IMPLEMENTED, "deliveries require Postgres");
+    };
+    let client = match connect_pg(dsn).await {
+        Ok(c) => c,
+        Err(r) => return *r,
+    };
+    let org_row = match org_or_404(&client, &org).await {
+        Ok(r) => r,
+        Err(r) => return *r,
+    };
+    let d = match dataset_or_404(&client, &org_row, &ds).await {
+        Ok(row) => row,
+        Err(r) => return *r,
+    };
+    if let Err(r) = refuse_unless_active_dataset(&org_row, &d, "deliver results") {
+        return *r;
+    }
+    let binding = match destination_or_refusal(&client, &d, &binding_id).await {
+        Ok(b) => b,
+        Err(r) => return *r,
+    };
+    // The run is pinned now, so "deliver the latest" means the latest as of
+    // this request, not whatever has finished by the time the job runs.
+    let run =
+        match er_entities::job::read::latest_succeeded_run(&client, &d.id, body.run_id.as_deref())
+            .await
+        {
+            Ok(rows) => rows.into_iter().next(),
+            Err(e) => return pg_err(e),
+        };
+    let Some(run) = run else {
+        return match &body.run_id {
+            Some(run_id) => detail_err(
+                StatusCode::NOT_FOUND,
+                format!("no succeeded run '{run_id}' on dataset '{}'", d.name),
+            ),
+            None => detail_err(
+                StatusCode::CONFLICT,
+                format!(
+                    "no run has succeeded on dataset '{}' yet; there is nothing to deliver",
+                    d.name
+                ),
+            ),
+        };
+    };
+    let params = result_delivery::DeliverParams {
+        binding_id: binding.id.clone(),
+        run_id: Some(run.id.clone()),
+        trigger: result_delivery::Trigger::Manual,
+    };
+    match pg::enqueue(
+        &client,
+        &org_row.id,
+        Some(d.id.as_str()),
+        result_delivery::KIND,
+        0,
+        None,
+        Some(&params.to_value()),
+        principal.provenance(),
+    )
+    .await
+    {
+        Ok(job) => {
+            let _ = pg::audit(
+                &client,
+                &principal.actor,
+                Some(&org),
+                Some(&d.name),
+                "delivery.create",
+                &json!({ "binding_id": binding.id, "run_id": run.id, "job_id": job.id }),
+            )
+            .await;
+            (
+                StatusCode::ACCEPTED,
+                Json(DeliveryQueued {
+                    job_id: job.id,
+                    run_id: run.id,
+                    state: job.state,
+                }),
+            )
+                .into_response()
         }
         Err(e) => pg_err(e),
     }
@@ -16576,6 +20735,2162 @@ async fn resolve_review(
     }
 }
 
+/// `POST …/reviews/{review_id}/recommend`: the model's answer about one pair,
+/// never applied.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+struct ReviewRecommendationOut {
+    review_id: String,
+    rec_a_key: String,
+    rec_b_key: String,
+    /// The matcher's probability the model was shown.
+    match_probability: Option<f64>,
+    /// `match`, `no_match` or `skip`; null when the model abstained.
+    verdict: Option<String>,
+    /// 0–1, the model's own confidence; null when it abstained.
+    confidence: Option<f64>,
+    /// Why, in the model's words; null when it abstained.
+    reasoning: Option<String>,
+    /// Null, or why there is no verdict: `refused`, `truncated` or `unusable`.
+    /// An abstention is never a verdict.
+    abstention: Option<String>,
+    /// The model asked.
+    model: String,
+}
+
+/// Steward+: ask the model about one review pair
+/// (`POST /v1/orgs/{org}/datasets/{ds}/reviews/{review_id}/recommend`, #1618).
+///
+/// The two records' mapped attributes and the matcher's probability go to the
+/// model; the answer — `match`, `no_match` or `skip`, a confidence and a reason
+/// — comes back and is **never applied**: resolving the pair is still
+/// `POST …/reviews/bulk-resolve`, by a person or the dataset's `review.ai`
+/// policy. Metered as `review_adjudicate`, one row per request.
+///
+/// 409 when the organization has AI switched off; 503 when no model key
+/// reaches the server (an org on its own key sends it through the web app);
+/// 404 for no such review; 422 for a review that names no record pair; 502
+/// when the model could not be reached.
+async fn recommend_review(
+    principal: Principal,
+    State(state): State<AppState>,
+    Path((org, ds, review_id)): Path<(String, String, String)>,
+    headers: axum::http::HeaderMap,
+) -> impl IntoResponse {
+    if let Err(e) = guard(&principal, &org, Role::Steward) {
+        return e.into_response();
+    }
+    let Some(dsn) = &state.dsn else {
+        return detail_err(
+            StatusCode::NOT_IMPLEMENTED,
+            "recommendations require Postgres",
+        );
+    };
+    let client = match connect_pg(dsn).await {
+        Ok(c) => c,
+        Err(r) => return *r,
+    };
+    let org_row = match org_or_404(&client, &org).await {
+        Ok(r) => r,
+        Err(r) => return *r,
+    };
+    let d = match dataset_or_404(&client, &org_row, &ds).await {
+        Ok(row) => row,
+        Err(r) => return *r,
+    };
+    if let Err(r) = refuse_unless_active_dataset(&org_row, &d, "recommendations") {
+        return *r;
+    }
+    let settings = match pg::ai_settings(&client, &org_row.id).await {
+        Ok(s) => s,
+        Err(e) => return pg_err(e),
+    };
+    if !settings.enabled {
+        return detail_err(
+            StatusCode::CONFLICT,
+            "AI is switched off for this organization; an admin turns it on in the org's AI \
+             settings",
+        );
+    }
+    let Some(deployment) = request_deployment(&state, &settings, &headers) else {
+        return detail_err(
+            StatusCode::SERVICE_UNAVAILABLE,
+            if settings.own_key {
+                "this organization uses its own model key, which reaches the server only \
+                 through the web app; call this operation through the public API endpoint"
+            } else {
+                "no model key reaches the server on this deployment"
+            },
+        );
+    };
+    let account = d.entity_type == "account";
+    let wanted = review_id.clone();
+    let read = with_dataset_lake(d.clone(), move |session, _dataset| {
+        let snapshot = match read::page_start(session, None) {
+            Ok((snap, _)) => snap,
+            Err(read::PageStartError::BadCursor) => {
+                return Err(Box::new(detail_err(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    "invalid cursor",
+                )));
+            }
+            Err(read::PageStartError::Lake(e)) => {
+                return Err(Box::new(detail_err(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    format!("lake: {e}"),
+                )));
+            }
+        };
+        let review = match read::review_get(session, snapshot, &wanted) {
+            Ok(Some(review)) => review,
+            Ok(None) => {
+                return Err(Box::new(detail_err(
+                    StatusCode::NOT_FOUND,
+                    format!("no review '{wanted}'"),
+                )));
+            }
+            Err(e) => {
+                return Err(Box::new(detail_err(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    format!("lake read: {e}"),
+                )));
+            }
+        };
+        let (Some(rec_a), Some(rec_b)) = (review.rec_a_key, review.rec_b_key) else {
+            return Err(Box::new(detail_err(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                format!("review '{wanted}' names an entity, not a record pair"),
+            )));
+        };
+        let keys = vec![rec_a.clone(), rec_b.clone()];
+        let records = match read::records_by_key(session, snapshot, &keys, account) {
+            Ok(items) => items,
+            Err(e) => {
+                return Err(Box::new(detail_err(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    format!("lake read: {e}"),
+                )));
+            }
+        };
+        let attributes_of = |key: &str| {
+            records
+                .iter()
+                .find(|item| item.get("record_key").and_then(Value::as_str) == Some(key))
+                .and_then(|item| item.get("attributes"))
+                .and_then(Value::as_object)
+                .cloned()
+                .unwrap_or_default()
+        };
+        Ok((
+            rec_a.clone(),
+            rec_b.clone(),
+            review.match_probability,
+            attributes_of(&rec_a),
+            attributes_of(&rec_b),
+        ))
+    })
+    .await;
+    let (rec_a, rec_b, probability, a, b) = match read {
+        Ok(Ok(pair)) => pair,
+        Ok(Err(response)) | Err(response) => return *response,
+    };
+    let model = settings
+        .model
+        .clone()
+        .unwrap_or_else(|| er_ai::anthropic::DEFAULT_MODEL.to_string());
+    let ai = match ai_review::client(&deployment, &model) {
+        Ok(c) => c,
+        Err(e) => {
+            tracing::warn!(error = %e, "building the model client failed");
+            return detail_err(StatusCode::BAD_GATEWAY, "the model could not be reached");
+        }
+    };
+    let outcome = match er_ai::adjudicate::adjudicate(&ai, &a, &b, probability).await {
+        Ok(outcome) => outcome,
+        Err(e) => {
+            tracing::warn!(error = %errfmt::chain(&e), "the recommendation call failed");
+            return detail_err(StatusCode::BAD_GATEWAY, "the model could not be reached");
+        }
+    };
+    let (out, usage, abstained) = match outcome {
+        er_ai::adjudicate::Outcome::Recommended {
+            recommendation,
+            model: answered_by,
+            usage,
+        } => (
+            ReviewRecommendationOut {
+                review_id: review_id.clone(),
+                rec_a_key: rec_a,
+                rec_b_key: rec_b,
+                match_probability: probability,
+                verdict: Some(recommendation.verdict.as_str().to_string()),
+                confidence: Some(recommendation.confidence),
+                reasoning: Some(recommendation.reasoning),
+                abstention: None,
+                model: answered_by,
+            },
+            usage,
+            false,
+        ),
+        er_ai::adjudicate::Outcome::Abstained { why, usage } => (
+            ReviewRecommendationOut {
+                review_id: review_id.clone(),
+                rec_a_key: rec_a,
+                rec_b_key: rec_b,
+                match_probability: probability,
+                verdict: None,
+                confidence: None,
+                reasoning: None,
+                abstention: Some(
+                    match why {
+                        er_ai::adjudicate::Abstention::Refused { .. } => "refused",
+                        er_ai::adjudicate::Abstention::Truncated => "truncated",
+                        er_ai::adjudicate::Abstention::Unusable => "unusable",
+                    }
+                    .to_string(),
+                ),
+                model: model.clone(),
+            },
+            usage,
+            true,
+        ),
+    };
+    if let Err(e) = er_entities::ai_usage_record::create::record(
+        &client,
+        &er_ids::new_v7(),
+        &org_row.id,
+        &d.id,
+        &source_analysis::request_id(),
+        ai_review::PURPOSE,
+        &out.model,
+        1,
+        i64::from(abstained),
+        i64::try_from(usage.input_tokens).unwrap_or(i64::MAX),
+        i64::try_from(usage.output_tokens).unwrap_or(i64::MAX),
+    )
+    .await
+    {
+        tracing::warn!(error = %e, "metering a recommendation failed");
+    }
+    (StatusCode::OK, Json(out)).into_response()
+}
+
+/// Admin+: judge the dataset's grey band now
+/// (`POST /v1/orgs/{org}/datasets/{ds}/ai-review`), rather than after the next
+/// run (#1613). Queues one `ai_review` job; the dataset's published
+/// `review.ai` policy decides what it does, the org's AI switch decides
+/// whether it runs at all, and `max_decisions_per_run` caps it like any run's.
+/// Refused up front with the reason when the switch, the org's key or the
+/// policy means the job would do nothing.
+async fn start_ai_review(
+    principal: Principal,
+    State(state): State<AppState>,
+    Path((org, ds)): Path<(String, String)>,
+) -> impl IntoResponse {
+    if let Err(e) = guard(&principal, &org, Role::Admin) {
+        return e.into_response();
+    }
+    let Some(dsn) = &state.dsn else {
+        return detail_err(StatusCode::NOT_IMPLEMENTED, "AI review requires Postgres");
+    };
+    let client = match connect_pg(dsn).await {
+        Ok(c) => c,
+        Err(r) => return *r,
+    };
+    let org_row = match org_or_404(&client, &org).await {
+        Ok(r) => r,
+        Err(r) => return *r,
+    };
+    let d = match dataset_or_404(&client, &org_row, &ds).await {
+        Ok(row) => row,
+        Err(r) => return *r,
+    };
+    if let Err(r) = refuse_unless_active_dataset(&org_row, &d, "AI reviews") {
+        return *r;
+    }
+    let settings = match pg::ai_settings(&client, &org_row.id).await {
+        Ok(s) => s,
+        Err(e) => return pg_err(e),
+    };
+    if !settings.enabled {
+        return detail_err(
+            StatusCode::CONFLICT,
+            "AI is switched off for this org; turn it on in the org's AI settings first",
+        );
+    }
+    if settings.own_key {
+        return detail_err(
+            StatusCode::CONFLICT,
+            "this org uses its own model key, and unattended AI review runs only on the \
+             deployment's key for now",
+        );
+    }
+    let policy = match d.active_config_version {
+        Some(version) => match pg::get_config_version(&client, &d.id, version).await {
+            Ok(Some(v)) => load_config_str(&v.yaml).map(|c| c.review.ai).ok(),
+            Ok(None) => None,
+            Err(e) => return pg_err(e),
+        },
+        None => None,
+    };
+    if !policy.is_some_and(|p| p.is_active()) {
+        return detail_err(
+            StatusCode::CONFLICT,
+            format!(
+                "dataset '{ds}' has no AI review policy: publish a config with \
+                 `review.ai.mode: recommend` or `decide` first"
+            ),
+        );
+    }
+    let idem = format!("ai-review:manual:{}", er_ids::new_v7());
+    match pg::enqueue(
+        &client,
+        &org_row.id,
+        Some(d.id.as_str()),
+        ai_review::KIND,
+        0,
+        Some(&idem),
+        Some(&json!({ "trigger": "manual" })),
+        principal.provenance(),
+    )
+    .await
+    {
+        Ok(job) => (
+            StatusCode::ACCEPTED,
+            Json(json!({ "job": { "id": job.id, "kind": job.kind, "state": job.state } })),
+        )
+            .into_response(),
+        Err(e) => pg_err(e),
+    }
+}
+
+/// One pair a model judged without a person present (#1613), as the review
+/// screen shows it.
+#[derive(Serialize, utoipa::ToSchema)]
+struct AiAdjudicationOut {
+    id: String,
+    review_id: String,
+    rec_a_key: String,
+    rec_b_key: String,
+    /// The matcher's probability the model was shown.
+    match_probability: Option<f64>,
+    /// `decided` (resolved under the model's name), `left` (answered, kept for
+    /// a person) or `abstained` (no verdict).
+    outcome: String,
+    /// `match`, `no_match` or `skip`; null when the model abstained.
+    verdict: Option<String>,
+    /// The model's own confidence (0–1); null when it abstained.
+    confidence: Option<f64>,
+    /// The model's reason, in one or two sentences.
+    reasoning: Option<String>,
+    /// Why there is no verdict, when there is none.
+    abstention: Option<String>,
+    model: String,
+    /// The resolution staged, when the outcome is `decided`.
+    resolution: Option<String>,
+    /// The actor the resolution was staged as, `ai:<model>`.
+    decided_by: Option<String>,
+    /// Who undid the decision, when someone did.
+    overridden_by: Option<String>,
+    /// When the decision was undone (RFC 3339); null while it stands.
+    overridden_at: Option<String>,
+    /// The run whose finish queued the judging job; null when started by hand.
+    run_id: Option<String>,
+    job_id: String,
+    /// When the judgement was recorded (RFC 3339).
+    created_at: String,
+}
+
+impl From<er_entities::ai_adjudication::AiAdjudication> for AiAdjudicationOut {
+    fn from(row: er_entities::ai_adjudication::AiAdjudication) -> Self {
+        Self {
+            id: row.id,
+            review_id: row.review_id,
+            rec_a_key: row.rec_a_key,
+            rec_b_key: row.rec_b_key,
+            match_probability: row.match_probability,
+            outcome: row.outcome,
+            verdict: row.verdict,
+            confidence: row.confidence,
+            reasoning: row.reasoning,
+            abstention: row.abstention,
+            model: row.model,
+            resolution: row.resolution,
+            decided_by: row.decided_by,
+            overridden_by: row.overridden_by,
+            overridden_at: row.overridden_at.map(|at| at.to_rfc3339()),
+            run_id: row.run_id,
+            job_id: row.job_id,
+            created_at: row.created_at.to_rfc3339(),
+        }
+    }
+}
+
+/// `GET …/ai-adjudications`: one page of AI judgements, newest first.
+#[derive(Serialize, utoipa::ToSchema)]
+struct AiAdjudicationPage {
+    items: Vec<AiAdjudicationOut>,
+    /// Pass back as `cursor` for the next page; null on the last.
+    next_cursor: Option<String>,
+}
+
+/// How many reviews one `review_id` lookup may name.
+const AI_ADJUDICATION_IDS_MAX: usize = 200;
+
+/// Viewer+: what the model said about this dataset's grey band
+/// (`GET /v1/orgs/{org}/datasets/{ds}/ai-adjudications`), newest first (#1613).
+/// `outcome` narrows to `decided`, `left` or `abstained`; `review_id` (repeat
+/// it, up to 200) narrows to those reviews, which is how the queue shows the
+/// model's answer beside a pair it left; `cursor` and `limit` page.
+async fn ai_adjudications_list(
+    principal: Principal,
+    State(state): State<AppState>,
+    Path((org, ds)): Path<(String, String)>,
+    axum::extract::RawQuery(query): axum::extract::RawQuery,
+) -> impl IntoResponse {
+    if let Err(e) = guard(&principal, &org, Role::Viewer) {
+        return e.into_response();
+    }
+    let pairs: Vec<(String, String)> =
+        serde_urlencoded::from_str(query.as_deref().unwrap_or_default()).unwrap_or_default();
+    let value = |name: &str| {
+        pairs
+            .iter()
+            .find(|(k, v)| k == name && !v.trim().is_empty())
+            .map(|(_, v)| v.trim().to_string())
+    };
+    let outcome = value("outcome");
+    if outcome
+        .as_deref()
+        .is_some_and(|o| !matches!(o, "decided" | "left" | "abstained"))
+    {
+        return detail_err(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "outcome must be decided | left | abstained",
+        );
+    }
+    let mut ids: Vec<String> = Vec::new();
+    for (k, v) in &pairs {
+        if k == "review_id" && !v.is_empty() && !ids.contains(v) {
+            ids.push(v.clone());
+        }
+    }
+    if ids.len() > AI_ADJUDICATION_IDS_MAX {
+        return detail_err(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            format!("at most {AI_ADJUDICATION_IDS_MAX} review_id values per request"),
+        );
+    }
+    let limit = read::parse_limit(value("limit").as_deref());
+    let Some(dsn) = &state.dsn else {
+        return detail_err(StatusCode::NOT_IMPLEMENTED, "AI review requires Postgres");
+    };
+    let client = match connect_pg(dsn).await {
+        Ok(c) => c,
+        Err(r) => return *r,
+    };
+    let org_row = match org_or_404(&client, &org).await {
+        Ok(r) => r,
+        Err(r) => return *r,
+    };
+    let d = match dataset_or_404(&client, &org_row, &ds).await {
+        Ok(row) => row,
+        Err(r) => return *r,
+    };
+    let joined = (!ids.is_empty()).then(|| ids.join("\u{1f}"));
+    let rows = match er_entities::ai_adjudication::read::page(
+        &client,
+        &org_row.id,
+        &d.id,
+        outcome.as_deref(),
+        joined.as_deref(),
+        value("cursor").as_deref(),
+        limit + 1,
+    )
+    .await
+    {
+        Ok(rows) => rows,
+        Err(e) => return pg_err(e),
+    };
+    let more = i64::try_from(rows.len()).unwrap_or(i64::MAX) > limit;
+    let items: Vec<AiAdjudicationOut> = rows
+        .into_iter()
+        .take(usize::try_from(limit).unwrap_or(usize::MAX))
+        .map(AiAdjudicationOut::from)
+        .collect();
+    let next_cursor = if more {
+        items.last().map(|i| i.id.clone())
+    } else {
+        None
+    };
+    Json(AiAdjudicationPage { items, next_cursor }).into_response()
+}
+
+/// Steward+: undo a decision a model made on a review
+/// (`POST /v1/orgs/{org}/datasets/{ds}/reviews/{review_id}/undo-ai`, #1613).
+/// Stages the retraction of the assertion the decision wrote and the review's
+/// return to the queue, applies both — the pair is a question again, and an
+/// entity the decision merged splits unless other evidence still joins it —
+/// and records who undid it, on the judgement and in the audit log. The model
+/// never judges that pair again.
+async fn undo_ai_decision(
+    principal: Principal,
+    State(state): State<AppState>,
+    Path((org, ds, review_id)): Path<(String, String, String)>,
+) -> impl IntoResponse {
+    if let Err(e) = guard(&principal, &org, Role::Steward) {
+        return e.into_response();
+    }
+    let Some(dsn) = &state.dsn else {
+        return detail_err(
+            StatusCode::NOT_IMPLEMENTED,
+            "steward actions require Postgres",
+        );
+    };
+    let client = match connect_pg(dsn).await {
+        Ok(c) => c,
+        Err(r) => return *r,
+    };
+    let org_row = match org_or_404(&client, &org).await {
+        Ok(r) => r,
+        Err(r) => return *r,
+    };
+    let d = match dataset_or_404(&client, &org_row, &ds).await {
+        Ok(row) => row,
+        Err(r) => return *r,
+    };
+    if let Err(r) = refuse_unless_active_dataset(&org_row, &d, "steward actions") {
+        return *r;
+    }
+    let judged = match er_entities::ai_adjudication::read::by_review(
+        &client,
+        &org_row.id,
+        &d.id,
+        &review_id,
+    )
+    .await
+    {
+        Ok(rows) => rows.into_iter().next(),
+        Err(e) => return pg_err(e),
+    };
+    let Some(judged) = judged.filter(|j| j.outcome == "decided") else {
+        return detail_err(
+            StatusCode::NOT_FOUND,
+            format!("the model made no decision on review '{review_id}'"),
+        );
+    };
+    if judged.overridden_at.is_some() {
+        return detail_err(
+            StatusCode::CONFLICT,
+            format!(
+                "the model's decision on review '{review_id}' was already undone by {}",
+                judged.overridden_by.as_deref().unwrap_or("someone")
+            ),
+        );
+    }
+    let Some(assertion_id) = judged.action_id.clone() else {
+        return detail_err(
+            StatusCode::CONFLICT,
+            "the decision carries no staged action to retract",
+        );
+    };
+    // Marked first: a second undo racing this one finds it taken and stops,
+    // rather than both staging the same retraction.
+    match er_entities::ai_adjudication::update::mark_overridden(
+        &client,
+        &principal.actor,
+        &org_row.id,
+        &d.id,
+        &review_id,
+    )
+    .await
+    {
+        Ok(rows) if rows.is_empty() => {
+            return detail_err(
+                StatusCode::CONFLICT,
+                format!("the model's decision on review '{review_id}' was already undone"),
+            );
+        }
+        Ok(_) => {}
+        Err(e) => return pg_err(e),
+    }
+    let mut action_ids = Vec::new();
+    for action in [
+        json!({ "type": "retract_assertion", "assertion_id": assertion_id }),
+        json!({ "type": "reopen_review", "review_id": review_id }),
+    ] {
+        match pg::stage_action(&client, &org_row.id, Some(&d.id), &action, &principal.actor).await {
+            Ok(id) => action_ids.push(id),
+            Err(e) => return pg_err(e),
+        }
+    }
+    let _ = pg::audit(
+        &client,
+        &principal.actor,
+        Some(&org),
+        Some(&ds),
+        "ai.override",
+        &json!({
+            "review_id": review_id,
+            "undid": judged.resolution,
+            "decided_by": judged.decided_by,
+            "model": judged.model,
+            "confidence": judged.confidence,
+            "action_ids": action_ids,
+        }),
+    )
+    .await;
+    let idem = format!("ai-undo-apply:{}", er_ids::new_v7());
+    match pg::enqueue(
+        &client,
+        &org_row.id,
+        Some(d.id.as_str()),
+        "apply_corrections",
+        0,
+        Some(&idem),
+        Some(&json!({ "skip_ingest": true })),
+        principal.provenance(),
+    )
+    .await
+    {
+        Ok(job) => (
+            StatusCode::OK,
+            Json(StagedBatchApplied {
+                status: "staged",
+                action_ids,
+                apply_job: job.id,
+            }),
+        )
+            .into_response(),
+        Err(e) => pg_err(e),
+    }
+}
+
+/// One column of a sample profiled outside er-server, as
+/// `POST …/source-analysis` takes it: statistics and value SHAPES, never a
+/// value.
+#[derive(Debug, Clone, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+struct SourceSampleColumnIn {
+    /// The column's name, as delivered.
+    name: String,
+    /// 0–1: the share of rows where it is present and not blank.
+    fill_rate: f64,
+    /// 0–1: distinct values over populated ones, counted exactly. The only
+    /// figure a record key is accepted on.
+    #[serde(default)]
+    distinct_ratio: Option<f64>,
+    /// 0–1: the same, estimated.
+    #[serde(default)]
+    distinct_ratio_approx: Option<f64>,
+    /// Shapes of its frequent values — letters as `a`, digits as `9`. At most
+    /// four are kept, and each is re-shaped here, so a value sent as a shape
+    /// still reaches the model only as its shape.
+    #[serde(default)]
+    shapes: Vec<String>,
+    /// 0–1: the share of populated values that parse as an integer.
+    #[serde(default)]
+    parses_as_integer: Option<f64>,
+    /// 0–1: … as a number.
+    #[serde(default)]
+    parses_as_number: Option<f64>,
+    /// 0–1: … as a date.
+    #[serde(default)]
+    parses_as_date: Option<f64>,
+    /// 0–1: … as a timestamp.
+    #[serde(default)]
+    parses_as_timestamp: Option<f64>,
+    /// 0–1: … as a boolean.
+    #[serde(default)]
+    parses_as_boolean: Option<f64>,
+    /// Mean trimmed length.
+    #[serde(default)]
+    length_avg: Option<f64>,
+    /// Longest trimmed length.
+    #[serde(default)]
+    length_max: Option<i64>,
+    /// 0–1: the share of values with leading or trailing whitespace.
+    #[serde(default)]
+    padded_share: Option<f64>,
+}
+
+/// A sample profiled outside er-server.
+#[derive(Debug, Clone, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+struct SourceSampleIn {
+    /// Rows the sample covered.
+    row_count: i64,
+    /// At most 80.
+    columns: Vec<SourceSampleColumnIn>,
+}
+
+/// `POST …/source-analysis`'s body: exactly one of `source` or `sample`.
+#[derive(Debug, Clone, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+struct SourceAnalysisIn {
+    /// A delivered source, analysed from its latest raw profile. Every
+    /// delivery writes one, whatever the adapter.
+    #[serde(default)]
+    source: Option<String>,
+    /// A sample profiled elsewhere: the CSV wizard profiles the file in the
+    /// browser, before anything is delivered.
+    #[serde(default)]
+    sample: Option<SourceSampleIn>,
+}
+
+/// A column proposed for a role.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+struct SourceAnalysisColumnOut {
+    column: String,
+    /// 0–1.
+    confidence: f64,
+    reason: String,
+    /// `profile` when the statistics alone support it; `model` when the model
+    /// added or confirmed it.
+    basis: String,
+}
+
+/// A proposed attribute mapping.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+struct SourceAnalysisMappingOut {
+    /// A canonical attribute of the dataset's entity type.
+    attribute: String,
+    column: String,
+    /// 0–1.
+    confidence: f64,
+    reason: String,
+    /// `profile` or `model`.
+    basis: String,
+}
+
+/// A proposed cleanup rule for one mapped attribute.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+struct SourceAnalysisCleanupOut {
+    attribute: String,
+    /// A transform rule in the config's own shape (`{"op": "trim"}`,
+    /// `{"op": "strip", "chars": "()-"}`), as `transforms.<attribute>` takes
+    /// it.
+    #[schema(value_type = Object)]
+    rule: Value,
+    reason: String,
+}
+
+/// A sign the source's rows are not one per golden record of the dataset's
+/// grain.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+struct SourceAnalysisGrainOut {
+    /// `finer_grain` (the rows carry a finer entity — measured by the dataset
+    /// grain rule P015, or by its person-column evidence), `repeating_grain`
+    /// (P015's repetition alone) or `grain_mismatch` (the model's reading).
+    code: String,
+    message: String,
+    /// The columns that show it.
+    evidence: Vec<String>,
+    /// 0–1.
+    confidence: f64,
+    /// `profile` or `model`.
+    basis: String,
+}
+
+/// `POST …/source-analysis`: a proposal, never applied.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+struct SourceAnalysisOut {
+    /// The source analysed; null for a sample.
+    source: Option<String>,
+    /// The dataset's grain: `person` or `account`.
+    entity_type: String,
+    /// The raw profile read; null for a sample.
+    profile_run_id: Option<String>,
+    /// Rows the profile or sample measured.
+    row_count: i64,
+    /// `answered` when the model's reading is merged in; otherwise why not —
+    /// `off` (the org switched AI off), `no_key`, `abstained` or `failed` —
+    /// and the proposal is the statistics' alone.
+    ai_status: String,
+    /// One sentence saying why there is no model reading; null when there is.
+    ai_detail: Option<String>,
+    /// The model asked; null when none was.
+    model: Option<String>,
+    /// Record-key candidates, best first.
+    record_key: Vec<SourceAnalysisColumnOut>,
+    /// Change-time candidates, best first.
+    updated_at: Vec<SourceAnalysisColumnOut>,
+    mappings: Vec<SourceAnalysisMappingOut>,
+    cleanup: Vec<SourceAnalysisCleanupOut>,
+    grain: Vec<SourceAnalysisGrainOut>,
+    /// The findings already on the source's raw profile (the dataset's grain
+    /// checks among them); empty for a sample.
+    findings: Vec<read::ProfileFinding>,
+}
+
+/// The header a caller forwards an org's own model key in, for an org that
+/// brought one: er-server holds no bring-your-own key (#1613), so the web app,
+/// which seals it, hands it over for the one request. Never stored, never
+/// logged.
+const AI_KEY_HEADER: &str = "x-er-ai-key";
+
+/// The key an interactive AI call spends: the org's own when it brought one
+/// (forwarded for this request in [`AI_KEY_HEADER`]), the deployment's
+/// otherwise. An own-key org is never billed to the deployment's key behind
+/// its back — without its forwarded key there is no call.
+fn request_deployment(
+    state: &AppState,
+    settings: &pg::AiSettings,
+    headers: &axum::http::HeaderMap,
+) -> Option<ai_review::Deployment> {
+    if !settings.own_key {
+        return state.anthropic.clone();
+    }
+    headers
+        .get(AI_KEY_HEADER)
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+        .filter(|k| !k.is_empty())
+        .map(|key| ai_review::Deployment {
+            api_key: key.to_string(),
+            base_url: state.anthropic.as_ref().map_or_else(
+                || er_ai::anthropic::DEFAULT_BASE_URL.to_string(),
+                |d| d.base_url.clone(),
+            ),
+        })
+}
+
+/// Steward+: propose a source's record key, change time, mapping, grain fit
+/// and cleanup (`POST /v1/orgs/{org}/datasets/{ds}/source-analysis`, #1614).
+///
+/// Body: `{"source": "<name>"}` analyses a delivered source — any adapter —
+/// from its latest raw profile; `{"sample": {…}}` analyses statistics a
+/// caller measured itself. **Only statistics and value shapes reach the
+/// model**: a profile's frequent values are reduced to shapes here and
+/// dropped, and a sample's shapes are re-shaped.
+///
+/// **It never applies anything**: the answer is a proposal a person accepts or
+/// edits field by field. The statistics' proposal always comes back. The
+/// model's reading is merged in only when the org's AI switch is on and a
+/// key reaches er-server, and `ai_status` says which. An abstention returns
+/// the statistics' proposal with the reason, never a guess. Every call is
+/// metered (`ai_usage_records`, purpose `source_analysis`).
+///
+/// 409 when the source has no raw profile yet (deliver it first); 422 for a
+/// body that names neither or both, or a malformed sample.
+async fn analyse_source(
+    principal: Principal,
+    State(state): State<AppState>,
+    Path((org, ds)): Path<(String, String)>,
+    headers: axum::http::HeaderMap,
+    Json(body): Json<SourceAnalysisIn>,
+) -> impl IntoResponse {
+    if let Err(e) = guard(&principal, &org, Role::Steward) {
+        return e.into_response();
+    }
+    let SourceAnalysisIn { source, sample } = body;
+    if source.is_some() == sample.is_some() {
+        return detail_err(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "name exactly one of `source` (a delivered source) or `sample` (statistics measured elsewhere)",
+        );
+    }
+    let Some(dsn) = &state.dsn else {
+        return detail_err(
+            StatusCode::NOT_IMPLEMENTED,
+            "source analysis requires Postgres",
+        );
+    };
+    let client = match connect_pg(dsn).await {
+        Ok(c) => c,
+        Err(r) => return *r,
+    };
+    let org_row = match org_or_404(&client, &org).await {
+        Ok(r) => r,
+        Err(r) => return *r,
+    };
+    let d = match dataset_or_404(&client, &org_row, &ds).await {
+        Ok(row) => row,
+        Err(r) => return *r,
+    };
+    if let Err(r) = refuse_unless_active_dataset(&org_row, &d, "source analysis") {
+        return *r;
+    }
+    let entity_type = d.entity_type.clone();
+
+    let (profile, profile_run_id, findings) = if let Some(sample) = sample {
+        let columns = sample
+            .columns
+            .into_iter()
+            .map(|c| er_ai::source_analysis::ColumnStats {
+                name: c.name,
+                fill_rate: c.fill_rate,
+                distinct_ratio: c.distinct_ratio,
+                distinct_ratio_approx: c.distinct_ratio_approx,
+                shapes: c.shapes,
+                parses_as_integer: c.parses_as_integer,
+                parses_as_number: c.parses_as_number,
+                parses_as_date: c.parses_as_date,
+                parses_as_timestamp: c.parses_as_timestamp,
+                parses_as_boolean: c.parses_as_boolean,
+                length_avg: c.length_avg,
+                length_max: c.length_max,
+                letter_case: None,
+                padded_share: c.padded_share,
+            })
+            .collect();
+        match source_analysis::from_sample(&entity_type, sample.row_count, columns) {
+            Ok(profile) => (profile, None, Vec::new()),
+            Err(message) => return detail_err(StatusCode::UNPROCESSABLE_ENTITY, message),
+        }
+    } else {
+        let source_name = source.clone().unwrap_or_default();
+        let lake_type = entity_type.clone();
+        let read = with_dataset_lake(d.clone(), move |session, _dataset| {
+            let snapshot = match read::page_start(session, None) {
+                Ok((snap, _)) => snap,
+                Err(read::PageStartError::BadCursor) => {
+                    return Err(Box::new(detail_err(
+                        StatusCode::UNPROCESSABLE_ENTITY,
+                        "invalid cursor",
+                    )));
+                }
+                Err(read::PageStartError::Lake(e)) => {
+                    return Err(Box::new(detail_err(
+                        StatusCode::SERVICE_UNAVAILABLE,
+                        format!("lake: {e}"),
+                    )));
+                }
+            };
+            match read::latest_raw_profile(session, snapshot, &source_name) {
+                Ok(Some(raw)) => Ok((
+                    source_analysis::from_raw_profile(&lake_type, raw.row_count, &raw.columns),
+                    Some(raw.profile_run_id),
+                    raw.findings,
+                )),
+                Ok(None) => Err(Box::new(detail_err(
+                    StatusCode::CONFLICT,
+                    format!(
+                        "source '{source_name}' has no delivery profiled in this dataset yet: \
+                         deliver it first, or send a `sample`"
+                    ),
+                ))),
+                Err(e) => Err(Box::new(detail_err(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    format!("lake read: {e}"),
+                ))),
+            }
+        })
+        .await;
+        match read {
+            Ok(Ok(found)) => found,
+            Ok(Err(response)) | Err(response) => return *response,
+        }
+    };
+
+    let settings = match pg::ai_settings(&client, &org_row.id).await {
+        Ok(s) => s,
+        Err(e) => return pg_err(e),
+    };
+    let deployment = request_deployment(&state, &settings, &headers);
+    // The dataset grain rules' verdict (#1612), measured where a delivery
+    // was: it stands whatever the model reads.
+    let grain = source_analysis::grain_warnings(&entity_type, &profile, &findings);
+    let analysed = if !settings.enabled {
+        source_analysis::baseline_only(&profile, grain, source_analysis::Skipped::Off)
+    } else if let Some(deployment) = deployment {
+        let model = settings
+            .model
+            .clone()
+            .unwrap_or_else(|| er_ai::anthropic::DEFAULT_MODEL.to_string());
+        source_analysis::analyse(&deployment, &model, &profile, grain).await
+    } else {
+        source_analysis::baseline_only(&profile, grain, source_analysis::Skipped::NoKey)
+    };
+    if let (Some(model), Some(usage)) = (&analysed.model, analysed.usage) {
+        source_analysis::meter(&client, &org_row.id, &d.id, model, usage).await;
+    }
+
+    let analysis = analysed.analysis;
+    let column = |c: er_ai::source_analysis::ColumnChoice| SourceAnalysisColumnOut {
+        column: c.column,
+        confidence: c.confidence,
+        reason: c.reason,
+        basis: c.basis.to_string(),
+    };
+    let out = SourceAnalysisOut {
+        source,
+        entity_type,
+        profile_run_id,
+        row_count: profile.row_count,
+        ai_status: analysed
+            .skipped
+            .map_or("answered", source_analysis::Skipped::status)
+            .to_string(),
+        ai_detail: analysed.skipped.map(source_analysis::Skipped::detail),
+        model: analysed.model,
+        record_key: analysis.record_key.into_iter().map(column).collect(),
+        updated_at: analysis.updated_at.into_iter().map(column).collect(),
+        mappings: analysis
+            .mappings
+            .into_iter()
+            .map(|m| SourceAnalysisMappingOut {
+                attribute: m.attribute,
+                column: m.column,
+                confidence: m.confidence,
+                reason: m.reason,
+                basis: m.basis.to_string(),
+            })
+            .collect(),
+        cleanup: analysis
+            .cleanup
+            .into_iter()
+            .map(|c| SourceAnalysisCleanupOut {
+                attribute: c.attribute,
+                rule: c.rule,
+                reason: c.reason,
+            })
+            .collect(),
+        grain: analysis
+            .grain
+            .into_iter()
+            .map(|g| SourceAnalysisGrainOut {
+                code: g.code.to_string(),
+                message: g.message,
+                evidence: g.evidence,
+                confidence: g.confidence,
+                basis: g.basis.to_string(),
+            })
+            .collect(),
+        findings,
+    };
+    (StatusCode::OK, Json(out)).into_response()
+}
+
+/// `POST …/config/explain`'s body.
+#[derive(Debug, Clone, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+struct ConfigExplainIn {
+    /// The block the rule is from: `blocking`, `comparisons`, `survivorship`,
+    /// `transforms`, `constraints`, `quality` or `thresholds`.
+    block: String,
+    /// The rule's YAML text — only this reaches the model, never the rest of
+    /// the config. 1 to 8000 characters.
+    rule: String,
+}
+
+/// `POST …/config/explain`: a rule in plain language.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+struct ConfigExplainOut {
+    block: String,
+    /// Two short paragraphs at most; null when the model abstained.
+    explanation: Option<String>,
+    /// Null, or why there is no explanation (`refused`, `truncated`,
+    /// `unusable`).
+    abstention: Option<String>,
+    model: String,
+}
+
+/// `POST …/config/draft`'s body.
+#[derive(Debug, Clone, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+struct ConfigDraftIn {
+    /// The change, in a sentence or two. 1 to 2000 characters.
+    instruction: String,
+}
+
+/// `POST …/config/draft` and `POST …/config/starter`: YAML for a person to
+/// review and store as a draft version, never published here.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+struct ConfigProposalOut {
+    /// Whether there is anything to store. False when the model left the
+    /// config unchanged — what it is asked to do with an ambiguous request —
+    /// and `summary` then says why.
+    drafted: bool,
+    /// For a draft, the whole updated document; for a starter, a fragment
+    /// holding `blocking`, `comparisons` and `thresholds` only. Null when not
+    /// drafted.
+    yaml: Option<String>,
+    summary: String,
+    model: String,
+}
+
+/// The org's AI switch and key for a config assistant, or the documented
+/// refusal: 409 with AI off, 503 with no key reaching the server.
+fn assistant_deployment(
+    state: &AppState,
+    settings: &pg::AiSettings,
+    headers: &axum::http::HeaderMap,
+) -> Result<(ai_review::Deployment, String), Box<axum::response::Response>> {
+    if !settings.enabled {
+        return Err(Box::new(detail_err(
+            StatusCode::CONFLICT,
+            "AI is switched off for this organization; an admin turns it on in the org's AI \
+             settings",
+        )));
+    }
+    let Some(deployment) = request_deployment(state, settings, headers) else {
+        return Err(Box::new(detail_err(
+            StatusCode::SERVICE_UNAVAILABLE,
+            if settings.own_key {
+                "this organization uses its own model key, which reaches the server only \
+                 through the web app; call this operation through the public API endpoint"
+            } else {
+                "no model key reaches the server on this deployment"
+            },
+        )));
+    };
+    let model = settings
+        .model
+        .clone()
+        .unwrap_or_else(|| er_ai::anthropic::DEFAULT_MODEL.to_string());
+    Ok((deployment, model))
+}
+
+/// Viewer+: explain one config rule in plain language
+/// (`POST /v1/orgs/{org}/datasets/{ds}/config/explain`, #1717).
+///
+/// Only the rule's text reaches the model, never the rest of the config. The
+/// answer says what the rule does to the data, what removing it would change,
+/// and one example — and says which part it is unsure of rather than guessing.
+/// Metered (`config_explain`).
+///
+/// 409 when AI is switched off; 503 when no model key reaches the server;
+/// 422 for an unknown block or an empty rule; 502 when the model could not be
+/// reached.
+async fn explain_config_rule(
+    principal: Principal,
+    State(state): State<AppState>,
+    Path((org, ds)): Path<(String, String)>,
+    headers: axum::http::HeaderMap,
+    Json(body): Json<ConfigExplainIn>,
+) -> impl IntoResponse {
+    if let Err(e) = guard(&principal, &org, Role::Viewer) {
+        return e.into_response();
+    }
+    let rule = body.rule.trim().to_string();
+    if rule.is_empty() || rule.chars().count() > 8_000 {
+        return detail_err(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "the rule must be 1 to 8000 characters",
+        );
+    }
+    let Some(request) = er_ai::config_assist::explain_request(&body.block, &rule) else {
+        return detail_err(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            format!(
+                "block must be one of {}",
+                er_ai::config_assist::EXPLAINABLE_BLOCKS.join(", ")
+            ),
+        );
+    };
+    let Some(dsn) = &state.dsn else {
+        return detail_err(
+            StatusCode::NOT_IMPLEMENTED,
+            "the assistants require Postgres",
+        );
+    };
+    let client = match connect_pg(dsn).await {
+        Ok(c) => c,
+        Err(r) => return *r,
+    };
+    let org_row = match org_or_404(&client, &org).await {
+        Ok(r) => r,
+        Err(r) => return *r,
+    };
+    let d = match dataset_or_404(&client, &org_row, &ds).await {
+        Ok(row) => row,
+        Err(r) => return *r,
+    };
+    let settings = match pg::ai_settings(&client, &org_row.id).await {
+        Ok(s) => s,
+        Err(e) => return pg_err(e),
+    };
+    let (deployment, model) = match assistant_deployment(&state, &settings, &headers) {
+        Ok(found) => found,
+        Err(response) => return *response,
+    };
+    let Ok(ai) = ai_review::client_with(
+        &deployment,
+        &model,
+        er_ai::config_assist::effort_for_explanation(),
+    ) else {
+        return detail_err(StatusCode::BAD_GATEWAY, "the model could not be reached");
+    };
+    let outcome = match er_ai::config_assist::ask(&ai, &request).await {
+        Ok(outcome) => outcome,
+        Err(e) => {
+            tracing::warn!(error = %errfmt::chain(&e), "the explanation call failed");
+            return detail_err(StatusCode::BAD_GATEWAY, "the model could not be reached");
+        }
+    };
+    let (out, usage, abstained) = match outcome {
+        er_ai::config_assist::Outcome::Answered {
+            json,
+            model: answered_by,
+            usage,
+        } => {
+            let explanation = er_ai::config_assist::parse_explanation(&json);
+            let abstained = explanation.is_none();
+            (
+                ConfigExplainOut {
+                    block: body.block.clone(),
+                    abstention: abstained.then(|| "unusable".to_string()),
+                    explanation,
+                    model: answered_by,
+                },
+                usage,
+                abstained,
+            )
+        }
+        er_ai::config_assist::Outcome::Abstained { why, usage } => (
+            ConfigExplainOut {
+                block: body.block.clone(),
+                explanation: None,
+                abstention: Some(why.to_string()),
+                model: model.clone(),
+            },
+            usage,
+            true,
+        ),
+    };
+    source_analysis::meter_request(
+        &client,
+        &org_row.id,
+        &d.id,
+        config_assist::PURPOSE_EXPLAIN,
+        &out.model,
+        (usage.input_tokens, usage.output_tokens, abstained),
+    )
+    .await;
+    (StatusCode::OK, Json(out)).into_response()
+}
+
+/// The dataset's published config text, or the documented refusal.
+async fn published_config_text(
+    client: &tokio_postgres::Client,
+    d: &pg::DatasetDetail,
+    ds: &str,
+) -> Result<String, Box<axum::response::Response>> {
+    let Some(version) = d.active_config_version else {
+        return Err(Box::new(detail_err(
+            StatusCode::CONFLICT,
+            format!("dataset '{ds}' has no published configuration yet"),
+        )));
+    };
+    match pg::get_config_version(client, &d.id, version).await {
+        Ok(Some(v)) => Ok(v.yaml),
+        Ok(None) => Err(Box::new(detail_err(
+            StatusCode::CONFLICT,
+            format!("dataset '{ds}' has no published configuration yet"),
+        ))),
+        Err(e) => Err(Box::new(pg_err(e))),
+    }
+}
+
+/// Admin+: draft a config change from a sentence
+/// (`POST /v1/orgs/{org}/datasets/{ds}/config/draft`, #1717).
+///
+/// The published config and the instruction reach the model, and it returns
+/// the whole updated document. That document is checked with the workspace's
+/// own config loader before it comes back, so a draft that would fail at
+/// publish is refused here, with the reason. **Nothing is stored or
+/// published**: store the YAML as a draft version (`POST …/config/versions`)
+/// and publish it once a person has read the diff. A request the model finds
+/// ambiguous comes back undrafted, with its reason. Metered (`config_author`).
+///
+/// 409 when AI is switched off or nothing is published yet; 503 when no model
+/// key reaches the server; 422 for an empty instruction; 502 when the model
+/// could not be reached or its draft does not load.
+async fn draft_config_change(
+    principal: Principal,
+    State(state): State<AppState>,
+    Path((org, ds)): Path<(String, String)>,
+    headers: axum::http::HeaderMap,
+    Json(body): Json<ConfigDraftIn>,
+) -> impl IntoResponse {
+    if let Err(e) = guard(&principal, &org, Role::Admin) {
+        return e.into_response();
+    }
+    let instruction = body.instruction.trim().to_string();
+    if instruction.is_empty() || instruction.chars().count() > 2_000 {
+        return detail_err(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "an instruction of 1 to 2000 characters is required",
+        );
+    }
+    let Some(dsn) = &state.dsn else {
+        return detail_err(
+            StatusCode::NOT_IMPLEMENTED,
+            "the assistants require Postgres",
+        );
+    };
+    let client = match connect_pg(dsn).await {
+        Ok(c) => c,
+        Err(r) => return *r,
+    };
+    let org_row = match org_or_404(&client, &org).await {
+        Ok(r) => r,
+        Err(r) => return *r,
+    };
+    let d = match dataset_or_404(&client, &org_row, &ds).await {
+        Ok(row) => row,
+        Err(r) => return *r,
+    };
+    let settings = match pg::ai_settings(&client, &org_row.id).await {
+        Ok(s) => s,
+        Err(e) => return pg_err(e),
+    };
+    let (deployment, model) = match assistant_deployment(&state, &settings, &headers) {
+        Ok(found) => found,
+        Err(response) => return *response,
+    };
+    let current = match published_config_text(&client, &d, &ds).await {
+        Ok(text) => text,
+        Err(response) => return *response,
+    };
+    let request = er_ai::config_assist::author_request(&current, &instruction);
+    let Ok(ai) = ai_review::client_with(
+        &deployment,
+        &model,
+        er_ai::config_assist::effort_for_authoring(),
+    ) else {
+        return detail_err(StatusCode::BAD_GATEWAY, "the model could not be reached");
+    };
+    let outcome = match er_ai::config_assist::ask(&ai, &request).await {
+        Ok(outcome) => outcome,
+        Err(e) => {
+            tracing::warn!(error = %errfmt::chain(&e), "the drafting call failed");
+            return detail_err(StatusCode::BAD_GATEWAY, "the model could not be reached");
+        }
+    };
+    let (json, answered_by, usage) = match outcome {
+        er_ai::config_assist::Outcome::Answered { json, model, usage } => (json, model, usage),
+        er_ai::config_assist::Outcome::Abstained { why, usage } => {
+            source_analysis::meter_request(
+                &client,
+                &org_row.id,
+                &d.id,
+                config_assist::PURPOSE_AUTHOR,
+                &model,
+                (usage.input_tokens, usage.output_tokens, true),
+            )
+            .await;
+            return detail_err(
+                StatusCode::BAD_GATEWAY,
+                format!("the model did not return a usable configuration ({why})"),
+            );
+        }
+    };
+    let parsed = er_ai::config_assist::parse_yaml_and_summary(&json);
+    source_analysis::meter_request(
+        &client,
+        &org_row.id,
+        &d.id,
+        config_assist::PURPOSE_AUTHOR,
+        &answered_by,
+        (usage.input_tokens, usage.output_tokens, parsed.is_none()),
+    )
+    .await;
+    let Some((yaml, summary)) = parsed else {
+        return detail_err(
+            StatusCode::BAD_GATEWAY,
+            "the model did not return a usable configuration: the reply carried no yaml",
+        );
+    };
+    match config_assist::check_draft(&yaml, &current) {
+        Ok(config_assist::Drafted::Changed) => (
+            StatusCode::OK,
+            Json(ConfigProposalOut {
+                drafted: true,
+                yaml: Some(yaml),
+                summary,
+                model: answered_by,
+            }),
+        )
+            .into_response(),
+        Ok(config_assist::Drafted::Unchanged) => (
+            StatusCode::OK,
+            Json(ConfigProposalOut {
+                drafted: false,
+                yaml: None,
+                summary: if summary.is_empty() {
+                    "the configuration was left unchanged".to_string()
+                } else {
+                    summary
+                },
+                model: answered_by,
+            }),
+        )
+            .into_response(),
+        Err(reason) => detail_err(
+            StatusCode::BAD_GATEWAY,
+            format!("the model did not return a usable configuration: {reason}"),
+        ),
+    }
+}
+
+/// Admin+: propose a starting matching config for the dataset's mapped
+/// attributes (`POST /v1/orgs/{org}/datasets/{ds}/config/starter`, #1717).
+///
+/// Only the attribute NAMES the sources map reach the model — no values, no
+/// counts. The answer is a fragment of `blocking`, `comparisons` and
+/// `thresholds` only, checked to name only mapped attributes. **Nothing is
+/// stored**: merge it into a draft and publish once read. Metered
+/// (`config_author`).
+///
+/// 409 when AI is switched off or nothing is published yet; 503 when no model
+/// key reaches the server; 422 when the sources map no attributes yet; 502
+/// when the model could not be reached or its fragment is not usable.
+async fn propose_starter_config(
+    principal: Principal,
+    State(state): State<AppState>,
+    Path((org, ds)): Path<(String, String)>,
+    headers: axum::http::HeaderMap,
+) -> impl IntoResponse {
+    if let Err(e) = guard(&principal, &org, Role::Admin) {
+        return e.into_response();
+    }
+    let Some(dsn) = &state.dsn else {
+        return detail_err(
+            StatusCode::NOT_IMPLEMENTED,
+            "the assistants require Postgres",
+        );
+    };
+    let client = match connect_pg(dsn).await {
+        Ok(c) => c,
+        Err(r) => return *r,
+    };
+    let org_row = match org_or_404(&client, &org).await {
+        Ok(r) => r,
+        Err(r) => return *r,
+    };
+    let d = match dataset_or_404(&client, &org_row, &ds).await {
+        Ok(row) => row,
+        Err(r) => return *r,
+    };
+    let settings = match pg::ai_settings(&client, &org_row.id).await {
+        Ok(s) => s,
+        Err(e) => return pg_err(e),
+    };
+    let (deployment, model) = match assistant_deployment(&state, &settings, &headers) {
+        Ok(found) => found,
+        Err(response) => return *response,
+    };
+    let current = match published_config_text(&client, &d, &ds).await {
+        Ok(text) => text,
+        Err(response) => return *response,
+    };
+    let attributes = match load_config_str(&current) {
+        Ok(config) => config_assist::mapped_attributes(&config),
+        Err(_) => Vec::new(),
+    };
+    if attributes.is_empty() {
+        return detail_err(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "this dataset's sources map no attributes yet — add a source first",
+        );
+    }
+    let request = er_ai::config_assist::starter_request(&d.entity_type, &attributes);
+    let Ok(ai) = ai_review::client_with(
+        &deployment,
+        &model,
+        er_ai::config_assist::effort_for_authoring(),
+    ) else {
+        return detail_err(StatusCode::BAD_GATEWAY, "the model could not be reached");
+    };
+    let outcome = match er_ai::config_assist::ask(&ai, &request).await {
+        Ok(outcome) => outcome,
+        Err(e) => {
+            tracing::warn!(error = %errfmt::chain(&e), "the starter call failed");
+            return detail_err(StatusCode::BAD_GATEWAY, "the model could not be reached");
+        }
+    };
+    let (json, answered_by, usage) = match outcome {
+        er_ai::config_assist::Outcome::Answered { json, model, usage } => (json, model, usage),
+        er_ai::config_assist::Outcome::Abstained { why, usage } => {
+            source_analysis::meter_request(
+                &client,
+                &org_row.id,
+                &d.id,
+                config_assist::PURPOSE_AUTHOR,
+                &model,
+                (usage.input_tokens, usage.output_tokens, true),
+            )
+            .await;
+            return detail_err(
+                StatusCode::BAD_GATEWAY,
+                format!("the model did not return a usable starter ({why})"),
+            );
+        }
+    };
+    let parsed = er_ai::config_assist::parse_yaml_and_summary(&json);
+    source_analysis::meter_request(
+        &client,
+        &org_row.id,
+        &d.id,
+        config_assist::PURPOSE_AUTHOR,
+        &answered_by,
+        (usage.input_tokens, usage.output_tokens, parsed.is_none()),
+    )
+    .await;
+    let Some((yaml, summary)) = parsed else {
+        return detail_err(
+            StatusCode::BAD_GATEWAY,
+            "the model did not return a usable starter: the reply carried no yaml",
+        );
+    };
+    match config_assist::check_starter(&yaml, &attributes) {
+        Ok(()) => (
+            StatusCode::OK,
+            Json(ConfigProposalOut {
+                drafted: true,
+                yaml: Some(yaml),
+                summary,
+                model: answered_by,
+            }),
+        )
+            .into_response(),
+        Err(reason) => detail_err(
+            StatusCode::BAD_GATEWAY,
+            format!("the model did not return a usable starter: {reason}"),
+        ),
+    }
+}
+
+/// `POST …/profile/explain`'s body: which profile to narrate.
+#[derive(Debug, Clone, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+struct ProfileNarrativeIn {
+    /// The corpus stage: `raw`, `standardized` or `golden`.
+    subject: String,
+    /// The source system; required for `raw`.
+    source: Option<String>,
+    /// Profile tier, 1 or 2.
+    tier: i64,
+}
+
+/// `POST …/profile/explain`: a short briefing on a profiled corpus.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+struct ProfileNarrativeOut {
+    /// At most four short paragraphs of prose; null when the model abstained.
+    summary: Option<String>,
+    /// Draft blocking suggestions the model offered, one per entry, for a
+    /// person to review; empty when it offered none.
+    blocking: Vec<String>,
+    /// Null, or why there is no narrative (`refused`, `truncated`,
+    /// `unusable`).
+    abstention: Option<String>,
+    model: String,
+}
+
+/// Viewer+: narrate a corpus stage's latest profile
+/// (`POST /v1/orgs/{org}/datasets/{ds}/profile/explain`, #1718).
+///
+/// What reaches the model is the profile's STATISTICS — counts, rates,
+/// lengths, the top value's share, findings and candidate-key costs — read
+/// with values redacted and reduced to an allowlist, so no value can reach the
+/// prompt. The answer explains what will hurt matching and what to do, and
+/// may offer draft blocking rules. Nothing is changed. Metered
+/// (`profile_narrative`).
+///
+/// 409 when AI is switched off or nothing has profiled the corpus yet; 503
+/// when no model key reaches the server; 422 for an unknown subject or tier;
+/// 502 when the model could not be reached.
+async fn narrate_profile(
+    principal: Principal,
+    State(state): State<AppState>,
+    Path((org, ds)): Path<(String, String)>,
+    headers: axum::http::HeaderMap,
+    Json(body): Json<ProfileNarrativeIn>,
+) -> impl IntoResponse {
+    if let Err(e) = guard(&principal, &org, Role::Viewer) {
+        return e.into_response();
+    }
+    let request = match crate::profile_params::ProfileRequest::from_params(&json!({
+        "subject": body.subject,
+        "source": body.source,
+        "tier": body.tier,
+    })) {
+        Ok(r) => r,
+        Err(message) => return detail_err(StatusCode::UNPROCESSABLE_ENTITY, message),
+    };
+    let Some(dsn) = &state.dsn else {
+        return detail_err(
+            StatusCode::NOT_IMPLEMENTED,
+            "the narrative requires Postgres",
+        );
+    };
+    let client = match connect_pg(dsn).await {
+        Ok(c) => c,
+        Err(r) => return *r,
+    };
+    let org_row = match org_or_404(&client, &org).await {
+        Ok(r) => r,
+        Err(r) => return *r,
+    };
+    let d = match dataset_or_404(&client, &org_row, &ds).await {
+        Ok(row) => row,
+        Err(r) => return *r,
+    };
+    let settings = match pg::ai_settings(&client, &org_row.id).await {
+        Ok(s) => s,
+        Err(e) => return pg_err(e),
+    };
+    let (deployment, model) = match assistant_deployment(&state, &settings, &headers) {
+        Ok(found) => found,
+        Err(response) => return *response,
+    };
+    let read = with_dataset_lake(d.clone(), move |session, _dataset| {
+        let (snapshot, _) = read::page_start(session, None).map_err(|e| match e {
+            read::PageStartError::BadCursor => "invalid cursor".to_string(),
+            read::PageStartError::Lake(e) => e,
+        })?;
+        let source_system = request
+            .source
+            .clone()
+            .unwrap_or_else(|| er_cli::profile::NO_SOURCE.to_string());
+        // Values redacted whatever the caller's role: the narrative is built
+        // from statistics, and a value that is never read cannot be sent.
+        read::profile(
+            session,
+            snapshot,
+            request.subject.as_str(),
+            &source_system,
+            request.tier,
+            false,
+        )
+    })
+    .await;
+    let report = match read {
+        Ok(Ok(read::Profile::Report(report))) => report,
+        Ok(Ok(read::Profile::NotYet(_))) => {
+            return detail_err(
+                StatusCode::CONFLICT,
+                "nothing has profiled this corpus yet; profile it first",
+            );
+        }
+        Ok(Err(e)) => {
+            return detail_err(StatusCode::SERVICE_UNAVAILABLE, format!("lake read: {e}"));
+        }
+        Err(response) => return *response,
+    };
+    let narratable = profile_narrative::narratable(&report);
+    let Ok(ai) = ai_review::client(&deployment, &model) else {
+        return detail_err(StatusCode::BAD_GATEWAY, "the model could not be reached");
+    };
+    let outcome = match er_ai::ask::ask(&ai, &er_ai::narrate::request(&narratable)).await {
+        Ok(outcome) => outcome,
+        Err(e) => {
+            tracing::warn!(error = %errfmt::chain(&e), "the narrative call failed");
+            return detail_err(StatusCode::BAD_GATEWAY, "the model could not be reached");
+        }
+    };
+    let (out, usage, abstained) = match outcome {
+        er_ai::ask::Outcome::Answered {
+            json,
+            model: answered_by,
+            usage,
+        } => match er_ai::narrate::parse_narrative(&json) {
+            Some(narrative) => (
+                ProfileNarrativeOut {
+                    summary: Some(narrative.summary),
+                    blocking: narrative.blocking,
+                    abstention: None,
+                    model: answered_by,
+                },
+                usage,
+                false,
+            ),
+            None => (
+                ProfileNarrativeOut {
+                    summary: None,
+                    blocking: Vec::new(),
+                    abstention: Some("unusable".to_string()),
+                    model: answered_by,
+                },
+                usage,
+                true,
+            ),
+        },
+        er_ai::ask::Outcome::Abstained { why, usage } => (
+            ProfileNarrativeOut {
+                summary: None,
+                blocking: Vec::new(),
+                abstention: Some(why.to_string()),
+                model: model.clone(),
+            },
+            usage,
+            true,
+        ),
+    };
+    source_analysis::meter_request(
+        &client,
+        &org_row.id,
+        &d.id,
+        profile_narrative::PURPOSE,
+        &out.model,
+        (usage.input_tokens, usage.output_tokens, abstained),
+    )
+    .await;
+    (StatusCode::OK, Json(out)).into_response()
+}
+
+/// One enrichment suggestion.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+struct EnrichSuggestionOut {
+    /// The golden field: one of the fields `override_field` accepts.
+    field: String,
+    /// The proposed value; never empty and never the current one.
+    value: String,
+    reason: String,
+}
+
+/// `POST …/golden-records/{entity_id}/enrich`: proposed fills and
+/// normalizations for one golden record. Nothing is applied.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+struct EnrichOut {
+    suggestions: Vec<EnrichSuggestionOut>,
+    /// True when the model declined; `suggestions` is then empty.
+    refused: bool,
+    model: String,
+}
+
+/// Steward+: propose fills and normalizations for one golden record
+/// (`POST /v1/orgs/{org}/datasets/{ds}/golden-records/{entity_id}/enrich`,
+/// #1718).
+///
+/// The model sees exactly that record's enrichable fields — names, email,
+/// phone, birth date and address parts — and nothing else, and is told to
+/// treat them as data and never to invent an identifier. A suggestion for any
+/// other field, an empty value or the current one is dropped. **Nothing is
+/// applied**: apply an accepted one with `POST …/golden-records/{id}/override`
+/// or a mass update. Metered (`enrich`).
+///
+/// 409 when AI is switched off; 503 when no model key reaches the server; 404
+/// for an unknown entity; 502 when the model could not be reached or its
+/// answer is unreadable.
+async fn enrich_golden_record(
+    principal: Principal,
+    State(state): State<AppState>,
+    Path((org, ds, entity_id)): Path<(String, String, String)>,
+    headers: axum::http::HeaderMap,
+) -> impl IntoResponse {
+    if let Err(e) = guard(&principal, &org, Role::Steward) {
+        return e.into_response();
+    }
+    let Some(dsn) = &state.dsn else {
+        return detail_err(StatusCode::NOT_IMPLEMENTED, "enrichment requires Postgres");
+    };
+    let client = match connect_pg(dsn).await {
+        Ok(c) => c,
+        Err(r) => return *r,
+    };
+    let org_row = match org_or_404(&client, &org).await {
+        Ok(r) => r,
+        Err(r) => return *r,
+    };
+    let d = match dataset_or_404(&client, &org_row, &ds).await {
+        Ok(row) => row,
+        Err(r) => return *r,
+    };
+    let settings = match pg::ai_settings(&client, &org_row.id).await {
+        Ok(s) => s,
+        Err(e) => return pg_err(e),
+    };
+    let (deployment, model) = match assistant_deployment(&state, &settings, &headers) {
+        Ok(found) => found,
+        Err(response) => return *response,
+    };
+    let wanted = entity_id.clone();
+    let read = with_dataset_lake(d.clone(), move |session, dataset| {
+        let entity_type = match dataset.entity_type.as_str() {
+            "account" => er_config::EntityType::Account,
+            _ => er_config::EntityType::Person,
+        };
+        let snapshot = read::latest_snapshot(session)?;
+        let detail = read::entity_detail(session, entity_type, snapshot, &wanted)?;
+        Ok::<_, String>(detail.map(|found| {
+            serde_json::to_value(read::GoldenDetail::from(found))
+                .ok()
+                .and_then(|detail| detail.get("golden").and_then(Value::as_object).cloned())
+                .unwrap_or_default()
+        }))
+    })
+    .await;
+    let golden = match read {
+        Ok(Ok(Some(golden))) => golden,
+        Ok(Ok(None)) => {
+            return detail_err(StatusCode::NOT_FOUND, format!("no entity '{entity_id}'"));
+        }
+        Ok(Err(e)) => {
+            return detail_err(StatusCode::SERVICE_UNAVAILABLE, format!("lake read: {e}"));
+        }
+        Err(response) => return *response,
+    };
+    let Ok(ai) = ai_review::client(&deployment, &model) else {
+        return detail_err(StatusCode::BAD_GATEWAY, "the model could not be reached");
+    };
+    let outcome = match er_ai::ask::ask(&ai, &er_ai::enrich::request(&golden)).await {
+        Ok(outcome) => outcome,
+        Err(e) => {
+            tracing::warn!(error = %errfmt::chain(&e), "the enrichment call failed");
+            return detail_err(StatusCode::BAD_GATEWAY, "the model could not be reached");
+        }
+    };
+    // Metered as soon as the call returns, refusals included: a refusal
+    // consumed tokens.
+    let (answer, answered_by, usage, refused) = match outcome {
+        er_ai::ask::Outcome::Answered {
+            json,
+            model: answered_by,
+            usage,
+        } => (Some(json), answered_by, usage, false),
+        er_ai::ask::Outcome::Abstained { usage, .. } => (None, model.clone(), usage, true),
+    };
+    let suggestions = answer
+        .as_ref()
+        .map(|json| er_ai::enrich::parse_suggestions(json, &golden));
+    source_analysis::meter_request(
+        &client,
+        &org_row.id,
+        &d.id,
+        enrich_purpose(),
+        &answered_by,
+        (
+            usage.input_tokens,
+            usage.output_tokens,
+            refused || matches!(suggestions, Some(None)),
+        ),
+    )
+    .await;
+    let suggestions = match suggestions {
+        None => Vec::new(),
+        Some(Some(found)) => found,
+        Some(None) => {
+            return detail_err(
+                StatusCode::BAD_GATEWAY,
+                "the enrichment model returned an unreadable response",
+            );
+        }
+    };
+    (
+        StatusCode::OK,
+        Json(EnrichOut {
+            suggestions: suggestions
+                .into_iter()
+                .map(|s| EnrichSuggestionOut {
+                    field: s.field,
+                    value: s.value,
+                    reason: s.reason,
+                })
+                .collect(),
+            refused,
+            model: answered_by,
+        }),
+    )
+        .into_response()
+}
+
+/// The metering purpose of an enrichment.
+const fn enrich_purpose() -> &'static str {
+    "enrich"
+}
+
+/// `POST …/survivorship/suggest`'s body.
+#[derive(Debug, Clone, Default, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+struct SurvivorshipSuggestIn {
+    /// A draft config document whose chains and source ranks are the ones to
+    /// improve on — the draft open in the survivorship editor. Omitted, the
+    /// dataset's active config is.
+    #[serde(default)]
+    yaml: Option<String>,
+}
+
+/// One golden attribute's suggested chain.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+struct SurvivorshipRuleOut {
+    /// The survivorship token (`email`, `address`, a group's token).
+    attribute: String,
+    /// The chain as configured, without the terminal `record_key ASC`.
+    current: Vec<String>,
+    /// The chain suggested, in the config's own words; the loader appends the
+    /// terminal tiebreak.
+    suggested: Vec<String>,
+    /// 0–1.
+    confidence: f64,
+    reason: String,
+    /// `profile` when the statistics alone support it; `model` when the model
+    /// added or confirmed it.
+    basis: String,
+}
+
+/// One source's place in the suggested trust order.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+struct SurvivorshipRankOut {
+    source: String,
+    /// The suggested `priority_rank`; 1 is most trusted.
+    rank: i64,
+    /// Its `priority_rank` now.
+    current_rank: Option<i64>,
+}
+
+/// The suggested source trust order.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+struct SurvivorshipTrustOut {
+    /// Every source, most trusted first.
+    order: Vec<SurvivorshipRankOut>,
+    reason: String,
+    /// `profile` or `model`.
+    basis: String,
+}
+
+/// One source's statistics for one attribute — what the suggestion read.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+struct SurvivorshipStatOut {
+    attribute: String,
+    source: String,
+    records: i64,
+    /// 0–1.
+    fill_rate: f64,
+    /// 0–1; null for an attribute with no validity flag.
+    valid_rate: Option<f64>,
+    /// Entities where this source and another both carry the attribute.
+    shared_entities: i64,
+    /// 0–1: of those, how often this source's value equals another source's.
+    agreement: Option<f64>,
+}
+
+/// One attribute's disagreement statistics.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+struct SurvivorshipContestOut {
+    attribute: String,
+    /// Entities whose sources carry two or more different values.
+    contested_entities: i64,
+    /// 0–1: how often the most recent record carries the value most sources
+    /// agree on; null when no entity has such a value.
+    newest_agrees: Option<f64>,
+}
+
+/// `POST …/survivorship/suggest`: a suggestion, never applied.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+struct SurvivorshipSuggestOut {
+    /// The lake snapshot the statistics were read at.
+    snapshot: i64,
+    /// `answered` when the model's reading is merged in; otherwise why not —
+    /// `off`, `no_key`, `abstained` or `failed` — and the suggestion is the
+    /// statistics' alone.
+    ai_status: String,
+    /// One sentence saying why there is no model reading; null when there is.
+    ai_detail: Option<String>,
+    /// The model asked; null when none was.
+    model: Option<String>,
+    /// Only the attributes worth changing; empty when nothing is.
+    rules: Vec<SurvivorshipRuleOut>,
+    /// Null when the trust order should stay as it is.
+    trust: Option<SurvivorshipTrustOut>,
+    contests: Vec<SurvivorshipContestOut>,
+    statistics: Vec<SurvivorshipStatOut>,
+}
+
+/// Steward+: suggest survivorship rules and a source trust order from each
+/// source's field quality
+/// (`POST /v1/orgs/{org}/datasets/{ds}/survivorship/suggest`, #1617).
+///
+/// Body: an optional draft `yaml` to improve on (default: the active config).
+/// The statistics — per source and golden attribute, fill, validity and
+/// agreement with the other sources; per attribute, how often the newest
+/// record carries the agreed value — are read from the lake at one snapshot.
+/// **Only statistics reach the model**, and only when the org's AI switch is on
+/// and a key reaches er-server; the statistics' suggestion always comes back,
+/// and `ai_status` says which. An abstention is the statistics' suggestion
+/// with the reason, never a guess. Metered (`survivorship_suggest`).
+///
+/// **It never applies anything.** Apply what you accept to a draft and send it
+/// to `POST …/survivorship/preview` to see what it does to real golden records.
+///
+/// 409 when the dataset has no active config or has resolved nothing yet; 422
+/// for a draft that does not load.
+async fn suggest_survivorship(
+    principal: Principal,
+    State(state): State<AppState>,
+    Path((org, ds)): Path<(String, String)>,
+    headers: axum::http::HeaderMap,
+    Json(body): Json<SurvivorshipSuggestIn>,
+) -> impl IntoResponse {
+    if let Err(e) = guard(&principal, &org, Role::Steward) {
+        return e.into_response();
+    }
+    let Some(dsn) = &state.dsn else {
+        return detail_err(
+            StatusCode::NOT_IMPLEMENTED,
+            "survivorship suggestions require Postgres",
+        );
+    };
+    let client = match connect_pg(dsn).await {
+        Ok(c) => c,
+        Err(r) => return *r,
+    };
+    let org_row = match org_or_404(&client, &org).await {
+        Ok(r) => r,
+        Err(r) => return *r,
+    };
+    let d = match dataset_or_404(&client, &org_row, &ds).await {
+        Ok(row) => row,
+        Err(r) => return *r,
+    };
+    if let Err(r) = refuse_unless_active_dataset(&org_row, &d, "survivorship suggestions") {
+        return *r;
+    }
+    let yaml = if let Some(yaml) = body.yaml {
+        yaml
+    } else {
+        let Some(version) = d.active_config_version else {
+            return detail_err(
+                StatusCode::CONFLICT,
+                format!("dataset '{ds}' has no active config to suggest survivorship for"),
+            );
+        };
+        match pg::get_config_version(&client, &d.id, version).await {
+            Ok(Some(v)) => v.yaml,
+            Ok(None) => {
+                return detail_err(
+                    StatusCode::CONFLICT,
+                    format!("dataset '{ds}' has no active config to suggest survivorship for"),
+                );
+            }
+            Err(e) => return pg_err(e),
+        }
+    };
+    let config = match load_config_str(&yaml) {
+        Ok(c) => c,
+        Err(e) => {
+            return detail_err(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                format!("the config does not load: {}", errfmt::chain(&e)),
+            );
+        }
+    };
+    let account = d.entity_type == "account";
+    let lake_config = config.clone();
+    let read = with_dataset_lake(d.clone(), move |session, _dataset| {
+        let snapshot = match read::page_start(session, None) {
+            Ok((snap, _)) => snap,
+            Err(read::PageStartError::BadCursor) => {
+                return Err(Box::new(detail_err(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    "invalid cursor",
+                )));
+            }
+            Err(read::PageStartError::Lake(e)) => {
+                return Err(Box::new(detail_err(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    format!("lake: {e}"),
+                )));
+            }
+        };
+        match er_cli::survivorship_stats::survivorship_stats(
+            session,
+            snapshot,
+            &lake_config,
+            account,
+        ) {
+            Ok(Some(measured)) => Ok(measured),
+            Ok(None) => Err(Box::new(detail_err(
+                StatusCode::CONFLICT,
+                "this dataset has resolved nothing yet: run it first, so there are golden \
+                 records whose sources can be compared",
+            ))),
+            Err(e) => Err(Box::new(detail_err(
+                StatusCode::SERVICE_UNAVAILABLE,
+                format!("lake read: {e:#}"),
+            ))),
+        }
+    })
+    .await;
+    let measured = match read {
+        Ok(Ok(measured)) => measured,
+        Ok(Err(response)) | Err(response) => return *response,
+    };
+    let profile = survivorship_suggest::profile(&config, account, &measured);
+
+    let settings = match pg::ai_settings(&client, &org_row.id).await {
+        Ok(s) => s,
+        Err(e) => return pg_err(e),
+    };
+    let deployment = request_deployment(&state, &settings, &headers);
+    let suggested = if !settings.enabled {
+        survivorship_suggest::baseline_only(&profile, source_analysis::Skipped::Off)
+    } else if let Some(deployment) = deployment {
+        let model = settings
+            .model
+            .clone()
+            .unwrap_or_else(|| er_ai::anthropic::DEFAULT_MODEL.to_string());
+        survivorship_suggest::suggest(&deployment, &model, &profile).await
+    } else {
+        survivorship_suggest::baseline_only(&profile, source_analysis::Skipped::NoKey)
+    };
+    if let (Some(model), Some(usage)) = (&suggested.model, suggested.usage) {
+        survivorship_suggest::meter(&client, &org_row.id, &d.id, model, usage).await;
+    }
+
+    let suggestion = suggested.suggestion;
+    let out = SurvivorshipSuggestOut {
+        snapshot: measured.snapshot,
+        ai_status: suggested
+            .skipped
+            .map_or("answered", source_analysis::Skipped::status)
+            .to_string(),
+        ai_detail: suggested
+            .skipped
+            .map(|s| s.detail_for(survivorship_suggest::ALONE)),
+        model: suggested.model,
+        rules: suggestion
+            .rules
+            .into_iter()
+            .map(|r| SurvivorshipRuleOut {
+                attribute: r.attribute,
+                current: r.current,
+                suggested: r.suggested,
+                confidence: r.confidence,
+                reason: r.reason,
+                basis: r.basis.to_string(),
+            })
+            .collect(),
+        trust: suggestion.trust.map(|t| SurvivorshipTrustOut {
+            order: t
+                .order
+                .into_iter()
+                .map(|r| SurvivorshipRankOut {
+                    source: r.source,
+                    rank: r.rank,
+                    current_rank: r.current_rank,
+                })
+                .collect(),
+            reason: t.reason,
+            basis: t.basis.to_string(),
+        }),
+        contests: profile
+            .contests
+            .iter()
+            .map(|c| SurvivorshipContestOut {
+                attribute: c.attribute.clone(),
+                contested_entities: c.contested_entities,
+                newest_agrees: c.newest_agrees,
+            })
+            .collect(),
+        statistics: profile
+            .stats
+            .iter()
+            .map(|s| SurvivorshipStatOut {
+                attribute: s.attribute.clone(),
+                source: s.source.clone(),
+                records: s.records,
+                fill_rate: s.fill_rate,
+                valid_rate: s.valid_rate,
+                shared_entities: s.shared_entities,
+                agreement: s.agreement,
+            })
+            .collect(),
+    };
+    (StatusCode::OK, Json(out)).into_response()
+}
+
 #[derive(Deserialize)]
 struct BulkResolveItem {
     review_id: String,
@@ -17373,6 +23688,11 @@ fn build_routes(state: AppState) -> Router {
         // (matchit forbids a param+literal in one segment, as with job cancel).
         .route("/v1/orgs/{org}/usage", get(org_usage))
         .route(
+            "/v1/orgs/{org}/ai-settings",
+            get(get_ai_settings).put(set_ai_settings),
+        )
+        .route("/v1/orgs/{org}/ai-usage", get(ai_usage))
+        .route(
             "/v1/orgs/{org}/allowance",
             axum::routing::patch(set_allowance),
         )
@@ -17486,7 +23806,15 @@ fn build_routes(state: AppState) -> Router {
             "/v1/orgs/{org}/datasets/{ds}/config/validate",
             post(validate_config),
         )
+        .route(
+            "/v1/orgs/{org}/datasets/{ds}/survivorship/preview",
+            post(survivorship_preview),
+        )
         .route("/v1/orgs/{org}/datasets/{ds}/config", get(active_config))
+        .route(
+            "/v1/orgs/{org}/datasets/{ds}/transforms/preview",
+            post(transform_preview),
+        )
         .route(
             "/v1/orgs/{org}/datasets/{ds}/lexicon",
             get(get_lexicon).put(put_lexicon),
@@ -17510,6 +23838,10 @@ fn build_routes(state: AppState) -> Router {
         )
         .route("/v1/orgs/{org}/datasets/{ds}/metrics", get(org_metrics))
         .route(
+            "/v1/orgs/{org}/datasets/{ds}/distributions",
+            get(distributions),
+        )
+        .route(
             "/v1/orgs/{org}/datasets/{ds}/data-quality",
             get(org_data_quality),
         )
@@ -17532,7 +23864,10 @@ fn build_routes(state: AppState) -> Router {
         .route(
             "/v1/orgs/{org}/datasets/{ds}/resolve",
             post(resolve_record)
-                .layer(axum::extract::DefaultBodyLimit::max(RESOLVE_MAX_BODY_BYTES)),
+                .layer::<_, std::convert::Infallible>(axum::extract::DefaultBodyLimit::max(
+                    RESOLVE_MAX_BODY_BYTES,
+                ))
+                .layer(Extension(ReuseKeyAuth)),
         )
         .route(
             "/v1/orgs/{org}/datasets/{ds}/records/ingest",
@@ -17540,6 +23875,50 @@ fn build_routes(state: AppState) -> Router {
         )
         .route("/v1/orgs/{org}/datasets/{ds}/records", get(records_by_key))
         .route("/v1/orgs/{org}/datasets/{ds}/reviews", get(reviews_list))
+        .route(
+            "/v1/orgs/{org}/datasets/{ds}/ai-review",
+            post(start_ai_review),
+        )
+        .route(
+            "/v1/orgs/{org}/datasets/{ds}/ai-adjudications",
+            get(ai_adjudications_list),
+        )
+        .route(
+            "/v1/orgs/{org}/datasets/{ds}/reviews/{review_id}/undo-ai",
+            post(undo_ai_decision),
+        )
+        .route(
+            "/v1/orgs/{org}/datasets/{ds}/reviews/{review_id}/recommend",
+            post(recommend_review),
+        )
+        .route(
+            "/v1/orgs/{org}/datasets/{ds}/source-analysis",
+            post(analyse_source),
+        )
+        .route(
+            "/v1/orgs/{org}/datasets/{ds}/config/explain",
+            post(explain_config_rule),
+        )
+        .route(
+            "/v1/orgs/{org}/datasets/{ds}/config/draft",
+            post(draft_config_change),
+        )
+        .route(
+            "/v1/orgs/{org}/datasets/{ds}/config/starter",
+            post(propose_starter_config),
+        )
+        .route(
+            "/v1/orgs/{org}/datasets/{ds}/profile/explain",
+            post(narrate_profile),
+        )
+        .route(
+            "/v1/orgs/{org}/datasets/{ds}/golden-records/{entity_id}/enrich",
+            post(enrich_golden_record),
+        )
+        .route(
+            "/v1/orgs/{org}/datasets/{ds}/survivorship/suggest",
+            post(suggest_survivorship),
+        )
         .route(
             "/v1/orgs/{org}/datasets/{ds}/reviews/bulk-resolve",
             post(bulk_resolve_reviews),
@@ -17800,7 +24179,11 @@ fn build_routes(state: AppState) -> Router {
         )
         .route(
             "/v1/orgs/{org}/connections",
-            get(salesforce_connections_index).post(create_salesforce_connection),
+            get(connections_index).post(create_connection),
+        )
+        .route(
+            "/v1/orgs/{org}/connections/aws-principal",
+            get(connections_aws_principal),
         )
         .route(
             "/v1/orgs/{org}/connections/{connection_id}/writeback-authorization",
@@ -17813,8 +24196,28 @@ fn build_routes(state: AppState) -> Router {
             post(complete_writeback_authorization),
         )
         .route(
+            "/v1/orgs/{org}/connections/{connection_id}/test",
+            post(test_connection),
+        )
+        .route(
             "/v1/orgs/{org}/connections/{connection_id}",
-            axum::routing::delete(delete_salesforce_connection),
+            get(connection_detail)
+                .patch(patch_connection)
+                .delete(delete_connection),
+        )
+        .route(
+            "/v1/orgs/{org}/datasets/{ds}/bindings",
+            get(bindings_index).post(create_binding),
+        )
+        .route(
+            "/v1/orgs/{org}/datasets/{ds}/bindings/{binding_id}",
+            get(binding_detail)
+                .patch(patch_binding)
+                .delete(delete_binding),
+        )
+        .route(
+            "/v1/orgs/{org}/datasets/{ds}/bindings/{binding_id}/deliveries",
+            get(binding_deliveries).post(create_delivery),
         )
         .route(
             "/v1/orgs/{org}/datasets/{ds}/extract",
@@ -17935,6 +24338,16 @@ pub async fn state_from_env() -> AppState {
     state
         .with_mail(mail::Mailer::from_env().await)
         .with_provision(provision::Profile::from_env())
+        .with_anthropic(ai_review::Deployment::from_env())
+        .with_aws_principal({
+            let principal = connections::AwsPrincipal::from_env_value(
+                std::env::var(connections::AWS_PRINCIPAL_ENV).ok().as_deref(),
+            );
+            if let Err(why) = &principal {
+                tracing::error!(reason = %why, "the AWS principal is misconfigured; S3 connections will report it");
+            }
+            principal
+        })
         .with_salesforce_redirects(
             std::env::var("ER_SF_OAUTH_REDIRECT_URIS")
                 .unwrap_or_default()
@@ -18396,8 +24809,9 @@ mod response_shape_tests {
     };
     use super::{ContradictionItem, ContradictionList};
     use super::{
-        Deleted, KeyIssued, KeyRevoked, ScheduleCreated, ScheduleItem, ScheduleToggled,
-        WebhookCreated, WebhookEventCatalog, WebhookEventItem, WebhookItem, webhook,
+        Deleted, KeyIssued, KeyRevoked, SCHEDULABLE_KINDS, SCHEDULE_PARAM_KEYS, ScheduleCreated,
+        ScheduleItem, ScheduleToggled, WebhookCreated, WebhookEventCatalog, WebhookEventItem,
+        WebhookItem, schedule_params_view, webhook,
     };
     use super::{
         DeliveryAccepted, EntityLinkDeleted, RecordsByKey, StagedRecords, StagedRecordsApplied,
@@ -18608,13 +25022,14 @@ mod response_shape_tests {
             s3_ingest_prefix: None,
             active_config_version: Some(2),
             state: "active".into(),
+            sample: false,
             created_at: "c".into(),
             updated_at: "u".into(),
         };
         assert_eq!(
             json!({
                 "name": "default", "display_name": "Default", "entity_type": "person",
-                "state": "active", "active_config_version": 2,
+                "state": "active", "active_config_version": 2, "sample": false,
                 "created_at": "c", "updated_at": "u",
             }),
             json!(DatasetView::from(&detail))
@@ -18983,6 +25398,54 @@ mod response_shape_tests {
         );
     }
 
+    /// #1648: the schedules list serves a schedule's params through an
+    /// allowlist per kind. Every schedulable kind must have a row, so adding a
+    /// kind is a decision about what its params may show, not a silent `{}`.
+    #[test]
+    fn every_schedulable_kind_declares_which_params_it_serves() {
+        let declared: Vec<&str> = SCHEDULE_PARAM_KEYS.iter().map(|(k, _)| *k).collect();
+        let mut sorted_declared = declared.clone();
+        sorted_declared.sort_unstable();
+        let mut schedulable = SCHEDULABLE_KINDS.to_vec();
+        schedulable.sort_unstable();
+        assert_eq!(sorted_declared, schedulable);
+        // No served key may be credential-shaped. `connection_id` is the
+        // one id-of-a-secret-holder, and it is the point of the field.
+        for (kind, keys) in SCHEDULE_PARAM_KEYS {
+            for key in keys {
+                let lower = key.to_ascii_lowercase();
+                for needle in ["secret", "token", "password", "credential", "api_key"] {
+                    assert!(!lower.contains(needle), "{kind} serves `{key}`");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn schedule_params_keep_only_what_the_kind_reads() {
+        let stored = json!({
+            "subject": "golden", "tier": 2, "access_token": "x", "note": "y",
+        });
+        assert_eq!(
+            json!({ "subject": "golden", "tier": 2 }),
+            schedule_params_view("profile", &stored)
+        );
+        // A kind that reads nothing serves nothing, whatever was stored.
+        assert_eq!(json!({}), schedule_params_view("lake_maintain", &stored));
+        // An unknown kind and a non-object document both answer `{}`.
+        assert_eq!(json!({}), schedule_params_view("retired_kind", &stored));
+        assert_eq!(json!({}), schedule_params_view("extract", &json!("oops")));
+        // A pull keeps every key its parser reads, including the optional ones.
+        let pull = json!({
+            "connection_id": "c", "object": "Lead", "source": "crm", "mode": "full",
+            "where": "Industry = 'Retail'", "exclude_converted_leads": false,
+            "password": "hunter2",
+        });
+        let mut expected = pull.clone();
+        expected.as_object_mut().unwrap().remove("password");
+        assert_eq!(expected, schedule_params_view("extract", &pull));
+    }
+
     #[test]
     fn keys_schedules_and_webhooks_keep_their_keys() {
         assert_eq!(
@@ -19003,16 +25466,24 @@ mod response_shape_tests {
         );
         let row = super::pg::ScheduleRow {
             id: "s1".into(),
-            kind: "run_all".into(),
+            kind: "extract".into(),
             cron: "0 * * * *".into(),
             enabled: true,
             source: "api".into(),
             last_enqueued_at: None,
+            params: json!({
+                "connection_id": "c1", "object": "Account", "source": "crm",
+                "mode": "incremental", "client_secret": "never-served",
+            }),
         };
         assert_eq!(
             json!({
                 "id": row.id, "kind": row.kind, "cron": row.cron, "enabled": row.enabled,
                 "source": row.source, "last_enqueued_at": row.last_enqueued_at,
+                "params": {
+                    "connection_id": "c1", "object": "Account", "source": "crm",
+                    "mode": "incremental",
+                },
             }),
             value(&ScheduleItem::from(&row))
         );
@@ -19042,15 +25513,28 @@ mod response_shape_tests {
             created_at: now,
             updated_at: now,
         };
+        let names = std::collections::HashMap::from([("ds1".to_string(), "people".to_string())]);
         assert_eq!(
-            json!({ "id": hook.id, "url": hook.url, "events": hook.events, "active": hook.active }),
-            value(&WebhookItem::from(&hook))
+            json!({
+                "id": hook.id, "url": hook.url, "events": hook.events, "active": hook.active,
+                "dataset": null,
+            }),
+            value(&WebhookItem::from_wire(&hook, &names))
+        );
+        let scoped = er_entities::webhook::WebhookWire {
+            dataset_id: Some("ds1".into()),
+            ..hook.clone()
+        };
+        assert_eq!(
+            value(&WebhookItem::from_wire(&scoped, &names))["dataset"],
+            "people",
+            "the scope is listed by the dataset's name, the handle its paths take"
         );
         let events = vec!["job.succeeded".to_string()];
         assert_eq!(
             json!({
                 "id": "w1", "url": "https://example.test/hook", "events": json!(events),
-                "secret": "s", "active": true,
+                "secret": "s", "active": true, "dataset": "people",
             }),
             value(&WebhookCreated {
                 id: "w1".into(),
@@ -19058,6 +25542,7 @@ mod response_shape_tests {
                 events,
                 secret: "s".into(),
                 active: true,
+                dataset: Some("people".into()),
             })
         );
         assert_eq!(

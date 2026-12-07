@@ -51,7 +51,9 @@ test.describe("the datasets manage screen", () => {
     await expect(page.getByTestId("datasets")).toContainText("default");
     const purge = page.getByTestId("purge-default");
     await expect(purge).toBeDisabled();
-    await expect(purge).toHaveAttribute("title", /deliberately unimplemented/);
+    // Deletion exists (with a grace period, #544) but not from this screen,
+    // and the title says so rather than calling it unbuilt (#1521).
+    await expect(purge).toHaveAttribute("title", /not available from this screen yet/);
   });
 
   test("a viewer reads the table but is offered no lifecycle controls", async ({ page }) => {
@@ -159,6 +161,17 @@ test.describe("the org home decides where you land", () => {
     await page.goto(`/${MULTI}`);
     await expect(page).toHaveURL(new RegExp(`/${MULTI}/datasets$`));
 
+    await page.goto(`/${MULTI}/accounts/dashboard`);
+    await expect(page.getByTestId("dashboard")).toBeVisible();
+    expect(
+      (await page.context().cookies()).some((cookie) => cookie.name.startsWith("er_last_ds_")),
+    ).toBe(false);
+    await page.goto("/legal/cookies");
+    const memory = page.getByRole("checkbox", { name: /Remember my last dataset/ });
+    await memory.check();
+    await page.getByRole("button", { name: "Save my choices" }).click();
+    await expect(page.getByRole("status").filter({ hasText: "saved" })).toBeVisible();
+
     // Visiting one teaches the home where to go next time. Wait for the
     // cookie itself, not for the paint: it is written from an effect, which
     // runs AFTER the dashboard becomes visible, so navigating on the paint
@@ -170,6 +183,13 @@ test.describe("the org home decides where you land", () => {
       .toContain(`er_last_ds_${MULTI}=accounts`);
     await page.goto(`/${MULTI}`);
     await expect(page).toHaveURL(new RegExp(`/${MULTI}/accounts/dashboard$`));
+    await page.goto("/legal/cookies");
+    await expect(memory).toBeChecked();
+    await page.getByRole("button", { name: "Use necessary cookies only" }).click();
+    await expect(memory).not.toBeChecked();
+    expect(
+      (await page.context().cookies()).some((cookie) => cookie.name.startsWith("er_last_ds_")),
+    ).toBe(false);
   });
 });
 

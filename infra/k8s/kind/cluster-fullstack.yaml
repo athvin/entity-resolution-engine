@@ -1,0 +1,38 @@
+# The kind cluster for the frontend full-stack tier (#1761): the probe's
+# cluster (cluster.yaml) plus two host port mappings, because this tier's
+# clients — the Next server and Playwright — run on the HOST.
+#
+# Node ports rather than `kubectl port-forward`: a port-forward exits when its
+# stream drops, and the executor's launch bursts drop it reliably on a loaded
+# kind VM (check_kind.sh supervises one for exactly that reason). A spec that
+# loses the BFF's Postgres pool or its er-server connection mid-journey would
+# report a UI failure that is not one. A node port is a docker port mapping
+# into the node, with nothing in between to drop.
+#
+# Placeholders: scripts/frontend-dev/fullstack-kind.sh substitutes the two host
+# ports, then scripts/kind_env.sh substitutes ${ER_KIND_DATA_DIR} and names the
+# cluster with `--name`. Both host ports bind loopback only.
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+name: er-fullstack
+containerdConfigPatches:
+  - |-
+    [plugins."io.containerd.grpc.v1.cri".registry]
+      config_path = "/etc/containerd/certs.d"
+nodes:
+  - role: control-plane
+    extraMounts:
+      - hostPath: __ER_KIND_DATA_DIR__
+        containerPath: /mnt/er
+    extraPortMappings:
+      # er-api — `api.service.nodePort` in values-kind-fullstack.yaml.
+      - containerPort: 30080
+        hostPort: __ER_FULLSTACK_API_PORT__
+        listenAddress: "127.0.0.1"
+        protocol: TCP
+      # er-postgres, the control plane's and the BFF's one database —
+      # postgres-hostport.yaml.
+      - containerPort: 30432
+        hostPort: __ER_FULLSTACK_PG_PORT__
+        listenAddress: "127.0.0.1"
+        protocol: TCP

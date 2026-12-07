@@ -246,6 +246,7 @@ c2,Globex Corporation,http://globex.com,415-555-0200,2 Oak Ave,Metropolis,NY,100
                 source,
                 connection_id: &conn,
                 object: "Account",
+                dataset_binding_id: None,
                 delivery_sha256: "d",
                 source_sha256: "s",
             },

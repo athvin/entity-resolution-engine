@@ -432,6 +432,44 @@ def main() -> int:
             if hits != expected_edge or [p["port"] for p in edge["ports"]] != [3000]:
                 problems.append(f"edge overlap: expected web-only {expected_edge}, got {hits}")
 
+    # ---- 6. the app's public origin, per profile (#1397)
+    #
+    # ERWEB_PUBLIC_BASE_URL is what the Google sign-in redirect URI is built
+    # from, and Google compares that URI to the registered one byte for byte.
+    # It used to render only under `ingress.enabled`, which prod never sets
+    # (its edge is the TargetGroupBinding), so prod silently had no origin at
+    # all. Rendered with the REAL values-prod.yaml rather than a --set, because
+    # the file is what the deploy layers in and the thing a refactor would move.
+    for label, extra, expected in [
+        ("prod (values-prod.yaml)",
+         ["--namespace", "app", "--set", "developer=app",
+          "-f", f"{REPO_CHART}/values-prod.yaml"],
+         "https://dupezero.com"),
+        ("dev, Ingress on",
+         ["--namespace", NAMESPACE, "--set", f"developer={NAMESPACE}",
+          "--set", "ingress.enabled=true",
+          "--set", "ingress.certificateArn=arn:aws:acm:us-east-2:0:certificate/0"],
+         f"https://{NAMESPACE}.dev.dupezero.com"),
+        ("dev, no Ingress",
+         ["--namespace", NAMESPACE, "--set", f"developer={NAMESPACE}"],
+         None),
+    ]:
+        docs = render(["er-platform", REPO_CHART, *extra,
+                       "--set", "efs.fileSystemId=fs-0", "--set", "efs.accessPointId=fsap-0"])
+        seen = [
+            {e["name"]: e.get("value") for e in c.get("env", [])}.get("ERWEB_PUBLIC_BASE_URL")
+            for d in docs if d.get("kind") == "Deployment"
+            for c in d["spec"]["template"]["spec"]["containers"] if c["name"] == "er-web"
+        ]
+        if not seen:
+            problems.append(f"public origin, {label}: no er-web container rendered, so "
+                            f"this check examined nothing")
+        elif set(seen) != {expected}:
+            problems.append(f"public origin, {label}: ERWEB_PUBLIC_BASE_URL rendered "
+                            f"{sorted(map(str, set(seen)))}, expected {expected!r}")
+        else:
+            print(f"  ERWEB_PUBLIC_BASE_URL, {label}: {expected!r} on {len(seen)} er-web container(s)")
+
     if problems:
         print("\ncharts-check FAILED:\n", file=sys.stderr)
         for problem in problems:

@@ -5,7 +5,7 @@ import { useState } from "react";
 import { EvidenceBar, ThresholdScale } from "./marks";
 import { MERIDIAN_THRESHOLDS } from "./meridian";
 import {
-  ACCOUNT_RULE,
+  ADDRESS_RULE,
   DEFAULT_LEVELS,
   PAIR_FIELDS,
   scorePair,
@@ -24,7 +24,7 @@ function explain(outcome: ReturnType<typeof scorePair>): string {
   const score = formatProbability(outcome.probability);
   const { autoJoin, review } = MERIDIAN_THRESHOLDS;
   if (outcome.ruledOut)
-    return `${score}, but the account IDs differ, and a rule no score can override keeps these records apart.`;
+    return `${score}, but the addresses differ, and a rule no score can override keeps these records apart.`;
   if (outcome.decision === "join")
     return `${score}: at or above your auto-join threshold of ${autoJoin.toFixed(2)}, so the records join without a person.`;
   if (outcome.decision === "review")
@@ -96,7 +96,7 @@ export function TryAPair() {
           ))}
         </div>
         <p className="try-pair-rule" data-fired={outcome.ruledOut}>
-          <strong>Rule</strong> {ACCOUNT_RULE}{" "}
+          <strong>Rule</strong> {ADDRESS_RULE}{" "}
           <span>{outcome.ruledOut ? "Triggered." : "Not triggered."}</span>
         </p>
         {/* The verdict below says the same thing in words. */}

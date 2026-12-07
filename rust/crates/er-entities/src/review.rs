@@ -73,6 +73,178 @@ impl Review {
 
 pub mod read {
     //! @generated query functions for this entity + operation.
+    /// One row of `ai_candidates`: The open grey-band PAIRS an ai_review job may judge, in the order the queue raised them (created_at, then id), after the dataset's cursor (#1613). Entity-subject escalations and never-unsatisfiable reviews are not pairs of records and are never sent to a model. The cursor is a run-logical timestamp plus the content-derived id, so a pair the model left, or a decision a person undid, sorts before it and is not judged again, while the pairs a capped run did not reach sort after it and are judged next.
+    #[derive(Debug, Clone, PartialEq, ::serde::Serialize, ::utoipa::ToSchema)]
+    pub struct AiCandidatesRow {
+        pub id: String,
+        pub rec_a_key: Option<String>,
+        pub rec_b_key: Option<String>,
+        pub match_probability: Option<f64>,
+        #[serde(serialize_with = "crate::batch::ser_duckdb_timestamp")]
+        pub created_at: ::chrono::DateTime<::chrono::Utc>,
+    }
+
+    impl AiCandidatesRow {
+        /// The declared result schema, the compiled-in expected shape.
+        #[must_use]
+        pub fn expected_fields() -> Vec<(&'static str, ::arrow::datatypes::DataType)> {
+            vec![
+                ("id", ::arrow::datatypes::DataType::Utf8),
+                ("rec_a_key", ::arrow::datatypes::DataType::Utf8),
+                ("rec_b_key", ::arrow::datatypes::DataType::Utf8),
+                ("match_probability", ::arrow::datatypes::DataType::Float64),
+                (
+                    "created_at",
+                    ::arrow::datatypes::DataType::Timestamp(
+                        ::arrow::datatypes::TimeUnit::Microsecond,
+                        None,
+                    ),
+                ),
+            ]
+        }
+
+        /// Convert Arrow batches to typed rows; any shape, type or null
+        /// violation is an `Err`, never a panic.
+        pub fn from_batches(
+            batches: &[::arrow::record_batch::RecordBatch],
+        ) -> ::duckdb::Result<Vec<Self>> {
+            let expected = Self::expected_fields();
+            let mut out = Vec::new();
+            for batch in batches {
+                crate::batch::check_columns(batch, &expected)?;
+                let c0: &::arrow::array::StringArray = crate::batch::col(batch, 0, "id")?;
+                let c1: &::arrow::array::StringArray = crate::batch::col(batch, 1, "rec_a_key")?;
+                let c2: &::arrow::array::StringArray = crate::batch::col(batch, 2, "rec_b_key")?;
+                let c3: &::arrow::array::Float64Array =
+                    crate::batch::col(batch, 3, "match_probability")?;
+                let c4: &::arrow::array::TimestampMicrosecondArray =
+                    crate::batch::col(batch, 4, "created_at")?;
+                for i in 0..batch.num_rows() {
+                    out.push(Self {
+                        id: crate::batch::req(crate::batch::opt_str(c0, i), "id", i)?,
+                        rec_a_key: crate::batch::opt_str(c1, i),
+                        rec_b_key: crate::batch::opt_str(c2, i),
+                        match_probability: crate::batch::opt_f64(c3, i),
+                        created_at: crate::batch::req(
+                            crate::batch::opt_ts(c4, i),
+                            "created_at",
+                            i,
+                        )?,
+                    });
+                }
+            }
+            Ok(out)
+        }
+    }
+
+    /// The open grey-band PAIRS an ai_review job may judge, in the order the queue raised them (created_at, then id), after the dataset's cursor (#1613). Entity-subject escalations and never-unsatisfiable reviews are not pairs of records and are never sent to a model. The cursor is a run-logical timestamp plus the content-derived id, so a pair the model left, or a decision a person undid, sorts before it and is not judged again, while the pairs a capped run did not reach sort after it and are judged next.
+    pub fn ai_candidates(
+        conn: &::duckdb::Connection,
+        snapshot: i64,
+        after_created_at: Option<&str>,
+        after_id: &str,
+        limit: i64,
+    ) -> ::duckdb::Result<Vec<AiCandidatesRow>> {
+        const SQL: &str = "SELECT id, rec_a_key, rec_b_key, match_probability, created_at
+FROM lake.main.review_queue AT (VERSION => {snapshot})
+WHERE status = 'open' AND reason = 'gray_band'
+  AND rec_a_key IS NOT NULL AND rec_b_key IS NOT NULL
+  AND ($1 IS NULL
+       OR created_at > CAST($1 AS TIMESTAMP)
+       OR (created_at = CAST($1 AS TIMESTAMP) AND id > $2))
+ORDER BY created_at, id
+LIMIT $3
+";
+        let __span = ::er_span::sql_span(
+            ::er_span::Store::Lake,
+            "review",
+            "read",
+            "ai_candidates",
+            "review_queue",
+            SQL,
+        );
+        let __entered = __span.enter();
+        let sql = SQL.replace("{snapshot}", &snapshot.to_string());
+        let mut stmt = ::er_span::check(&__span, conn.prepare(&sql))?;
+        let batches = ::er_span::check(
+            &__span,
+            stmt.query_arrow(::duckdb::params![after_created_at, after_id, limit]),
+        )?
+        .collect::<Vec<_>>();
+        ::er_span::rows(&__span, batches.iter().map(|b| b.num_rows() as u64).sum());
+        drop(__entered);
+        AiCandidatesRow::from_batches(&batches)
+    }
+
+    /// One row of `ai_candidates_left`: How many open grey-band pairs remain after a cursor — what an ai_review job reports it left for the next run (or a person) once its cap is reached. The same predicate as `ai_candidates`, counted.
+    #[derive(Debug, Clone, PartialEq, ::serde::Serialize, ::utoipa::ToSchema)]
+    pub struct AiCandidatesLeftRow {
+        pub n: Option<i64>,
+    }
+
+    impl AiCandidatesLeftRow {
+        /// The declared result schema, the compiled-in expected shape.
+        #[must_use]
+        pub fn expected_fields() -> Vec<(&'static str, ::arrow::datatypes::DataType)> {
+            vec![("n", ::arrow::datatypes::DataType::Int64)]
+        }
+
+        /// Convert Arrow batches to typed rows; any shape, type or null
+        /// violation is an `Err`, never a panic.
+        pub fn from_batches(
+            batches: &[::arrow::record_batch::RecordBatch],
+        ) -> ::duckdb::Result<Vec<Self>> {
+            let expected = Self::expected_fields();
+            let mut out = Vec::new();
+            for batch in batches {
+                crate::batch::check_columns(batch, &expected)?;
+                let c0: &::arrow::array::Int64Array = crate::batch::col(batch, 0, "n")?;
+                for i in 0..batch.num_rows() {
+                    out.push(Self {
+                        n: crate::batch::opt_i64(c0, i),
+                    });
+                }
+            }
+            Ok(out)
+        }
+    }
+
+    /// How many open grey-band pairs remain after a cursor — what an ai_review job reports it left for the next run (or a person) once its cap is reached. The same predicate as `ai_candidates`, counted.
+    pub fn ai_candidates_left(
+        conn: &::duckdb::Connection,
+        snapshot: i64,
+        after_created_at: Option<&str>,
+        after_id: &str,
+    ) -> ::duckdb::Result<Vec<AiCandidatesLeftRow>> {
+        const SQL: &str = "SELECT count(*) AS n
+FROM lake.main.review_queue AT (VERSION => {snapshot})
+WHERE status = 'open' AND reason = 'gray_band'
+  AND rec_a_key IS NOT NULL AND rec_b_key IS NOT NULL
+  AND ($1 IS NULL
+       OR created_at > CAST($1 AS TIMESTAMP)
+       OR (created_at = CAST($1 AS TIMESTAMP) AND id > $2))
+";
+        let __span = ::er_span::sql_span(
+            ::er_span::Store::Lake,
+            "review",
+            "read",
+            "ai_candidates_left",
+            "review_queue",
+            SQL,
+        );
+        let __entered = __span.enter();
+        let sql = SQL.replace("{snapshot}", &snapshot.to_string());
+        let mut stmt = ::er_span::check(&__span, conn.prepare(&sql))?;
+        let batches = ::er_span::check(
+            &__span,
+            stmt.query_arrow(::duckdb::params![after_created_at, after_id]),
+        )?
+        .collect::<Vec<_>>();
+        ::er_span::rows(&__span, batches.iter().map(|b| b.num_rows() as u64).sum());
+        drop(__entered);
+        AiCandidatesLeftRow::from_batches(&batches)
+    }
+
     /// One row of `by_id`: One review item by id at a pinned snapshot.
     #[derive(Debug, Clone, PartialEq, ::serde::Serialize, ::utoipa::ToSchema)]
     pub struct ByIdRow {
@@ -558,6 +730,34 @@ WHERE status = 'open' AND match_probability IS NULL
 
 pub mod update {
     //! @generated query functions for this entity + operation.
+    /// Put a resolved review back in the queue (#1655): what undoing a model's decision does, with the assertion it wrote retracted beside it. Status `open`, no resolution time — exactly the state the run left it in.
+    pub fn reopen(
+        conn: &::duckdb::Connection,
+        reopened_at: &str,
+        review_id: &str,
+    ) -> ::duckdb::Result<usize> {
+        const SQL: &str = "UPDATE lake.main.review_queue SET status = 'open', resolved_at = NULL,
+    updated_at = $1::timestamp
+WHERE id = $2
+";
+        let __span = ::er_span::sql_span(
+            ::er_span::Store::Lake,
+            "review",
+            "update",
+            "reopen",
+            "review_queue",
+            SQL,
+        );
+        let __entered = __span.enter();
+        let __n = ::er_span::check(
+            &__span,
+            conn.execute(SQL, ::duckdb::params![reopened_at, review_id]),
+        )?;
+        ::er_span::rows(&__span, __n as u64);
+        drop(__entered);
+        Ok(__n)
+    }
+
     /// Record a steward's resolution on a review item.
     pub fn resolve(
         conn: &::duckdb::Connection,

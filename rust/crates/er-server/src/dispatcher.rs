@@ -89,7 +89,6 @@ pub async fn run_loop(
         tracing::error!(error = %e, "DuckFleet recovery is misconfigured; held attempts stay held");
     }
     // Built lazily: see the poll tick below.
-    let mut s3: Option<crate::s3_ingest::Watcher> = None;
     while !term.load(Ordering::SeqCst) {
         if tokio::time::Instant::now() >= next_ops_snapshot {
             next_ops_snapshot = tokio::time::Instant::now() + std::time::Duration::from_secs(30);
@@ -116,14 +115,13 @@ pub async fn run_loop(
             }
         }
         // Auto-ingest (E9c) rides the loop for the reason the scheduler tick
-        // does: one loop means one thing to stop on SIGTERM. The client is
-        // built on the first tick that finds a tenant with a bucket, so a
-        // deployment where nobody has turned auto-ingest on — which is every
-        // deployment until someone does — never constructs an AWS client and
-        // never resolves a credential.
+        // does: one loop means one thing to stop on SIGTERM. A client is
+        // built per connection only when one of its bindings is due, so a
+        // deployment with no S3 source binding never constructs an AWS
+        // client and never resolves a credential.
         if tokio::time::Instant::now() >= next_s3_poll {
             next_s3_poll = tokio::time::Instant::now() + S3_POLL_EVERY;
-            match s3_poll_tick(client, &mut s3).await {
+            match s3_poll_tick(client).await {
                 Ok(0) => {}
                 Ok(n) => tracing::info!(count = n, "s3 auto-ingest landed objects"),
                 // Same rule as the scheduler tick and the webhook drain: a
@@ -211,8 +209,15 @@ pub async fn run_loop(
 /// bucket would make the audit log read as though they had.
 const S3_ACTOR: &str = "s3-ingest";
 
-/// Sweep every tenant with auto-ingest configured, landing at most one object
-/// per source (E9c). Returns how many landed.
+/// Sweep every S3 source binding that is due (#1606), landing at most one
+/// object per binding. Returns how many landed.
+///
+/// What is read comes from the bound connection — bucket, prefix and the role
+/// assumed with its external id — and the cadence from the binding:
+/// `continuous` polls every tick, a cron once in each minute it matches. An
+/// operator's org-level S3 columns are first converged onto a generated
+/// connection and bindings ([`converge_operator_s3`]), so they ride the same
+/// path rather than a second one.
 ///
 /// # The order of the last two steps is the whole correctness argument
 ///
@@ -224,199 +229,428 @@ const S3_ACTOR: &str = "s3-ingest";
 /// in the job list and is recoverable. One failure mode is visible and
 /// survivable; the other is silent data loss.
 ///
+/// # A wrong role fails the connection's health, not a run
+///
+/// A listing refused by S3 or STS is recorded as the connection's last test
+/// outcome and the binding is stepped over; no delivery, so no run, so nothing
+/// to fail. The next tick (or matching minute) tries again.
+///
 /// # Errors
-/// Propagates a Postgres read failure. Per-tenant and per-source problems are
-/// logged and stepped over — one tenant's misconfigured bucket must not stop
-/// another tenant's imports.
-pub async fn s3_poll_tick(
-    client: &tokio_postgres::Client,
-    watcher: &mut Option<crate::s3_ingest::Watcher>,
-) -> Result<usize, tokio_postgres::Error> {
-    let orgs = er_entities::org::read::with_s3_ingest(client).await?;
-    if orgs.is_empty() {
+/// Propagates a Postgres read failure. Per-binding problems are logged and
+/// stepped over — one tenant's misconfigured bucket must not stop another
+/// tenant's imports.
+pub async fn s3_poll_tick(client: &tokio_postgres::Client) -> Result<usize, tokio_postgres::Error> {
+    converge_operator_s3(client).await?;
+    let bindings = er_entities::dataset_binding::read::s3_sources(client).await?;
+    if bindings.is_empty() {
         return Ok(0);
     }
-    let watcher = match watcher {
-        Some(w) => &*w,
-        slot @ None => slot.insert(crate::s3_ingest::Watcher::from_env().await),
-    };
-
+    let now = chrono::Utc::now();
+    let mut watchers: std::collections::HashMap<String, crate::s3_ingest::Watcher> =
+        std::collections::HashMap::new();
     let mut landed = 0usize;
-    for org in orgs {
-        let Some(bucket) = org.s3_ingest_bucket.clone() else {
+    for binding in bindings {
+        let Some(source) = binding.source.clone() else {
             continue;
         };
-        // No prefix means the bucket root, which is a legitimate setup.
-        let prefix = org.s3_ingest_prefix.clone().unwrap_or_default();
-        let org_name = org.name.clone();
-        let org_id = org.id.clone();
-        // Cursors land in the org's one lake — the default dataset's, until
-        // auto-ingest goes per-dataset.
-        let org_dataset = pg::default_dataset_id(client, &org_id).await?;
-
-        // One read for every source's cursor, rather than a query per source.
-        let cursors: std::collections::HashMap<String, (String, Option<String>)> =
-            er_entities::s3_ingest_cursor::read::by_org(
-                client,
-                org_dataset.as_deref().unwrap_or(&org_id),
-            )
-            .await?
-            .into_iter()
-            .map(|c| (c.source, (c.object_key, c.etag)))
-            .collect();
-
-        // The sources to sweep come from the ACTIVE config, not from listing
-        // the bucket's directories: a tenant who drops a folder nobody
-        // configured has not declared what its columns mean, and guessing
-        // would attribute their records to a source that does not exist.
-        let detail = pg::OrgDetail::from(org);
-        let Ok(config) = crate::org_active_config(client, &detail).await else {
-            tracing::warn!(
-                er.org = %org_name,
-                "s3 auto-ingest skipped the org: no readable active config to say which sources its prefix holds"
-            );
+        let cadence = binding
+            .cadence
+            .as_deref()
+            .unwrap_or(crate::bindings::CONTINUOUS);
+        if !crate::bindings::due(cadence, binding.last_polled_at, now) {
             continue;
+        }
+        if let Err(e) =
+            er_entities::dataset_binding::update::mark_polled(client, &binding.binding_id).await
+        {
+            tracing::warn!(er.binding_id = %binding.binding_id, error = %e, "s3 ingress could not stamp the poll");
+            continue;
+        }
+        let settings = match crate::connections::s3_settings_stored(&binding.settings) {
+            Ok(s) => s,
+            Err(why) => {
+                tracing::warn!(er.binding_id = %binding.binding_id, reason = %why, "s3 ingress skipped a binding whose connection settings no longer validate");
+                continue;
+            }
         };
-
-        for source in config.sources.keys() {
-            let mut skipped = Vec::new();
-            let newest = watcher.newest(&bucket, &prefix, source, &mut skipped).await;
-            for why in &skipped {
-                tracing::info!(er.org = %org_name, er.source = %source, reason = ?why, "s3 auto-ingest passed over an object");
-            }
-            let found = match newest {
-                Ok(Some(found)) => found,
-                Ok(None) => continue,
-                Err(e) => {
-                    tracing::warn!(
-                        er.org = %org_name,
-                        er.source = %source,
-                        error = %crate::errfmt::chain(&e),
-                        "s3 auto-ingest failed for this source"
-                    );
-                    continue;
-                }
-            };
-            let (drop, etag) = found;
-            let seen = cursors
-                .get(source)
-                .map(|(key, tag)| (key.as_str(), tag.as_deref()));
-            if !crate::s3_ingest::is_new(&drop, etag.as_deref(), seen) {
-                continue;
-            }
-
-            // The same gate both hand-driven delivery paths go through, so an
-            // auto-ingest cannot land on a suspended tenant that the API would
-            // have refused. This is the check whose refusal needed a reason
-            // rather than a status code, because this log line is its only
-            // reader.
-            // The poller is org-driven; its deliveries land in the org's one
-            // converged dataset, by the name the sweep guarantees.
-            let (_, delivery_dataset, delivery_config, drop_root) =
-                match crate::delivery_preconditions(client, &org_name, "default", source).await {
-                    Ok(t) => t,
-                    Err(refusal) => {
-                        tracing::warn!(
-                            er.org = %org_name,
-                            er.source = %source,
-                            er.object_key = %drop.key,
-                            reason = %refusal.reason(),
-                            "s3 auto-ingest did not land an object"
-                        );
-                        continue;
-                    }
-                };
-
-            let delivery_id = er_ids::new_v7();
-            let Some(part) =
-                crate::s3_ingest::staging_path(Path::new(&drop_root), source, &delivery_id)
-            else {
-                tracing::warn!(
-                    er.org = %org_name,
-                    er.source = %source,
-                    "s3 auto-ingest refused the source: it would not stay inside the drop root"
-                );
-                continue;
-            };
-            let bytes = match watcher.download(&bucket, &drop.key, &part).await {
-                Ok(n) => n,
-                Err(e) => {
-                    // A `.part` left behind would accumulate every tick.
-                    let _ = tokio::fs::remove_file(&part).await;
-                    tracing::warn!(
-                        er.org = %org_name,
-                        er.source = %source,
-                        error = %crate::errfmt::chain(&e),
-                        "s3 auto-ingest failed for this source"
-                    );
-                    continue;
-                }
-            };
-
-            let response = crate::finish_delivery(
+        let listing_prefix =
+            crate::bindings::s3_listing_prefix(&settings.prefix, binding.read_spec.as_ref());
+        // An id a caller chose, or one another connection holds, is never
+        // used to assume a role (#1767). The refusal is the connection's
+        // health, like a refused listing, and the binding is stepped over.
+        if let Some(refusal) = crate::pg::assume_refusal(client, &settings).await? {
+            tracing::warn!(er.binding_id = %binding.binding_id, "s3 ingress refused to assume the connection's role; recorded on the connection");
+            let _ = er_entities::connection::update::record_check(
                 client,
-                S3_ACTOR,
-                // The S3 poll tick is not a request: there is no click behind
-                // this delivery, so the run roots its own trace rather than
-                // claiming a parent it does not have.
-                None,
-                &crate::StagedDelivery {
-                    org: &org_name,
-                    org_id: &org_id,
-                    source,
-                    delivery_id: &delivery_id,
-                    dataset_id: &delivery_dataset.id,
-                    drop_root: &drop_root,
-                    spec: &delivery_config.sources[source],
-                    bytes,
-                    action: "import.s3",
-                    client_key: None,
-                },
+                false,
+                &refusal,
+                &binding.org_id,
+                &binding.connection_id,
             )
             .await;
-            if !response.status().is_success() {
-                // The commonest case is the one-active-job-per-org index: a run
-                // is already in flight. Leaving the cursor alone is the whole
-                // retry mechanism — the next tick finds the same object still
-                // new and lands it once the queue is free.
-                tracing::warn!(
-                    er.org = %org_name,
-                    er.source = %source,
-                    http.response.status_code = %response.status(),
-                    "s3 auto-ingest could not publish; the cursor stays put so the next tick retries"
-                );
-                continue;
+            continue;
+        }
+        let watcher = match watchers.entry(binding.connection_id.clone()) {
+            std::collections::hash_map::Entry::Occupied(e) => e.into_mut(),
+            std::collections::hash_map::Entry::Vacant(e) => {
+                match crate::connections::s3_client(&settings, "er-s3-ingress").await {
+                    Ok(s3) => e.insert(crate::s3_ingest::Watcher::with_client(s3)),
+                    Err(refusal) => {
+                        tracing::warn!(er.binding_id = %binding.binding_id, reason = %refusal, "s3 ingress refused to build a client");
+                        continue;
+                    }
+                }
             }
-
-            if let Err(e) = er_entities::s3_ingest_cursor::create::advance(
-                client,
-                &er_ids::new_v7(),
-                &org_id,
-                org_dataset.as_deref(),
-                source,
-                &drop.key,
-                etag.as_deref(),
-                drop.size,
-                &delivery_id,
-            )
-            .await
-            {
-                // The delivery is already published and its run queued, so this
-                // is not a failure of the import — it is a failure to remember
-                // it, and the next tick will land the same object again. Loud,
-                // because a cursor that never advances is an ingest loop.
-                tracing::warn!(
-                    er.org = %org_name,
-                    er.source = %source,
-                    error = %e,
-                    "s3 auto-ingest landed but its cursor did not advance, so it will be re-ingested"
-                );
-                continue;
-            }
+        };
+        if poll_binding(
+            client,
+            watcher,
+            &binding,
+            &settings,
+            &listing_prefix,
+            &source,
+        )
+        .await?
+        {
             landed += 1;
         }
     }
     Ok(landed)
+}
+
+/// One due binding: list, compare with the cursor, land, advance. `Ok(true)`
+/// when an object landed.
+async fn poll_binding(
+    client: &tokio_postgres::Client,
+    watcher: &crate::s3_ingest::Watcher,
+    binding: &er_entities::dataset_binding::read::S3SourcesRow,
+    settings: &crate::connections::S3Settings,
+    listing_prefix: &str,
+    source: &str,
+) -> Result<bool, tokio_postgres::Error> {
+    let mut skipped = Vec::new();
+    let newest = watcher
+        .newest(&settings.bucket, listing_prefix, source, &mut skipped)
+        .await;
+    for why in &skipped {
+        tracing::info!(er.binding_id = %binding.binding_id, er.source = %source, reason = ?why, "s3 ingress passed over an object");
+    }
+    let (drop, etag) = match newest {
+        Ok(Some(found)) => found,
+        Ok(None) => return Ok(false),
+        Err(e) => {
+            // A refused listing is the connection's health, not a run's
+            // failure: recorded where `GET …/connections/{id}` shows it.
+            let detail = format!(
+                "s3 ingress could not list s3://{}/{listing_prefix}/{source}/: {}",
+                settings.bucket,
+                crate::errfmt::chain(&e)
+                    .lines()
+                    .next()
+                    .unwrap_or_default()
+                    .chars()
+                    .take(300)
+                    .collect::<String>()
+            );
+            tracing::warn!(er.binding_id = %binding.binding_id, er.source = %source, "s3 ingress could not list the source; recorded on the connection");
+            let _ = er_entities::connection::update::record_check(
+                client,
+                false,
+                &detail,
+                &binding.org_id,
+                &binding.connection_id,
+            )
+            .await;
+            return Ok(false);
+        }
+    };
+    let cursors = er_entities::s3_ingest_cursor::read::by_org(client, &binding.dataset_id).await?;
+    let seen = cursors
+        .iter()
+        .find(|c| c.source == source)
+        .map(|c| (c.object_key.as_str(), c.etag.as_deref()));
+    if !crate::s3_ingest::is_new(&drop, etag.as_deref(), seen) {
+        return Ok(false);
+    }
+    let Some(org) = pg::get_org_by_id(client, &binding.org_id).await? else {
+        return Ok(false);
+    };
+    let Some(dataset) = pg::get_dataset_by_id(client, &binding.dataset_id).await? else {
+        return Ok(false);
+    };
+    // The same gate both hand-driven delivery paths go through, so an
+    // auto-ingest cannot land on a suspended tenant the API would have
+    // refused. Its reason is logged because this line is its only reader.
+    let (org_row, delivery_dataset, delivery_config, drop_root) =
+        match crate::delivery_preconditions(client, &org.name, &dataset.name, source).await {
+            Ok(t) => t,
+            Err(refusal) => {
+                tracing::warn!(
+                    er.org = %org.name,
+                    er.source = %source,
+                    er.object_key = %drop.key,
+                    reason = %refusal.reason(),
+                    "s3 ingress did not land an object"
+                );
+                return Ok(false);
+            }
+        };
+    // An org already at its limit takes nothing more: say so without paying
+    // for the download, every poll, until the allowance moves (#1687).
+    if let Some(detail) = crate::at_limit_detail(client, &org_row).await {
+        tracing::warn!(er.org = %org.name, er.source = %source, er.object_key = %drop.key, reason = %detail, "s3 ingress did not land an object: the record allowance is used");
+        return Ok(false);
+    }
+    let delivery_id = er_ids::new_v7();
+    let Some(part) = crate::s3_ingest::staging_path(Path::new(&drop_root), source, &delivery_id)
+    else {
+        tracing::warn!(er.org = %org.name, er.source = %source, "s3 ingress refused the source: it would not stay inside the drop root");
+        return Ok(false);
+    };
+    let bytes = match watcher.download(&settings.bucket, &drop.key, &part).await {
+        Ok(n) => n,
+        Err(e) => {
+            // A `.part` left behind would accumulate every tick.
+            let _ = tokio::fs::remove_file(&part).await;
+            tracing::warn!(er.org = %org.name, er.source = %source, error = %crate::errfmt::chain(&e), "s3 ingress failed to download");
+            return Ok(false);
+        }
+    };
+    let landing = land_s3_object(
+        client,
+        &S3Object {
+            org: &org_row,
+            dataset: &delivery_dataset,
+            spec: &delivery_config.sources[source],
+            drop_root: &drop_root,
+            source,
+            delivery_id: &delivery_id,
+            part: &part,
+            bytes,
+        },
+    )
+    .await;
+    if landing != S3Landing::Landed {
+        // Leaving the cursor alone is the retry: the next poll finds the
+        // object new, and lands it once whatever stopped it has cleared.
+        tracing::warn!(
+            er.org = %org.name,
+            er.source = %source,
+            er.object_key = %drop.key,
+            outcome = ?landing,
+            "s3 ingress did not land an object; the cursor stays put so the next poll retries"
+        );
+        return Ok(false);
+    }
+    if let Err(e) = er_entities::s3_ingest_cursor::create::advance(
+        client,
+        &er_ids::new_v7(),
+        &org.id,
+        Some(binding.dataset_id.as_str()),
+        source,
+        &drop.key,
+        etag.as_deref(),
+        drop.size,
+        &delivery_id,
+        Some(binding.binding_id.as_str()),
+    )
+    .await
+    {
+        // Published but not remembered: the next poll lands it again. Loud,
+        // because a cursor that never advances is an ingest loop.
+        tracing::warn!(er.org = %org.name, er.source = %source, error = %e, "s3 ingress landed but its cursor did not advance, so it will be re-ingested");
+        return Ok(false);
+    }
+    Ok(true)
+}
+
+/// One S3 object downloaded to its staging path, ready to land.
+pub struct S3Object<'a> {
+    pub org: &'a pg::OrgDetail,
+    pub dataset: &'a pg::DatasetDetail,
+    pub spec: &'a er_config::SourceSpec,
+    pub drop_root: &'a str,
+    pub source: &'a str,
+    pub delivery_id: &'a str,
+    /// The staged bytes, at `s3_ingest::staging_path(drop_root, source, delivery_id)`.
+    pub part: &'a Path,
+    pub bytes: u64,
+}
+
+/// What became of one downloaded S3 object.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum S3Landing {
+    /// Published, and its run queued.
+    Landed,
+    /// Refused by the org's record allowance (#1687), with the reason: the
+    /// staged bytes are removed and nothing is queued.
+    Refused(String),
+    /// Publication or the enqueue refused it, with this status — commonly a
+    /// run already in flight.
+    NotPublished(u16),
+}
+
+/// Land one downloaded S3 object: the org's record allowance first (#1687) —
+/// the check every delivery path shares, so an object that would take the org
+/// past its limit, counting what is still in flight, lands nothing — then the
+/// same publication an upload gets. The caller advances the cursor only on
+/// [`S3Landing::Landed`]; a refused object stays new to the poller, so it
+/// lands by itself once the allowance allows it.
+pub async fn land_s3_object(client: &tokio_postgres::Client, object: &S3Object<'_>) -> S3Landing {
+    if let Some(detail) = crate::allowance_verdict(
+        client,
+        object.org,
+        object.dataset,
+        object.source,
+        &object.spec.record_id_column,
+        object.part,
+    )
+    .await
+    {
+        let _ = tokio::fs::remove_file(object.part).await;
+        return S3Landing::Refused(detail);
+    }
+    let response = crate::finish_delivery(
+        client,
+        S3_ACTOR,
+        // A poll is not a request: the run roots its own trace.
+        None,
+        &crate::StagedDelivery {
+            org: &object.org.name,
+            org_id: &object.org.id,
+            source: object.source,
+            delivery_id: object.delivery_id,
+            dataset_id: &object.dataset.id,
+            drop_root: object.drop_root,
+            spec: object.spec,
+            bytes: object.bytes,
+            action: "import.s3",
+            client_key: None,
+        },
+    )
+    .await;
+    if response.status().is_success() {
+        S3Landing::Landed
+    } else {
+        S3Landing::NotPublished(response.status().as_u16())
+    }
+}
+
+/// The name a generated operator connection takes.
+const OPERATOR_CONNECTION: &str = "s3-ingest";
+
+/// Move every org whose operator S3 columns are set onto a generated
+/// connection and source bindings (#1606), idempotently, every tick.
+///
+/// The columns remain the operator's input — `POST /v1/orgs` and the BYO
+/// dataset path still write them — so this converges rather than migrates
+/// once: the generated connection (this system's own identity, which is what
+/// the columns always meant) follows the columns' bucket and prefix, and each
+/// mapped source of the default dataset's active config gets a `continuous`
+/// binding unless it already has one. The cursor carries over untouched: it is
+/// keyed by dataset and source, exactly what the binding feeds.
+///
+/// # Errors
+/// Propagates a Postgres failure.
+pub async fn converge_operator_s3(
+    client: &tokio_postgres::Client,
+) -> Result<usize, tokio_postgres::Error> {
+    let orgs = er_entities::org::read::with_s3_ingest(client).await?;
+    let mut created = 0usize;
+    for org in orgs {
+        let Some(bucket) = org.s3_ingest_bucket.clone() else {
+            continue;
+        };
+        let prefix = org.s3_ingest_prefix.clone().unwrap_or_default();
+        let Some(dataset_id) = pg::default_dataset_id(client, &org.id).await? else {
+            continue;
+        };
+        let settings = serde_json::json!({
+            "bucket": bucket,
+            "prefix": prefix,
+            "region": std::env::var("AWS_REGION").unwrap_or_else(|_| "us-east-1".to_string()),
+            "identity": "host",
+        });
+        let existing = pg::list_connections(client, &org.id).await?;
+        let connection_id = if let Some(c) = existing.iter().find(|c| {
+            c.provider == "s3" && c.settings.get("identity").and_then(Value::as_str) == Some("host")
+        }) {
+            if c.settings.get("bucket") != settings.get("bucket")
+                || c.settings.get("prefix") != settings.get("prefix")
+            {
+                er_entities::connection::update::patch(
+                    client,
+                    c.display_name.as_deref(),
+                    &c.directions,
+                    &settings,
+                    &org.id,
+                    &c.id,
+                )
+                .await?;
+            }
+            c.id.clone()
+        } else {
+            let mut name = OPERATOR_CONNECTION.to_string();
+            let mut n = 1;
+            while existing.iter().any(|c| c.name == name) {
+                n += 1;
+                name = format!("{OPERATOR_CONNECTION}-{n}");
+            }
+            if crate::connections::s3_settings_stored(&settings).is_err() {
+                tracing::warn!(er.org = %org.name, "the operator's S3 ingest columns do not name a valid bucket; not converged");
+                continue;
+            }
+            pg::create_connection(
+                client,
+                &org.id,
+                &name,
+                Some("S3 ingest (operator)"),
+                crate::connections::Provider::S3,
+                &serde_json::json!(["ingress"]),
+                &settings,
+            )
+            .await?
+        };
+        let detail = pg::OrgDetail::from(org);
+        let Ok(config) = crate::org_active_config(client, &detail).await else {
+            continue;
+        };
+        let bound =
+            er_entities::dataset_binding::read::list_for_dataset(client, &dataset_id).await?;
+        for (source, spec) in &config.sources {
+            if spec.columns.is_empty()
+                || bound.iter().any(|b| {
+                    b.direction == "ingress" && b.source.as_deref() == Some(source.as_str())
+                })
+            {
+                continue;
+            }
+            match er_entities::dataset_binding::create::create(
+                client,
+                &er_ids::new_v7(),
+                &detail.id,
+                &dataset_id,
+                &connection_id,
+                "ingress",
+                Some(source.as_str()),
+                Some(&serde_json::json!({ "key_pattern": crate::bindings::DEFAULT_KEY_PATTERN })),
+                Some(crate::bindings::CONTINUOUS),
+                None,
+                None,
+                None,
+                None,
+                None,
+            )
+            .await
+            {
+                Ok(_) => created += 1,
+                // A binding a concurrent dispatcher just wrote.
+                Err(e) if e.code() == Some(&tokio_postgres::error::SqlState::UNIQUE_VIOLATION) => {}
+                Err(e) => return Err(e),
+            }
+        }
+    }
+    Ok(created)
 }
 
 /// Enqueue a job for every enabled schedule whose cron matches `now`'s minute.
@@ -848,7 +1082,10 @@ pub(crate) async fn drop_tenant_database(maint_dsn: &str, database: &str) -> Res
 /// [`crate::provision::dataset_schema`], folded to `[a-z0-9_]`, and quoted
 /// anyway.
 pub(crate) async fn drop_catalog_schema(catalog_dsn: &str, schema: &str) -> Result<(), String> {
-    let client = pg::connect(catalog_dsn).await.map_err(|e| {
+    // The org env holds the catalog in the form DuckLake attaches
+    // (`postgres:` + the DSN, #1796); tokio-postgres takes the DSN alone.
+    let dsn = crate::provision::catalog_connection_dsn(catalog_dsn);
+    let client = pg::connect(dsn).await.map_err(|e| {
         format!(
             "connect to the tenant catalog: {}",
             crate::errfmt::chain(&e)

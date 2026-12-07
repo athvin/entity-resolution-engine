@@ -33,6 +33,7 @@ describe("the click context", () => {
   beforeEach(() => {
     teardown();
     document.body.innerHTML = "";
+    document.cookie = "er_privacy_v1=analytics; Path=/";
     uninstall = installInteractionListener();
   });
 
@@ -133,6 +134,7 @@ describe("the beacon", () => {
   beforeEach(() => {
     teardown();
     document.body.innerHTML = "";
+    document.cookie = "er_privacy_v1=analytics; Path=/";
     uninstall = installInteractionListener();
   });
 
@@ -161,6 +163,22 @@ describe("the beacon", () => {
     };
     expect(sent.interactions).toHaveLength(1);
     expect(sent.interactions[0]?.action).toBe("config.publish");
+  });
+
+  it("discards queued events on withdrawal and keeps click and keyboard actions off without permission", () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    recordAction("run.start");
+    document.cookie = "er_privacy_v1=; Path=/; Max-Age=0";
+    flushInteractions();
+    expect(interactionHeaders()).toEqual({});
+    document.body.innerHTML = '<button data-er-action="run.start">Run</button>';
+    document.querySelector("button")?.click();
+    recordAction("review.decide.match");
+    document.cookie = "er_privacy_v1=analytics; Path=/";
+    flushInteractions();
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(currentInteraction().action).toBe("background");
   });
 
   it("uses sendBeacon when the page may be leaving", () => {
@@ -193,6 +211,7 @@ describe("the action header", () => {
   beforeEach(() => {
     teardown();
     document.body.innerHTML = "";
+    document.cookie = "er_privacy_v1=analytics; Path=/";
     uninstall = installInteractionListener();
   });
 

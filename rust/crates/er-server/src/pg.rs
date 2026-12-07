@@ -178,6 +178,17 @@ pub async fn ensure_schema(client: &mut Client) -> Result<(), SchemaError> {
     // Data work that needs the reconciler's ADD COLUMNs (backfills) runs after
     // it, and then the convergence ensures (every boot, not semantics-once).
     crate::fixups::apply_fixups(client, crate::fixups::Phase::AfterReconcile).await?;
+    // Every Salesforce connection gets its generic `connections` row (#1604):
+    // the ones that predate it on the first boot, and any an older release
+    // registered during a rolling deploy on every boot after. A converge, not
+    // a fixup, for exactly that second reason.
+    let adopted = adopt_salesforce_connections(&*client).await?;
+    if adopted > 0 {
+        tracing::info!(
+            count = adopted,
+            "salesforce connections adopted as connections"
+        );
+    }
     // An org created by THIS boot's reconcile cannot exist (reconcile does
     // not create orgs), so one converge per boot is enough — but it is kept
     // idempotent so moving it never becomes a correctness question.
@@ -285,7 +296,7 @@ impl<'a> Provenance<'a> {
 /// Propagates the insert/select error (incl. the FK violation for an unknown org).
 #[allow(clippy::too_many_arguments)] // mirrors the statement's parameter list
 pub async fn enqueue(
-    client: &Client,
+    client: &impl tokio_postgres::GenericClient,
     org_id: &str,
     dataset_id: Option<&str>,
     kind: &str,
@@ -784,6 +795,9 @@ pub struct OrgDetail {
     pub s3_ingest_prefix: Option<String>,
     /// The record allowance (#518); `None` is unlimited.
     pub record_allowance: Option<i64>,
+    /// The plan (#1619): `Some("free")` holds the allowance exactly, with no
+    /// soft buffer; `None` is an operator-set allowance, or none.
+    pub plan: Option<String>,
 }
 
 impl From<er_entities::org::Org> for OrgDetail {
@@ -798,11 +812,14 @@ impl From<er_entities::org::Org> for OrgDetail {
             s3_ingest_bucket: o.s3_ingest_bucket,
             s3_ingest_prefix: o.s3_ingest_prefix,
             record_allowance: o.record_allowance,
+            plan: o.plan,
         }
     }
 }
 
-/// Set or clear an org's record allowance. `true` iff the org exists.
+/// Set or clear an org's record allowance and, with it, its plan: the free
+/// plan with its allowance, or an operator allowance with no plan. One
+/// statement, so the two never disagree. `true` iff the org exists.
 ///
 /// # Errors
 /// Propagates the update error.
@@ -810,9 +827,99 @@ pub async fn set_record_allowance(
     client: &Client,
     org: &str,
     allowance: Option<i64>,
+    plan: Option<&str>,
 ) -> Result<bool, PgError> {
-    er_entities::org::update::set_record_allowance(client, allowance, org).await?;
+    er_entities::org::update::set_record_allowance(client, allowance, plan, org).await?;
     Ok(get_org(client, org).await?.is_some())
+}
+
+/// An org's AI switch as every AI path reads it (#1613): the stored choice, or
+/// the deployment default when the org has never chosen.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AiSettings {
+    /// Whether any AI path may run for the org. Outranks every dataset's
+    /// review policy.
+    pub enabled: bool,
+    /// The model the org chose; `None` inherits the deployment default.
+    pub model: Option<String>,
+    /// Whether the org brought its own key (the web app seals it).
+    pub own_key: bool,
+    /// Whether the org has ever chosen, as opposed to inheriting.
+    pub configured: bool,
+    pub updated_by: Option<String>,
+    pub updated_at: Option<chrono::DateTime<chrono::Utc>>,
+}
+
+impl AiSettings {
+    /// What an org that has never chosen inherits: the switch ON, the
+    /// deployment's model, the deployment's key. ON because nothing acts on a
+    /// dataset until its own review policy says so, and the interactive
+    /// surfaces have always defaulted on wherever the deployment holds a key —
+    /// a deployment without one runs nothing either way.
+    #[must_use]
+    pub fn inherited() -> Self {
+        Self {
+            enabled: true,
+            model: None,
+            own_key: false,
+            configured: false,
+            updated_by: None,
+            updated_at: None,
+        }
+    }
+}
+
+impl From<er_entities::org_ai_setting::OrgAiSetting> for AiSettings {
+    fn from(row: er_entities::org_ai_setting::OrgAiSetting) -> Self {
+        Self {
+            enabled: row.enabled,
+            model: row.model,
+            own_key: row.own_key,
+            configured: true,
+            updated_by: Some(row.updated_by),
+            updated_at: Some(row.updated_at),
+        }
+    }
+}
+
+/// The org's AI settings, inherited when it has never chosen.
+///
+/// # Errors
+/// Propagates the read error.
+pub async fn ai_settings(client: &Client, org_id: &str) -> Result<AiSettings, PgError> {
+    Ok(er_entities::org_ai_setting::read::get(client, org_id)
+        .await?
+        .into_iter()
+        .next()
+        .map_or_else(AiSettings::inherited, AiSettings::from))
+}
+
+/// Replace the org's AI settings; the first write creates the row.
+///
+/// # Errors
+/// Propagates the write error.
+pub async fn put_ai_settings(
+    client: &Client,
+    org_id: &str,
+    enabled: bool,
+    model: Option<&str>,
+    own_key: bool,
+    actor: &str,
+) -> Result<AiSettings, PgError> {
+    let rows = er_entities::org_ai_setting::create::upsert(
+        client,
+        &er_ids::new_v7(),
+        org_id,
+        enabled,
+        model,
+        own_key,
+        actor,
+    )
+    .await?;
+    Ok(rows
+        .into_iter()
+        .next()
+        .map_or_else(AiSettings::inherited, AiSettings::from))
 }
 
 /// Upsert a bring-your-own-config org (`queue.py` `ensure_org`, the create-org
@@ -947,6 +1054,9 @@ pub struct DatasetDetail {
     pub s3_ingest_prefix: Option<String>,
     pub active_config_version: Option<i64>,
     pub state: String,
+    /// The founder tour's sample (#1787): its records count against the
+    /// allowance only past `crate::SAMPLE_RECORDS`, org-wide.
+    pub sample: bool,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -966,10 +1076,21 @@ impl From<er_entities::dataset::Dataset> for DatasetDetail {
             s3_ingest_prefix: d.s3_ingest_prefix,
             active_config_version: d.active_config_version,
             state: d.state,
+            sample: d.sample == Some(true),
             created_at: ts(&d.created_at),
             updated_at: ts(&d.updated_at),
         }
     }
+}
+
+/// Flag a just-created dataset as the founder tour's sample (#1787). The
+/// caller has created the row itself and holds the operator token; nothing
+/// unsets the flag. `false` when no row of that id is in that org.
+///
+/// # Errors
+/// Propagates the query error.
+pub async fn mark_sample(client: &Client, id: &str, org_id: &str) -> Result<bool, PgError> {
+    Ok(er_entities::dataset::update::mark_sample(client, id, org_id).await? == 1)
 }
 
 /// An org's datasets, name-ordered.
@@ -1340,6 +1461,29 @@ pub async fn record_reviewer_label(
     verdict: &str,
     labeled_by: &str,
 ) -> Result<(), PgError> {
+    // A decision a model made under a dataset's review policy (#1613) is
+    // recorded as `llm`, the origin training already excludes — a model must
+    // not learn from a model's verdicts — and only where the pair has no label
+    // yet, so it can never overwrite a person's. A person's resolution stays
+    // `reviewer` and corrects whatever was there, as it always has.
+    if crate::ai_review::is_ai_actor(labeled_by) {
+        er_entities::pair_label::create::record_if_absent(
+            client,
+            &er_ids::new_v7(),
+            org_id,
+            dataset_id,
+            pair.0,
+            pair.1,
+            verdict,
+            "llm",
+            labeled_by,
+            None,
+            None,
+            None,
+        )
+        .await?;
+        return Ok(());
+    }
     er_entities::pair_label::create::record(
         client,
         &er_ids::new_v7(),
@@ -1565,6 +1709,9 @@ pub struct ScheduleRow {
     pub enabled: bool,
     pub source: String,
     pub last_enqueued_at: Option<String>,
+    /// The stored params, whole. What the API serves is the projection
+    /// `schedule_params_view` makes of them in `lib.rs`, never this.
+    pub params: serde_json::Value,
 }
 
 /// Create an API-sourced schedule (`schedules.py` `create`); returns its id.
@@ -1611,6 +1758,7 @@ pub async fn list_schedules(
             enabled: s.enabled,
             source: s.source,
             last_enqueued_at: s.last_enqueued_at.as_ref().map(ts),
+            params: s.params,
         })
         .collect())
 }
@@ -1800,7 +1948,7 @@ pub const CORRECTION_PASS_SOURCE: &str = "config:correction_pass";
 /// # Errors
 /// Propagates the insert/update error.
 pub async fn ensure_correction_schedule(
-    client: &Client,
+    client: &impl tokio_postgres::GenericClient,
     org_id: &str,
     dataset_id: Option<&str>,
     cadence: &str,
@@ -1918,18 +2066,25 @@ pub async fn list_webhooks(
 
 /// The delivery targets for one event: `(webhook_id, url, secret)` of every
 /// active webhook subscribed to `event_type` (its `events` contains the type,
-/// or is empty = subscribe-to-all). Unlike [`list_webhooks`], this DOES return
-/// the secret — it's the HMAC key the delivery signs with.
+/// or is empty = subscribe-to-all) whose dataset scope admits `dataset_id`.
+/// Unlike [`list_webhooks`], this DOES return the secret — it's the HMAC key
+/// the delivery signs with.
+///
+/// `dataset_id` is the dataset the EVENT came from. A subscription scoped to a
+/// dataset matches only that dataset's events; an org-wide one matches every
+/// event, including those with no dataset at all (`None`, an org-level job),
+/// which a scoped subscription never hears.
 ///
 /// # Errors
 /// Propagates the query error.
 pub async fn webhooks_for_delivery(
     client: &Client,
     org_id: &str,
+    dataset_id: Option<&str>,
     event_type: &str,
 ) -> Result<Vec<(String, String, String)>, PgError> {
     Ok(
-        er_entities::webhook::read::for_delivery(client, org_id, event_type)
+        er_entities::webhook::read::for_delivery(client, org_id, event_type, dataset_id)
             .await?
             .into_iter()
             .map(|w| (w.id, w.url, w.secret))
@@ -1992,12 +2147,20 @@ pub struct SalesforceConnectionRow {
 
 /// Register a Salesforce connection; returns its id.
 ///
+/// Writes BOTH rows under one id (#1604): the provider-detail
+/// `salesforce_connections` row that holds the credential, and the generic
+/// `connections` row that bindings and the connections API read, with the
+/// provider's default directions. Pass a transaction to make the pair atomic,
+/// as the handler does; a caller passing a bare client that dies between the
+/// two leaves a detail row the next boot's [`adopt_salesforce_connections`]
+/// completes.
+///
 /// # Errors
-/// Propagates the insert error (incl. the unique violation for a duplicate
+/// Propagates either insert error (incl. the unique violation for a duplicate
 /// name, which the handler turns into a 409).
 #[allow(clippy::too_many_arguments)] // mirrors the statement's parameter list
 pub async fn create_salesforce_connection(
-    client: &Client,
+    client: &impl tokio_postgres::GenericClient,
     org_id: &str,
     name: &str,
     instance_url: &str,
@@ -2019,7 +2182,179 @@ pub async fn create_salesforce_connection(
         api_version,
     )
     .await?;
+    let provider = crate::connections::Provider::Salesforce;
+    er_entities::connection::create::create(
+        client,
+        &connection_id,
+        org_id,
+        name,
+        None,
+        provider.as_str(),
+        &serde_json::json!(provider.supported_directions()),
+        &serde_json::json!({}),
+        Some(connection_id.as_str()),
+        Some("salesforce_connections"),
+    )
+    .await?;
     Ok(connection_id)
+}
+
+/// Register a connection whose provider keeps no detail row (S3); returns
+/// its id.
+///
+/// # Errors
+/// Propagates the insert error (incl. the active-name unique violation).
+pub async fn create_connection(
+    client: &impl tokio_postgres::GenericClient,
+    org_id: &str,
+    name: &str,
+    display_name: Option<&str>,
+    provider: crate::connections::Provider,
+    directions: &serde_json::Value,
+    settings: &serde_json::Value,
+) -> Result<String, PgError> {
+    let connection_id = er_ids::new_v7();
+    er_entities::connection::create::create(
+        client,
+        &connection_id,
+        org_id,
+        name,
+        display_name,
+        provider.as_str(),
+        directions,
+        settings,
+        None,
+        None,
+    )
+    .await?;
+    Ok(connection_id)
+}
+
+/// An org's active connections, every provider, oldest first.
+///
+/// # Errors
+/// Propagates the query error.
+pub async fn list_connections(
+    client: &Client,
+    org_id: &str,
+) -> Result<Vec<er_entities::connection::Connection>, PgError> {
+    er_entities::connection::read::list_active(client, org_id).await
+}
+
+/// One active connection of `org_id`, `None` when absent, retired or
+/// another org's.
+///
+/// # Errors
+/// Propagates the query error.
+pub async fn get_connection(
+    client: &Client,
+    org_id: &str,
+    connection_id: &str,
+) -> Result<Option<er_entities::connection::Connection>, PgError> {
+    Ok(
+        er_entities::connection::read::by_id(client, org_id, connection_id)
+            .await?
+            .into_iter()
+            .next(),
+    )
+}
+
+/// Give every Salesforce connection without a `connections` row one, under
+/// its own id — those registered before #1604, and any a previous release
+/// registered during a rolling deploy. Idempotent; run at every boot.
+/// Returns how many were adopted.
+///
+/// # Errors
+/// Propagates the insert error.
+pub async fn adopt_salesforce_connections(
+    client: &impl tokio_postgres::GenericClient,
+) -> Result<u64, PgError> {
+    er_entities::connection::create::adopt_salesforce(client).await
+}
+
+/// Why this system will not assume a customer's role with `settings`, or
+/// `None` when it may (#1767). First the pure check,
+/// [`crate::connections::assume_refusal`]: the id is one this system
+/// generated. Then the one that needs every connection: no other connection,
+/// in any org and active or retired, holds the same id. A copy can only have
+/// come from a caller, and either holder may be the role's rightful owner, so
+/// both are refused. Called wherever the connection test, the ingress poll and
+/// delivery planning decide to assume.
+///
+/// # Errors
+/// Propagates the count query's error.
+pub async fn assume_refusal(
+    client: &impl tokio_postgres::GenericClient,
+    settings: &crate::connections::S3Settings,
+) -> Result<Option<String>, PgError> {
+    if let Some(refusal) = crate::connections::assume_refusal(settings) {
+        return Ok(Some(refusal));
+    }
+    if settings.host_identity {
+        return Ok(None);
+    }
+    let holders = er_entities::connection::read::external_id_holders(client, &settings.external_id)
+        .await?
+        .into_iter()
+        .next()
+        .and_then(|row| row.holders)
+        .unwrap_or(0);
+    Ok((holders > 1).then(|| crate::connections::EXTERNAL_ID_SHARED.to_string()))
+}
+
+/// What would break if `connection_id` were retired, one sentence each: the
+/// dataset bindings that use it (#1605) and any other
+/// extract schedules that pull through it, in whichever of the org's datasets
+/// they live. Empty means nothing uses it.
+///
+/// # Errors
+/// Propagates either query error.
+pub async fn connection_usages(
+    client: &Client,
+    org_id: &str,
+    connection_id: &str,
+) -> Result<Vec<String>, PgError> {
+    let bindings =
+        er_entities::dataset_binding::read::by_connection(client, org_id, connection_id).await?;
+    // A binding's own schedule is reported once, as its binding.
+    let schedules: Vec<_> =
+        er_entities::schedule::read::by_connection(client, org_id, connection_id)
+            .await?
+            .into_iter()
+            .filter(|s| s.source != "binding")
+            .collect();
+    if schedules.is_empty() && bindings.is_empty() {
+        return Ok(Vec::new());
+    }
+    let names: std::collections::HashMap<String, String> = list_datasets(client, org_id)
+        .await?
+        .into_iter()
+        .map(|d| (d.id, d.name))
+        .collect();
+    let dataset_name = |id: &str| names.get(id).map_or_else(|| id.to_string(), Clone::clone);
+    Ok(bindings
+        .iter()
+        .map(|b| {
+            let role = if b.direction == "ingress" {
+                "source"
+            } else {
+                "destination"
+            };
+            format!(
+                "{role} binding {} on dataset '{}'",
+                b.id,
+                dataset_name(&b.dataset_id)
+            )
+        })
+        .chain(schedules.iter().map(|s| {
+            format!(
+                "extract schedule {} on dataset '{}' ({})",
+                s.id,
+                dataset_name(&s.dataset_id),
+                s.cron
+            )
+        }))
+        .collect())
 }
 
 /// An org's active connections, oldest first, without the secret.
@@ -2065,18 +2400,24 @@ pub async fn salesforce_connection_credential(
     )
 }
 
-/// Retire a connection (soft, like webhooks). `true` iff a row changed.
+/// Retire a connection (soft, like webhooks) — the generic row and, for
+/// Salesforce, its provider-detail row, so the credential stops resolving
+/// with it. `true` iff either row changed: a detail row a rolling deploy has
+/// not adopted yet is still retired by its id.
 ///
 /// # Errors
-/// Propagates the update error.
-pub async fn delete_salesforce_connection(
-    client: &Client,
+/// Propagates either update error.
+pub async fn delete_connection(
+    client: &impl tokio_postgres::GenericClient,
     org_id: &str,
     connection_id: &str,
 ) -> Result<bool, PgError> {
-    let n = er_entities::salesforce_connection::update::deactivate(client, org_id, connection_id)
-        .await?;
-    Ok(n == 1)
+    let generic =
+        er_entities::connection::update::deactivate(client, org_id, connection_id).await?;
+    let detail =
+        er_entities::salesforce_connection::update::deactivate(client, org_id, connection_id)
+            .await?;
+    Ok(generic == 1 || detail == 1)
 }
 
 /// Mark a version published and point the org at it (`configsvc.py` `publish`
@@ -2086,7 +2427,7 @@ pub async fn delete_salesforce_connection(
 /// # Errors
 /// Propagates either update error.
 pub async fn publish_config_version(
-    client: &Client,
+    client: &impl tokio_postgres::GenericClient,
     org_name: &str,
     dataset_id: &str,
     version: i64,
@@ -2436,6 +2777,9 @@ pub struct DeliveryProvenance<'a> {
     pub source: &'a str,
     pub connection_id: &'a str,
     pub object: &'a str,
+    /// The source binding whose schedule queued the extract (#1605), when
+    /// one did and it checks out against this delivery.
+    pub dataset_binding_id: Option<&'a str>,
     pub delivery_sha256: &'a str,
     pub source_sha256: &'a str,
 }
@@ -2471,6 +2815,7 @@ pub async fn record_provenance(
         p.source,
         p.connection_id,
         p.object,
+        p.dataset_binding_id,
         p.delivery_sha256,
         p.source_sha256,
     )

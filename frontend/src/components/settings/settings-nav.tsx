@@ -15,8 +15,10 @@ export function SettingsNav({ org }: { org: string }) {
   const tabs = [
     { href: `/${org}/${ds}/settings/config`, label: "Config studio" },
     { href: `/${org}/${ds}/settings/models`, label: "Models" },
+    { href: `/${org}/settings/connections`, label: "Connections" },
     { href: `/${org}/settings/webhooks`, label: "Webhooks" },
     { href: `/${org}/settings/api-keys`, label: "API keys" },
+    { href: `/${org}/settings/usage`, label: "Usage" },
     { href: `/${org}/settings/ai`, label: "AI" },
     { href: `/${org}/settings/members`, label: "Members" },
     { href: `/${org}/settings/profile`, label: "Profile" },
@@ -38,7 +40,7 @@ export function SettingsNav({ org }: { org: string }) {
     // silent staleness `scripts/frontend-dev/update-baselines.sh` runs
     // `--update-snapshots=all` to
     // prevent: all three baselines were rewritten, not the one CI named.
-    <nav className="flex flex-wrap gap-1" aria-label="Settings">
+    <nav className="flex flex-wrap gap-1" aria-label="Settings" data-tour="settings-nav">
       {tabs.map((tab) => (
         <Link
           key={tab.href}

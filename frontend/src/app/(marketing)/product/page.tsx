@@ -10,6 +10,7 @@ import {
   Section,
 } from "@/components/marketing/pages/page-kit";
 import { ExampleMapping, ProductScreenshot } from "@/components/marketing/pages/examples";
+import { PipelineBuilder } from "@/components/marketing/scene/pipeline-builder";
 import { SceneBeats, ScrollScene } from "@/components/marketing/scene/scroll-scene";
 import { SplitFigure } from "@/components/marketing/scene/split-figure";
 import { WorkflowStage } from "@/components/marketing/scene/workflow-stage";
@@ -21,7 +22,7 @@ export const dynamic = "force-static";
 
 /** The page's lead: also the SoftwareApplication description, so the two match. */
 const LEAD =
-  "DupeZero finds the records that describe the same person or company, shows you why it thinks so, builds one trusted record from them, and sends that clean record back to the systems it came from. It is made for the people who look after CRM data: Salesforce admins and revenue operations teams.";
+  "DupeZero finds the records that describe the same person or company, shows you why it thinks so, builds one trusted record from them, and hands that clean record on: written back into Salesforce, or sent to your other systems as exports and signed webhooks. It is made for the people who look after customer and company data: CRM admins, revenue operations and the data teams behind them.";
 
 /**
  * The product overview and the step-by-step walkthrough, on one page. The old
@@ -31,7 +32,7 @@ export const metadata = pageMetadata({
   path: "/product",
   title: "Product",
   description:
-    "What DupeZero does and how it works, step by step: connect your systems, resolve the duplicates, review the close calls, and send clean records back to every system.",
+    "What DupeZero does and how it works, step by step: connect your systems, resolve the duplicates, review the close calls, and send clean records where they are needed.",
 });
 
 /** The seven steps, as the workflow scene's beats: the copy the page has always had. */
@@ -62,7 +63,7 @@ const HOW_IT_WORKS = [
   },
   {
     title: "Send clean data back",
-    body: "DupeZero writes the resolved records back to the systems they came from, so your Salesforce org and your other connected systems all hold the same clean data. You can also download golden records as CSV, or have DupeZero call your systems by webhook when runs finish and records change.",
+    body: "DupeZero writes the resolved records back into your Salesforce org, after a preview and an approval, through a journal that can undo them. Your other systems read golden records through the API, take them as CSV downloads, or hear by signed webhook when runs finish and records change.",
   },
 ];
 
@@ -109,6 +110,11 @@ export default function ProductPage() {
           morph
           items={[
             {
+              title: "Data prep",
+              body: "Profiles every delivery as it lands and finds the values that will trip matching. Try cleanup rules on the real values, and see what each one changes before you publish it.",
+              href: "/features/data-prep",
+            },
+            {
               title: "Matching",
               body: "Tidies names, emails, phone numbers and addresses, then compares the fields you choose, with rules you control and a model that learns from your data.",
               href: "/features/matching",
@@ -125,11 +131,29 @@ export default function ProductPage() {
             },
             {
               title: "Integrations",
-              body: "Brings records in from your Salesforce org and other connected systems, writes the clean records back to them, and also offers CSV downloads and signed webhooks.",
+              body: "Brings records in from your Salesforce org and other connected systems, writes the clean records back into Salesforce, and sends them anywhere else as CSV downloads and signed webhooks.",
               href: "/integrations",
             },
           ]}
         />
+      </Section>
+
+      <Section
+        id="pipeline"
+        eyebrow="Build a dataset"
+        title="One dataset. As many sources and destinations as it needs."
+        intro={
+          <p>
+            Accounts takes records from Salesforce on a schedule, from your other systems whenever
+            they push a change, and from the files you upload. Each run turns what has arrived into
+            one golden record per account, and those go out: written back to Salesforce after your
+            approval, read through the API, announced by signed webhook, or exported. Add or remove
+            a piece, choose how often Salesforce is pulled, and play one example day. The records
+            are illustrative; the calls are the ones you would send.
+          </p>
+        }
+      >
+        <PipelineBuilder />
       </Section>
 
       <Section

@@ -128,6 +128,7 @@ resource "aws_cloudwatch_metric_alarm" "contact_delivery_behind" {
   threshold           = 300
   treat_missing_data  = "notBreaching"
   alarm_actions       = ["arn:aws:sns:us-east-2:${data.aws_caller_identity.current.account_id}:er-alerts"]
+  ok_actions          = ["arn:aws:sns:us-east-2:${data.aws_caller_identity.current.account_id}:er-alerts"]
 }
 
 output "contact_delivery_queue_url" {
@@ -148,4 +149,5 @@ resource "aws_cloudwatch_metric_alarm" "contact_attention" {
   threshold           = 0
   treat_missing_data  = "notBreaching"
   alarm_actions       = ["arn:aws:sns:us-east-2:${data.aws_caller_identity.current.account_id}:er-alerts"]
+  ok_actions          = ["arn:aws:sns:us-east-2:${data.aws_caller_identity.current.account_id}:er-alerts"]
 }

@@ -8,8 +8,8 @@ import { Button } from "@/components/ui/button";
 import { AuditDesk, type AuditPress } from "../scene/audit-desk";
 import {
   AUDIT_POSTER,
-  USUAL_DECISION,
   allStatuses,
+  pendingPairs,
   reduceAudit,
   statusAt,
   stepOf,
@@ -19,13 +19,18 @@ import {
   type AuditState,
 } from "../scene/audit-model";
 
-/** How long each playing moment runs before the film moves on, in ms. */
-const PLAY = { zone: 3200, called: 2400, unmerged: 2200, holds: 2000 } as const;
+/**
+ * How long each playing moment runs before the film moves on, in ms. The
+ * cleared queue holds long enough to read the rules, and to take one back.
+ */
+const PLAY = { zone: 3200, called: 3600, unmerged: 2200, holds: 2000 } as const;
 /** How long the two waiting moments take to arrive (audit-desk.css times their entrances). */
-const ENTRANCE = { call: 1800, audit: 1500 } as const;
+const ENTRANCE = { call: 1400, audit: 1500 } as const;
+/** How long a change in the queue takes to settle: the AI's decisions landing, a card leaving. */
+const SETTLE = 700;
 /** How long "Play it for me" lets a viewer see a choice before it makes it. */
 const PRESS_AFTER = 900;
-/** How much of the stage must be on screen for the film to start: ScenePlayback's rule. */
+/** How much of the window must be on screen for the film to start: ScenePlayback's rule. */
 const SEEN = 0.4;
 const STATUSES = allStatuses();
 
@@ -34,22 +39,33 @@ type Segment = { duration: number; action: AuditAction | null; press: AuditPress
 /**
  * What the current moment does with time: play for a while and move on, or
  * wait for the visitor. With "Play it for me" on, the two waits become short
- * plays that make the usual choices; a wait it arrived at mid-film first lets
- * the moment finish arriving.
+ * plays that make the usual choices, one press at a time: let AI decide
+ * within the policy (it decides the two pairs it is sure about), keep the pair
+ * it is not sure about separate, then select and unmerge. A wait it arrived at
+ * mid-film first lets the moment finish arriving. Time alone never makes a
+ * call, and the AI decides nothing until the switch is turned on.
  */
 function segmentFor(state: AuditState, autopilotFrom: AuditScene | null): Segment | null {
   const arrival = (scene: "call" | "audit") => (autopilotFrom === scene ? 0 : ENTRANCE[scene]);
   switch (state.scene) {
     case "zone":
       return { duration: PLAY.zone, action: { type: "advance" }, press: null };
-    case "call":
-      return autopilotFrom
-        ? {
-            duration: arrival("call") + PRESS_AFTER,
-            action: { type: "decide", decision: USUAL_DECISION },
-            press: "match",
-          }
-        : null;
+    case "call": {
+      if (!autopilotFrom) return null;
+      if (state.mode === "you")
+        return {
+          duration: arrival("call") + PRESS_AFTER,
+          action: { type: "mode", mode: "ai" },
+          press: "ai",
+        };
+      const [top] = pendingPairs(state);
+      if (!top) return null;
+      return {
+        duration: SETTLE + PRESS_AFTER,
+        action: { type: "decide", pair: top.id, call: top.usual },
+        press: top.usual,
+      };
+    }
     case "called":
       return { duration: PLAY.called, action: { type: "advance" }, press: null };
     case "audit":
@@ -70,13 +86,16 @@ function segmentFor(state: AuditState, autopilotFrom: AuditScene | null): Segmen
 
 /**
  * Home section 06: how a person keeps the last word on what merges. A short
- * film about Meridian Supply with two decisions the visitor makes: a close
- * pair in the gray zone between the thresholds, and a record that joined by
- * itself and does not belong. The stage is AuditDesk; this owns the time.
+ * film about Meridian Supply with two kinds of decision: the review queue's
+ * close pairs in the gray zone between the thresholds (merge or keep
+ * separate, by the visitor, or by AI within the dataset's policy once the
+ * visitor lets it, each AI decision attributed and undoable, and any call
+ * taken back), and a record that joined by itself and does not belong. The
+ * stage is AuditDesk; this owns the time.
  *
  * One clock (`.story-audit-clock`, a WAAPI animation) times each moment, so
  * pausing, scrolling away and switching tabs all hold the same thing the
- * stage's CSS holds. It starts once 40% of the stage is on screen, waits at
+ * stage's CSS holds. It starts once 40% of its window is on screen, waits at
  * each decision, and holds its end as the poster. Under reduced motion it
  * never starts on its own; the poster is the whole story, and stepping
  * through it changes state without movement.
@@ -96,7 +115,6 @@ export function AuditStory({ onRunning }: { onRunning: (running: boolean) => voi
   const [hidden, setHidden] = useState(false);
   const [autopilotFrom, setAutopilotFrom] = useState<AuditScene | null>(null);
   const [settledAt, setSettledAt] = useState<AuditState | null>(null);
-  const [advice, setAdvice] = useState(false);
 
   const segment = started ? segmentFor(state, autopilotFrom) : null;
   const settled = settledAt === state;
@@ -115,7 +133,6 @@ export function AuditStory({ onRunning }: { onRunning: (running: boolean) => voi
     setStarted(true);
     setPaused(false);
     setAutopilotFrom(null);
-    setAdvice(false);
   }, [prepare]);
   // Any choice the visitor makes takes the film back from "Play it for me".
   const act = useCallback((action: AuditAction) => {
@@ -194,9 +211,11 @@ export function AuditStory({ onRunning }: { onRunning: (running: boolean) => voi
     };
   }, []);
 
-  // Seen (40% of the stage) starts it, once, unless reduced motion is on.
+  // Seen (40% of the window) starts it, once, unless reduced motion is on.
+  // The window, not the whole stage: on a phone the history stacks under it,
+  // and a target taller than 2.5 screens can never be 40% seen.
   useEffect(() => {
-    const node = stage.current;
+    const node = stage.current?.querySelector(".audit-window") ?? stage.current;
     if (!node || started || reduced || !ready || typeof IntersectionObserver === "undefined")
       return;
     const observer = new IntersectionObserver(
@@ -263,13 +282,14 @@ export function AuditStory({ onRunning }: { onRunning: (running: boolean) => voi
       <div className="story-section-heading">
         <p className="story-eyebrow">06 / Keep the last word</p>
         <h2>
-          A mistaken match
+          Merge, or keep separate.
           <br />
-          <span className="story-muted">doesn’t have to stay one.</span>
+          <span className="story-muted">Let AI decide the sure ones. Undo any.</span>
         </h2>
         <p>
-          Decide the close calls in the gray zone, unmerge a record that joined by mistake, and see
-          the correction hold on the next run.
+          The close pairs in the gray zone wait for a call. Make each one yourself, or let AI decide
+          the ones it is sure about, within your dataset&apos;s policy. Every call writes a rule,
+          any of them can be taken back, and a record that joined by mistake can be unmerged.
         </p>
       </div>
       <div
@@ -287,12 +307,17 @@ export function AuditStory({ onRunning }: { onRunning: (running: boolean) => voi
           ready={ready}
           press={segment?.press ?? null}
           segment={segment?.duration ?? 0}
-          advice={advice}
-          onAdvice={() => {
-            setAdvice((open) => !open);
+          onMode={(mode) => {
+            act({ type: "mode", mode });
           }}
-          onDecide={(decision) => {
-            act({ type: "decide", decision });
+          onDecide={(pair, call) => {
+            act({ type: "decide", pair, call });
+          }}
+          onUndo={(pair) => {
+            act({ type: "undo", pair });
+          }}
+          onTakeBack={(pair) => {
+            act({ type: "takeBack", pair });
           }}
           onTick={(ticked) => {
             act({ type: "tick", ticked });
@@ -301,7 +326,6 @@ export function AuditStory({ onRunning }: { onRunning: (running: boolean) => voi
             act({ type: "unmerge" });
           }}
           onJump={(target) => {
-            setAdvice(false);
             act({ type: "jump", step: target });
           }}
         />
@@ -361,11 +385,14 @@ export function AuditStory({ onRunning }: { onRunning: (running: boolean) => voi
         </div>
       </div>
       <p className="story-caption">
-        Illustrative records. Each decision is kept as an always-match or never-match rule. A
+        Illustrative records and AI answers. Each call is kept as an always-match or never-match
+        rule. AI decides only where a dataset&apos;s policy lets it: off by default, stopped when
+        your organization turns AI off, and every decision marked as the AI&apos;s, with its
+        reasons, and undoable. It runs on DupeZero&apos;s AI key, so ask us to switch it on. A
         correction changes the grouping; it does not retrain the matching model.
       </p>
       <a href="#usage" className="story-next">
-        Next / Make it your workload <span aria-hidden="true">↓</span>
+        Next / See what it costs <span aria-hidden="true">↓</span>
       </a>
     </section>
   );

@@ -23,10 +23,10 @@ import {
 import { cn } from "@/lib/utils";
 import { MatchPreviewCard } from "./match-preview-card";
 import { PreMergeReport } from "./pre-merge-report";
+import { ClusterSizeStrip } from "./cluster-size-strip";
 import { ScoreBandBrowser } from "./score-band-browser";
 import { useDatasetSlug } from "@/lib/use-dataset-slug";
-
-const ROLE_RANK = { viewer: 0, steward: 1, admin: 2 } as const;
+import { ROLE_RANK } from "@/lib/domain/roles";
 
 const TABS = [
   { id: "groups", label: "Groups" },
@@ -43,10 +43,10 @@ function sourceOf(memberKey: string): string {
   return memberKey.split(":")[0] ?? memberKey;
 }
 
-function GroupsTab({ org }: { org: string }) {
+function GroupsTab({ org, member }: { org: string; member: string }) {
   const ds = useDatasetSlug();
-  const [filters, setFilters] = useState<GroupFilters>({ ...EMPTY_GROUP_FILTERS });
-  const [memberDraft, setMemberDraft] = useState("");
+  const [filters, setFilters] = useState<GroupFilters>({ ...EMPTY_GROUP_FILTERS, member });
+  const [memberDraft, setMemberDraft] = useState(member);
   const query = useDuplicates(org, ds, filters);
   const tags = useTags(org);
   const entityType = useOrgEntityType(org, ds);
@@ -345,7 +345,10 @@ function GroupsTab({ org }: { org: string }) {
         <div className="grid gap-3 lg:grid-cols-2" data-testid="duplicate-groups">
           {visible.map((group: DuplicateGroup) => (
             <Link key={group.entity_id} href={`/${org}/${ds}/records/${group.entity_id}`}>
-              <Card className="hover:border-primary/40 h-full transition-colors">
+              <Card
+                className="hover:border-primary/40 h-full transition-colors"
+                data-tour="duplicate-group"
+              >
                 <CardContent className="flex flex-col gap-2 p-4">
                   <div className="flex items-center gap-2">
                     <GitMerge className="text-muted-foreground size-4" />
@@ -424,7 +427,7 @@ function GroupsTab({ org }: { org: string }) {
 
 /** What the engine merged on its own (design §5.3): the groups, and — under
  * "By score" — the per-pair evidence those merges rest on. */
-export function DuplicatesContent({ org }: { org: string }) {
+export function DuplicatesContent({ org, member = "" }: { org: string; member?: string }) {
   const [tab, setTab] = useState<(typeof TABS)[number]["id"]>("groups");
   const session = useSession();
   const role = effectiveRole(session.data, org);
@@ -472,7 +475,8 @@ export function DuplicatesContent({ org }: { org: string }) {
         <div className="flex flex-col gap-4">
           {isSteward && <MatchPreviewCard org={org} />}
           <PreMergeReport org={org} />
-          <GroupsTab org={org} />
+          <ClusterSizeStrip org={org} />
+          <GroupsTab org={org} member={member} />
         </div>
       ) : (
         <ScoreBandBrowser org={org} isSteward={isSteward} />

@@ -95,13 +95,24 @@ export const PRICING_CONFIG = {
   SLIDER_STEPS: 1_000,
   DEFAULT_RECORDS: 750_000,
 
-  /** Calls to action. Placeholders: replace before launch. */
-  TRIAL_URL: "/app",
-  SALES_URL: "/contact",
-  TRIAL_DAYS: 14,
+  /**
+   * Calls to action. There is no self-serve sign-up (accounts are created by
+   * invitation), so the primary action books a demo rather than promising a
+   * trial nothing can start.
+   */
+  SALES_URL: "mailto:sales@dupezero.com",
 
   /** Footnote figures. */
   SOFT_BUFFER_BP: 1_000,
+
+  /**
+   * The free plan (#1619): records a workspace on it may hold, with no soft
+   * buffer — the next delivery is refused. er-server enforces it as
+   * `FREE_PLAN_RECORDS` (rust/crates/er-server/src/lib.rs), and
+   * tests/unit/free-plan.test.ts holds the two equal. Not on the pricing page
+   * yet (#1632).
+   */
+  FREE_PLAN_RECORDS: 200,
 
   /**
    * Comparison against a competitor's list price. Do not enable without legal
