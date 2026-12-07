@@ -387,6 +387,54 @@ test.describe("interactive marketing", () => {
     );
   });
 
+  test("every selected source crosses the legend and continues onto the dataset wire", async ({
+    page,
+  }) => {
+    await page.goto("/#flow");
+    const diagram = page.getByTestId("trail-ingress");
+    const packets = diagram.locator("[data-source] [data-packet]:first-child");
+    await expect(packets).toHaveCount(DEMO_DATASETS[0].sources.length);
+    await expect.poll(() => packets.first().evaluate((p) => p.getAnimations().length)).toBe(1);
+
+    const crossings = await packets.evaluateAll((nodes) => {
+      const card = document.querySelector('[data-node="delivery"]')?.getBoundingClientRect();
+      if (!card) throw new Error("Missing source records card");
+      const center = card.left + card.width / 2;
+      return nodes.map((node) => {
+        const animation = node.getAnimations()[0];
+        const timing = animation?.effect?.getTiming();
+        if (!animation || !timing) throw new Error("Missing source record animation");
+        animation.pause();
+        const duration = Number(timing.duration);
+        // Seek the real sprite through a cycle. Its source glyph must pass
+        // through the legend, then turn left on the wire below the card.
+        let inside = false;
+        for (let step = 0; step < 240; step++) {
+          animation.currentTime = duration + (timing.delay ?? 0) + (step / 240) * duration;
+          const box = node.getBoundingClientRect();
+          const x = box.left + box.width / 2;
+          const y = box.top + box.height / 2;
+          if (Number(getComputedStyle(node).opacity) < 0.95) continue;
+          if (Math.abs(x - center) < 2 && y > card.bottom - 40 && y < card.bottom) inside = true;
+          if (inside && x < center - 32 && Math.abs(y - card.bottom - 12) < 2) {
+            return {
+              source: node.getAttribute("data-mark-source"),
+              time: animation.currentTime % duration,
+            };
+          }
+        }
+        throw new Error(
+          `Record from ${node.getAttribute("data-mark-source") ?? "unknown source"} disappeared at the legend`,
+        );
+      });
+    });
+    expect(crossings.map((c) => c.source)).toEqual(
+      DEMO_DATASETS[0].sources.map((i) => SOURCE_NAMES[i]),
+    );
+    // Coincident marks hide one another once paths converge, even at full opacity.
+    expect(new Set(crossings.map((c) => c.time)).size).toBe(crossings.length);
+  });
+
   test("the key lists exactly the selected sources, then the four stages", async ({ page }) => {
     await page.goto("/#flow");
     const flow = page.getByTestId("marketing-flow");
@@ -486,9 +534,7 @@ test.describe("interactive marketing", () => {
   }) => {
     await page.goto("/#flow");
     const bridges = page.getByTestId("trail-bridges");
-    await expect(
-      bridges.locator(":scope > .story-wires:not(.story-transmission) [data-flow-path]"),
-    ).toHaveCount(5);
+    await expect(bridges.locator(".dz-flow-wire")).toHaveCount(5);
     for (const [id, next] of [
       ["flow", "dataset"],
       ["dataset", "dedupe"],
@@ -550,7 +596,7 @@ test.describe("interactive marketing", () => {
     await expect
       .poll(() => normal.evaluate((node) => Number(node.getAnimations()[0]?.currentTime ?? 0)))
       .toBeGreaterThan(100);
-    const offscreen = page.getByTestId("trail-bridges").locator("[data-packet]").first();
+    const offscreen = page.getByTestId("trail-ingress").locator("[data-packet]").first();
     await expect
       .poll(() => offscreen.evaluate((node) => node.getAnimations()[0]?.playState))
       .toBe("paused");

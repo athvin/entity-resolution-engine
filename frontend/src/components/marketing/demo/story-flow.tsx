@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { ArrowDown, Database, Pause, Play, ScanSearch } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
@@ -11,7 +11,7 @@ import { VolumeControl } from "./volume-control";
 import { FlowPath, useFlowMotion } from "./flow-motion";
 import { MarkCollapse } from "./mark-collapse";
 import { RECORD_STATES, RecordMark, STAGE_KEY, type RecordState } from "./record-marks";
-import { sourceWire, type Box } from "./trail-path";
+import { bridgePath, sourceWire, type Box } from "./trail-path";
 import {
   CUSTOM_SOURCES,
   DEMO_DATASETS,
@@ -42,6 +42,7 @@ function TrailDiagram({
   children,
   name,
   marks,
+  onward,
 }: {
   edges: [string, string][];
   paused: boolean;
@@ -49,9 +50,11 @@ function TrailDiagram({
   children: ReactNode;
   name: string;
   marks: (from: string) => WireMarks;
+  onward?: RefObject<HTMLDivElement | null>;
 }) {
   const host = useRef<HTMLDivElement>(null);
   const [wires, setWires] = useState<Wire[]>([]);
+  const duration = onward ? 16000 : 6000;
   const edgeKey = JSON.stringify(edges);
   const { ready, reduced } = useFlowMotion(
     host,
@@ -72,6 +75,17 @@ function TrailDiagram({
           bottom: r.bottom - bounds.y,
         };
       };
+      const delivery = root.querySelector('[data-node="delivery"]');
+      const panel = root.closest("section");
+      const exit =
+        onward?.current && delivery && panel
+          ? bridgePath(
+              delivery.getBoundingClientRect(),
+              onward.current.getBoundingClientRect(),
+              panel.getBoundingClientRect(),
+              bounds,
+            )
+          : null;
       const ports = new Map(
         Array.from(root.querySelectorAll("[data-port]"), (port) => [port, box(port)]),
       );
@@ -92,7 +106,7 @@ function TrailDiagram({
         next.push({
           id: `${from}-${to}`,
           source: from,
-          passage: ` V${String(b.bottom - bounds.y)}`,
+          passage: ` V${String(b.bottom - bounds.y)}` + (exit ? exit.d + exit.passage : ""),
           surface: { x: b.x - bounds.x, y: b.y - bounds.y, width: b.width, height: b.height },
           d: port
             ? sourceWire(port, [...ports.values()], target)
@@ -103,6 +117,16 @@ function TrailDiagram({
     };
     const observer = new ResizeObserver(measure);
     observer.observe(root);
+    if (onward?.current) {
+      // A wrapping legend or heading can move either port without resizing the other.
+      for (const element of [
+        root.closest("section"),
+        onward.current.closest("section"),
+        onward.current,
+      ]) {
+        if (element) observer.observe(element);
+      }
+    }
     root.querySelectorAll("[data-node]").forEach((node) => {
       observer.observe(node);
     });
@@ -112,7 +136,7 @@ function TrailDiagram({
       observer.disconnect();
       window.removeEventListener("resize", measure);
     };
-  }, [edgeKey]);
+  }, [edgeKey, onward]);
   return (
     <div
       ref={host}
@@ -121,7 +145,7 @@ function TrailDiagram({
       data-still={!ready || reduced}
     >
       <div className="story-wires" aria-hidden="true">
-        {wires.map((w) => (
+        {wires.map((w, index) => (
           <FlowPath
             html
             key={w.id}
@@ -129,7 +153,8 @@ function TrailDiagram({
             d={w.d}
             passage={w.passage}
             count={count}
-            duration={6000}
+            duration={duration}
+            streamPhase={onward ? index / wires.length : undefined}
             start={0}
             travel={0.98}
             {...marks(w.source)}
@@ -138,9 +163,14 @@ function TrailDiagram({
       </div>
       {children}
       <FlowTransmission
-        wires={wires.map((w) => ({ id: w.id, d: w.d + w.passage, surface: w.surface }))}
+        wires={wires.map((w, index) => ({
+          id: w.id,
+          d: w.d + w.passage,
+          surface: w.surface,
+          streamPhase: onward ? index / wires.length : undefined,
+        }))}
         count={count}
-        duration={6000}
+        duration={duration}
       />
     </div>
   );
@@ -202,6 +232,7 @@ export function StoryFlow({
   onSource: (source: number) => void;
   onVolume: (step: number) => void;
 }) {
+  const organization = useRef<HTMLDivElement>(null);
   const [inspect, setInspect] = useState(false);
   const [ready, setReady] = useState(false);
   const [reduced, setReduced] = useState(false);
@@ -242,6 +273,7 @@ export function StoryFlow({
           />
           <TrailDiagram
             name="ingress"
+            onward={organization}
             paused={paused || inspect}
             count={count}
             edges={sources.map((i) => [`source-${String(i)}`, "delivery"])}
@@ -306,7 +338,7 @@ export function StoryFlow({
               matching rules, and results.
             </p>
           </div>
-          <div className="trail-organization" data-trail-organization>
+          <div ref={organization} className="trail-organization" data-trail-organization>
             <div className="trail-organization-title">
               <Database size={18} aria-hidden="true" />
               <strong>Your organization</strong>
