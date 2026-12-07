@@ -330,6 +330,21 @@ async fn a_postgres_mode_tenant_attaches_its_lake_and_completes_a_run() {
         10,
         "base_10 resolves to ten entities in the Postgres-catalog lake"
     );
+    // The org's usage counts those records by opening every dataset's lake
+    // from the org's dataset LIST, not one dataset at a time. A list loader
+    // that did not carry the catalog-role password opened nothing and counted
+    // 0 (#1815), which the founder's free-plan journey caught on kind.
+    let resp = router
+        .clone()
+        .oneshot(op("GET", &format!("/v1/orgs/{ORG}/usage"), ""))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let usage = json_body(resp).await;
+    assert!(
+        usage["records"].as_i64().unwrap_or(0) > 0,
+        "the org's usage counts the records its lake holds: {usage}"
+    );
 
     // ---- phase 4: a second dataset, and its purge --------------------------
     //

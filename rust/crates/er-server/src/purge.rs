@@ -277,12 +277,8 @@ pub async fn purge_org(
         .await
         .map_err(|e| format!("listing the org's datasets: {}", crate::errfmt::chain(&e)))?;
     let mut report = Report::default();
-    // A listed dataset carries no catalog password (only the single-row
-    // loaders fill it); the org's own is the same login for all of them.
     for dataset in &datasets {
-        let mut dataset = dataset.clone();
-        dataset.catalog_password = org.catalog_password.clone();
-        remove_dataset_storage(profile, &dataset, &mut report).await?;
+        remove_dataset_storage(profile, dataset, &mut report).await?;
     }
     let plan = profile.plan(&org.name);
     if profile.mode == Mode::Postgres

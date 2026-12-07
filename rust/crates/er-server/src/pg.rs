@@ -1118,8 +1118,9 @@ pub async fn set_org_state(
 /// tenants by the handlers.
 #[derive(Clone)]
 pub struct DatasetDetail {
-    /// As [`OrgDetail::catalog_password`]: filled by `get_dataset` and
-    /// `get_dataset_by_id`, merged in memory by [`DatasetDetail::lake_env`].
+    /// As [`OrgDetail::catalog_password`]: filled by `get_dataset`,
+    /// `get_dataset_by_id` and `list_datasets`, merged in memory by
+    /// [`DatasetDetail::lake_env`].
     pub catalog_password: Option<String>,
     pub id: String,
     pub org_id: String,
@@ -1178,11 +1179,37 @@ pub async fn mark_sample(client: &Client, id: &str, org_id: &str) -> Result<bool
 /// # Errors
 /// Propagates the query error.
 pub async fn list_datasets(client: &Client, org_id: &str) -> Result<Vec<DatasetDetail>, PgError> {
-    Ok(er_entities::dataset::read::list_for_org(client, org_id)
+    let mut datasets: Vec<DatasetDetail> = er_entities::dataset::read::list_for_org(client, org_id)
         .await?
         .into_iter()
         .map(DatasetDetail::from)
-        .collect())
+        .collect();
+    // Every dataset of an org shares its catalog role (#1815), so one read
+    // serves the whole list. Without it a caller that opens each listed
+    // dataset's lake — the org's usage count, the org purge — opened nothing.
+    if datasets.iter().any(|d| {
+        d.env
+            .get("ER_LAKE_CATALOG")
+            .and_then(serde_json::Value::as_str)
+            .and_then(crate::provision::catalog_role)
+            .is_some()
+    }) && let Some(row) = er_entities::tenant_catalog_role::read::by_org(client, org_id)
+        .await?
+        .into_iter()
+        .next()
+    {
+        for dataset in &mut datasets {
+            let role = dataset
+                .env
+                .get("ER_LAKE_CATALOG")
+                .and_then(serde_json::Value::as_str)
+                .and_then(crate::provision::catalog_role);
+            if role.as_deref() == Some(row.role_name.as_str()) {
+                dataset.catalog_password = Some(row.password.clone());
+            }
+        }
+    }
+    Ok(datasets)
 }
 
 /// One dataset by its org and name (the dataset-or-404 lookup), `None` if
