@@ -53,7 +53,14 @@ const ACCESS = {
 } as unknown as EffectiveOrgAccess;
 
 function ai(keySource: "org" | "deployment"): AiResolved {
-  return { ok: true, apiKey: `sk-${keySource}`, baseUrl: undefined, model: "m", keySource };
+  return {
+    ok: true,
+    provider: "anthropic",
+    apiKey: `sk-${keySource}`,
+    baseUrl: undefined,
+    model: "m",
+    keySource,
+  };
 }
 
 beforeEach(() => {

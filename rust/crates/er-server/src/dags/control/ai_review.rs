@@ -35,16 +35,19 @@ fn precondition(message: String) -> TaskError {
 ///    deployment's key instead would bill the deployment for a tenant that
 ///    chose to pay for itself. Refused with that reason, because the job only
 ///    exists if someone asked for it.
-/// 3. **No deployment key is an operator's problem**, and fails naming the
-///    variable — a skip would make a misconfigured deployment look like a
-///    dataset with nothing to review.
+/// 3. **No deployment provider is an operator's problem**, and fails naming
+///    what to set — the key on the first-party API, the region on Bedrock — a
+///    skip would make a misconfigured deployment look like a dataset with
+///    nothing to review.
 /// 4. **The dataset's policy off** is a skip: the policy changed after the run
 ///    queued the job.
 #[derive(Default)]
 pub struct PrepareAiReview {
-    /// Whether this dispatcher's environment holds the deployment key. The
-    /// pod receives the key itself from er-api, which reads the same secret.
-    pub deployment_key: bool,
+    /// What this dispatcher's environment says about the deployment's
+    /// provider (#1812). The pod receives the provider itself from er-api,
+    /// which reads the same variables: the key on the first-party API, only
+    /// the region and the profile on Bedrock.
+    pub deployment: crate::ai_review::Availability,
 }
 
 impl ControlTask<PgClient> for PrepareAiReview {
@@ -79,13 +82,12 @@ impl ControlTask<PgClient> for PrepareAiReview {
                     .to_string(),
             ));
         }
-        if !self.deployment_key {
-            return Err(precondition(
-                "no model key reaches er-server on this deployment: set ER_ANTHROPIC_API_KEY \
-                 (the chart reads it from the web app's ANTHROPIC_API_KEY) and the AI review can run"
-                    .to_string(),
-            ));
-        }
+        let deployment_model = match &self.deployment {
+            crate::ai_review::Availability::Ready { model } => model.clone(),
+            crate::ai_review::Availability::Unavailable(why) => {
+                return Err(precondition(why.clone()));
+            }
+        };
         let config = published_config(&order.lake_env).map_err(|m| {
             TaskError::Failed(er_errors::ErError::config(format!(
                 "reading the dataset's published config: {m}"
@@ -116,8 +118,10 @@ impl ControlTask<PgClient> for PrepareAiReview {
             mode: policy.mode,
             min_confidence: policy.min_confidence,
             max_pairs: i64::from(policy.max_decisions_per_run),
-            model: settings
-                .model
+            // The deployment's model where the provider decides it (Bedrock's
+            // inference profile); otherwise the org's choice, else the default.
+            model: deployment_model
+                .or(settings.model)
                 .unwrap_or_else(|| er_ai::anthropic::DEFAULT_MODEL.to_string()),
             account,
             after_created_at: cursor

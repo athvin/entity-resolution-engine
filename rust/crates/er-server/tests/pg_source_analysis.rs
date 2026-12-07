@@ -355,7 +355,7 @@ async fn source_analysis_proposes_key_mapping_and_grain_from_statistics_and_shap
     let mock_url = start_mock(Arc::clone(&seen)).await;
     let router = app(
         AppState::with_pg("op-secret".to_string(), dsn.clone()).with_anthropic(Some(
-            er_server::ai_review::Deployment {
+            er_server::ai_review::Deployment::Anthropic {
                 api_key: DEPLOYMENT_KEY.to_string(),
                 base_url: mock_url,
             },

@@ -814,6 +814,34 @@ dependencies = [
 ]
 
 [[package]]
+name = "aws-sdk-bedrockruntime"
+version = "1.158.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5100e12af2338177084fcd2b315011f19a7b1cd28a4a64f7ceceb73d1c861917"
+dependencies = [
+ "arc-swap",
+ "aws-credential-types",
+ "aws-runtime",
+ "aws-sigv4",
+ "aws-smithy-async",
+ "aws-smithy-eventstream",
+ "aws-smithy-http",
+ "aws-smithy-json",
+ "aws-smithy-observability",
+ "aws-smithy-runtime",
+ "aws-smithy-runtime-api",
+ "aws-smithy-schema",
+ "aws-smithy-types",
+ "aws-types",
+ "bytes",
+ "fastrand",
+ "http",
+ "http-body-util",
+ "regex-lite",
+ "tracing",
+]
+
+[[package]]
 name = "aws-sdk-cloudwatch"
 version = "1.146.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2546,6 +2574,7 @@ dependencies = [
  "arrow 60.2.0",
  "aws-config",
  "aws-sdk-athena",
+ "aws-sdk-bedrockruntime",
  "aws-sdk-cloudwatch",
  "aws-sdk-s3",
  "aws-sdk-sesv2",

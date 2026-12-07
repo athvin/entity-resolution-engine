@@ -89,6 +89,7 @@ be grouped, filtered by target, or joined to a trace.
 - `er-obs/src/otlp.rs`
 - `er-obs/src/propagate.rs`
 - `er-server/src/ai_review.rs`
+- `er-server/src/bedrock.rs`
 - `er-server/src/contact.rs`
 - `er-server/src/cost_roll.rs`
 - `er-server/src/dags/control/ai_review.rs`

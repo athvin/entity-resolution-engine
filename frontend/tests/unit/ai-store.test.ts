@@ -149,7 +149,8 @@ describe("the no-row default", () => {
   it("resolves to the deployment key, endpoint and per-surface model", async () => {
     const assistant = await ai.resolveAiConfig(ACCESS, "assistant");
     expect(assistant.ok).toBe(true);
-    if (assistant.ok) {
+    expect(assistant.ok && assistant.provider).toBe("anthropic");
+    if (assistant.ok && assistant.provider === "anthropic") {
       expect(assistant.apiKey).toBe("deployment-key");
       expect(assistant.baseUrl).toBe("https://bedrock.example/anthropic");
       expect(assistant.model).toBe("claude-opus-5");
@@ -164,7 +165,8 @@ describe("the vault round-trip", () => {
     await ai.writeAiSettings(ACCESS, BY, { enabled: true, apiKey: "sk-ant-tenant" });
     const resolved = await ai.resolveAiConfig(ACCESS, "assistant");
     expect(resolved.ok).toBe(true);
-    if (resolved.ok) {
+    expect(resolved.ok && resolved.provider).toBe("anthropic");
+    if (resolved.ok && resolved.provider === "anthropic") {
       expect(resolved.apiKey).toBe("sk-ant-tenant");
       expect(resolved.keySource).toBe("org");
       // The rule from `resolve.ts`: a tenant key goes to the public API, not to
@@ -276,7 +278,8 @@ describe("previewAiConfig resolves a write without performing it", () => {
       "assistant",
     );
     expect(preview.ok).toBe(true);
-    if (preview.ok) expect(preview.apiKey).toBe("sk-ant-new");
+    expect(preview.ok && preview.provider).toBe("anthropic");
+    if (preview.ok && preview.provider === "anthropic") expect(preview.apiKey).toBe("sk-ant-new");
   });
 
   it("verifies the STORED key when the write omits one", async () => {
@@ -290,7 +293,8 @@ describe("previewAiConfig resolves a write without performing it", () => {
       "assistant",
     );
     expect(preview.ok).toBe(true);
-    if (preview.ok) {
+    expect(preview.ok && preview.provider).toBe("anthropic");
+    if (preview.ok && preview.provider === "anthropic") {
       expect(preview.apiKey).toBe("sk-ant-old");
       expect(preview.model).toBe("claude-sonnet-5");
       expect(preview.baseUrl).toBeUndefined();
@@ -301,7 +305,8 @@ describe("previewAiConfig resolves a write without performing it", () => {
     await ai.writeAiSettings(ACCESS, BY, { enabled: true, apiKey: "sk-ant-old" });
     const preview = await ai.previewAiConfig(ACCESS, { enabled: true, apiKey: null }, "assistant");
     expect(preview.ok).toBe(true);
-    if (preview.ok) {
+    expect(preview.ok && preview.provider).toBe("anthropic");
+    if (preview.ok && preview.provider === "anthropic") {
       expect(preview.apiKey).toBe("deployment-key");
       // And the endpoint comes back with it, since it is the deployment's key.
       expect(preview.baseUrl).toBe("https://bedrock.example/anthropic");

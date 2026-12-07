@@ -24,7 +24,7 @@ export default function PrivacyPage() {
   return (
     <Page testId="page-legal-privacy" crumb={{ path: "/legal/privacy", label: "Privacy policy" }}>
       <PageIntro
-        eyebrow="Legal · Last updated 5 December 2026"
+        eyebrow="Legal · Last updated 6 December 2026"
         title="Privacy policy"
         lead="This policy explains what information DupeZero collects, why we collect it, who helps us process it, and what you can ask us to do with it."
       />
@@ -92,7 +92,7 @@ export default function PrivacyPage() {
         <Bullets
           items={[
             "Amazon Web Services provides US hosting, storage, backups and service email. Cloudflare provides DNS for our domain and Google Workspace handles incoming mail. Choosing Google sign-in takes you to Google to authenticate.",
-            "Anthropic provides the AI model behind DupeZero's optional AI features. It receives data only if your organisation turns AI on, and your organisation can use its own Anthropic key.",
+            "Amazon Bedrock, part of Amazon Web Services, runs the Anthropic Claude model behind DupeZero's optional AI features. It receives data only if your organisation turns AI on. If your organisation uses its own Anthropic key, those requests go to Anthropic instead.",
           ]}
         />
       </Section>

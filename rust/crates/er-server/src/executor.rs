@@ -66,12 +66,13 @@ pub struct ExecutorConfig {
     /// merge apply). Always `Guarded` in product code; the executor harness
     /// passes `Unguarded` so a Postgres-tier test can reach a local mock.
     pub egress: crate::urlguard::Egress,
-    /// Whether this process holds the deployment's model key
-    /// (`ER_ANTHROPIC_API_KEY`). `ai_review`'s `prepare` fails a job, naming
-    /// the variable, when it does not; the pod itself receives the key from
-    /// er-api, which reads the same secret. A field rather than an env read
-    /// in the task, so the Postgres tier can set it.
-    pub ai_deployment_key: bool,
+    /// What this process's environment says about the deployment's model
+    /// provider (`ER_AI_PROVIDER`, the key or the region, #1812).
+    /// `ai_review`'s `prepare` fails a job, naming what to set, when no calls
+    /// can be made; the pod itself receives the provider from er-api, which
+    /// reads the same variables. A field rather than an env read in the
+    /// task, so the Postgres tier can set it.
+    pub ai_deployment: crate::ai_review::Availability,
 }
 
 impl ExecutorConfig {
@@ -115,7 +116,9 @@ impl ExecutorConfig {
             .unwrap_or_default();
         Some(ExecutorConfig {
             egress: crate::urlguard::Egress::Guarded,
-            ai_deployment_key: crate::ai_review::Deployment::from_env().is_some(),
+            ai_deployment: crate::ai_review::Availability::of(
+                &crate::ai_review::Deployment::from_env(),
+            ),
             runner_orgs,
             profile: crate::provision::Profile::from_env(),
             in_flight_cap,
@@ -687,7 +690,7 @@ impl Executor {
             &mut ctx,
             &self.cfg.profile,
             self.cfg.egress,
-            self.cfg.ai_deployment_key,
+            &self.cfg.ai_deployment,
         )
         .await
         {
@@ -1781,7 +1784,7 @@ mod class_template_tests {
         let templates = load_class_templates(&dir);
         assert_eq!(templates.keys().collect::<Vec<_>>(), ["L", "S"]);
         let cfg = ExecutorConfig {
-            ai_deployment_key: false,
+            ai_deployment: crate::ai_review::Availability::default(),
             egress: crate::urlguard::Egress::Guarded,
             profile: Ok(None),
             in_flight_cap: 1,

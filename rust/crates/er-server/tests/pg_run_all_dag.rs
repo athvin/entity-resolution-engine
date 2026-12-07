@@ -80,7 +80,7 @@ async fn lake_maintain_runs_end_to_end_through_the_executor() {
     let (api, mut frames) = FakePodApi::new(format!("http://{addr}"), tmp.clone());
     let api = Arc::new(api);
     let cfg = ExecutorConfig {
-        ai_deployment_key: false,
+        ai_deployment: er_server::ai_review::Availability::default(),
         egress: er_server::urlguard::Egress::Guarded,
         // Neither kind here provisions, so no profile is needed.
         profile: Ok(None),

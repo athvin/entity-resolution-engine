@@ -308,6 +308,13 @@ pub enum Skipped {
     Off,
     /// No key reaches er-server: neither the deployment's nor a forwarded one.
     NoKey,
+    /// The deployment's provider is configured wrongly (`ER_AI_PROVIDER`
+    /// unknown, or Bedrock without a region). `no_key` on the wire, which it
+    /// has always meant for a reader: no model was asked.
+    Unconfigured,
+    /// The provider refused the deployment's access to the model (on Bedrock,
+    /// no invoke permission, or no model access yet). `failed` on the wire.
+    AccessRefused,
     /// The model was asked and gave nothing usable.
     Abstained(&'static str),
     /// The call itself failed.
@@ -320,9 +327,9 @@ impl Skipped {
     pub fn status(self) -> &'static str {
         match self {
             Self::Off => "off",
-            Self::NoKey => "no_key",
+            Self::NoKey | Self::Unconfigured => "no_key",
             Self::Abstained(_) => "abstained",
-            Self::Failed => "failed",
+            Self::Failed | Self::AccessRefused => "failed",
         }
     }
 
@@ -348,9 +355,29 @@ impl Skipped {
                 "The model gave no usable answer ({why}), so this proposal comes from {alone} \
                  alone."
             ),
+            Self::Unconfigured => format!(
+                "AI is not configured correctly on this deployment, so this proposal comes from \
+                 {alone} alone."
+            ),
+            Self::AccessRefused => format!(
+                "The deployment's model provider refused access to the model, so this proposal \
+                 comes from {alone} alone."
+            ),
             Self::Failed => format!(
                 "The model could not be reached, so this proposal comes from {alone} alone."
             ),
+        }
+    }
+}
+
+impl Skipped {
+    /// Why a call that failed left no model reading.
+    #[must_use]
+    pub fn after(error: &er_ai::anthropic::CallError) -> Self {
+        if matches!(error, er_ai::anthropic::CallError::AccessRefused { .. }) {
+            Self::AccessRefused
+        } else {
+            Self::Failed
         }
     }
 }
@@ -426,7 +453,7 @@ pub async fn analyse(
         Err(e) => {
             // The chain, never the key: `CallError` carries no request.
             tracing::warn!(error = %crate::errfmt::chain(&e), "the source-analysis call failed");
-            let mut out = baseline_only(profile, grain, Skipped::Failed);
+            let mut out = baseline_only(profile, grain, Skipped::after(&e));
             out.model = Some(model.to_string());
             out
         }

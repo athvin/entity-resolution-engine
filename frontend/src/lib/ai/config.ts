@@ -6,7 +6,10 @@ import { db, schema } from "@/lib/db";
 import { open, seal } from "@/lib/db/crypto";
 import { env } from "@/lib/env";
 import {
+  DEFAULT_MODELS,
+  deploymentUnavailable,
   resolveAi,
+  type AiDeployment,
   type AiPurpose,
   type AiResolved,
   type AiSettingsRow,
@@ -118,7 +121,10 @@ export interface AiSettingsView {
   configured: boolean;
   updated_by: string | null;
   updated_at: string | null;
-  /** True when the deployment itself has no key, so the toggle cannot help. */
+  /** Whether the deployment can make calls on its own — a key on the
+   * first-party API, a region on Bedrock. False means the toggle cannot help
+   * without a key of the org's own. (The name predates Bedrock, which needs no
+   * key; the wire shape is kept.) */
   deployment_has_key: boolean;
 }
 
@@ -185,7 +191,7 @@ export async function resolveAiConfig(
 ): Promise<AiResolved | AiUnavailable> {
   const row = await readRow(access.org);
   const server = await serverSettings(access, row);
-  return resolveAi(effective(server, row), decrypt(access.org, row), deployment(), purpose);
+  return resolveAi(effective(server, row), decrypt(access.org, row), aiDeployment(), purpose);
 }
 
 /**
@@ -212,16 +218,24 @@ export async function previewAiConfig(
     model: write.model === undefined ? (current?.model ?? null) : write.model,
     hasKey: key !== null,
   };
-  return resolveAi(merged, key, deployment(), purpose);
+  return resolveAi(merged, key, aiDeployment(), purpose);
 }
 
-function deployment() {
+/**
+ * The deployment's own provider, from the environment (#1812). Each model
+ * falls back to its provider's default: the first-party API and Bedrock name
+ * the same model differently.
+ */
+export function aiDeployment(): AiDeployment {
   const settings = env();
+  const provider = settings.ERWEB_AI_PROVIDER;
   return {
+    provider,
     apiKey: settings.ANTHROPIC_API_KEY,
     baseUrl: settings.ANTHROPIC_BASE_URL,
-    assistantModel: settings.ERWEB_ASSISTANT_MODEL,
-    enrichModel: settings.ERWEB_ENRICH_MODEL,
+    awsRegion: settings.AWS_REGION,
+    assistantModel: settings.ERWEB_ASSISTANT_MODEL ?? DEFAULT_MODELS[provider],
+    enrichModel: settings.ERWEB_ENRICH_MODEL ?? DEFAULT_MODELS[provider],
   };
 }
 
@@ -231,7 +245,7 @@ export async function readAiSettings(access: EffectiveOrgAccess): Promise<AiSett
   const row = await readRow(access.org);
   const server = await serverSettings(access, row);
   const settings = effective(server, row);
-  const deploymentHasKey = (env().ANTHROPIC_API_KEY ?? "") !== "";
+  const deploymentHasKey = deploymentUnavailable(aiDeployment()) === null;
   const chosen = server?.configured === true;
   return {
     enabled: settings?.enabled ?? deploymentHasKey,

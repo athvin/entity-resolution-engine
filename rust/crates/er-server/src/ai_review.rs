@@ -64,57 +64,203 @@ pub const CONCURRENCY: usize = 4;
 /// for the API's own retries without letting a wedged run hold the dataset.
 pub const POD_TIMEOUT_SECS: u64 = 3600;
 
-/// The deployment's model key, as er-api holds it and hands it to an
-/// `ai_review` pod per attempt.
+/// The variable that picks the deployment's model provider (#1812).
+pub const PROVIDER_ENV: &str = "ER_AI_PROVIDER";
+
+/// The variable naming the Bedrock inference profile to invoke.
+pub const BEDROCK_MODEL_ENV: &str = "ER_AI_BEDROCK_MODEL";
+
+/// The region Bedrock is called in: the standard AWS variable, which EKS Pod
+/// Identity also sets in every container it serves.
+pub const REGION_ENV: &str = "AWS_REGION";
+
+/// What an interactive operation answers (503) on a deployment with no
+/// provider configured at all — the first-party provider without a key.
+pub const NO_KEY: &str = "no model key reaches the server on this deployment";
+
+/// Where the deployment's model calls go, and as whom.
 ///
-/// Read from `ER_ANTHROPIC_API_KEY` (and `ER_ANTHROPIC_BASE_URL`, for a
-/// deployment that routes elsewhere). The chart fills it from the same secret
-/// key the web app reads, so the two never disagree about whether AI is
-/// available.
+/// `ER_AI_PROVIDER` picks it (#1812):
+///
+/// - **`anthropic`**, the default when unset: the first-party Messages API on
+///   `ER_ANTHROPIC_API_KEY` (and `ER_ANTHROPIC_BASE_URL`, for a deployment
+///   that routes elsewhere). The chart fills the key from the same secret key
+///   the web app reads, so the two never disagree about whether AI is
+///   available. An org's own key, forwarded for one request, is this variant
+///   too: an Anthropic key goes to the Anthropic API whatever the deployment
+///   runs on.
+/// - **`bedrock`**: Claude on Amazon Bedrock in `AWS_REGION`, invoking the
+///   inference profile `ER_AI_BEDROCK_MODEL` (default
+///   [`crate::bedrock::DEFAULT_MODEL`]), signed by the process's own AWS
+///   identity — EKS Pod Identity in a pod. There is no key.
 #[derive(Clone, PartialEq, Eq)]
-pub struct Deployment {
-    pub api_key: String,
-    pub base_url: String,
+pub enum Deployment {
+    Anthropic { api_key: String, base_url: String },
+    Bedrock(crate::bedrock::Bedrock),
 }
 
 impl std::fmt::Debug for Deployment {
     // Hand-written so a `{:?}` can never print the key.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Deployment")
-            .field("api_key", &"<redacted>")
-            .field("base_url", &self.base_url)
-            .finish()
+        match self {
+            Self::Anthropic { base_url, .. } => f
+                .debug_struct("Anthropic")
+                .field("api_key", &"<redacted>")
+                .field("base_url", base_url)
+                .finish(),
+            Self::Bedrock(bedrock) => bedrock.fmt(f),
+        }
     }
 }
 
 impl Deployment {
-    /// The deployment's key from the environment; `None` when it holds none.
-    #[must_use]
-    pub fn from_env() -> Option<Self> {
-        let api_key = std::env::var("ER_ANTHROPIC_API_KEY")
-            .ok()
-            .map(|k| k.trim().to_string())
-            .filter(|k| !k.is_empty())?;
-        let base_url = std::env::var("ER_ANTHROPIC_BASE_URL")
-            .ok()
-            .map(|u| u.trim().to_string())
-            .filter(|u| !u.is_empty())
-            .unwrap_or_else(|| er_ai::anthropic::DEFAULT_BASE_URL.to_string());
-        Some(Self { api_key, base_url })
+    /// The deployment's provider from the environment. `Ok(None)` when it has
+    /// none — the first-party provider and no key, which is how a deployment
+    /// without AI has always looked. `Err` with the sentence naming what to
+    /// set when it is configured wrongly.
+    ///
+    /// # Errors
+    /// `ER_AI_PROVIDER` names an unknown provider, or is `bedrock` without a
+    /// region.
+    pub fn from_env() -> Result<Option<Self>, String> {
+        Self::from_lookup(&|name| std::env::var(name).ok())
     }
 
-    /// The work order's `connection` for an `ai_review` attempt.
+    /// [`Deployment::from_env`] over any lookup, so the rules are testable
+    /// without touching the process environment.
+    ///
+    /// # Errors
+    /// As [`Deployment::from_env`].
+    pub fn from_lookup(get: &dyn Fn(&str) -> Option<String>) -> Result<Option<Self>, String> {
+        let value = |name: &str| {
+            get(name)
+                .map(|v| v.trim().to_string())
+                .filter(|v| !v.is_empty())
+        };
+        match value(PROVIDER_ENV)
+            .map(|p| p.to_ascii_lowercase())
+            .as_deref()
+        {
+            None | Some("anthropic") => {
+                Ok(
+                    value("ER_ANTHROPIC_API_KEY").map(|api_key| Self::Anthropic {
+                        api_key,
+                        base_url: value("ER_ANTHROPIC_BASE_URL")
+                            .unwrap_or_else(|| er_ai::anthropic::DEFAULT_BASE_URL.to_string()),
+                    }),
+                )
+            }
+            Some("bedrock") => {
+                let region = value(REGION_ENV).ok_or_else(|| {
+                    format!(
+                        "{PROVIDER_ENV} is bedrock, and {REGION_ENV}, the region Bedrock is \
+                         called in, is unset"
+                    )
+                })?;
+                let model = value(BEDROCK_MODEL_ENV)
+                    .unwrap_or_else(|| crate::bedrock::DEFAULT_MODEL.to_string());
+                Ok(Some(Self::Bedrock(crate::bedrock::Bedrock::new(
+                    region, model,
+                ))))
+            }
+            Some(other) => Err(format!(
+                "{PROVIDER_ENV} is '{other}', and must be anthropic or bedrock"
+            )),
+        }
+    }
+
+    /// The model a call asks for. On the first-party API, the org's choice,
+    /// else the default. On Bedrock, the deployment's inference profile,
+    /// whatever the org chose: an org's choice is a first-party model id,
+    /// which Bedrock does not know by that name, and the deployment pays for
+    /// the call.
+    #[must_use]
+    pub fn model_for(&self, chosen: Option<&str>) -> String {
+        match self {
+            Self::Anthropic { .. } => chosen
+                .unwrap_or(er_ai::anthropic::DEFAULT_MODEL)
+                .to_string(),
+            Self::Bedrock(bedrock) => bedrock.model().to_string(),
+        }
+    }
+
+    /// The work order's `connection` for an `ai_review` attempt. On Bedrock it
+    /// carries no secret — only where and what to invoke — because the pod
+    /// signs with its own AWS identity.
     #[must_use]
     pub fn connection(&self) -> Value {
-        json!({ "api_key": self.api_key, "base_url": self.base_url })
+        match self {
+            Self::Anthropic { api_key, base_url } => {
+                json!({ "api_key": api_key, "base_url": base_url })
+            }
+            Self::Bedrock(bedrock) => json!({
+                "provider": "bedrock",
+                "region": bedrock.region(),
+                "model": bedrock.model(),
+            }),
+        }
     }
 
-    /// The key back out of a work order's `connection`.
+    /// The deployment back out of a work order's `connection`.
     #[must_use]
     pub fn from_connection(connection: &Value) -> Option<Self> {
-        let api_key = connection.get("api_key")?.as_str()?.to_string();
+        let text = |name: &str| {
+            connection
+                .get(name)
+                .and_then(Value::as_str)
+                .filter(|v| !v.is_empty())
+                .map(str::to_string)
+        };
+        if connection.get("provider").and_then(Value::as_str) == Some("bedrock") {
+            return Some(Self::Bedrock(crate::bedrock::Bedrock::new(
+                text("region")?,
+                text("model")?,
+            )));
+        }
+        let api_key = text("api_key")?;
         let base_url = connection.get("base_url")?.as_str()?.to_string();
-        (!api_key.is_empty()).then_some(Self { api_key, base_url })
+        Some(Self::Anthropic { api_key, base_url })
+    }
+}
+
+/// What the dispatcher knows about the deployment's provider — enough for
+/// `prepare` to decide, and nothing secret: whether calls can be made, the
+/// model when the deployment decides it, and otherwise what to set.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Availability {
+    /// Calls can be made. `model` is the deployment's own model where the
+    /// provider decides it (Bedrock's inference profile); `None` leaves the
+    /// org's choice, else the default.
+    Ready { model: Option<String> },
+    /// No calls can be made; the sentence says what to set.
+    Unavailable(String),
+}
+
+impl Default for Availability {
+    fn default() -> Self {
+        Self::of(&Ok(None))
+    }
+}
+
+impl Availability {
+    /// From what [`Deployment::from_env`] read.
+    #[must_use]
+    pub fn of(deployment: &Result<Option<Deployment>, String>) -> Self {
+        match deployment {
+            Ok(Some(Deployment::Anthropic { .. })) => Self::Ready { model: None },
+            Ok(Some(Deployment::Bedrock(bedrock))) => Self::Ready {
+                model: Some(bedrock.model().to_string()),
+            },
+            Ok(None) => Self::Unavailable(
+                "no model key reaches er-server on this deployment: set ER_ANTHROPIC_API_KEY \
+                 (the chart reads it from the web app's ANTHROPIC_API_KEY) and the AI review can \
+                 run"
+                .to_string(),
+            ),
+            Err(why) => Self::Unavailable(format!(
+                "the deployment's AI provider is misconfigured: {why}"
+            )),
+        }
     }
 }
 
@@ -359,6 +505,18 @@ pub enum JudgeError {
     /// The key was refused: nothing will work until an operator replaces it.
     #[error("the model API refused the deployment key ({status})")]
     KeyRefused { status: u16 },
+    /// The provider refused the deployment's access to the model — on
+    /// Bedrock, the identity lacks `bedrock:InvokeModel`, or the account has
+    /// no model access yet. Like a refused key, only an operator can fix it.
+    #[error(
+        "{provider} refused this deployment's access to the model ({kind}): the identity \
+         calling it needs bedrock:InvokeModel on the inference profile, and the account needs \
+         access to the model"
+    )]
+    AccessRefused {
+        provider: &'static str,
+        kind: String,
+    },
     /// Any other failure that produced no answer at all.
     #[error("calling the model")]
     Call(#[source] er_ai::anthropic::CallError),
@@ -368,6 +526,9 @@ fn classify(error: er_ai::anthropic::CallError) -> JudgeError {
     match error {
         er_ai::anthropic::CallError::Status { status, .. } if matches!(status, 401 | 403) => {
             JudgeError::KeyRefused { status }
+        }
+        er_ai::anthropic::CallError::AccessRefused { provider, kind } => {
+            JudgeError::AccessRefused { provider, kind }
         }
         other => JudgeError::Call(other),
     }
@@ -501,8 +662,8 @@ fn judged(c: &Candidate, asked: &str, outcome: &er_ai::adjudicate::Outcome) -> J
     }
 }
 
-/// The model client for a plan: the deployment key, the plan's model, low
-/// effort — a one-pair judgement, not a long task (`ai-execution.md`).
+/// The model client for a plan: the deployment's provider, the plan's model,
+/// low effort — a one-pair judgement, not a long task (`ai-execution.md`).
 ///
 /// # Errors
 /// The HTTP client could not be built.
@@ -523,11 +684,23 @@ pub fn client_with(
     model: &str,
     effort: er_ai::anthropic::Effort,
 ) -> Result<er_ai::anthropic::Client, er_ai::anthropic::CallError> {
-    let mut config = er_ai::anthropic::Config::new(deployment.api_key.clone());
-    config.base_url.clone_from(&deployment.base_url);
-    config.model = model.to_string();
-    config.effort = Some(effort);
-    er_ai::anthropic::Client::new(config)
+    match deployment {
+        Deployment::Anthropic { api_key, base_url } => {
+            let mut config = er_ai::anthropic::Config::new(api_key.clone());
+            config.base_url.clone_from(base_url);
+            config.model = model.to_string();
+            config.effort = Some(effort);
+            er_ai::anthropic::Client::new(config)
+        }
+        Deployment::Bedrock(bedrock) => {
+            let mut config = er_ai::anthropic::Config::keyless(model);
+            config.effort = Some(effort);
+            Ok(er_ai::anthropic::Client::with_transport(
+                config,
+                std::sync::Arc::new(bedrock.invoking(model)),
+            ))
+        }
+    }
 }
 
 /// The published config of a dataset, from its env's `ER_CONFIG_PATH`.
@@ -703,7 +876,7 @@ mod tests {
 
     #[test]
     fn the_key_round_trips_through_the_work_order_and_never_prints() {
-        let deployment = Deployment {
+        let deployment = Deployment::Anthropic {
             api_key: "sk-ant-deployment".into(),
             base_url: "http://127.0.0.1:9".into(),
         };
@@ -717,6 +890,142 @@ mod tests {
             None
         );
         assert!(!format!("{deployment:?}").contains("sk-ant"));
+    }
+
+    fn lookup(pairs: &[(&str, &str)]) -> impl Fn(&str) -> Option<String> {
+        let pairs: Vec<(String, String)> = pairs
+            .iter()
+            .map(|(k, v)| ((*k).to_string(), (*v).to_string()))
+            .collect();
+        move |name: &str| {
+            pairs
+                .iter()
+                .find(|(k, _)| k == name)
+                .map(|(_, v)| v.clone())
+        }
+    }
+
+    #[test]
+    fn nothing_set_is_no_provider_and_a_key_alone_is_the_first_party_api() {
+        assert_eq!(Deployment::from_lookup(&lookup(&[])), Ok(None));
+        assert_eq!(
+            Deployment::from_lookup(&lookup(&[("ER_ANTHROPIC_API_KEY", "sk-ant-x")])),
+            Ok(Some(Deployment::Anthropic {
+                api_key: "sk-ant-x".into(),
+                base_url: er_ai::anthropic::DEFAULT_BASE_URL.into(),
+            }))
+        );
+        // `anthropic` spelled out is the same as unset, and a region is not
+        // read for it.
+        assert_eq!(
+            Deployment::from_lookup(&lookup(&[
+                ("ER_AI_PROVIDER", "anthropic"),
+                ("ER_ANTHROPIC_API_KEY", "sk-ant-x"),
+                ("ER_ANTHROPIC_BASE_URL", "http://127.0.0.1:9"),
+            ])),
+            Ok(Some(Deployment::Anthropic {
+                api_key: "sk-ant-x".into(),
+                base_url: "http://127.0.0.1:9".into(),
+            }))
+        );
+    }
+
+    #[test]
+    fn bedrock_needs_no_key_defaults_its_model_and_names_a_missing_region() {
+        let ready = Deployment::from_lookup(&lookup(&[
+            ("ER_AI_PROVIDER", "bedrock"),
+            ("AWS_REGION", "us-east-2"),
+        ]))
+        .expect("configured")
+        .expect("a provider");
+        assert_eq!(
+            ready,
+            Deployment::Bedrock(crate::bedrock::Bedrock::new(
+                "us-east-2",
+                "us.anthropic.claude-opus-5-5"
+            ))
+        );
+        let chosen = Deployment::from_lookup(&lookup(&[
+            ("ER_AI_PROVIDER", "Bedrock"),
+            ("AWS_REGION", "us-east-2"),
+            ("ER_AI_BEDROCK_MODEL", "us.anthropic.claude-sonnet-5-5"),
+            // A key left behind is not read on Bedrock.
+            ("ER_ANTHROPIC_API_KEY", "sk-ant-x"),
+        ]))
+        .expect("configured")
+        .expect("a provider");
+        assert_eq!(
+            chosen.model_for(Some("claude-opus-5")),
+            "us.anthropic.claude-sonnet-5-5"
+        );
+
+        let missing = Deployment::from_lookup(&lookup(&[("ER_AI_PROVIDER", "bedrock")]))
+            .expect_err("no region");
+        assert!(missing.contains("AWS_REGION"), "{missing}");
+        assert!(
+            !missing.contains("KEY"),
+            "a key is not what is missing: {missing}"
+        );
+        assert!(matches!(
+            Availability::of(&Err(missing)),
+            Availability::Unavailable(why) if why.contains("AWS_REGION")
+        ));
+
+        let unknown =
+            Deployment::from_lookup(&lookup(&[("ER_AI_PROVIDER", "vertex")])).expect_err("unknown");
+        assert!(
+            unknown.contains("ER_AI_PROVIDER") && unknown.contains("vertex"),
+            "{unknown}"
+        );
+    }
+
+    #[test]
+    fn the_model_follows_the_provider() {
+        let anthropic = Deployment::Anthropic {
+            api_key: "k".into(),
+            base_url: "u".into(),
+        };
+        assert_eq!(anthropic.model_for(None), er_ai::anthropic::DEFAULT_MODEL);
+        assert_eq!(
+            anthropic.model_for(Some("claude-haiku-5-5")),
+            "claude-haiku-5-5"
+        );
+        assert_eq!(
+            Availability::of(&Ok(Some(anthropic))),
+            Availability::Ready { model: None }
+        );
+        let bedrock = Deployment::Bedrock(crate::bedrock::Bedrock::new(
+            "us-east-2",
+            "us.anthropic.claude-opus-5-5",
+        ));
+        assert_eq!(bedrock.model_for(None), "us.anthropic.claude-opus-5-5");
+        assert_eq!(
+            Availability::of(&Ok(Some(bedrock))),
+            Availability::Ready {
+                model: Some("us.anthropic.claude-opus-5-5".into())
+            }
+        );
+        assert!(
+            matches!(Availability::default(), Availability::Unavailable(why) if why.contains("ER_ANTHROPIC_API_KEY"))
+        );
+    }
+
+    #[test]
+    fn a_bedrock_work_order_carries_no_secret_and_round_trips() {
+        let deployment = Deployment::Bedrock(crate::bedrock::Bedrock::new(
+            "us-east-2",
+            "us.anthropic.claude-opus-5-5",
+        ));
+        let connection = deployment.connection();
+        assert_eq!(
+            connection,
+            json!({ "provider": "bedrock", "region": "us-east-2", "model": "us.anthropic.claude-opus-5-5" })
+        );
+        assert_eq!(Deployment::from_connection(&connection), Some(deployment));
+        assert_eq!(
+            Deployment::from_connection(&json!({ "provider": "bedrock", "region": "us-east-2" })),
+            None
+        );
     }
 
     #[test]

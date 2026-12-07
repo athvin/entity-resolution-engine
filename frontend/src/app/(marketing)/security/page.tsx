@@ -89,7 +89,7 @@ export default function SecurityPage() {
         <Bullets
           items={[
             "Amazon Web Services hosts DupeZero, stores its data and backups, and sends its email.",
-            "Anthropic provides the model behind the optional AI features. It receives data only if your organisation turns AI on, and you can use your own Anthropic key.",
+            "Amazon Bedrock runs the Anthropic Claude model behind the optional AI features. It receives data only if your organisation turns AI on. With your own Anthropic key, those requests go to Anthropic instead.",
           ]}
         />
       </Section>

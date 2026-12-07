@@ -120,7 +120,7 @@ async fn the_config_assistants_explain_draft_and_propose_through_er_ai_metered()
     let mock_url = start_mock(Arc::clone(&mock)).await;
     let router = app(
         AppState::with_pg("op-secret".to_string(), dsn.clone()).with_anthropic(Some(
-            er_server::ai_review::Deployment {
+            er_server::ai_review::Deployment::Anthropic {
                 api_key: DEPLOYMENT_KEY.to_string(),
                 base_url: mock_url,
             },
