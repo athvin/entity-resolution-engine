@@ -30,7 +30,7 @@ statements is read or written only through the engine's own stage SQL, not
 through a typed query function.
 
 <!-- BEGIN GENERATED: entities-index -->
-**80 entities, 421 declared statements.**
+**81 entities, 424 declared statements.**
 
 | Entity | Relation | Store | Key | Natural key | History |
 |---|---|---|---|---|---|
@@ -107,6 +107,7 @@ through a typed query function.
 | `tag` | `tags` | postgres | `id` | — | yes |
 | `tagging` | `taggings` | postgres | `id` | — | yes |
 | `task_instance` | `task_instances` | postgres | `id` | `job_id, task_id, try_number` | — |
+| `tenant_catalog_role` | `tenant_catalog_roles` | postgres | `id` | `org_id` | — |
 | `tenant_schema_state` | `tenant_schema_states` | postgres | `id` | — | — |
 | `upsert_apply` | `upsert_applies` | postgres | `id` | — | — |
 | `upsert_policy` | `upsert_policies` | postgres | `id` | — | — |
@@ -192,6 +193,7 @@ Declared statements per entity and operation:
 | `tag` | 1 | 3 | 1 | 0 |
 | `tagging` | 1 | 2 | 0 | 1 |
 | `task_instance` | 3 | 6 | 22 | 0 |
+| `tenant_catalog_role` | 1 | 1 | 0 | 1 |
 | `tenant_schema_state` | 2 | 1 | 0 | 0 |
 | `upsert_apply` | 1 | 2 | 2 | 0 |
 | `upsert_policy` | 1 | 1 | 0 | 0 |
