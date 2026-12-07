@@ -171,8 +171,9 @@ are unchanged.
 `InternalServerException` and `ModelTimeoutException` retry;
 `ValidationException`, `ResourceNotFoundException`, `ServiceQuotaExceeded` and
 `ModelErrorException` do not. **`AccessDeniedException`, or `Operation not
-allowed` / missing use-case details before the account has model access, is a
-refusal of access** (`CallError::AccessRefused`): never retried, a 503 that says
+allowed` / missing use-case details / "not authorized to perform this action"
+before the account has model access, is a refusal of access**
+(`CallError::AccessRefused`): never retried, a 503 that says
 an operator must grant it on an interactive operation, and a non-retried
 precondition failure on the `ai_review` job. Bedrock's own message can name
 the role and the account, so it goes to the log, never to a response.

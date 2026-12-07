@@ -26,9 +26,11 @@
 //! Before the account's Anthropic use-case form and agreement are in place,
 //! Bedrock answers a `ValidationException` whose message is `Operation not
 //! allowed` (the case `bedrock.tf` records), or a `ResourceNotFoundException`
-//! about use-case details not having been submitted. Both are the same
-//! operator-only fix as an `AccessDenied`, so both are classed with it rather
-//! than as a bad request: never retried, and named as a refusal of access.
+//! about use-case details not having been submitted, and an account AWS has
+//! not enabled answers a `ValidationException` that it "is not authorized to
+//! perform this action" (#1818). All are the same operator-only fix as an
+//! `AccessDenied`, so all are classed with it rather than as a bad request:
+//! never retried, and named as a refusal of access.
 
 use crate::anthropic::{Failure, FailureClass};
 
@@ -77,4 +79,5 @@ fn access_not_granted(message: &str) -> bool {
     message.contains("operation not allowed")
         || message.contains("use case details")
         || message.contains("don't have access to the model")
+        || message.contains("not authorized to perform")
 }

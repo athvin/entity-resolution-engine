@@ -353,6 +353,13 @@ fn every_documented_code_has_its_class() {
             "no such profile",
             FailureClass::Permanent,
         ),
+        // What AWS answered this account's use-case form (#1818).
+        (
+            400,
+            "ValidationException",
+            "Your account is not authorized to perform this action. Please create a support case",
+            FailureClass::AccessRefused,
+        ),
         (
             400,
             "ServiceQuotaExceededException",
