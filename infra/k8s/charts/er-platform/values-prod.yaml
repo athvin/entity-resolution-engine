@@ -33,6 +33,38 @@ erserver:
     from: "DupeZero <notifications@dupezero.com>"
     configurationSet: "er-prod"
     accountReplyTo: "support@dupezero.com"
+  # The self-serve provisioning profile (#1722): the same layout dev's `ci`
+  # proved (values-ci.yaml; 10 of 10 signups to `active`, p50 8.2s). Each
+  # tenant's catalog is its own database `er_t_<org>` on prod Aurora, owned by
+  # its own role (#1815); its data is a directory on the shared EFS; its engine
+  # files are its own copies under tenants/<org>/_engine/ (#1827).
+  #
+  # ER_PROVISION_MAINT_DSN (the `er_provisioner` role, CREATEDB + CREATEROLE,
+  # not superuser, with sslmode=verify-full and the RDS bundle) is a key of
+  # er/prod/app/erserver, set by hand. scripts/ci/provision-stage.sh stages
+  # the starters and seeds onto prod EFS. This profile only makes
+  # `POST /v1/orgs` work; nothing self-serve reaches a visitor until
+  # ERWEB_SELF_SERVE_SIGNUP_ENABLED is on (#1408).
+  provision:
+    ER_PROVISION_MODE: postgres
+    ER_PROVISION_ROOT: /srv/er/tenants
+    ER_PROVISION_DATA_TEMPLATE: /srv/er/tenants/{org}/lake/data/
+    ER_PROVISION_CONFIG_TEMPLATE_PERSON: /srv/er/provision/starters/person.yaml
+    ER_PROVISION_CONFIG_TEMPLATE_ACCOUNT: /srv/er/provision/starters/account.yaml
+    ER_PROVISION_ENGINE_SEED_DIR: /srv/er/provision/engine
+    ER_PROVISION_ENV_JSON: >-
+      {"ER_DUCKDB_THREADS":"2",
+      "ER_MODEL_PATH":"/srv/er/tenants/{org}/_engine/model_test_v1.json",
+      "ER_TF_PATH":"/srv/er/tenants/{org}/_engine/model_test_v1.tf.csv",
+      "ER_LEXICON_PATH":"/srv/er/tenants/{org}/_engine/nickname_variants.csv",
+      "ER_MODELS_ROOT":"/srv/er/tenants/{org}/_engine/models",
+      "ER_MODEL_VERSION":"v0001",
+      "ER_TF_SNAPSHOT_ID":"01JWMDTFSNAP00000000000001"}
+    ER_PROVISION_ENV_JSON_ACCOUNT: >-
+      {"ER_MODEL_PATH":"/srv/er/tenants/{org}/_engine/acct_model_v1.json",
+      "ER_TF_PATH":"/srv/er/tenants/{org}/_engine/acct_model_v1.tf.csv",
+      "ER_MODEL_VERSION":"acct_v1",
+      "ER_TF_SNAPSHOT_ID":"ACCTTFSNAP0000000000000001"}
 
 # The app's absolute origin (#1397). Prod has no Ingress, so the chart cannot
 # derive it: the public edge (envs/prod/edge.tf) serves dupezero.com through the
