@@ -25,6 +25,11 @@ render "er-platform (dev profile)" er-platform infra/k8s/charts/er-platform \
   --set efs.fileSystemId=fs-0 --set efs.accessPointId=fsap-0 \
   --set ingress.enabled=true \
   --set 'ingress.certificateArn=arn:aws:acm:us-east-2:0:certificate/0'
+# The ci release's overlay (#1722): the provisioning profile deploy.yml's dev
+# leg layers in, rendered as dev renders it.
+render "er-platform (ci profile)" er-platform infra/k8s/charts/er-platform \
+  --namespace ci --set developer=ci -f infra/k8s/charts/er-platform/values-ci.yaml \
+  --set efs.fileSystemId=fs-0 --set efs.accessPointId=fsap-0
 render "er-platform (kind profile)" er-platform infra/k8s/charts/er-platform \
   --namespace er -f infra/k8s/charts/er-platform/values-kind.yaml
 # The frontend full-stack tier's overlay (#1761): the only render where the
