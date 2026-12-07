@@ -362,7 +362,7 @@ dev-alice/postgres-0              prod/aurora-prod
 
 This satisfies the §2 shared-instance constraint by construction (queue and advisory lock in one instance), so the design holds whether or not that constraint is real (§18.1). A pod is also closer to tested parity — both compose files run `postgres:16` with `-c max_locks_per_transaction=1024` — and its EBS volume is AZ-bound, keeping the runner→catalog connection in-AZ.
 
-Roles, both forms: `er_app` for application traffic, `er_provisioner` with `CREATEDB` used only by `ERSERVER_MAINT_DSN`, and in prod `er_readonly` authenticated by IAM (`rds_iam`, no password exists) for the §8.4 read path.
+Roles, both forms: `er_app` for application traffic, `er_provisioner` with `CREATEDB` and `CREATEROLE` (each tenant's catalog has its own login since #1815) used only by `ER_PROVISION_MAINT_DSN`, and in prod `er_readonly` authenticated by IAM (`rds_iam`, no password exists) for the §8.4 read path. `er_provisioner` is not a superuser and on Aurora cannot be one, while CI and kind provision as a superuser — so a statement on the maintenance connection that needs one passes every tier and fails only in an environment (#1833: `ALTER ROLE … NOSUPERUSER`). `pg_provision_nonsuperuser.rs` is the tier that provisions and purges as such a role.
 
 **DDL ledger install:** the `er_ddl_audit_*` event triggers (the `ddl_log` ledger) need superuser/rds_superuser — neither `er_app` nor `er_provisioner` qualifies. Boot applies them best-effort (succeeds in CI/dev where the role is superuser; logs a warning otherwise); in production they are installed once by running `er-server migrate` with the Aurora master-user DSN as part of the deploy.
 
