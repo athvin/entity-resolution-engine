@@ -5,6 +5,7 @@ import { eq } from "drizzle-orm";
 import { beforeAll, beforeEach, expect, it, vi } from "vitest";
 
 const { sts } = vi.hoisted(() => ({ sts: vi.fn() }));
+vi.mock("next/headers", () => ({ headers: async () => new Headers() }));
 vi.mock("node:https", () => ({ default: { get: sts } }));
 vi.mock("@/lib/bff/admin", () => ({
   requireSuperAdmin: vi.fn().mockResolvedValue({ userId: "test-operator" }),
@@ -65,23 +66,29 @@ async function approval() {
   return { action: "issue", challenge: prepared.challenge, proof: proofFor(prepared.challenge) };
 }
 function mockSts(arn = actor, status = 200, accountId = account) {
-  sts.mockImplementation((opts, receive) => {
-    expect(opts.hostname).toBe("sts.us-east-2.amazonaws.com");
-    const digest = new URLSearchParams(opts.path.slice(2)).get("X-Amz-Signature");
-    const valid = opts.headers["x-k8s-aws-id"] === "dupezero-demo-invite-" + digest;
-    const response = Readable.from([
-      Buffer.from(
-        JSON.stringify({
-          GetCallerIdentityResponse: {
-            GetCallerIdentityResult: { Arn: arn, Account: accountId },
-            ResponseMetadata: { RequestId: stsRequest },
-          },
-        }),
-      ),
-    ]);
-    receive(Object.assign(response, { statusCode: valid ? status : 403 }));
-    return new EventEmitter();
-  });
+  sts.mockImplementation(
+    (
+      opts: { hostname: string; path: string; headers: Record<string, string> },
+      receive: (reply: Readable) => void,
+    ) => {
+      expect(opts.hostname).toBe("sts.us-east-2.amazonaws.com");
+      const digest = new URLSearchParams(opts.path.slice(2)).get("X-Amz-Signature");
+      const valid =
+        digest !== null && opts.headers["x-k8s-aws-id"] === "dupezero-demo-invite-" + digest;
+      const response = Readable.from([
+        Buffer.from(
+          JSON.stringify({
+            GetCallerIdentityResponse: {
+              GetCallerIdentityResult: { Arn: arn, Account: accountId },
+              ResponseMetadata: { RequestId: stsRequest },
+            },
+          }),
+        ),
+      ]);
+      receive(Object.assign(response, { statusCode: valid ? status : 403 }));
+      return new EventEmitter();
+    },
+  );
 }
 beforeAll(async () => {
   await db();

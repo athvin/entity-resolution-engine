@@ -54,7 +54,7 @@ export async function verifiedDemoOperator(challenge: string, proof: string, rol
     throw denied();
 
   const verifiedQuery = [...queryFields]
-    .map((name) => name + "=" + encodeURIComponent(params.get(name)!))
+    .map((name) => name + "=" + encodeURIComponent(params.get(name) ?? ""))
     .join("&");
   const audience = "dupezero-demo-invite-" + createHash("sha256").update(challenge).digest("hex");
   // node:https neither follows redirects nor puts the presigned URL in Next's fetch cache/traces.
@@ -80,7 +80,7 @@ export async function verifiedDemoOperator(challenge: string, proof: string, rol
     }
     const chunks: Buffer[] = [];
     let size = 0;
-    for await (const chunk of res) {
+    for await (const chunk of res as AsyncIterable<Uint8Array>) {
       const bytes = Buffer.from(chunk);
       size += bytes.length;
       if (size > 8192) throw unavailable();
