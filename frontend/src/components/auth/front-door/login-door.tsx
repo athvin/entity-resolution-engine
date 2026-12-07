@@ -9,6 +9,7 @@ import {
   googleStartHref,
   LoginLogo,
   PasswordForm,
+  SignupSoonNote,
 } from "@/components/auth/login-form";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -25,15 +26,17 @@ import { SUPPORT_CONTACT_PATH } from "@/lib/site/contacts";
  * on the server and the client, so nothing in the card's flow is swapped at
  * hydration.
  *
- * `?intent=signup` (the way in from "Create your workspace") changes the
- * headline only while self-serve signup is on; otherwise the card is the same
- * sign-in card. Each `?error=` code keeps its one line, shown above the
+ * `?intent=signup` (the way in from "Create your workspace" and /pricing's
+ * **Start free**) changes the headline only while self-serve signup is on.
+ * While it is off the card is the same sign-in card, with `SignupSoonNote`
+ * above it so the visitor is told why (#1823). Each `?error=` code keeps its one line, shown above the
  * buttons so it is read before either is chosen.
  */
 export function LoginDoorCard({ signupEnabled }: { signupEnabled: boolean }) {
   const searchParams = useSearchParams();
   const [paramError, setParamError] = useState(() => errorFromParam(searchParams.get("error")));
-  const signup = signupEnabled && searchParams.get("intent") === "signup";
+  const signupRequested = searchParams.get("intent") === "signup";
+  const signup = signupEnabled && signupRequested;
 
   return (
     <Card className="w-full max-w-sm" data-testid="login-card">
@@ -51,6 +54,7 @@ export function LoginDoorCard({ signupEnabled }: { signupEnabled: boolean }) {
         </CardDescription>
       </CardHeader>
       <CardContent className="grid gap-4">
+        {signupRequested && !signupEnabled && <SignupSoonNote />}
         {paramError && (
           <p className="text-negative text-sm" role="alert" data-testid="login-error">
             {paramError}

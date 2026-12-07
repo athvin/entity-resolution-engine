@@ -10,7 +10,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Input } from "@/components/ui/input";
 import { AuthFrame } from "@/components/shell/auth-frame";
 import { Label } from "@/components/ui/label";
-import { SUPPORT_CONTACT_PATH } from "@/lib/site/contacts";
+import { ACCOUNT_REQUEST_PATH, SUPPORT_CONTACT_PATH } from "@/lib/site/contacts";
 import { bffFetch, BffRequestError } from "@/lib/api/client";
 import { safeNextPath } from "@/lib/auth/redirect";
 
@@ -189,12 +189,33 @@ export function PasswordForm({
 }
 
 /**
+ * The one line `?intent=signup` earns while self-serve sign-up is off (#1823).
+ * /pricing's **Start free** links here, so without it a visitor who came to
+ * make an account would meet a sign-in form and nothing saying why. Both
+ * cards show it: this one (Google sign-in off, production until #1408) and
+ * the front door's while signup is still off — #1408 turns Google sign-in on
+ * a day before signup.
+ */
+export function SignupSoonNote() {
+  return (
+    <p className="text-muted-foreground text-center text-sm" data-testid="login-signup-soon">
+      Self-serve sign-up opens soon.{" "}
+      <Link href={ACCOUNT_REQUEST_PATH} className="text-brand-ink underline underline-offset-4">
+        Ask us for an account
+      </Link>{" "}
+      and we&apos;ll set it up. Already have one? Sign in below.
+    </p>
+  );
+}
+
+/**
  * The sign-in card while Google sign-in is off — the page as it has always
  * been. With Google sign-in on, `/login` is the front door instead
  * (`front-door/login-door.tsx`), so production is unchanged until #1408.
  */
 export function LoginForm() {
   const searchParams = useSearchParams();
+  const signupRequested = searchParams.get("intent") === "signup";
   return (
     <AuthFrame>
       <Card className="w-full max-w-sm" data-testid="login-card">
@@ -205,6 +226,11 @@ export function LoginForm() {
           <CardDescription>Sign in to your workspace</CardDescription>
         </CardHeader>
         <CardContent>
+          {signupRequested && (
+            <div className="mb-4">
+              <SignupSoonNote />
+            </div>
+          )}
           <PasswordForm initialError={errorFromParam(searchParams.get("error"))} />
           <p className="text-muted-foreground mt-4 text-center text-sm">
             <Link href={SUPPORT_CONTACT_PATH} className="underline underline-offset-4">

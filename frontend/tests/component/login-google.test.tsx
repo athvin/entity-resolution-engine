@@ -118,3 +118,45 @@ describe("the reset request card", () => {
     );
   });
 });
+
+/**
+ * `?intent=signup` is where /pricing's Start free lands (#1632). While
+ * self-serve signup is off it must say so rather than show a bare sign-in
+ * form (#1823) — on today's card, and on the front door during #1408's
+ * window with Google sign-in on but signup still off.
+ */
+describe("a signup visit while self-serve signup is off", () => {
+  it("tells the visitor on today's card, and links to ask for an account", () => {
+    search = "intent=signup";
+    render(<LoginForm />);
+    expect(screen.getByTestId("login-signup-soon")).toHaveTextContent(
+      "Self-serve sign-up opens soon.",
+    );
+    expect(screen.getByRole("link", { name: "Ask us for an account" })).toHaveAttribute(
+      "href",
+      "/contact#general",
+    );
+    expect(screen.getByTestId("login-submit")).toBeInTheDocument();
+  });
+
+  it("tells the visitor on the front door while signup is still off", () => {
+    search = "intent=signup";
+    render(<LoginDoorCard signupEnabled={false} />);
+    expect(screen.getByTestId("login-signup-soon")).toBeInTheDocument();
+    expect(screen.getByTestId("login-headline")).toHaveTextContent("Sign in to your workspace");
+  });
+
+  it("is absent once signup is on: the card becomes the signup card", () => {
+    search = "intent=signup";
+    render(<LoginDoorCard signupEnabled={true} />);
+    expect(screen.queryByTestId("login-signup-soon")).toBeNull();
+    expect(screen.getByTestId("login-headline")).toHaveTextContent("Create your workspace");
+  });
+
+  it("is absent on a plain sign-in visit", () => {
+    render(<LoginForm />);
+    expect(screen.queryByTestId("login-signup-soon")).toBeNull();
+    render(<LoginDoorCard signupEnabled={false} />);
+    expect(screen.queryByTestId("login-signup-soon")).toBeNull();
+  });
+});
