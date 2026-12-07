@@ -5,7 +5,7 @@ import { eq } from "drizzle-orm";
 import { beforeAll, beforeEach, expect, it, vi } from "vitest";
 
 const { sts } = vi.hoisted(() => ({ sts: vi.fn() }));
-vi.mock("next/headers", () => ({ headers: async () => new Headers() }));
+vi.mock("next/headers", () => ({ headers: () => Promise.resolve(new Headers()) }));
 vi.mock("node:https", () => ({ default: { get: sts } }));
 vi.mock("@/lib/bff/admin", () => ({
   requireSuperAdmin: vi.fn().mockResolvedValue({ userId: "test-operator" }),
