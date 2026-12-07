@@ -1,6 +1,13 @@
 import { expect, test, type Browser, type Page, type Route } from "@playwright/test";
 
-import { chooseGoogleAccount, login, openPasswordForm, triageOrg, USERS } from "./helpers";
+import {
+  chooseGoogleAccount,
+  login,
+  nextControlKey,
+  openPasswordForm,
+  triageOrg,
+  USERS,
+} from "./helpers";
 
 /**
  * The front door (#1403): /login with Google sign-in on, /welcome (founder)
@@ -56,16 +63,17 @@ async function toKindBeat(page: Page, name = "Acme Ops"): Promise<void> {
   await expect(page.getByTestId("welcome-card")).toHaveAttribute("data-beat", "kind");
 }
 
-/** Press Tab until the element with this test id has focus. */
+/** Follow the browser’s focus order until the requested control is reached. */
 async function tabTo(page: Page, testId: string): Promise<void> {
+  const key = nextControlKey(page);
   for (let presses = 0; presses < 40; presses += 1) {
     const focused = await page.evaluate(
       () => document.activeElement?.getAttribute("data-testid") ?? null,
     );
     if (focused === testId) return;
-    await page.keyboard.press("Tab");
+    await page.keyboard.press(key);
   }
-  throw new Error(`Tab never reached ${testId}`);
+  throw new Error(`${key} never reached ${testId}`);
 }
 
 async function noHorizontalScroll(page: Page): Promise<void> {
