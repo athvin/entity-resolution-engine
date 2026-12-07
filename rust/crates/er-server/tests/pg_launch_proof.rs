@@ -147,6 +147,7 @@ async fn a_tenant_configures_ingests_resolves_and_reads_back_with_its_own_key() 
         }))
         .unwrap(),
         account_env_extra: serde_json::Map::new(),
+        engine_seed_dir: None,
     };
     let router = app(AppState::with_pg("op-secret".to_string(), dsn.clone())
         .with_provision(Ok(Some(profile.clone()))));

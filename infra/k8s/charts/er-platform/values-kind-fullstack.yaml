@@ -22,10 +22,16 @@ api:
 erserver:
   # #1722's variable set, every path on the shared volume (`efs.mountPath`,
   # the kind node's extraMount) so er-api, the dispatcher and every task pod
-  # read the same files. fullstack-kind.sh stages the starters and engine
-  # artifacts under <data dir>/provision/ before the chart installs; they are
-  # COPIES of the committed fixtures, because `train` appends its snapshot to
-  # the TF file it is pointed at.
+  # read the same files. fullstack-kind.sh stages the starters and the base
+  # engine files under <data dir>/provision/ before the chart installs.
+  #
+  # Each org gets its OWN copy of the engine files (#1827): provisioning
+  # copies ER_PROVISION_ENGINE_SEED_DIR into <ER_PROVISION_ROOT>/<org>/_engine/
+  # and never replaces a file there, and the env below names that copy through
+  # `{org}`. `train` appends the tenant's snapshot — rows derived from its
+  # records — to the TF file its env names and writes the model under
+  # ER_MODELS_ROOT, so one shared path would store every tenant's in one place.
+  # Both sit under the org's directory, which an org purge removes.
   #
   # `postgres` mode (#1796), the layout #1722 recommends for deployed
   # self-serve lakes: each tenant's catalog is its own database on the
@@ -49,18 +55,22 @@ erserver:
     ER_PROVISION_DATA_TEMPLATE: /srv/er/tenants/{org}/lake/data/
     ER_PROVISION_CONFIG_TEMPLATE_PERSON: /srv/er/provision/starters/person.yaml
     ER_PROVISION_CONFIG_TEMPLATE_ACCOUNT: /srv/er/provision/starters/account.yaml
+    # Every file in it, person and account alike, is copied into each org.
+    ER_PROVISION_ENGINE_SEED_DIR: /srv/er/provision/engine
     ER_PROVISION_ENV_JSON: >-
       {"ER_DUCKDB_THREADS":"2",
-      "ER_MODEL_PATH":"/srv/er/provision/engine/model_test_v1.json",
-      "ER_TF_PATH":"/srv/er/provision/engine/model_test_v1.tf.csv",
-      "ER_LEXICON_PATH":"/srv/er/provision/engine/nickname_variants.csv",
+      "ER_MODEL_PATH":"/srv/er/tenants/{org}/_engine/model_test_v1.json",
+      "ER_TF_PATH":"/srv/er/tenants/{org}/_engine/model_test_v1.tf.csv",
+      "ER_LEXICON_PATH":"/srv/er/tenants/{org}/_engine/nickname_variants.csv",
+      "ER_MODELS_ROOT":"/srv/er/tenants/{org}/_engine/models",
       "ER_MODEL_VERSION":"v0001",
       "ER_TF_SNAPSHOT_ID":"01JWMDTFSNAP00000000000001"}
     # Account plans no longer inherit the person model's keys (#1731), so an
     # accounts workspace — a founder choosing accounts at /welcome — needs its
-    # own corpus artifacts or its first run refuses.
+    # own corpus artifacts or its first run refuses. ER_MODELS_ROOT is not one
+    # of those keys, so an account workspace keeps the shared env's.
     ER_PROVISION_ENV_JSON_ACCOUNT: >-
-      {"ER_MODEL_PATH":"/srv/er/provision/engine/acct_model_v1.json",
-      "ER_TF_PATH":"/srv/er/provision/engine/acct_model_v1.tf.csv",
+      {"ER_MODEL_PATH":"/srv/er/tenants/{org}/_engine/acct_model_v1.json",
+      "ER_TF_PATH":"/srv/er/tenants/{org}/_engine/acct_model_v1.tf.csv",
       "ER_MODEL_VERSION":"acct_v1",
       "ER_TF_SNAPSHOT_ID":"ACCTTFSNAP0000000000000001"}

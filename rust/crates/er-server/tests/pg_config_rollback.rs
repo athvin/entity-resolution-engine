@@ -121,6 +121,7 @@ async fn republishing_an_earlier_version_restores_its_results() {
         }))
         .unwrap(),
         account_env_extra: serde_json::Map::new(),
+        engine_seed_dir: None,
     };
     let router = app(AppState::with_pg("op-secret".to_string(), dsn.clone())
         .with_provision(Ok(Some(profile.clone()))));

@@ -104,6 +104,12 @@ erserver:
   # accepted (`er-platform.provisionEnv` fails the render on anything else), so
   # this cannot become a back door for arbitrary env. The variable set is
   # #1722's; kind's full-stack tier sets one (values-kind-fullstack.yaml).
+  # A profile serving more than one tenant gives each org its own engine
+  # files (#1827): ER_PROVISION_ENGINE_SEED_DIR names the base model, TF and
+  # dictionaries, provisioning copies them into <ER_PROVISION_ROOT>/<org>/_engine/,
+  # and ER_PROVISION_ENV_JSON(_ACCOUNT) names ER_TF_PATH, ER_MODEL_PATH,
+  # ER_LEXICON_PATH and ER_MODELS_ROOT there through `{org}`. A shared
+  # ER_TF_PATH stores every tenant's trained term frequencies in one file.
   provision: {}
 
 # The model provider behind every AI feature (#1814; the code is #1812). With
