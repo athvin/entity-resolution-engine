@@ -184,6 +184,17 @@ export function pipelineOrg(projectName: string): string {
   return org;
 }
 
+/**
+ * Open the email-and-password form on /login. The functional tier runs with
+ * Google sign-in on, so /login is the front door (#1403): "Continue with
+ * Google" first, the password form behind a "Use email and password"
+ * disclosure. A spec that drives that form through the UI opens it first.
+ */
+export async function openPasswordForm(page: Page): Promise<void> {
+  await page.getByTestId("login-password-toggle").click();
+  await expect(page.getByLabel("Email")).toBeVisible();
+}
+
 /** Sign in through the real BFF; page.request shares the page's cookie jar. */
 export async function login(page: Page, email: string): Promise<void> {
   const response = await page.request.post("/api/auth/login", {

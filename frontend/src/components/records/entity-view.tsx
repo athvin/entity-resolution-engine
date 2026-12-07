@@ -51,8 +51,7 @@ import { FieldHistory } from "./field-history";
 import { EnrichPanel } from "./enrich-panel";
 import { MergeRecordsDialog } from "./merge-records-dialog";
 import { useDatasetSlug } from "@/lib/use-dataset-slug";
-
-const ROLE_RANK = { viewer: 0, steward: 1, admin: 2 } as const;
+import { ROLE_RANK } from "@/lib/domain/roles";
 
 /**
  * Entity detail (design §5.2): the golden record, its members side by side,
@@ -403,7 +402,7 @@ export function EntityView({ org, entityId }: { org: string; entityId: string })
           a link where a merge was meant. */}
       <EntityLinksPanel org={org} entityId={entityId} canEdit={isSteward} />
 
-      <Card data-testid="entity-members">
+      <Card data-testid="entity-members" data-tour="golden-record">
         <CardHeader className="flex-col items-start gap-2 space-y-0 p-4 pb-1 sm:flex-row sm:items-center sm:justify-between lg:p-6 lg:pb-2">
           <CardTitle className="text-muted-foreground text-xs font-medium tracking-wide uppercase">
             Members

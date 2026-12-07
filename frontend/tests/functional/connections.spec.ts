@@ -41,6 +41,16 @@ test.describe("connections", () => {
     await expect(s3.getByTestId("connection-health")).toContainText("AccessDenied");
     // The external ID is shown: the customer's trust policy has to name it.
     await expect(s3.getByTestId("connection-external-id")).not.toBeEmpty();
+    // ...and so is that trust policy (#1662): this deployment's account,
+    // narrowed to its own roles, with this connection's external ID.
+    const externalId = (await s3.getByTestId("connection-external-id").textContent()) ?? "";
+    await s3.getByTestId("connection-trust").getByText("Trust policy for this role").click();
+    const policy = s3.getByTestId("trust-policy-document");
+    await expect(policy).toContainText('"AWS": "arn:aws:iam::123456789012:root"');
+    await expect(policy).toContainText(
+      '"aws:PrincipalArn": "arn:aws:iam::123456789012:role/er-dev-*"',
+    );
+    await expect(policy).toContainText(`"sts:ExternalId": "${externalId}"`);
 
     // The operator's bucket, converged into a connection (#1606), says whose
     // access reads it instead of showing a role it does not have.
@@ -50,6 +60,7 @@ test.describe("connections", () => {
       "this system's own access",
     );
     await expect(operator.getByTestId("connection-external-id")).toHaveCount(0);
+    await expect(operator.getByTestId("connection-trust")).toHaveCount(0);
 
     await expect(page.getByTestId("connection-test")).toHaveCount(0);
     await expect(page.getByTestId("connection-delete")).toHaveCount(0);
@@ -71,6 +82,11 @@ test.describe("connections", () => {
     await login(page, USERS.admin);
     await page.goto(`/${org}/settings/connections`);
 
+    // A long workspace name must fit alongside the header controls. Page
+    // overflow shifts the phone's visual viewport when an input gets focus.
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+      await page.evaluate(() => document.documentElement.clientWidth),
+    );
     const form = page.getByTestId("connection-new");
     await expect(page.getByTestId("connection-provider-s3")).toBeChecked();
     await page.getByTestId("connection-name").fill(name);
@@ -114,6 +130,10 @@ test.describe("connections", () => {
     const id = await external.getByTestId("connection-external-id").textContent();
     expect(id).toMatch(/^er-/);
     await expect(created).toContainText(id ?? "");
+    // The trust policy the role needs comes with it, naming that same ID.
+    await expect(created.getByTestId("trust-policy-document")).toContainText(
+      `"sts:ExternalId": "${id ?? ""}"`,
+    );
 
     // Nothing tested yet, so nothing claims to be healthy.
     await expect(external.getByTestId("connection-health")).toContainText("Not tested");
@@ -198,6 +218,11 @@ test.describe("connections", () => {
     await expect(row(page, "Acme drop bucket").getByTestId("connection-health")).toContainText(
       "AccessDenied",
     );
+    // The short fixture names both fit, including on the phone projects.
+    for (const control of ["org-switcher", "dataset-switcher"]) {
+      const label = page.getByTestId(control).locator("span.truncate");
+      expect(await label.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
+    }
     await expect(page).toHaveScreenshot("connections.png", { fullPage: true });
   });
 });

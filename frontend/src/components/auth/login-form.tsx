@@ -34,27 +34,64 @@ const ERRORS: Record<string, string> = {
     "that invitation is for a different email — continue with the Google account it was sent to",
 };
 
-function errorFromParam(param: string | null): string | null {
+export function errorFromParam(param: string | null): string | null {
   return param !== null && Object.hasOwn(ERRORS, param) ? (ERRORS[param] ?? null) : null;
 }
 
 /** The start route, carrying `next` through; the route sanitizes it. */
-function googleStartHref(next: string | null): string {
+export function googleStartHref(next: string | null): string {
   return next
     ? `/api/auth/sso/google/start?next=${encodeURIComponent(next)}`
     : "/api/auth/sso/google/start";
 }
 
-/**
- * The sign-in card. `google` is decided on the server (the flag and the client
- * configuration), so with Google sign-in off the button is not in the page at
- * all — not hidden, absent.
- */
-export function LoginForm({ google }: { google: boolean }) {
-  const searchParams = useSearchParams();
-  const [error, setError] = useState<string | null>(() =>
-    errorFromParam(searchParams.get("error")),
+/** The DupeZero logo, linking back to the marketing site. */
+export function LoginLogo() {
+  // The logo is a brand asset, not palette: its blue stays inside the image.
+  // The link carries the title's old vertical padding (36px logo + 2×4px =
+  // the 44px touch target), so the card's layout is unchanged.
+  return (
+    <Link
+      href="/"
+      aria-label="DupeZero home"
+      className="focus-visible:ring-ring inline-flex min-h-11 items-center rounded-md px-1 focus-visible:ring-2 focus-visible:outline-none"
+      data-testid="login-home-link"
+    >
+      <Image
+        src="/brand/dupezero-logo-on-light.svg"
+        alt="DupeZero"
+        width={142}
+        height={36}
+        priority
+        className="h-9 w-auto dark:hidden"
+      />
+      <Image
+        src="/brand/dupezero-logo-on-dark.svg"
+        alt="DupeZero"
+        width={142}
+        height={36}
+        priority
+        className="hidden h-9 w-auto dark:block"
+      />
+    </Link>
   );
+}
+
+/**
+ * The email-and-password form — the one form, used as it is by both login
+ * cards: today's (Google sign-in off) and the front door's disclosure (#1403).
+ * `initialError` is the `?error=` line when this form is the card's only
+ * content; `onSubmitting` lets a host clear a line it shows elsewhere.
+ */
+export function PasswordForm({
+  initialError = null,
+  onSubmitting,
+}: {
+  initialError?: string | null;
+  onSubmitting?: () => void;
+}) {
+  const searchParams = useSearchParams();
+  const [error, setError] = useState<string | null>(initialError);
   const [pending, setPending] = useState(false);
 
   async function onSubmit(event: React.SyntheticEvent<HTMLFormElement, SubmitEvent>) {
@@ -62,6 +99,7 @@ export function LoginForm({ google }: { google: boolean }) {
     const form = new FormData(event.currentTarget);
     setPending(true);
     setError(null);
+    onSubmitting?.();
     const controller = new AbortController();
     const timeout = window.setTimeout(() => {
       controller.abort();
@@ -106,96 +144,67 @@ export function LoginForm({ google }: { google: boolean }) {
   }
 
   return (
+    <form method="post" onSubmit={(event) => void onSubmit(event)} className="grid gap-4">
+      <div className="grid gap-2">
+        <Label htmlFor="email">Email</Label>
+        <Input
+          id="email"
+          name="email"
+          type="email"
+          autoComplete="email"
+          placeholder="you@example.com"
+          required
+        />
+      </div>
+      <div className="grid gap-2">
+        <Label htmlFor="password">Password</Label>
+        <Input
+          id="password"
+          name="password"
+          type="password"
+          autoComplete="current-password"
+          required
+        />
+      </div>
+      {error && (
+        <p className="text-negative text-sm" role="alert" data-testid="login-error">
+          {error}
+        </p>
+      )}
+      <Button type="submit" className="w-full" disabled={pending} data-testid="login-submit">
+        {pending ? "Signing in…" : "Sign in"}
+      </Button>
+      <p className="text-muted-foreground text-center text-sm">
+        <Link
+          href="/reset"
+          className="text-brand-ink underline underline-offset-4"
+          data-testid="login-forgot"
+        >
+          Forgot your password?
+        </Link>
+      </p>
+    </form>
+  );
+}
+
+/**
+ * The sign-in card while Google sign-in is off — the page as it has always
+ * been. With Google sign-in on, `/login` is the front door instead
+ * (`front-door/login-door.tsx`), so production is unchanged until #1408.
+ */
+export function LoginForm() {
+  const searchParams = useSearchParams();
+  return (
     <AuthFrame>
       <Card className="w-full max-w-sm" data-testid="login-card">
         <CardHeader className="space-y-2 text-center">
-          {/* The logo is a brand asset, not palette: its blue stays inside the image.
-              It links back to the marketing site. The link carries the title's old
-              vertical padding (36px logo + 2×4px = the 44px touch target), so the
-              card's layout is unchanged. */}
           <CardTitle className="flex justify-center">
-            <Link
-              href="/"
-              aria-label="DupeZero home"
-              className="focus-visible:ring-ring inline-flex min-h-11 items-center rounded-md px-1 focus-visible:ring-2 focus-visible:outline-none"
-              data-testid="login-home-link"
-            >
-              <Image
-                src="/brand/dupezero-logo-on-light.svg"
-                alt="DupeZero"
-                width={142}
-                height={36}
-                priority
-                className="h-9 w-auto dark:hidden"
-              />
-              <Image
-                src="/brand/dupezero-logo-on-dark.svg"
-                alt="DupeZero"
-                width={142}
-                height={36}
-                priority
-                className="hidden h-9 w-auto dark:block"
-              />
-            </Link>
+            <LoginLogo />
           </CardTitle>
           <CardDescription>Sign in to your workspace</CardDescription>
         </CardHeader>
         <CardContent>
-          {google && (
-            <div className="mb-4 grid gap-4">
-              <Button asChild variant="outline" className="w-full" data-testid="login-google">
-                <a href={googleStartHref(searchParams.get("next"))}>Continue with Google</a>
-              </Button>
-              <div
-                className="text-muted-foreground flex items-center gap-3 text-xs"
-                aria-hidden="true"
-              >
-                <span className="bg-border h-px flex-1" />
-                or
-                <span className="bg-border h-px flex-1" />
-              </div>
-            </div>
-          )}
-          <form method="post" onSubmit={(event) => void onSubmit(event)} className="grid gap-4">
-            <div className="grid gap-2">
-              <Label htmlFor="email">Email</Label>
-              <Input
-                id="email"
-                name="email"
-                type="email"
-                autoComplete="email"
-                placeholder="you@example.com"
-                required
-              />
-            </div>
-            <div className="grid gap-2">
-              <Label htmlFor="password">Password</Label>
-              <Input
-                id="password"
-                name="password"
-                type="password"
-                autoComplete="current-password"
-                required
-              />
-            </div>
-            {error && (
-              <p className="text-negative text-sm" role="alert" data-testid="login-error">
-                {error}
-              </p>
-            )}
-            <Button type="submit" className="w-full" disabled={pending} data-testid="login-submit">
-              {pending ? "Signing in…" : "Sign in"}
-            </Button>
-            <p className="text-muted-foreground text-center text-sm">
-              <Link
-                href="/reset"
-                className="text-brand-ink underline underline-offset-4"
-                data-testid="login-forgot"
-              >
-                Forgot your password?
-              </Link>
-            </p>
-          </form>
+          <PasswordForm initialError={errorFromParam(searchParams.get("error"))} />
         </CardContent>
       </Card>
     </AuthFrame>

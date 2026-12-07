@@ -81,6 +81,8 @@ export interface TourOverlayProps {
   onExit: () => void;
   /** The anchor left the page or stopped rendering; look for it again. */
   onAnchorLost: () => void;
+  /** A step's "Skip ahead": jump to the step it names. */
+  onJump?: ((to: string, input: TourInput) => void) | undefined;
 }
 
 export function TourOverlay({
@@ -90,6 +92,7 @@ export function TourOverlay({
   onBack,
   onExit,
   onAnchorLost,
+  onJump,
 }: TourOverlayProps) {
   const ids = useId();
   const titleId = `${ids}-title`;
@@ -168,6 +171,22 @@ export function TourOverlay({
     ? coachLayout(element ? spot : null, geometry.card, geometry.viewport)
     : null;
   const visible = settled && layout !== null;
+
+  // A sheet is fixed across the screen's edge, so whatever the page has under
+  // it could never be scrolled clear: on a phone, the source wizard's own
+  // buttons sat under it for good (#1406). While a sheet is open the page is
+  // padded by the sheet's height on that edge, so everything can be reached.
+  const sheetEdge = layout?.mode === "sheet" && visible ? layout.edge : null;
+  const sheetHeight = geometry?.card.height ?? 0;
+  useLayoutEffect(() => {
+    if (sheetEdge === null || sheetHeight === 0) return;
+    const side = sheetEdge === "bottom" ? "paddingBottom" : "paddingTop";
+    const before = document.body.style[side];
+    document.body.style[side] = `${String(sheetHeight)}px`;
+    return () => {
+      document.body.style[side] = before;
+    };
+  }, [sheetEdge, sheetHeight]);
 
   // The spotlight's move between two anchors: FLIP, by transform alone, and
   // only when a pointer asked for the step and motion is allowed.
@@ -261,12 +280,14 @@ export function TourOverlay({
         )}
         style={placed.style}
       >
-        <p
-          className="text-muted-foreground text-xs font-medium tabular-nums"
-          data-testid="tour-position"
-        >
-          Step {n} of {of}
-        </p>
+        {!step.closing && (
+          <p
+            className="text-muted-foreground text-xs font-medium tabular-nums"
+            data-testid="tour-position"
+          >
+            Step {n} of {of}
+          </p>
+        )}
         <h2 id={titleId} className="text-base leading-snug font-semibold">
           {step.title}
         </h2>
@@ -282,6 +303,18 @@ export function TourOverlay({
           <p id={waitId} className="text-sm" data-testid="tour-waiting">
             {step.waiting ?? "Do this to carry on."}
           </p>
+        )}
+        {waiting && step.skipAhead && onJump && (
+          <Button
+            variant="link"
+            className="self-start px-0"
+            data-testid="tour-skip-ahead"
+            onClick={(event) => {
+              if (step.skipAhead) onJump(step.skipAhead.to, inputOf(event));
+            }}
+          >
+            {step.skipAhead.label}
+          </Button>
         )}
         <div className="flex items-center gap-2 pt-2">
           <Button variant="ghost" onClick={onExit} data-testid="tour-exit">

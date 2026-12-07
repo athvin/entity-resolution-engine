@@ -64,7 +64,7 @@ pub struct TableHandle {
 /// - `icu` — also required by reconcile, through the timestamp and collation
 ///   paths DuckDB autoloads it for.
 /// - `postgres_scanner` — a production tenant catalog is a Postgres DSN
-///   (`er_server::provision` builds `ducklake:postgres:…`), so the deployed
+///   (`er_server::provision` builds `postgres:` + the DSN, #1796), so the deployed
 ///   image needs it even though a local dev lake is a plain `.ducklake` file.
 ///   This one is reasoned rather than bisected: a local lake never exercises it.
 ///

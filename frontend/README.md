@@ -25,10 +25,14 @@ CI fails on drift).
 ## Development
 
 ```sh
-make frontend-dev    # containers (Postgres x2 + MinIO) + erweb migrations + erserver api/dispatcher
-make frontend-seed   # one resolved tenant (acme-dev): corpus, model, full run (~3-4 min)
+make frontend-dev    # the control-plane Postgres + erweb migrations + er-server and er-dispatcher on the host
 cd frontend && corepack pnpm dev   # Next.js on :3000
 ```
+
+The host stack runs **no job** (#645: jobs run only as Kubernetes Jobs), so it
+serves the API but cannot provision, resolve or seed — `make frontend-seed`
+stops within two minutes and says so. Anything that needs a job running is the
+full-stack tier's, on kind (below).
 
 `dev/compose.yaml` replaces the three ad-hoc `docker run` containers
 `server/README.md` documents (same ports 5433/5434/9000, same credentials) —
@@ -66,12 +70,11 @@ ERWEB_DATABASE_URL=postgresql://… corepack pnpm test:driver
 make frontend-audit
 ```
 
-**The full-stack tier (`tests/e2e/`) is a release gate, not a PR gate.** It
-needs Docker and a seeded tenant: `make frontend-dev`, `make frontend-seed`,
-`corepack pnpm build`, then `make frontend-e2e`. It was dormant from the
-all-Rust cutover until W0.5b restored the substrate — `frontend/dev/seed.py` was
-deleted then and `frontend/dev/seed.mjs` replaced it — so treat any older note
-calling it unavailable as stale. See
+**The full-stack tier (`tests/e2e/`) is a release gate, not a PR gate.** It is
+one command, `make frontend-e2e`: the er-platform chart in a local kind cluster
+(so jobs really run), the seeded tenant, the app built, then the specs from the
+host. It needs Docker, kind, kubectl and helm; `make frontend-e2e-down` deletes
+what it made. See
 [.claude/skills/frontend-testing/references/frontend-testing.md](../.claude/skills/frontend-testing/references/frontend-testing.md#the-full-stack-tier).
 
 The gate runs on every PR and **blocks the merge**: `lint + types + unit`,

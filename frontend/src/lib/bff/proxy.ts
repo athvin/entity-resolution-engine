@@ -2,6 +2,7 @@ import "server-only";
 import { NextResponse } from "next/server";
 
 import { identityFromCookies, type Identity, type Membership } from "@/lib/auth/session";
+import { ROLE_RANK } from "@/lib/domain/roles";
 import { allowsAnalytics } from "@/lib/site/privacy-choices";
 import type { BffError, BffErrorCode } from "./errors";
 import { upstreamFetch } from "./upstream";
@@ -10,8 +11,6 @@ import { upstreamFetch } from "./upstream";
  * The heart of the BFF: session → effective identity → credential → typed
  * fetch to erserver → the shared error envelope. Route handlers stay thin.
  */
-
-const ROLE_RANK: Record<Membership["role"], number> = { viewer: 0, steward: 1, admin: 2 };
 
 /**
  * The shape erserver mints an org name in — enforced on the provisioning path by

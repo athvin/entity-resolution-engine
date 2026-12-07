@@ -23,14 +23,17 @@ import {
 import {
   announcement,
   back,
-  clickTarget,
+  clickTargets,
   currentStep,
   isWaiting,
+  jumpTo,
   markDone,
   next,
   routeReached,
   skipCurrent,
   startRun,
+  applyPrepared,
+  withSteps,
   type Moved,
   type TourRun,
 } from "@/lib/tour/machine";
@@ -103,7 +106,10 @@ export function TourProvider({
   const router = useRouter();
   const pathname = usePathname();
   const ds = useDatasetSlug();
-  const context = useMemo<TourContext>(() => ({ org, ds, role }), [org, ds, role]);
+  const context = useMemo<TourContext>(
+    () => ({ org, ds, role, pathname }),
+    [org, ds, role, pathname],
+  );
   const contextRef = useRef(context);
   contextRef.current = context;
   const progressRef = useRef(onProgress);
@@ -116,7 +122,17 @@ export function TourProvider({
   /** The step whose `skipIf` has been checked and did not hold. */
   const [checked, setChecked] = useState<string | null>(null);
   const returnFocus = useRef<HTMLElement | null>(null);
-  const pushedFor = useRef<string | null>(null);
+  /** The tour whose steps are being prepared, so a second start or an exit
+   * can call it off. */
+  const preparing = useRef<AbortController | null>(null);
+  /** The step whose route has been decided, and where it sent the reader
+   * (`null` once they are there, or when it sent them nowhere). Decided once,
+   * on entering the step: a reader who then moves on (the source wizard
+   * taking them to their run) is followed, never pulled back. */
+  const routed = useRef<{ key: string; awaiting: string | null } | null>(null);
+
+  const runRef = useRef(run);
+  runRef.current = run;
 
   const stepKey = run ? stepKeyOf(run) : null;
   const step = run ? currentStep(run) : null;
@@ -134,10 +150,12 @@ export function TourProvider({
   }, []);
 
   const close = useCallback(() => {
+    preparing.current?.abort();
+    preparing.current = null;
     setRun(null);
     setAnchor(null);
     setChecked(null);
-    pushedFor.current = null;
+    routed.current = null;
     const target = returnFocus.current;
     returnFocus.current = null;
     if (target?.isConnected) target.focus({ preventScroll: true });
@@ -155,6 +173,25 @@ export function TourProvider({
     [close, report],
   );
 
+  /** A step's completion held. Marks it done, and moves on at once when the
+   * step asks to (`advance: "auto"`): its completing click has taken the
+   * reader to where the next step already is. */
+  const complete = useCallback(
+    (stepId: string) => {
+      const current = runRef.current;
+      if (!current) return;
+      const marked = markDone(current, stepId);
+      if (marked === current) return;
+      const onScreen = currentStep(marked);
+      if (onScreen.id === stepId && onScreen.advance === "auto") {
+        apply(next(marked, "pointer"));
+        return;
+      }
+      setRun(marked);
+    },
+    [apply],
+  );
+
   const start = useCallback<TourApi["start"]>(
     (tourId, options) => {
       const tour = tours.get(tourId);
@@ -164,10 +201,38 @@ export function TourProvider({
       if (!run && document.activeElement instanceof HTMLElement) {
         returnFocus.current = document.activeElement;
       }
-      pushedFor.current = null;
+      routed.current = null;
       setChecked(null);
       setAnchor(null);
-      setRun(fresh);
+      preparing.current?.abort();
+      preparing.current = null;
+      if (!fresh.steps.some((step) => step.prepare)) {
+        setRun(fresh);
+        return true;
+      }
+      // Each step's look at the workspace, all at once and before anything
+      // shows, so the count the reader sees is the count they will walk. A
+      // prepare that fails leaves its step out rather than showing it broken.
+      const controller = new AbortController();
+      preparing.current = controller;
+      void Promise.all(
+        fresh.steps.map((step) =>
+          step.prepare
+            ? step.prepare(contextRef.current, controller.signal).catch(() => null)
+            : Promise.resolve(undefined),
+        ),
+      ).then((results) => {
+        if (controller.signal.aborted) return;
+        preparing.current = null;
+        const steps = fresh.steps.flatMap((step, index) => {
+          const prepared = results[index];
+          if (prepared === undefined) return [step];
+          const decided = applyPrepared(step, prepared);
+          return decided ? [decided] : [];
+        });
+        const ready = withSteps(fresh, steps, options?.at);
+        if (ready) setRun(ready);
+      });
       return true;
     },
     [role, run, tours],
@@ -210,14 +275,19 @@ export function TourProvider({
   // frame paints and the coachmark never flashes its waiting state.
   useLayoutEffect(() => {
     if (!run || !step || !stepKey || !shown) return;
-    const target = step.route?.(contextRef.current);
-    if (target !== undefined && !routeReached(pathname, target)) {
-      if (pushedFor.current !== stepKey) {
-        pushedFor.current = stepKey;
-        router.push(target);
+    if (routed.current?.key !== stepKey) {
+      const target = step.route?.(contextRef.current) ?? null;
+      const needed = target !== null && !routeReached(pathname, target) ? target : null;
+      routed.current = { key: stepKey, awaiting: needed };
+      if (needed !== null) router.push(needed);
+    }
+    const awaiting = routed.current.awaiting;
+    if (awaiting !== null) {
+      if (!routeReached(pathname, awaiting)) {
+        setAnchor({ key: stepKey, state: { kind: "navigating" } });
+        return;
       }
-      setAnchor({ key: stepKey, state: { kind: "navigating" } });
-      return;
+      routed.current = { key: stepKey, awaiting: null };
     }
     if (!step.anchor) {
       setAnchor({ key: stepKey, state: { kind: "none" } });
@@ -261,14 +331,24 @@ export function TourProvider({
     // `anchor` is read to skip a needless search, not to trigger one.
   }, [stepKey, shown, pathname, relocate, anchorTimeoutMs]);
 
-  // Completion: the anchor clicked.
-  const clickId = step ? clickTarget(step) : null;
+  // Completion: the anchor (or one of the named ones) clicked.
+  const clickIds = step ? clickTargets(step).join(" ") : "";
   useEffect(() => {
-    if (!clickId || !step) return;
+    if (!clickIds || !step) return;
     const stepId = step.id;
+    const ids = new Set(clickIds.split(" "));
     const onClick = (event: MouseEvent) => {
-      if (anchorOf(event.target) === clickId) {
-        setRun((current) => (current ? markDone(current, stepId) : current));
+      // The nearest anchor the click is inside, and every anchor around it:
+      // a button that carries its own id inside a card that carries another.
+      let node = event.target instanceof Element ? event.target : null;
+      while (node) {
+        const id = anchorOf(node);
+        if (id === null) return;
+        if (ids.has(id)) {
+          complete(stepId);
+          return;
+        }
+        node = node.closest("[data-tour]")?.parentElement ?? null;
       }
     };
     // Capture, so a control that stops propagation still counts.
@@ -276,16 +356,14 @@ export function TourProvider({
     return () => {
       document.removeEventListener("click", onClick, true);
     };
-  }, [clickId, step]);
+  }, [clickIds, step, complete]);
 
   // Completion: a route reached.
   useEffect(() => {
     if (step?.completion?.kind !== "route") return;
-    if (routeReached(pathname, step.completion.path(contextRef.current))) {
-      const stepId = step.id;
-      setRun((current) => (current ? markDone(current, stepId) : current));
-    }
-  }, [pathname, step]);
+    const { path, below } = step.completion;
+    if (routeReached(pathname, path(contextRef.current), below)) complete(step.id);
+  }, [pathname, step, complete]);
 
   // Completion: server state, polled and re-checked on its own event.
   const waiting = run ? isWaiting(run) : false;
@@ -302,20 +380,26 @@ export function TourProvider({
         .catch(() => false)
         .then((ok) => {
           inFlight = false;
-          if (ok && !controller.signal.aborted) {
-            setRun((current) => (current ? markDone(current, stepId) : current));
-          }
+          if (!ok || controller.signal.aborted) return;
+          stop();
+          complete(stepId);
         });
     };
-    probe();
     const timer = setInterval(probe, intervalMs);
-    const unsubscribe = subscribe?.(contextRef.current, probe);
-    return () => {
+    let unsubscribe = subscribe?.(contextRef.current, probe);
+    // Torn down the moment the condition holds, before the step is marked
+    // done, not later in this effect's cleanup: that cleanup runs only when
+    // React next flushes passive effects, so between the two a done step was
+    // still polling and still subscribed (#1789).
+    function stop() {
       controller.abort();
       clearInterval(timer);
       unsubscribe?.();
-    };
-  }, [waiting, step]);
+      unsubscribe = undefined;
+    }
+    probe();
+    return stop;
+  }, [waiting, step, complete]);
 
   // A tour can be opened by link: `?tour=<id>` (and `&tour_step=<id>` to
   // resume). Only a registered tour starts; the parameters are then dropped so
@@ -362,6 +446,9 @@ export function TourProvider({
           }}
           onBack={(input: TourInput) => {
             setRun(back(run, input));
+          }}
+          onJump={(to: string, input: TourInput) => {
+            setRun(jumpTo(run, to, input));
           }}
           onExit={exit}
           onAnchorLost={() => {

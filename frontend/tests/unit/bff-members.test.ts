@@ -31,6 +31,7 @@ delete process.env.ERWEB_TEST_FIXTURES;
 const { db, schema } = await import("@/lib/db");
 const { BffFailure } = await import("@/lib/bff/proxy");
 const members = await import("@/lib/bff/members");
+const { TOUR_VERSIONS } = await import("@/lib/domain/onboarding");
 
 const ORG = "acme-dev";
 let seq = 0;
@@ -178,6 +179,38 @@ describe("invites", () => {
 
     const rows = await members.listMembers(ORG);
     expect(rows.members.find((row) => row.email === "newcomer@acme.dev")?.role).toBe("steward");
+  });
+
+  it("gives a new member first-run state, and an existing member none (#1404)", async () => {
+    const inviter = await makeUser();
+    await addMember(inviter.id, "admin");
+    const created = await members.createInvite(ORG, "fresh@acme.dev", "viewer", inviter.id);
+    const accepted = await members.acceptInvite(
+      created.token,
+      "a-strong-password-1!",
+      "Fresh",
+      fakeHasher,
+    );
+    const database = await db();
+    const firstRun = async (userId: string) =>
+      (
+        await database
+          .select()
+          .from(schema.userOnboarding)
+          .where(eq(schema.userOnboarding.userId, userId))
+      ).map((row) => [row.org, row.tourKind, row.tourVersion]);
+    expect(await firstRun(accepted.user_id)).toEqual([[ORG, "member", TOUR_VERSIONS.member]]);
+
+    // Join after Google sign-in goes through the same helper (#1400). For
+    // someone who is already a member there is no new arrival, so no row.
+    const current = await makeUser();
+    await addMember(current.id, "steward");
+    await members.applyInvite(
+      database,
+      { id: "no-such-invite", org: ORG, role: "viewer", invitedBy: inviter.id },
+      current.id,
+    );
+    expect(await firstRun(current.id)).toEqual([]);
   });
 
   it("stores only the token's hash, never the token", async () => {

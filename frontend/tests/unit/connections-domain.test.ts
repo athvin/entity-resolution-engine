@@ -11,6 +11,7 @@ import {
   hostOf,
   providerLabel,
   s3Settings,
+  trustPolicy,
   type Connection,
   type ConnectionFields,
 } from "@/lib/domain/connections";
@@ -222,5 +223,33 @@ describe("the create body", () => {
       ok: false,
       error: "The consumer secret is required.",
     });
+  });
+});
+
+describe("the trust policy an S3 connection's role needs (#1662)", () => {
+  const aws = {
+    principal: "arn:aws:iam::123456789012:root",
+    principal_arn_like: "arn:aws:iam::123456789012:role/er-prod-*",
+  };
+
+  it("trusts the account, only from the deployment's roles and only with the external ID", () => {
+    expect(JSON.parse(trustPolicy(aws, "er-abc123"))).toEqual({
+      Version: "2012-10-17",
+      Statement: [
+        {
+          Effect: "Allow",
+          Principal: { AWS: "arn:aws:iam::123456789012:root" },
+          Action: "sts:AssumeRole",
+          Condition: {
+            StringEquals: { "sts:ExternalId": "er-abc123" },
+            ArnLike: { "aws:PrincipalArn": "arn:aws:iam::123456789012:role/er-prod-*" },
+          },
+        },
+      ],
+    });
+  });
+
+  it("is pretty-printed, because it is pasted into the IAM console as it stands", () => {
+    expect(trustPolicy(aws, "er-abc123").split("\n").length).toBeGreaterThan(10);
   });
 });

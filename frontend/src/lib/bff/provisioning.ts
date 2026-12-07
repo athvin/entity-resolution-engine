@@ -3,6 +3,7 @@ import { and, count, eq } from "drizzle-orm";
 
 import { db, schema } from "@/lib/db";
 import { mintServiceKeys, operatorFetch, type OperatorActor } from "./admin";
+import { recordOnboarding } from "./onboarding";
 import { BffFailure } from "./proxy";
 
 /**
@@ -91,7 +92,8 @@ async function foundedEntityType(org: string): Promise<"person" | "account" | un
  *      kind of data the founder chose (people or accounts);
  *   2. the sealed service keys, minted only if any role is missing;
  *   3. the founder's admin membership — only now, so no membership can ever
- *      point at an org that does not exist;
+ *      point at an org that does not exist — and, with it, the founder's
+ *      first-run state (#1404), so their first landing offers the founder tour;
  *   4. the free plan, `PATCH /v1/orgs/{org}/allowance {"plan":"free"}`; the
  *      server owns the number (200 records, no buffer — #1651).
  *
@@ -124,6 +126,7 @@ export async function provisionSelfServe(
       .insert(schema.orgMembers)
       .values({ userId: input.founderId, org: input.org, role: "admin", addedBy: actor.user.email })
       .onConflictDoNothing();
+    await recordOnboarding(database, { userId: input.founderId, org: input.org, kind: "founder" });
     await operatorFetch(actor, `/v1/orgs/${input.org}/allowance`, {
       method: "PATCH",
       body: { plan: "free" },

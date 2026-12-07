@@ -27,6 +27,8 @@ export interface Dataset {
   active_config_version: number | null;
   /** Dataset lifecycle state. The org's own state gates the whole tenant above this. */
   state: string;
+  /** True for a sample dataset loaded by the founder tour (#1787): its records are left out of the org's record allowance, up to the bundled sample's size org-wide, and any beyond that count. Set only at creation and only by the operator token, because a flag a tenant could set would be unlimited free records. NULL (every dataset before #1787, and every ordinary one) is not a sample. Nullable with no default so the reconciler adds it to a live store as a safe change. */
+  sample: boolean | null;
   /** When the dataset was created. */
   created_at: string;
   /** Wall-clock last-write time (database default; advanced by mutations once the entity migrates). */

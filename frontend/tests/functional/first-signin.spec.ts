@@ -132,7 +132,8 @@ test.describe("the first sign-in with Google", () => {
   }) => {
     await chooseGoogleAccount(context, {
       sub: `sub-pw-${test.info().project.name}`,
-      email: USERS.viewer,
+      // This password identity has no invitations in any workspace.
+      email: "password-only@acme.dev",
     });
     await page.goto("/api/auth/sso/google/start");
     await expect(page).toHaveURL(/\/login\?error=sso_password_account$/);

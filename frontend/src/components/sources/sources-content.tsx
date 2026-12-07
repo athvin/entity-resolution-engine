@@ -19,6 +19,7 @@ import { cn } from "@/lib/utils";
 import { useDatasetSlug } from "@/lib/use-dataset-slug";
 import { relativeTime } from "@/lib/format";
 import { useNow } from "@/lib/use-now";
+import { ROLE_RANK } from "@/lib/domain/roles";
 
 export interface ReceiptRow {
   id: string;
@@ -131,8 +132,6 @@ function ReceiptsPanel({ org }: { org: string }) {
     </Card>
   );
 }
-
-const ROLE_RANK = { viewer: 0, steward: 1, admin: 2 } as const;
 
 function SourceCard({ org, name, isSteward }: { org: string; name: string; isSteward: boolean }) {
   const ds = useDatasetSlug();

@@ -382,16 +382,36 @@ describe("completion conditions", () => {
     await waitFor(() => {
       expect(check).toHaveBeenCalledTimes(1);
     });
-    expect(check.mock.calls[0]?.[0]).toEqual({ org: "acme", ds: "default", role: "steward" });
+    expect(check.mock.calls[0]?.[0]).toEqual({
+      org: "acme",
+      ds: "default",
+      role: "steward",
+      pathname: "/acme/default/dashboard",
+    });
     expect(screen.getByTestId("tour-next")).toBeDisabled();
     ready = true;
+    // Whether the subscription was still registered at the first moment the
+    // coachmark said the step was done (#1789). A MutationObserver runs right
+    // after the commit that writes the text, before React's passive effects:
+    // reading `poke` any later only tells whether that flush happened to win
+    // the race with waitFor's own drain, which is how this case flaked on CI.
+    const atDone: unknown[] = [];
+    const watch = new MutationObserver(() => {
+      if (atDone.length === 0 && screen.queryByTestId("tour-next")?.textContent === "Done — next") {
+        atDone.push(poke);
+      }
+    });
+    watch.observe(document.body, { subtree: true, childList: true, characterData: true });
     act(() => {
       poke?.();
     });
     await waitFor(() => {
       expect(screen.getByTestId("tour-next")).toHaveTextContent("Done — next");
     });
-    // Done: the poll and the subscription are torn down.
+    watch.disconnect();
+    // Done: the poll and the subscription were torn down before the step
+    // said so, not at some later effect flush.
+    expect(atDone).toEqual([null]);
     expect(poke).toBeNull();
   });
 });
@@ -617,5 +637,258 @@ describe("skipIf", () => {
     });
     expect(coachmark()).not.toHaveClass("invisible");
     expect(coachmark()).toHaveAttribute("data-layout", "centred");
+  });
+});
+
+describe("steps that span a flow (#1406)", () => {
+  it("moves on by itself when a step's completing click takes the reader elsewhere", async () => {
+    const flow: TourDefinition = {
+      id: "flow",
+      version: 1,
+      title: "Flow",
+      steps: [
+        {
+          id: "go",
+          title: "Open Records",
+          body: "x",
+          anchor: "nav-records",
+          completion: { kind: "click" },
+          advance: "auto",
+        },
+        // No route: the click above is what brings the reader here.
+        { id: "there", title: "Search", body: "x", anchor: "records-search", route: () => null },
+      ],
+    };
+    mount([flow]);
+    await start("flow");
+    fireEvent.click(screen.getByRole("button", { name: "Records" }), { detail: 1 });
+    await waitFor(() => {
+      expect(coachmark()).toHaveAttribute("data-step", "there");
+    });
+    // It followed the link rather than pushing a route of its own.
+    expect(nav.pushes).toEqual([]);
+    await waitFor(() => {
+      expect(coachmark()).not.toHaveClass("invisible");
+    });
+  });
+
+  it("counts a click on any of the anchors a step names", async () => {
+    const either: TourDefinition = {
+      id: "either",
+      version: 1,
+      title: "Either",
+      steps: [
+        {
+          id: "pick",
+          title: "Pick one",
+          body: "x",
+          anchor: "new-dataset",
+          completion: { kind: "click", anchor: ["nav-records", "new-dataset"] },
+        },
+        { id: "end", title: "End", body: "x" },
+      ],
+    };
+    mount([either]);
+    await start("either");
+    expect(screen.getByTestId("tour-next")).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Records" }));
+    expect(screen.getByTestId("tour-next")).toHaveTextContent("Done — next");
+  });
+
+  it("offers Skip ahead while a step waits, and jumps to the step it names", async () => {
+    const slow: TourDefinition = {
+      id: "slow",
+      version: 1,
+      title: "Slow",
+      steps: [
+        {
+          id: "run",
+          title: "Watch the run",
+          body: "x",
+          anchor: "new-dataset",
+          completion: { kind: "server", check: () => Promise.resolve(false), intervalMs: 60_000 },
+          skipAhead: { to: "api", label: "Skip ahead to the API" },
+        },
+        { id: "review", title: "Review", body: "x" },
+        { id: "api", title: "Use the API", body: "x" },
+        { id: "done", title: "You've done the whole loop", body: "x", closing: true },
+      ],
+    };
+    mount([slow]);
+    await start("slow");
+    expect(screen.getByTestId("tour-position")).toHaveTextContent("Step 1 of 3");
+    fireEvent.click(screen.getByTestId("tour-skip-ahead"), { detail: 1 });
+    expect(coachmark()).toHaveAttribute("data-step", "api");
+    expect(screen.queryByTestId("tour-skip-ahead")).toBeNull();
+    fireEvent.click(screen.getByTestId("tour-next"), { detail: 1 });
+    // The closing card says no position, and its announcement is its title.
+    expect(coachmark()).toHaveAttribute("data-step", "done");
+    expect(screen.queryByTestId("tour-position")).toBeNull();
+    expect(screen.getByTestId("tour-announcer")).toHaveTextContent("You've done the whole loop");
+    expect(screen.getByTestId("tour-next")).toHaveTextContent("Finish");
+  });
+
+  it("stays put for a route that answers null", async () => {
+    const stay: TourDefinition = {
+      id: "stay",
+      version: 1,
+      title: "Stay",
+      steps: [{ id: "here", title: "Here", body: "x", anchor: "new-dataset", route: () => null }],
+    };
+    mount([stay]);
+    await start("stay");
+    expect(nav.pushes).toEqual([]);
+    expect(coachmark()).toHaveAttribute("data-step", "here");
+  });
+});
+
+describe("a sheet on a phone", () => {
+  it("pads the page by its height while open, so nothing stays under it", async () => {
+    Object.defineProperty(window, "innerWidth", { configurable: true, value: 390 });
+    Object.defineProperty(window, "innerHeight", { configurable: true, value: 844 });
+    const height = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "offsetHeight");
+    Object.defineProperty(HTMLElement.prototype, "offsetHeight", {
+      configurable: true,
+      get(this: HTMLElement) {
+        return this.dataset.testid === "tour-coachmark" ? 180 : 0;
+      },
+    });
+    try {
+      mount([TOUR]);
+      screen
+        .getByRole("button", { name: "New dataset" })
+        .setAttribute("data-rect", "200,40,140,36");
+      await start();
+      expect(coachmark()).toHaveAttribute("data-layout", "sheet-bottom");
+      expect(document.body.style.paddingBottom).toBe("180px");
+      fireEvent.click(screen.getByTestId("tour-exit"));
+      expect(document.body.style.paddingBottom).toBe("");
+    } finally {
+      if (height) Object.defineProperty(HTMLElement.prototype, "offsetHeight", height);
+    }
+  });
+});
+
+describe("following the reader", () => {
+  it("decides a step's route once, on entering it, and never pulls the reader back", async () => {
+    nav.path = "/acme/default/records";
+    const stay: TourDefinition = {
+      id: "stay",
+      version: 1,
+      title: "Stay",
+      steps: [
+        {
+          id: "here",
+          title: "Here",
+          body: "x",
+          anchor: "nav-records",
+          route: ({ org, ds }) => `/${org}/${ds}/records`,
+        },
+      ],
+    };
+    mount([stay]);
+    await start("stay");
+    expect(nav.pushes).toEqual([]);
+    // The reader moves on by themselves (the source wizard taking them to
+    // their run): the tour follows, it does not send them back.
+    act(() => {
+      nav.set("/acme/default/runs/01abc");
+    });
+    await waitFor(() => {
+      expect(coachmark()).toHaveAttribute("data-step", "here");
+    });
+    expect(nav.pushes).toEqual([]);
+  });
+});
+
+describe("steps prepared from the workspace (#1407)", () => {
+  it("leaves out a step whose screen would be empty, and counts only what is left", async () => {
+    const prepared: TourDefinition = {
+      id: "prepared",
+      version: 1,
+      title: "Prepared",
+      steps: [
+        { id: "home", title: "Home", body: "x" },
+        { id: "empty", title: "Empty", body: "x", prepare: () => Promise.resolve(null) },
+        {
+          id: "broken",
+          title: "Broken",
+          body: "x",
+          prepare: () => Promise.reject(new Error("the read failed")),
+        },
+        { id: "who", title: "Who to ask", body: "x" },
+      ],
+    };
+    mount([prepared]);
+    await start("prepared");
+    expect(screen.getByTestId("tour-position")).toHaveTextContent("Step 1 of 2");
+    fireEvent.click(screen.getByTestId("tour-next"), { detail: 1 });
+    expect(coachmark()).toHaveAttribute("data-step", "who");
+    expect(screen.getByTestId("tour-position")).toHaveTextContent("Step 2 of 2");
+  });
+
+  it("words a step and points it at the real example it found", async () => {
+    nav.path = "/acme/default/dashboard";
+    const check = vi.fn(() => Promise.resolve(false));
+    const pointed: TourDefinition = {
+      id: "pointed",
+      version: 1,
+      title: "Pointed",
+      steps: [
+        {
+          id: "record",
+          title: "A record",
+          body: "x",
+          anchor: "records-search",
+          completion: { kind: "server", check },
+          prepare: (context) =>
+            Promise.resolve({
+              title: `${context.org}'s busiest record`,
+              route: `/${context.org}/${context.ds}/records`,
+              completion: null,
+            }),
+        },
+      ],
+    };
+    mount([pointed]);
+    fireEvent.click(screen.getByRole("button", { name: "Start pointed" }));
+    await waitFor(() => {
+      expect(coachmark()).not.toHaveClass("invisible");
+    });
+    expect(screen.getByRole("dialog", { name: "acme's busiest record" })).toBeInTheDocument();
+    expect(nav.pushes).toEqual(["/acme/default/records"]);
+    // Its wait was dropped: nothing to poll, and Next is open.
+    expect(check).not.toHaveBeenCalled();
+    expect(screen.getByTestId("tour-next")).toBeEnabled();
+  });
+
+  it("starts over at the first step when the step to resume at was left out", async () => {
+    const resumed: TourDefinition = {
+      id: "resumed",
+      version: 1,
+      title: "Resumed",
+      steps: [
+        { id: "home", title: "Home", body: "x" },
+        { id: "gone", title: "Gone", body: "x", prepare: () => Promise.resolve(null) },
+      ],
+    };
+    mount([resumed], { at: "gone" });
+    await start("resumed");
+    expect(coachmark()).toHaveAttribute("data-step", "home");
+  });
+
+  it("shows nothing when every step is left out", async () => {
+    const none: TourDefinition = {
+      id: "none",
+      version: 1,
+      title: "None",
+      steps: [{ id: "only", title: "Only", body: "x", prepare: () => Promise.resolve(null) }],
+    };
+    mount([none]);
+    fireEvent.click(screen.getByRole("button", { name: "Start none" }));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(screen.queryByTestId("tour-coachmark")).toBeNull();
   });
 });

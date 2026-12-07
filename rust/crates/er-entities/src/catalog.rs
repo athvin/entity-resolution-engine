@@ -1070,6 +1070,9 @@ columns:
     default: "'active'"
     accepted_values: [provisioning, active, suspended, purging]
     description: "Dataset lifecycle state. The org's own state gates the whole tenant above this."
+  - name: sample
+    type: boolean
+    description: "True for a sample dataset loaded by the founder tour (#1787): its records are left out of the org's record allowance, up to the bundled sample's size org-wide, and any beyond that count. Set only at creation and only by the operator token, because a flag a tenant could set would be unlimited free records. NULL (every dataset before #1787, and every ordinary one) is not a sample. Nullable with no default so the reconciler adds it to a live store as a safe change."
   - name: created_at
     type: timestamp
     nullable: false

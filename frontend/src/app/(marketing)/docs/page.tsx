@@ -745,6 +745,44 @@ curl --fail-with-body -X POST "$ER_API_ORIGIN/v1/orgs/$ER_ORG/datasets/$ER_DATAS
             account entitlements are established per customer before a read or write path is
             promised.
           </p>
+          <h3>Amazon S3 connections</h3>
+          <p>
+            An S3 connection reads deliveries from a bucket in your AWS account, sends results to
+            one, or both. DupeZero holds no access key for it. It assumes a role you create, with an
+            external ID it generates. Create the connection with the bucket, prefix, region and role
+            ARN; the response&apos;s <code>settings.external_id</code> is that ID. DupeZero always
+            generates it: a request that supplies <code>settings.external_id</code>, on create or on
+            a patch, is refused with a 422, and the ID never changes for the life of the connection.
+            Then read <code>GET /v1/orgs/&#123;org&#125;/connections/aws-principal</code> for the
+            principal to trust, give the role the trust policy below, and test the connection with{" "}
+            <code>POST /v1/orgs/&#123;org&#125;/connections/&#123;id&#125;/test</code>.
+          </p>
+          <CodeExample label="The role's trust policy">{`{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Principal": { "AWS": "<principal>" },
+      "Action": "sts:AssumeRole",
+      "Condition": {
+        "StringEquals": { "sts:ExternalId": "<the connection's external_id>" },
+        "ArnLike": { "aws:PrincipalArn": "<principal_arn_like>" }
+      }
+    }
+  ]
+}`}</CodeExample>
+          <p>
+            <code>principal</code> is DupeZero&apos;s AWS account, and{" "}
+            <code>principal_arn_like</code> narrows it to the roles of the environment serving your
+            organization. The external ID belongs to one connection, so a role that names another
+            connection&apos;s ID refuses this one, and its test fails with STS&apos;s reason. Give
+            the role only what the connection carries: <code>s3:ListBucket</code> on the bucket (the
+            test lists the prefix), <code>s3:GetObject</code> under the prefix to read deliveries,
+            and <code>s3:GetObject</code>, <code>s3:PutObject</code> and{" "}
+            <code>s3:DeleteObject</code> under it to receive results, which are staged and then
+            copied into place. A 503 from the principal route means the deployment is not set up to
+            assume a role in your account.
+          </p>
           <p>
             Webhook registration and delivery operations appear in the reference. Confirm configured
             signing, event selection, and delivery behavior before relying on notifications.

@@ -249,7 +249,16 @@ provider-specific extraction and action boundary against the shared API product.
 > boot (`connection/create/adopt_salesforce`). The Salesforce registration body
 > without `provider` is still accepted and answered in its original shape.
 > S3 holds no secret at all: the connection test assumes the customer's role
-> with an external id this system generates and shows.
+> with an external id this system generates and shows. Only this system
+> chooses it (#1767): a request naming `settings.external_id` is a 422, and a
+> role is assumed only with an id of the generator's shape that no other
+> connection holds (`pg::assume_refusal`, at the test, the ingress poll and
+> delivery planning; the shape again at `connections::s3_client`). The role's trust
+> policy names the principal `GET /v1/orgs/{org}/connections/aws-principal`
+> serves (#1662): this deployment's account root, narrowed by an
+> `aws:PrincipalArn` `ArnLike` to its own `er-<env>-*` roles, read from
+> `ER_CONNECTION_PRINCIPAL_ARN_LIKE` and a 503 when unset, never a guess.
+> The customer-side policy is on `/docs#integrations`.
 >
 > **A connection reaches a dataset through a binding (#1605).**
 > `dataset_bindings` attaches one connection to one dataset in one direction:

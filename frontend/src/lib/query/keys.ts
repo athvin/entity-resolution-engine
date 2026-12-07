@@ -16,6 +16,9 @@ export const queryKeys = {
   session: () => ["session"] as const,
   /** Your own sign-in methods (#1399): user-scoped, so no org in the key. */
   identities: () => ["identities"] as const,
+  /** Your own first-run state in one workspace (#1404): user-scoped, but
+   * rooted at the org so an org switch clears it with everything else. */
+  onboarding: (org: string) => ["org", org, "onboarding"] as const,
   org: (org: string) => ["org", org] as const,
   /** The dataset-rooted prefix itself — for prefix invalidations across every
    * surface of one dataset (a merge changes goldens AND entities). */
@@ -58,6 +61,11 @@ export const queryKeys = {
   // A connection is an org fact — one Salesforce org can feed several
   // datasets — so the key is org-rooted, like the webhooks beside it.
   connections: (org: string) => ["org", org, "connections"] as const,
+  // The deployment's principal is the same for every org, but the read is
+  // org-scoped and guarded there, so the cache is keyed the same way. Not
+  // under `connections`: a connection's write invalidates that prefix, and
+  // the principal does not change with one.
+  awsPrincipal: (org: string) => ["org", org, "aws-principal"] as const,
   // Dataset-rooted: a schedule and a config source belong to one dataset, and
   // the Schedules screen's pull picker offers these sources by name — a cache
   // hit from the dataset viewed before would offer another dataset's.

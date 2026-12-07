@@ -21,6 +21,7 @@ import {
   type Direction,
   type Provider,
 } from "@/lib/domain/connections";
+import { TrustPolicy } from "@/components/connections/trust-policy";
 import { useCreateConnection } from "@/lib/query/connections";
 import { cn } from "@/lib/utils";
 
@@ -59,10 +60,11 @@ function Field({
 /**
  * What to do after an S3 connection is saved: er-server generated the
  * external ID, and the customer's role trusts this system only once its
- * trust policy names that ID. It is shown, not hidden — an external ID guards
- * against the confused deputy, it is not a secret.
+ * trust policy names that ID and this deployment's principal (#1662). The ID
+ * is shown, not hidden — an external ID guards against the confused deputy,
+ * it is not a secret.
  */
-function Created({ connection }: { connection: Connection }) {
+function Created({ org, connection }: { org: string; connection: Connection }) {
   const s3 = s3Settings(connection);
   const [copied, setCopied] = useState(false);
   return (
@@ -74,7 +76,7 @@ function Created({ connection }: { connection: Connection }) {
       <p>
         <span className="font-medium">{connectionLabel(connection)}</span> is saved.{" "}
         {s3
-          ? "Before you test it, let this system assume the role: add this external ID to the role's trust policy as the sts:ExternalId condition."
+          ? "Before you test it, let this system assume the role: its trust policy names this external ID as the sts:ExternalId condition."
           : "Test it to check the credentials reach your org."}
       </p>
       {s3 && (
@@ -100,6 +102,7 @@ function Created({ connection }: { connection: Connection }) {
           </Button>
         </div>
       )}
+      {s3 && <TrustPolicy org={org} externalId={s3.external_id} />}
     </div>
   );
 }
@@ -313,7 +316,7 @@ export function ConnectionForm({ org }: { org: string }) {
               </p>
             )}
           </div>
-          {created && <Created connection={created} />}
+          {created && <Created org={org} connection={created} />}
         </form>
       </CardContent>
     </Card>

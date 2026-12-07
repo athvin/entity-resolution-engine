@@ -9,6 +9,42 @@ import { chooseGoogleAccount, DS, login, ORG, USERS, type ChosenAccount } from "
  * the weight; this catches what slips around them.
  */
 
+/**
+ * Walk /welcome to `beat` (#1403). Creation and status are stubbed: the sweep
+ * looks at each beat's markup and must not found a workspace to do it.
+ */
+async function welcomeBeat(
+  page: Page,
+  beat: "name" | "kind" | "provisioning" | "ready",
+): Promise<void> {
+  await page.route("**/api/auth/signup/workspace", (route) =>
+    route.fulfill({ status: 201, json: { org: "a11y-ops", state: "provisioning" } }),
+  );
+  await page.route("**/api/auth/signup/status**", (route) =>
+    route.fulfill({
+      json: { org: "a11y-ops", phase: beat === "ready" ? "active" : "config_ready", failed: false },
+    }),
+  );
+  await page.getByTestId("welcome-continue").click();
+  if (beat === "name") {
+    await page.getByTestId("welcome-name").fill("A11y Ops");
+    return;
+  }
+  await page.getByTestId("welcome-name").fill("A11y Ops");
+  await page.getByTestId("welcome-name-next").click();
+  await page.getByTestId("welcome-terms").check();
+  if (beat === "kind") return;
+  await page.getByTestId("welcome-submit").click();
+  if (beat === "provisioning") {
+    await expect(page.getByTestId("welcome-piece-config_ready")).toHaveAttribute(
+      "data-landed",
+      "true",
+    );
+    return;
+  }
+  await expect(page.getByTestId("welcome-ready")).toBeVisible();
+}
+
 const SCREENS: {
   name: string;
   path: string;
@@ -519,7 +555,12 @@ const SCREENS: {
     path: "/login",
     anonymous: true,
     ready: async (page) => {
-      await expect(page.getByTestId("login-card")).toBeVisible();
+      // The functional tier runs with Google sign-in on, so this is the front
+      // door (#1403): the scene, Google first, and the password form opened
+      // so its labels and error announcement are swept too.
+      await expect(page.getByTestId("login-scene")).toBeVisible();
+      await page.getByTestId("login-password-toggle").click();
+      await expect(page.getByLabel("Email")).toBeVisible();
     },
   },
   {
@@ -552,13 +593,50 @@ const SCREENS: {
     },
   },
   {
-    // The founder destination (#1400); its form and scene come later (#1402, #1403).
-    name: "welcome",
+    // The founder destination (#1400), beat by beat (#1403). The provisioning
+    // and ready beats answer from stubs, so the sweep founds no workspace.
+    name: "welcome-identity",
     path: "/welcome",
     anonymous: true,
     google: { sub: "a11y-founder", email: "a11y-founder@new.test" },
     ready: async (page) => {
-      await expect(page.getByTestId("welcome-card")).toBeVisible();
+      await expect(page.getByTestId("welcome-card")).toHaveAttribute("data-beat", "identity");
+    },
+  },
+  {
+    name: "welcome-name",
+    path: "/welcome",
+    anonymous: true,
+    google: { sub: "a11y-founder", email: "a11y-founder@new.test" },
+    ready: async (page) => {
+      await welcomeBeat(page, "name");
+    },
+  },
+  {
+    name: "welcome-kind",
+    path: "/welcome",
+    anonymous: true,
+    google: { sub: "a11y-founder", email: "a11y-founder@new.test" },
+    ready: async (page) => {
+      await welcomeBeat(page, "kind");
+    },
+  },
+  {
+    name: "welcome-provisioning",
+    path: "/welcome",
+    anonymous: true,
+    google: { sub: "a11y-founder", email: "a11y-founder@new.test" },
+    ready: async (page) => {
+      await welcomeBeat(page, "provisioning");
+    },
+  },
+  {
+    name: "welcome-ready",
+    path: "/welcome",
+    anonymous: true,
+    google: { sub: "a11y-founder", email: "a11y-founder@new.test" },
+    ready: async (page) => {
+      await welcomeBeat(page, "ready");
     },
   },
   {

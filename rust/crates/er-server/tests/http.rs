@@ -440,3 +440,81 @@ async fn an_allowance_request_naming_a_bad_plan_is_422() {
         .unwrap();
     assert_eq!(resp.status(), StatusCode::NOT_IMPLEMENTED);
 }
+
+/// `GET …/connections/aws-principal` (#1662): the principal an S3
+/// connection's role trusts, read from configuration and never guessed.
+#[tokio::test]
+async fn the_aws_principal_is_configured_or_says_it_is_not() {
+    use er_server::connections::{AWS_PRINCIPAL_ENV, AwsPrincipal};
+    let uri = "/v1/orgs/acme/connections/aws-principal";
+
+    // Unset: 503 naming the variable, and no account in the body.
+    let resp = test_app()
+        .oneshot(op_request("GET", uri, Body::empty()))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::SERVICE_UNAVAILABLE);
+    let body = json_body(resp).await;
+    let detail = body["detail"].as_str().unwrap();
+    assert!(detail.contains(AWS_PRINCIPAL_ENV), "{detail}");
+    assert!(body.get("principal").is_none(), "{body}");
+
+    // Misconfigured: 503 saying why, not the bad value as a principal.
+    let wrong = app(AppState::new("op-secret".to_string()).with_aws_principal(
+        AwsPrincipal::from_env_value(Some("arn:aws:iam::123456789012:role/*")),
+    ));
+    let resp = wrong
+        .oneshot(op_request("GET", uri, Body::empty()))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::SERVICE_UNAVAILABLE);
+    let detail = json_body(resp).await["detail"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert!(
+        detail.contains("misconfigured") && detail.contains("every role"),
+        "{detail}"
+    );
+
+    // Configured: the account root and the condition that narrows it.
+    let configured = app(AppState::new("op-secret".to_string()).with_aws_principal(
+        AwsPrincipal::from_env_value(Some("arn:aws:iam::123456789012:role/er-prod-*")),
+    ));
+    let resp = configured
+        .clone()
+        .oneshot(op_request("GET", uri, Body::empty()))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    assert_eq!(
+        json_body(resp).await,
+        serde_json::json!({
+            "principal": "arn:aws:iam::123456789012:root",
+            "principal_arn_like": "arn:aws:iam::123456789012:role/er-prod-*",
+        })
+    );
+
+    // It sits beside `{connection_id}`, and the static segment wins: the
+    // connection routes still see their own ids.
+    let resp = configured
+        .oneshot(op_request(
+            "GET",
+            "/v1/orgs/acme/connections/conn-1",
+            Body::empty(),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(
+        resp.status(),
+        StatusCode::NOT_IMPLEMENTED,
+        "an ordinary id reaches connection_detail, which needs Postgres"
+    );
+
+    // Behind the bearer boundary like every /v1 route.
+    let anonymous = Request::builder().uri(uri).body(Body::empty()).unwrap();
+    assert_eq!(
+        test_app().oneshot(anonymous).await.unwrap().status(),
+        StatusCode::UNAUTHORIZED
+    );
+}

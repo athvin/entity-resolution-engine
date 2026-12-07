@@ -4,6 +4,7 @@ import { useState } from "react";
 import { Cable, Trash2 } from "lucide-react";
 
 import { ConnectionForm } from "@/components/connections/connection-form";
+import { TrustPolicy } from "@/components/connections/trust-policy";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -188,6 +189,16 @@ export function ConnectionsContent({ org }: { org: string }) {
                           <dt className="text-muted-foreground">Region</dt>
                           <dd className="font-mono">{s3.region}</dd>
                         </dl>
+                      )}
+                      {s3 && !s3.host_identity && (
+                        <details className="text-xs" data-testid="connection-trust">
+                          <summary className="cursor-pointer py-3.5 font-medium lg:py-1">
+                            Trust policy for this role
+                          </summary>
+                          <div className="pt-2">
+                            <TrustPolicy org={org} externalId={s3.external_id} />
+                          </div>
+                        </details>
                       )}
                       <HealthLine connection={connection} now={now} />
                       {failure?.id === connection.id && (

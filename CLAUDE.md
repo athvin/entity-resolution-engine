@@ -324,6 +324,12 @@ the home page's source buttons. All go through marketing-only semantic tokens
 in `story.css`. None extends the app palette. See
 `landing-page` for the scope.
 
+The marketing look itself reaches exactly one step into the app, by the
+owner's decision of 2026-11-28 (#1403): the front door — `/login` while
+Google sign-in is on, `/welcome`, `/join` and the tour intro card — renders
+inside `.marketing-site`. In-app coachmarks and every other app screen keep
+the app palette.
+
 **All infrastructure is Terraform. Never generate CDK, CloudFormation or SAM.**
 Terraform under `infra/terraform/` is the only infrastructure language here:
 there is no `cdk.json`, no `template.yaml`, no `samconfig`, and that is a

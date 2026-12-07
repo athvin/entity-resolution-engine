@@ -2365,6 +2365,71 @@
         ]
       }
     },
+    "/v1/orgs/{org}/connections/aws-principal": {
+      "get": {
+        "summary": "the AWS principal an S3 connection's role must trust",
+        "operationId": "get_orgs_by_org_connections_aws_principal",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "2XX": {
+            "description": "Successful response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AwsPrincipalItem"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          },
+          "default": {
+            "description": "Application error. Request-extractor or infrastructure rejections may use a different body.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "detail"
+                  ],
+                  "properties": {
+                    "detail": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": [
+              "viewer"
+            ]
+          }
+        ]
+      }
+    },
     "/v1/orgs/{org}/connections/{connection_id}": {
       "get": {
         "summary": "one connection",
@@ -3235,6 +3300,16 @@
                         "type": "null"
                       }
                     ]
+                  },
+                  "sample": {
+                    "anyOf": [
+                      {
+                        "type": "boolean"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
                   }
                 }
               }
@@ -3507,7 +3582,8 @@
                       }
                     ]
                   }
-                }
+                },
+                "additionalProperties": false
               }
             }
           },
@@ -19453,6 +19529,24 @@
           }
         }
       },
+      "AwsPrincipalItem": {
+        "type": "object",
+        "description": "`GET /v1/orgs/{org}/connections/aws-principal`: who an S3 connection's\nrole must trust. The trust policy allows `sts:AssumeRole` to `principal`\nwhen `sts:ExternalId` equals the connection's `external_id` and\n`aws:PrincipalArn` is like `principal_arn_like`.",
+        "required": [
+          "principal",
+          "principal_arn_like"
+        ],
+        "properties": {
+          "principal": {
+            "type": "string",
+            "description": "The trust policy's `Principal.AWS`: this deployment's AWS account, as\n`arn:aws:iam::<account>:root`."
+          },
+          "principal_arn_like": {
+            "type": "string",
+            "description": "The `aws:PrincipalArn` the trust policy accepts (`ArnLike`): only this\ndeployment's own roles in that account, e.g.\n`arn:aws:iam::<account>:role/er-prod-*`."
+          }
+        }
+      },
       "BatchDecisionOut": {
         "type": "object",
         "description": "The outcome of a batch decision, item by item.",
@@ -20751,6 +20845,13 @@
             ],
             "description": "Key prefix under `s3_ingest_bucket`, with one directory per config source beneath it. A column rather than a key in `env` deliberately, for the same reason as the org's: `env` is handed to the engine subprocess, while this is read by the control plane itself."
           },
+          "sample": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "True for a sample dataset loaded by the founder tour (#1787): its records are left out of the org's record allowance, up to the bundled sample's size org-wide, and any beyond that count. Set only at creation and only by the operator token, because a flag a tenant could set would be unlimited free records. NULL (every dataset before #1787, and every ordinary one) is not a sample. Nullable with no default so the reconciler adds it to a live store as a safe change."
+          },
           "state": {
             "type": "string",
             "description": "Dataset lifecycle state. The org's own state gates the whole tenant above this."
@@ -20803,7 +20904,8 @@
         "description": "One dataset's share of an org's usage.",
         "required": [
           "name",
-          "records"
+          "records",
+          "sample"
         ],
         "properties": {
           "name": {
@@ -20813,6 +20915,10 @@
             "type": "integer",
             "format": "int64",
             "description": "Connected records: standardized source records at `snapshot`."
+          },
+          "sample": {
+            "type": "boolean",
+            "description": "The founder tour's sample (#1787): these records count toward the\norg's `records` only past `SAMPLE_RECORDS`, org-wide."
           },
           "snapshot": {
             "type": [
@@ -20831,6 +20937,7 @@
           "name",
           "entity_type",
           "state",
+          "sample",
           "created_at",
           "updated_at"
         ],
@@ -20856,6 +20963,10 @@
           },
           "name": {
             "type": "string"
+          },
+          "sample": {
+            "type": "boolean",
+            "description": "True for the founder tour's sample dataset (#1787): its records are\nleft out of the org's record allowance, up to the bundled sample's\nsize. Set at creation by the operator only."
           },
           "state": {
             "type": "string"
@@ -23542,6 +23653,7 @@
         "required": [
           "unit",
           "records",
+          "exempt",
           "over_allowance",
           "at_limit",
           "datasets"
@@ -23564,6 +23676,11 @@
             "items": {
               "$ref": "#/components/schemas/DatasetUsage"
             }
+          },
+          "exempt": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Sample records (#1787) left out of `records`: what the org's sample\ndatasets hold, up to `SAMPLE_RECORDS`. Zero without a sample."
           },
           "limit": {
             "type": [
@@ -23598,7 +23715,7 @@
           },
           "unit": {
             "type": "string",
-            "description": "Always `records`: connected records, summed over every dataset."
+            "description": "Always `records`: connected records, summed over every dataset, less\n`exempt`."
           }
         }
       },

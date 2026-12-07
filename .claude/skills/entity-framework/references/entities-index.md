@@ -30,7 +30,7 @@ statements is read or written only through the engine's own stage SQL, not
 through a typed query function.
 
 <!-- BEGIN GENERATED: entities-index -->
-**79 entities, 409 declared statements.**
+**79 entities, 412 declared statements.**
 
 | Entity | Relation | Store | Key | Natural key | History |
 |---|---|---|---|---|---|
@@ -130,8 +130,8 @@ Declared statements per entity and operation:
 | `column_profile` | 1 | 2 | 0 | 0 |
 | `compute_rate` | 1 | 1 | 0 | 0 |
 | `config_version` | 1 | 2 | 1 | 0 |
-| `connection` | 2 | 2 | 3 | 0 |
-| `dataset` | 1 | 3 | 4 | 0 |
+| `connection` | 2 | 3 | 3 | 0 |
+| `dataset` | 1 | 3 | 5 | 0 |
 | `dataset_binding` | 1 | 4 | 3 | 0 |
 | `ddl_log` | 0 | 1 | 0 | 0 |
 | `entity_event` | 1 | 4 | 0 | 1 |
@@ -144,7 +144,7 @@ Declared statements per entity and operation:
 | `golden_record_override` | 1 | 0 | 0 | 1 |
 | `ingest_batch` | 1 | 2 | 1 | 1 |
 | `int_std_record` | 0 | 6 | 0 | 0 |
-| `job` | 3 | 7 | 10 | 0 |
+| `job` | 3 | 8 | 10 | 0 |
 | `lake_schema_migration` | 1 | 1 | 0 | 0 |
 | `lead_conversion` | 1 | 3 | 2 | 0 |
 | `lead_conversion_apply` | 1 | 2 | 2 | 0 |

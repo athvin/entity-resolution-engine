@@ -275,12 +275,31 @@ pub async fn s3_poll_tick(client: &tokio_postgres::Client) -> Result<usize, toki
         };
         let listing_prefix =
             crate::bindings::s3_listing_prefix(&settings.prefix, binding.read_spec.as_ref());
+        // An id a caller chose, or one another connection holds, is never
+        // used to assume a role (#1767). The refusal is the connection's
+        // health, like a refused listing, and the binding is stepped over.
+        if let Some(refusal) = crate::pg::assume_refusal(client, &settings).await? {
+            tracing::warn!(er.binding_id = %binding.binding_id, "s3 ingress refused to assume the connection's role; recorded on the connection");
+            let _ = er_entities::connection::update::record_check(
+                client,
+                false,
+                &refusal,
+                &binding.org_id,
+                &binding.connection_id,
+            )
+            .await;
+            continue;
+        }
         let watcher = match watchers.entry(binding.connection_id.clone()) {
             std::collections::hash_map::Entry::Occupied(e) => e.into_mut(),
             std::collections::hash_map::Entry::Vacant(e) => {
-                e.insert(crate::s3_ingest::Watcher::with_client(
-                    crate::connections::s3_client(&settings, "er-s3-ingress").await,
-                ))
+                match crate::connections::s3_client(&settings, "er-s3-ingress").await {
+                    Ok(s3) => e.insert(crate::s3_ingest::Watcher::with_client(s3)),
+                    Err(refusal) => {
+                        tracing::warn!(er.binding_id = %binding.binding_id, reason = %refusal, "s3 ingress refused to build a client");
+                        continue;
+                    }
+                }
             }
         };
         if poll_binding(
@@ -1063,7 +1082,10 @@ pub(crate) async fn drop_tenant_database(maint_dsn: &str, database: &str) -> Res
 /// [`crate::provision::dataset_schema`], folded to `[a-z0-9_]`, and quoted
 /// anyway.
 pub(crate) async fn drop_catalog_schema(catalog_dsn: &str, schema: &str) -> Result<(), String> {
-    let client = pg::connect(catalog_dsn).await.map_err(|e| {
+    // The org env holds the catalog in the form DuckLake attaches
+    // (`postgres:` + the DSN, #1796); tokio-postgres takes the DSN alone.
+    let dsn = crate::provision::catalog_connection_dsn(catalog_dsn);
+    let client = pg::connect(dsn).await.map_err(|e| {
         format!(
             "connect to the tenant catalog: {}",
             crate::errfmt::chain(&e)

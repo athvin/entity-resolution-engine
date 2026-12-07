@@ -1,0 +1,163 @@
+/* The front door's frame (front-door-frame.tsx): /login with Google sign-in
+   on, /welcome and /join (#1403).
+
+   Scoped under `.front-door`, inside `.marketing-site`: the marketing visual
+   exception reaches these pages and no further, and nothing here is a
+   `globals.css` token. Colour is the app's own brand and state tokens; the
+   stage's only inversion is the golden record, the payoff.
+
+   One DOM at every width. From `lg` (1024px) the stage is the left column;
+   below it, a compact band above the card, or nothing where the page says
+   `data-phone="hidden"`. No element is wider than its column, so a 390px
+   screen never scrolls sideways. */
+
+/* Below lg a column whose card side always fills the screen, band or no
+   band; from lg two columns. */
+.front-door {
+  display: flex;
+  flex-direction: column;
+  min-height: 100dvh;
+  background: var(--background);
+  color: var(--foreground);
+}
+@media (min-width: 1024px) {
+  .front-door {
+    display: grid;
+    grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
+  }
+}
+
+.front-door-stage {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  height: 304px;
+  padding: 20px 16px 8px;
+  overflow: clip;
+  border-bottom: 1px solid var(--border);
+}
+.front-door-stage[data-phone="hidden"] {
+  display: none;
+}
+@media (min-width: 1024px) {
+  .front-door-stage,
+  .front-door-stage[data-phone="hidden"] {
+    display: flex;
+    gap: 32px;
+    height: 100dvh;
+    min-height: 640px;
+    padding: 48px;
+    border-right: 1px solid var(--border);
+    border-bottom: 0;
+  }
+}
+
+/* The site's hero voice, from lg: a large statement with its last line
+   muted. Real text; the phone band leaves it out for the scene. */
+.front-door-headline {
+  display: none;
+}
+@media (min-width: 1024px) {
+  .front-door-headline {
+    display: block;
+    font-size: clamp(36px, 3.4vw, 50px);
+    font-weight: 500;
+    line-height: 1.05;
+    letter-spacing: -0.035em;
+  }
+  .front-door-headline > span {
+    display: block;
+  }
+  .front-door-headline > span[data-muted="true"] {
+    color: var(--muted-foreground);
+  }
+}
+
+.front-door-eyebrow {
+  color: var(--brand-ink);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.14em;
+  line-height: 1.4;
+  text-transform: uppercase;
+}
+
+.front-door-caption {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 16px;
+  color: var(--muted-foreground);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.front-door-caption > span {
+  max-width: 52ch;
+}
+/* The band is short, so its caption's words stay for assistive technology
+   only; Replay stays visible beside them. */
+@media (max-width: 1023px) {
+  .front-door-caption > span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
+
+.front-door-main {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  min-width: 0;
+  padding: 16px;
+  background: color-mix(in oklch, var(--muted) 40%, var(--background));
+}
+
+.front-door-legal {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  column-gap: 16px;
+  color: var(--muted-foreground);
+  font-size: 14px;
+}
+.front-door-legal a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  text-decoration: underline;
+}
+
+/* The disclosure that keeps the email-and-password form one press away. */
+.front-door-disclosure > summary {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  border-radius: calc(var(--radius) - 2px);
+  color: var(--brand-ink);
+  font-size: 14px;
+  text-decoration: underline;
+  text-underline-offset: 4px;
+  cursor: pointer;
+  list-style: none;
+}
+.front-door-disclosure > summary::-webkit-details-marker {
+  display: none;
+}
+.front-door-disclosure > summary:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+.front-door-disclosure[open] > summary {
+  margin-bottom: 12px;
+}

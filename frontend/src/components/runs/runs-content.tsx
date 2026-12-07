@@ -18,8 +18,7 @@ import { jobKindLabel, RUN_KINDS } from "@/lib/domain/run-kinds";
 import { JobStateChip } from "@/components/ui/status-chip";
 import { PageHeader } from "@/components/ui/page-header";
 import { useDatasetSlug } from "@/lib/use-dataset-slug";
-
-const ROLE_RANK = { viewer: 0, steward: 1, admin: 2 } as const;
+import { ROLE_RANK } from "@/lib/domain/roles";
 
 const ACTIVE = new Set(["queued", "dispatching", "running", "retrying", "canceling"]);
 
@@ -197,7 +196,7 @@ export function RunsContent({ org }: { org: string }) {
 
       {isSteward && <RunCost org={org} />}
 
-      <Card data-testid="jobs-table">
+      <Card data-testid="jobs-table" data-tour="run-status">
         <CardHeader className="p-4 pb-1 lg:p-6 lg:pb-2">
           <CardTitle className="text-muted-foreground text-xs font-medium tracking-wide uppercase">
             Jobs
@@ -250,7 +249,7 @@ export function RunsContent({ org }: { org: string }) {
         </CardContent>
       </Card>
 
-      <Card data-testid="runs-table">
+      <Card data-testid="runs-table" data-tour="latest-run">
         <CardHeader className="p-4 pb-1 lg:p-6 lg:pb-2">
           <CardTitle className="text-muted-foreground text-xs font-medium tracking-wide uppercase">
             Run history (lake)

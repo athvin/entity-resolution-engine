@@ -29,16 +29,16 @@ run "operational_signal_contract" {
       aws_cloudwatch_metric_alarm.age["pending"].metric_name == "er.pods.pending.oldest_age" &&
       alltrue([for alarm in aws_cloudwatch_metric_alarm.age :
         alarm.comparison_operator == "GreaterThanThreshold" && alarm.statistic == "Maximum" &&
-        alarm.period == 60 && alarm.evaluation_periods == 1 && alarm.datapoints_to_alarm == 1 &&
+        alarm.period == 60 && alarm.evaluation_periods == alarm.datapoints_to_alarm &&
         alarm.treat_missing_data == "notBreaching" &&
-        alarm.dimensions == tomap({ OTelLib = "er-obs" })
+        alarm.dimensions == tomap({ OTelLib = "er-obs" }) &&
+        alarm.alarm_actions == toset([var.page_topic_arn]) &&
+        alarm.ok_actions == toset([var.page_topic_arn])
       ]) &&
-      aws_cloudwatch_metric_alarm.age["pending"].alarm_actions == toset([var.page_topic_arn]) &&
-      aws_cloudwatch_metric_alarm.age["pending"].ok_actions == toset([var.page_topic_arn]) &&
-      length(aws_cloudwatch_metric_alarm.age["queue"].alarm_actions) == 0 &&
-      length(aws_cloudwatch_metric_alarm.age["queue"].ok_actions) == 0
+      aws_cloudwatch_metric_alarm.age["pending"].evaluation_periods == 1 &&
+      aws_cloudwatch_metric_alarm.age["queue"].evaluation_periods == 3
     )
-    error_message = "Age alerts must compare current second-valued maxima against the required bounds. A stuck Pending pod pages; the queue age does not, until it stops counting delayed jobs (#1744)."
+    error_message = "Age alerts must compare current second-valued maxima against the required bounds, and both page. The queue needs three consecutive minutes, so a job released from a writer-lock or org-cap hold, which shows its held time for one snapshot before it is claimed, never pages (#1744)."
   }
   assert {
     condition = (

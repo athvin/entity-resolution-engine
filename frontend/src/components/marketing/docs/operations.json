@@ -256,6 +256,17 @@
     "response": { "envelope": "bare" }
   },
   {
+    "id": "get_orgs_by_org_connections_aws_principal",
+    "method": "GET",
+    "path": "/v1/orgs/{org}/connections/aws-principal",
+    "role": "viewer",
+    "params": ["org"],
+    "body": null,
+    "needs_body": false,
+    "summary": "the AWS principal an S3 connection's role must trust",
+    "response": { "envelope": "record", "keys": ["principal", "principal_arn_like"] }
+  },
+  {
     "id": "get_orgs_by_org_connections_by_connection_id",
     "method": "GET",
     "path": "/v1/orgs/{org}/connections/{connection_id}",
@@ -1286,7 +1297,8 @@
         "env": { "type": "object", "additionalProperties": { "type": "string" } },
         "drop_root": { "type": "string" },
         "s3_ingest_bucket": { "type": "string" },
-        "s3_ingest_prefix": { "type": "string" }
+        "s3_ingest_prefix": { "type": "string" },
+        "sample": { "type": "boolean" }
       },
       "required": ["name"],
       "additionalProperties": false

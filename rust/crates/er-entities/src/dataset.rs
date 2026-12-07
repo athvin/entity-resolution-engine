@@ -30,6 +30,8 @@ pub struct Dataset {
     pub active_config_version: Option<i64>,
     /// Dataset lifecycle state. The org's own state gates the whole tenant above this.
     pub state: String,
+    /// True for a sample dataset loaded by the founder tour (#1787): its records are left out of the org's record allowance, up to the bundled sample's size org-wide, and any beyond that count. Set only at creation and only by the operator token, because a flag a tenant could set would be unlimited free records. NULL (every dataset before #1787, and every ordinary one) is not a sample. Nullable with no default so the reconciler adds it to a live store as a safe change.
+    pub sample: Option<bool>,
     /// When the dataset was created.
     pub created_at: ::chrono::DateTime<::chrono::Utc>,
     /// Wall-clock last-write time (database default; advanced by mutations once the entity migrates).
@@ -64,6 +66,8 @@ pub struct DatasetWire {
     pub active_config_version: Option<i64>,
     /// Dataset lifecycle state. The org's own state gates the whole tenant above this.
     pub state: String,
+    /// True for a sample dataset loaded by the founder tour (#1787): its records are left out of the org's record allowance, up to the bundled sample's size org-wide, and any beyond that count. Set only at creation and only by the operator token, because a flag a tenant could set would be unlimited free records. NULL (every dataset before #1787, and every ordinary one) is not a sample. Nullable with no default so the reconciler adds it to a live store as a safe change.
+    pub sample: Option<bool>,
     /// When the dataset was created.
     pub created_at: ::chrono::DateTime<::chrono::Utc>,
     /// Wall-clock last-write time (database default; advanced by mutations once the entity migrates).
@@ -85,6 +89,7 @@ impl From<&Dataset> for DatasetWire {
             s3_ingest_prefix: row.s3_ingest_prefix.clone(),
             active_config_version: row.active_config_version,
             state: row.state.clone(),
+            sample: row.sample,
             created_at: row.created_at,
             updated_at: row.updated_at,
         }
@@ -117,6 +122,7 @@ impl Dataset {
             "s3_ingest_prefix",
             "active_config_version",
             "state",
+            "sample",
             "created_at",
             "updated_at",
         ]
@@ -206,6 +212,7 @@ pub mod read {
   s3_ingest_prefix,
   active_config_version,
   state,
+  sample,
   created_at,
   updated_at
 FROM public.datasets
@@ -238,6 +245,7 @@ WHERE id = $1
                 s3_ingest_prefix: row.get("s3_ingest_prefix"),
                 active_config_version: row.get("active_config_version"),
                 state: row.get("state"),
+                sample: row.get("sample"),
                 created_at: row.get("created_at"),
                 updated_at: row.get("updated_at"),
             })
@@ -263,6 +271,7 @@ WHERE id = $1
   s3_ingest_prefix,
   active_config_version,
   state,
+  sample,
   created_at,
   updated_at
 FROM public.datasets
@@ -295,6 +304,7 @@ WHERE org_id = $1 AND name = $2
                 s3_ingest_prefix: row.get("s3_ingest_prefix"),
                 active_config_version: row.get("active_config_version"),
                 state: row.get("state"),
+                sample: row.get("sample"),
                 created_at: row.get("created_at"),
                 updated_at: row.get("updated_at"),
             })
@@ -319,6 +329,7 @@ WHERE org_id = $1 AND name = $2
   s3_ingest_prefix,
   active_config_version,
   state,
+  sample,
   created_at,
   updated_at
 FROM public.datasets
@@ -352,6 +363,7 @@ ORDER BY name
                 s3_ingest_prefix: row.get("s3_ingest_prefix"),
                 active_config_version: row.get("active_config_version"),
                 state: row.get("state"),
+                sample: row.get("sample"),
                 created_at: row.get("created_at"),
                 updated_at: row.get("updated_at"),
             })
@@ -361,6 +373,30 @@ ORDER BY name
 
 pub mod update {
     //! @generated query functions for this entity + operation.
+    /// Flag a dataset as the founder tour's sample (#1787), so its records stay out of the record allowance up to the bundled sample's size. Run once, straight after the dataset's row is created and only on the operator token's request; nothing unsets it. Matched by the new row's id, not its name, so a concurrent create of the same name can never be the row flagged.
+    pub async fn mark_sample(
+        client: &impl ::tokio_postgres::GenericClient,
+        id: &str,
+        org_id: &str,
+    ) -> ::std::result::Result<u64, ::tokio_postgres::Error> {
+        const SQL: &str = "UPDATE public.datasets SET sample = true, updated_at = now()
+WHERE id = $1 AND org_id = $2
+";
+        let __span = ::er_span::sql_span(
+            ::er_span::Store::Control,
+            "dataset",
+            "update",
+            "mark_sample",
+            "datasets",
+            SQL,
+        );
+        let __result = ::er_span::instrument(&__span, client.execute(SQL, &[&id, &org_id])).await;
+        let __entered = __span.enter();
+        let __n = ::er_span::check(&__span, __result)?;
+        ::er_span::rows(&__span, __n);
+        Ok(__n)
+    }
+
     /// Merge a settings patch into every dataset env of one org. Org-level knobs (DuckDB resources, a lexicon path) are set through the org and must reach the envs runs actually read; the convergence sweep deliberately never rewrites an existing dataset, so explicit mutations fan out here instead.
     pub async fn merge_env(
         client: &impl ::tokio_postgres::GenericClient,
