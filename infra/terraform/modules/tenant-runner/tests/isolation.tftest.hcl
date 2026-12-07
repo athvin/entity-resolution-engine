@@ -131,3 +131,39 @@ run "no_api_identity_no_readers" {
     error_message = "Without an API principal, no export reader exists."
   }
 }
+
+run "customer_roles_absent_by_default" {
+  command = plan
+  assert {
+    condition     = length(aws_iam_role_policy.customer_roles) == 0
+    error_message = "Without the env's statement no runner may assume a customer's role."
+  }
+}
+
+run "customer_roles_follow_the_env_statement" {
+  command = plan
+  variables {
+    customer_role_policy = jsonencode({
+      Version = "2012-10-17"
+      Statement = [{
+        Sid       = "AssumeCustomerRolesWithExternalId"
+        Effect    = "Allow"
+        Action    = "sts:AssumeRole"
+        Resource  = "arn:aws:iam::*:role/*"
+        Condition = { Null = { "sts:ExternalId" = "false" } }
+      }]
+    })
+  }
+  assert {
+    condition     = length(aws_iam_role_policy.customer_roles) == 2
+    error_message = "Every enrolled runner gets the statement once."
+  }
+  assert {
+    condition     = aws_iam_role_policy.customer_roles["a"].policy == var.customer_role_policy
+    error_message = "A runner carries the env's statement verbatim, nothing added."
+  }
+  assert {
+    condition     = jsondecode(output.policies["a"]).Statement[0].Resource == ["arn:aws:s3:::test-lake/tenant-a/*"]
+    error_message = "The lake policy is untouched by the customer-role grant."
+  }
+}

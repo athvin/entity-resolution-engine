@@ -24,6 +24,10 @@ module "tenant_runners" {
   # The API pod streams an enrolled tenant's export back by assuming that
   # tenant's export reader (#1240).
   export_reader_principal_arn = aws_iam_role.er_api_pod.arn
+
+  # An enrolled org's runner delivers results by assuming the customer's role
+  # (#1607), under pod_identity.tf's one statement for that (#1662).
+  customer_role_policy = local.assume_customer_roles_policy
 }
 
 # The API pod may assume exactly the registry's export readers, by ARN.

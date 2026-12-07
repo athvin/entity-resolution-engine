@@ -23,6 +23,15 @@ variable "export_reader_principal_arn" {
   type    = string
   default = null
 }
+# The env's one statement for assuming a customer's role with an external id
+# (#1662), attached to every binding's runner so an enrolled org's result
+# delivery (#1607) can reach its S3 destination. Null attaches nothing. Taken
+# as the env's document rather than rebuilt here, so the statement a reviewer
+# reads in pod_identity.tf is the one every role carries.
+variable "customer_role_policy" {
+  type    = string
+  default = null
+}
 variable "bindings" {
   type = map(object({
     namespace          = string
@@ -138,6 +147,13 @@ resource "aws_iam_role_policy" "lake" {
   name     = "tenant-lake"
   role     = aws_iam_role.tenant[each.key].id
   policy   = local.policies[each.key]
+}
+
+resource "aws_iam_role_policy" "customer_roles" {
+  for_each = var.customer_role_policy == null ? {} : var.bindings
+  name     = "assume-customer-roles"
+  role     = aws_iam_role.tenant[each.key].id
+  policy   = var.customer_role_policy
 }
 
 resource "aws_eks_pod_identity_association" "tenant" {
