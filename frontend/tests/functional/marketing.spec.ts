@@ -19,26 +19,29 @@ import { expect, test } from "@playwright/test";
  */
 
 test.describe("marketing", () => {
-  test("a keyboard user can skip navigation and review an enquiry before opening their email app", async ({
+  test("a keyboard user can skip navigation and must agree to be contacted before sending", async ({
     page,
     isMobile,
   }) => {
     test.skip(isMobile, "Desktop keyboard traversal");
+    await page.route("**/api/contact", (route) => route.fulfill({ json: { enabled: true } }));
     await page.goto("/contact");
     await page.keyboard.press("Tab");
     const skip = page.getByRole("link", { name: "Skip to main content" });
     await expect(skip).toBeFocused();
     await page.keyboard.press("Enter");
     await expect(page.getByRole("main")).toBeFocused();
+    await page.getByRole("textbox", { name: "Name", exact: true }).fill("Sam");
+    await page.getByRole("textbox", { name: "Work email" }).fill("sam@example.com");
     const consent = page.getByRole("checkbox", { name: /contacted about this enquiry/ });
-    const open = page.getByRole("button", { name: "Open email draft" });
-    await open.focus();
+    const send = page.getByRole("button", { name: "Send message" });
+    await send.focus();
     await page.keyboard.press("Enter");
     await expect(consent).toBeFocused();
     await page.keyboard.press("Space");
     await expect(consent).toBeChecked();
     await page.keyboard.press("Tab");
-    await expect(open).toBeFocused();
+    await expect(send).toBeFocused();
   });
 
   test("the landing page renders every section anonymously", async ({ page }) => {
