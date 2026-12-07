@@ -40,6 +40,7 @@ erserver:
 # Google sign-in redirect URI is built from it — it must match the one
 # registered on the prod OAuth client byte for byte, so no trailing slash.
 web:
+  demoInviteRoleArn: arn:aws:iam::797781631727:role/aws-reserved/sso.amazonaws.com/us-east-2/AWSReservedSSO_ProdAdmin_e1003e6485e33ff4
   publicBaseUrl: https://dupezero.com
 
 # The edge lives here but its ARN does not — see the header. The deploy passes

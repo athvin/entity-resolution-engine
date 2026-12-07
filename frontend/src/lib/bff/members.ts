@@ -123,39 +123,54 @@ export async function createInvite(
   invitedBy: string,
 ): Promise<{ invite_id: string; token: string; expires_at: string }> {
   const database = await db();
-  const normalized = email.trim().toLowerCase();
-  const existing = await database
-    .select({ id: schema.users.id })
-    .from(schema.users)
-    .innerJoin(schema.orgMembers, eq(schema.orgMembers.userId, schema.users.id))
-    .where(and(eq(schema.users.email, normalized), eq(schema.orgMembers.org, org)))
-    .limit(1);
-  if (existing.length > 0) {
-    throw new BffFailure(409, "conflict", `${normalized} is already a member of this workspace`);
-  }
-  // Re-inviting supersedes the outstanding invite rather than stacking a second.
-  await database
-    .delete(schema.invites)
-    .where(
-      and(
-        eq(schema.invites.org, org),
-        eq(schema.invites.email, normalized),
-        isNull(schema.invites.acceptedAt),
-      ),
-    );
   const token = newToken();
   const expiresAt = new Date(Date.now() + INVITE_DAYS * 24 * 60 * 60 * 1000);
   const id = ulid().toLowerCase();
-  await database.insert(schema.invites).values({
-    id,
-    org,
-    email: normalized,
-    role,
-    tokenHash: hashToken(token),
-    invitedBy,
-    expiresAt,
-  });
+  await database.transaction((tx) =>
+    storePendingInvite(tx, {
+      id,
+      org,
+      email: email.trim().toLowerCase(),
+      role,
+      invitedBy,
+      tokenHash: hashToken(token),
+      expiresAt,
+    }),
+  );
   return { invite_id: id, token, expires_at: expiresAt.toISOString() };
+}
+
+/** Issue through the same membership and supersession checks for both issuers. */
+export async function storePendingInvite(
+  tx: Pick<Db, "select" | "delete" | "insert">,
+  invite: typeof schema.invites.$inferInsert,
+): Promise<void> {
+  // Serializes invitations for a registered workspace, including across issuers.
+  await tx
+    .select({ org: schema.orgsRegistry.org })
+    .from(schema.orgsRegistry)
+    .where(eq(schema.orgsRegistry.org, invite.org))
+    .for("update");
+  // An acceptance may hold the old invitation lock. Let it commit before reading membership.
+  await tx
+    .delete(schema.invites)
+    .where(
+      and(
+        eq(schema.invites.org, invite.org),
+        eq(schema.invites.email, invite.email),
+        isNull(schema.invites.acceptedAt),
+      ),
+    );
+  const existing = await tx
+    .select({ id: schema.users.id })
+    .from(schema.users)
+    .innerJoin(schema.orgMembers, eq(schema.orgMembers.userId, schema.users.id))
+    .where(and(eq(schema.users.email, invite.email), eq(schema.orgMembers.org, invite.org)))
+    .limit(1);
+  if (existing.length > 0) {
+    throw new BffFailure(409, "conflict", `${invite.email} is already a member of this workspace`);
+  }
+  await tx.insert(schema.invites).values(invite);
 }
 
 export async function changeRole(
@@ -235,49 +250,52 @@ export async function acceptInvite(
   actingUserId: string | null = null,
 ): Promise<{ user_id: string; org: string; created_account: boolean }> {
   const database = await db();
-  const rows = await database
-    .select()
-    .from(schema.invites)
-    .where(and(eq(schema.invites.tokenHash, hashToken(token)), isNull(schema.invites.acceptedAt)))
-    .limit(1);
-  const invite = rows[0];
-  if (!invite || invite.expiresAt.getTime() < Date.now()) {
-    throw new BffFailure(404, "not_found", "this invitation is no longer valid");
-  }
-  const existing = await database
-    .select({ id: schema.users.id })
-    .from(schema.users)
-    .where(eq(schema.users.email, invite.email))
-    .limit(1);
+  return database.transaction(async (tx) => {
+    const rows = await tx
+      .select()
+      .from(schema.invites)
+      .where(and(eq(schema.invites.tokenHash, hashToken(token)), isNull(schema.invites.acceptedAt)))
+      .limit(1)
+      .for("update");
+    const invite = rows[0];
+    if (!invite || invite.expiresAt.getTime() < Date.now()) {
+      throw new BffFailure(404, "not_found", "this invitation is no longer valid");
+    }
+    const existing = await tx
+      .select({ id: schema.users.id })
+      .from(schema.users)
+      .where(eq(schema.users.email, invite.email))
+      .limit(1);
 
-  const existingId = existing[0]?.id;
-  let userId: string;
-  let createdAccount = false;
-  if (existingId === undefined) {
-    if (password === null || password.length < 12) {
-      throw new BffFailure(422, "validation", "a password of at least 12 characters is required");
+    const existingId = existing[0]?.id;
+    let userId: string;
+    let createdAccount = false;
+    if (existingId === undefined) {
+      if (password === null || password.length < 12) {
+        throw new BffFailure(422, "validation", "a password of at least 12 characters is required");
+      }
+      userId = ulid().toLowerCase();
+      createdAccount = true;
+      await tx.insert(schema.users).values({
+        id: userId,
+        email: invite.email,
+        passwordHash: await passwordHasher(password),
+        displayName: displayName?.trim() || invite.email,
+      });
+    } else {
+      // The account exists: the link alone must not speak for it.
+      if (actingUserId !== existingId) {
+        throw new BffFailure(
+          403,
+          "forbidden",
+          `${invite.email} already has an account — sign in as them, then open this link again`,
+        );
+      }
+      userId = existingId;
     }
-    userId = ulid().toLowerCase();
-    createdAccount = true;
-    await database.insert(schema.users).values({
-      id: userId,
-      email: invite.email,
-      passwordHash: await passwordHasher(password),
-      displayName: displayName?.trim() || invite.email,
-    });
-  } else {
-    // The account exists: the link alone must not speak for it.
-    if (actingUserId !== existingId) {
-      throw new BffFailure(
-        403,
-        "forbidden",
-        `${invite.email} already has an account — sign in as them, then open this link again`,
-      );
-    }
-    userId = existingId;
-  }
-  await applyInvite(database, invite, userId);
-  return { user_id: userId, org: invite.org, created_account: createdAccount };
+    await applyInvite(tx, invite, userId);
+    return { user_id: userId, org: invite.org, created_account: createdAccount };
+  });
 }
 
 /**

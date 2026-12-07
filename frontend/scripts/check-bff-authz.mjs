@@ -31,6 +31,11 @@ const METHOD_EXPORT =
 
 export const RULES = [
   {
+    dir: path.join("src", "app", "api", "demo-invite"),
+    required: "issueApprovedDemoInvite",
+    hint: "Validate the production operator approval before issuing the demo workspace invite.",
+  },
+  {
     dir: path.join("src", "app", "api", "orgs"),
     // EITHER guard: requireDatasetAccess IS requireOrgAccess plus the dataset
     // slug check, so a dataset-scoped handler under orgs/[org]/datasets/[ds]

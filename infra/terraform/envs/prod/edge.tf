@@ -490,6 +490,11 @@ resource "aws_lb_listener" "http_redirect" {
 locals {
   # One shape for every path rule; only name, path and limit vary.
   waf_rate_rules = {
+    demo_invite = {
+      priority = 33
+      path     = "/api/demo-invite"
+      limit    = 20
+    }
     site_analytics = {
       priority = 32
       path     = "/api/site-analytics"
