@@ -143,9 +143,10 @@ exist:
   job's GitHub OIDC token for API access. That means no stored Claude secret, at
   API rather than subscription billing. It needs `id-token: write` on the agent
   job, so it should wait until `er-ci-tf-plan`'s trust is narrowed (§7).
-- **Bedrock** (`use_bedrock: true`). The permission half exists in
-  `envs/dev/bedrock.tf`, but model access is still blocked on the account
-  owner's use-case form, so it is not usable today.
+- **Bedrock** (`use_bedrock: true`). The account's model access is accepted in
+  `envs/core/bedrock.tf` (#1814), but the invoke grant sits only on the pod
+  roles in `envs/{dev,prod}/bedrock.tf`. A CI job would need its own OIDC role
+  carrying that grant, which no workflow has today.
 
 The Max subscription's limits are shared by every parallel agent. Whether
 Anthropic's consumer terms cover this volume of automated use is for the account

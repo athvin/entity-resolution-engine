@@ -32,6 +32,14 @@ variable "customer_role_policy" {
   type    = string
   default = null
 }
+# The env's Bedrock invoke document (#1814), attached to every binding's
+# runner because an enrolled org's `ai_review` calls Claude from its own
+# `adjudicate` pod. Null attaches nothing. Taken whole from the env for the
+# same reason as `customer_role_policy`.
+variable "bedrock_policy" {
+  type    = string
+  default = null
+}
 variable "bindings" {
   type = map(object({
     namespace          = string
@@ -154,6 +162,13 @@ resource "aws_iam_role_policy" "customer_roles" {
   name     = "assume-customer-roles"
   role     = aws_iam_role.tenant[each.key].id
   policy   = var.customer_role_policy
+}
+
+resource "aws_iam_role_policy" "bedrock" {
+  for_each = var.bedrock_policy == null ? {} : var.bindings
+  name     = "invoke-claude"
+  role     = aws_iam_role.tenant[each.key].id
+  policy   = var.bedrock_policy
 }
 
 resource "aws_eks_pod_identity_association" "tenant" {

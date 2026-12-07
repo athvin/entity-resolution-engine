@@ -29,6 +29,10 @@ module "tenant_runners" {
   # assuming the customer's role (#1607), under the one statement
   # pod_identity.tf gives every role that does (#1662).
   customer_role_policy = local.assume_customer_roles_policy
+
+  # An enrolled org's `ai_review` calls Claude from its own runner (#1814),
+  # under the same document bedrock.tf gives er-api and the shared runner.
+  bedrock_policy = data.aws_iam_policy_document.bedrock_invoke.json
 }
 
 # The API pod may assume exactly the registry's export readers, by ARN.
