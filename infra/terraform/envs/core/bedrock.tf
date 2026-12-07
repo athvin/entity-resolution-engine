@@ -33,9 +33,10 @@ variable "bedrock_use_case_form" {
     `other_industry` stays empty.
 
     AWS requires the form only for Anthropic models EARLIER than Claude
-    Opus 4.7. The models agreed below are newer and do not need it. It is
-    filed anyway, once, so that an older model an org selects (the org's model
-    is free-form) is not refused for want of it.
+    Opus 4.7. The models agreed below are newer and do not need it. It would
+    be filed once, so that an older model an org selects (the org's model is
+    free-form) is not refused for want of it. AWS refuses the submission
+    today, though, and `bedrock_submit_use_case_form` below holds it back.
 
     The provider cannot update the form. A changed value fails the apply
     rather than resubmitting, so treat these values as write-once. Setting the
@@ -71,6 +72,25 @@ variable "bedrock_use_case_form" {
   }
 }
 
+variable "bedrock_submit_use_case_form" {
+  description = <<-EOT
+    Whether to submit the form above. Off, because AWS refuses it for this
+    account. #1816's first core apply on main (run 47732206039, 2026-12-07)
+    got:
+
+      PutUseCaseForModelAccess, ValidationException: Your account is not
+      authorized to perform this action. Please create a support case ...
+      with details about your use case
+
+    That refusal came from AWS itself. The apply role is AdministratorAccess,
+    so no IAM change gets past it. Only the account owner can, through an AWS
+    Support case (#1818). It costs the models agreed below nothing, because they
+    do not need the form. Set this to true once Support has enabled the call.
+  EOT
+  type        = bool
+  default     = false
+}
+
 variable "bedrock_agreement_model_ids" {
   description = <<-EOT
     The foundation models whose agreements the account accepts. Exactly the
@@ -91,7 +111,7 @@ variable "bedrock_agreement_model_ids" {
 }
 
 resource "aws_bedrock_use_case_for_model_access" "this" {
-  count = var.bedrock_use_case_form == null ? 0 : 1
+  count = var.bedrock_submit_use_case_form && var.bedrock_use_case_form != null ? 1 : 0
 
   form_data = jsonencode({
     companyName         = var.bedrock_use_case_form.company_name
