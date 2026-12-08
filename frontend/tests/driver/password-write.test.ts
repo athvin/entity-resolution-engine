@@ -24,13 +24,13 @@ it("commits one new password and revokes the old session when confirmations over
     if (!link) throw new Error("expected a reset link for this new account");
 
     let started = 0;
-    const gate = Promise.withResolvers<void>();
+    const gate = Promise.withResolvers<boolean>();
     const hash = async (value: string) => {
-      if (++started === 2) gate.resolve();
+      if (++started === 2) gate.resolve(true);
       await gate.promise;
       return "hash-" + value;
     };
-    const passwords = ["first replacement", "second replacement"];
+    const passwords = ["first replacement", "second replacement"] as const;
     const outcomes = await Promise.allSettled(
       passwords.map((p) => confirmPasswordReset(link.token, p, hash)),
     );
@@ -39,9 +39,8 @@ it("commits one new password and revokes the old session when confirmations over
       reason: { status: 404 },
     });
     const [user] = await database.select().from(schema.users).where(eq(schema.users.id, id));
-    expect(user?.passwordHash).toBe(
-      "hash-" + passwords[outcomes.findIndex((outcome) => outcome.status === "fulfilled")],
-    );
+    const winner = outcomes[0]?.status === "fulfilled" ? passwords[0] : passwords[1];
+    expect(user?.passwordHash).toBe("hash-" + winner);
     expect(
       await database.select().from(schema.sessions).where(eq(schema.sessions.userId, id)),
     ).toHaveLength(0);
