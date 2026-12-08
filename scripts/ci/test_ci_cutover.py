@@ -19,7 +19,7 @@ class CutoverTests(unittest.TestCase):
         self.env = dict(CI_NAMESPACE='app', LIVE='blue', TARGET='green', DEPLOY_ENV='prod',
                         TARGET_GROUP_ARN='arn:test', PUBLIC_HEALTH_URL='https://test.invalid/api/healthz',
                         NEW_API='sha256:newapi', NEW_WEB='sha256:newweb', LIVE_API='sha256:oldapi',
-                        LIVE_WEB='sha256:oldweb', FS='fs-test', AP='fsap-test',
+                        LIVE_WEB='sha256:oldweb', FS='fs-test', AP='fsap-test', BROWSER_AP='fsap-web',
                         GITHUB_STEP_SUMMARY=str(Path(self.tmp.name) / 'summary'))
         self.gate = cutover.Cutover(self.env)
 
@@ -166,12 +166,15 @@ class CutoverTests(unittest.TestCase):
                                **extra})
 
     def test_dev_listener_survives_the_flip_without_an_edge_target_group(self):
-        gate = self.dev_gate(LIVE_CUSTOMER='true')
+        gate = self.dev_gate(LIVE_CUSTOMER='true', LIVE_BROWSER='true')
         with patch.object(cutover, 'command', return_value='ok') as run:
             gate.upgrade('green')
         args = run.call_args.args[0]
         self.assertIn('color.green.customerApi=true', args)
         self.assertIn('color.blue.customerApi=true', args)
+        self.assertIn('efs.browserAssetsAccessPointId=fsap-web', args)
+        self.assertIn('color.green.browserApp=true', args)
+        self.assertIn('color.blue.browserApp=true', args)
         self.assertFalse(any(arg.startswith('edge.customerTargetGroupArn=') for arg in args))
 
     def test_first_customer_rollout_requires_new_rust_listener_and_preserves_old_web_target(self):
@@ -187,6 +190,7 @@ class CutoverTests(unittest.TestCase):
         self.assertIn('edge.customerTargetGroupArn=arn:customer', args)
         self.assertIn('color.green.customerApi=true', args)
         self.assertNotIn('color.blue.customerApi=true', args)
+        self.assertNotIn('color.blue.browserApp=true', args)
 
         gate = self.customer_gate(LIVE_CUSTOMER='true')
         with patch.object(gate, 'targets', side_effect=states), \

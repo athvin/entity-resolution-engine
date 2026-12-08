@@ -3,6 +3,8 @@
 module "efs" {
   source = "../../modules/efs"
 
+  browser_release_namespace = "ci"
+
   name       = "er-dev-config"
   vpc_id     = module.network.vpc_id
   vpc_cidr   = "10.0.0.0/16"

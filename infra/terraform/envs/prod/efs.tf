@@ -4,6 +4,8 @@
 module "efs" {
   source = "../../modules/efs"
 
+  browser_release_namespace = "app"
+
   name       = "er-prod-config"
   vpc_id     = module.network.vpc_id
   vpc_cidr   = "10.1.0.0/16"

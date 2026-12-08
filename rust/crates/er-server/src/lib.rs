@@ -34,6 +34,8 @@ pub mod ai_review;
 pub mod api_check;
 pub mod bedrock;
 pub mod bindings;
+pub mod browser_api;
+pub mod browser_assets;
 pub mod config_assist;
 pub mod config_check;
 pub mod connections;
@@ -23933,7 +23935,7 @@ fn build_routes(state: AppState) -> Router {
     // Read before `state` is moved into `with_state`: the import route's body
     // limit is a layer, built here rather than per request.
     let max_import_bytes = state.max_import_bytes;
-    Router::new()
+    let routes = Router::new()
         .route("/healthz", get(healthz))
         .route("/readyz", get(readyz))
         .route("/v1/orgs", get(list_orgs).post(create_org))
@@ -24504,6 +24506,12 @@ fn build_routes(state: AppState) -> Router {
         .merge(web_members::routes())
         .merge(web_session::routes())
         .merge(web_password::routes())
+        .with_state(state);
+    trace_routes(routes)
+}
+
+fn trace_routes(routes: Router) -> Router {
+    routes
         // INSIDE the router, which is the whole point: `MatchedPath` is
         // inserted before a route service runs, so a layer here sees the route
         // TEMPLATE (`/v1/orgs/{org}/jobs`) rather than the populated path. The
@@ -24523,7 +24531,6 @@ fn build_routes(state: AppState) -> Router {
         .layer(tower_http::request_id::SetRequestIdLayer::x_request_id(
             tower_http::request_id::MakeRequestUuid,
         ))
-        .with_state(state)
 }
 
 /// The action verbs the BFF appends as `{id}:action`, each mapping to a

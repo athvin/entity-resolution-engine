@@ -50,6 +50,7 @@ externalSecrets:
 efs:
   fileSystemId: "" # fs-…       (required to install; the PV cannot mount without it)
   accessPointId: "" # fsap-…    (posix user 1001:1001 — the er uid in Dockerfile.api)
+  browserAssetsAccessPointId: "" # separate release archive shared only by web colours
   mountPath: /srv/er
   # The kind profile: a node-local directory instead of EFS. When set, the PV
   # is a hostPath under the kind node's extraMount and the fs/accessPoint ids
@@ -182,11 +183,13 @@ color:
   # does not restart the pod serving the previous release.
   blue:
     customerApi: false
+    browserApp: false
     replicas: 1
     api: { tag: "", digest: "" }
     web: { tag: "", digest: "" }
   green:
     customerApi: false
+    browserApp: false
     replicas: 0
     api: { tag: "", digest: "" }
     web: { tag: "", digest: "" }

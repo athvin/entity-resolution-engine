@@ -430,6 +430,49 @@ def main() -> int:
             if (spec.get("type") != "ClusterIP" or spec.get("selector", {}).get(COLOR) != colour or
                     spec.get("ports") != [{"name": "customer-api", "port": 8001, "targetPort": "customer-api"}]):
                 problems.append(f"{name} must select the customer port on {colour}")
+        workspace = render([*args, "--set", f"color.{inactive}.browserApp=true",
+                            "--set", "efs.browserAssetsAccessPointId=fsap-browser-test"])
+        workspace_deploys = {d["metadata"]["name"]: d["spec"] for d in workspace if d["kind"] == "Deployment"}
+        if workspace_deploys[f"web-api-{active}"] != normal_deploys[f"web-api-{active}"]:
+            problems.append("staging the workspace listener must preserve the live Deployment")
+        pod = workspace_deploys[f"web-api-{inactive}"]["template"]["spec"]
+        api = next(c for c in pod["containers"] if c["name"] == "er-server")
+        web = next(c for c in pod["containers"] if c["name"] == "er-web")
+        stager = next((c for c in pod.get("initContainers", []) if c["name"] == "workspace-assets"), {})
+        if stager.get("image") != web["image"] or stager.get("command", [])[:1] != ["/bin/cp"]:
+            problems.append("workspace assets must come from the target colour's compiled web build")
+        if not any(m.get("name") == "workspace-assets" and m.get("readOnly") for m in api["volumeMounts"]):
+            problems.append("the Rust workspace listener must have a read-only asset mount")
+        browser_env = [v["name"] for v in api["env"]]
+        if len(set(browser_env)) != len(browser_env) or next(
+            (v.get("value") for v in api["env"] if v["name"] == "ER_BROWSER_ORIGIN"), None
+        ) != "http://er-browser:8002":
+            problems.append("a private preview needs its own browser origin and unique environment keys")
+        publisher = next((c for c in pod.get("initContainers", []) if c["name"] == "publish-workspace-assets"), {})
+        if (publisher.get("image") != api["image"] or
+                publisher.get("command") != ["er-server", "publish-workspace-assets", "/workspace/assets", "/archive"]):
+            problems.append("the inactive Rust release must publish its assets before serving")
+        for container in pod["initContainers"] + pod["containers"]:
+            archive = [m for m in container.get("volumeMounts", []) if m["name"] == "browser-archive"]
+            if container["name"] in ("publish-workspace-assets", "er-server"):
+                if (len(archive) != 1 or archive[0]["mountPath"] != "/archive" or
+                        bool(archive[0].get("readOnly")) != (container["name"] == "er-server")):
+                    problems.append("only the release publisher may write the browser archive")
+            elif archive:
+                problems.append(f"{container['name']} unexpectedly mounts the release archive")
+        archive_pv = next((d["spec"] for d in workspace if d["kind"] == "PersistentVolume" and
+                           d["metadata"]["name"] == f"er-browser-assets-{NAMESPACE}"), {})
+        claim = next((d["spec"] for d in workspace if d["kind"] == "PersistentVolumeClaim" and
+                      d["metadata"]["name"] == "er-browser-assets"), {})
+        if (archive_pv.get("csi", {}).get("volumeHandle") != "fs-0::fsap-browser-test" or
+                archive_pv.get("claimRef", {}).get("name") != "er-browser-assets" or
+                claim.get("volumeName") != f"er-browser-assets-{NAMESPACE}"):
+            problems.append("browser assets must bind to their dedicated EFS access point")
+        for name, colour in (("er-browser", active), ("er-browser-preview", inactive)):
+            spec = next((d["spec"] for d in workspace if d["kind"] == "Service" and d["metadata"]["name"] == name), {})
+            if (spec.get("type") != "ClusterIP" or spec.get("selector", {}).get(COLOR) != colour or
+                    spec.get("ports") != [{"name": "browser-app", "port": 8002, "targetPort": "browser-app"}]):
+                problems.append(f"{name} must select only the workspace listener on {colour}")
         for docs, expected_edge in ((normal, {active}), (overlap, {"blue", "green"})):
             ss = {d["metadata"]["name"]: d for d in docs if d["kind"] == "Service"}
             for name in ("er-web", "er-api"):

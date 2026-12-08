@@ -43,6 +43,10 @@ live_customer_port="$(kubectl -n "$CI_NAMESPACE" get deploy "web-api-$live" \
 	-o jsonpath='{.spec.template.spec.containers[?(@.name=="er-server")].ports[?(@.name=="customer-api")].containerPort}')"
 live_customer=false
 if [ "$live_customer_port" = 8001 ]; then live_customer=true; fi
+live_browser_port="$(kubectl -n "$CI_NAMESPACE" get deploy "web-api-$live" \
+	-o jsonpath='{.spec.template.spec.containers[?(@.name=="er-server")].ports[?(@.name=="browser-app")].containerPort}')"
+live_browser=false
+if [ "$live_browser_port" = 8002 ]; then live_browser=true; fi
 echo "live=$live target=$target"
 echo "live api=$live_api web=$live_web"
 {
@@ -52,4 +56,5 @@ echo "live api=$live_api web=$live_web"
 	echo "live_api=$live_api"
 	echo "live_web=$live_web"
 	echo "live_customer=$live_customer"
+	echo "live_browser=$live_browser"
 } >> "$GITHUB_OUTPUT"
