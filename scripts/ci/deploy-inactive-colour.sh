@@ -46,6 +46,7 @@ args=(
 	--set "efs.accessPointId=$AP"
 	--set "color.active=$LIVE"
 	--set "color.$TARGET.replicas=1"
+	--set "color.$TARGET.customerApi=true"
 	--set "color.$TARGET.api.digest=$NEW_API"
 	--set "color.$TARGET.web.digest=$NEW_WEB"
 )
@@ -60,12 +61,16 @@ fi
 if [ -n "${TARGET_GROUP_ARN:-}" ]; then
 	args+=(--set "edge.targetGroupArn=$TARGET_GROUP_ARN")
 fi
+if [ -n "${CUSTOMER_TARGET_GROUP_ARN:-}" ]; then
+	args+=(--set "edge.customerTargetGroupArn=$CUSTOMER_TARGET_GROUP_ARN")
+fi
 if [ "$FIRST" != "true" ]; then
 	# Pin the live colour to what it is ALREADY serving. Without this the
 	# live Deployment re-renders to the new digest and restarts the pod
 	# taking traffic, which is the outage this exists to remove.
 	args+=(
 		--set "color.$LIVE.replicas=1"
+		--set "color.$LIVE.customerApi=${LIVE_CUSTOMER:-false}"
 		--set "color.$LIVE.api.digest=$LIVE_API"
 		--set "color.$LIVE.web.digest=$LIVE_WEB"
 	)

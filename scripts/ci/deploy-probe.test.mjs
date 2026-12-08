@@ -6,8 +6,9 @@
 //   node --test scripts/ci/deploy-probe.test.mjs
 import assert from "node:assert/strict";
 import test from "node:test";
+import { createServer } from "node:http";
 
-import { dropColumn, exitCodeFor, extractAssets, extractBuildId, judge, KNOWN_GAPS, renderReport, summarize, synthCrmCsv } from "./deploy-probe.mjs";
+import { checkCustomerDataset, dropColumn, exitCodeFor, extractAssets, extractBuildId, judge, KNOWN_GAPS, renderReport, summarize, synthCrmCsv } from "./deploy-probe.mjs";
 
 // The shape of a real App Router page from er-web (dev `ci`, 2026-12-05):
 // assets as src/href attributes, the build id escaped inside the flight data.
@@ -50,6 +51,25 @@ test("synthCrmCsv is deterministic, sized, and in the crm source's columns", () 
   assert.equal(lines[0], "crm_id,first_name,last_name,email_address,phone,street_address,city,state,zip,dob,last_modified");
   assert.ok(lines.slice(1).every((l) => l.split(",").length === 11));
   assert.notEqual(synthCrmCsv(500, 7), a);
+});
+
+test("the Rust customer probe reads the named dataset with the canary key", async () => {
+  let name = "default";
+  const server = createServer((req, res) => {
+    assert.equal(req.url, "/v1/orgs/deploy-canary/datasets/default");
+    assert.equal(req.headers.authorization, "Bearer fixture-key");
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify({ name }));
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  try {
+    const base = `http://127.0.0.1:${server.address().port}`;
+    assert.deepEqual(await checkCustomerDataset(base, "deploy-canary", "fixture-key"), { status: 200 });
+    name = "other";
+    assert.ok((await checkCustomerDataset(base, "deploy-canary", "fixture-key")).error);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
 });
 
 const base = {

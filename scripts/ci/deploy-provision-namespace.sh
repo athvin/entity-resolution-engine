@@ -77,11 +77,18 @@ prod)
 		echo "::notice::no target group named er-prod-web — deploying with no TargetGroupBinding (the edge will 503 until envs/prod/edge.tf applies)"
 		tg=""
 	fi
+	# Listing by predicate returns None before Terraform creates the group.
+	# An AWS error must fail the step: treating it as absence would unbind
+	# an already serving listener on the next Helm upgrade.
+	customer_tg="$(aws elbv2 describe-target-groups \
+		--query "TargetGroups[?TargetGroupName=='er-prod-customer-api'].TargetGroupArn | [0]" --output text)"
+	if [ "$customer_tg" = "None" ]; then customer_tg=""; fi
 	echo "fs=$fs ap=$ap tg=${tg:-none}"
 	{
 		echo "fs=$fs"
 		echo "ap=$ap"
 		echo "tg=$tg"
+		echo "customer_tg=$customer_tg"
 	} >>"$GITHUB_OUTPUT"
 	;;
 *)

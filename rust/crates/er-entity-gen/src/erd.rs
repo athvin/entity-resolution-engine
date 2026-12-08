@@ -261,7 +261,9 @@ pub fn validate_erweb_projection(catalog: &Catalog, snapshot: &str) -> Result<()
             let location = || ErdError::Projection(format!("{name}.{}", col.name));
             let physical = table.columns.get(&col.name).ok_or_else(location)?;
             let ty = match physical.col_type.as_str() {
-                "text" | "varchar" => ColumnType::Varchar,
+                // The web vault projects PostgreSQL bytea through encode(..., 'hex').
+                // Only query functions are emitted for this catalog.
+                "text" | "varchar" | "bytea" => ColumnType::Varchar,
                 "boolean" => ColumnType::Boolean,
                 "timestamp with time zone" => ColumnType::Timestamp,
                 "jsonb" => ColumnType::Json,

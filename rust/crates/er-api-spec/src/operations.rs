@@ -99,8 +99,59 @@ pub fn operations(
         .map(|(name, text)| Source::parse(text).map(|source| (*name, source)))
         .collect::<Result<_, _>>()?;
     let mut result = Vec::new();
+    for Registration {
+        method,
+        path,
+        handler,
+        function,
+        role,
+        docs,
+    } in registrations(&parsed)?
+    {
+        let summary = if role == "attempt" {
+            docs.split(" (`").next().unwrap_or("").trim().to_string()
+        } else {
+            summary(&docs)
+        };
+        if summary.is_empty() {
+            return Err(format!("missing summary on {handler}"));
+        }
+        let request = requests::derive(&parsed, &modules, wire_schemas, function)
+            .map_err(|e| format!("{method} {path} request: {e}"))?;
+        let responses = responses::derive(&parsed, &handler, &method)
+            .map_err(|e| format!("{method} {path} response: {e}"))?;
+        let response_schemas = responses::typed(&parsed, &handler, wire_schemas)
+            .map_err(|e| format!("{method} {path} response: {e}"))?;
+        result.push(Operation {
+            name: tool_name(&method, path),
+            method,
+            path: path.to_string(),
+            role: role.to_string(),
+            summary,
+            params: requests::parameters(&parsed, function, &path_params(path))?,
+            request,
+            responses,
+            response_schemas,
+            surface: errors::derive(&parsed, &handler),
+        });
+    }
+    result.sort_by(|a, b| (&a.path, &a.method).cmp(&(&b.path, &b.method)));
+    Ok(result)
+}
+
+struct Registration<'a> {
+    method: String,
+    path: &'a str,
+    handler: String,
+    function: &'a ItemFn,
+    role: &'static str,
+    docs: String,
+}
+
+fn registrations<'a>(parsed: &'a Source<'_>) -> Result<Vec<Registration<'a>>, String> {
+    let mut result = Vec::new();
     let mut seen = BTreeSet::new();
-    for route in routes(source) {
+    for route in routes(parsed.text) {
         let handlers = method_handlers(route.handlers)?;
         if handlers.keys().cloned().collect::<BTreeSet<_>>() != verbs_in(route.handlers) {
             return Err(format!(
@@ -125,36 +176,39 @@ pub fn operations(
             } else {
                 role_of(&docs).ok_or_else(|| format!("missing role on {handler}"))?
             };
-            let summary = if internal {
-                docs.split(" (`").next().unwrap_or("").trim().to_string()
-            } else {
-                summary(&docs)
-            };
-            if summary.is_empty() {
-                return Err(format!("missing summary on {handler}"));
-            }
-            let request = requests::derive(&parsed, &modules, wire_schemas, function)
-                .map_err(|e| format!("{method} {} request: {e}", route.path))?;
-            let responses = responses::derive(&parsed, &handler, &method)
-                .map_err(|e| format!("{method} {} response: {e}", route.path))?;
-            let response_schemas = responses::typed(&parsed, &handler, wire_schemas)
-                .map_err(|e| format!("{method} {} response: {e}", route.path))?;
-            result.push(Operation {
-                name: tool_name(&method, route.path),
+            result.push(Registration {
                 method,
-                path: route.path.to_string(),
-                role: role.to_string(),
-                summary,
-                params: requests::parameters(&parsed, function, &path_params(route.path))?,
-                request,
-                responses,
-                response_schemas,
-                surface: errors::derive(&parsed, &handler),
+                path: route.path,
+                handler,
+                function,
+                role,
+                docs,
             });
         }
     }
-    result.sort_by(|a, b| (&a.path, &a.method).cmp(&(&b.path, &b.method)));
     Ok(result)
+}
+
+/// Whether the public OpenAPI contract publishes a registered operation.
+#[must_use]
+pub fn is_public_operation(path: &str, role: &str) -> bool {
+    (matches!(path, "/healthz" | "/readyz") || path.starts_with("/v1/"))
+        && !path.starts_with("/v1/internal/")
+        && matches!(role, "viewer" | "steward" | "admin" | "public")
+}
+
+/// Method and route-template pairs for the customer listener. Readiness and
+/// liveness share the same public declarations as the customer operations.
+///
+/// # Errors
+/// Returns an error for a missing role, unresolved handler or ambiguous registration.
+pub fn public_operations(source: &str) -> Result<BTreeSet<(String, String)>, String> {
+    let parsed = Source::parse(source)?;
+    Ok(registrations(&parsed)?
+        .into_iter()
+        .filter(|op| is_public_operation(op.path, op.role))
+        .map(|op| (op.method, op.path.to_owned()))
+        .collect())
 }
 
 fn doc_text(attrs: &[syn::Attribute]) -> String {

@@ -36,6 +36,9 @@ args=(--namespace default --set "developer=$CI_NAMESPACE")
 case "$DEPLOY_ENV" in
 dev) ;;
 prod)
+	if [ -n "${CUSTOMER_TARGET_GROUP_ARN:-}" ]; then
+		args+=(--set webIngressFromVpc.customerApi=true)
+	fi
 	args+=(
 		--set "environment=$DEPLOY_ENV"
 		--set bootstrap.enabled=false

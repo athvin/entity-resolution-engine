@@ -353,14 +353,19 @@ async fn source_analysis_proposes_key_mapping_and_grain_from_statistics_and_shap
 
     let seen = Arc::new(Mutex::new(Seen::default()));
     let mock_url = start_mock(Arc::clone(&seen)).await;
-    let router = app(
-        AppState::with_pg("op-secret".to_string(), dsn.clone()).with_anthropic(Some(
-            er_server::ai_review::Deployment::Anthropic {
-                api_key: DEPLOYMENT_KEY.to_string(),
-                base_url: mock_url,
-            },
-        )),
+    let state = AppState::with_pg("op-secret".to_string(), dsn.clone()).with_anthropic(Some(
+        er_server::ai_review::Deployment::Anthropic {
+            api_key: DEPLOYMENT_KEY.to_string(),
+            base_url: mock_url,
+        },
+    ));
+    let customer = er_server::customer_api::app(
+        state
+            .clone()
+            .with_web_vault("AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=")
+            .unwrap(),
     );
+    let router = app(state);
     let env = json!({ "ER_LAKE_CATALOG": catalog, "ER_LAKE_DATA_PATH": data_path });
     let (status, _) = call(
         &router,
@@ -555,6 +560,49 @@ async fn source_analysis_proposes_key_mapping_and_grain_from_statistics_and_shap
     assert_eq!(status, StatusCode::OK);
     assert_eq!(own["ai_status"], "answered");
     assert_eq!(seen.lock().unwrap().keys.last().unwrap(), OWN_KEY);
+
+    // A direct customer uses the key already sealed for acme by the web
+    // vault. A missing envelope must never bill the deployment credential.
+    common::migrate_web_schema(&client).await;
+    let (status, minted) = call(
+        &router,
+        op("POST", "/v1/orgs/acme/api-keys", &json!({"role":"steward"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let bearer = format!("Bearer {}", minted["key"].as_str().unwrap());
+    let direct = || {
+        let mut request = op("POST", uri, &json!({"source":"ledger"}));
+        request
+            .headers_mut()
+            .insert(header::AUTHORIZATION, bearer.parse().unwrap());
+        request
+    };
+    let before = seen.lock().unwrap().keys.len();
+    let (status, missing) = call(&customer, direct()).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(missing["ai_status"], "no_key");
+    assert_eq!(seen.lock().unwrap().keys.len(), before);
+
+    // Sealed by Node AES-256-GCM using AAD acme + NUL + ai.
+    client
+        .execute(
+            "INSERT INTO erweb.org_ai_settings (org,enabled,updated_by,ciphertext,nonce)
+         VALUES ('acme',true,'fixture',decode($1,'hex'),decode($2,'hex'))",
+            &[
+                &"216bae6fb097a736e02ef3eeddc41308faf824e950d2a9e21750f2fb69602e60fd",
+                &"000102030405060708090a0b",
+            ],
+        )
+        .await
+        .unwrap();
+    let (status, answered) = call(&customer, direct()).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(answered["ai_status"], "answered");
+    assert_eq!(
+        seen.lock().unwrap().keys.last().unwrap(),
+        "fixture-model-key"
+    );
 
     // ── refusals ───────────────────────────────────────────────────────────
     let (status, never) = call(&router, op("POST", uri, &json!({ "source": "billing" }))).await;

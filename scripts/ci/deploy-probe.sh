@@ -457,6 +457,7 @@ ${efs_mount}
             - { name: WEB_URL, value: "http://er-web:3000" }
             - { name: API_URL, value: "http://er-api:8000" }
             - { name: WORK_DIR, value: "/work" }
+            - { name: CHECK_CUSTOMER_API, value: "${CHECK_CUSTOMER_API:-0}" }
             - { name: MAX_SECONDS, value: "${MAX_SECONDS:-5400}" }
             - { name: STREAM_SECONDS, value: "${STREAM_SECONDS:-1200}" }
             - { name: RUNS, value: "${RUNS:-on}" }

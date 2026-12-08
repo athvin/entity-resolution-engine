@@ -327,7 +327,7 @@ fn add_operations(doc: &mut utoipa::openapi::OpenApi, audience: Audience) {
     let mut paths = PathsBuilder::new();
     for derived in operations {
         if audience == Audience::Public
-            && (derived.role == "operator" || derived.path.starts_with("/v1/internal/"))
+            && !er_api_spec::is_public_operation(&derived.path, &derived.role)
         {
             continue;
         }

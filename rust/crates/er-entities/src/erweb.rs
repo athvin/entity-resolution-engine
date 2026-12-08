@@ -52,6 +52,51 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
         }
     }
 }
+pub mod org_ai_settings {
+
+    pub mod read {
+        //! @generated query functions for this entity + operation.
+        /// Read the stored model credential for one authorized workspace.
+        #[derive(Debug, Clone, PartialEq, ::serde::Serialize)]
+        pub struct ModelKeyRow {
+            pub ciphertext: Option<String>,
+            pub nonce: Option<String>,
+        }
+
+        pub async fn model_key(
+            client: &impl ::tokio_postgres::GenericClient,
+            org: &str,
+        ) -> ::std::result::Result<Vec<ModelKeyRow>, ::tokio_postgres::Error> {
+            const SQL: &str =
+                "SELECT encode(ciphertext, 'hex') AS ciphertext, encode(nonce, 'hex') AS nonce
+FROM erweb.org_ai_settings
+WHERE org = $1
+";
+            let __span = ::er_span::sql_span(
+                ::er_span::Store::Control,
+                "org_ai_settings",
+                "read",
+                "model_key",
+                "org_ai_settings",
+                SQL,
+            );
+            let __result = ::er_span::instrument(&__span, client.query(SQL, &[&org])).await;
+            let __entered = __span.enter();
+            let rows = ::er_span::check(&__span, __result)?;
+            ::er_span::rows(&__span, rows.len() as u64);
+            let decoded = rows
+                .iter()
+                .map(|row| {
+                    Ok(ModelKeyRow {
+                        ciphertext: row.try_get("ciphertext")?,
+                        nonce: row.try_get("nonce")?,
+                    })
+                })
+                .collect();
+            ::er_span::check(&__span, decoded)
+        }
+    }
+}
 pub mod org_members {
 
     pub mod delete {

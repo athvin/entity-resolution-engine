@@ -42,6 +42,7 @@ pub mod contact;
 pub mod cost_aws;
 pub mod cost_roll;
 pub mod cron;
+pub mod customer_api;
 pub mod dags;
 pub mod delivery;
 pub mod dispatcher;
@@ -88,6 +89,7 @@ pub mod uploads;
 pub mod upsert_apply;
 pub mod urlguard;
 mod web_members;
+mod web_vault;
 pub mod webhook;
 pub mod writeback;
 
@@ -182,6 +184,7 @@ pub struct AppState {
     /// fails naming what to set. On the state rather than read in the handler
     /// for the reason `provision` is: a test has to set it.
     anthropic: Option<ai_review::Deployment>,
+    web_vault: Option<Arc<web_vault::WebVault>>,
     /// Set when `ER_AI_PROVIDER` is configured wrongly (an unknown provider,
     /// Bedrock without a region), so a 503 names what is missing instead of
     /// a key a Bedrock deployment does not need. Kept apart from `None` for
@@ -213,6 +216,7 @@ impl AppState {
             sa_verifier: None,
             duckfleet_reads: None,
             anthropic: None,
+            web_vault: None,
             ai_misconfigured: None,
             aws_principal: Ok(None),
         }
@@ -237,6 +241,7 @@ impl AppState {
             sa_verifier: None,
             duckfleet_reads: None,
             anthropic: None,
+            web_vault: None,
             ai_misconfigured: None,
             aws_principal: Ok(None),
         }
@@ -293,6 +298,18 @@ impl AppState {
         self.anthropic = deployment;
         self.ai_misconfigured = None;
         self
+    }
+
+    /// Configure the vault shared with the browser credential writer.
+    ///
+    /// # Errors
+    /// Returns a configuration error when the supplied key cannot open AES-256 envelopes.
+    pub fn with_web_vault(mut self, encoded: &str) -> Result<Self, &'static str> {
+        self.web_vault = Some(Arc::new(
+            web_vault::WebVault::from_base64(encoded)
+                .ok_or("ERWEB_CREDENTIAL_KEY must be a base64-encoded 32-byte key")?,
+        ));
+        Ok(self)
     }
 
     /// The deployment's model provider as [`ai_review::Deployment::from_env`]
@@ -8570,9 +8587,9 @@ struct AiSettingsOut {
     enabled: bool,
     /// The model id the org chose; null inherits the deployment's default.
     model: Option<String>,
-    /// Whether the org brought its own model key. The key itself is held by
-    /// the web app and never crosses this API; unattended work runs only on
-    /// the deployment's key, so an org with its own is not run unattended.
+    /// Whether interactive requests use the org's sealed model key. This
+    /// endpoint returns only the setting. Unattended model calls require
+    /// deployment credentials and are disabled for an org using its own key.
     own_key: bool,
     /// Whether the org has ever chosen, as opposed to inheriting.
     configured: bool,
@@ -8603,7 +8620,7 @@ struct AiSettingsIn {
     /// A model id, or null for the deployment's default.
     #[serde(default)]
     model: Option<String>,
-    /// Whether the org brought its own model key (held by the web app).
+    /// Whether interactive calls use the org's sealed model key.
     #[serde(default)]
     own_key: bool,
 }
@@ -20816,10 +20833,9 @@ struct ReviewRecommendationOut {
 /// `POST …/reviews/bulk-resolve`, by a person or the dataset's `review.ai`
 /// policy. Metered as `review_adjudicate`, one row per request.
 ///
-/// 409 when the organization has AI switched off; 503 when no model key
-/// reaches the server (an org on its own key sends it through the web app);
-/// 404 for no such review; 422 for a review that names no record pair; 502
-/// when the model could not be reached.
+/// Returns 409 when the organization has switched AI off and 503 when its
+/// model credentials are unavailable. An unknown review returns 404, a review
+/// without a record pair returns 422 and a model connection failure returns 502.
 async fn recommend_review(
     principal: Principal,
     State(state): State<AppState>,
@@ -20861,13 +20877,12 @@ async fn recommend_review(
              settings",
         );
     }
-    let Some(deployment) = request_deployment(&state, &settings, &headers) else {
+    let Some(deployment) = request_deployment(&state, &client, &org, &settings, &headers).await
+    else {
         return detail_err(
             StatusCode::SERVICE_UNAVAILABLE,
             if settings.own_key {
-                "this organization uses its own model key, which reaches the server only \
-                 through the web app; call this operation through the public API endpoint"
-                    .to_string()
+                "this organization uses its own model key, which could not be read".to_string()
             } else {
                 state.ai_unavailable()
             },
@@ -21585,39 +21600,44 @@ fn model_call_failed(error: &er_ai::anthropic::CallError) -> axum::response::Res
     }
 }
 
-/// The header a caller forwards an org's own model key in, for an org that
-/// brought one: er-server holds no bring-your-own key (#1613), so the web app,
-/// which seals it, hands it over for the one request. Never stored, never
-/// logged.
+/// The private BFF's credential header, supported until the last web writer
+/// switches over. The public listener removes this header before routing.
 const AI_KEY_HEADER: &str = "x-er-ai-key";
 
-/// The key an interactive AI call spends: the org's own when it brought one
-/// (forwarded for this request in [`AI_KEY_HEADER`]), the deployment's
-/// otherwise. An own-key org is never billed to the deployment's key behind
-/// its back — without its forwarded key there is no call.
-fn request_deployment(
+/// Resolve the key only after the handler has authorized the workspace. A
+/// configured vault is authoritative, including when its row cannot be opened.
+async fn request_deployment(
     state: &AppState,
+    client: &tokio_postgres::Client,
+    org: &str,
     settings: &pg::AiSettings,
     headers: &axum::http::HeaderMap,
 ) -> Option<ai_review::Deployment> {
+    if !settings.enabled {
+        return None;
+    }
     if !settings.own_key {
         return state.anthropic.clone();
     }
-    headers
-        .get(AI_KEY_HEADER)
-        .and_then(|v| v.to_str().ok())
-        .map(str::trim)
-        .filter(|k| !k.is_empty())
-        .map(|key| ai_review::Deployment::Anthropic {
-            api_key: key.to_string(),
-            // An org's key is an Anthropic key: it goes to the Anthropic API
-            // whatever the deployment runs on — to the deployment's base URL
-            // only when the deployment is on the first-party API too.
-            base_url: match &state.anthropic {
-                Some(ai_review::Deployment::Anthropic { base_url, .. }) => base_url.clone(),
-                _ => er_ai::anthropic::DEFAULT_BASE_URL.to_string(),
-            },
-        })
+    let key = if let Some(vault) = &state.web_vault {
+        let rows = er_entities::erweb::org_ai_settings::read::model_key(client, org)
+            .await
+            .ok()?;
+        let row = rows.first()?;
+        vault.model_key(org, row.ciphertext.as_deref()?, row.nonce.as_deref()?)?
+    } else {
+        headers.get(AI_KEY_HEADER)?.to_str().ok()?.trim().to_owned()
+    };
+    if key.is_empty() {
+        return None;
+    }
+    Some(ai_review::Deployment::Anthropic {
+        api_key: key,
+        base_url: match &state.anthropic {
+            Some(ai_review::Deployment::Anthropic { base_url, .. }) => base_url.clone(),
+            _ => er_ai::anthropic::DEFAULT_BASE_URL.to_string(),
+        },
+    })
 }
 
 /// Steward+: propose a source's record key, change time, mapping, grain fit
@@ -21752,7 +21772,7 @@ async fn analyse_source(
         Ok(s) => s,
         Err(e) => return pg_err(e),
     };
-    let deployment = request_deployment(&state, &settings, &headers);
+    let deployment = request_deployment(&state, &client, &org, &settings, &headers).await;
     // The dataset grain rules' verdict (#1612), measured where a delivery
     // was: it stands whatever the model reads.
     let grain = source_analysis::grain_warnings(&entity_type, &profile, &findings);
@@ -21874,8 +21894,10 @@ struct ConfigProposalOut {
 
 /// The org's AI switch and key for a config assistant, or the documented
 /// refusal: 409 with AI off, 503 with no key reaching the server.
-fn assistant_deployment(
+async fn assistant_deployment(
     state: &AppState,
+    client: &tokio_postgres::Client,
+    org: &str,
     settings: &pg::AiSettings,
     headers: &axum::http::HeaderMap,
 ) -> Result<(ai_review::Deployment, String), Box<axum::response::Response>> {
@@ -21886,13 +21908,11 @@ fn assistant_deployment(
              settings",
         )));
     }
-    let Some(deployment) = request_deployment(state, settings, headers) else {
+    let Some(deployment) = request_deployment(state, client, org, settings, headers).await else {
         return Err(Box::new(detail_err(
             StatusCode::SERVICE_UNAVAILABLE,
             if settings.own_key {
-                "this organization uses its own model key, which reaches the server only \
-                 through the web app; call this operation through the public API endpoint"
-                    .to_string()
+                "this organization uses its own model key, which could not be read".to_string()
             } else {
                 state.ai_unavailable()
             },
@@ -21961,10 +21981,11 @@ async fn explain_config_rule(
         Ok(s) => s,
         Err(e) => return pg_err(e),
     };
-    let (deployment, model) = match assistant_deployment(&state, &settings, &headers) {
-        Ok(found) => found,
-        Err(response) => return *response,
-    };
+    let (deployment, model) =
+        match assistant_deployment(&state, &client, &org, &settings, &headers).await {
+            Ok(found) => found,
+            Err(response) => return *response,
+        };
     let Ok(ai) = ai_review::client_with(
         &deployment,
         &model,
@@ -22096,10 +22117,11 @@ async fn draft_config_change(
         Ok(s) => s,
         Err(e) => return pg_err(e),
     };
-    let (deployment, model) = match assistant_deployment(&state, &settings, &headers) {
-        Ok(found) => found,
-        Err(response) => return *response,
-    };
+    let (deployment, model) =
+        match assistant_deployment(&state, &client, &org, &settings, &headers).await {
+            Ok(found) => found,
+            Err(response) => return *response,
+        };
     let current = match published_config_text(&client, &d, &ds).await {
         Ok(text) => text,
         Err(response) => return *response,
@@ -22228,10 +22250,11 @@ async fn propose_starter_config(
         Ok(s) => s,
         Err(e) => return pg_err(e),
     };
-    let (deployment, model) = match assistant_deployment(&state, &settings, &headers) {
-        Ok(found) => found,
-        Err(response) => return *response,
-    };
+    let (deployment, model) =
+        match assistant_deployment(&state, &client, &org, &settings, &headers).await {
+            Ok(found) => found,
+            Err(response) => return *response,
+        };
     let current = match published_config_text(&client, &d, &ds).await {
         Ok(text) => text,
         Err(response) => return *response,
@@ -22392,10 +22415,11 @@ async fn narrate_profile(
         Ok(s) => s,
         Err(e) => return pg_err(e),
     };
-    let (deployment, model) = match assistant_deployment(&state, &settings, &headers) {
-        Ok(found) => found,
-        Err(response) => return *response,
-    };
+    let (deployment, model) =
+        match assistant_deployment(&state, &client, &org, &settings, &headers).await {
+            Ok(found) => found,
+            Err(response) => return *response,
+        };
     let read = with_dataset_lake(d.clone(), move |session, _dataset| {
         let (snapshot, _) = read::page_start(session, None).map_err(|e| match e {
             read::PageStartError::BadCursor => "invalid cursor".to_string(),
@@ -22553,10 +22577,11 @@ async fn enrich_golden_record(
         Ok(s) => s,
         Err(e) => return pg_err(e),
     };
-    let (deployment, model) = match assistant_deployment(&state, &settings, &headers) {
-        Ok(found) => found,
-        Err(response) => return *response,
-    };
+    let (deployment, model) =
+        match assistant_deployment(&state, &client, &org, &settings, &headers).await {
+            Ok(found) => found,
+            Err(response) => return *response,
+        };
     let wanted = entity_id.clone();
     let read = with_dataset_lake(d.clone(), move |session, dataset| {
         let entity_type = match dataset.entity_type.as_str() {
@@ -22874,7 +22899,7 @@ async fn suggest_survivorship(
         Ok(s) => s,
         Err(e) => return pg_err(e),
     };
-    let deployment = request_deployment(&state, &settings, &headers);
+    let deployment = request_deployment(&state, &client, &org, &settings, &headers).await;
     let suggested = if !settings.enabled {
         survivorship_suggest::baseline_only(&profile, source_analysis::Skipped::Off)
     } else if let Some(deployment) = deployment {

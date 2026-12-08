@@ -131,7 +131,10 @@ async fn async_main(args: Vec<String>) -> Result<(), Box<dyn std::error::Error>>
     // off `eprintln!` is its own change; this one ships here so the subscriber
     // is proven end to end rather than assumed.
     tracing::info!(addr = %addr, "er-server listening");
-    let state = er_server::state_from_env().await;
+    let mut state = er_server::state_from_env().await;
+    if let Ok(key) = std::env::var("ERWEB_CREDENTIAL_KEY") {
+        state = state.with_web_vault(&key)?;
+    }
     let contact_worker = er_server::contact::spawn_worker(&state);
     // Drain on SIGTERM rather than dying mid-response: axum stops accepting and
     // finishes what it already took. The chart pairs this with a `preStop` sleep
@@ -139,9 +142,23 @@ async fn async_main(args: Vec<String>) -> Result<(), Box<dyn std::error::Error>>
     // routed to when the signal lands) and a grace period long enough to cover
     // the drain. See `er_server::shutdown` for why SIGINT is deliberately left
     // on its default handler.
-    axum::serve(listener, er_server::app(state))
-        .with_graceful_shutdown(er_server::shutdown::on_sigterm())
-        .await?;
+    if let Some(customer_addr) = std::env::var("ER_CUSTOMER_API_ADDR")
+        .ok()
+        .filter(|s| !s.is_empty())
+    {
+        let customer = tokio::net::TcpListener::bind(&customer_addr).await?;
+        let public = er_server::customer_api::app(state.clone());
+        tracing::info!(addr = %customer_addr, "customer API listening");
+        tokio::try_join!(
+            axum::serve(customer, public).with_graceful_shutdown(er_server::shutdown::on_sigterm()),
+            axum::serve(listener, er_server::app(state))
+                .with_graceful_shutdown(er_server::shutdown::on_sigterm()),
+        )?;
+    } else {
+        axum::serve(listener, er_server::app(state))
+            .with_graceful_shutdown(er_server::shutdown::on_sigterm())
+            .await?;
+    }
     if let Some(worker) = contact_worker {
         worker.abort();
     }
