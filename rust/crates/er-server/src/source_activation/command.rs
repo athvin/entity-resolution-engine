@@ -1,0 +1,379 @@
+//! Transaction boundary shared by the cookie and customer API handlers.
+
+use axum::Json;
+use axum::extract::Multipart;
+use axum::http::{HeaderMap, StatusCode};
+use axum::response::{IntoResponse, Response};
+use er_entities::source_activation as receipts;
+use serde_json::json;
+use sha2::{Digest, Sha256};
+use std::path::Path;
+use tokio_postgres::Client;
+
+use super::sample::{Sample, receive};
+use crate::{AppState, Principal, Role, delivery, detail_err, pg, pg_err, publication};
+
+fn db(error: tokio_postgres::Error) -> Box<Response> {
+    Box::new(pg_err(error))
+}
+fn invalid(message: &str) -> Box<Response> {
+    Box::new(detail_err(StatusCode::UNPROCESSABLE_ENTITY, message))
+}
+
+async fn status(
+    client: &Client,
+    org_id: &str,
+    dataset_id: &str,
+    id: &str,
+) -> Result<receipts::read::ByIdRow, Box<Response>> {
+    receipts::read::by_id(client, org_id, dataset_id, id)
+        .await
+        .map_err(db)?
+        .into_iter()
+        .next()
+        .ok_or_else(|| {
+            Box::new(detail_err(
+                StatusCode::NOT_FOUND,
+                "source activation not found",
+            ))
+        })
+}
+
+pub(crate) async fn inspect(
+    principal: Principal,
+    state: AppState,
+    org: String,
+    ds: String,
+    id: String,
+) -> Result<Response, Box<Response>> {
+    crate::guard(&principal, &org, Role::Viewer).map_err(|e| Box::new(e.into_response()))?;
+    let client = crate::connect_pg(
+        state
+            .dsn
+            .as_deref()
+            .ok_or_else(|| Box::new(crate::config_registry_unavailable()))?,
+    )
+    .await?;
+    let org = crate::org_or_404(&client, &org).await?;
+    let ds = crate::dataset_or_404(&client, &org, &ds).await?;
+    Ok(Json(status(&client, &org.id, &ds.id, &id).await?).into_response())
+}
+
+pub(crate) async fn submit(
+    principal: Principal,
+    state: AppState,
+    org: String,
+    ds: String,
+    headers: HeaderMap,
+    parts: Multipart,
+) -> Result<Response, Box<Response>> {
+    crate::guard(&principal, &org, Role::Admin).map_err(|e| Box::new(e.into_response()))?;
+    let key =
+        crate::idempotency_key(&headers)?.ok_or_else(|| invalid("Idempotency-Key is required"))?;
+    let key_hash = pg::hash_secret(&key);
+    let mut client = crate::connect_pg(
+        state
+            .dsn
+            .as_deref()
+            .ok_or_else(|| Box::new(crate::config_registry_unavailable()))?,
+    )
+    .await?;
+    let org = crate::org_or_404(&client, &org).await?;
+    let dataset = crate::dataset_or_404(&client, &org, &ds).await?;
+    let previous =
+        receipts::read::by_request(&client, &org.id, &dataset.id, &principal.actor, &key_hash)
+            .await
+            .map_err(db)?;
+    if previous.is_empty() {
+        check_active(&org, &dataset)?;
+        if let Some(response) = crate::allowance_refusal(&client, &org).await {
+            return Err(Box::new(response));
+        }
+    }
+    let root = dataset.drop_root.as_deref().ok_or_else(|| {
+        Box::new(detail_err(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "dataset has no delivery directory",
+        ))
+    })?;
+    tokio::fs::create_dir_all(root).await.map_err(|_| {
+        Box::new(detail_err(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "cannot stage the sample",
+        ))
+    })?;
+    let sample = receive(parts, Path::new(root), state.max_import_bytes).await?;
+    accept(&mut client, &principal, &org, &dataset, &key_hash, sample).await
+}
+
+fn check_active(org: &pg::OrgDetail, dataset: &pg::DatasetDetail) -> Result<(), Box<Response>> {
+    if org.state != "active" || dataset.state != "active" {
+        return Err(Box::new(detail_err(
+            StatusCode::CONFLICT,
+            "source activation requires an active workspace and dataset",
+        )));
+    }
+    Ok(())
+}
+
+async fn accept(
+    client: &mut Client,
+    principal: &Principal,
+    org: &pg::OrgDetail,
+    dataset: &pg::DatasetDetail,
+    key_hash: &str,
+    sample: Sample,
+) -> Result<Response, Box<Response>> {
+    let request_hash = pg::hash_secret(
+        &serde_json::to_string(&(&sample.review, &sample.sha256)).expect("source fields serialize"),
+    );
+    pg::set_actor(client, &principal.actor).await.map_err(db)?;
+    let tx = client.transaction().await.map_err(db)?;
+    er_entities::dataset::read::lock_for_source_draft(&tx, &dataset.id)
+        .await
+        .map_err(db)?;
+    let org = crate::org_or_404(tx.client(), &org.name).await?;
+    let dataset = crate::dataset_or_404(tx.client(), &org, &dataset.name).await?;
+    if let Some(first) =
+        receipts::read::by_request(&tx, &org.id, &dataset.id, &principal.actor, key_hash)
+            .await
+            .map_err(db)?
+            .into_iter()
+            .next()
+    {
+        if first.request_hash != request_hash {
+            return Err(Box::new(detail_err(
+                StatusCode::CONFLICT,
+                "Idempotency-Key already names a different source activation",
+            )));
+        }
+        let response = status(tx.client(), &org.id, &dataset.id, &first.id).await?;
+        return Ok((
+            StatusCode::ACCEPTED,
+            [("Idempotent-Replayed", "true")],
+            Json(response),
+        )
+            .into_response());
+    }
+    check_active(&org, &dataset)?;
+    if dataset.active_config_version != Some(sample.review.base_version) {
+        return Err(Box::new(detail_err(
+            StatusCode::CONFLICT,
+            "The active configuration changed. Reload it before activating this source.",
+        )));
+    }
+    let (_, version, _) = crate::source_draft::persist_in_transaction(
+        &tx,
+        principal,
+        &org.id,
+        &dataset.id,
+        &sample.review,
+    )
+    .await
+    .map_err(|e| Box::new(e.into_response()))?;
+    let review = publication::review(&tx, &org, &dataset, version, principal.role).await?;
+    let source = sample.review.name.as_str();
+    let spec = review
+        .config
+        .sources
+        .get(source)
+        .ok_or_else(|| invalid("reviewed source is missing"))?;
+    let root = dataset.drop_root.as_deref().ok_or_else(|| {
+        Box::new(detail_err(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "dataset has no delivery directory",
+        ))
+    })?;
+    let path = sample.path.to_path_buf();
+    let columns = spec.clone();
+    er_obs::spawn_blocking_in_span(move || validate_sample(&path, &columns))
+        .await
+        .map_err(|_| {
+            Box::new(detail_err(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "cannot read the sample",
+            ))
+        })?
+        .map_err(|msg| invalid(&msg))?;
+    if let Some(response) = crate::staged_delivery_refusal(
+        tx.client(),
+        &org,
+        &dataset,
+        source,
+        spec,
+        sample
+            .path
+            .to_str()
+            .ok_or_else(|| invalid("invalid staging path"))?,
+    )
+    .await
+    {
+        return Err(Box::new(response));
+    }
+    // Recovery before a database commit reuses the same files for these bytes.
+    let identity = serde_json::to_vec(&(&dataset.id, &principal.actor, key_hash, &request_hash))
+        .expect("strings serialize");
+    let digest = Sha256::digest(identity);
+    let delivery_id =
+        uuid::Builder::from_custom_bytes(digest[..16].try_into().expect("SHA-256 has 32 bytes"))
+            .into_uuid()
+            .to_string();
+    let source_name = source.to_owned();
+    let spec = spec.clone();
+    let dir = Path::new(root).to_owned();
+    let id = delivery_id.clone();
+    let dataset_id = dataset.id.clone();
+    let pin = er_obs::spawn_blocking_in_span(move || {
+        // The dataset lock serializes acceptance and a replay. Replacing a
+        // leftover part after a crash is safe because the id includes the digest.
+        let part = dir.join(format!(".{source_name}.{id}.csv.part"));
+        sample
+            .path
+            .persist(part)
+            .map_err(|e| delivery::DeliveryError::Io(e.error))?;
+        delivery::publish(&dir, &dataset_id, &source_name, &id, &spec)
+    })
+    .await
+    .map_err(|_| {
+        Box::new(detail_err(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "cannot stage the delivery",
+        ))
+    })?
+    .map_err(|error| {
+        tracing::warn!(error = %crate::errfmt::chain(&error), "source sample publication failed");
+        Box::new(detail_err(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "cannot publish the sample",
+        ))
+    })?;
+    let published = publication::Publication {
+        org: &org,
+        dataset: &dataset,
+        version,
+        tier: review.tier,
+        is_default: review.is_default,
+        event: &review.event,
+        cadence: &review.config.correction_pass.cadence,
+    };
+    let jobs = published.record(&tx, principal).await.map_err(db)?;
+    let job = pg::enqueue(
+        &tx,
+        &org.id,
+        Some(&dataset.id),
+        "run_all_incremental",
+        0,
+        Some(&format!("delivery:{delivery_id}")),
+        Some(&pin.params()),
+        principal.provenance(),
+    )
+    .await
+    .map_err(db)?;
+    publication::order_job(
+        &tx,
+        &dataset.id,
+        &job.id,
+        jobs.train.is_some() || jobs.rebuild.is_some(),
+    )
+    .await
+    .map_err(db)?;
+    let config = er_entities::config_version::read::by_version(&tx, &dataset.id, version)
+        .await
+        .map_err(db)?
+        .into_iter()
+        .next()
+        .ok_or_else(|| invalid("reviewed configuration missing"))?;
+    let id = er_ids::new_v7();
+    receipts::create::record(
+        &tx,
+        &id,
+        &org.id,
+        &dataset.id,
+        source,
+        sample.review.base_version,
+        &config.id,
+        key_hash,
+        &request_hash,
+        &delivery_id,
+        jobs.train.as_deref(),
+        jobs.rebuild.as_deref(),
+        &job.id,
+        &principal.actor,
+    )
+    .await
+    .map_err(db)?;
+    let event = json!({"source":source, "delivery_id":delivery_id, "bytes":pin.bytes, "job_id":job.id, "activation_id":id});
+    pg::audit(
+        tx.client(),
+        &principal.actor,
+        Some(&org.name),
+        Some(&dataset.name),
+        "import.upload",
+        &event,
+    )
+    .await
+    .map_err(db)?;
+    crate::webhook::emit(
+        tx.client(),
+        &org.id,
+        Some(&dataset.id),
+        &org.name,
+        "import.received",
+        &event,
+    )
+    .await
+    .map_err(db)?;
+    let event = json!({"version":version, "tier":review.tier, "changed_blocks":review.changed,
+        "jobs_enqueued":jobs.into_ids(), "published_by":principal.actor,"activation_id":id});
+    pg::audit(
+        tx.client(),
+        &principal.actor,
+        Some(&org.name),
+        Some(&dataset.name),
+        "config.publish",
+        &event,
+    )
+    .await
+    .map_err(db)?;
+    crate::webhook::emit(
+        tx.client(),
+        &org.id,
+        Some(&dataset.id),
+        &org.name,
+        "config.published",
+        &event,
+    )
+    .await
+    .map_err(db)?;
+    let response = status(tx.client(), &org.id, &dataset.id, &id).await?;
+    tx.commit().await.map_err(db)?;
+    if let Err(error) = super::project_active(client, &dataset.id, &id).await {
+        tracing::warn!(er.dataset_id=%dataset.id,error=%crate::errfmt::chain(&error),"dispatcher will retry the shared configuration refresh");
+    }
+    Ok((StatusCode::ACCEPTED, Json(response)).into_response())
+}
+
+fn validate_sample(path: &Path, spec: &er_config::SourceSpec) -> Result<(), String> {
+    let mut reader = csv::Reader::from_path(path).map_err(|_| "cannot open the staged CSV")?;
+    let headers = reader.headers().map_err(|_| "invalid CSV header")?;
+    for column in [&spec.record_id_column, &spec.updated_at_column]
+        .into_iter()
+        .chain(spec.columns.values())
+    {
+        if headers.iter().filter(|header| *header == column).count() != 1 {
+            return Err(format!("The sample must have one column named {column}."));
+        }
+    }
+    let mut record = csv::StringRecord::new();
+    let mut has_rows = false;
+    while reader
+        .read_record(&mut record)
+        .map_err(|_| "invalid CSV record")?
+    {
+        has_rows = true;
+    }
+    if !has_rows {
+        return Err("The sample needs a data row.".into());
+    }
+    Ok(())
+}

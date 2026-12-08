@@ -96,6 +96,16 @@ erDiagram
         timestamp created_at
         timestamp updated_at
     }
+    config_job_orders {
+        varchar id PK
+        varchar job_id FK, UK
+        varchar dataset_id FK
+        varchar predecessor_job_id FK
+        boolean require_success
+        boolean is_tail
+        timestamp created_at
+        timestamp updated_at
+    }
     config_versions {
         varchar id PK
         varchar org_id FK
@@ -604,6 +614,24 @@ erDiagram
         timestamp created_at
         timestamp updated_at
     }
+    source_activations {
+        varchar id PK
+        varchar org_id FK
+        varchar dataset_id FK
+        varchar source
+        bigint base_version
+        varchar config_version_id FK
+        varchar request_key_hash
+        varchar request_hash
+        varchar delivery_id
+        varchar train_job_id FK
+        varchar rebuild_job_id FK
+        varchar sample_job_id FK, UK
+        varchar created_by
+        timestamp projected_at
+        timestamp created_at
+        timestamp updated_at
+    }
     source_delivery_provenance {
         varchar id PK
         varchar org_id FK
@@ -819,6 +847,9 @@ erDiagram
     ai_usage_records }o--|| orgs : "org_id → id"
     ai_usage_records }o--|| datasets : "dataset_id → id"
     api_keys }o--|| orgs : "org_id → id"
+    config_job_orders }o--|| jobs : "job_id → id"
+    config_job_orders }o--|| datasets : "dataset_id → id"
+    config_job_orders }o..|| jobs : "predecessor_job_id → id"
     config_versions }o--|| orgs : "org_id → id"
     config_versions }o--|| datasets : "dataset_id → id"
     connections }o--|| orgs : "org_id → id"
@@ -891,6 +922,12 @@ erDiagram
     schedules }o--|| datasets : "dataset_id → id"
     sf_extract_cursors }o--|| orgs : "org_id → id"
     sf_extract_cursors }o--|| datasets : "dataset_id → id"
+    source_activations }o--|| orgs : "org_id → id"
+    source_activations }o--|| datasets : "dataset_id → id"
+    source_activations }o--|| config_versions : "config_version_id → id"
+    source_activations }o..|| jobs : "train_job_id → id"
+    source_activations }o..|| jobs : "rebuild_job_id → id"
+    source_activations }o--|| jobs : "sample_job_id → id"
     source_delivery_provenance }o--|| orgs : "org_id → id"
     source_delivery_provenance }o--|| datasets : "dataset_id → id"
     source_delivery_provenance }o--|| salesforce_connections : "salesforce_connection_id → id"
@@ -934,6 +971,7 @@ erDiagram
 | `api_keys` | An org-scoped API key: its role and the at-rest hash of the secret. |
 | `audit_log` | The append-only audit ledger: one row per authenticated mutation (actor, action, optional org scope, and structured detail). Append-only constrains writes, not lifetime: rows past the deployment retention window (ER_AUDIT_RETENTION_DAYS, floor 400 days per the infra D-RETENTION decision) are retired by the dispatcher's retention sweep through delete/purge_expired. |
 | `compute_rates` | The self-calibrated price of one runner pod-hour per (resource class, billing period) (#667): the CUR's billed cost of every instance that hosted a runner attempt — usage, spot and the EKS Auto Mode fee — divided by the attempt-hours those instances hosted. Self-calibrated rather than read from the Pricing API, so it folds the family mix, the spot/on-demand mix and the Auto Mode fee in, and converges rather than drifts. Not tenant-scoped: it is the platform's own price. |
+| `config_job_orders` | Orders the work from dataset publications and activations across retries. |
 | `config_versions` | A versioned config document for a tenant: its YAML, hash and publish state. |
 | `connections` | An org's connection to an external system — a credential and an endpoint, plus the directions it may carry data in — set up once and attached to any number of datasets. Provider-agnostic: what a provider adds (Salesforce's OAuth credential, S3's role to assume) is either non-secret `settings` here or a provider-detail row this one points at. A Salesforce connection SHARES its id with its `salesforce_connections` row, so every extract job, cursor, writeback policy and delegated grant that names the old id names this connection unchanged. Not history: true, for the reason salesforce_connection gives — the row is safe today, but a provider that stores a secret reference here must not have it copied into an append-only companion. |
 | `contact_submissions` | A durable website inquiry and the state of its delivery to a DupeZero inbox. |
@@ -967,6 +1005,7 @@ erDiagram
 | `schedules` | A recurring job schedule for a tenant: its kind, cron and source. |
 | `schema_migrations` | The control-plane schema ledger: one row per DDL statement the reconciler applied to public.*, plus one `verified` row each time a new catalog version found the live schema already current. The latest row's catalog_hash is the version the database is at. |
 | `sf_extract_cursors` | The extract job's high-water mark, one row per (dataset, source): the newest SystemModstamp already pulled from Salesforce, so an incremental extract asks only for what changed since. The s3_ingest_cursor shape for an API-polled provider — an upsert rather than a log, because the question is 'what is already in', and advanced only AFTER the delivery is published, so a failure re-extracts once rather than skipping rows forever. |
+| `source_activations` | A reviewed source activation, its immutable delivery and the jobs accepted together at publication. |
 | `source_delivery_provenance` | Which provider connection and object a delivery came from, keyed by the run that ingests it (#1296). The lake's raw_records carry only the source label and the ingest batch (= the run id), and the import.extract audit is best-effort, so neither can authorize a writeback; this row is the durable link from a landed record to the Salesforce connection that produced it. Written by the extract's AdvanceSfCursor after the run is enqueued and before the cursor advances; an uploaded or pushed delivery has no row, so its records are never writeback-eligible. |
 | `staged_steward_actions` | A steward action staged for review/apply: its payload, state and outcome. |
 | `tags` | A tenant's own label for entities and review groups: the vocabulary a steward sorts work by. |

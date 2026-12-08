@@ -841,6 +841,69 @@ indexes:
 "#,
     ),
     (
+        "config_job_order",
+        r#"kind: entity
+version: 1
+name: config_job_order
+relation: config_job_orders
+description: "Orders the work from dataset publications and activations across retries."
+key: [id]
+natural_key: [job_id]
+generate:
+  stores: [postgres]
+  languages: [rust]
+columns:
+  - name: id
+    type: varchar
+    nullable: false
+    description: "UUIDv7 of this scheduling record."
+  - name: job_id
+    type: varchar
+    nullable: false
+    references: { relation: jobs, column: id }
+    description: "The job that waits for its predecessor."
+  - name: dataset_id
+    type: varchar
+    nullable: false
+    references: { relation: datasets, column: id }
+    description: "The dataset whose publication lock established this order."
+  - name: predecessor_job_id
+    type: varchar
+    references: { relation: jobs, column: id }
+    description: "Job that must finish before this one can be claimed."
+  - name: require_success
+    type: boolean
+    nullable: false
+    description: "True within one publication or activation. A later publication can recover from a failed earlier one."
+  - name: is_tail
+    type: boolean
+    nullable: false
+    description: "Newest ordered job for the dataset. Updated while holding its publication lock."
+  - name: created_at
+    type: timestamp
+    nullable: false
+    default: "now()"
+    volatile: true
+    description: "When the dependency was recorded."
+  - name: updated_at
+    type: timestamp
+    nullable: false
+    default: "now()"
+    volatile: true
+    description: "When the dataset's job order last changed."
+indexes:
+  - name: config_job_order_job
+    columns: [job_id]
+    unique: true
+  - name: config_job_order_dataset
+    columns: [dataset_id]
+  - name: config_job_order_one_tail
+    columns: [dataset_id]
+    unique: true
+    where: "is_tail"
+"#,
+    ),
+    (
         "config_version",
         r#"kind: entity
 version: 1
@@ -5021,6 +5084,110 @@ indexes:
   # V15: the org-scoped read path.
   - name: sf_extract_cursors_org_source
     columns: [org_id, source]
+"#,
+    ),
+    (
+        "source_activation",
+        r#"kind: entity
+version: 1
+name: source_activation
+relation: source_activations
+description: "A reviewed source activation, its immutable delivery and the jobs accepted together at publication."
+key: [id]
+natural_key: [dataset_id, created_by, request_key_hash]
+generate:
+  stores: [postgres]
+  languages: [rust]
+columns:
+  - name: id
+    type: varchar
+    nullable: false
+    description: "UUIDv7 returned when the reviewed source and its sample are accepted."
+  - name: org_id
+    type: varchar
+    nullable: false
+    references: { relation: orgs, column: id }
+    description: "Workspace that owns the activation."
+  - name: dataset_id
+    type: varchar
+    nullable: false
+    references: { relation: datasets, column: id }
+    description: "Dataset that receives the source and its sample."
+  - name: source
+    type: varchar
+    nullable: false
+    description: "Source name in the reviewed configuration."
+  - name: base_version
+    type: bigint
+    nullable: false
+    description: "Published dataset version the caller reviewed."
+  - name: config_version_id
+    type: varchar
+    nullable: false
+    references: { relation: config_versions, column: id }
+    description: "Immutable configuration version used by every job in this activation."
+  - name: request_key_hash
+    type: varchar
+    nullable: false
+    description: "SHA-256 of the caller retry key. Scoped to the actor and dataset."
+  - name: request_hash
+    type: varchar
+    nullable: false
+    description: "SHA-256 over the reviewed request and the digest of the file bytes, including mapping order."
+  - name: delivery_id
+    type: varchar
+    nullable: false
+    description: "Immutable CSV delivery and manifest on the dataset drop root."
+  - name: train_job_id
+    type: varchar
+    references: { relation: jobs, column: id }
+    description: "Training job owed by a tier C publication."
+  - name: rebuild_job_id
+    type: varchar
+    references: { relation: jobs, column: id }
+    description: "Full rebuild owed by this publication."
+  - name: sample_job_id
+    type: varchar
+    nullable: false
+    references: { relation: jobs, column: id }
+    description: "Incremental job for this exact file and the last job in the activation."
+  - name: created_by
+    type: varchar
+    nullable: false
+    description: "Authenticated actor that accepted the operation."
+  - name: projected_at
+    type: timestamp
+    description: "When the dispatcher confirmed that the shared config path reflects the committed active version."
+  - name: created_at
+    type: timestamp
+    nullable: false
+    default: "now()"
+    volatile: true
+    description: "When the activation was accepted."
+  - name: updated_at
+    type: timestamp
+    nullable: false
+    default: "now()"
+    volatile: true
+    description: "Write time of this immutable receipt."
+indexes:
+  - name: source_activations_pending_projection
+    columns: [id]
+    where: "projected_at IS NULL"
+  - name: source_activations_retry
+    columns: [dataset_id, created_by, request_key_hash]
+    unique: true
+  - name: source_activations_org
+    columns: [org_id, dataset_id, id]
+  - name: source_activations_train
+    columns: [train_job_id]
+    where: "train_job_id IS NOT NULL"
+  - name: source_activations_rebuild
+    columns: [rebuild_job_id]
+    where: "rebuild_job_id IS NOT NULL"
+  - name: source_activations_sample
+    columns: [sample_job_id]
+    unique: true
 "#,
     ),
     (

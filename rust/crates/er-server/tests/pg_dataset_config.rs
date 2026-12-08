@@ -140,7 +140,7 @@ async fn a_tenant_admin_configures_its_own_dataset() {
         "POST",
         "/v1/orgs",
         "op-secret",
-        Some(json!({ "name": "acme", "config_path": default_path.to_string_lossy() })),
+        Some(json!({ "name": "acme", "config_path": default_path.to_string_lossy(), "drop_root": root.join("drop") })),
     )
     .await;
     assert_eq!(status, StatusCode::CREATED, "{created}");
@@ -711,7 +711,7 @@ async fn check_source_drafts(
         .rev()
         .map(|a| json!({"attribute":a,"column":format!("CSV {a}")}))
         .collect();
-    let edit = json!({"base_version":active["version"],"name":"new_feed","priority_rank":99,
+    let mut edit = json!({"base_version":active["version"],"name":"new_feed","priority_rank":99,
         "record_id_column":"row_id","updated_at_column":"change_time","date_format":"%Y-%m-%d","mappings":mappings});
     let count_jobs = || async {
         db.query_one("SELECT count(*) FROM public.jobs", &[])
@@ -800,10 +800,129 @@ async fn check_source_drafts(
         call(customer, "POST", &path, admin, Some(stale)).await.0,
         StatusCode::CONFLICT
     );
-    let retry = call(customer, "POST", &path, admin, Some(edit)).await;
+    let retry = call(customer, "POST", &path, admin, Some(edit.clone())).await;
     assert_eq!(retry, (StatusCode::OK, saved));
     assert_eq!(
         call(router, "GET", &config, admin, None).await.1["version"],
         current
     );
+    edit["base_version"] = json!(current);
+    check_activation(router, customer, db, admin, &edit, base).await;
+}
+
+async fn activate(
+    router: &axum::Router,
+    uri: &str,
+    key: &str,
+    retry: &str,
+    review: &Value,
+    csv: &str,
+    file_first: bool,
+) -> (StatusCode, Value) {
+    let file = format!(
+        "--activation\r\nContent-Disposition: form-data; name=\"file\"; filename=\"sample.csv\"\r\n\r\n{csv}\r\n"
+    );
+    let review = format!(
+        "--activation\r\nContent-Disposition: form-data; name=\"review\"\r\n\r\n{review}\r\n"
+    );
+    let body = if file_first {
+        format!("{file}{review}")
+    } else {
+        format!("{review}{file}")
+    };
+    let response = router
+        .clone()
+        .oneshot(
+            Request::post(uri)
+                .header(header::AUTHORIZATION, format!("Bearer {key}"))
+                .header("Idempotency-Key", retry)
+                .header(
+                    header::CONTENT_TYPE,
+                    "multipart/form-data; boundary=activation",
+                )
+                .body(Body::from(format!("{body}--activation--\r\n")))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let status = response.status();
+    let bytes = axum::body::to_bytes(response.into_body(), 1 << 20)
+        .await
+        .unwrap();
+    (
+        status,
+        serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+    )
+}
+
+async fn check_activation(
+    router: &axum::Router,
+    customer: &axum::Router,
+    db: &tokio_postgres::Client,
+    admin: &str,
+    edit: &Value,
+    base: &str,
+) {
+    let uri = format!("{base}/source-activations");
+    let count = || async {
+        db.query_one("SELECT count(*) FROM public.jobs", &[])
+            .await
+            .unwrap()
+            .get::<_, i64>(0)
+    };
+    let before = count().await;
+    assert_eq!(
+        activate(router, &uri, admin, "test", edit, "bad\n1\n", false)
+            .await
+            .0,
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+    assert_eq!(count().await, before);
+    let map = edit["mappings"].as_array().unwrap();
+    let mut columns = vec!["row_id", "change_time"];
+    columns.extend(map.iter().map(|m| m["column"].as_str().unwrap()));
+    let mut data = vec!["r1", "2026-12-01"];
+    data.extend(map.iter().map(|_| "x"));
+    let csv = format!("{}\n{}\n", columns.join(","), data.join(","));
+    let (first, retry) = tokio::join!(
+        activate(router, &uri, admin, "test", edit, &csv, true),
+        activate(customer, &uri, admin, "test", edit, &csv, false)
+    );
+    assert_eq!(first.0, StatusCode::ACCEPTED, "{first:?}");
+    assert_eq!(retry, first);
+    assert_eq!(count().await, before + 3);
+    for job in ["train_job_id", "rebuild_job_id", "sample_job_id"] {
+        assert!(first.1[job].is_string(), "{job}");
+    }
+    let (read, receipt) = call(
+        customer,
+        "GET",
+        &format!("{uri}/{}", first.1["id"].as_str().unwrap()),
+        admin,
+        None,
+    )
+    .await;
+    assert_eq!(read, StatusCode::OK);
+    assert_eq!(receipt, first.1);
+    assert_eq!(
+        activate(
+            customer,
+            &uri,
+            admin,
+            "test",
+            edit,
+            &csv.replace("r1,", "r2,"),
+            true
+        )
+        .await
+        .0,
+        StatusCode::CONFLICT
+    );
+    assert_eq!(
+        activate(customer, &uri, admin, "new-key", edit, &csv, true)
+            .await
+            .0,
+        StatusCode::CONFLICT
+    );
+    assert_eq!(count().await, before + 3);
 }

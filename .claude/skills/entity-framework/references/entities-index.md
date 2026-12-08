@@ -30,7 +30,7 @@ statements is read or written only through the engine's own stage SQL, not
 through a typed query function.
 
 <!-- BEGIN GENERATED: entities-index -->
-**88 entities, 446 declared statements.**
+**90 entities, 455 declared statements.**
 
 | Entity | Relation | Store | Key | Natural key | History |
 |---|---|---|---|---|---|
@@ -45,6 +45,7 @@ through a typed query function.
 | `candidate_key` | `candidate_keys` | duckdb | `id` | `profile_run_id, key_columns` | — |
 | `column_profile` | `column_profiles` | duckdb | `id` | `profile_run_id, column_name` | — |
 | `compute_rate` | `compute_rates` | postgres | `id` | `resource_class, billing_period` | — |
+| `config_job_order` | `config_job_orders` | postgres | `id` | `job_id` | — |
 | `config_version` | `config_versions` | postgres | `id` | `dataset_id, version` | yes |
 | `connection` | `connections` | postgres | `id` | — | — |
 | `contact_submission` | `contact_submissions` | postgres | `id` | — | — |
@@ -108,6 +109,7 @@ through a typed query function.
 | `schema_migration` | `schema_migrations` | postgres | `id` | — | — |
 | `scored_record` | `scored_records` | duckdb | `id` | `record_key, model_version, tf_snapshot_id` | — |
 | `sf_extract_cursor` | `sf_extract_cursors` | postgres | `id` | `dataset_id, source` | — |
+| `source_activation` | `source_activations` | postgres | `id` | `dataset_id, created_by, request_key_hash` | — |
 | `source_delivery_provenance` | `source_delivery_provenance` | postgres | `id` | `dataset_id, run_id` | — |
 | `staged_steward_action` | `staged_steward_actions` | postgres | `id` | — | — |
 | `statement_execution` | `statement_executions` | duckdb | `id` | `run_id, stage, seq` | — |
@@ -138,6 +140,7 @@ Declared statements per entity and operation:
 | `candidate_key` | 1 | 1 | 0 | 0 |
 | `column_profile` | 1 | 2 | 0 | 0 |
 | `compute_rate` | 1 | 1 | 0 | 0 |
+| `config_job_order` | 1 | 1 | 1 | 0 |
 | `config_version` | 1 | 3 | 1 | 0 |
 | `connection` | 2 | 3 | 3 | 0 |
 | `contact_submission` | 1 | 2 | 5 | 1 |
@@ -201,6 +204,7 @@ Declared statements per entity and operation:
 | `schema_migration` | 1 | 2 | 0 | 0 |
 | `scored_record` | 0 | 2 | 1 | 2 |
 | `sf_extract_cursor` | 1 | 1 | 0 | 0 |
+| `source_activation` | 1 | 4 | 1 | 0 |
 | `source_delivery_provenance` | 1 | 3 | 0 | 0 |
 | `staged_steward_action` | 1 | 1 | 1 | 0 |
 | `statement_execution` | 0 | 1 | 0 | 0 |
