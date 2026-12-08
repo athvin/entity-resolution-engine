@@ -308,10 +308,12 @@ jobs:
           LIVE_API: ${{ steps.colour.outputs.live_api }}
           LIVE_WEB: ${{ steps.colour.outputs.live_web }}
           LIVE_CUSTOMER: ${{ steps.colour.outputs.live_customer }}
+          LIVE_BROWSER: ${{ steps.colour.outputs.live_browser }}
           NEW_API: ${{ steps.digests.outputs.er_api }}
           NEW_WEB: ${{ steps.digests.outputs.er_web }}
           FS: ${{ steps.env.outputs.fs }}
           AP: ${{ steps.env.outputs.ap }}
+          BROWSER_AP: ${{ steps.env.outputs.browser_ap }}
         run: |
           bash scripts/ci/deploy-probe.sh mark deploy-inactive
           bash scripts/ci/deploy-inactive-colour.sh
@@ -332,6 +334,8 @@ jobs:
         # scripts/ci/deploy-smoke-preview.sh.
         if: steps.colour.outputs.first != 'true'
         env:
+          LIVE: ${{ steps.colour.outputs.live }}
+          LIVE_BROWSER: ${{ steps.colour.outputs.live_browser }}
           TARGET: ${{ steps.colour.outputs.target }}
         run: |
           bash scripts/ci/deploy-probe.sh mark smoke
@@ -350,10 +354,12 @@ jobs:
           LIVE_API: ${{ steps.colour.outputs.live_api }}
           LIVE_WEB: ${{ steps.colour.outputs.live_web }}
           LIVE_CUSTOMER: ${{ steps.colour.outputs.live_customer }}
+          LIVE_BROWSER: ${{ steps.colour.outputs.live_browser }}
           NEW_API: ${{ steps.digests.outputs.er_api }}
           NEW_WEB: ${{ steps.digests.outputs.er_web }}
           FS: ${{ steps.env.outputs.fs }}
           AP: ${{ steps.env.outputs.ap }}
+          BROWSER_AP: ${{ steps.env.outputs.browser_ap }}
         run: |
           bash scripts/ci/deploy-probe.sh mark cutover
           bash scripts/ci/deploy-cutover.sh
@@ -501,9 +507,11 @@ jobs:
           NEW_WEB: ${{ steps.digests.outputs.er_web }}
           FS: ${{ steps.env.outputs.fs }}
           AP: ${{ steps.env.outputs.ap }}
+          BROWSER_AP: ${{ steps.env.outputs.browser_ap }}
           TARGET_GROUP_ARN: ${{ steps.env.outputs.tg }}
           CUSTOMER_TARGET_GROUP_ARN: ${{ steps.env.outputs.customer_tg }}
           LIVE_CUSTOMER: ${{ steps.colour.outputs.live_customer }}
+          LIVE_BROWSER: ${{ steps.colour.outputs.live_browser }}
         run: bash scripts/ci/deploy-inactive-colour.sh
 
       - name: Say why the deploy failed
@@ -517,6 +525,8 @@ jobs:
       - name: Smoke-test the inactive colour
         if: steps.colour.outputs.first != 'true'
         env:
+          LIVE: ${{ steps.colour.outputs.live }}
+          LIVE_BROWSER: ${{ steps.colour.outputs.live_browser }}
           TARGET: ${{ steps.colour.outputs.target }}
         run: bash scripts/ci/deploy-smoke-preview.sh
 
@@ -531,9 +541,11 @@ jobs:
           NEW_WEB: ${{ steps.digests.outputs.er_web }}
           FS: ${{ steps.env.outputs.fs }}
           AP: ${{ steps.env.outputs.ap }}
+          BROWSER_AP: ${{ steps.env.outputs.browser_ap }}
           TARGET_GROUP_ARN: ${{ steps.env.outputs.tg }}
           CUSTOMER_TARGET_GROUP_ARN: ${{ steps.env.outputs.customer_tg }}
           LIVE_CUSTOMER: ${{ steps.colour.outputs.live_customer }}
+          LIVE_BROWSER: ${{ steps.colour.outputs.live_browser }}
         run: bash scripts/ci/deploy-cutover.sh
 
       - name: Retire the old colour

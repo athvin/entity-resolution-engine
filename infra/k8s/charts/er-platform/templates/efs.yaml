@@ -53,3 +53,41 @@ spec:
   resources:
     requests:
       storage: 5Gi
+
+{{- if .Values.efs.browserAssetsAccessPointId }}
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  # PVs are cluster-scoped; the namespace suffix keeps developers apart.
+  name: er-browser-assets-{{ .Release.Namespace }}
+  labels:
+    {{- include "er-platform.labels" . | nindent 4 }}
+spec:
+  capacity:
+    storage: 1Gi # EFS ignores capacity; the field is required
+  accessModes: [ReadWriteMany]
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: "" # static binding — never the dynamic provisioner
+  claimRef:
+    namespace: {{ .Release.Namespace }}
+    name: er-browser-assets
+  csi:
+    driver: efs.csi.aws.com
+    volumeHandle: {{ required "efs.fileSystemId is required (fs-…)" .Values.efs.fileSystemId }}::{{ required "supply the separate browser archive access point" .Values.efs.browserAssetsAccessPointId }}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: er-browser-assets
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "er-platform.labels" . | nindent 4 }}
+spec:
+  accessModes: [ReadWriteMany]
+  storageClassName: ""
+  volumeName: er-browser-assets-{{ .Release.Namespace }}
+  resources:
+    requests:
+      storage: 1Gi
+{{- end }}

@@ -44,6 +44,8 @@ COPY --from=builder --chown=node:node /app/.next/static ./.next/static
 # a 404 in production while working in `next dev`. Next's standalone guide
 # copies both directories for this reason.
 COPY --from=builder --chown=node:node /app/public ./public
+# The workspace bundle is copied into the browser listener's read-only asset mount.
+COPY --from=builder --chown=node:node /app/out/workspace ./workspace
 # The drizzle migrations and their runner, so the Helm pre-upgrade hook Job can
 # run `node scripts/db-migrate.mjs` from this image (infrastructure.md S12).
 # The standalone tree cannot serve the runner: output tracing is file-granular
