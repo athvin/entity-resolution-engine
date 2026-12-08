@@ -70,18 +70,20 @@ Distinct `resource "aws_*"` blocks across `infra/terraform/`, by count:
    7  aws_secretsmanager_secret_version
    6  aws_s3_bucket_lifecycle_configuration
    6  aws_s3_bucket_policy
+   5  aws_lb_listener_rule
+   5  aws_vpc_security_group_ingress_rule
    4  aws_cloudwatch_log_group
    4  aws_eks_addon
    4  aws_kms_alias
    4  aws_kms_key
-   4  aws_lb_listener_rule
    4  aws_s3_bucket_versioning
    4  aws_security_group
    4  aws_ssoadmin_account_assignment
    4  aws_ssoadmin_permission_set
-   4  aws_vpc_security_group_ingress_rule
    3  aws_eks_access_entry
+   3  aws_lb_target_group
    3  aws_ssoadmin_managed_policy_attachment
+   3  aws_vpc_security_group_egress_rule
    2  aws_acm_certificate
    2  aws_acm_certificate_validation
    2  aws_budgets_budget
@@ -93,7 +95,6 @@ Distinct `resource "aws_*"` blocks across `infra/terraform/`, by count:
    2  aws_identitystore_group
    2  aws_identitystore_group_membership
    2  aws_lb_listener
-   2  aws_lb_target_group
    2  aws_rds_cluster
    2  aws_rds_cluster_instance
    2  aws_route
@@ -104,7 +105,6 @@ Distinct `resource "aws_*"` blocks across `infra/terraform/`, by count:
    2  aws_sns_topic_subscription
    2  aws_ssoadmin_permission_set_inline_policy
    2  aws_subnet
-   2  aws_vpc_security_group_egress_rule
    1  aws_athena_workgroup
    1  aws_bcmdataexports_export
    1  aws_bedrock_foundation_model_agreement
