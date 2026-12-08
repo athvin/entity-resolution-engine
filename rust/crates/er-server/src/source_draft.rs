@@ -19,19 +19,6 @@ pub(super) enum Rejection {
     Scope(Box<Response>),
 }
 
-impl axum::response::IntoResponse for Rejection {
-    fn into_response(self) -> Response {
-        match self {
-            Self::Invalid(message) => super::detail_err(StatusCode::UNPROCESSABLE_ENTITY, message),
-            Self::Conflict(message) => super::detail_err(StatusCode::CONFLICT, message),
-            Self::Db(error) => super::pg_err(error),
-            Self::RegistryUnavailable => super::config_registry_unavailable(),
-            Self::MissingDataset => super::detail_err(StatusCode::NOT_FOUND, "dataset not found"),
-            Self::Scope(response) => *response,
-        }
-    }
-}
-
 impl From<Box<Response>> for Rejection {
     fn from(response: Box<Response>) -> Self {
         Self::Scope(response)

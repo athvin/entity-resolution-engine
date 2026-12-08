@@ -4580,6 +4580,12 @@
           "404": {
             "$ref": "#/components/responses/Error404"
           },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422"
+          },
           "500": {
             "$ref": "#/components/responses/Error500"
           },
@@ -14596,6 +14602,18 @@
           },
           "404": {
             "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "501": {
+            "$ref": "#/components/responses/Error501"
           },
           "default": {
             "description": "Application error. Request-extractor or infrastructure rejections may use a different body.",

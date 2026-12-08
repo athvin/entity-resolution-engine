@@ -2,7 +2,7 @@
 
 use axum::extract::Multipart;
 use axum::http::StatusCode;
-use axum::response::{IntoResponse, Response};
+use axum::response::Response;
 use er_entities::source_activation as receipts;
 use serde_json::json;
 use sha2::{Digest, Sha256};
@@ -177,8 +177,8 @@ async fn accept(
         &sample.review,
     )
     .await
-    .map_err(|e| Box::new(e.into_response()))?;
-    let review = publication::review(&tx, &org, &dataset, version, principal.role).await?;
+    .map_err(|e| Box::new(crate::source_draft_error(e)))?;
+    let review = crate::review_publication(&tx, &org, &dataset, version, principal.role).await?;
     let source = sample.review.name.as_str();
     let spec = review
         .config

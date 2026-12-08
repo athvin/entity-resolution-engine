@@ -2849,6 +2849,19 @@ struct SourceDraftIn {
     mappings: Vec<SourceColumnMapping>,
 }
 
+fn source_draft_error(rejection: source_draft::Rejection) -> axum::response::Response {
+    use source_draft::Rejection;
+
+    match rejection {
+        Rejection::Invalid(message) => detail_err(StatusCode::UNPROCESSABLE_ENTITY, message),
+        Rejection::Conflict(message) => detail_err(StatusCode::CONFLICT, message),
+        Rejection::Db(error) => pg_err(error),
+        Rejection::RegistryUnavailable => config_registry_unavailable(),
+        Rejection::MissingDataset => detail_err(StatusCode::NOT_FOUND, "dataset not found"),
+        Rejection::Scope(response) => *response,
+    }
+}
+
 /// Admin+: save a source mapping as a config draft against its reviewed active version
 /// (`POST /v1/orgs/{org}/datasets/{ds}/source-drafts`).
 async fn save_source_draft(
@@ -2871,7 +2884,7 @@ async fn save_source_draft(
             }),
         )
             .into_response(),
-        Err(rejection) => rejection.into_response(),
+        Err(rejection) => source_draft_error(rejection),
     }
 }
 
@@ -5591,6 +5604,102 @@ async fn survivorship_preview(
     }
 }
 
+/// Review the actual version under the dataset lock. Ordinary publication and
+/// source activation must classify a change against the same predecessor.
+async fn review_publication(
+    tx: &tokio_postgres::Transaction<'_>,
+    org: &pg::OrgDetail,
+    dataset: &pg::DatasetDetail,
+    version: i64,
+    role: Role,
+) -> Result<publication::Reviewed, Box<axum::response::Response>> {
+    let client = tx.client();
+    let db = |error| Box::new(pg_err(error));
+    let detail = pg::get_config_version(client, &dataset.id, version)
+        .await
+        .map_err(db)?
+        .ok_or_else(|| {
+            Box::new(config_version_missing(&org.name, &version.to_string()).into_response())
+        })?;
+    let config = load_config_str(&detail.yaml)
+        .map_err(|error| Box::new(config_invalid(&error).into_response()))?;
+    let preflight = config_preflight(client, dataset, &config, role)
+        .await
+        .map_err(db)?;
+    let invalid = |problems: &[String]| {
+        Box::new(detail_err(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            format!(
+                "the config cannot be published as written: {}",
+                problems.join("; ")
+            ),
+        ))
+    };
+    if !preflight.reference_problems.is_empty() {
+        return Err(invalid(&preflight.reference_problems));
+    }
+    if let Some(problem) = preflight.model_problem {
+        return Err(Box::new(detail_err(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            problem,
+        )));
+    }
+    if !preflight.operator_only.is_empty() {
+        return Err(Box::new(detail_err(
+            StatusCode::FORBIDDEN,
+            format!(
+                "blocks {:?} are operator-only; publish refused",
+                preflight.operator_only
+            ),
+        )));
+    }
+    let blocking: Vec<_> = config_grain_findings(dataset, &config, &detail.yaml)
+        .await
+        .iter()
+        .filter(|finding| finding.blocking)
+        .map(grain_problem)
+        .collect();
+    if !blocking.is_empty() {
+        return Err(invalid(&blocking));
+    }
+    if org.state != "active" {
+        return Err(Box::new(detail_err(
+            StatusCode::CONFLICT,
+            format!("org '{}' is not active", org.name),
+        )));
+    }
+    if dataset.state != "active" {
+        return Err(Box::new(detail_err(
+            StatusCode::CONFLICT,
+            format!(
+                "dataset '{}' is {}; only an active dataset publishes",
+                dataset.name, dataset.state
+            ),
+        )));
+    }
+    // Include the predecessor's publish time, so rolling back and publishing
+    // again creates new work even when both version numbers have appeared before.
+    let event = match dataset.active_config_version {
+        Some(prior) => {
+            let stamp = pg::get_config_version(client, &dataset.id, prior)
+                .await
+                .map_err(db)?
+                .and_then(|row| row.published_at)
+                .unwrap_or_default();
+            format!("{version}:from:{prior}@{stamp}")
+        }
+        None => format!("{version}:from:none"),
+    };
+    Ok(publication::Reviewed {
+        yaml: detail.yaml,
+        config,
+        tier: preflight.tier,
+        changed: preflight.changed,
+        is_default: preflight.is_default,
+        event,
+    })
+}
+
 /// Admin+ (operator for structural blocks): publish a draft config version
 /// (`POST /v1/orgs/{org}/datasets/{ds}/config/versions/{version}/publish`; the Python
 /// `{version}:publish` action). Re-validates, classifies the change tier versus
@@ -5651,7 +5760,7 @@ async fn publish_config_version(
         changed,
         is_default,
         event: publish_event,
-    } = match publication::review(&tx, &org_row, &d, version, principal.role).await {
+    } = match review_publication(&tx, &org_row, &d, version, principal.role).await {
         Ok(review) => review,
         Err(r) => return *r,
     };
