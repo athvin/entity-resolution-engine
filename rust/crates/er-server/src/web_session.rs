@@ -66,12 +66,12 @@ pub(super) async fn resolve(
     Ok(sessions::read::identity(tx, hash).await?.into_iter().next())
 }
 
-/// Only the cookie reader and logout can check out these connections. Handlers
-/// using a session-scoped audit actor still own a fresh connection per request.
+/// Browser identity and password transactions share this bounded pool. Handlers
+/// using a connection-scoped audit actor own a fresh connection per request.
 #[derive(Clone)]
 pub(super) struct SessionStore(Pool<SessionConnections>);
 
-struct SessionConnections(String);
+pub(super) struct SessionConnections(String);
 
 impl Manager for SessionConnections {
     type Type = Client;
@@ -107,7 +107,7 @@ impl SessionStore {
     }
 }
 
-async fn store(state: &AppState) -> Result<Object<SessionConnections>, Refusal> {
+pub(super) async fn store(state: &AppState) -> Result<Object<SessionConnections>, Refusal> {
     let unavailable = || {
         Refusal(
             StatusCode::SERVICE_UNAVAILABLE,

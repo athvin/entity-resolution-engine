@@ -37,7 +37,10 @@ export async function passwordRequest(
   }
   if (operation === "login") {
     const { redirect, token } = loginReply.parse(body);
-    const result = NextResponse.json({ ok: true, redirect });
+    const result = NextResponse.json(
+      { ok: true, redirect },
+      { headers: { "cache-control": "no-store" } },
+    );
     result.cookies.set(SESSION_COOKIE, token, sessionCookieOptions());
     return result;
   }

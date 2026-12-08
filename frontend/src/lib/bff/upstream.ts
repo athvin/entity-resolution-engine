@@ -167,11 +167,8 @@ export async function upstreamFetch(call: UpstreamCall): Promise<Response> {
  * the opposite of every call above in three ways, each of which `upstreamFetch`
  * would get wrong:
  *
- * - **It carries no credential.** `/readyz` is anonymous by design, and
- *   `authorization` here is a required parameter precisely so a real call
- *   cannot forget one. Making it optional to fit a probe would weaken that for
- *   every caller, to accommodate the one case that must not have it — a bad
- *   trade, and the reason this is an accessor rather than a new parameter.
+ * - **It carries no credential.** `/readyz` is anonymous. The account adapter
+ *   also sends public sign-in and recovery requests, selecting `null` explicitly.
  * - **It needs a deadline.** A probe that hangs is a probe that says nothing;
  *   `upstreamFetch` has no timeout because a tenant request should not be cut
  *   off at an arbitrary one.

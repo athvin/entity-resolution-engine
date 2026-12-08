@@ -9,7 +9,8 @@ use argon2::{
 use axum::{
     Json, Router,
     extract::{State, rejection::JsonRejection},
-    http::{HeaderMap, StatusCode},
+    http::{HeaderMap, StatusCode, header},
+    response::IntoResponse,
     routing::post,
 };
 use er_entities::erweb::{audit, org_members, orgs_registry, password_resets, sessions, users};
@@ -17,11 +18,11 @@ use er_ids::{IdFactory, UlidFactory};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::sync::Semaphore;
-use tokio_postgres::{Client, Transaction};
+use tokio_postgres::Transaction;
 
 use crate::{
     AppState, forwarded_traceparent_header, mail, pg,
-    web_session::{self, Refusal},
+    web_session::{self, Refusal, store},
 };
 
 // Match the work factor of the existing browser credential store. A missing
@@ -83,12 +84,6 @@ fn new_id() -> String {
     UlidFactory.new_id().to_ascii_lowercase()
 }
 
-async fn store(state: &AppState) -> Result<Client, Refusal> {
-    pg::connect(state.dsn.as_deref().ok_or_else(unavailable)?)
-        .await
-        .map_err(|_| unavailable())
-}
-
 fn valid_new_password(password: &str) -> bool {
     (12..=200).contains(&password.encode_utf16().count())
 }
@@ -97,7 +92,7 @@ async fn blocking<T: Send + 'static>(
     work: impl FnOnce() -> T + Send + 'static,
 ) -> Result<T, Refusal> {
     let permit = HASH_SLOTS.acquire().await.map_err(|_| unavailable())?;
-    tokio::task::spawn_blocking(move || {
+    er_obs::spawn_blocking_in_span(move || {
         let _permit = permit;
         work()
     })
@@ -149,14 +144,13 @@ struct Credentials {
 async fn login(
     State(state): State<AppState>,
     body: Result<Json<Credentials>, JsonRejection>,
-) -> Result<Json<Value>, Refusal> {
+) -> Result<impl IntoResponse, Refusal> {
     let Json(input) = body.map_err(|_| invalid("email and password are required"))?;
     if input.email.encode_utf16().count() < 3 || input.password.is_empty() {
         return Err(invalid("email and password are required"));
     }
     let email = input.email.to_lowercase();
-    let mut db = store(&state).await?;
-    let row = users::read::password_by_email(&db, &email)
+    let row = users::read::password_by_email(&*store(&state).await?, &email)
         .await?
         .into_iter()
         .next();
@@ -165,6 +159,7 @@ async fn login(
     let user = row
         .filter(|r| matched && !r.disabled)
         .ok_or_else(invalid_credentials)?;
+    let mut db = store(&state).await?;
     let tx = db.transaction().await?;
     lock_account(&tx, &user.id).await?;
     let user = users::read::lock_password(&tx, &user.id)
@@ -204,7 +199,10 @@ async fn login(
         "/login?error=no-workspace".into()
     };
     tx.commit().await?;
-    Ok(Json(json!({"token":token,"redirect":redirect})))
+    Ok((
+        [(header::CACHE_CONTROL, "no-store")],
+        Json(json!({"token":token,"redirect":redirect})),
+    ))
 }
 
 #[derive(Deserialize)]
@@ -234,6 +232,7 @@ async fn change(
         .next()
         .ok_or_else(web_session::signed_out)?;
     tx.commit().await?;
+    drop(db);
     let original = current.password_hash.ok_or_else(|| {
         Refusal(
             StatusCode::CONFLICT,
@@ -245,6 +244,7 @@ async fn change(
         return Err(incorrect_password());
     }
     let replacement = hash_password(input.new_password).await?;
+    let mut db = store(&state).await?;
     let tx = db.transaction().await?;
     lock_account(&tx, &actor.user_id).await?;
     let actor = web_session::resolve(&tx, &token_hash)
@@ -319,7 +319,7 @@ async fn reset(
 
 async fn request_reset(state: &AppState, email: &str) -> Result<(), Refusal> {
     let mut db = store(state).await?;
-    let Some(user) = users::read::password_by_email(&db, &email.to_lowercase())
+    let Some(user) = users::read::password_by_email(&*db, &email.to_lowercase())
         .await?
         .into_iter()
         .next()
@@ -340,6 +340,7 @@ async fn request_reset(state: &AppState, email: &str) -> Result<(), Refusal> {
         password_resets::create::request(&tx, &new_id(), &user.id, &pg::hash_secret(&token))
             .await?;
     tx.commit().await?;
+    drop(db);
     if inserted != 0 {
         let link = format!("{}/reset/{token}", state.web_public_base_url);
         let message = mail::Message {
@@ -356,13 +357,13 @@ async fn request_reset(state: &AppState, email: &str) -> Result<(), Refusal> {
 
 async fn confirm_reset(state: &AppState, token: &str, password: &str) -> Result<(), Refusal> {
     let digest = pg::hash_secret(token);
-    let mut db = store(state).await?;
-    let row = password_resets::read::active(&db, &digest)
+    let row = password_resets::read::active(&*store(state).await?, &digest)
         .await?
         .into_iter()
         .next()
         .ok_or_else(expired_link)?;
     let replacement = hash_password(password.to_owned()).await?;
+    let mut db = store(state).await?;
     let tx = db.transaction().await?;
     lock_account(&tx, &row.user_id).await?;
     if password_resets::update::consume(&tx, &digest, &row.user_id).await? != 1 {
