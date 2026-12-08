@@ -39,6 +39,9 @@ prod)
 	if [ -n "${CUSTOMER_TARGET_GROUP_ARN:-}" ]; then
 		args+=(--set webIngressFromVpc.customerApi=true)
 	fi
+	if [ -n "${BROWSER_TARGET_GROUP_ARN:-}" ]; then
+		args+=(--set webIngressFromVpc.browserApp=true)
+	fi
 	args+=(
 		--set "environment=$DEPLOY_ENV"
 		--set bootstrap.enabled=false

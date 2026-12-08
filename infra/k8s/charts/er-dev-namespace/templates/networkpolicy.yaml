@@ -66,4 +66,8 @@ spec:
         - protocol: TCP
           port: 8001
         {{- end }}
+        {{- if .Values.webIngressFromVpc.browserApp }}
+        - protocol: TCP
+          port: 8002
+        {{- end }}
 {{- end }}

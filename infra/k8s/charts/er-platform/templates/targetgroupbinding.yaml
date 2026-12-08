@@ -1,4 +1,4 @@
-{{- range $group := list (dict "name" "er-web" "arn" .Values.edge.targetGroupArn "port" 3000) (dict "name" "er-customer-api" "arn" .Values.edge.customerTargetGroupArn "port" 8001) }}
+{{- range $group := list (dict "name" "er-web" "arn" .Values.edge.targetGroupArn "port" 3000) (dict "name" "er-customer-api" "arn" .Values.edge.customerTargetGroupArn "port" 8001) (dict "name" "er-browser" "arn" .Values.edge.browserTargetGroupArn "port" 8002) }}
 {{- if $group.arn }}
 ---
 # EKS Auto Mode owns target registration. Terraform owns the target groups
