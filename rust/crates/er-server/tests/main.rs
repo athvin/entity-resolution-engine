@@ -43,6 +43,7 @@ mod mock_contract;
 mod multicall;
 mod no_second_executor;
 mod pg_account_engine;
+mod pg_activation_work_order;
 mod pg_ai_public_api;
 mod pg_ai_review;
 mod pg_ai_settings;

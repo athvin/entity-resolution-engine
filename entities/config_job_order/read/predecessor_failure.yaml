@@ -5,5 +5,5 @@ description: "Read the failed prerequisite of a claimed config job."
 reads: [job]
 params:
   - { name: id, type: varchar }
-returns: 
+returns:
   - { name: id, type: varchar, nullable: false }
