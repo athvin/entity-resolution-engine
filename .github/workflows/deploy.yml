@@ -490,6 +490,7 @@ jobs:
         # ALB's path into pod IPs). Both are explained in the script.
         env:
           CUSTOMER_TARGET_GROUP_ARN: ${{ steps.env.outputs.customer_tg }}
+          BROWSER_TARGET_GROUP_ARN: ${{ steps.env.outputs.browser_tg }}
         run: bash scripts/ci/deploy-namespace-chart.sh
 
       - name: Read the live colour
@@ -510,6 +511,7 @@ jobs:
           BROWSER_AP: ${{ steps.env.outputs.browser_ap }}
           TARGET_GROUP_ARN: ${{ steps.env.outputs.tg }}
           CUSTOMER_TARGET_GROUP_ARN: ${{ steps.env.outputs.customer_tg }}
+          BROWSER_TARGET_GROUP_ARN: ${{ steps.env.outputs.browser_tg }}
           LIVE_CUSTOMER: ${{ steps.colour.outputs.live_customer }}
           LIVE_BROWSER: ${{ steps.colour.outputs.live_browser }}
         run: bash scripts/ci/deploy-inactive-colour.sh
@@ -544,6 +546,7 @@ jobs:
           BROWSER_AP: ${{ steps.env.outputs.browser_ap }}
           TARGET_GROUP_ARN: ${{ steps.env.outputs.tg }}
           CUSTOMER_TARGET_GROUP_ARN: ${{ steps.env.outputs.customer_tg }}
+          BROWSER_TARGET_GROUP_ARN: ${{ steps.env.outputs.browser_tg }}
           LIVE_CUSTOMER: ${{ steps.colour.outputs.live_customer }}
           LIVE_BROWSER: ${{ steps.colour.outputs.live_browser }}
         run: bash scripts/ci/deploy-cutover.sh

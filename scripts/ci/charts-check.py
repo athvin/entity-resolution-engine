@@ -123,7 +123,10 @@ def main() -> int:
             "--set",
             "edge.targetGroupArn=arn:aws:elasticloadbalancing:us-east-2:0:targetgroup/t/0",
             "--set", "edge.customerTargetGroupArn=arn:customer",
+            "--set", "edge.browserTargetGroupArn=arn:browser",
             "--set", "color.blue.customerApi=true",
+            "--set", "color.blue.browserApp=true",
+            "--set", "efs.browserAssetsAccessPointId=fsap-browser",
         ]
     )
     namespace_chart = render(
@@ -139,6 +142,7 @@ def main() -> int:
             "--set",
             "webIngressFromVpc.enabled=true",
             "--set", "webIngressFromVpc.customerApi=true",
+            "--set", "webIngressFromVpc.browserApp=true",
         ]
     )
 
@@ -227,8 +231,8 @@ def main() -> int:
         }
         api_ports = {port["port"] for port in api["spec"]["ports"]}
         print(f"  allow-alb-to-web opens {sorted(open_ports)}; er-api is on {sorted(api_ports)}")
-        if open_ports != {3000, 8001}:
-            problems.append(f"expected only the web and customer API ports, got {open_ports}")
+        if open_ports != {3000, 8001, 8002}:
+            problems.append(f"expected web, customer and browser ports, got {open_ports}")
         exposed = open_ports & api_ports
         if exposed:
             problems.append(
@@ -238,14 +242,15 @@ def main() -> int:
                 f"that true"
             )
 
-    # Both target groups must bind the Service that stages ALB registration.
+    # Each target group must bind the Service that stages ALB registration.
     bindings = {d["metadata"]["name"]: d["spec"] for d in platform if d["kind"] == "TargetGroupBinding"}
     by_name = {s["metadata"]["name"]: s["spec"] for s in services}
-    for name, port in (("er-web", 3000), ("er-customer-api", 8001)):
+    for name, port, target in (("er-web", 3000, "http"), ("er-customer-api", 8001, "customer-api"),
+                               ("er-browser", 8002, "browser-app")):
         edge_name = name + "-edge"
         ref = bindings.get(name, {}).get("serviceRef")
-        ports = {p["port"] for p in by_name.get(edge_name, {}).get("ports", [])}
-        if ref != {"name": edge_name, "port": port} or ports != {port}:
+        ports = {(p["port"], p["targetPort"]) for p in by_name.get(edge_name, {}).get("ports", [])}
+        if ref != {"name": edge_name, "port": port} or ports != {(port, target)}:
             problems.append(f"TargetGroupBinding/{name} must bind Service/{edge_name}:{port}")
         else:
             print(f"  TargetGroupBinding/{name} -> Service/{edge_name}:{port}")
@@ -404,6 +409,7 @@ def main() -> int:
         args = ["er-platform", REPO_CHART, "--namespace", NAMESPACE,
                 "--set", "efs.fileSystemId=fs-0", "--set", "efs.accessPointId=fsap-0",
                 "--set", "edge.targetGroupArn=arn:test", "--set", "edge.customerTargetGroupArn=arn:customer",
+                "--set", "edge.browserTargetGroupArn=arn:browser",
                 "--set", f"color.active={active}"]
         normal = render(args)
         overlap = render([*args, "--set", "edge.overlap=true"])
@@ -478,7 +484,7 @@ def main() -> int:
             for name in ("er-web", "er-api"):
                 if ss[name]["spec"]["selector"].get(COLOR) != active:
                     problems.append(f"{name}: overlap erased the canonical active colour")
-            for name, port in (("er-web-edge", 3000), ("er-customer-api-edge", 8001)):
+            for name, port in (("er-web-edge", 3000), ("er-customer-api-edge", 8001), ("er-browser-edge", 8002)):
                 edge = ss[name]["spec"]
                 hits = {labels[COLOR] for _, labels in pod_templates(docs)
                         if matches(edge["selector"], labels)}

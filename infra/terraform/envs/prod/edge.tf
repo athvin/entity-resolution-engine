@@ -511,7 +511,7 @@ resource "aws_lb_listener_rule" "apex_v1" {
   }
 }
 
-# Register and health-check both release colours before enabling asset traffic.
+# Keep immutable build assets available to open tabs across releases and page rollbacks.
 resource "aws_lb_listener_rule" "browser_assets" {
   listener_arn = aws_lb_listener.https.arn
   priority     = 20
@@ -521,11 +521,11 @@ resource "aws_lb_listener_rule" "browser_assets" {
     forward {
       target_group {
         arn    = aws_lb_target_group.web.arn
-        weight = 100
+        weight = 0
       }
       target_group {
         arn    = aws_lb_target_group.browser.arn
-        weight = 0
+        weight = 100
       }
     }
   }
@@ -543,6 +543,50 @@ resource "aws_lb_listener_rule" "browser_assets" {
   condition {
     http_request_method {
       values = ["GET", "HEAD"]
+    }
+  }
+}
+
+# The browser listener serves only these dashboard operations. The page itself
+# continues to use the website target until its separate rollout (#1877).
+resource "aws_lb_listener_rule" "browser_api" {
+  for_each = {
+    reads = {
+      priority = 21
+      methods  = ["GET", "HEAD"]
+      paths = [
+        "^/app-api/auth/session$",
+        "^/app-api/orgs/[^/]+/(browser-context|record-usage|datasets(/[^/]+/(metrics|config))?)$",
+      ]
+    }
+    logout = {
+      priority = 22
+      methods  = ["POST"]
+      paths    = ["^/app-api/auth/logout$"]
+    }
+  }
+
+  listener_arn = aws_lb_listener.https.arn
+  priority     = each.value.priority
+
+  action {
+    type             = "forward"
+    target_group_arn = aws_lb_target_group.browser.arn
+  }
+
+  condition {
+    host_header {
+      values = [var.edge_domain]
+    }
+  }
+  condition {
+    path_pattern {
+      regex_values = each.value.paths
+    }
+  }
+  condition {
+    http_request_method {
+      values = each.value.methods
     }
   }
 }

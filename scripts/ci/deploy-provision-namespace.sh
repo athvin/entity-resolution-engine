@@ -32,7 +32,7 @@
 # `steps.env.outputs.fs` / `.ap` (and `.tg` for prod).
 #
 # Inputs (env): CI_NAMESPACE; DEPLOY_ENV (dev|prod, default dev).
-# Outputs ($GITHUB_OUTPUT): fs, ap, browser_ap; prod also tg and customer_tg.
+# Outputs ($GITHUB_OUTPUT): fs, ap, browser_ap; prod also tg, customer_tg and browser_tg.
 # Run: bash scripts/ci/deploy-provision-namespace.sh
 set -euo pipefail
 
@@ -107,6 +107,12 @@ prod)
 	customer_tg="$(aws elbv2 describe-target-groups \
 		--query "TargetGroups[?TargetGroupName=='er-prod-customer-api'].TargetGroupArn | [0]" --output text)"
 	if [ "$customer_tg" = "None" ]; then customer_tg=""; fi
+	browser_tg="$(aws elbv2 describe-target-groups --names er-prod-browser \
+		--query 'TargetGroups[0].TargetGroupArn' --output text)"
+	if [ -z "$browser_tg" ] || [ "$browser_tg" = "None" ]; then
+		echo "::error::the production browser target group is missing"
+		exit 1
+	fi
 	browser_access_point "$fs"
 	echo "fs=$fs ap=$ap tg=${tg:-none}"
 	{
@@ -114,6 +120,7 @@ prod)
 		echo "ap=$ap"
 		echo "tg=$tg"
 		echo "customer_tg=$customer_tg"
+		echo "browser_tg=$browser_tg"
 	} >>"$GITHUB_OUTPUT"
 	;;
 *)
