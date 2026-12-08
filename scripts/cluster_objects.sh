@@ -103,16 +103,6 @@ for surface in "${SURFACES[@]}"; do
 	kubectl --context "$CONTEXT" apply -f "$surface"
 done
 
-# Retire the public demo on er-dev. Its catalog is a StatefulSet PVC with
-# Retain on deletion. Keep the namespace and its storage for recovery.
-if [[ "$ENV" == dev ]]; then
-	helm --kube-context "$CONTEXT" uninstall duckfleet --namespace duckfleet-demo \
-		--ignore-not-found --cascade foreground --wait --timeout 5m
-	kubectl --context "$CONTEXT" -n duckfleet-demo delete configmap duckfleet-exposure --ignore-not-found
-	kubectl --context "$CONTEXT" delete ingressclass duckfleet-duckfleet-demo --ignore-not-found
-	kubectl --context "$CONTEXT" delete ingressclassparams.eks.amazonaws.com duckfleet-duckfleet-demo --ignore-not-found
-fi
-
 echo "--- verifying presence (kubectl get -f on every applied surface) ---"
 for surface in "${SURFACES[@]}"; do
 	kubectl --context "$CONTEXT" get -f "$surface" >/dev/null
