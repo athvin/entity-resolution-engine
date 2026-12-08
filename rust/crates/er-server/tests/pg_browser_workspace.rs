@@ -48,6 +48,7 @@ async fn existing_cookie_scopes_static_workspace_reads_and_logout() {
         state,
         site.path(),
         browser_api::BrowserConfig {
+            asset_dir: None,
             origin: "https://example.test".into(),
             insecure_cookies: false,
             tours: true,

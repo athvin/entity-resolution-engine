@@ -19,7 +19,7 @@ class CutoverTests(unittest.TestCase):
         self.env = dict(CI_NAMESPACE='app', LIVE='blue', TARGET='green', DEPLOY_ENV='prod',
                         TARGET_GROUP_ARN='arn:test', PUBLIC_HEALTH_URL='https://test.invalid/api/healthz',
                         NEW_API='sha256:newapi', NEW_WEB='sha256:newweb', LIVE_API='sha256:oldapi',
-                        LIVE_WEB='sha256:oldweb', FS='fs-test', AP='fsap-test',
+                        LIVE_WEB='sha256:oldweb', FS='fs-test', AP='fsap-test', BROWSER_AP='fsap-web',
                         GITHUB_STEP_SUMMARY=str(Path(self.tmp.name) / 'summary'))
         self.gate = cutover.Cutover(self.env)
 
@@ -172,6 +172,7 @@ class CutoverTests(unittest.TestCase):
         args = run.call_args.args[0]
         self.assertIn('color.green.customerApi=true', args)
         self.assertIn('color.blue.customerApi=true', args)
+        self.assertIn('efs.browserAssetsAccessPointId=fsap-web', args)
         self.assertIn('color.green.browserApp=true', args)
         self.assertIn('color.blue.browserApp=true', args)
         self.assertFalse(any(arg.startswith('edge.customerTargetGroupArn=') for arg in args))

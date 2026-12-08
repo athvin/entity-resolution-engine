@@ -101,6 +101,15 @@ async fn async_main(args: Vec<String>) -> Result<(), Box<dyn std::error::Error>>
             println!("{}", serde_json::to_string(&report)?);
             return Ok(());
         }
+        Some("publish-workspace-assets") => {
+            let [source, archive] = &args[2..] else {
+                return Err(
+                    "publish-workspace-assets requires SOURCE and ARCHIVE directories".into(),
+                );
+            };
+            er_server::browser_assets::publish(source.as_ref(), archive.as_ref())?;
+            return Ok(());
+        }
         Some("install-extensions") => return install_extensions(&args[2..]),
         _ => {}
     }
@@ -156,6 +165,7 @@ async fn async_main(args: Vec<String>) -> Result<(), Box<dyn std::error::Error>>
         }
         let enabled = std::env::var("ERWEB_TOURS_ENABLED").unwrap_or_default();
         let config = er_server::browser_api::BrowserConfig {
+            asset_dir: std::env::var_os("ER_BROWSER_ASSET_DIR").map(Into::into),
             origin: base.origin().ascii_serialization(),
             insecure_cookies: std::env::var("ERWEB_INSECURE_COOKIES").as_deref() == Ok("1"),
             tours: enabled == "1" || enabled.trim().eq_ignore_ascii_case("true"),

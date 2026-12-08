@@ -73,8 +73,8 @@ spec:
       terminationGracePeriodSeconds: 60
       securityContext:
         {{- include "er-platform.podSecurityContext" $ | nindent 8 }}
-      # Schema changes run once in the pre-upgrade hook. The optional init
-      # container only copies the matching colour's compiled browser assets.
+      # Copy this colour's shell locally, then publish its hashed assets to
+      # the shared archive before either application container can start.
       {{- if $spec.browserApp }}
       initContainers:
         - name: workspace-assets
@@ -88,6 +88,22 @@ spec:
           volumeMounts:
             - name: workspace-assets
               mountPath: /workspace
+        {{- if $.Values.efs.browserAssetsAccessPointId }}
+        - name: publish-workspace-assets
+          image: {{ include "er-platform.colorImage" (dict "root" $ "spec" $spec "half" "api") }}
+          command: ["er-server", "publish-workspace-assets", "/workspace/assets", "/archive"]
+          securityContext:
+            {{- include "er-platform.containerSecurityContext" $ | nindent 12 }}
+            readOnlyRootFilesystem: true
+            runAsUser: 1001
+            runAsGroup: 1001
+          volumeMounts:
+            - name: workspace-assets
+              mountPath: /workspace
+              readOnly: true
+            - name: browser-archive
+              mountPath: /archive
+        {{- end }}
       {{- end }}
       containers:
         # --- the Rust control plane and its public listeners ---
@@ -121,6 +137,10 @@ spec:
             {{- if $spec.browserApp }}
             - name: ER_BROWSER_ADDR
               value: "0.0.0.0:8002"
+            {{- if $.Values.efs.browserAssetsAccessPointId }}
+            - name: ER_BROWSER_ASSET_DIR
+              value: /archive/assets
+            {{- end }}
             - name: ER_BROWSER_STATIC_DIR
               value: "/workspace"
             - name: ERWEB_PUBLIC_BASE_URL
@@ -197,6 +217,11 @@ spec:
             {{- toYaml $.Values.api.resources | nindent 12 }}
           volumeMounts:
             {{- if $spec.browserApp }}
+            {{- if $.Values.efs.browserAssetsAccessPointId }}
+            - name: browser-archive
+              mountPath: /archive
+              readOnly: true
+            {{- end }}
             - name: workspace-assets
               mountPath: /workspace
               readOnly: true
@@ -295,6 +320,11 @@ spec:
         {{- end }}
       volumes:
         {{- if $spec.browserApp }}
+        {{- if $.Values.efs.browserAssetsAccessPointId }}
+        - name: browser-archive
+          persistentVolumeClaim:
+            claimName: er-browser-assets
+        {{- end }}
         - name: workspace-assets
           emptyDir: { sizeLimit: 16Mi }
         {{- end }}

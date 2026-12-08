@@ -79,6 +79,7 @@ class Cutover:
         values = {
             'developer': self.namespace, 'images.api.digest': e['NEW_API'],
             'images.web.digest': e['NEW_WEB'], 'efs.fileSystemId': e['FS'],
+            'efs.browserAssetsAccessPointId': e['BROWSER_AP'],
             'efs.accessPointId': e['AP'], 'color.active': active,
             f'color.{self.target}.customerApi': 'true',
             f'color.{self.target}.browserApp': 'true',

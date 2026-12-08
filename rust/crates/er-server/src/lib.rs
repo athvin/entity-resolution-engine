@@ -35,6 +35,7 @@ pub mod api_check;
 pub mod bedrock;
 pub mod bindings;
 pub mod browser_api;
+pub mod browser_assets;
 pub mod config_assist;
 pub mod config_check;
 pub mod connections;

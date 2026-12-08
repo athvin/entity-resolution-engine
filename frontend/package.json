@@ -20,7 +20,7 @@
   },
   "scripts": {
     "dev": "next dev --port 3000",
-    "build": "next build && pnpm build:workspace",
+    "build": "next build && corepack pnpm build:workspace",
     "build:workspace": "vite build --config vite.static.config.mts",
     "start": "next start",
     "lint": "eslint . --max-warnings 0",

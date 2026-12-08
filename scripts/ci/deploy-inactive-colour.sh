@@ -44,6 +44,7 @@ args=(
 	--set "images.web.digest=$NEW_WEB"
 	--set "efs.fileSystemId=$FS"
 	--set "efs.accessPointId=$AP"
+	--set "efs.browserAssetsAccessPointId=${BROWSER_AP:?browser release access point is required}"
 	--set "color.active=$LIVE"
 	--set "color.$TARGET.replicas=1"
 	--set "color.$TARGET.customerApi=true"

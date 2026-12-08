@@ -1,7 +1,7 @@
 //! Cookie-authenticated application routes. Only the explicitly mounted
 //! operations share the same origin as the static workspace UI.
 
-use std::path::Path as FilePath;
+use std::path::{Path as FilePath, PathBuf};
 
 use axum::extract::{Extension, Path, Request, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
@@ -18,6 +18,8 @@ use crate::{AppState, Principal, pg};
 /// Deployment-specific browser settings. The static build is identical across environments.
 #[derive(Clone)]
 pub struct BrowserConfig {
+    /// Shared release assets, mounted read-only on a serving pod.
+    pub asset_dir: Option<PathBuf>,
     /// Canonical web origin used to verify browser writes.
     pub origin: String,
     /// Allow the session cookie to be cleared over HTTP in local development.
@@ -40,10 +42,15 @@ struct Workspace {
 /// Returns the filesystem error if the generated index cannot be read.
 pub fn app(state: AppState, dir: &FilePath, config: BrowserConfig) -> std::io::Result<Router> {
     let index = std::fs::read(dir.join("index.html"))?.into();
-    let assets = ServeDir::new(dir.join("assets"))
-        .append_index_html_on_directories(false)
-        .precompressed_br()
-        .precompressed_gzip();
+    let assets = ServeDir::new(
+        config
+            .asset_dir
+            .clone()
+            .unwrap_or_else(|| dir.join("assets")),
+    )
+    .append_index_html_on_directories(false)
+    .precompressed_br()
+    .precompressed_gzip();
     let routes = Router::new()
         .route("/healthz", get(crate::healthz))
         .route("/readyz", get(crate::readyz))
