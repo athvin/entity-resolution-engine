@@ -4,10 +4,12 @@ use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::{Json, Router, routing::get};
+use deadpool::managed::{Manager, Metrics, Object, Pool, RecycleResult};
 use er_entities::erweb::{org_members, sessions};
 use serde_json::json;
 use sha2::{Digest, Sha256};
-use tokio_postgres::Transaction;
+use std::time::Duration;
+use tokio_postgres::{Client, Transaction};
 
 use crate::{AppState, pg};
 
@@ -51,7 +53,48 @@ pub(super) async fn resolve(
     Ok(sessions::read::identity(tx, hash).await?.into_iter().next())
 }
 
-async fn store(state: &AppState) -> Result<tokio_postgres::Client, Refusal> {
+/// Only the cookie reader and logout can check out these connections. Handlers
+/// using a session-scoped audit actor still own a fresh connection per request.
+#[derive(Clone)]
+pub(super) struct SessionStore(Pool<SessionConnections>);
+
+struct SessionConnections(String);
+
+impl Manager for SessionConnections {
+    type Type = Client;
+    type Error = er_pg_tls::Error;
+
+    async fn create(&self) -> Result<Client, Self::Error> {
+        pg::connect(&self.0).await
+    }
+
+    async fn recycle(&self, client: &mut Client, _: &Metrics) -> RecycleResult<Self::Error> {
+        // Check liveness and clear any session-level settings before reuse.
+        client
+            .batch_execute("RESET ALL")
+            .await
+            .map_err(er_pg_tls::Error::from)?;
+        Ok(())
+    }
+}
+
+impl SessionStore {
+    pub(super) fn new(dsn: String) -> Self {
+        // Match the existing browser database client's maximum. Each active
+        // server process opens connections lazily, as concurrent reads need them.
+        let pool = Pool::builder(SessionConnections(dsn))
+            .max_size(10)
+            .runtime(deadpool::Runtime::Tokio1)
+            .wait_timeout(Some(Duration::from_secs(5)))
+            .create_timeout(Some(Duration::from_secs(5)))
+            .recycle_timeout(Some(Duration::from_secs(5)))
+            .build()
+            .expect("session pool timeouts have a Tokio runtime");
+        Self(pool)
+    }
+}
+
+async fn store(state: &AppState) -> Result<Object<SessionConnections>, Refusal> {
     let unavailable = || {
         Refusal(
             StatusCode::SERVICE_UNAVAILABLE,
@@ -59,9 +102,8 @@ async fn store(state: &AppState) -> Result<tokio_postgres::Client, Refusal> {
             "the session store is unavailable".into(),
         )
     };
-    pg::connect(state.dsn.as_deref().ok_or_else(unavailable)?)
-        .await
-        .map_err(|_| unavailable())
+    let sessions = state.web_sessions.as_ref().ok_or_else(unavailable)?;
+    sessions.0.get().await.map_err(|_| unavailable())
 }
 
 fn database_error(error: tokio_postgres::Error) -> Refusal {
@@ -124,7 +166,8 @@ async fn context(
 
 async fn logout(State(state): State<AppState>, headers: HeaderMap) -> Result<StatusCode, Refusal> {
     let hash = token_hash(&headers)?;
-    sessions::delete::revoke(&store(&state).await?, &hash)
+    let client = store(&state).await?;
+    sessions::delete::revoke(&*client, &hash)
         .await
         .map_err(database_error)?;
     Ok(StatusCode::NO_CONTENT)

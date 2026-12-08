@@ -26,13 +26,14 @@ visibly the `{detail}` error body the frontend BFF parses.
 | `None` | in-memory `JobStore` | the network-free HTTP unit tests, and local dev |
 | `Some(_)` | the Postgres SKIP-LOCKED queue in `pg.rs` | production |
 
-Postgres handlers **connect per request, with no pool**, mirroring the Python
+Control-plane handlers that record an audit actor **connect per request**, mirroring the Python
 `db.connect(dsn)` model. That is a deliberate simplification and it has a
 consequence you must not break: `set_actor` declares `er.actor` for the
 connection, which history triggers and the DDL ledger read. It is
 **session-scoped**, and that is only safe because each request owns its
-connection. If pooling ever arrives, that has to become transaction-scoped
-first.
+connection. Move the actor into the transaction before sharing those connections.
+Browser session lookup and logout use a dedicated pool. Its clients only run cookie
+queries, and each checkout resets connection settings before reuse.
 
 **Synchronous lake reads run through `with_dataset_lake`.** Resolve and
 authorize the dataset first, then keep the entire DuckDB session lifecycle

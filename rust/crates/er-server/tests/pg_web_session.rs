@@ -73,6 +73,7 @@ async fn existing_browser_sessions_keep_their_identity_and_expiry_rules() {
             "memberships":[{"org":"alpha","role":"admin"},{"org":"zeta","role":"viewer"}], "impersonating": null
         })
     );
+    check_connection_reuse(&private, &client, &identity).await;
     let times = |row: tokio_postgres::Row| -> (chrono::DateTime<chrono::Utc>, chrono::DateTime<chrono::Utc>) { (row.get(0), row.get(1)) };
     let timestamps = "SELECT last_seen_at, expires_at FROM erweb.sessions WHERE id = $1";
     let renewed = times(client.query_one(timestamps, &[&"ordinary"]).await.unwrap());
@@ -140,6 +141,31 @@ async fn existing_browser_sessions_keep_their_identity_and_expiry_rules() {
     let observer = pg::connect(db.dsn()).await.unwrap();
     read_during_logout(&private, &mut client, &observer).await;
     read_across_expiry(&private, &mut client, &observer).await;
+}
+
+// This database belongs to this test. The only other client connection is
+// the one that served the cookie lookup.
+async fn check_connection_reuse(
+    router: &Router,
+    client: &tokio_postgres::Client,
+    identity: &Value,
+) {
+    let session_pid = "SELECT pid FROM pg_stat_activity WHERE datname = current_database()
+                       AND pid <> pg_backend_pid() AND backend_type = 'client backend'";
+    let first: i32 = client.query_one(session_pid, &[]).await.unwrap().get(0);
+    assert_eq!(session(router, "GET", "ordinary").await.1, *identity);
+    let next: i32 = client.query_one(session_pid, &[]).await.unwrap().get(0);
+    assert_eq!(next, first, "subsequent reads reuse the same connection");
+
+    let closed: bool = client
+        .query_one("SELECT pg_terminate_backend($1, 5000)", &[&first])
+        .await
+        .unwrap()
+        .get(0);
+    assert!(closed);
+    assert_eq!(session(router, "GET", "ordinary").await.1, *identity);
+    let replacement: i32 = client.query_one(session_pid, &[]).await.unwrap().get(0);
+    assert_ne!(replacement, first, "a dropped database connection recovers");
 }
 
 async fn read_during_logout(

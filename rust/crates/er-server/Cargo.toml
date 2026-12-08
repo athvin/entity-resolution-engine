@@ -156,6 +156,7 @@ er-ai = { version = "0.1.0", path = "../er-ai" }
 er-profile = { version = "0.1.0", path = "../er-profile" }
 serde_norway.workspace = true
 aws-sdk-bedrockruntime = { version = "1.158.0", default-features = false, features = ["rt-tokio", "behavior-version-latest"] }
+deadpool = { version = "0.13.1", default-features = false, features = ["managed", "rt_tokio_1"] }
 
 [lints]
 workspace = true

@@ -31,8 +31,8 @@ Two defaults are load-bearing for testability:
 - `operator_token` being empty disabling operator auth means a test can
   construct a state with no cross-org escape hatch at all.
 
-Note what is **not** here: there is no connection pool, because handlers
-connect per request.
+Browser session lookup and logout share a bounded pool on the state. The other
+Postgres handlers open a connection for each request so audit actors stay isolated.
 
 ## Browser sessions
 
