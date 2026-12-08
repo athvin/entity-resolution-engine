@@ -1,0 +1,8 @@
+kind: statement
+operation: update
+mode: partial
+description: "Delay a failed file refresh so unavailable storage for one tenant cannot starve other tenants."
+params:
+  - { name: id, type: varchar }
+  - { name: dataset_id, type: varchar }
+returns: none

@@ -142,11 +142,12 @@ impl Jobs {
 /// between a training job, its rebuild, and the sample they prepare.
 pub(super) async fn order_job(
     tx: &Transaction<'_>,
+    org: &str,
     dataset: &str,
     job: &str,
     require_success: bool,
 ) -> Result<(), tokio_postgres::Error> {
-    let prior = er_entities::config_job_order::update::release_tail(tx, dataset)
+    let prior = er_entities::config_job_order::update::release_tail(tx, org, dataset)
         .await?
         .into_iter()
         .next()
@@ -155,6 +156,7 @@ pub(super) async fn order_job(
         tx,
         &er_ids::new_v7(),
         job,
+        org,
         dataset,
         prior.as_deref(),
         require_success,
@@ -193,7 +195,7 @@ impl Publication<'_> {
                 principal.provenance(),
             )
             .await?;
-            order_job(tx, ds, &job.id, false).await?;
+            order_job(tx, &self.org.id, ds, &job.id, false).await?;
             Some(job.id)
         } else {
             None
@@ -212,7 +214,7 @@ impl Publication<'_> {
                 principal.provenance(),
             )
             .await?;
-            order_job(tx, ds, &job.id, train.is_some()).await?;
+            order_job(tx, &self.org.id, ds, &job.id, train.is_some()).await?;
             Some(job.id)
         } else {
             None

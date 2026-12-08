@@ -10,6 +10,8 @@ pub struct ConfigJobOrder {
     pub id: String,
     /// The job that waits for its predecessor.
     pub job_id: String,
+    /// Workspace that owns the ordered job and its predecessor.
+    pub org_id: String,
     /// The dataset whose publication lock established this order.
     pub dataset_id: String,
     /// Job that must finish before this one can be claimed.
@@ -40,6 +42,7 @@ impl ConfigJobOrder {
         &[
             "id",
             "job_id",
+            "org_id",
             "dataset_id",
             "predecessor_job_id",
             "require_success",
@@ -57,12 +60,13 @@ pub mod create {
         client: &impl ::tokio_postgres::GenericClient,
         id: &str,
         job_id: &str,
+        org_id: &str,
         dataset_id: &str,
         predecessor_job_id: Option<&str>,
         require_success: bool,
     ) -> ::std::result::Result<u64, ::tokio_postgres::Error> {
-        const SQL: &str = "INSERT INTO public.config_job_orders (id, job_id, dataset_id, predecessor_job_id, require_success, is_tail)
-VALUES ($1, $2, $3, $4, $5, true)
+        const SQL: &str = "INSERT INTO public.config_job_orders (id, job_id, org_id, dataset_id, predecessor_job_id, require_success, is_tail)
+VALUES ($1, $2, $3, $4, $5, $6, true)
 ";
         let __span = ::er_span::sql_span(
             ::er_span::Store::Control,
@@ -79,6 +83,7 @@ VALUES ($1, $2, $3, $4, $5, true)
                 &[
                     &id,
                     &job_id,
+                    &org_id,
                     &dataset_id,
                     &predecessor_job_id,
                     &require_success,
@@ -108,7 +113,7 @@ pub mod read {
         const SQL: &str = "SELECT predecessor.id
 FROM public.config_job_orders ordered
 JOIN public.jobs predecessor ON predecessor.id = ordered.predecessor_job_id
-  AND predecessor.dataset_id = ordered.dataset_id
+  AND predecessor.org_id = ordered.org_id AND predecessor.dataset_id = ordered.dataset_id
 WHERE ordered.job_id = $1 AND ordered.require_success
   AND predecessor.state IN ('failed', 'canceled')
 ";
@@ -141,11 +146,12 @@ pub mod update {
     /// Release the previous end of the chain under the dataset publication lock.
     pub async fn release_tail(
         client: &impl ::tokio_postgres::GenericClient,
+        org_id: &str,
         dataset_id: &str,
     ) -> ::std::result::Result<Vec<super::ConfigJobOrder>, ::tokio_postgres::Error> {
         const SQL: &str = "UPDATE public.config_job_orders SET is_tail = false, updated_at = now()
-WHERE dataset_id = $1 AND is_tail
-RETURNING id, job_id, dataset_id, predecessor_job_id, require_success, is_tail, created_at, updated_at
+WHERE org_id = $1 AND dataset_id = $2 AND is_tail
+RETURNING id, job_id, org_id, dataset_id, predecessor_job_id, require_success, is_tail, created_at, updated_at
 ";
         let __span = ::er_span::sql_span(
             ::er_span::Store::Control,
@@ -155,7 +161,8 @@ RETURNING id, job_id, dataset_id, predecessor_job_id, require_success, is_tail, 
             "config_job_orders",
             SQL,
         );
-        let __result = ::er_span::instrument(&__span, client.query(SQL, &[&dataset_id])).await;
+        let __result =
+            ::er_span::instrument(&__span, client.query(SQL, &[&org_id, &dataset_id])).await;
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
@@ -164,6 +171,7 @@ RETURNING id, job_id, dataset_id, predecessor_job_id, require_success, is_tail, 
             .map(|row| super::ConfigJobOrder {
                 id: row.get("id"),
                 job_id: row.get("job_id"),
+                org_id: row.get("org_id"),
                 dataset_id: row.get("dataset_id"),
                 predecessor_job_id: row.get("predecessor_job_id"),
                 require_success: row.get("require_success"),

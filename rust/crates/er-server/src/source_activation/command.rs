@@ -260,6 +260,7 @@ async fn accept(
     .map_err(db)?;
     publication::order_job(
         &tx,
+        &org.id,
         &dataset.id,
         &job.id,
         jobs.train.is_some() || jobs.rebuild.is_some(),

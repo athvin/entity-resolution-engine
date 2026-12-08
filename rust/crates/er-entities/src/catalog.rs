@@ -862,6 +862,11 @@ columns:
     nullable: false
     references: { relation: jobs, column: id }
     description: "The job that waits for its predecessor."
+  - name: org_id
+    type: varchar
+    nullable: false
+    references: { relation: orgs, column: id }
+    description: "Workspace that owns the ordered job and its predecessor."
   - name: dataset_id
     type: varchar
     nullable: false
@@ -895,6 +900,8 @@ indexes:
   - name: config_job_order_job
     columns: [job_id]
     unique: true
+  - name: config_job_order_org_dataset
+    columns: [org_id, dataset_id]
   - name: config_job_order_dataset
     columns: [dataset_id]
   - name: config_job_order_one_tail
@@ -5155,6 +5162,9 @@ columns:
     type: varchar
     nullable: false
     description: "Authenticated actor that accepted the operation."
+  - name: projection_retry_at
+    type: timestamp
+    description: "Earliest retry after a shared configuration file could not be refreshed."
   - name: projected_at
     type: timestamp
     description: "When the dispatcher confirmed that the shared config path reflects the committed active version."

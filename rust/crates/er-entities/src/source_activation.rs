@@ -32,6 +32,8 @@ pub struct SourceActivation {
     pub sample_job_id: String,
     /// Authenticated actor that accepted the operation.
     pub created_by: String,
+    /// Earliest retry after a shared configuration file could not be refreshed.
+    pub projection_retry_at: Option<::chrono::DateTime<::chrono::Utc>>,
     /// When the dispatcher confirmed that the shared config path reflects the committed active version.
     pub projected_at: Option<::chrono::DateTime<::chrono::Utc>>,
     /// When the activation was accepted.
@@ -67,6 +69,7 @@ impl SourceActivation {
             "rebuild_job_id",
             "sample_job_id",
             "created_by",
+            "projection_retry_at",
             "projected_at",
             "created_at",
             "updated_at",
@@ -220,7 +223,7 @@ WHERE a.org_id = $1 AND a.dataset_id = $2 AND a.id = $3
     ) -> ::std::result::Result<Vec<super::SourceActivation>, ::tokio_postgres::Error> {
         const SQL: &str = "SELECT id, org_id, dataset_id, source, base_version, config_version_id, request_key_hash,
        request_hash, delivery_id, train_job_id, rebuild_job_id, sample_job_id, created_by,
-       projected_at, created_at, updated_at
+       projection_retry_at, projected_at, created_at, updated_at
 FROM public.source_activations
 WHERE org_id = $1 AND dataset_id = $2 AND created_by = $3 AND request_key_hash = $4
 ";
@@ -256,6 +259,7 @@ WHERE org_id = $1 AND dataset_id = $2 AND created_by = $3 AND request_key_hash =
                 rebuild_job_id: row.get("rebuild_job_id"),
                 sample_job_id: row.get("sample_job_id"),
                 created_by: row.get("created_by"),
+                projection_retry_at: row.get("projection_retry_at"),
                 projected_at: row.get("projected_at"),
                 created_at: row.get("created_at"),
                 updated_at: row.get("updated_at"),
@@ -360,8 +364,8 @@ ORDER BY a.source, a.created_at DESC, a.id DESC
         client: &impl ::tokio_postgres::GenericClient,
     ) -> ::std::result::Result<Vec<PendingProjectionRow>, ::tokio_postgres::Error> {
         const SQL: &str = "SELECT id, dataset_id FROM public.source_activations
-WHERE projected_at IS NULL
-ORDER BY id
+WHERE projected_at IS NULL AND (projection_retry_at IS NULL OR projection_retry_at <= now())
+ORDER BY updated_at, id
 LIMIT 32
 ";
         let __span = ::er_span::sql_span(
@@ -398,7 +402,7 @@ pub mod update {
         dataset_id: &str,
     ) -> ::std::result::Result<u64, ::tokio_postgres::Error> {
         const SQL: &str = "UPDATE public.source_activations
-SET projected_at = now(), updated_at = now()
+SET projected_at = now(), projection_retry_at = NULL, updated_at = now()
 WHERE id = $1 AND dataset_id = $2 AND projected_at IS NULL
 ";
         let __span = ::er_span::sql_span(
@@ -406,6 +410,32 @@ WHERE id = $1 AND dataset_id = $2 AND projected_at IS NULL
             "source_activation",
             "update",
             "finish_projection",
+            "source_activations",
+            SQL,
+        );
+        let __result =
+            ::er_span::instrument(&__span, client.execute(SQL, &[&id, &dataset_id])).await;
+        let __entered = __span.enter();
+        let __n = ::er_span::check(&__span, __result)?;
+        ::er_span::rows(&__span, __n);
+        Ok(__n)
+    }
+
+    /// Delay a failed file refresh so unavailable storage for one tenant cannot starve other tenants.
+    pub async fn retry_projection(
+        client: &impl ::tokio_postgres::GenericClient,
+        id: &str,
+        dataset_id: &str,
+    ) -> ::std::result::Result<u64, ::tokio_postgres::Error> {
+        const SQL: &str = "UPDATE public.source_activations
+SET projection_retry_at = now() + INTERVAL '30 seconds', updated_at = now()
+WHERE id = $1 AND dataset_id = $2 AND projected_at IS NULL
+";
+        let __span = ::er_span::sql_span(
+            ::er_span::Store::Control,
+            "source_activation",
+            "update",
+            "retry_projection",
             "source_activations",
             SQL,
         );

@@ -151,7 +151,11 @@ function ActivationStatus({ org, ds, id }: { org: string; ds: string; id: string
   });
   const receipt = activation.data;
   return (
-    <details onToggle={(event) => setOpen(event.currentTarget.open)}>
+    <details
+      onToggle={(event) => {
+        setOpen(event.currentTarget.open);
+      }}
+    >
       <summary className="cursor-pointer py-2 text-sm font-medium">Activation status</summary>
       {open &&
         (activation.isError ? (

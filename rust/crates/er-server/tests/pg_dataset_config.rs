@@ -807,7 +807,7 @@ async fn check_source_drafts(
         current
     );
     edit["base_version"] = json!(current);
-    check_activation(router, customer, db, admin, &edit, base).await;
+    check_activation(router, customer, db, admin, viewer, &edit, base).await;
 }
 
 async fn activate(
@@ -860,6 +860,7 @@ async fn check_activation(
     customer: &axum::Router,
     db: &tokio_postgres::Client,
     admin: &str,
+    viewer: &str,
     edit: &Value,
     base: &str,
 ) {
@@ -884,6 +885,39 @@ async fn check_activation(
     let mut data = vec!["r1", "2026-12-01"];
     data.extend(map.iter().map(|_| "x"));
     let csv = format!("{}\n{}\n", columns.join(","), data.join(","));
+    assert_eq!(
+        activate(customer, &uri, viewer, "viewer", edit, &csv, false)
+            .await
+            .0,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        activate(
+            customer,
+            &uri.replace("/acme/", "/other/"),
+            admin,
+            "other",
+            edit,
+            &csv,
+            false
+        )
+        .await
+        .0,
+        StatusCode::NOT_FOUND
+    );
+    pg::set_record_allowance(db, "acme", Some(0), Some("free"))
+        .await
+        .unwrap();
+    assert_eq!(
+        activate(customer, &uri, admin, "test", edit, &csv, false)
+            .await
+            .0,
+        StatusCode::PAYMENT_REQUIRED
+    );
+    pg::set_record_allowance(db, "acme", None, None)
+        .await
+        .unwrap();
+    assert_eq!(count().await, before);
     let (first, retry) = tokio::join!(
         activate(router, &uri, admin, "test", edit, &csv, true),
         activate(customer, &uri, admin, "test", edit, &csv, false)
@@ -898,7 +932,7 @@ async fn check_activation(
         customer,
         "GET",
         &format!("{uri}/{}", first.1["id"].as_str().unwrap()),
-        admin,
+        viewer,
         None,
     )
     .await;
@@ -934,6 +968,19 @@ async fn check_activation(
         StatusCode::CONFLICT
     );
     assert_eq!(count().await, before + 3);
+    let receipt_id = receipt["id"].as_str().unwrap();
+    assert_eq!(
+        call(
+            customer,
+            "GET",
+            &format!("{base}/source-activations/{receipt_id}").replace("/acme/", "/other/"),
+            viewer,
+            None
+        )
+        .await
+        .0,
+        StatusCode::NOT_FOUND
+    );
     check_activation_order(router, db, admin, base, &receipt).await;
 }
 

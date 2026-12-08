@@ -65,6 +65,9 @@ columns:
     type: varchar
     nullable: false
     description: "Authenticated actor that accepted the operation."
+  - name: projection_retry_at
+    type: timestamp
+    description: "Earliest retry after a shared configuration file could not be refreshed."
   - name: projected_at
     type: timestamp
     description: "When the dispatcher confirmed that the shared config path reflects the committed active version."

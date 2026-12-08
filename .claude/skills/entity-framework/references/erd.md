@@ -99,6 +99,7 @@ erDiagram
     config_job_orders {
         varchar id PK
         varchar job_id FK, UK
+        varchar org_id FK
         varchar dataset_id FK
         varchar predecessor_job_id FK
         boolean require_success
@@ -628,6 +629,7 @@ erDiagram
         varchar rebuild_job_id FK
         varchar sample_job_id FK, UK
         varchar created_by
+        timestamp projection_retry_at
         timestamp projected_at
         timestamp created_at
         timestamp updated_at
@@ -848,6 +850,7 @@ erDiagram
     ai_usage_records }o--|| datasets : "dataset_id → id"
     api_keys }o--|| orgs : "org_id → id"
     config_job_orders }o--|| jobs : "job_id → id"
+    config_job_orders }o--|| orgs : "org_id → id"
     config_job_orders }o--|| datasets : "dataset_id → id"
     config_job_orders }o..|| jobs : "predecessor_job_id → id"
     config_versions }o--|| orgs : "org_id → id"

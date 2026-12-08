@@ -3,5 +3,6 @@ operation: update
 mode: partial
 description: "Release the previous end of the chain under the dataset publication lock."
 params:
+  - { name: org_id, type: varchar }
   - { name: dataset_id, type: varchar }
 returns: entity

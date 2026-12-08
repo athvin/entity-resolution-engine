@@ -66,6 +66,12 @@ pub(super) async fn project_active(
 pub(super) async fn recover_projections(client: &mut Client) -> Result<(), tokio_postgres::Error> {
     for receipt in er_entities::source_activation::read::pending_projection(client).await? {
         if let Err(error) = project_active(client, &receipt.dataset_id, &receipt.id).await {
+            er_entities::source_activation::update::retry_projection(
+                client,
+                &receipt.id,
+                &receipt.dataset_id,
+            )
+            .await?;
             tracing::warn!(er.dataset_id = %receipt.dataset_id, error = %crate::errfmt::chain(&error), "source activation configuration refresh will retry");
         }
     }

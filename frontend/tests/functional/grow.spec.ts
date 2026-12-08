@@ -736,7 +736,7 @@ test.describe("new-source wizard", () => {
     await card.getByText("Activation status").click();
     await expect(card.getByRole("link", { name: "Sample run" })).toHaveAttribute(
       "href",
-      `/${org}/${DS}/runs/${accepted[0]}`,
+      `/${org}/${DS}/runs/${String(accepted[0])}`,
     );
   });
 });

@@ -440,7 +440,13 @@ export function NewSourceWizard({ org, ds }: { org: string; ds: string }) {
                     >
                       Retry activation
                     </Button>
-                    <Button size="sm" variant="outline" onClick={() => setActivation(null)}>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => {
+                        setActivation(null);
+                      }}
+                    >
                       Back to review
                     </Button>
                   </div>

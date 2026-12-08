@@ -12,6 +12,7 @@ CREATE TABLE IF NOT EXISTS public.source_activations (
   rebuild_job_id text REFERENCES jobs(id),
   sample_job_id text NOT NULL REFERENCES jobs(id),
   created_by text NOT NULL,
+  projection_retry_at timestamptz,
   projected_at timestamptz,
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now(),

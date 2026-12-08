@@ -11,14 +11,14 @@ WHERE id = (
     AND NOT EXISTS (
       SELECT 1 FROM public.config_job_orders ordered
       JOIN public.jobs predecessor ON predecessor.id = ordered.predecessor_job_id
-        AND predecessor.dataset_id = ordered.dataset_id
-      WHERE ordered.job_id = j.id AND predecessor.state NOT IN ('succeeded', 'failed', 'canceled'))
+        AND predecessor.dataset_id = ordered.dataset_id AND predecessor.org_id = ordered.org_id
+      WHERE ordered.job_id = j.id AND ordered.org_id = j.org_id AND predecessor.state NOT IN ('succeeded', 'failed', 'canceled'))
     -- Dispatch the old release's already-queued publications before the first
     -- ordered publication. These jobs have no row in the new ordering table.
     AND NOT EXISTS (
       SELECT 1 FROM public.config_job_orders ordered
-      JOIN public.jobs legacy ON legacy.dataset_id = ordered.dataset_id
-      WHERE ordered.job_id = j.id AND ordered.predecessor_job_id IS NULL
+      JOIN public.jobs legacy ON legacy.dataset_id = ordered.dataset_id AND legacy.org_id = ordered.org_id
+      WHERE ordered.job_id = j.id AND ordered.org_id = j.org_id AND ordered.predecessor_job_id IS NULL
         AND legacy.id <> j.id AND legacy.kind IN ('train', 'run_all_full')
         AND starts_with(legacy.idempotency_key, 'publish:' || ordered.dataset_id || ':')
         AND legacy.state NOT IN ('succeeded', 'failed', 'canceled')

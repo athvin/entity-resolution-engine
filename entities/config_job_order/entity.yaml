@@ -18,6 +18,11 @@ columns:
     nullable: false
     references: { relation: jobs, column: id }
     description: "The job that waits for its predecessor."
+  - name: org_id
+    type: varchar
+    nullable: false
+    references: { relation: orgs, column: id }
+    description: "Workspace that owns the ordered job and its predecessor."
   - name: dataset_id
     type: varchar
     nullable: false
@@ -51,6 +56,8 @@ indexes:
   - name: config_job_order_job
     columns: [job_id]
     unique: true
+  - name: config_job_order_org_dataset
+    columns: [org_id, dataset_id]
   - name: config_job_order_dataset
     columns: [dataset_id]
   - name: config_job_order_one_tail
