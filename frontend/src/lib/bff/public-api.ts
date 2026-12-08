@@ -9,14 +9,10 @@ import { TRACEPARENT_HEADER, resolveTraceparent } from "@/lib/telemetry/tracepar
 import { upstreamFetch } from "./upstream";
 
 /**
- * The public API's door (#1527): `https://api.dupezero.com/v1/…`, served by
- * this app and forwarded to the cluster-internal er-server.
- *
- * The owner chose this over routing the load balancer to er-server directly
- * (2026-12-03): er-server stays on no load balancer (infrastructure §4.1), and
- * the hostname customers code against can move to a direct route later without
- * changing. So this module is the only thing between the internet and the
- * control plane for an API call, and it is written as an allowlist:
+ * The Next.js gateway for `https://api.dupezero.com/v1/…` during rollout.
+ * The load balancer can also send this hostname to the dedicated Rust customer
+ * listener. Both gateways enforce the published methods and paths and accept
+ * the caller's own API key.
  *
  * - **Only operations in the public contract.** The method and path must match
  *   an operation in `openapi.public.json`, which er-server generates with every
@@ -97,11 +93,10 @@ function problem(status: number, detail: string): Response {
 const BEARER = /^Bearer \S+$/;
 
 /**
- * The public operations that spend a model call on the caller's behalf
- * (#1618). er-server holds no bring-your-own key: an org that brought one has
- * it sealed in this app, and these operations are handed it for the request
- * (`x-er-ai-key`), exactly as the app's own screens hand it over. An org on the
- * deployment's key is unaffected — er-server ignores the header for it.
+ * Interactive operations that can spend the org's model key. While this
+ * gateway forwards to a private er-server without vault access, it supplies
+ * the org's key through the private request header. A vault-enabled server
+ * reads the sealed key itself after authorizing the request.
  */
 export const AI_OPERATIONS: ReadonlySet<string> = new Set([
   "/v1/orgs/{org}/datasets/{ds}/source-analysis",

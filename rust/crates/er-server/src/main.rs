@@ -131,7 +131,10 @@ async fn async_main(args: Vec<String>) -> Result<(), Box<dyn std::error::Error>>
     // off `eprintln!` is its own change; this one ships here so the subscriber
     // is proven end to end rather than assumed.
     tracing::info!(addr = %addr, "er-server listening");
-    let state = er_server::state_from_env().await;
+    let mut state = er_server::state_from_env().await;
+    if let Ok(key) = std::env::var("ERWEB_CREDENTIAL_KEY") {
+        state = state.with_web_vault(&key)?;
+    }
     let contact_worker = er_server::contact::spawn_worker(&state);
     // Drain on SIGTERM rather than dying mid-response: axum stops accepting and
     // finishes what it already took. The chart pairs this with a `preStop` sleep

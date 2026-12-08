@@ -1,6 +1,5 @@
 //! Exercise the private web mutation through HTTP and the web schema's real migrations.
 
-use std::path::Path;
 use std::time::Duration;
 
 use axum::Router;
@@ -45,19 +44,7 @@ async fn membership_mutations_preserve_an_admin_and_audit_the_real_session() {
         return;
     };
     let client = pg::connect(db.dsn()).await.unwrap();
-    let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../frontend/drizzle");
-    let mut migrations: Vec<_> = std::fs::read_dir(directory)
-        .unwrap()
-        .map(|entry| entry.unwrap().path())
-        .filter(|p| p.extension().is_some_and(|e| e == "sql"))
-        .collect();
-    migrations.sort();
-    for path in migrations {
-        client
-            .batch_execute(&std::fs::read_to_string(path).unwrap())
-            .await
-            .unwrap();
-    }
+    common::migrate_web_schema(&client).await;
     for user in ["root", "alice", "bob", "viewer", "outsider"] {
         client.execute("INSERT INTO erweb.users (id,email,display_name,is_super_admin) VALUES ($1,$1,$1,$2)", &[&user, &(user == "root")]).await.unwrap();
         let hash = hex::encode(Sha256::digest(user.as_bytes()));

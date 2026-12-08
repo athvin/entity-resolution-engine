@@ -32,6 +32,24 @@
 
 use er_server::pg;
 
+/// Create the web schema using the migrations that run before a deployment.
+pub async fn migrate_web_schema(client: &tokio_postgres::Client) {
+    let directory =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../frontend/drizzle");
+    let mut migrations: Vec<_> = std::fs::read_dir(directory)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|p| p.extension().is_some_and(|e| e == "sql"))
+        .collect();
+    migrations.sort();
+    for path in migrations {
+        client
+            .batch_execute(&std::fs::read_to_string(path).unwrap())
+            .await
+            .unwrap();
+    }
+}
+
 /// A Postgres database owned by exactly one test.
 ///
 /// Not dropped on the way out, deliberately: the name is derived from the

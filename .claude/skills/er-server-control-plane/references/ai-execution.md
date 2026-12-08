@@ -294,9 +294,13 @@ person is waiting, so it runs inside the request on er-api, not as a job.
   every answer is re-checked against the profile. `ai_status` says which
   happened. An abstention is the statistics' proposal with the reason, never a
   guess.
-- **An own-key org's key is forwarded per request** in `x-er-ai-key` by the web
-  app, which seals it. Without it there is no call: an own-key org is never
-  billed to the deployment's key.
+- **An org that brings its own key** writes it through the web credential
+  form. For interactive AI calls, er-server checks the org's authorization
+  and AI settings, then opens its sealed row in `erweb.org_ai_settings` with
+  `ERWEB_CREDENTIAL_KEY`. The envelope binds the org and the purpose `ai`.
+  A missing or unreadable row suppresses the model call. During rollout, a
+  private listener without the vault configured accepts the existing web
+  app's per-request `x-er-ai-key` header.
 - **Metered** in `ai_usage_records` with purpose `source_analysis` and
   `job_id = request:<v7>`, one row per request. Widening the purpose needed
   fixup `0008_ai_usage_purposes`, because the reconciler compares no CHECK
@@ -355,11 +359,10 @@ Every AI feature is now a public operation, through the same auth lattice:
 - **The recommendation** is `er_ai::adjudicate` on one pair, inside the
   request. It is never applied or stored, and is metered as
   `review_adjudicate` under `job_id = request:<v7>`.
-- **An own-key org through `api.dupezero.com`**: the public pass-through
-  (`public-api.ts`, `AI_OPERATIONS`) opens the org's sealed key and sends it
-  as `x-er-ai-key` on those operations only. er-server uses it only for an org
-  it records as `own_key`, and only after its auth has matched the caller to
-  the org, so a key sent for a request the server refuses is never spent.
+- During cutover, `api.dupezero.com` can send customer requests to either
+  gateway. The Next.js gateway opens the org's key for its listed AI
+  operations. The Rust gateway strips incoming credential override headers
+  and resolves the stored key for the authorized org as described above.
 
 ## What #1717 built
 
@@ -379,10 +382,9 @@ with their prompts ported verbatim into `er_ai::config_assist`:
   document that would fail at publish comes back as a 502 with the loader's
   reason. A starter may name only blocks it is allowed and attributes the
   sources map; blocking expressions are left to the publish-time analyser.
-- **The same refusals as #1618**: 409 with AI off, 503 with no key, an
-  own-key org's key forwarded as `x-er-ai-key` (the public pass-through's
-  `AI_OPERATIONS` includes all three). `ai_usage_records.purpose` widened by
-  fixup `0011_ai_usage_purposes_config`.
+- These operations return 409 with AI off and 503 when the required
+  credential is unavailable. Each uses the shared interactive key selection.
+  Fixup `0011_ai_usage_purposes_config` widened `ai_usage_records.purpose`.
 
 ## What #1696 moved
 
