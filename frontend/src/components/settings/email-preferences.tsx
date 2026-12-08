@@ -67,16 +67,20 @@ export function EmailPreferences() {
   const update = useSetEmailPreferences();
   const [saved, setSaved] = useState<string | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
+  // The box follows the press at once and holds it while the change is
+  // saved; a refusal puts it back to what the server holds.
+  const [pressed, setPressed] = useState<boolean | null>(null);
 
   return (
     <EmailPreferencesView
-      productUpdates={preferences.data?.product_updates ?? null}
+      productUpdates={pressed ?? preferences.data?.product_updates ?? null}
       busy={update.isPending}
       saved={saved}
       failure={failure}
       onChange={(productUpdates) => {
         setSaved(null);
         setFailure(null);
+        setPressed(productUpdates);
         update.mutate(productUpdates, {
           onSuccess: (data) => {
             setSaved(
@@ -89,6 +93,9 @@ export function EmailPreferences() {
             setFailure(
               cause instanceof BffRequestError ? cause.message : "that did not work — try again",
             );
+          },
+          onSettled: () => {
+            setPressed(null);
           },
         });
       }}
