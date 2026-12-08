@@ -2,8 +2,8 @@ use std::time::Duration;
 
 use er_ai::anthropic::{Client, Config, Effort};
 use er_ai::source_analysis::{
-    Abstention, ColumnStats, GrainWarning, Outcome, SourceProfile, analyse, baseline,
-    canonical_attributes, header_mapping, parse_analysis, request, shape_of,
+    Abstention, ColumnStats, GrainWarning, HeaderMapping, Outcome, SourceProfile, analyse,
+    baseline, canonical_attributes, header_mapping, parse_analysis, request, shape_of,
 };
 use serde_json::json;
 
@@ -492,8 +492,14 @@ fn static_demo_opens_with_the_dataset_specific_proposal() {
         .map(str::to_owned)
         .collect::<Vec<_>>();
     let proposal = header_mapping("account", &headers);
-    assert!(proposal.mapping.is_empty());
-    assert_eq!(proposal.record_id, None);
+    assert_eq!(
+        proposal,
+        HeaderMapping {
+            record_id: None,
+            updated_at: None,
+            mapping: Vec::new()
+        }
+    );
     let headers = "contact_id,first_name,last_name,company,website,phone,street,city,state,zip"
         .split(',')
         .map(str::to_owned)
