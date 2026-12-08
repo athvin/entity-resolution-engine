@@ -29,8 +29,13 @@ set -euo pipefail
 : "${TARGET:?TARGET must name the colour under test}"
 
 kubectl -n "$CI_NAMESPACE" run "smoke-${GITHUB_RUN_ID:-local}" --rm -i --restart=Never \
-	--image=curlimages/curl:8.11.1 --quiet -- \
+	--image=curlimages/curl:8.11.1 --env="CHECK_CUSTOMER=${CUSTOMER_TARGET_GROUP_ARN:+1}" --quiet -- \
 	sh -ec '
+	  if [ "$CHECK_CUSTOMER" = 1 ]; then
+	    code=$(curl -sS -o /dev/null -w "%{http_code}" --max-time 10 http://er-customer-api-preview:8001/readyz)
+	    echo "er-customer-api-preview /readyz -> $code"
+	    [ "$code" = "200" ] || exit 1
+	  fi
 	  code=$(curl -sS -o /dev/null -w "%{http_code}" --max-time 10 http://er-api-preview:8000/readyz)
 	  echo "er-api-preview /readyz -> $code"
 	  [ "$code" = "200" ] || exit 1

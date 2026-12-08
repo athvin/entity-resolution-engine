@@ -37,6 +37,12 @@ live_api="$(kubectl -n "$CI_NAMESPACE" get deploy "web-api-$live" \
 	-o jsonpath='{.spec.template.spec.containers[?(@.name=="er-server")].image}' | sed 's/.*@//')"
 live_web="$(kubectl -n "$CI_NAMESPACE" get deploy "web-api-$live" \
 	-o jsonpath='{.spec.template.spec.containers[?(@.name=="er-web")].image}' | sed 's/.*@//')"
+# Staging the listener changes the inactive colour only. Preserve the live
+# pod's current spec until that colour receives the new release in turn.
+live_customer_port="$(kubectl -n "$CI_NAMESPACE" get deploy "web-api-$live" \
+	-o jsonpath='{.spec.template.spec.containers[?(@.name=="er-server")].ports[?(@.name=="customer-api")].containerPort}')"
+live_customer=false
+if [ "$live_customer_port" = 8001 ]; then live_customer=true; fi
 echo "live=$live target=$target"
 echo "live api=$live_api web=$live_web"
 {
@@ -45,4 +51,5 @@ echo "live api=$live_api web=$live_web"
 	echo "target=$target"
 	echo "live_api=$live_api"
 	echo "live_web=$live_web"
+	echo "live_customer=$live_customer"
 } >> "$GITHUB_OUTPUT"

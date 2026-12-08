@@ -64,6 +64,26 @@ spec:
     - name: http
       port: 8000
       targetPort: api
+{{- if or .Values.color.blue.customerApi .Values.color.green.customerApi }}
+{{- range $name, $color := dict "er-customer-api" $active "er-customer-api-preview" $inactive }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  namespace: {{ $.Release.Namespace }}
+  labels:
+    {{- include "er-platform.labels" $ | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "er-platform.selectorLabels" (dict "root" $ "name" "web-api" "color" $color) | nindent 4 }}
+  ports:
+    - name: customer-api
+      port: 8001
+      targetPort: customer-api
+{{- end }}
+{{- end }}
 {{- if .Values.web.enabled }}
 ---
 apiVersion: v1
@@ -108,27 +128,29 @@ spec:
       targetPort: http
 {{- end }}
 
-{{- if and .Values.web.enabled .Values.edge.targetGroupArn }}
+{{- range $edge := list (dict "name" "er-web-edge" "enabled" (and .Values.web.enabled .Values.edge.targetGroupArn) "target" "http" "port" 3000) (dict "name" "er-customer-api-edge" "enabled" .Values.edge.customerTargetGroupArn "target" "customer-api" "port" 8001) }}
+{{- if $edge.enabled }}
 ---
-# The ALB's Service alone can overlap colours after preview smoke. The live
-# er-web/er-api selectors stay unambiguous even if a deploy is interrupted.
+# Edge Services overlap during registration and drain. Live and preview
+# Services continue selecting one colour throughout.
 apiVersion: v1
 kind: Service
 metadata:
-  name: er-web-edge
-  namespace: {{ .Release.Namespace }}
+  name: {{ $edge.name }}
+  namespace: {{ $.Release.Namespace }}
   labels:
-    {{- include "er-platform.labels" . | nindent 4 }}
+    {{- include "er-platform.labels" $ | nindent 4 }}
 spec:
   type: ClusterIP
   selector:
-    {{- if .Values.edge.overlap }}
-    {{- include "er-platform.selectorLabels" (dict "root" . "name" "web-api") | nindent 4 }}
+    {{- if $.Values.edge.overlap }}
+    {{- include "er-platform.selectorLabels" (dict "root" $ "name" "web-api") | nindent 4 }}
     {{- else }}
-    {{- include "er-platform.selectorLabels" (dict "root" . "name" "web-api" "color" $active) | nindent 4 }}
+    {{- include "er-platform.selectorLabels" (dict "root" $ "name" "web-api" "color" $active) | nindent 4 }}
     {{- end }}
   ports:
-    - name: http
-      port: 3000
-      targetPort: http
+    - name: {{ $edge.target }}
+      port: {{ $edge.port }}
+      targetPort: {{ $edge.target }}
+{{- end }}
 {{- end }}

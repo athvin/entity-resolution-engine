@@ -160,6 +160,50 @@ class CutoverTests(unittest.TestCase):
             gate.execute()
         upgrade.assert_called_once_with('green')
 
+    def customer_gate(self, **extra):
+        return cutover.Cutover({**self.env, 'CUSTOMER_TARGET_GROUP_ARN': 'arn:customer',
+                               'PUBLIC_CUSTOMER_PROBE_URL': 'https://api.test.invalid/v1/orgs/probe/usage',
+                               **extra})
+
+    def test_first_customer_rollout_requires_new_rust_listener_and_preserves_old_web_target(self):
+        gate = self.customer_gate()
+        def states(group, port):
+            return {('arn:test', 3000): {'old': 'healthy', 'new': 'healthy'},
+                    ('arn:customer', 8001): {'new': 'healthy'}}[group, port]
+        with patch.object(gate, 'targets', side_effect=states):
+            gate.wait_for_colours({'old'}, {'new'})
+        with patch.object(cutover, 'command', return_value='ok') as run:
+            gate.upgrade('blue', overlap=True)
+        args = run.call_args.args[0]
+        self.assertIn('edge.customerTargetGroupArn=arn:customer', args)
+        self.assertIn('color.green.customerApi=true', args)
+        self.assertNotIn('color.blue.customerApi=true', args)
+
+        gate = self.customer_gate(LIVE_CUSTOMER='true')
+        with patch.object(gate, 'targets', side_effect=states), \
+             patch.object(cutover.time, 'monotonic', side_effect=[0, 301]):
+            with self.assertRaisesRegex(RuntimeError, 'healthy ALB targets'):
+                gate.wait_for_colours({'old'}, {'new'})
+
+    def test_draining_the_customer_group_keeps_the_retiring_pod(self):
+        gate = self.customer_gate(LIVE_CUSTOMER='true')
+        with patch.object(gate, 'targets', side_effect=[{}, {'old': 'draining'}]), \
+             patch.object(cutover.time, 'monotonic', side_effect=[0, 301]):
+            with self.assertRaisesRegex(RuntimeError, 'retain old pods'):
+                gate.wait_drained({'old'})
+
+    def test_customer_hostname_must_serve_the_published_operation(self):
+        gate = self.customer_gate()
+        ready = '{"ready":true,"upstream":"ok"}\n200'
+        for response in ('{}\n404', '{"detail":"unknown"}\n401', '<html/>\n200'):
+            with self.subTest(response=response), patch.object(cutover, 'command', side_effect=[ready, response]):
+                with self.assertRaisesRegex(RuntimeError, 'credential challenge'):
+                    gate.public_ready()
+        with patch.object(cutover, 'command', side_effect=[
+            ready, '{"detail":"an API key is required: send Authorization: Bearer <key>"}\n401',
+        ]):
+            gate.public_ready()
+
     def test_prod_cannot_silently_skip_edge_verification(self):
         for key in ['TARGET_GROUP_ARN', 'PUBLIC_HEALTH_URL']:
             with self.subTest(key=key), self.assertRaises(ValueError):

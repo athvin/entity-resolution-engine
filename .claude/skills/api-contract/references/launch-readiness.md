@@ -2,8 +2,9 @@
 
 What #1013 established about issuing the first external production key for the
 configurable deduplication API, and what is still owed. The executable proof is
-`rust/crates/er-server/tests/pg_launch_proof.rs`: one tenant, its own admin key,
-no operator call after onboarding, no SQL, no Salesforce.
+`rust/crates/er-server/tests/pg_launch_proof.rs`: one tenant, its own admin key and the public Rust router. Onboarding and fixture allowance
+changes use the private operator router. The customer flow runs through
+configuration, ingestion, resolution and result reads without a web server.
 
 ## Contents
 
@@ -20,11 +21,11 @@ no operator call after onboarding, no SQL, no Salesforce.
 | Onboard | `POST /v1/orgs` (operator, once) → the tenant's admin key | — |
 | Create a dataset | `POST …/datasets` (admin) → `dataset_provision` job → `active` | provisioning dataset refuses publish (409) |
 | Configure | `POST …/config/validate`, `…/config/versions`, `…/publish` | unknown mapping attribute reported before any version exists |
-| Deliver | `records/ingest` (JSON, `Idempotency-Key`), `imports` (CSV), `uploads` (resumable) | retry is the same run; undeclared column 422; unreadable file fails as a **run** with `error_class` |
+| Deliver | `records/ingest` (JSON, `Idempotency-Key`), `imports` (CSV), `uploads` (resumable) | retries return the same run with `Idempotent-Replayed: true`; undeclared column 422; unreadable file fails as a **run** with `error_class` |
 | Follow | `GET …/imports`, `…/jobs`, `…/jobs/{id}` | — |
 | Read | `duplicates` (paged to the end), `golden-records` (Arrow), `golden-records/{id}` (lineage), `exports` golden + lineage | export rows equal the live read; lineage equals every delivered record |
 | Review | steward key minted by the admin; `reviews`, `reviews/bulk-resolve` (`no_match`, `apply_now`), `records/unmatch`, `runs/{id}/entity-events`, `tags` + `tags/{id}/apply` + `taggings` | the rejected review reads resolved; the unmatched record leaves its group |
-| Usage | `GET /v1/orgs/{org}/usage`, operator `PATCH /v1/orgs/{org}/allowance` | redeliveries and retries add no records; a delivery at the limit is 402 while reads continue; a tenant key cannot change its allowance (403) |
+| Usage | `GET /v1/orgs/{org}/usage`, operator `PATCH /v1/orgs/{org}/allowance` | redeliveries and retries add no records; a delivery at the limit is 402 while reads continue; the public gateway omits the allowance operation (404), and the private handler requires an operator (403 for a tenant key) |
 | Isolation | — | another org: 404; another dataset's job or upload: 404 |
 
 Other failure surfaces are pinned by their own tests rather than repeated here:

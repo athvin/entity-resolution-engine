@@ -409,6 +409,7 @@ jobs:
       AWS_REGION: us-east-2
       DEPLOY_ENV: prod
       PUBLIC_HEALTH_URL: https://dupezero.com/api/healthz
+      PUBLIC_CUSTOMER_PROBE_URL: https://api.dupezero.com/v1/orgs/deploy-probe/usage
       # See deploy-dev's env block: the commit being deployed, never the
       # default-branch tip.
       DEPLOY_SHA: ${{ github.event.inputs.sha || github.event.workflow_run.head_sha }}
@@ -478,6 +479,8 @@ jobs:
         # prod flips the chart's two designed seams — bootstrap off (no
         # per-namespace Postgres role in prod), webIngressFromVpc on (the
         # ALB's path into pod IPs). Both are explained in the script.
+        env:
+          CUSTOMER_TARGET_GROUP_ARN: ${{ steps.env.outputs.customer_tg }}
         run: bash scripts/ci/deploy-namespace-chart.sh
 
       - name: Read the live colour
@@ -496,6 +499,8 @@ jobs:
           FS: ${{ steps.env.outputs.fs }}
           AP: ${{ steps.env.outputs.ap }}
           TARGET_GROUP_ARN: ${{ steps.env.outputs.tg }}
+          CUSTOMER_TARGET_GROUP_ARN: ${{ steps.env.outputs.customer_tg }}
+          LIVE_CUSTOMER: ${{ steps.colour.outputs.live_customer }}
         run: bash scripts/ci/deploy-inactive-colour.sh
 
       - name: Say why the deploy failed
@@ -510,6 +515,7 @@ jobs:
         if: steps.colour.outputs.first != 'true'
         env:
           TARGET: ${{ steps.colour.outputs.target }}
+          CUSTOMER_TARGET_GROUP_ARN: ${{ steps.env.outputs.customer_tg }}
         run: bash scripts/ci/deploy-smoke-preview.sh
 
       - name: Cut over
@@ -524,6 +530,8 @@ jobs:
           FS: ${{ steps.env.outputs.fs }}
           AP: ${{ steps.env.outputs.ap }}
           TARGET_GROUP_ARN: ${{ steps.env.outputs.tg }}
+          CUSTOMER_TARGET_GROUP_ARN: ${{ steps.env.outputs.customer_tg }}
+          LIVE_CUSTOMER: ${{ steps.colour.outputs.live_customer }}
         run: bash scripts/ci/deploy-cutover.sh
 
       - name: Retire the old colour
