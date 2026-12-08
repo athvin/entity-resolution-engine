@@ -103,26 +103,14 @@ for surface in "${SURFACES[@]}"; do
 	kubectl --context "$CONTEXT" apply -f "$surface"
 done
 
-# The demo release predates the chart's WAF value. Reconcile the one ALB
-# annotation from the same boundary ConfigMap used by newer Helm releases.
-# Re-rendering its old single-replica gateway would interrupt clients.
+# Retire the public demo on er-dev. Its catalog is a StatefulSet PVC with
+# Retain on deletion. Keep the namespace and its storage for recovery.
 if [[ "$ENV" == dev ]]; then
-	demo=(kubectl --context "$CONTEXT" -n duckfleet-demo)
-	ingress=$("${demo[@]}" get ingress duckfleet --ignore-not-found -o json)
-	if [[ -n "$ingress" ]]; then
-		boundary=$("${demo[@]}" get configmap duckfleet-exposure -o json)
-		class=$(jq -er '.data.ingressClassName | select(length > 0)' <<<"$boundary")
-		acl=$(jq -er '.data.wafAclArn | select(length > 0)' <<<"$boundary")
-		if ! jq -e --arg class "$class" '.spec.ingressClassName == $class' <<<"$ingress" >/dev/null; then
-			echo "::error::the demo Ingress does not use the platform's configured class $class" >&2
-			exit 1
-		fi
-		annotation=alb.ingress.kubernetes.io/wafv2-acl-arn
-		if ! jq -e --arg key "$annotation" --arg acl "$acl" '.metadata.annotations[$key] == $acl' <<<"$ingress" >/dev/null; then
-			version=$(jq -er '.metadata.resourceVersion' <<<"$ingress")
-			"${demo[@]}" annotate ingress duckfleet "$annotation=$acl" --overwrite --resource-version="$version"
-		fi
-	fi
+	helm --kube-context "$CONTEXT" uninstall duckfleet --namespace duckfleet-demo \
+		--ignore-not-found --cascade foreground --wait --timeout 5m
+	kubectl --context "$CONTEXT" -n duckfleet-demo delete configmap duckfleet-exposure --ignore-not-found
+	kubectl --context "$CONTEXT" delete ingressclass duckfleet-duckfleet-demo --ignore-not-found
+	kubectl --context "$CONTEXT" delete ingressclassparams.eks.amazonaws.com duckfleet-duckfleet-demo --ignore-not-found
 fi
 
 echo "--- verifying presence (kubectl get -f on every applied surface) ---"
