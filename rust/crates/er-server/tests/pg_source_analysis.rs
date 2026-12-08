@@ -294,7 +294,8 @@ fn mapping_of(body: &Value) -> Vec<(String, String)> {
 /// Exercise the published customer operation with AI configured for this org.
 async fn check_header_proposal(router: &axum::Router, customer: &axum::Router, steward: &str) {
     let uri = "/v1/orgs/acme/datasets/accts/source-mapping";
-    let names = json!({"columns":["source_id","Company","Website","first_name","updated_at"]});
+    let names =
+        json!({"columns":["source_id","City","Website","first_name","Company","updated_at"]});
     let request = |uri: &str, body: &Value, auth: &str| {
         let mut req = op("POST", uri, body);
         req.headers_mut()
@@ -309,7 +310,11 @@ async fn check_header_proposal(router: &axum::Router, customer: &axum::Router, s
             "entity_type":"account",
             "record_id_column":"source_id",
             "updated_at_column":"updated_at",
-            "columns":{"company_name":"Company","domain":"Website"}
+            "mappings":[
+                {"attribute":"company_name","column":"Company"},
+                {"attribute":"domain","column":"Website"},
+                {"attribute":"addr_city","column":"City"}
+            ]
         })
     );
     let (status, internal) = call(router, op("POST", uri, &names)).await;

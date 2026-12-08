@@ -4044,7 +4044,9 @@ const server = http.createServer((req, res) => {
           ];
       return send(res, 200, {
         entity_type: account ? "account" : "person",
-        columns: Object.fromEntries(mappingPairs.filter(([, name]) => columns.includes(name))),
+        mappings: mappingPairs
+          .filter(([, name]) => columns.includes(name))
+          .map(([attribute, column]) => ({ attribute, column })),
         record_id_column:
           ["erp_id", "crm_id", "rec_no", "account_id", "contact_id"].find((name) =>
             columns.includes(name),

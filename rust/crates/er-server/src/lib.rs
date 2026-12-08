@@ -21508,14 +21508,21 @@ struct SourceMappingIn {
     columns: Vec<String>,
 }
 
+/// One canonical attribute and its original CSV column name.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+struct SourceColumnMapping {
+    attribute: String,
+    column: String,
+}
+
 /// Suggested source configuration. A missing choice needs manual input.
 #[derive(Debug, Serialize, utoipa::ToSchema)]
 struct SourceMappingProposal {
     entity_type: String,
     record_id_column: Option<String>,
     updated_at_column: Option<String>,
-    /// Canonical attribute to original source column.
-    columns: std::collections::BTreeMap<String, String>,
+    /// Suggested mappings in declaration order. Ingest hashes source values in this order.
+    mappings: Vec<SourceColumnMapping>,
 }
 
 /// Steward+: propose a mapping from header names for this dataset's entity type
@@ -21547,10 +21554,13 @@ async fn propose_source_mapping(
         entity_type: dataset.entity_type,
         record_id_column: proposal.record_id.map(str::to_owned),
         updated_at_column: proposal.updated_at.map(str::to_owned),
-        columns: proposal
+        mappings: proposal
             .mapping
             .into_iter()
-            .map(|(attribute, column)| (attribute.to_owned(), column.to_owned()))
+            .map(|(attribute, column)| SourceColumnMapping {
+                attribute: attribute.to_owned(),
+                column: column.to_owned(),
+            })
             .collect(),
     })
     .into_response()

@@ -397,7 +397,9 @@ export function NewSourceWizard({ org }: { org: string }) {
         .replace(/\.csv$/i, "")
         .replaceAll(/[^a-z0-9_]/gi, "_")
         .toLowerCase(),
-      mapping: proposal?.columns ?? {},
+      mapping: Object.fromEntries(
+        (proposal?.mappings ?? []).map(({ attribute, column }) => [attribute, column]),
+      ),
       idColumn: proposal?.record_id_column ?? "",
       updatedAtColumn: proposal?.updated_at_column ?? "",
       rankOverride: null,

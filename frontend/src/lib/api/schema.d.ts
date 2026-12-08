@@ -5440,6 +5440,11 @@ export interface components {
             /** @description Naive lake text (`YYYY-MM-DD HH:MM:SS[.ffffff]`), not RFC 3339. */
             scored_at: string;
         };
+        /** @description One canonical attribute and its original CSV column name. */
+        SourceColumnMapping: {
+            attribute: string;
+            column: string;
+        };
         /**
          * @description One source checked against its dataset's grain (`config/validate`, #1612).
          *
@@ -5494,11 +5499,9 @@ export interface components {
         };
         /** @description Suggested source configuration. A missing choice needs manual input. */
         SourceMappingProposal: {
-            /** @description Canonical attribute to original source column. */
-            columns: {
-                [key: string]: string;
-            };
             entity_type: string;
+            /** @description Suggested mappings in declaration order. Ingest hashes source values in this order. */
+            mappings: components["schemas"]["SourceColumnMapping"][];
             record_id_column?: string | null;
             updated_at_column?: string | null;
         };

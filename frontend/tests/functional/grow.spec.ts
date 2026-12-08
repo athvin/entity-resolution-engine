@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { parse } from "yaml";
 
 import { DS, hydratedFill, login, ORG, triageOrg, USERS, wizardOrg } from "./helpers";
 import { countViewTransitions, viewTransitions } from "./motion";
@@ -610,9 +611,28 @@ test.describe("new-source wizard", () => {
       await response.finished();
       await route.continue();
     });
-    await walkToReview(page, org, `erp_draft_${testInfo.project.name.replaceAll("-", "_")}`);
-
+    const sourceName = `erp_draft_${testInfo.project.name.replaceAll("-", "_")}`;
+    await walkToReview(page, org, sourceName);
+    const postedDraft = page.waitForRequest(
+      (request) =>
+        request.method() === "POST" &&
+        request.url().endsWith(`/api/orgs/${org}/datasets/${DS}/config/versions`),
+    );
     await page.getByTestId("wizard-commit").click();
+    const { yaml } = (await postedDraft).postDataJSON() as { yaml: string };
+    const config = parse(yaml) as { sources: Record<string, { columns: Record<string, string> }> };
+    // Ingest hashes the mapped values in their YAML declaration order.
+    expect(Object.keys(config.sources[sourceName]?.columns ?? {})).toEqual([
+      "given_name",
+      "family_name",
+      "email",
+      "phone",
+      "address_line",
+      "addr_city",
+      "addr_region",
+      "addr_postal",
+      "birth_date",
+    ]);
     await expect(page.getByTestId("wizard-done")).toContainText("draft saved for review");
     await expect(page.getByTestId("wizard-done")).toContainText("Settings → Config");
   });

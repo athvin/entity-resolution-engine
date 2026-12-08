@@ -104,7 +104,7 @@ test.describe("account entity type", () => {
             entity_type: "account",
             record_id_column: "old_id",
             updated_at_column: null,
-            columns: { company_name: "old_company" },
+            mappings: [{ attribute: "company_name", column: "old_company" }],
           },
         });
       } else {
