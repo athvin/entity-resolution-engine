@@ -4020,32 +4020,31 @@ const server = http.createServer((req, res) => {
       const account = ds === "accounts" || isAccountOrg(org);
       const tour = columns.includes("updated_at");
       const legacy = columns.includes("rec_no");
-      const fixture = account
-        ? {
-            company_name: tour ? "company_name" : "company",
-            domain: "website",
-            phone: "phone",
-            addr_street: "street",
-            addr_city: "city",
-            addr_region: "state",
-            addr_postal: tour ? "postal_code" : "zip",
-          }
-        : {
-            given_name: tour ? "first_name" : "fname",
-            family_name: tour ? "last_name" : "lname",
-            email: tour ? "email" : "email_address",
-            phone: legacy ? "tel" : "phone",
-            address_line: tour ? "address" : "street_address",
-            addr_city: "city",
-            addr_region: "state",
-            addr_postal: tour ? "postal_code" : "zip",
-            birth_date: tour ? "birth_date" : "dob",
-          };
+      // Each pair maps a canonical attribute to a column in the test file.
+      const mappingPairs = account
+        ? [
+            ["company_name", tour ? "company_name" : "company"],
+            ["domain", "website"],
+            ["phone", "phone"],
+            ["addr_street", "street"],
+            ["addr_city", "city"],
+            ["addr_region", "state"],
+            ["addr_postal", tour ? "postal_code" : "zip"],
+          ]
+        : [
+            ["given_name", tour ? "first_name" : "fname"],
+            ["family_name", tour ? "last_name" : "lname"],
+            ["email", tour ? "email" : "email_address"],
+            ["phone", legacy ? "tel" : "phone"],
+            ["address_line", tour ? "address" : "street_address"],
+            ["addr_city", "city"],
+            ["addr_region", "state"],
+            ["addr_postal", tour ? "postal_code" : "zip"],
+            ["birth_date", tour ? "birth_date" : "dob"],
+          ];
       return send(res, 200, {
         entity_type: account ? "account" : "person",
-        columns: Object.fromEntries(
-          Object.entries(fixture).filter(([, name]) => columns.includes(name)),
-        ),
+        columns: Object.fromEntries(mappingPairs.filter(([, name]) => columns.includes(name))),
         record_id_column:
           ["erp_id", "crm_id", "rec_no", "account_id", "contact_id"].find((name) =>
             columns.includes(name),
