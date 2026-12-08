@@ -26,7 +26,9 @@ const router = {
   refresh() {
     if (!navigating) window.location.reload();
   },
-  back: () => window.history.back(),
+  back() {
+    window.history.back();
+  },
 };
 
 export function useRouter() {

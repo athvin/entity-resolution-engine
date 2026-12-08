@@ -40,7 +40,9 @@ export function AppShell({ org, user, memberships, impersonation, tours, childre
       }
     }
     document.addEventListener("keydown", togglePalette);
-    return () => document.removeEventListener("keydown", togglePalette);
+    return () => {
+      document.removeEventListener("keydown", togglePalette);
+    };
   }, []);
   const fixtureTours = tours?.fixtures ?? false;
   const registry = useMemo(() => tourRegistry({ fixtures: fixtureTours }), [fixtureTours]);

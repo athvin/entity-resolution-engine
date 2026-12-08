@@ -11,6 +11,7 @@ import { bffFetch, BffRequestError } from "@/lib/api/client";
 import { queryKeys } from "@/lib/query/keys";
 import { type SessionInfo } from "@/lib/query/hooks";
 import { useRecordUsage } from "@/lib/query/record-usage";
+import Link from "./link";
 import "@/app/globals.css";
 
 type Context = SessionInfo & { tours: NonNullable<ShellProps["tours"]> };
@@ -38,7 +39,7 @@ function Usage({ org }: { org: string }) {
   if (context.isError) {
     return (
       <main role="alert">
-        Unable to open this workspace. <a href="/login">Sign in again</a>
+        Unable to open this workspace. <Link href="/login">Sign in again</Link>
       </main>
     );
   }
