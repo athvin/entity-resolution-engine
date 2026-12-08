@@ -91,15 +91,10 @@ export const RULES = [
   },
   {
     dir: path.join("src", "app", "api", "impersonation"),
-    // EITHER guard. Starting an impersonation is a super-admin act; ENDING one
-    // needs only that you are the person inside it, so a plain identity check
-    // is correct there and demanding super admin would strand a session whose
-    // operator rights were revoked mid-impersonation.
-    required: ["requireSuperAdmin", "requireIdentity"],
+    required: "impersonationRequest",
     hint:
-      "Starting an impersonation needs requireSuperAdmin(); ending one needs " +
-      "requireIdentity(). This directory was invisible to the gate until the " +
-      "uncovered-directory check was added.",
+      "Use the cookie-authenticated Rust adapter. Starting a view requires a current " +
+      "super-admin and stopping a view requires its own active session.",
   },
 ];
 

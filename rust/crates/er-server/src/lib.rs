@@ -91,6 +91,7 @@ pub mod telemetry;
 pub mod uploads;
 pub mod upsert_apply;
 pub mod urlguard;
+mod web_impersonation;
 mod web_members;
 mod web_password;
 mod web_session;
@@ -24504,6 +24505,7 @@ fn build_routes(state: AppState) -> Router {
             "/v1/orgs/{org}/datasets/{ds}/schedules/{schedule_id}",
             axum::routing::patch(update_schedule).delete(delete_schedule),
         )
+        .merge(web_impersonation::routes())
         .merge(web_members::routes())
         .merge(web_session::routes())
         .merge(web_password::routes())

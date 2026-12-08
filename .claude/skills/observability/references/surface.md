@@ -116,6 +116,7 @@ be grouped, filtered by target, or joined to a trace.
 - `er-server/src/source_analysis.rs`
 - `er-server/src/survivorship_suggest.rs`
 - `er-server/src/telemetry.rs`
+- `er-server/src/web_impersonation.rs`
 - `er-server/src/web_members.rs`
 - `er-server/src/web_session.rs`
 - `er-span/src/lib.rs`
