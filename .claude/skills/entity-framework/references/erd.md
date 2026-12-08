@@ -1140,6 +1140,7 @@ erDiagram
         text email UK
         text id PK
         boolean is_super_admin
+        timestamptz marketing_opt_in_at
         text password_hash
         super_admin_source super_admin_source "in {google_domain, manual}"
         timestamptz terms_accepted_at

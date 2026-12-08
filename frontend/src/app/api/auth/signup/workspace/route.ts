@@ -31,6 +31,8 @@ const signupSchema = z.object({
   entity_type: z.enum(["person", "account"]),
   terms_accepted: z.literal(true),
   slug: z.string().min(2).max(48).optional(),
+  /** Product-update email (#1847): optional, and false unless sent as true. */
+  marketing_opt_in: z.boolean().optional(),
 });
 
 export async function POST(request: NextRequest): Promise<NextResponse> {
@@ -56,6 +58,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       displayName: parsed.data.display_name,
       entityType: parsed.data.entity_type,
       slug: parsed.data.slug,
+      marketingOptIn: parsed.data.marketing_opt_in === true,
     });
 
     let state: "provisioning" | "failed" = "provisioning";

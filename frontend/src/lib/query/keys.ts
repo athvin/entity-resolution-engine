@@ -16,6 +16,8 @@ export const queryKeys = {
   session: () => ["session"] as const,
   /** Your own sign-in methods (#1399): user-scoped, so no org in the key. */
   identities: () => ["identities"] as const,
+  /** Your own email choices (#1847): user-scoped, so no org in the key. */
+  emailPreferences: () => ["email-preferences"] as const,
   /** Your own first-run state in one workspace (#1404): user-scoped, but
    * rooted at the org so an org switch clears it with everything else. */
   onboarding: (org: string) => ["org", org, "onboarding"] as const,
@@ -139,6 +141,7 @@ export const queryKeys = {
   /** The model's decisions on a dataset's grey band (#1613), newest first. */
   aiDecisions: (org: string, dataset: string) => [...ds(org, dataset), "ai-decisions"] as const,
   adminOrgs: () => ["admin", "orgs"] as const,
+  adminSignups: (query: string) => ["admin", "signups", query] as const,
   adminOrg: (org: string) => ["admin", "orgs", org] as const,
   adminJobs: (params?: Record<string, string>) => ["admin", "jobs", params ?? {}] as const,
 };

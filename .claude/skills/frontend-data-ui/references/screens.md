@@ -88,6 +88,7 @@ false the moment a screen renders different markup below `lg`.
 - `/about`
 - `/admin/audit`
 - `/admin/queue`
+- `/admin/signups`
 - `/admin/tenants`
 - `/admin/tenants/[org]`
 - `/admin/tenants/new`

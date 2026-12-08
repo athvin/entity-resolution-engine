@@ -44,6 +44,7 @@ export default function PrivacyPage() {
             "Your display name, email address, workspace and role. If you choose Google sign-in, we also receive a Google account identifier and verified identity information.",
             "For password accounts, we store a password hash to verify sign-in.",
             "Which workspace tours you have been offered, started, finished or skipped, and the step you reached, so each workspace offers its tour once and a tour can pick up where you left it.",
+            "Whether you asked us to email you product updates, and when you chose.",
             "A record of actions taken in your organisation, such as sign-ins, reviews and rule changes, kept in an audit log your organisation's admins can see.",
             "The customer records, field mappings, rules and review decisions your organisation creates.",
             "Messages you send us. When you send an enquiry from your email app, we receive your sender address and the message you send. When you use the contact form, we receive the name, reply address, topic and message you provide. Please leave customer records and sensitive details out of enquiries.",
@@ -70,6 +71,7 @@ export default function PrivacyPage() {
             "To provide DupeZero: to sign you in, resolve your organisation's records and show the results.",
             "To keep the service secure, including limiting repeated sign-in attempts and recording actions in the audit log.",
             "To send email the service needs, such as invitations and password resets.",
+            "With your permission, to email you product updates. You can stop at any time in Settings.",
             "To answer your messages and administer the service. Technical request logs, security reports and usage counts help us diagnose failures and protect accounts. Optional workspace interaction analytics helps us understand which controls people use. If you separately allow public page counts, we log only the page path to measure readership.",
           ]}
         />
@@ -84,8 +86,9 @@ export default function PrivacyPage() {
           Where data protection law requires a legal basis, we process information to provide the
           service under our agreements, for our legitimate interests in answering enquiries and
           operating and protecting the service, and to meet legal obligations. We rely on your
-          choice for optional workspace analytics, public page counts and dataset memory. Your
-          organisation is responsible for the legal basis for the records it submits.
+          choice for optional workspace analytics, public page counts, dataset memory and product
+          update emails. Your organisation is responsible for the legal basis for the records it
+          submits.
         </p>
       </Section>
       <Section id="processors" title="Who processes it for us">

@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import Link from "next/link";
 
+import { ProductUpdatesCheckbox } from "@/components/auth/product-updates-checkbox";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -179,6 +180,7 @@ export function WelcomeFlow({ email, name: personName }: { email: string; name: 
             display_name: state.name,
             entity_type: state.kind,
             terms_accepted: state.terms,
+            marketing_opt_in: state.updates,
             ...(withSlug ? { slug: withSlug } : {}),
           }),
         },
@@ -402,6 +404,13 @@ export function WelcomeFlow({ email, name: personName }: { email: string; name: 
                     </Link>
                   </span>
                 </label>
+                <ProductUpdatesCheckbox
+                  checked={state.updates}
+                  onChange={(accepted) => {
+                    dispatch({ type: "updates", accepted });
+                  }}
+                  testId="welcome-updates"
+                />
                 {error && (
                   <p className="text-negative text-sm" role="alert" data-testid="welcome-error">
                     {error}

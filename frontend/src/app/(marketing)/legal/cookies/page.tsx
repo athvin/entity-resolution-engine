@@ -23,7 +23,7 @@ export default function CookiesPage() {
       crumb={{ path: "/legal/cookies", label: "Cookies and privacy choices" }}
     >
       <PageIntro
-        eyebrow="Legal · Last updated 5 December 2026"
+        eyebrow="Legal · Last updated 8 December 2026"
         title="Cookies and privacy choices"
         lead="You can browse, sign in and use your workspace with every optional feature switched off. Change your choices here at any time."
       />

@@ -5,6 +5,7 @@ import Link from "next/link";
 
 import { FrontDoorFrame } from "@/components/auth/front-door/front-door-frame";
 import { JoinStage } from "@/components/auth/front-door/join-stage";
+import { ProductUpdatesCheckbox } from "@/components/auth/product-updates-checkbox";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { bffFetch, BffRequestError } from "@/lib/api/client";
@@ -57,6 +58,8 @@ export function JoinCard({
   canFound: boolean;
 }) {
   const [chosen, setChosen] = useState<Set<string>>(() => new Set(live.map((i) => i.invite_id)));
+  // Product-update email (#1847): off until the person ticks it.
+  const [updates, setUpdates] = useState(false);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [joined, setJoined] = useState<{ moving: boolean } | null>(null);
@@ -81,7 +84,7 @@ export function JoinCard({
       const result = await bffFetch<{ ok: boolean; redirect: string }>("/api/auth/join", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ invite_ids: [...chosen] }),
+        body: JSON.stringify({ invite_ids: [...chosen], marketing_opt_in: updates }),
       });
       setJoined({ moving });
       // A fresh document request across the authentication boundary, as /login
@@ -167,6 +170,9 @@ export function JoinCard({
                 </label>
               ))}
             </fieldset>
+          )}
+          {live.length > 0 && (
+            <ProductUpdatesCheckbox checked={updates} onChange={setUpdates} testId="join-updates" />
           )}
           {live.length > 0 && (
             <Button

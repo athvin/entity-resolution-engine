@@ -12,9 +12,11 @@ import { BffRequestError } from "@/lib/api/client";
 import { useSession } from "@/lib/query/hooks";
 import { useChangePassword } from "@/lib/query/members";
 
+import { EmailPreferences } from "./email-preferences";
 import { SignInMethods } from "./sign-in-methods";
 
-/** Your own account: who you are here, and your password. */
+/** Your own account: who you are here, how you sign in, your email choices,
+ * and your password. */
 export function ProfileForm() {
   const session = useSession();
   const change = useChangePassword();
@@ -50,6 +52,8 @@ export function ProfileForm() {
       <Suspense fallback={null}>
         <SignInMethods />
       </Suspense>
+
+      <EmailPreferences />
 
       <Card data-testid="password-card">
         <CardHeader className="p-4 pb-1 lg:p-6 lg:pb-2">

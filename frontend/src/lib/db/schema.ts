@@ -57,6 +57,11 @@ export const users = erweb.table(
     /** When a self-serve founder accepted the terms (#1402). NULL for everyone
      * invited or provisioned by an operator. */
     termsAcceptedAt: timestamp("terms_accepted_at", { withTimezone: true }),
+    /** When this person asked for product-update email (#1847). NULL means
+     * they have not — the default, and what withdrawing sets it back to. Only
+     * the person changes it (the /welcome and /join checkbox, Settings →
+     * Profile), and every change writes an audit row. */
+    marketingOptInAt: timestamp("marketing_opt_in_at", { withTimezone: true }),
   },
   (table) => [uniqueIndex("users_email_lower_idx").on(table.email)],
 );

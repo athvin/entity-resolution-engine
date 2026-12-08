@@ -117,6 +117,36 @@ export function useSignInMethods() {
   });
 }
 
+/** Your own email choices (#1847). */
+export interface EmailPreferences {
+  product_updates: boolean;
+  /** When the current opt-in was given; null when not opted in. */
+  since: string | null;
+}
+
+export function useEmailPreferences() {
+  return useQuery({
+    queryKey: queryKeys.emailPreferences(),
+    queryFn: () => bffFetch<EmailPreferences>("/api/me/email-preferences"),
+  });
+}
+
+/** Opt in or withdraw — the same call either way. */
+export function useSetEmailPreferences() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (productUpdates: boolean) =>
+      bffFetch<EmailPreferences>("/api/me/email-preferences", {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ product_updates: productUpdates }),
+      }),
+    onSuccess: (data) => {
+      queryClient.setQueryData(queryKeys.emailPreferences(), data);
+    },
+  });
+}
+
 export function useUnlinkIdentity() {
   const queryClient = useQueryClient();
   return useMutation({

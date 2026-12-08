@@ -5,6 +5,7 @@ import { ulid } from "ulidx";
 import { applyInvite, hashToken } from "@/lib/bff/members";
 import { BffFailure } from "@/lib/bff/proxy";
 import { db, schema } from "@/lib/db";
+import { applyMarketingChoice, auditMarketingChoice } from "./marketing-consent";
 import type { Membership } from "./session";
 import type { PendingIdentity } from "./pending-identity";
 
@@ -79,7 +80,9 @@ export async function joinableInvites(
 export async function joinInvites(
   identity: PendingIdentity,
   inviteIds: string[],
+  options: { marketingOptIn?: boolean | undefined } = {},
 ): Promise<{ userId: string; isSuperAdmin: boolean; orgs: string[] }> {
+  const optIn = options.marketingOptIn === true;
   const database = await db();
   return database.transaction(async (tx) => {
     const invites = await tx
@@ -118,6 +121,9 @@ export async function joinInvites(
     let isSuperAdmin = false;
     if (linked[0]) {
       userId = linked[0].userId;
+      // An unticked box here is not a withdrawal — that is Settings' job — so
+      // only a yes is applied to an account that already exists (#1847).
+      if (optIn) await applyMarketingChoice(tx, { userId, actingRole: "user" }, true, "join");
     } else if (byEmail[0]) {
       throw new BffFailure(
         409,
@@ -131,7 +137,9 @@ export async function joinInvites(
         email: identity.email,
         passwordHash: null,
         displayName: identity.name ?? identity.email,
+        marketingOptInAt: optIn ? new Date() : null,
       });
+      if (optIn) await auditMarketingChoice(tx, { userId, actingRole: "user" }, true, "join");
       await tx.insert(schema.identities).values({
         id: ulid().toLowerCase(),
         userId,

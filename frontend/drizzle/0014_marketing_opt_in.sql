@@ -1,0 +1,1 @@
+ALTER TABLE "erweb"."users" ADD COLUMN "marketing_opt_in_at" timestamp with time zone;
