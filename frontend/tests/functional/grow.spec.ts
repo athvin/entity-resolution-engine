@@ -594,8 +594,14 @@ test.describe("new-source wizard", () => {
   });
 
   test("save draft only leaves the config for an admin to publish", async ({ page }, testInfo) => {
-    const org = wizardOrg(testInfo.project.name);
+    const org = "source-drafts-dev";
     await login(page, USERS.admin);
+    // The cached dataset summary can predate the list the person actually reviews.
+    await page.route(`**/api/orgs/${org}/datasets/${DS}`, async (route) => {
+      const response = await route.fetch();
+      const summary = (await response.json()) as DatasetSummary;
+      await route.fulfill({ response, json: { ...summary, active_config_version: 91 } });
+    });
     // Finish mapping the file while the published source priorities are still in flight.
     const sourcesPath = `/api/orgs/${org}/datasets/${DS}/sources`;
     let releaseSources!: () => void;
@@ -636,6 +642,11 @@ test.describe("new-source wizard", () => {
     const command = response.request().postDataJSON() as components["schemas"]["SourceDraftIn"];
     expect(command).toMatchObject({ name: sourceName, base_version: expect.any(Number) });
     expect(command).not.toHaveProperty("yaml");
+    const published = await page.request.get(sourcesPath);
+    expect(published.ok()).toBe(true);
+    const sources = (await published.json()) as components["schemas"]["ConfiguredSources"];
+    expect(command.base_version).toBe(sources.config_version);
+    expect(command.priority_rank).toBe(sources.next_priority_rank);
     const attributes = command.mappings.map((mapping) => mapping.attribute);
     const { version } = (await response.json()) as components["schemas"]["ConfigDraftCreated"];
     const saved = await page.request.get(
@@ -679,6 +690,9 @@ test.describe("new-source wizard", () => {
         json: { ...dataset, active_config_version: null },
       });
     });
+    await page.route(`**/api/orgs/${org}/datasets/${DS}/sources`, (route) =>
+      route.fulfill({ status: 404, json: { code: "not_found", message: "no published config" } }),
+    );
     await walkToReview(page, org, `erp_gate_${testInfo.project.name.replaceAll("-", "_")}`);
 
     await expect(page.getByTestId("wizard-activate-run")).toBeDisabled();
@@ -691,7 +705,7 @@ test.describe("new-source wizard", () => {
 
   test("a failed sample upload names both recovery paths", async ({ page, isMobile }, testInfo) => {
     test.skip(isMobile, "identical error surface; keep the matrix lean");
-    const org = wizardOrg(testInfo.project.name);
+    const org = "source-upload-dev";
     await login(page, USERS.admin);
     // Draft and publish go through; the upload is the hop that fails.
     await page.route(`**/api/orgs/${org}/datasets/${DS}/imports*`, (route) =>
@@ -700,7 +714,11 @@ test.describe("new-source wizard", () => {
         json: { code: "validation", message: "the drop dir rejected the delivery" },
       }),
     );
-    await walkToReview(page, org, `erp_fail_${testInfo.project.name.replaceAll("-", "_")}`);
+    await walkToReview(
+      page,
+      org,
+      `erp_fail_${String(testInfo.retry)}_${String(testInfo.repeatEachIndex)}`,
+    );
 
     await page.getByTestId("wizard-activate-run").click();
 

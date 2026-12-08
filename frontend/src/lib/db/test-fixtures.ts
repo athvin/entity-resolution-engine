@@ -37,6 +37,9 @@ export const TRIAGE_ORGS = [
   "wizard-dev",
   "wizard-ios",
   "wizard-android",
+  // The draft-only workspace keeps its published version through parallel saves.
+  "source-drafts-dev",
+  "source-upload-dev",
   "replacement-dev",
   "replacement-ios",
   "replacement-android",

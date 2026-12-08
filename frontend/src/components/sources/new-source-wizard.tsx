@@ -220,6 +220,7 @@ export function NewSourceWizard({ org, ds }: { org: string; ds: string }) {
     [sources.data],
   );
   const priorityRank = state.rankOverride ?? sources.data?.next_priority_rank ?? null;
+  const waitingForSources = !sources.data && dataset.data?.active_config_version !== null;
   const columnNames = state.columns.map((column) => column.name);
   // F2. Recomputed as the mapping changes, so a column mapped to the wrong
   // place is reported the moment it is chosen rather than at upload.
@@ -382,7 +383,7 @@ export function NewSourceWizard({ org, ds }: { org: string; ds: string }) {
     updatedTouched.current = false;
     setState((current) => ({
       ...current,
-      baseVersion: dataset.data?.active_config_version ?? null,
+      baseVersion: null,
       fileName: file.name,
       file,
       columns,
@@ -404,16 +405,13 @@ export function NewSourceWizard({ org, ds }: { org: string; ds: string }) {
   }
 
   function saveReviewedSource() {
-    if (state.baseVersion === null) {
+    if (state.baseVersion === null || state.rankOverride === null) {
       throw new Error("Publish a configuration and select the file again to add this source.");
-    }
-    if (priorityRank === null || sources.data?.config_version !== state.baseVersion) {
-      throw new Error("The published sources changed. Reload the page and review this file again.");
     }
     return createDraft.mutateAsync({
       base_version: state.baseVersion,
       name: state.name,
-      priority_rank: priorityRank,
+      priority_rank: state.rankOverride,
       record_id_column: state.idColumn,
       updated_at_column: state.updatedAtColumn,
       date_format: state.dateFormat,
@@ -1003,7 +1001,7 @@ export function NewSourceWizard({ org, ds }: { org: string; ds: string }) {
                   }));
                 }}
               />
-              {state.baseVersion !== null && !sources.data && (
+              {waitingForSources && (
                 <span role="status" className="text-muted-foreground text-xs">
                   {sources.isError ? (
                     <>
@@ -1079,7 +1077,7 @@ export function NewSourceWizard({ org, ds }: { org: string; ds: string }) {
                 (!state.name ||
                   !state.idColumn ||
                   !state.updatedAtColumn ||
-                  (state.baseVersion !== null && (priorityRank === null || !sources.data)) ||
+                  waitingForSources ||
                   (priorityRank !== null && usedRanks.has(priorityRank)) ||
                   existingNames.has(state.name) ||
                   // F2: a blocker means ingestion would fail or silently
@@ -1089,6 +1087,15 @@ export function NewSourceWizard({ org, ds }: { org: string; ds: string }) {
             }
             data-testid="wizard-next"
             onClick={() => {
+              if (step === 3) {
+                // Review the version and rank from the same published source list.
+                // Rust checks that version when the user submits the reviewed edit.
+                setState((current) => ({
+                  ...current,
+                  baseVersion: sources.data?.config_version ?? null,
+                  rankOverride: priorityRank,
+                }));
+              }
               setStep((current) => current + 1);
             }}
           >
