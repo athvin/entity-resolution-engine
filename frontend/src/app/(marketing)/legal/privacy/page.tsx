@@ -24,9 +24,9 @@ export default function PrivacyPage() {
   return (
     <Page testId="page-legal-privacy" crumb={{ path: "/legal/privacy", label: "Privacy policy" }}>
       <PageIntro
-        eyebrow="Legal · Last updated 6 December 2026"
+        eyebrow="Legal · Last updated 8 December 2026"
         title="Privacy policy"
-        lead="This policy explains what information DupeZero collects, why we collect it, who helps us process it, and what you can ask us to do with it."
+        lead="DupeZero operates this website and service, primarily for businesses. This policy explains how we handle personal information and how to contact us about it."
       />
 
       <Section id="roles" title="Whose information we handle">
@@ -119,7 +119,8 @@ export default function PrivacyPage() {
 
       <Section id="contact" title="Contact">
         <p className="page-section-intro">
-          For questions about this policy, email{" "}
+          DupeZero is based in Miami, Florida. For privacy questions or requests about your personal
+          information, email{" "}
           <a href={`mailto:${INFO_EMAIL}`} className="story-text-link">
             {INFO_EMAIL}
           </a>

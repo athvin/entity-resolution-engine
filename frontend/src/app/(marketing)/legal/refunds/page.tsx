@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { INFO_EMAIL } from "@/lib/site/contacts";
 import { Page, PageIntro, pageMetadata, Section } from "@/components/marketing/pages/page-kit";
 
 export const dynamic = "force-static";
@@ -13,19 +14,30 @@ export default function RefundsPage() {
   return (
     <Page testId="page-legal-refunds" crumb={{ path: "/legal/refunds", label: "Refund policy" }}>
       <PageIntro
-        eyebrow="Legal · Last updated 5 December 2026"
+        eyebrow="Legal · Last updated 8 December 2026"
         title="Refund policy"
-        lead="For a paid order, refund eligibility, cancellation deadlines and any credits depend on your order or subscription agreement and the rights the law gives you."
+        lead="DupeZero does not currently accept payments through this website. If you signed up for a free account, there is no charge to refund."
       />
-      <Section id="request" title="Ask about a charge or request a refund">
+      <Section id="plans" title="Paid plans">
         <p className="page-section-intro">
-          Use the{" "}
-          <Link className="story-text-link" href="/contact">
-            contact page
-          </Link>{" "}
-          and include the invoice or order reference and a short explanation. Leave out card
-          numbers, bank details and customer records. If you have questions before ordering, you can
-          use the same address to ask which terms would apply.
+          You can compare paid plans on our{" "}
+          <Link className="story-text-link" href="/pricing">
+            pricing page
+          </Link>
+          . We plan to use Stripe when online payments become available. If you have a separate
+          written order with DupeZero, check it for the cancellation and refund terms that apply to
+          that order.
+        </p>
+      </Section>
+      <Section id="request" title="Billing and cancellation questions">
+        <p className="page-section-intro">
+          If you see a charge you believe came from DupeZero, or want to ask about cancellation,
+          email{" "}
+          <a className="story-text-link" href={`mailto:${INFO_EMAIL}`}>
+            {INFO_EMAIL}
+          </a>
+          . Include a short description and an order reference if you have one. Leave out card
+          numbers, bank details and customer records.
         </p>
       </Section>
       <Section id="rights" title="Your statutory rights">

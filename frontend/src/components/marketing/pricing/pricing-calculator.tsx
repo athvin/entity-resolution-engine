@@ -80,7 +80,7 @@ function OptionFacts({ option }: { option: OptionResult }) {
   return (
     <dl className="pricing-facts">
       <div>
-        <dt>Due at signup</dt>
+        <dt>{GRID_METRIC_LABELS.dueAtSignup}</dt>
         <dd>
           <RollingFigure value={formatUsd(option.dueAtSignupCents)} />
         </dd>
@@ -117,7 +117,7 @@ function OptionFacts({ option }: { option: OptionResult }) {
 function optionNote(option: OptionResult): string {
   const onboarding =
     option.onboarding === "charged"
-      ? `Onboarding ${formatUsd(option.onboardingCents)} once, at signup.`
+      ? `Onboarding ${formatUsd(option.onboardingCents)} once, when the paid plan starts.`
       : "Onboarding free.";
   const support =
     option.support === "included"
@@ -174,7 +174,7 @@ function liveSummary(result: Calculation | null): string {
   const o = result.options[result.selected];
   return `${result.tier.name}, ${TERM_LABELS[result.selected]}: ${formatUsd(
     o.perYearCents,
-  )} per year, ${formatUsd(o.dueAtSignupCents)} due at signup.`;
+  )} per year, ${formatUsd(o.dueAtSignupCents)} as the first payment.`;
 }
 
 export function PricingCalculator() {
@@ -406,8 +406,8 @@ export function PricingCalculator() {
                       />
                     </div>
                     <p className="pricing-option-meta story-muted tabular-nums">
-                      {formatUsd(o.dueAtSignupCents)} at signup · {formatUsd(o.perMonthCents)}/mo ·{" "}
-                      {t === "monthly" ? "baseline" : `saves ${String(o.savingsPct)}%`}
+                      {formatUsd(o.dueAtSignupCents)} first payment · {formatUsd(o.perMonthCents)}
+                      /mo · {t === "monthly" ? "baseline" : `saves ${String(o.savingsPct)}%`}
                     </p>
                   </li>
                 );
@@ -515,9 +515,10 @@ export function PricingCalculator() {
           not resolve.
         </li>
         <li>
-          Records are counted at signup and again at renewal. In between, each tier has a{" "}
-          {pct(CONFIG.SOFT_BUFFER_BP)} soft buffer above its record cap, then we prompt you to
-          upgrade. Any true-up happens at renewal, with no surprise mid-term charges.
+          For paid plans, records are counted at the start of the term and again at renewal. In
+          between, each tier has a {pct(CONFIG.SOFT_BUFFER_BP)} soft buffer above its record cap,
+          then we prompt you to upgrade. Any true-up happens at renewal, with no surprise mid-term
+          charges.
         </li>
         <li>
           Standard connectors are included at no extra charge, and their setup is part of

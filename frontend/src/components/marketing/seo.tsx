@@ -37,7 +37,7 @@ export const PAGE_UPDATED: Readonly<Record<string, string>> = {
   "/solutions": "2026-12-02",
   "/integrations": "2026-12-02",
   "/security": "2026-12-05",
-  "/pricing": "2026-12-05",
+  "/pricing": "2026-12-08",
   "/faq": "2026-12-05",
   "/resources": "2026-11-20",
   "/resources/causes-of-salesforce-duplicates": "2026-11-20",

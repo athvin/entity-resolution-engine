@@ -94,11 +94,10 @@ describe("the content pages", () => {
 
   it("keeps the unreviewed legal pages noindex and unlisted, with their text filled in", () => {
     for (const [path, Page, meta, updated] of [
-      // Privacy changed on 6 December: AI moved to Amazon Bedrock (#1812).
-      ["/legal/privacy", PrivacyPage, privacyMeta, "6 December 2026"],
-      ["/legal/terms", TermsPage, termsMeta, "5 December 2026"],
+      ["/legal/privacy", PrivacyPage, privacyMeta, "8 December 2026"],
+      ["/legal/terms", TermsPage, termsMeta, "8 December 2026"],
       ["/legal/cookies", CookiesPage, cookiesMeta, "5 December 2026"],
-      ["/legal/refunds", RefundsPage, refundsMeta, "5 December 2026"],
+      ["/legal/refunds", RefundsPage, refundsMeta, "8 December 2026"],
     ] as const) {
       const { unmount } = render(<Page />);
       expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
@@ -108,6 +107,24 @@ describe("the content pages", () => {
       expect(MARKETING_UNLISTED_PATHS).toContain(path);
       unmount();
     }
+  });
+
+  it("gives visitors a direct privacy contact and explains the current payment status", () => {
+    const { unmount } = render(<PrivacyPage />);
+    expect(screen.getByText(/DupeZero is based in Miami, Florida/)).toBeVisible();
+    expect(screen.getByRole("link", { name: "info@dupezero.com" })).toHaveAttribute(
+      "href",
+      "mailto:info@dupezero.com",
+    );
+    unmount();
+    render(<RefundsPage />);
+    expect(screen.getByText(/does not currently accept payments/i)).toBeVisible();
+    expect(screen.getByText(/we plan to use stripe/i)).toBeVisible();
+    expect(screen.getByRole("link", { name: "pricing page" })).toHaveAttribute("href", "/pricing");
+    expect(screen.getByRole("link", { name: "info@dupezero.com" })).toHaveAttribute(
+      "href",
+      "mailto:info@dupezero.com",
+    );
   });
 
   it("publishes every article in full at an indexed path", async () => {

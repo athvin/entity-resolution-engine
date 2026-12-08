@@ -296,7 +296,7 @@ export function calculate(
 export type GridMetric = "dueAtSignup" | "perYear" | "perMonth";
 
 export const GRID_METRIC_LABELS: Record<GridMetric, string> = {
-  dueAtSignup: "Due at signup",
+  dueAtSignup: "Estimated first payment",
   perYear: "Cost per year",
   perMonth: "Cost per month",
 };
