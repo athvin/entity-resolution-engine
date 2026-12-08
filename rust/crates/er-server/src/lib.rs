@@ -89,6 +89,7 @@ pub mod uploads;
 pub mod upsert_apply;
 pub mod urlguard;
 mod web_members;
+mod web_session;
 mod web_vault;
 pub mod webhook;
 pub mod writeback;
@@ -131,8 +132,7 @@ struct JobStore {
 /// The job-queue backend is chosen by `dsn`: `None` uses the in-memory
 /// `JobStore` (the HTTP unit tests + the local dev default); `Some(dsn)` routes
 /// the job handlers to the Postgres SKIP-LOCKED queue in [`pg`], connecting
-/// per-request (mirroring the Python `db.connect(dsn)`-per-request model — no
-/// pool dependency).
+/// per request. Browser session lookup and logout use a separate bounded pool.
 #[derive(Clone)]
 pub struct AppState {
     duckfleet_reads: Option<Result<duckfleet_reads::Config, String>>,
@@ -140,6 +140,7 @@ pub struct AppState {
     pub operator_token: String,
     store: Arc<Mutex<JobStore>>,
     dsn: Option<String>,
+    web_sessions: Option<web_session::SessionStore>,
     /// Outbound email. Defaults to [`mail::Mailer::off`], which is why the
     /// network-free unit tests can construct a state without configuring one:
     /// `POST /v1/email` then answers 503, exactly as an environment with no mail
@@ -206,6 +207,7 @@ impl AppState {
             operator_token,
             store: Arc::new(Mutex::new(JobStore::default())),
             dsn: None,
+            web_sessions: None,
             mail: Arc::new(mail::Mailer::off()),
             contact_queue_url: None,
             max_import_bytes: DEFAULT_MAX_IMPORT_BYTES,
@@ -230,6 +232,7 @@ impl AppState {
         AppState {
             operator_token,
             store: Arc::new(Mutex::new(JobStore::default())),
+            web_sessions: Some(web_session::SessionStore::new(dsn.clone())),
             dsn: Some(dsn),
             mail: Arc::new(mail::Mailer::off()),
             contact_queue_url: None,
@@ -24311,6 +24314,7 @@ fn build_routes(state: AppState) -> Router {
             axum::routing::patch(update_schedule).delete(delete_schedule),
         )
         .merge(web_members::routes())
+        .merge(web_session::routes())
         // INSIDE the router, which is the whole point: `MatchedPath` is
         // inserted before a route service runs, so a layer here sees the route
         // TEMPLATE (`/v1/orgs/{org}/jobs`) rather than the populated path. The

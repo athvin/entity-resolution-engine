@@ -3,6 +3,7 @@
 ## Contents
 
 - `AppState`, field by field
+- Browser sessions
 - Handler conventions
 - The scope-safe lookup
 - The read path: snapshots and cursors
@@ -30,8 +31,23 @@ Two defaults are load-bearing for testability:
 - `operator_token` being empty disabling operator auth means a test can
   construct a state with no cross-org escape hatch at all.
 
-Note what is **not** here: there is no connection pool, because handlers
-connect per request.
+Browser session lookup and logout share a bounded pool on the state. The other
+Postgres handlers open a connection for each request so audit actors stay isolated.
+
+## Browser sessions
+
+The private listener accepts `GET` and `DELETE /internal/web/session` from
+the BFF with the existing opaque token in a `Session` authorization header.
+The customer listener excludes this route. Browser membership mutations use
+the same identity query inside their write transaction. The session ID stays
+inside the server boundary for audit and account operations.
+
+Session resolution hashes the token, checks the account and expiry, and
+returns the user's memberships and any active impersonation. After an hour
+of inactivity an ordinary session slides to 30 days from the read. A fixed
+session updates its last-seen time and keeps its original deadline. Staff
+access derived from the Google domain requires a fixed session. Logout deletes
+the record shared by both deployment colours.
 
 ## Handler conventions
 

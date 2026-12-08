@@ -17,8 +17,7 @@
 # which is the only thing in question here.
 #
 # The inner script is single-quoted and runs in the curl image's `sh`, so it
-# must stay POSIX and must not expand anything from this shell — the two
-# `$code` reads belong to that `sh`, not to this one.
+# must stay POSIX. The response codes belong to the pod's shell.
 #
 # Inputs (env): CI_NAMESPACE, TARGET (the colour, for the closing line),
 # GITHUB_RUN_ID (names the pod so concurrent runs cannot collide).
@@ -40,5 +39,11 @@ kubectl -n "$CI_NAMESPACE" run "smoke-${GITHUB_RUN_ID:-local}" --rm -i --restart
 	  code=$(curl -sS -o /dev/null -w "%{http_code}" --max-time 10 http://er-web-preview:3000/api/healthz)
 	  echo "er-web-preview /api/healthz -> $code"
 	  [ "$code" = "200" ] || exit 1
+	  # An absent cookie would short-circuit in the web adapter. An unissued
+	  # cookie exercises the Rust session lookup and its PostgreSQL schema.
+	  code=$(curl -sS -o /dev/null -w "%{http_code}" --max-time 10 \
+	    --cookie "er_session=unissued-deployment-readiness-cookie" http://er-web-preview:3000/api/auth/session)
+	  echo "er-web-preview /api/auth/session (unissued cookie) -> $code"
+	  [ "$code" = "401" ] || exit 1
 	'
 echo "the $TARGET colour serves through its own Services"

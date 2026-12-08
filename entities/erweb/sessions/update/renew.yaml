@@ -1,0 +1,8 @@
+kind: statement
+operation: update
+mode: partial  # PostgreSQL row lock and clock checks after acquiring it.
+description: "Touch an active account at most hourly. Fixed staff sessions retain their original expiry."
+reads: [users]
+params:
+  - { name: token_hash, type: varchar }
+returns: none

@@ -30,7 +30,7 @@ statements is read or written only through the engine's own stage SQL, not
 through a typed query function.
 
 <!-- BEGIN GENERATED: entities-index -->
-**86 entities, 430 declared statements.**
+**86 entities, 433 declared statements.**
 
 | Entity | Relation | Store | Key | Natural key | History |
 |---|---|---|---|---|---|
@@ -147,8 +147,8 @@ Declared statements per entity and operation:
 | `entity_membership` | 0 | 10 | 1 | 1 |
 | `audit` | 1 | 0 | 0 | 0 |
 | `org_ai_settings` | 0 | 1 | 0 | 0 |
-| `org_members` | 0 | 1 | 1 | 1 |
-| `sessions` | 0 | 1 | 0 | 0 |
+| `org_members` | 0 | 2 | 1 | 1 |
+| `sessions` | 0 | 1 | 1 | 1 |
 | `fixup` | 1 | 1 | 0 | 0 |
 | `golden_lineage` | 0 | 1 | 0 | 0 |
 | `golden_override` | 1 | 0 | 0 | 1 |

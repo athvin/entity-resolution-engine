@@ -3,17 +3,15 @@
 //! not identify a human session on these routes.
 
 use axum::extract::{Path, State, rejection::JsonRejection};
-use axum::http::{HeaderMap, StatusCode, header};
-use axum::response::{IntoResponse, Response};
+use axum::http::{HeaderMap, StatusCode};
 use axum::{Json, Router, routing::patch};
-use er_entities::erweb::{audit, org_members, sessions};
+use er_entities::erweb::{audit, org_members, sessions::read::IdentityRow};
 use er_ids::{IdFactory, UlidFactory};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use sessions::read::MembershipActorRow;
-use sha2::{Digest, Sha256};
 use tokio_postgres::Transaction;
 
+use crate::web_session::{self, Refusal, signed_out};
 use crate::{AppState, Role, forwarded_traceparent_header, pg};
 
 pub(super) fn routes() -> Router<AppState> {
@@ -33,14 +31,6 @@ enum Change {
     Remove,
 }
 
-struct Refusal(StatusCode, &'static str, String);
-
-impl IntoResponse for Refusal {
-    fn into_response(self) -> Response {
-        (self.0, Json(json!({ "code": self.1, "message": self.2 }))).into_response()
-    }
-}
-
 fn database_error(error: tokio_postgres::Error) -> Refusal {
     tracing::error!(
         sqlstate = error.code().map(tokio_postgres::error::SqlState::code),
@@ -50,14 +40,6 @@ fn database_error(error: tokio_postgres::Error) -> Refusal {
         StatusCode::INTERNAL_SERVER_ERROR,
         "internal",
         "the membership change could not be completed".into(),
-    )
-}
-
-fn signed_out() -> Refusal {
-    Refusal(
-        StatusCode::UNAUTHORIZED,
-        "unauthorized",
-        "sign in to continue".into(),
     )
 }
 
@@ -104,13 +86,7 @@ async fn mutate(
     target: &str,
     change: Result<Change, Refusal>,
 ) -> Result<Json<Value>, Refusal> {
-    let token = headers
-        .get(header::AUTHORIZATION)
-        .and_then(|h| h.to_str().ok())
-        .and_then(|h| h.strip_prefix("Session "))
-        .filter(|s| !s.is_empty())
-        .ok_or_else(signed_out)?;
-    let hash = hex::encode(Sha256::digest(token.as_bytes()));
+    let hash = web_session::token_hash(headers)?;
     let unavailable = || {
         Refusal(
             StatusCode::SERVICE_UNAVAILABLE,
@@ -121,11 +97,9 @@ async fn mutate(
     let dsn = state.dsn.as_deref().ok_or_else(unavailable)?;
     let mut client = pg::connect(dsn).await.map_err(|_| unavailable())?;
     let tx = client.transaction().await.map_err(database_error)?;
-    let actor = sessions::read::membership_actor(&tx, &hash)
+    let actor = web_session::resolve(&tx, &hash)
         .await
         .map_err(database_error)?
-        .into_iter()
-        .next()
         .ok_or_else(signed_out)?;
 
     if !crate::valid_org_name(org) {
@@ -203,7 +177,7 @@ async fn mutate(
 }
 
 fn authorize<'a>(
-    actor: &'a MembershipActorRow,
+    actor: &'a IdentityRow,
     member_role: Option<&str>,
     org: &str,
 ) -> Result<&'a str, Refusal> {

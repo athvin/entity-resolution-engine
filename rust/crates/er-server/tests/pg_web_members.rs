@@ -1,7 +1,5 @@
 //! Exercise the private web mutation through HTTP and the web schema's real migrations.
 
-use std::time::Duration;
-
 use axum::Router;
 use axum::body::{Body, to_bytes};
 use axum::http::{Request, StatusCode};
@@ -182,15 +180,7 @@ async fn competing_changes(
     .unwrap();
     let release = async move {
         let observer = pg::connect(dsn).await.unwrap();
-        tokio::time::timeout(Duration::from_secs(15), async {
-            loop {
-                let waiting: i64 = observer
-                    .query_one("SELECT count(*) FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock'", &[])
-                    .await.unwrap().get(0);
-                if waiting >= 2 { break; }
-                tokio::time::sleep(Duration::from_millis(25)).await;
-            }
-        }).await.expect("both membership requests reached the database lock");
+        common::wait_for_database_locks(&observer, 2).await;
         tx.commit().await.unwrap();
     };
     let (demote, remove, ()) = tokio::join!(
