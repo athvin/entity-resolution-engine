@@ -646,9 +646,21 @@ mod tests {
 
     #[test]
     fn web_projections_reject_schema_drift() {
-        let entity =
-            serde_norway::from_str(include_str!("../../../../entities/erweb/users/entity.yaml"))
-                .unwrap();
+        let entity = serde_norway::from_str(
+            r"
+kind: entity
+version: 1
+name: users
+relation: users
+description: Accounts
+key: [id]
+generate: { stores: [postgres], languages: [rust] }
+columns:
+  - { name: id, type: varchar, nullable: false, description: Account identifier }
+  - { name: super_admin_source, type: varchar, description: Grant source }
+",
+        )
+        .unwrap();
         let catalog = Catalog::from_entities(vec![entity]).unwrap();
         let mut snapshot = serde_json::json!({
             "tables": { "erweb.users": {"name": "users", "columns": {
