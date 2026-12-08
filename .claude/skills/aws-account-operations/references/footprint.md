@@ -61,7 +61,7 @@ Distinct `resource "aws_*"` blocks across `infra/terraform/`, by count:
   42  aws_iam_role_policy
   31  aws_iam_role
   16  aws_eks_pod_identity_association
-  13  aws_cloudwatch_metric_alarm
+  14  aws_cloudwatch_metric_alarm
   10  aws_s3_bucket
   10  aws_s3_bucket_public_access_block
    8  aws_iam_role_policy_attachment
@@ -79,9 +79,9 @@ Distinct `resource "aws_*"` blocks across `infra/terraform/`, by count:
    4  aws_security_group
    4  aws_ssoadmin_account_assignment
    4  aws_ssoadmin_permission_set
+   4  aws_vpc_security_group_ingress_rule
    3  aws_eks_access_entry
    3  aws_ssoadmin_managed_policy_attachment
-   3  aws_vpc_security_group_ingress_rule
    2  aws_acm_certificate
    2  aws_acm_certificate_validation
    2  aws_budgets_budget
@@ -93,6 +93,7 @@ Distinct `resource "aws_*"` blocks across `infra/terraform/`, by count:
    2  aws_identitystore_group
    2  aws_identitystore_group_membership
    2  aws_lb_listener
+   2  aws_lb_target_group
    2  aws_rds_cluster
    2  aws_rds_cluster_instance
    2  aws_route
@@ -103,6 +104,7 @@ Distinct `resource "aws_*"` blocks across `infra/terraform/`, by count:
    2  aws_sns_topic_subscription
    2  aws_ssoadmin_permission_set_inline_policy
    2  aws_subnet
+   2  aws_vpc_security_group_egress_rule
    1  aws_athena_workgroup
    1  aws_bcmdataexports_export
    1  aws_bedrock_foundation_model_agreement
@@ -130,7 +132,6 @@ Distinct `resource "aws_*"` blocks across `infra/terraform/`, by count:
    1  aws_internet_gateway
    1  aws_lb
    1  aws_lb_listener_certificate
-   1  aws_lb_target_group
    1  aws_nat_gateway
    1  aws_organizations_account
    1  aws_organizations_organization
@@ -144,7 +145,6 @@ Distinct `resource "aws_*"` blocks across `infra/terraform/`, by count:
    1  aws_sqs_queue_policy
    1  aws_vpc
    1  aws_vpc_endpoint
-   1  aws_vpc_security_group_egress_rule
    1  aws_wafv2_web_acl
    1  aws_wafv2_web_acl_association
 ```
@@ -171,7 +171,7 @@ drops off this list on the next regeneration, so an absence here cannot rot.
 
 | Resource type | Declared |
 |---|---|
-| `aws_cloudwatch_metric_alarm` | 13 |
+| `aws_cloudwatch_metric_alarm` | 14 |
 | `aws_sns_topic` | 2 |
 | `aws_sns_topic_subscription` | 2 |
 | `aws_cloudwatch_dashboard` | 2 |
