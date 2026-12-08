@@ -2,7 +2,7 @@ import "server-only";
 import { ulid } from "ulidx";
 
 import type { Identity } from "@/lib/auth/session";
-import { db, schema } from "@/lib/db";
+import { db, schema, type Db } from "@/lib/db";
 import { currentRequestContext } from "@/lib/telemetry/context";
 import { traceIdOf } from "@/lib/telemetry/traceparent";
 
@@ -31,8 +31,9 @@ export async function writeAudit(
   action: string,
   detail: Record<string, unknown>,
   actingOrg?: string,
+  transaction?: Pick<Db, "insert">,
 ): Promise<void> {
-  const database = await db();
+  const database = transaction ?? (await db());
   await database.insert(schema.audit).values({
     id: ulid().toLowerCase(),
     userId: identity.user.id,

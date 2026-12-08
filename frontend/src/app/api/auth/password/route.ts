@@ -2,6 +2,7 @@ import { eq, ne, and } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 
+import { passwordWrite } from "@/lib/auth/password-write";
 import { hashPassword, verifyPassword } from "@/lib/auth/password";
 import { writeAudit } from "@/lib/bff/audit";
 import { BffFailure, requireIdentity, respond } from "@/lib/bff/proxy";
@@ -45,21 +46,38 @@ export async function POST(request: Request): Promise<NextResponse> {
     if (!current || !(await verifyPassword(current.passwordHash, parsed.data.current_password))) {
       throw new BffFailure(403, "forbidden", "that is not your current password");
     }
-    await database
-      .update(schema.users)
-      .set({ passwordHash: await hashPassword(parsed.data.new_password) })
-      .where(eq(schema.users.id, identity.user.id));
-    // Every OTHER session ends; this one survives so the user is not logged
-    // out of the screen they just used.
-    await database
-      .delete(schema.sessions)
-      .where(
-        and(
-          eq(schema.sessions.userId, identity.user.id),
-          ne(schema.sessions.id, identity.sessionId),
-        ),
-      );
-    await writeAudit(identity, "auth.password_change", {});
+    const replacement = await hashPassword(parsed.data.new_password);
+    await passwordWrite(database, identity.user.id, async (tx) => {
+      const [active] = await tx
+        .select({ expires: schema.sessions.expiresAt, account: schema.users })
+        .from(schema.sessions)
+        .innerJoin(schema.users, eq(schema.sessions.userId, schema.users.id))
+        .where(
+          and(eq(schema.sessions.id, identity.sessionId), eq(schema.users.id, identity.user.id)),
+        )
+        .for("share");
+      if (!active || active.account.disabledAt || active.expires.getTime() <= Date.now()) {
+        throw new BffFailure(401, "unauthorized", "sign in to continue");
+      }
+      if (active.account.passwordHash !== current.passwordHash) {
+        throw new BffFailure(403, "forbidden", "that is not your current password");
+      }
+      // Readers resolve a session before locking its user. Revoke the other
+      // sessions before upgrading the user lock to update the password.
+      await tx
+        .delete(schema.sessions)
+        .where(
+          and(
+            eq(schema.sessions.userId, identity.user.id),
+            ne(schema.sessions.id, identity.sessionId),
+          ),
+        );
+      await tx
+        .update(schema.users)
+        .set({ passwordHash: replacement })
+        .where(eq(schema.users.id, identity.user.id));
+      await writeAudit(identity, "auth.password_change", {}, undefined, tx);
+    });
     return NextResponse.json({ changed: true });
   });
 }
