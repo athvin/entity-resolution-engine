@@ -104,10 +104,23 @@ test.describe("members", () => {
     await context.close();
   });
 
-  test("the last admin cannot be demoted", async ({ page, isMobile }) => {
+  test("displays a refused role change and restores the stored role", async ({
+    page,
+    isMobile,
+  }) => {
     test.skip(isMobile, "state-mutating flow runs once, on the desktop project");
-    // A super admin acts as admin without being a member, so the self-check
-    // does not shadow the guard: wizard-dev's only admin is someone else.
+    // This tier uses an in-process web database and a mock control plane.
+    // The Postgres membership test covers the actual decision and its writes.
+    await page.route("**/api/orgs/wizard-dev/members/*", async (route) => {
+      if (route.request().method() !== "PATCH") return route.continue();
+      await route.fulfill({
+        status: 409,
+        json: {
+          code: "conflict",
+          message: "this is the workspace's last admin — promote someone else first",
+        },
+      });
+    });
     await login(page, USERS.superAdmin);
     await page.goto("/wizard-dev/settings/members");
     await expect(page.getByTestId("members-table")).toBeVisible();

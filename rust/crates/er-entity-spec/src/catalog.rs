@@ -74,6 +74,8 @@ pub enum SpecError {
 /// relation.
 #[derive(Debug, Clone, Default)]
 pub struct Catalog {
+    /// Namespace of this catalog when planning PostgreSQL statements.
+    erweb: bool,
     entities: Vec<Entity>,
     /// Each entity's YAML source text, by entity name, as read from disk.
     ///
@@ -113,6 +115,7 @@ impl Catalog {
             }
         }
         Ok(Self {
+            erweb: false,
             entities,
             sources: BTreeMap::new(),
         })
@@ -170,6 +173,27 @@ impl Catalog {
         let mut catalog = Self::from_entities(entities)?;
         catalog.sources = sources;
         Ok(catalog)
+    }
+
+    /// Load the query projections over the web schema. Drizzle still creates
+    /// these tables, so this catalog is only passed to the query planner and emitter.
+    ///
+    /// # Errors
+    /// Returns a specification error for an unreadable or malformed projection.
+    pub fn load_erweb_queries(root: &Path) -> Result<Self, SpecError> {
+        let mut catalog = Self::load_dir(root)?;
+        catalog.erweb = true;
+        Ok(catalog)
+    }
+
+    /// Namespace used to resolve a relation in this catalog's statements.
+    #[must_use]
+    pub fn qualifier(&self, store: Store) -> &'static str {
+        if self.erweb && store == Store::Postgres {
+            "erweb"
+        } else {
+            store.qualifier()
+        }
     }
 
     /// Every entity, in load order.

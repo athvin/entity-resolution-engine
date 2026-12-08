@@ -1,0 +1,12 @@
+kind: statement
+operation: read
+mode: full
+description: "Resolve the actor, the target, and whether another administrator can manage the workspace."
+params:
+  - { name: org, type: varchar }
+  - { name: actor, type: varchar }
+  - { name: target, type: varchar }
+returns:
+  - { name: actor_role, type: varchar }
+  - { name: target_role, type: varchar }
+  - { name: has_other_admin, type: boolean, nullable: false }

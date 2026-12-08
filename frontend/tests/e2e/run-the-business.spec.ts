@@ -33,6 +33,48 @@ async function login(page: Page, email: string): Promise<void> {
 }
 
 test.describe.serial("run the business", () => {
+  test("a workspace admin changes the role of an invited member and removes them", async ({
+    page,
+    browser,
+    isMobile,
+  }) => {
+    test.skip(isMobile, "one browser exercises the durable membership writes");
+    await login(page, "admin@acme.dev");
+    const workspace = org();
+    await page.goto(`/${workspace}/settings/members`);
+    const email = `membership-${String(Date.now())}@example.test`;
+    await page.getByTestId("invite-email").fill(email);
+    await page.getByTestId("invite-role").selectOption("viewer");
+    await page.getByTestId("invite-submit").click();
+    const link = await page.getByTestId("invite-link").locator("code").innerText();
+    const guest = await browser.newContext({ baseURL: new URL(page.url()).origin });
+    try {
+      const invite = await guest.newPage();
+      await invite.goto(new URL(link, page.url()).pathname);
+      await invite.getByTestId("invite-password").fill("a-very-long-password");
+      await invite.getByTestId("invite-accept").click();
+      await expect(invite).toHaveURL(/\/dashboard$/);
+    } finally {
+      await guest.close();
+    }
+    await page.reload();
+    const role = page.getByTestId(`member-role-${email}`);
+    const saved = page.waitForResponse(
+      (r) => r.request().method() === "PATCH" && r.url().includes("/members/"),
+    );
+    await role.selectOption("steward");
+    expect((await saved).status()).toBe(200);
+    await page.reload();
+    await expect(role).toHaveValue("steward");
+    const removed = page.waitForResponse(
+      (r) => r.request().method() === "DELETE" && r.url().includes("/members/"),
+    );
+    await page.getByRole("button", { name: `Remove ${email}` }).click();
+    expect((await removed).status()).toBe(200);
+    await page.reload();
+    await expect(role).toHaveCount(0);
+  });
+
   test("the operator suspends the tenant and the engine refuses work", async ({ page }) => {
     await login(page, "root@er.dev");
     await page.goto(`/admin/tenants/${org()}`);
