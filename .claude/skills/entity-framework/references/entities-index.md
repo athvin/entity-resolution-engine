@@ -18,8 +18,8 @@ Reading the table:
 
 - **Store** is which database the entity lives in. `duckdb` means the lake,
   `postgres` the control plane. A statement is planned against its own store
-  only.
-- **Key** is the primary key, which is `id` for every entity by convention.
+  only. An `erweb.` relation describes the columns Rust uses from an existing Drizzle table.
+- **Key** is the primary key. Schema-managed entities use `id`. Web projections retain the physical table’s key.
 - **Natural key** is the upsert identity: a MERGE's `ON` clause must match it
   exactly (E015), and those columns are immutable (E005).
 - **History** marks entities with a jsonb row-image companion table, written by
@@ -30,7 +30,7 @@ statements is read or written only through the engine's own stage SQL, not
 through a typed query function.
 
 <!-- BEGIN GENERATED: entities-index -->
-**81 entities, 424 declared statements.**
+**85 entities, 429 declared statements.**
 
 | Entity | Relation | Store | Key | Natural key | History |
 |---|---|---|---|---|---|
@@ -54,6 +54,10 @@ through a typed query function.
 | `entity_event` | `entity_events` | duckdb | `id` | `run_id, entity_id, event_type, details_hash` | — |
 | `entity_link` | `entity_links` | postgres | `id` | `dataset_id, parent_entity_id, child_entity_id, kind` | yes |
 | `entity_membership` | `entity_membership` | duckdb | `id` | `source_system, source_record_id` | — |
+| `audit` | `erweb.audit` | postgres | `id` | — | — |
+| `org_members` | `erweb.org_members` | postgres | `org, user_id` | — | — |
+| `sessions` | `erweb.sessions` | postgres | `id` | — | — |
+| `users` | `erweb.users` | postgres | `id` | — | — |
 | `fixup` | `fixups` | postgres | `id` | `name` | — |
 | `golden_lineage` | `golden_lineage` | duckdb | `id` | `entity_id, attribute` | — |
 | `golden_override` | `golden_overrides` | duckdb | `id` | `entity_id, attribute` | — |
@@ -140,6 +144,9 @@ Declared statements per entity and operation:
 | `entity_event` | 1 | 4 | 0 | 1 |
 | `entity_link` | 1 | 1 | 0 | 1 |
 | `entity_membership` | 0 | 10 | 1 | 1 |
+| `audit` | 1 | 0 | 0 | 0 |
+| `org_members` | 0 | 1 | 1 | 1 |
+| `sessions` | 0 | 1 | 0 | 0 |
 | `fixup` | 1 | 1 | 0 | 0 |
 | `golden_lineage` | 0 | 1 | 0 | 0 |
 | `golden_override` | 1 | 0 | 0 | 1 |
