@@ -17,7 +17,7 @@ than a convention.
 
 ## Static workspace pilot
 
-The Usage entry in `frontend/static/` reuses React controls. Vite builds its
+The Usage entry in `frontend/workspace/` reuses React controls. Vite builds its
 HTML, CSS and scripts. A separate cookie-authenticated router in
 `er-server/src/browser_api.rs` serves the compiled screen and reads the
 current workspace grant on each data request. The record allowance comes from

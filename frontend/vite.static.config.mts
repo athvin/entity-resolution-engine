@@ -8,7 +8,7 @@ import { defineConfig } from "vite";
 const here = (relative: string) => fileURLToPath(new URL(relative, import.meta.url));
 
 export default defineConfig({
-  root: here("./static"),
+  root: here("./workspace"),
   base: "/app-assets/",
   publicDir: false,
   plugins: [
@@ -36,10 +36,10 @@ export default defineConfig({
   ],
   resolve: {
     alias: {
-      "@/lib/api/workspace-prefix": here("./static/workspace-prefix.ts"),
+      "@/lib/api/workspace-prefix": here("./workspace/workspace-prefix.ts"),
       "@": here("./src"),
-      "next/link": here("./static/link.tsx"),
-      "next/navigation": here("./static/navigation.ts"),
+      "next/link": here("./workspace/link.tsx"),
+      "next/navigation": here("./workspace/navigation.ts"),
     },
   },
   build: { outDir: here("./out/workspace"), emptyOutDir: true },
