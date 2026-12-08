@@ -290,16 +290,22 @@ pub mod sessions {
             client: &impl ::tokio_postgres::GenericClient,
             token_hash: &str,
         ) -> ::std::result::Result<Vec<IdentityRow>, ::tokio_postgres::Error> {
-            const SQL: &str = "SELECT s.id AS session_id, s.user_id, u.email, u.display_name,
-       CAST(u.super_admin_source AS text) AS super_admin_source,
-       u.is_super_admin AND (u.super_admin_source IS DISTINCT FROM 'google_domain' OR s.absolute_expiry) AS super_admin,
-       CASE WHEN s.impersonation_expires_at > statement_timestamp() THEN s.impersonating_org END AS acting_org,
-       CASE WHEN s.impersonation_expires_at > statement_timestamp() THEN CAST(s.impersonated_role AS text) END AS acting_role,
-       s.impersonation_expires_at AS acting_expires_at
-FROM erweb.sessions AS s
-JOIN erweb.users AS u ON u.id = s.user_id
-WHERE s.token_hash = $1 AND s.expires_at > clock_timestamp() AND u.disabled_at IS NULL
-FOR SHARE OF s, u
+            const SQL: &str = "WITH locked AS MATERIALIZED (
+    SELECT s.id, s.user_id, u.email, u.display_name,
+           CAST(u.super_admin_source AS text) AS super_admin_source,
+           u.is_super_admin AND (u.super_admin_source IS DISTINCT FROM 'google_domain' OR s.absolute_expiry) AS super_admin,
+           s.impersonating_org, CAST(s.impersonated_role AS text) AS impersonated_role,
+           s.impersonation_expires_at, s.expires_at
+    FROM erweb.sessions AS s
+    JOIN erweb.users AS u ON u.id = s.user_id
+    WHERE s.token_hash = $1 AND u.disabled_at IS NULL
+    FOR SHARE OF s, u
+)
+SELECT id AS session_id, user_id, email, display_name, super_admin_source, super_admin,
+       CASE WHEN impersonation_expires_at > clock_timestamp() THEN impersonating_org END AS acting_org,
+       CASE WHEN impersonation_expires_at > clock_timestamp() THEN impersonated_role END AS acting_role,
+       impersonation_expires_at AS acting_expires_at
+FROM locked WHERE expires_at > clock_timestamp()
 ";
             let __span = ::er_span::sql_span(
                 ::er_span::Store::Control,
@@ -344,14 +350,17 @@ FOR SHARE OF s, u
 SET last_seen_at = clock_timestamp(),
     expires_at = CASE WHEN s.absolute_expiry THEN s.expires_at ELSE clock_timestamp() + interval '720 hours' END
 FROM (
-    SELECT candidate.id, candidate.expires_at FROM erweb.sessions AS candidate
-    JOIN erweb.users AS u ON u.id = candidate.user_id
-    WHERE candidate.token_hash = $1 AND u.disabled_at IS NULL
-      AND candidate.expires_at > clock_timestamp()
-      AND candidate.last_seen_at < clock_timestamp() - interval '1 hour'
-    FOR UPDATE OF candidate
+    WITH locked AS MATERIALIZED (
+        SELECT candidate.id, candidate.expires_at FROM erweb.sessions AS candidate
+        JOIN erweb.users AS u ON u.id = candidate.user_id
+        WHERE candidate.token_hash = $1 AND u.disabled_at IS NULL
+          AND candidate.expires_at > clock_timestamp()
+          AND candidate.last_seen_at < clock_timestamp() - interval '1 hour'
+        FOR UPDATE OF candidate
+    )
+    SELECT locked.id FROM locked WHERE locked.expires_at > clock_timestamp()
 ) AS due
-WHERE s.id = due.id AND due.expires_at > clock_timestamp()
+WHERE s.id = due.id
 ";
             let __span = ::er_span::sql_span(
                 ::er_span::Store::Control,

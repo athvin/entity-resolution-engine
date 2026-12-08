@@ -177,6 +177,55 @@ async fn session_read_waiting_for_a_logout_observes_the_revocation() {
     );
 }
 
+#[tokio::test]
+async fn expiry_is_checked_after_waiting_for_the_session_row() {
+    let Some(db) = common::fresh_db("web_deadline").await else {
+        return;
+    };
+    let mut client = pg::connect(db.dsn()).await.unwrap();
+    common::migrate_web_schema(&client).await;
+    let router = app(AppState::with_pg("test-operator".into(), db.dsn().into()));
+    let observer = pg::connect(db.dsn()).await.unwrap();
+    client.batch_execute("INSERT INTO erweb.users (id,email,display_name) VALUES ('member','member@example.test','Ada')").await.unwrap();
+    let fresh = hex::encode(Sha256::digest(b"fresh"));
+    let due = hex::encode(Sha256::digest(b"due"));
+    client
+        .execute(
+            "
+        INSERT INTO erweb.sessions (id,user_id,token_hash,last_seen_at,expires_at) VALUES
+        ('fresh','member',$1,now(),now()+interval '4 seconds'),
+        ('due','member',$2,now()-interval '2 hours',now()+interval '4 seconds')",
+            &[&fresh, &due],
+        )
+        .await
+        .unwrap();
+    let tx = client.transaction().await.unwrap();
+    tx.query("SELECT id FROM erweb.sessions FOR UPDATE", &[])
+        .await
+        .unwrap();
+    let release = async {
+        wait_for_database_locks(&observer, 2).await;
+        observer.query_one("SELECT pg_sleep(GREATEST(0, extract(epoch FROM max(expires_at) - clock_timestamp()))::double precision + 0.02) FROM erweb.sessions", &[]).await.unwrap();
+        tx.commit().await.unwrap();
+    };
+    let (fresh, due, ()) = tokio::join!(
+        session(&router, "GET", "fresh"),
+        session(&router, "GET", "due"),
+        release
+    );
+    assert_eq!(fresh.0, StatusCode::UNAUTHORIZED);
+    assert_eq!(due.0, StatusCode::UNAUTHORIZED);
+    let renewed: i64 = observer
+        .query_one(
+            "SELECT count(*) FROM erweb.sessions WHERE expires_at > clock_timestamp()",
+            &[],
+        )
+        .await
+        .unwrap()
+        .get(0);
+    assert_eq!(renewed, 0);
+}
+
 async fn wait_for_database_locks(observer: &tokio_postgres::Client, required: i64) {
     tokio::time::timeout(Duration::from_secs(15), async {
         loop {
