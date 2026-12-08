@@ -1,6 +1,6 @@
 import "server-only";
 import { createHash, randomBytes } from "node:crypto";
-import { and, eq, gte, isNotNull, isNull, sql } from "drizzle-orm";
+import { and, eq, gte, isNotNull, isNull } from "drizzle-orm";
 import { ulid } from "ulidx";
 
 import { db, schema, type Db } from "@/lib/db";
@@ -10,18 +10,8 @@ import { BffFailure } from "./proxy";
 
 import type { Membership } from "@/lib/auth/session";
 
-/**
- * Org membership management (design §2.2): list, invite, change role, remove.
- *
- * Two rules are load-bearing and live only here:
- *
- * * **An org never loses its last admin.** Demoting or removing the final
- *   admin would leave a workspace nobody can administer — including nobody who
- *   can invite a new admin — so both paths refuse.
- * * **Invite tokens are hashed at rest.** The raw token exists inside the
- *   emailed link and nowhere else, exactly as session tokens do.
- */
-
+/** Workspace roster, invitations and reset links. The Rust web API owns
+ * membership role changes and removals, including their audit records. */
 const INVITE_DAYS = 7;
 const RESET_HOURS = 1;
 
@@ -80,52 +70,6 @@ export async function listMembers(
     members: members.map((row) => ({ ...row, joined_at: row.joined_at.toISOString() })),
     invites: pending.map((row) => ({ ...row, expires_at: row.expires_at.toISOString() })),
   };
-}
-
-type MembershipWriter = Pick<Db, "select" | "update" | "delete">;
-
-async function withMembershipLock(
-  org: string,
-  change: (tx: MembershipWriter) => Promise<void>,
-): Promise<void> {
-  const database = await db();
-  await database.transaction(async (tx) => {
-    // Both colours use this transaction lock while ownership moves to Rust.
-    await tx.execute(
-      sql`select pg_advisory_xact_lock(hashtext('erweb.membership'), hashtext(${org}))`,
-    );
-    await change(tx);
-  });
-}
-
-async function adminCount(database: MembershipWriter, org: string): Promise<number> {
-  const rows = await database
-    .select({ count: sql<number>`count(*)::int` })
-    .from(schema.orgMembers)
-    .where(and(eq(schema.orgMembers.org, org), eq(schema.orgMembers.role, "admin")));
-  return rows[0]?.count ?? 0;
-}
-
-/** Refuse the change that would leave `org` with no administrator. */
-async function assertNotLastAdmin(
-  database: MembershipWriter,
-  org: string,
-  userId: string,
-): Promise<void> {
-  const rows = await database
-    .select({ role: schema.orgMembers.role })
-    .from(schema.orgMembers)
-    .where(and(eq(schema.orgMembers.org, org), eq(schema.orgMembers.userId, userId)))
-    .limit(1);
-  const current = rows[0];
-  if (!current) throw new BffFailure(404, "not_found", "not a member of this workspace");
-  if (current.role === "admin" && (await adminCount(database, org)) <= 1) {
-    throw new BffFailure(
-      409,
-      "conflict",
-      "this is the workspace's last admin — promote someone else first",
-    );
-  }
 }
 
 /** The link an invitee follows; the raw token never touches the database. */
@@ -189,29 +133,6 @@ export async function storePendingInvite(
     throw new BffFailure(409, "conflict", `${invite.email} is already a member of this workspace`);
   }
   await tx.insert(schema.invites).values(invite);
-}
-
-export async function changeRole(
-  org: string,
-  userId: string,
-  role: Membership["role"],
-): Promise<void> {
-  await withMembershipLock(org, async (tx) => {
-    if (role !== "admin") await assertNotLastAdmin(tx, org, userId);
-    await tx
-      .update(schema.orgMembers)
-      .set({ role })
-      .where(and(eq(schema.orgMembers.org, org), eq(schema.orgMembers.userId, userId)));
-  });
-}
-
-export async function removeMember(org: string, userId: string): Promise<void> {
-  await withMembershipLock(org, async (tx) => {
-    await assertNotLastAdmin(tx, org, userId);
-    await tx
-      .delete(schema.orgMembers)
-      .where(and(eq(schema.orgMembers.org, org), eq(schema.orgMembers.userId, userId)));
-  });
 }
 
 export interface InvitePreview {

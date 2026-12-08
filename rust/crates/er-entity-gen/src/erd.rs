@@ -24,6 +24,9 @@ pub enum ErdError {
     /// writes (snapshot format 7).
     #[error("parsing the drizzle snapshot")]
     Snapshot(#[from] serde_json::Error),
+    /// A Rust query projection no longer matches its physical Drizzle column.
+    #[error("web query projection disagrees with the Drizzle snapshot at {0}")]
+    Projection(String),
 }
 
 /// Render the ERD. `erweb_snapshot` is the latest drizzle snapshot's JSON
@@ -236,6 +239,43 @@ struct DrizzleCompositeKey {
 struct DrizzleEnum {
     name: String,
     values: Vec<String>,
+}
+
+/// Check the SQL planner's web projections against the schema that creates
+/// the tables. PostgreSQL enum values cross the Rust query boundary as text.
+///
+/// # Errors
+/// Returns an error when a projected column is missing or its type or
+/// nullability disagrees with the Drizzle snapshot.
+pub fn validate_erweb_projection(catalog: &Catalog, snapshot: &str) -> Result<(), ErdError> {
+    use er_entity_spec::ColumnType;
+
+    let snapshot: DrizzleSnapshot = serde_json::from_str(snapshot)?;
+    for entity in catalog.entities() {
+        let name = format!("erweb.{}", entity.relation);
+        let table = snapshot
+            .tables
+            .get(&name)
+            .ok_or_else(|| ErdError::Projection(name.clone()))?;
+        for col in &entity.columns {
+            let location = || ErdError::Projection(format!("{name}.{}", col.name));
+            let physical = table.columns.get(&col.name).ok_or_else(location)?;
+            let ty = match physical.col_type.as_str() {
+                "text" | "varchar" => ColumnType::Varchar,
+                "boolean" => ColumnType::Boolean,
+                "timestamp with time zone" => ColumnType::Timestamp,
+                "jsonb" => ColumnType::Json,
+                kind if snapshot.enums.contains_key(&format!("erweb.{kind}")) => {
+                    ColumnType::Varchar
+                }
+                _ => return Err(location()),
+            };
+            if ty != col.col_type || physical.not_null == col.nullable {
+                return Err(location());
+            }
+        }
+    }
+    Ok(())
 }
 
 fn erweb_section(snapshot: &str, out: &mut String) -> Result<(), ErdError> {
@@ -601,6 +641,54 @@ mod tests {
         assert!(
             erd.contains("org_role role \"in {admin, steward, viewer}\""),
             "{erd}"
+        );
+    }
+
+    #[test]
+    fn web_projections_reject_schema_drift() {
+        let entity = serde_norway::from_str(
+            r"
+kind: entity
+version: 1
+name: users
+relation: users
+description: Accounts
+key: [id]
+generate: { stores: [postgres], languages: [rust] }
+columns:
+  - { name: id, type: varchar, nullable: false, description: Account identifier }
+  - { name: super_admin_source, type: varchar, description: Grant source }
+",
+        )
+        .unwrap();
+        let catalog = Catalog::from_entities(vec![entity]).unwrap();
+        let mut snapshot = serde_json::json!({
+            "tables": { "erweb.users": {"name": "users", "columns": {
+                "id": {"name": "id", "type": "text", "notNull": true},
+                "disabled_at": {"name": "disabled_at", "type": "timestamp with time zone"},
+                "is_super_admin": {"name": "is_super_admin", "type": "boolean", "notNull": true},
+                "super_admin_source": {"name": "super_admin_source", "type": "super_admin_source"}
+            }}},
+            "enums": {"erweb.super_admin_source": {"name":"super_admin_source", "values":["manual","google_domain"]}}
+        });
+        validate_erweb_projection(&catalog, &snapshot.to_string()).expect("matching projection");
+        let id = &mut snapshot["tables"]["erweb.users"]["columns"]["id"];
+        id["notNull"] = false.into();
+        assert!(
+            matches!(validate_erweb_projection(&catalog, &snapshot.to_string()), Err(ErdError::Projection(name)) if name == "erweb.users.id")
+        );
+        let id = &mut snapshot["tables"]["erweb.users"]["columns"]["id"];
+        id["notNull"] = true.into();
+        id["type"] = "boolean".into();
+        assert!(
+            matches!(validate_erweb_projection(&catalog, &snapshot.to_string()), Err(ErdError::Projection(name)) if name == "erweb.users.id")
+        );
+        snapshot["tables"]["erweb.users"]["columns"]
+            .as_object_mut()
+            .unwrap()
+            .remove("id");
+        assert!(
+            matches!(validate_erweb_projection(&catalog, &snapshot.to_string()), Err(ErdError::Projection(name)) if name == "erweb.users.id")
         );
     }
 

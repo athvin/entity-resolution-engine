@@ -694,7 +694,9 @@ gen_entities_index() {
 	echo "|---|---|---|---|---|---|"
 	local f
 	for f in $(find entities -name entity.yaml | sort); do
-		awk '
+		local prefix=""
+		[[ $f != entities/erweb/* ]] || prefix="erweb."
+		awk -v prefix="$prefix" '
 			/^name:/        { sub(/^name: */, ""); name = $0 }
 			/^relation:/    { sub(/^relation: */, ""); rel = $0 }
 			/^key:/         { sub(/^key: */, ""); key = $0 }
@@ -705,7 +707,7 @@ gen_entities_index() {
 				gsub(/[\[\]"]/, "", key); gsub(/[\[\]"]/, "", nk); gsub(/[\[\]"]/, "", st)
 				nkcell = (nk == "") ? "—" : "`" nk "`"
 				hist = (hist == "true") ? "yes" : "—"
-				printf "| `%s` | `%s` | %s | `%s` | %s | %s |\n", name, rel, st, key, nkcell, hist
+				printf "| `%s` | `%s` | %s | `%s` | %s | %s |\n", name, prefix rel, st, key, nkcell, hist
 			}
 		' "$f"
 	done
