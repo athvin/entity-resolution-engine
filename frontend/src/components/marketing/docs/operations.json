@@ -2266,6 +2266,22 @@
     "response": null
   },
   {
+    "id": "post_orgs_by_org_datasets_by_ds_source_mapping",
+    "method": "POST",
+    "path": "/v1/orgs/{org}/datasets/{ds}/source-mapping",
+    "role": "steward",
+    "params": ["org", "ds"],
+    "body": {
+      "type": "object",
+      "properties": { "columns": { "type": "array", "items": { "type": "string" } } },
+      "required": ["columns"],
+      "additionalProperties": false
+    },
+    "needs_body": false,
+    "summary": "propose a mapping from header names for this dataset's entity type",
+    "response": null
+  },
+  {
     "id": "post_orgs_by_org_datasets_by_ds_survivorship_preview",
     "method": "POST",
     "path": "/v1/orgs/{org}/datasets/{ds}/survivorship/preview",
