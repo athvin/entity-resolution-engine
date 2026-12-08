@@ -24,6 +24,8 @@ pub struct ConfigVersion {
     pub tier: Option<String>,
     /// Principal that created the version.
     pub created_by: String,
+    /// Digest of the actor and ordered source draft request including its base version. Identical retries recover their first version.
+    pub source_draft_fingerprint: Option<String>,
     /// When the version was created.
     pub created_at: ::chrono::DateTime<::chrono::Utc>,
     /// When the version was published, if it has been.
@@ -104,6 +106,7 @@ impl ConfigVersion {
             "state",
             "tier",
             "created_by",
+            "source_draft_fingerprint",
             "created_at",
             "published_at",
             "updated_at",
@@ -113,7 +116,7 @@ impl ConfigVersion {
 
 pub mod create {
     //! @generated query functions for this entity + operation.
-    /// Insert a new draft config version, allocating max(version)+1 atomically in the insert; the (org, version) PK rejects a concurrent duplicate.
+    /// Allocate the next draft version in the dataset. A concurrent allocation of that version returns no row so the caller can repeat with a fresh snapshot.
     pub async fn draft(
         client: &impl ::tokio_postgres::GenericClient,
         id: &str,
@@ -122,10 +125,12 @@ pub mod create {
         yaml: &str,
         config_hash: &str,
         created_by: &str,
+        source_draft_fingerprint: Option<&str>,
     ) -> ::std::result::Result<Vec<super::ConfigVersion>, ::tokio_postgres::Error> {
-        const SQL: &str = "INSERT INTO public.config_versions (id, org_id, dataset_id, version, yaml, config_hash, created_by)
-SELECT $1, $2, $3, coalesce(max(version), 0) + 1, $4, $5, $6
+        const SQL: &str = "INSERT INTO public.config_versions (id, org_id, dataset_id, version, yaml, config_hash, created_by, source_draft_fingerprint)
+SELECT $1, $2, $3, coalesce(max(version), 0) + 1, $4, $5, $6, $7
 FROM public.config_versions WHERE dataset_id = $3
+ON CONFLICT (dataset_id, version) DO NOTHING
 RETURNING
   id,
   org_id,
@@ -136,6 +141,7 @@ RETURNING
   state,
   tier,
   created_by,
+  source_draft_fingerprint,
   created_at,
   published_at,
   updated_at
@@ -152,7 +158,15 @@ RETURNING
             &__span,
             client.query(
                 SQL,
-                &[&id, &org_id, &dataset_id, &yaml, &config_hash, &created_by],
+                &[
+                    &id,
+                    &org_id,
+                    &dataset_id,
+                    &yaml,
+                    &config_hash,
+                    &created_by,
+                    &source_draft_fingerprint,
+                ],
             ),
         )
         .await;
@@ -171,6 +185,7 @@ RETURNING
                 state: row.get("state"),
                 tier: row.get("tier"),
                 created_by: row.get("created_by"),
+                source_draft_fingerprint: row.get("source_draft_fingerprint"),
                 created_at: row.get("created_at"),
                 published_at: row.get("published_at"),
                 updated_at: row.get("updated_at"),
@@ -181,6 +196,62 @@ RETURNING
 
 pub mod read {
     //! @generated query functions for this entity + operation.
+    /// Recover a previously accepted source draft in the same dataset.
+    pub async fn by_source_draft_fingerprint(
+        client: &impl ::tokio_postgres::GenericClient,
+        dataset_id: &str,
+        fingerprint: &str,
+    ) -> ::std::result::Result<Vec<super::ConfigVersion>, ::tokio_postgres::Error> {
+        const SQL: &str = "SELECT
+  id,
+  org_id,
+  dataset_id,
+  version,
+  yaml,
+  config_hash,
+  state,
+  tier,
+  created_by,
+  source_draft_fingerprint,
+  created_at,
+  published_at,
+  updated_at
+FROM public.config_versions
+WHERE dataset_id = $1 AND source_draft_fingerprint = $2
+";
+        let __span = ::er_span::sql_span(
+            ::er_span::Store::Control,
+            "config_version",
+            "read",
+            "by_source_draft_fingerprint",
+            "config_versions",
+            SQL,
+        );
+        let __result =
+            ::er_span::instrument(&__span, client.query(SQL, &[&dataset_id, &fingerprint])).await;
+        let __entered = __span.enter();
+        let rows = ::er_span::check(&__span, __result)?;
+        ::er_span::rows(&__span, rows.len() as u64);
+        Ok(rows
+            .iter()
+            .map(|row| super::ConfigVersion {
+                id: row.get("id"),
+                org_id: row.get("org_id"),
+                dataset_id: row.get("dataset_id"),
+                version: row.get("version"),
+                yaml: row.get("yaml"),
+                config_hash: row.get("config_hash"),
+                state: row.get("state"),
+                tier: row.get("tier"),
+                created_by: row.get("created_by"),
+                source_draft_fingerprint: row.get("source_draft_fingerprint"),
+                created_at: row.get("created_at"),
+                published_at: row.get("published_at"),
+                updated_at: row.get("updated_at"),
+            })
+            .collect())
+    }
+
     /// One config version with its yaml body.
     pub async fn by_version(
         client: &impl ::tokio_postgres::GenericClient,
@@ -197,6 +268,7 @@ pub mod read {
   state,
   tier,
   created_by,
+  source_draft_fingerprint,
   created_at,
   published_at,
   updated_at
@@ -228,6 +300,7 @@ WHERE dataset_id = $1 AND version = $2
                 state: row.get("state"),
                 tier: row.get("tier"),
                 created_by: row.get("created_by"),
+                source_draft_fingerprint: row.get("source_draft_fingerprint"),
                 created_at: row.get("created_at"),
                 published_at: row.get("published_at"),
                 updated_at: row.get("updated_at"),
@@ -250,6 +323,7 @@ WHERE dataset_id = $1 AND version = $2
   state,
   tier,
   created_by,
+  source_draft_fingerprint,
   created_at,
   published_at,
   updated_at
@@ -281,6 +355,7 @@ ORDER BY version DESC
                 state: row.get("state"),
                 tier: row.get("tier"),
                 created_by: row.get("created_by"),
+                source_draft_fingerprint: row.get("source_draft_fingerprint"),
                 created_at: row.get("created_at"),
                 published_at: row.get("published_at"),
                 updated_at: row.get("updated_at"),

@@ -1,7 +1,7 @@
 kind: statement
 operation: create
 mode: partial
-description: "Insert a new draft config version, allocating max(version)+1 atomically in the insert; the (org, version) PK rejects a concurrent duplicate."
+description: "Allocate the next draft version in the dataset. A concurrent allocation of that version returns no row so the caller can repeat with a fresh snapshot."
 params:
   - { name: id, type: varchar }
   - { name: org_id, type: varchar }
@@ -9,4 +9,5 @@ params:
   - { name: yaml, type: varchar }
   - { name: config_hash, type: varchar }
   - { name: created_by, type: varchar }
+  - { name: source_draft_fingerprint, type: varchar, nullable: true }
 returns: entity

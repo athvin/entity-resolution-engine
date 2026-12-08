@@ -82,6 +82,7 @@ pub mod sf_apply;
 pub mod sf_oauth;
 pub mod shutdown;
 pub mod source_analysis;
+mod source_draft;
 pub mod survivorship_suggest;
 pub mod taskpg;
 pub mod telemetry;
@@ -2819,6 +2820,54 @@ fn config_invalid(e: &er_config::ConfigError) -> (StatusCode, Json<Value>) {
         StatusCode::UNPROCESSABLE_ENTITY,
         Json(json!({ "detail": format!("config error: {e}") })),
     )
+}
+
+/// Ordered source attribute and original header used on both sides of the mapping workflow.
+#[derive(Debug, Deserialize, Serialize, utoipa::ToSchema)]
+struct SourceColumnMapping {
+    attribute: String,
+    column: String,
+}
+
+/// A CSV source edit against the active configuration the customer reviewed.
+#[derive(Deserialize, Serialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+struct SourceDraftIn {
+    /// Version active when this source was edited.
+    base_version: i64,
+    name: String,
+    priority_rank: i64,
+    record_id_column: String,
+    updated_at_column: String,
+    date_format: String,
+    /// Canonical attribute and input header in ingest declaration order.
+    mappings: Vec<SourceColumnMapping>,
+}
+
+/// Admin+: save a source mapping as a config draft against its reviewed active version
+/// (`POST /v1/orgs/{org}/datasets/{ds}/source-drafts`).
+async fn save_source_draft(
+    principal: Principal,
+    State(state): State<AppState>,
+    Path((org, ds)): Path<(String, String)>,
+    Json(body): Json<SourceDraftIn>,
+) -> impl IntoResponse {
+    if let Err(e) = guard(&principal, &org, Role::Admin) {
+        return e.into_response();
+    }
+    match source_draft::persist(&principal, &state, &org, &ds, &body).await {
+        Ok((status, version, config_hash)) => (
+            status,
+            Json(ConfigDraftCreated {
+                org,
+                version,
+                config_hash,
+                state: "draft",
+            }),
+        )
+            .into_response(),
+        Err(error) => *error,
+    }
 }
 
 /// Admin+: create a draft config version (`POST /v1/orgs/{org}/datasets/{ds}/config/versions`).
@@ -11831,6 +11880,13 @@ pub(crate) async fn org_active_config(
     load_config_str(&yaml).map_err(|e| Box::new(config_invalid(&e).into_response()))
 }
 
+fn valid_source_segment(source: &str) -> bool {
+    !source.is_empty()
+        && source
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+}
+
 /// The checks every delivery shares, whatever shape it arrived in: the org
 /// exists and is active, the source is declared in the ACTIVE config, and the
 /// org has a `drop_root` to land into (created if absent).
@@ -11884,10 +11940,7 @@ pub(crate) async fn delivery_preconditions(
     };
     // The source is a key of the active config, so it cannot traverse; assert it
     // anyway, because this value becomes a path segment.
-    if !source
-        .chars()
-        .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
-    {
+    if !valid_source_segment(source) {
         return Err(Refusal::new(
             StatusCode::UNPROCESSABLE_ENTITY,
             format!("source '{source}' is not a valid path segment"),
@@ -23886,6 +23939,10 @@ fn build_routes(state: AppState) -> Router {
         .route(
             "/v1/orgs/{org}/datasets/{ds}/models/{name}/versions/{version}/activate",
             post(activate_model_version),
+        )
+        .route(
+            "/v1/orgs/{org}/datasets/{ds}/source-drafts",
+            post(save_source_draft),
         )
         .route(
             "/v1/orgs/{org}/datasets/{ds}/config/versions",

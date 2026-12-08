@@ -3,6 +3,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { bffFetch } from "@/lib/api/client";
+import type { components } from "@/lib/api/schema";
 import { parseConfig, type Thresholds } from "@/lib/domain/config";
 import { queryKeys } from "./keys";
 
@@ -107,6 +108,19 @@ export function useCreateDraft(org: string, ds: string) {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ yaml }),
+      }),
+    onSettled: () => void queryClient.invalidateQueries({ queryKey: configKey(org, ds) }),
+  });
+}
+
+export function useSaveSourceDraft(org: string, ds: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (source: components["schemas"]["SourceDraftIn"]) =>
+      bffFetch<components["schemas"]["ConfigDraftCreated"]>(`/api/orgs/${org}/datasets/${ds}/sources/drafts`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(source),
       }),
     onSettled: () => void queryClient.invalidateQueries({ queryKey: configKey(org, ds) }),
   });

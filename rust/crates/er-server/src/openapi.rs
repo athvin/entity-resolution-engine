@@ -144,6 +144,8 @@ pub struct ApiDoc;
     crate::ConfigVersionView,
     crate::ConfigVersionItem,
     crate::ConfigDraftCreated,
+    crate::SourceColumnMapping,
+    crate::SourceDraftIn,
     crate::ConfigValidation,
     crate::SourceFinding,
     crate::SurvivorshipPreview,

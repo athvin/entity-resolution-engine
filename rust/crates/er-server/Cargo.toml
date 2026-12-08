@@ -158,6 +158,7 @@ serde_norway.workspace = true
 aws-sdk-bedrockruntime = { version = "1.158.0", default-features = false, features = ["rt-tokio", "behavior-version-latest"] }
 deadpool = { version = "0.13.1", default-features = false, features = ["managed", "rt_tokio_1"] }
 argon2 = "0.6.0"
+yaml-edit = { version = "0.3.6", default-features = false }
 
 [lints]
 workspace = true
