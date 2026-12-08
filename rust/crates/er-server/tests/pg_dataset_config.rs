@@ -934,4 +934,93 @@ async fn check_activation(
         StatusCode::CONFLICT
     );
     assert_eq!(count().await, before + 3);
+    check_activation_order(router, db, admin, base, &receipt).await;
+}
+
+/// A later settings change must wait even when the earlier rebuild is sleeping
+/// on backoff. Every attempt of the earlier sample reads its accepted version.
+async fn check_activation_order(
+    router: &axum::Router,
+    db: &tokio_postgres::Client,
+    admin: &str,
+    base: &str,
+    receipt: &Value,
+) {
+    let earlier = receipt["config_version"].as_i64().unwrap();
+    let active = call(
+        router,
+        "GET",
+        &format!("{base}/config/versions/{earlier}"),
+        admin,
+        None,
+    )
+    .await
+    .1;
+    let yaml = active["yaml"].as_str().unwrap();
+    let replacement = yaml.replace("auto_merge: 0.95", "auto_merge: 0.96");
+    assert_ne!(yaml, replacement);
+    assert_eq!(
+        er_config::load_config_str(yaml).unwrap().sources,
+        er_config::load_config_str(&replacement).unwrap().sources
+    );
+    let (_, later) = draft_and_publish(router, admin, base, &replacement).await;
+    let after = later["jobs_enqueued"]
+        .as_array()
+        .unwrap()
+        .last()
+        .unwrap()
+        .as_str()
+        .unwrap();
+    let train = receipt["train_job_id"].as_str().unwrap();
+    let rebuild = receipt["rebuild_job_id"].as_str().unwrap();
+    let sample = receipt["sample_job_id"].as_str().unwrap();
+    let owner = db
+        .query_one(
+            "SELECT org_id, dataset_id FROM public.jobs WHERE id=$1",
+            &[&sample],
+        )
+        .await
+        .unwrap();
+    let org_id: String = owner.get(0);
+    let ds_id: String = owner.get(1);
+    let snapshot =
+        er_entities::source_activation::read::config_for_job(db, &org_id, &ds_id, sample)
+            .await
+            .unwrap();
+    assert_eq!(snapshot[0].yaml, yaml);
+    // Finish setup work from the preceding phases in this isolated database.
+    let group = vec![
+        train.to_owned(),
+        rebuild.to_owned(),
+        sample.to_owned(),
+        after.to_owned(),
+    ];
+    db.execute(
+        "UPDATE public.jobs SET state='succeeded' WHERE NOT(id=ANY($1))",
+        &[&group],
+    )
+    .await
+    .unwrap();
+    assert_eq!(pg::claim(db, 1).await.unwrap().unwrap().id, train);
+    pg::mark(db, train, "succeeded").await.unwrap();
+    db.execute(
+        "UPDATE public.jobs SET not_before=now() + interval '1 hour' WHERE id=$1",
+        &[&rebuild],
+    )
+    .await
+    .unwrap();
+    assert!(
+        pg::claim(db, 1).await.unwrap().is_none(),
+        "the sample or later publication overtook the delayed rebuild"
+    );
+    db.execute(
+        "UPDATE public.jobs SET not_before=NULL WHERE id=$1",
+        &[&rebuild],
+    )
+    .await
+    .unwrap();
+    for expected in [rebuild, sample, after] {
+        assert_eq!(pg::claim(db, 1).await.unwrap().unwrap().id, expected);
+        pg::mark(db, expected, "succeeded").await.unwrap();
+    }
 }
