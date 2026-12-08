@@ -24,9 +24,9 @@ export default function TermsPage() {
   return (
     <Page testId="page-legal-terms" crumb={{ path: "/legal/terms", label: "Terms of service" }}>
       <PageIntro
-        eyebrow="Legal · Last updated 5 December 2026"
+        eyebrow="Legal · Last updated 8 December 2026"
         title="Terms of service"
-        lead="These terms apply when you or your organisation use DupeZero. If your organisation has signed a separate agreement with us, that agreement applies where it differs from these terms."
+        lead="These terms are between DupeZero, the service provider, and you or the organisation you represent. If your organisation has signed a separate agreement with us, that agreement applies where it differs from these terms."
       />
 
       <Section id="accounts" title="Accounts">
@@ -73,16 +73,16 @@ export default function TermsPage() {
 
       <Section id="fees" title="Fees">
         <p className="page-section-intro">
-          Our published tiers use the total number of records connected across systems. Your order
-          sets your fees and subscription term. See our{" "}
+          Creating an account is free. DupeZero does not currently accept payments through this
+          website. You can compare paid plans by total connected records on our{" "}
           <Link href="/pricing" className="story-text-link">
             pricing page
           </Link>{" "}
-          and our{" "}
+          and read our{" "}
           <Link href="/legal/refunds" className="story-text-link">
             refund policy
           </Link>
-          .
+          . If you sign a separate order, it sets your fees and subscription term.
         </p>
       </Section>
 

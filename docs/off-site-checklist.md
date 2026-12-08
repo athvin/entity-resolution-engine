@@ -2,18 +2,18 @@
 
 Search rankings and AI answers draw heavily on what other reputable sites say
 about a product, not only on its own pages. None of this can be done in code.
-Nothing here has been done yet; each item is for you to do or decide.
+Use this checklist to record confirmed details and outstanding work.
 
 ## 1. One set of company details, everywhere
 
 Decide these once and use them identically on every profile below:
 
-- [ ] Company name: **DupeZero** (same spelling and capitalisation everywhere)
+- [x] Legal and public company name: **DupeZero**
 - [ ] One-sentence description, matching the site's product definition
 - [ ] Website: `https://dupezero.com` (no `www`, no trailing path)
 - [ ] Logo: the files in `frontend/public/brand/`
-- [ ] Contact address: [TODO: a real, monitored address; `sales@dupezero.com` is a site placeholder]
-- [ ] Legal entity name and location: [TODO: owner to supply]
+- [x] Public privacy contact: `info@dupezero.com`
+- [ ] Confirm the registration jurisdiction, publishable mailing address and markets served for the legal review in #1753.
 - [ ] Pricing summary: "priced only on total records across every connected system"
 
 ## 2. Marketplace and review profiles
