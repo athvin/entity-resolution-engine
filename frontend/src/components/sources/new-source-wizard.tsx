@@ -19,16 +19,14 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Input } from "@/components/ui/input";
 import { PageHeader } from "@/components/ui/page-header";
 import { BffRequestError, bffFetch } from "@/lib/api/client";
+import type { components } from "@/lib/api/schema";
 import type { JobRow } from "@/lib/query/hooks";
 import { queryKeys } from "@/lib/query/keys";
 import { addSourceBlock } from "@/lib/domain/config";
 import {
   canonicalAttributes,
   parseCsv,
-  profileCsv,
-  suggestIdColumn,
-  suggestMapping,
-  suggestUpdatedAtColumn,
+  profileRows,
   type CanonicalAttribute,
   type ColumnProfile,
 } from "@/lib/domain/csv-profile";
@@ -109,7 +107,7 @@ interface WizardState {
   file: File | null;
   columns: ColumnProfile[];
   rowCount: number;
-  /** F2: the same 200 rows `profileCsv` sampled, for the row-level checks. */
+  /** F2: the same 200 rows `profileRows` sampled, for the row-level checks. */
   sampledRows: string[][];
   header: string[];
   name: string;
@@ -117,7 +115,7 @@ interface WizardState {
   idColumn: string;
   updatedAtColumn: string;
   dateFormat: string;
-  priorityRank: number;
+  rankOverride: number | null;
 }
 
 function describeError(cause: unknown, fallback: string): string {
@@ -142,13 +140,15 @@ export function NewSourceWizard({ org }: { org: string }) {
   const queryClient = useQueryClient();
   const activeConfig = useActiveConfig(org, ds);
   const entityType = useOrgEntityType(org, ds);
-  const canonical = canonicalAttributes(entityType);
+  const [proposalType, setProposalType] = useState<"person" | "account" | null>(null);
+  const canonical = canonicalAttributes(proposalType ?? entityType);
+  const selection = useRef(0);
+  const [readingHeader, setReadingHeader] = useState(false);
   const sources = useSources(org, ds);
   const createDraft = useCreateDraft(org, ds);
   const publish = usePublish(org, ds);
   const importFile = useImportFile(org, ds);
   const [step, setStep] = useState(0);
-  const [rankTouched, setRankTouched] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [draftVersion, setDraftVersion] = useState<number | null>(null);
   // #1614: the analysis' answers land in `state` like any other suggestion;
@@ -162,8 +162,8 @@ export function NewSourceWizard({ org }: { org: string }) {
     key?: string | undefined;
     updated?: string | undefined;
   }>({});
-  const [idTouched, setIdTouched] = useState(false);
-  const [updatedTouched, setUpdatedTouched] = useState(false);
+  const idTouched = useRef(false);
+  const updatedTouched = useRef(false);
   const [activation, setActivation] = useState<Activation | null>(null);
   // The sample's run, once its upload is accepted. The activation card is
   // renamed after it and the run is marked as opening (`openRun`) before the
@@ -202,7 +202,7 @@ export function NewSourceWizard({ org }: { org: string }) {
     idColumn: "",
     updatedAtColumn: "",
     dateFormat: "%Y-%m-%d",
-    priorityRank: 99,
+    rankOverride: null,
   });
 
   const existingNames = useMemo(
@@ -223,6 +223,8 @@ export function NewSourceWizard({ org }: { org: string }) {
     while (usedRanks.has(rank)) rank += 1;
     return rank;
   }, [usedRanks]);
+  // A suggestion request can finish after the sources list has changed.
+  const priorityRank = state.rankOverride ?? nextFreeRank;
   const columnNames = state.columns.map((column) => column.name);
   // F2. Recomputed as the mapping changes, so a column mapped to the wrong
   // place is reported the moment it is chosen rather than at upload.
@@ -236,18 +238,6 @@ export function NewSourceWizard({ org }: { org: string }) {
   });
   const blocked = hasBlocker(findings);
 
-  // The sources query may resolve after the file was picked; keep the default
-  // rank collision-free until the user takes it over.
-  useEffect(() => {
-    if (!rankTouched) {
-      setState((current) =>
-        current.priorityRank === nextFreeRank
-          ? current
-          : { ...current, priorityRank: nextFreeRank },
-      );
-    }
-  }, [nextFreeRank, rankTouched]);
-
   /**
    * Analyse the sample (#1614): its record key, change time, the attributes
    * the name table left unmapped, whether its rows fit the dataset's grain,
@@ -259,11 +249,13 @@ export function NewSourceWizard({ org }: { org: string }) {
    * nothing they already chose is overwritten.
    */
   function analyseSample() {
+    const fileSelection = selection.current;
     setAiNote(null);
     analyse.mutate(
       { sample: sampleOf(state.header, state.sampledRows) },
       {
         onSuccess: (result) => {
+          if (fileSelection !== selection.current) return;
           setAnalysis(result);
           const fresh = result.mappings.filter(
             (suggestion) =>
@@ -283,9 +275,9 @@ export function NewSourceWizard({ org }: { org: string }) {
             return {
               ...current,
               mapping,
-              idColumn: key && !idTouched ? key.column : current.idColumn,
+              idColumn: key && !idTouched.current ? key.column : current.idColumn,
               updatedAtColumn:
-                updated && !updatedTouched ? updated.column : current.updatedAtColumn,
+                updated && !updatedTouched.current ? updated.column : current.updatedAtColumn,
             };
           });
           setAiReasons((current) => {
@@ -294,8 +286,10 @@ export function NewSourceWizard({ org }: { org: string }) {
             return next;
           });
           setIdentityReasons({
-            ...(key && !idTouched ? { key: `${key.reason} (${sure(key.confidence)})` } : {}),
-            ...(updated && !updatedTouched
+            ...(key && !idTouched.current
+              ? { key: `${key.reason} (${sure(key.confidence)})` }
+              : {}),
+            ...(updated && !updatedTouched.current
               ? { updated: `${updated.reason} (${sure(updated.confidence)})` }
               : {}),
           });
@@ -310,6 +304,7 @@ export function NewSourceWizard({ org }: { org: string }) {
           }
         },
         onError: (error) => {
+          if (fileSelection !== selection.current) return;
           setAiNote(
             error instanceof BffRequestError ? error.message : "could not analyse the sample",
           );
@@ -328,30 +323,68 @@ export function NewSourceWizard({ org }: { org: string }) {
   async function loadSample() {
     setError(null);
     setLoadingSample(true);
+    const chosen = ++selection.current;
+    setReadingHeader(false);
     try {
       const response = await fetch(SAMPLE_PATHS[entityType]);
       if (!response.ok) throw new Error(String(response.status));
       const text = await response.text();
-      await onFile(new File([text], `${SAMPLE_SOURCE_NAME}.csv`, { type: "text/csv" }));
+      if (chosen === selection.current)
+        await onFile(new File([text], `${SAMPLE_SOURCE_NAME}.csv`, { type: "text/csv" }), chosen);
     } catch {
-      setError("the sample file did not load — try again, or upload a CSV of your own");
+      if (chosen === selection.current)
+        setError("the sample file did not load — try again, or upload a CSV of your own");
     } finally {
       setLoadingSample(false);
     }
   }
 
-  async function onFile(file: File) {
+  async function onFile(file: File, chosen: number) {
     setError(null);
-    const text = await file.text();
-    const { columns, rowCount } = profileCsv(text);
-    // F2 needs the rows themselves for the duplicate-id check; `profileCsv`
-    // samples the same 200, so this adds no parse cost.
+    setReadingHeader(true);
+    let text: string;
+    try {
+      text = await file.text();
+    } catch {
+      if (chosen === selection.current) {
+        setReadingHeader(false);
+        setError("This file could not be read. Choose it again.");
+      }
+      return;
+    }
+    if (chosen !== selection.current) return;
     const sampled = parseCsv(text);
+    const { columns, rowCount } = profileRows(sampled);
     if (columns.length === 0) {
+      setReadingHeader(false);
       setError("that file has no header row — a CSV with column names is required");
       return;
     }
-    const names = columns.map((column) => column.name);
+    let proposal: components["schemas"]["SourceMappingProposal"] | null = null;
+    try {
+      proposal = await bffFetch(`/api/orgs/${org}/datasets/${ds}/sources/mapping`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ columns: columns.map((column) => column.name) }),
+        signal: AbortSignal.timeout(5000),
+      });
+    } catch {
+      if (chosen === selection.current)
+        setError("Column suggestions are unavailable. You can still map this file by hand.");
+    }
+    if (chosen !== selection.current) return;
+    setReadingHeader(false);
+    setProposalType(
+      proposal?.entity_type === "account" || proposal?.entity_type === "person"
+        ? proposal.entity_type
+        : null,
+    );
+    setAnalysis(null);
+    setAiNote(null);
+    setAiReasons({});
+    setIdentityReasons({});
+    idTouched.current = false;
+    updatedTouched.current = false;
     setState((current) => ({
       ...current,
       fileName: file.name,
@@ -364,10 +397,12 @@ export function NewSourceWizard({ org }: { org: string }) {
         .replace(/\.csv$/i, "")
         .replaceAll(/[^a-z0-9_]/gi, "_")
         .toLowerCase(),
-      mapping: suggestMapping(names, entityType),
-      idColumn: suggestIdColumn(names) ?? "",
-      updatedAtColumn: suggestUpdatedAtColumn(names) ?? "",
-      priorityRank: nextFreeRank,
+      mapping: Object.fromEntries(
+        (proposal?.mappings ?? []).map(({ attribute, column }) => [attribute, column]),
+      ),
+      idColumn: proposal?.record_id_column ?? "",
+      updatedAtColumn: proposal?.updated_at_column ?? "",
+      rankOverride: null,
     }));
     setStep(1);
   }
@@ -379,7 +414,7 @@ export function NewSourceWizard({ org }: { org: string }) {
     }
     return {
       adapter: "csv",
-      priority_rank: state.priorityRank,
+      priority_rank: priorityRank,
       record_id_column: state.idColumn,
       updated_at_column: state.updatedAtColumn,
       date_format: state.dateFormat,
@@ -719,7 +754,8 @@ export function NewSourceWizard({ org }: { org: string }) {
             <FileUp className="text-muted-foreground size-8" />
             <p className="text-sm font-medium">Upload a sample of the new source</p>
             <p className="text-muted-foreground text-sm">
-              Profiled entirely in your browser — the file itself is not uploaded at this step.
+              Your workspace uses the column names to suggest a mapping. Sample rows stay in your
+              browser.
             </p>
             <input
               type="file"
@@ -730,10 +766,11 @@ export function NewSourceWizard({ org }: { org: string }) {
               data-testid="wizard-file"
               onChange={(event) => {
                 const file = event.target.files?.item(0);
-                if (file) void onFile(file);
+                if (file) void onFile(file, ++selection.current);
               }}
               className="text-sm"
             />
+            {readingHeader && <p role="status">Reading column names…</p>}
             {offerSample && (
               <Button
                 variant="outline"
@@ -930,7 +967,7 @@ export function NewSourceWizard({ org }: { org: string }) {
                 value={state.idColumn}
                 data-testid="wizard-id-column"
                 onChange={(event) => {
-                  setIdTouched(true);
+                  idTouched.current = true;
                   setIdentityReasons((current) => ({ ...current, key: undefined }));
                   setState((current) => ({ ...current, idColumn: event.target.value }));
                 }}
@@ -955,7 +992,7 @@ export function NewSourceWizard({ org }: { org: string }) {
                 value={state.updatedAtColumn}
                 data-testid="wizard-updated-column"
                 onChange={(event) => {
-                  setUpdatedTouched(true);
+                  updatedTouched.current = true;
                   setIdentityReasons((current) => ({ ...current, updated: undefined }));
                   setState((current) => ({ ...current, updatedAtColumn: event.target.value }));
                 }}
@@ -979,19 +1016,19 @@ export function NewSourceWizard({ org }: { org: string }) {
               <Input
                 type="number"
                 min={1}
-                value={state.priorityRank}
+                value={priorityRank}
                 data-testid="wizard-priority"
                 onChange={(event) => {
-                  setRankTouched(true);
+                  const rankOverride = Number(event.target.value);
                   setState((current) => ({
                     ...current,
-                    priorityRank: Number(event.target.value),
+                    rankOverride,
                   }));
                 }}
               />
-              {usedRanks.has(state.priorityRank) && (
+              {usedRanks.has(priorityRank) && (
                 <span className="text-negative text-xs">
-                  rank {state.priorityRank} is taken — ranks must be unique across sources
+                  rank {priorityRank} is taken — ranks must be unique across sources
                 </span>
               )}
               <span className="text-muted-foreground text-xs">
@@ -1017,7 +1054,7 @@ export function NewSourceWizard({ org }: { org: string }) {
           </CardHeader>
           <CardContent className="p-4 pt-2">
             <pre className="bg-muted max-h-72 overflow-auto rounded-md p-3 font-mono text-xs">
-              {`sources:\n  ${state.name}:\n    adapter: csv\n    priority_rank: ${String(state.priorityRank)}\n    record_id_column: ${state.idColumn}\n    updated_at_column: ${state.updatedAtColumn}\n    date_format: "${state.dateFormat}"\n    columns:\n${Object.entries(
+              {`sources:\n  ${state.name}:\n    adapter: csv\n    priority_rank: ${String(priorityRank)}\n    record_id_column: ${state.idColumn}\n    updated_at_column: ${state.updatedAtColumn}\n    date_format: "${state.dateFormat}"\n    columns:\n${Object.entries(
                 state.mapping,
               )
                 .filter(([, column]) => column)
@@ -1047,7 +1084,7 @@ export function NewSourceWizard({ org }: { org: string }) {
                 (!state.name ||
                   !state.idColumn ||
                   !state.updatedAtColumn ||
-                  usedRanks.has(state.priorityRank) ||
+                  usedRanks.has(priorityRank) ||
                   existingNames.has(state.name) ||
                   // F2: a blocker means ingestion would fail or silently
                   // corrupt — a duplicate record id collapses two rows into

@@ -5,10 +5,7 @@ import {
   CANONICAL_ATTRIBUTES,
   canonicalAttributes,
   parseCsv,
-  profileCsv,
-  suggestIdColumn,
-  suggestMapping,
-  suggestUpdatedAtColumn,
+  profileRows,
 } from "@/lib/domain/csv-profile";
 
 const CSV = `erp_id,fname,lname,email_address,zip,last_modified
@@ -25,30 +22,13 @@ describe("csv parsing", () => {
   });
 
   it("profiles fill rates and samples", () => {
-    const { columns, rowCount } = profileCsv(CSV);
+    const { columns, rowCount } = profileRows(parseCsv(CSV));
     expect(rowCount).toBe(3);
     const lname = columns.find((column) => column.name === "lname");
     expect(lname?.fillRate).toBeCloseTo(2 / 3);
     expect(columns.find((column) => column.name === "email_address")?.samples).toContain(
       "ada@example.com",
     );
-  });
-});
-
-describe("mapping suggestions", () => {
-  const names = CSV.split("\n")[0]?.split(",") ?? [];
-
-  it("maps the obvious aliases onto canonical attributes", () => {
-    const mapping = suggestMapping(names);
-    expect(mapping.given_name).toBe("fname");
-    expect(mapping.family_name).toBe("lname");
-    expect(mapping.email).toBe("email_address");
-    expect(mapping.addr_postal).toBe("zip");
-  });
-
-  it("finds the record id and updated-at columns", () => {
-    expect(suggestIdColumn(names)).toBe("erp_id");
-    expect(suggestUpdatedAtColumn(names)).toBe("last_modified");
   });
 });
 
@@ -60,38 +40,5 @@ describe("account entity-type mapping", () => {
     expect(canonicalAttributes("account")).toContain("company_name");
     expect(canonicalAttributes("account")).toContain("domain");
     expect(canonicalAttributes("account")).not.toContain("given_name");
-  });
-
-  it("maps account aliases onto company/domain/address canonicals", () => {
-    const columns = [
-      "crm_id",
-      "account_name",
-      "website",
-      "phone_number",
-      "street",
-      "city",
-      "state",
-      "zipcode",
-    ];
-    const mapping = suggestMapping(columns, "account");
-    expect(mapping.company_name).toBe("account_name");
-    expect(mapping.domain).toBe("website");
-    expect(mapping.phone).toBe("phone_number");
-    expect(mapping.addr_street).toBe("street");
-    expect(mapping.addr_city).toBe("city");
-    expect(mapping.addr_region).toBe("state");
-    expect(mapping.addr_postal).toBe("zipcode");
-    // The account path never invents person fields from an account source.
-    expect(mapping.given_name).toBeUndefined();
-    expect(mapping.family_name).toBeUndefined();
-  });
-
-  it("recognizes 'company'/'domain' spellings and leaves person mapping for the person type", () => {
-    const columns = ["company", "domain", "email"];
-    expect(suggestMapping(columns, "account").company_name).toBe("company");
-    expect(suggestMapping(columns, "account").domain).toBe("domain");
-    // The same columns under the person type do not produce a company_name.
-    expect(suggestMapping(columns).company_name).toBeUndefined();
-    expect(suggestMapping(columns).email).toBe("email");
   });
 });

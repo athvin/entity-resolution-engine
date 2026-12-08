@@ -244,6 +244,24 @@ resource "aws_vpc_security_group_ingress_rule" "customer_api_from_alb" {
   referenced_security_group_id = aws_security_group.alb.id
 }
 
+resource "aws_vpc_security_group_egress_rule" "alb_to_browser" {
+  security_group_id            = aws_security_group.alb.id
+  description                  = "To the Rust browser listener on EKS pods"
+  ip_protocol                  = "tcp"
+  from_port                    = 8002
+  to_port                      = 8002
+  referenced_security_group_id = module.eks.cluster_security_group_id
+}
+
+resource "aws_vpc_security_group_ingress_rule" "browser_from_alb" {
+  security_group_id            = module.eks.cluster_security_group_id
+  description                  = "Rust browser traffic from the prod ALB"
+  ip_protocol                  = "tcp"
+  from_port                    = 8002
+  to_port                      = 8002
+  referenced_security_group_id = aws_security_group.alb.id
+}
+
 resource "aws_lb" "edge" {
   name               = "er-prod-edge"
   load_balancer_type = "application"
@@ -323,6 +341,25 @@ resource "aws_lb_target_group" "customer_api" {
     unhealthy_threshold = 3
   }
   tags = { Name = "er-prod-customer-api" }
+}
+
+resource "aws_lb_target_group" "browser" {
+  name                 = "er-prod-browser"
+  port                 = 8002
+  protocol             = "HTTP"
+  target_type          = "ip"
+  vpc_id               = module.network.vpc_id
+  deregistration_delay = 30
+
+  health_check {
+    path                = "/readyz"
+    matcher             = "200"
+    interval            = 15
+    timeout             = 5
+    healthy_threshold   = 2
+    unhealthy_threshold = 3
+  }
+  tags = { Name = "er-prod-browser" }
 }
 
 resource "aws_lb_listener" "https" {
@@ -470,6 +507,42 @@ resource "aws_lb_listener_rule" "apex_v1" {
   condition {
     path_pattern {
       values = ["/v1/*"]
+    }
+  }
+}
+
+# Register and health-check both release colours before enabling asset traffic.
+resource "aws_lb_listener_rule" "browser_assets" {
+  listener_arn = aws_lb_listener.https.arn
+  priority     = 20
+
+  action {
+    type = "forward"
+    forward {
+      target_group {
+        arn    = aws_lb_target_group.web.arn
+        weight = 100
+      }
+      target_group {
+        arn    = aws_lb_target_group.browser.arn
+        weight = 0
+      }
+    }
+  }
+
+  condition {
+    host_header {
+      values = [var.edge_domain]
+    }
+  }
+  condition {
+    path_pattern {
+      values = ["/app-assets/assets/*"]
+    }
+  }
+  condition {
+    http_request_method {
+      values = ["GET", "HEAD"]
     }
   }
 }
