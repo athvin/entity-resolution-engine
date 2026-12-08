@@ -20791,7 +20791,8 @@
       "ConfiguredSource": {
         "type": "object",
         "required": [
-          "name"
+          "name",
+          "priority_rank"
         ],
         "properties": {
           "name": {

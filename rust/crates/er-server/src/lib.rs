@@ -4008,6 +4008,7 @@ async fn active_config(
 #[derive(Serialize, utoipa::ToSchema)]
 struct ConfiguredSource {
     name: String,
+    #[schema(required = true)]
     priority_rank: Option<i64>,
 }
 

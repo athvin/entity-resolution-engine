@@ -3418,7 +3418,7 @@ export interface components {
         ConfiguredSource: {
             name: string;
             /** Format: int64 */
-            priority_rank?: number | null;
+            priority_rank: number | null;
         };
         ConfiguredSources: {
             /** Format: int64 */

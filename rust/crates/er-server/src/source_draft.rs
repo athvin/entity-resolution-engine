@@ -49,30 +49,29 @@ impl SourceDraftIn {
             Rejection::Conflict("This dataset type does not support CSV mapping.".into())
         })?;
         let attributes = er_config::canonical_attributes(entity_type);
-        let mut spec = SourceSpec {
+        if self.mappings.iter().any(|mapping| {
+            !attributes.contains(&mapping.attribute.as_str()) || mapping.column.trim().is_empty()
+        }) {
+            return Err(Rejection::Invalid(
+                "each mapping needs a canonical attribute and source column".into(),
+            ));
+        }
+        let spec = SourceSpec {
             adapter: "csv".into(),
             priority_rank: self.priority_rank,
             record_id_column: self.record_id_column.clone(),
             updated_at_column: self.updated_at_column.clone(),
             date_format: self.date_format.clone(),
-            columns: Default::default(),
+            columns: self
+                .mappings
+                .iter()
+                .map(|entry| (entry.attribute.clone(), entry.column.clone()))
+                .collect(),
         };
-        for mapping in &self.mappings {
-            if !attributes.contains(&mapping.attribute.as_str()) || mapping.column.trim().is_empty()
-            {
-                return Err(Rejection::Invalid(
-                    "each mapping needs a canonical attribute and source column".into(),
-                ));
-            }
-            if spec
-                .columns
-                .insert(mapping.attribute.clone(), mapping.column.clone())
-                .is_some()
-            {
-                return Err(Rejection::Invalid(
-                    "a canonical attribute may appear only once".into(),
-                ));
-            }
+        if spec.columns.len() != self.mappings.len() {
+            return Err(Rejection::Invalid(
+                "a canonical attribute may appear only once".into(),
+            ));
         }
         if spec.columns.len() != attributes.len() {
             return Err(Rejection::Invalid(
