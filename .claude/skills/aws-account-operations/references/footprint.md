@@ -58,9 +58,9 @@ creating two sets of real resources.
 Distinct `resource "aws_*"` blocks across `infra/terraform/`, by count:
 
 ```
-  42  aws_iam_role_policy
-  31  aws_iam_role
-  16  aws_eks_pod_identity_association
+  37  aws_iam_role_policy
+  30  aws_iam_role
+  15  aws_eks_pod_identity_association
   13  aws_cloudwatch_metric_alarm
   10  aws_s3_bucket
   10  aws_s3_bucket_public_access_block
@@ -232,7 +232,7 @@ cannot reach AWS:
 
 | Mechanism | Count |
 |---|---|
-| `aws_eks_pod_identity_association` blocks | 16 |
+| `aws_eks_pod_identity_association` blocks | 15 |
 | `aws_iam_user` blocks (should be the lake key and the builder key only) | 1 |
 | `aws_iam_openid_connect_provider` blocks (GitHub Actions only; never for workloads) | 1 |
 <!-- END GENERATED: aws-footprint -->

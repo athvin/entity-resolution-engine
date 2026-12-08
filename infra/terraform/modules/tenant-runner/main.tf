@@ -23,19 +23,15 @@ variable "export_reader_principal_arn" {
   type    = string
   default = null
 }
-# The env's one statement for assuming a customer's role with an external id
-# (#1662), attached to every binding's runner so an enrolled org's result
-# delivery (#1607) can reach its S3 destination. Null attaches nothing. Taken
-# as the env's document rather than rebuilt here, so the statement a reviewer
-# reads in pod_identity.tf is the one every role carries.
-variable "customer_role_policy" {
-  type    = string
-  default = null
-}
 # The env's Bedrock invoke document (#1814), attached to every binding's
 # runner because an enrolled org's `ai_review` calls Claude from its own
-# `adjudicate` pod. Null attaches nothing. Taken whole from the env for the
-# same reason as `customer_role_policy`.
+# `adjudicate` pod. Null attaches nothing. Taken whole from the env, so the
+# statement a reviewer reads in bedrock.tf is the one every role carries.
+#
+# There is deliberately no input for assuming a customer's role. A tenant pod
+# evaluates tenant SQL, so it must never hold cross-account power: result
+# delivery stages its files in the tenant's own area and the connector
+# identity (modules/connector-identity) copies them out (#1848, #1858).
 variable "bedrock_policy" {
   type    = string
   default = null
@@ -157,13 +153,6 @@ resource "aws_iam_role_policy" "lake" {
   policy   = local.policies[each.key]
 }
 
-resource "aws_iam_role_policy" "customer_roles" {
-  for_each = var.customer_role_policy == null ? {} : var.bindings
-  name     = "assume-customer-roles"
-  role     = aws_iam_role.tenant[each.key].id
-  policy   = var.customer_role_policy
-}
-
 resource "aws_iam_role_policy" "bedrock" {
   for_each = var.bedrock_policy == null ? {} : var.bindings
   name     = "invoke-claude"
@@ -236,3 +225,13 @@ output "policies" { value = local.policies }
 output "export_policies" { value = local.export_policies }
 output "export_role_arns" { value = [for r in aws_iam_role.export : r.arn] }
 output "service_accounts" { value = local.accounts }
+
+# Every inline policy each tenant runner role carries, keyed like `bindings`.
+# The isolation tests read this to prove no tenant identity holds a
+# cross-account grant: a tenant pod evaluates tenant SQL.
+output "role_policies" {
+  value = { for key in keys(var.bindings) : key => compact([
+    aws_iam_role_policy.lake[key].policy,
+    try(aws_iam_role_policy.bedrock[key].policy, ""),
+  ]) }
+}
