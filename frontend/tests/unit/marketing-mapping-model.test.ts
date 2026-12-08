@@ -58,7 +58,7 @@ import {
   type DeskAction,
   type DeskState,
 } from "@/components/marketing/scene/mapping-model";
-import { ACCOUNT_CANONICAL_ATTRIBUTES, parseCsv, suggestMapping } from "@/lib/domain/csv-profile";
+import { ACCOUNT_CANONICAL_ATTRIBUTES, parseCsv } from "@/lib/domain/csv-profile";
 
 const RUST = join(__dirname, "..", "..", "..", "rust", "crates");
 const GRAIN_RS = readFileSync(join(RUST, "er-profile", "src", "rules", "grain.rs"), "utf8");
@@ -109,7 +109,6 @@ describe("the mapping desk's dataset and files", () => {
   // The file AI help exists for: the wizard's header hints recognise none of
   // its columns, so nothing is pre-filled and the desk starts empty honestly.
   it("opens accounts.csv as the wizard would: its header hints map nothing", () => {
-    expect(suggestMapping([...COLUMNS], "account")).toEqual({});
     expect(DESK_START.mapping).toEqual({});
     expect(DESK_START.recordId).toBeNull();
   });

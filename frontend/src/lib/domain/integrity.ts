@@ -38,7 +38,7 @@ export interface IntegrityInput {
   mapping: Record<string, string | undefined>;
   /** Raw rows, for the checks a profile cannot answer.
    *
-   * **A SAMPLE, not the file.** `profileCsv` parses the first 200 rows, so a
+   * **A SAMPLE, not the file.** `parseCsv` parses the first 200 rows, so a
    * duplicate id beyond that is not seen. Findings from these rows therefore
    * say "in the sampled rows" — reporting a clean result as a guarantee would
    * be exactly the false assurance this panel exists to avoid. */

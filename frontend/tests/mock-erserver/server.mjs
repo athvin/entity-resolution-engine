@@ -4010,6 +4010,51 @@ const server = http.createServer((req, res) => {
         model: "claude-opus-5-5",
       });
     }
+    // Recorded header proposals for the wizard and founder-tour fixtures.
+    if (
+      req.method === "POST" &&
+      (match = /^\/v1\/orgs\/([^/]+)\/datasets\/([^/]+)\/source-mapping$/.exec(path))
+    ) {
+      const [, org, ds] = match;
+      const { columns } = await readBody(req);
+      const account = ds === "accounts" || isAccountOrg(org);
+      const tour = columns.includes("updated_at");
+      const legacy = columns.includes("rec_no");
+      // Each pair maps a canonical attribute to a column in the test file.
+      const mappingPairs = account
+        ? [
+            ["company_name", tour ? "company_name" : "company"],
+            ["domain", "website"],
+            ["phone", "phone"],
+            ["addr_street", "street"],
+            ["addr_city", "city"],
+            ["addr_region", "state"],
+            ["addr_postal", tour ? "postal_code" : "zip"],
+          ]
+        : [
+            ["given_name", tour ? "first_name" : "fname"],
+            ["family_name", tour ? "last_name" : "lname"],
+            ["email", tour ? "email" : "email_address"],
+            ["phone", legacy ? "tel" : "phone"],
+            ["address_line", tour ? "address" : "street_address"],
+            ["addr_city", "city"],
+            ["addr_region", "state"],
+            ["addr_postal", tour ? "postal_code" : "zip"],
+            ["birth_date", tour ? "birth_date" : "dob"],
+          ];
+      return send(res, 200, {
+        entity_type: account ? "account" : "person",
+        mappings: mappingPairs
+          .filter(([, name]) => columns.includes(name))
+          .map(([attribute, column]) => ({ attribute, column })),
+        record_id_column:
+          ["erp_id", "crm_id", "rec_no", "account_id", "contact_id"].find((name) =>
+            columns.includes(name),
+          ) ?? null,
+        updated_at_column:
+          ["updated_at", "last_modified"].find((name) => columns.includes(name)) ?? null,
+      });
+    }
     // ---- source analysis (#1614) ------------------------------------------
     // er-server's proposal for a source's key, change time, mapping and grain,
     // scripted from what the request carries — statistics and shapes, the
