@@ -1,0 +1,9 @@
+kind: statement
+operation: read
+mode: full
+description: "Read the failed prerequisite of a claimed config job."
+reads: [job]
+params:
+  - { name: id, type: varchar }
+returns:
+  - { name: id, type: varchar, nullable: false }

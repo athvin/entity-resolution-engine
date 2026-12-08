@@ -1,0 +1,10 @@
+kind: statement
+operation: read
+mode: full
+description: "The most recent activation for each source in one dataset."
+params:
+  - { name: org_id, type: varchar }
+  - { name: dataset_id, type: varchar }
+returns:
+  - { name: source, type: varchar, nullable: false }
+  - { name: id, type: varchar, nullable: false }
