@@ -45,7 +45,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       userId: joined.userId,
       actingRole: joined.isSuperAdmin ? "super_admin" : "user",
       action: "auth.join",
-      detail: { method: "google", orgs: joined.orgs },
+      detail: { method: identity.provider, orgs: joined.orgs },
       actingOrg: joined.orgs[0] ?? null,
     });
 

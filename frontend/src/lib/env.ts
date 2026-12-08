@@ -11,11 +11,11 @@ import { z } from "zod";
  */
 /** An on/off switch: on only for "1" or "true" (any case); anything else, or
  * unset, is off. A feature flag must never turn on by accident. */
-const flag = () =>
-  z
-    .string()
-    .optional()
-    .transform((value) => value === "1" || value?.trim().toLowerCase() === "true");
+export function flagOn(value: string | undefined): boolean {
+  return value === "1" || value?.trim().toLowerCase() === "true";
+}
+
+const flag = () => z.string().optional().transform(flagOn);
 
 const envSchema = z.object({
   ERSERVER_BASE_URL: z.url().default("http://localhost:8000"),
@@ -50,21 +50,16 @@ const envSchema = z.object({
    * rules and defaults as ERWEB_ASSISTANT_MODEL. */
   ERWEB_ENRICH_MODEL: z.string().optional(),
   /** Where this app is reachable, for the links invite and reset emails carry,
-   * and the origin the Google sign-in redirect URI is built from (#1397).
+   * and the origin every sign-in provider's redirect URI is built from (#1397).
    * Server-side only: emails are composed by the server, never the browser. */
   ERWEB_PUBLIC_BASE_URL: z.string().optional(),
   ERWEB_DEMO_INVITE_ROLE_ARN: z.string().optional(),
-  /** Google sign-in's OAuth client (#1397). Both OPTIONAL, and so is an empty
-   * string: a deploy without them boots with Google sign-in off. Projected from
-   * the `er/<env>/<ns>/erweb` Secrets Manager entry, never from a values file —
-   * read them only through `googleOidcClient()` in `src/lib/auth/google-config.ts`,
-   * which decides whether the client is usable at all. */
-  ERWEB_OIDC_GOOGLE_CLIENT_ID: z.string().optional(),
-  ERWEB_OIDC_GOOGLE_CLIENT_SECRET: z.string().optional(),
-  /** Google sign-in's switch (#1399, epic #1396 rollout). Off by default: with
-   * it off the button is not rendered and both SSO routes answer 404, whether
-   * or not a client is configured. `googleSsoEnabled()` reads it. */
-  ERWEB_GOOGLE_SSO_ENABLED: flag(),
+  /* Each sign-in provider's OAuth client and switch (#1397, #1399, #1843) are
+   * NOT in this schema: the set of providers is the registry's
+   * (`src/lib/auth/sso-providers.ts`), so their variables are read by the names
+   * an entry gives — `ERWEB_OIDC_<ID>_{CLIENT_ID,CLIENT_SECRET,ISSUER}` and
+   * `ERWEB_<ID>_SSO_ENABLED`, which for Google are the names it always had —
+   * through `ssoClient()` and `ssoEnabled()` in `src/lib/auth/sso-config.ts`. */
   /** Self-serve workspaces for founders (#1400, #1402). Off by default: a
    * Google account with no invite and no account is told to ask an admin
    * instead of being offered /welcome. */
@@ -77,10 +72,6 @@ const envSchema = z.object({
    * everyone (#1402) — an abuse brake on free workspaces, beside one per
    * person and the WAF rate rule. */
   ERWEB_SIGNUP_DAILY_CAP: z.coerce.number().int().positive().default(25),
-  /** TEST SEAM: the issuer to discover instead of Google's — the mock IdP in
-   * `tests/mock-erserver/oidc.mjs`. Never set in a deployment; honoured only as
-   * https, or as plain http on a loopback host (`googleIssuer()`). */
-  ERWEB_OIDC_GOOGLE_ISSUER: z.string().optional(),
   /** The Google Workspace domain whose verified accounts are staff (#1401): the
    * ID token's `hd` claim AND the email's domain must both equal it. Lowercased
    * here so every comparison against it is exact. */

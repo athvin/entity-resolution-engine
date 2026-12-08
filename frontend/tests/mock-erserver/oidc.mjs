@@ -27,14 +27,37 @@ import { createHash, generateKeyPairSync, randomBytes, sign } from "node:crypto"
 export const MOCK_CLIENT_ID = "mock-google-client";
 export const MOCK_CLIENT_SECRET = "mock-google-secret";
 /**
- * The callbacks this client has registered, as a Google client lists its
- * authorized redirect URIs: the functional tier's app (:3100) and the
- * full-stack tier's (:3200), which serves this provider from
+ * A second registered client, for the registry's fake second provider
+ * (#1843, `tests/unit/sso-registry.test.ts`): the same issuer serving a client
+ * whose only redirect URI is that provider's callback, so the test proves the
+ * redirect URI, `aud` and client authentication are each provider's own.
+ */
+export const MOCK_SECOND_CLIENT_ID = "mock-second-client";
+export const MOCK_SECOND_CLIENT_SECRET = "mock-second-secret";
+/**
+ * Each client's secret and the callbacks it has registered, as a Google
+ * client lists its authorized redirect URIs: the functional tier's app
+ * (:3100) and the full-stack tier's (:3200), which serves this provider from
  * `tests/e2e/mock-idp.mjs` (#1619). Anything else is `redirect_uri_mismatch`.
  */
-const REDIRECT_URIS = new Set([
-  "http://localhost:3100/api/auth/sso/google/callback",
-  "http://localhost:3200/api/auth/sso/google/callback",
+const CLIENTS = new Map([
+  [
+    MOCK_CLIENT_ID,
+    {
+      secret: MOCK_CLIENT_SECRET,
+      redirectUris: new Set([
+        "http://localhost:3100/api/auth/sso/google/callback",
+        "http://localhost:3200/api/auth/sso/google/callback",
+      ]),
+    },
+  ],
+  [
+    MOCK_SECOND_CLIENT_ID,
+    {
+      secret: MOCK_SECOND_CLIENT_SECRET,
+      redirectUris: new Set(["http://localhost:3100/api/auth/sso/acme/callback"]),
+    },
+  ],
 ]);
 const CODE_TTL_MS = 60_000;
 
@@ -130,7 +153,8 @@ export async function handleOidc(req, res, url, port) {
     const q = url.searchParams;
     const redirectUri = q.get("redirect_uri") ?? "";
     // Google shows its own error page for these and never redirects; so does this.
-    if (q.get("client_id") !== MOCK_CLIENT_ID || !REDIRECT_URIS.has(redirectUri)) {
+    const registered = CLIENTS.get(q.get("client_id") ?? "");
+    if (!registered || !registered.redirectUris.has(redirectUri)) {
       json(res, 400, { error: "redirect_uri_mismatch" });
       return true;
     }
@@ -154,6 +178,7 @@ export async function handleOidc(req, res, url, port) {
     }
     const code = randomBytes(24).toString("base64url");
     codes.set(code, {
+      clientId: q.get("client_id"),
       chosen,
       nonce: q.get("nonce"),
       challenge: q.get("code_challenge"),
@@ -169,7 +194,7 @@ export async function handleOidc(req, res, url, port) {
   if (path === "/oidc/token" && req.method === "POST") {
     const body = await form(req);
     const client = clientOf(req, body);
-    if (client.id !== MOCK_CLIENT_ID || client.secret !== MOCK_CLIENT_SECRET) {
+    if (CLIENTS.get(client.id ?? "")?.secret !== client.secret) {
       json(res, 401, { error: "invalid_client" });
       return true;
     }
@@ -181,6 +206,8 @@ export async function handleOidc(req, res, url, port) {
     if (
       body.get("grant_type") !== "authorization_code" ||
       !issued ||
+      // A code is redeemable only by the client it was issued to.
+      issued.clientId !== client.id ||
       issued.expires < Date.now() ||
       issued.redirectUri !== body.get("redirect_uri") ||
       issued.challenge !== challenge
@@ -192,8 +219,8 @@ export async function handleOidc(req, res, url, port) {
     const now = Math.floor(Date.now() / 1000) + Number(chosen.exp_offset ?? 0);
     const claims = {
       iss: chosen.iss ?? issuer,
-      aud: chosen.aud ?? MOCK_CLIENT_ID,
-      azp: MOCK_CLIENT_ID,
+      aud: chosen.aud ?? issued.clientId,
+      azp: issued.clientId,
       sub: chosen.sub,
       email: chosen.email,
       email_verified: chosen.email_verified ?? true,

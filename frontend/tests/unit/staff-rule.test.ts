@@ -29,7 +29,7 @@ delete process.env.ERWEB_TEST_FIXTURES;
 const { db, schema } = await import("@/lib/db");
 const { isStaffAccount, STAFF_SESSION_MS } = await import("@/lib/auth/staff");
 const { firstSignIn } = await import("@/lib/auth/first-signin");
-const { signInWithGoogle } = await import("@/lib/auth/google-signin");
+const { signInWithProvider } = await import("@/lib/auth/sso-signin");
 const { createSession, identityFromToken } = await import("@/lib/auth/session");
 
 const HOUR = 60 * 60 * 1000;
@@ -48,7 +48,8 @@ let seq = 0;
 function google(email: string, hd: string | null, sub?: string) {
   seq += 1;
   return {
-    sub: sub ?? `sub-staff-${String(seq)}`,
+    provider: "google",
+    subject: sub ?? `sub-staff-${String(seq)}`,
     email,
     hd,
     name: `Person ${String(seq)}`,
@@ -88,7 +89,7 @@ async function sessionsOf(userId: string) {
 
 /** A returning sign-in: the identity exists, so the router must never be reached. */
 function returning(claims: ReturnType<typeof google>) {
-  return signInWithGoogle(claims, pending, ORIGIN, () =>
+  return signInWithProvider(claims, pending, ORIGIN, () =>
     Promise.reject(new Error("a known identity must not reach the router")),
   );
 }
@@ -188,7 +189,7 @@ describe("a first sign-in that passes the staff test", () => {
     expect(result.sessionToken).toBeTruthy();
     expect(result.pendingIdentity).toBeUndefined();
 
-    const user = await userBySub(claims.sub);
+    const user = await userBySub(claims.subject);
     expect(user).toMatchObject({
       email: "first@dupezero.com",
       passwordHash: null,
@@ -230,7 +231,7 @@ describe("a first sign-in that passes the staff test", () => {
     const result = await firstSignIn(claims, pending);
     expect(result).toMatchObject({ path: "founder", target: "/welcome" });
     expect(result.sessionToken).toBeUndefined();
-    expect(await userBySub(claims.sub)).toBeUndefined();
+    expect(await userBySub(claims.subject)).toBeUndefined();
   });
 });
 
@@ -254,6 +255,32 @@ describe("every sign-in after the first re-runs the test", () => {
 
     const revoked = await auditOf(userId, "user.super_admin.revoked");
     expect(revoked.map((row) => row.detail)).toEqual([{ reason: "google_domain" }]);
+  });
+
+  it("treats a sign-in through another provider as not passing: the grant is revoked (#1843)", async () => {
+    // A staff member who linked a second provider and signs in with it: that
+    // provider cannot assert the Workspace, so the grant cannot ride it.
+    const sub = "sub-other-provider";
+    const first = await firstSignIn(google("twoway@dupezero.com", "dupezero.com", sub), pending);
+    const userId = (await userBySub(sub))?.id ?? "";
+    const database = await db();
+    await database.insert(schema.identities).values({
+      id: "i-twoway-acme",
+      userId,
+      provider: "acme",
+      subject: "acme-twoway",
+      emailAtLink: "twoway@dupezero.com",
+    });
+
+    const result = await returning({
+      ...google("twoway@dupezero.com", "dupezero.com", "acme-twoway"),
+      provider: "acme",
+    });
+    expect(result.target).not.toBe("/admin");
+    expect(result.sessionMaxAgeSeconds).toBeUndefined();
+    expect(await userRow(userId)).toMatchObject({ isSuperAdmin: false, superAdminSource: null });
+    expect(await identityFromToken(first.sessionToken ?? "")).toBeNull();
+    expect((await identityFromToken(result.sessionToken ?? ""))?.user.isSuperAdmin).toBe(false);
   });
 
   it("grants again when a password-less account passes again", async () => {

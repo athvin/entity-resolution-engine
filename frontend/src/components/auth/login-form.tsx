@@ -17,33 +17,46 @@ import { safeNextPath } from "@/lib/auth/redirect";
 const NO_WORKSPACE_MESSAGE = "this account has no workspace yet — ask an admin for an invite";
 
 /**
- * One sentence per `?error=` code, each naming the next action. The Google
- * codes are written by the SSO callback (#1399); an unknown code shows nothing
- * rather than echoing a parameter anyone can put in a link.
+ * One sentence per `?error=` code, each naming the next action. The `sso_*`
+ * codes are written by the SSO callback (#1399) and are the same for every
+ * provider (#1843). The copy names the provider when exactly one is offered —
+ * with Google alone, these are the sentences they always were — and is written
+ * without one otherwise, since the code does not say which provider failed.
+ * An unknown code shows nothing rather than echoing a parameter anyone can put
+ * in a link.
  */
-const ERRORS: Record<string, string> = {
-  "no-workspace": NO_WORKSPACE_MESSAGE,
-  sso_state: "that Google sign-in expired or was interrupted — start again",
-  sso_unverified:
-    "your Google account's email isn't verified — verify it with Google, then try again",
-  sso_disabled: "this account is disabled — ask your admin to restore it",
-  sso_unavailable: "Google sign-in isn't available right now — try again, or use your password",
-  sso_no_access: "there's no workspace for this Google account yet — ask your admin for an invite",
-  sso_password_account:
-    "this email has a password account — sign in with it, then link Google in Settings → Profile",
-  sso_invite_email:
-    "that invitation is for a different email — continue with the Google account it was sent to",
-};
-
-export function errorFromParam(param: string | null): string | null {
-  return param !== null && Object.hasOwn(ERRORS, param) ? (ERRORS[param] ?? null) : null;
+function errorCopy(provider: string | null): Record<string, string> {
+  return {
+    "no-workspace": NO_WORKSPACE_MESSAGE,
+    sso_state: provider
+      ? `that ${provider} sign-in expired or was interrupted — start again`
+      : "that sign-in expired or was interrupted — start again",
+    sso_unverified: provider
+      ? `your ${provider} account's email isn't verified — verify it with ${provider}, then try again`
+      : "that account's email isn't verified — verify it with the account's provider, then try again",
+    sso_disabled: "this account is disabled — ask your admin to restore it",
+    sso_unavailable: provider
+      ? `${provider} sign-in isn't available right now — try again, or use your password`
+      : "that sign-in isn't available right now — try again, or use your password",
+    sso_no_access: provider
+      ? `there's no workspace for this ${provider} account yet — ask your admin for an invite`
+      : "there's no workspace for this account yet — ask your admin for an invite",
+    sso_password_account: provider
+      ? `this email has a password account — sign in with it, then link ${provider} in Settings → Profile`
+      : "this email has a password account — sign in with it, then link this account in Settings → Profile",
+    sso_invite_email: provider
+      ? `that invitation is for a different email — continue with the ${provider} account it was sent to`
+      : "that invitation is for a different email — continue with the account it was sent to",
+  };
 }
 
-/** The start route, carrying `next` through; the route sanitizes it. */
-export function googleStartHref(next: string | null): string {
-  return next
-    ? `/api/auth/sso/google/start?next=${encodeURIComponent(next)}`
-    : "/api/auth/sso/google/start";
+/** The `?error=` line, naming `provider` (a label) when one is given. */
+export function errorFromParam(
+  param: string | null,
+  provider: string | null = null,
+): string | null {
+  const copy = errorCopy(provider);
+  return param !== null && Object.hasOwn(copy, param) ? (copy[param] ?? null) : null;
 }
 
 /** The DupeZero logo, linking back to the marketing site. */
@@ -80,7 +93,7 @@ export function LoginLogo() {
 
 /**
  * The email-and-password form — the one form, used as it is by both login
- * cards: today's (Google sign-in off) and the front door's disclosure (#1403).
+ * cards: today's (no sign-in provider on) and the front door's disclosure (#1403).
  * `initialError` is the `?error=` line when this form is the card's only
  * content; `onSubmitting` lets a host clear a line it shows elsewhere.
  */
@@ -209,8 +222,8 @@ export function SignupSoonNote() {
 }
 
 /**
- * The sign-in card while Google sign-in is off — the page as it has always
- * been. With Google sign-in on, `/login` is the front door instead
+ * The sign-in card while no sign-in provider is on — the page as it has always
+ * been. With any provider on, `/login` is the front door instead
  * (`front-door/login-door.tsx`), so production is unchanged until #1408.
  */
 export function LoginForm() {

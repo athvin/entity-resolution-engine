@@ -3,10 +3,11 @@ import { eq } from "drizzle-orm";
 import { beforeAll, describe, expect, it } from "vitest";
 
 /**
- * What a VERIFIED Google account means to the product (#1399), against a real
- * (PGlite) database. The protocol checks are google-sso.ts's and the mock-IdP
- * Playwright spec's; these are the decisions after them — above all, that an
- * unknown Google account is never matched to a user by email.
+ * What a VERIFIED provider account means to the product (#1399, #1843),
+ * against a real (PGlite) database. The protocol checks are oidc-sso.ts's and
+ * the mock-IdP Playwright spec's; these are the decisions after them — above
+ * all, that an unknown account is never matched to a user by email, and that
+ * an identity is the `(provider, subject)` pair, never the subject alone.
  */
 
 process.env.ERWEB_DATABASE_URL = "pglite://memory";
@@ -16,7 +17,7 @@ process.env.ERSERVER_OPERATOR_TOKEN = "test-operator-token";
 delete process.env.ERWEB_TEST_FIXTURES;
 
 const { db, schema } = await import("@/lib/db");
-const signin = await import("@/lib/auth/google-signin");
+const signin = await import("@/lib/auth/sso-signin");
 const identities = await import("@/lib/auth/identities");
 const { firstSignIn } = await import("@/lib/auth/first-signin");
 
@@ -31,7 +32,8 @@ const pending = {
   linkUserId: null as string | null,
 };
 const claims = (sub: string, email: string) => ({
-  sub,
+  provider: "google",
+  subject: sub,
   email,
   hd: null,
   name: null,
@@ -97,7 +99,7 @@ beforeAll(async () => {
 
 describe("signing in with Google", () => {
   it("signs a linked user in and lands them where password login would", async () => {
-    const result = await signin.signInWithGoogle(
+    const result = await signin.signInWithProvider(
       claims("sub-linked", "linked@acme.test"),
       pending,
       ORIGIN,
@@ -123,14 +125,14 @@ describe("signing in with Google", () => {
   });
 
   it("honours a same-origin next, and only a same-origin next", async () => {
-    const inside = await signin.signInWithGoogle(
+    const inside = await signin.signInWithProvider(
       claims("sub-linked", "x"),
       { ...pending, next: "/acme/default/records" },
       ORIGIN,
       neverRouted,
     );
     expect(inside.target).toBe("/acme/default/records");
-    const outside = await signin.signInWithGoogle(
+    const outside = await signin.signInWithProvider(
       claims("sub-linked", "x"),
       { ...pending, next: "https://evil.example/" },
       ORIGIN,
@@ -141,7 +143,7 @@ describe("signing in with Google", () => {
 
   it("refuses a disabled account with sso_disabled and no session", async () => {
     const before = (await sessionsOf("u-disabled")).length;
-    const result = await signin.signInWithGoogle(
+    const result = await signin.signInWithProvider(
       claims("sub-disabled", "off@acme.test"),
       pending,
       ORIGIN,
@@ -155,7 +157,7 @@ describe("signing in with Google", () => {
     // a@x.com has a password and no identity. A Google account saying it is
     // a@x.com goes to the REAL first-sign-in router, which refuses it, and no
     // session for that user is created.
-    const result = await signin.signInWithGoogle(
+    const result = await signin.signInWithProvider(
       claims("sub-stranger", "a@x.com"),
       pending,
       ORIGIN,
@@ -166,13 +168,69 @@ describe("signing in with Google", () => {
     expect(result.pendingIdentity).toBeUndefined();
     expect(await sessionsOf("u-password")).toEqual([]);
   });
+
+  it("keys on the provider too: another provider's identical subject is not this user", async () => {
+    // `sub-linked` is u-linked's GOOGLE subject. The same string from another
+    // provider is a different account, so it goes to the router, not into
+    // u-linked's session.
+    let routed: { provider: string; subject: string } | null = null;
+    const result = await signin.signInWithProvider(
+      { ...claims("sub-linked", "linked@acme.test"), provider: "acme" },
+      pending,
+      ORIGIN,
+      (routedClaims) => {
+        routed = { provider: routedClaims.provider, subject: routedClaims.subject };
+        return Promise.resolve({ target: "/routed" });
+      },
+    );
+    expect(result).toEqual({ target: "/routed" });
+    expect(routed).toEqual({ provider: "acme", subject: "sub-linked" });
+  });
+});
+
+describe("another provider, through the same decisions", () => {
+  it("links under the provider's own id and answers ?<provider>=linked", async () => {
+    const result = await signin.linkProvider(
+      { ...claims("acme-sub-1", "a@x.com"), provider: "acme" },
+      { ...pending, intent: "link", next: "/acme/settings/profile", linkUserId: "u-password" },
+      identityOf("u-password"),
+      ORIGIN,
+    );
+    expect(result).toEqual({ target: "/acme/settings/profile?acme=linked" });
+    const database = await db();
+    const rows = await database
+      .select()
+      .from(schema.identities)
+      .where(eq(schema.identities.subject, "acme-sub-1"));
+    expect(rows.map((row) => [row.provider, row.userId])).toEqual([["acme", "u-password"]]);
+  });
+
+  it("signs the linked user back in, audited as that provider", async () => {
+    const result = await signin.signInWithProvider(
+      { ...claims("acme-sub-1", "a@x.com"), provider: "acme" },
+      pending,
+      ORIGIN,
+      neverRouted,
+    );
+    expect(result.sessionToken).toBeTruthy();
+    const database = await db();
+    const audit = await database
+      .select()
+      .from(schema.audit)
+      .where(eq(schema.audit.userId, "u-password"));
+    expect(
+      audit.some(
+        (a) => a.action === "auth.login" && (a.detail as { method?: string }).method === "acme",
+      ),
+    ).toBe(true);
+  });
 });
 
 describe("linking a Google account", () => {
   const link = { ...pending, intent: "link" as const, next: "/acme/settings/profile" };
 
   it("attaches the account to the signed-in user and returns to Settings", async () => {
-    const result = await signin.linkGoogle(
+    const result = await signin.linkProvider(
       claims("sub-new", "a+google@x.com"),
       { ...link, linkUserId: "u-password" },
       identityOf("u-password"),
@@ -188,7 +246,7 @@ describe("linking a Google account", () => {
   });
 
   it("refuses a Google account already linked to someone else", async () => {
-    const result = await signin.linkGoogle(
+    const result = await signin.linkProvider(
       claims("sub-linked", "linked@acme.test"),
       { ...link, linkUserId: "u-password" },
       identityOf("u-password"),
@@ -204,13 +262,13 @@ describe("linking a Google account", () => {
   });
 
   it("refuses when the session at the callback is not the one that started the link", async () => {
-    const someoneElse = await signin.linkGoogle(
+    const someoneElse = await signin.linkProvider(
       claims("sub-x", "x@x.com"),
       { ...link, linkUserId: "u-password" },
       identityOf("u-linked"),
       ORIGIN,
     );
-    const signedOut = await signin.linkGoogle(
+    const signedOut = await signin.linkProvider(
       claims("sub-x", "x@x.com"),
       { ...link, linkUserId: "u-password" },
       null,

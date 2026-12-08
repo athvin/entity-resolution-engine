@@ -1,37 +1,47 @@
 import type { NextRequest, NextResponse } from "next/server";
 
-import { completeGoogleSignIn, googleSsoEnabled, SSO_COOKIE } from "@/lib/auth/google-sso";
 import { firstSignIn } from "@/lib/auth/first-signin";
-import { linkGoogle, signInWithGoogle } from "@/lib/auth/google-signin";
+import { attemptCookieName, completeSignIn } from "@/lib/auth/oidc-sso";
 import { PENDING_IDENTITY_COOKIE, pendingIdentityCookieOptions } from "@/lib/auth/pending-identity";
 import { SESSION_COOKIE, identityFromCookies, sessionCookieOptions } from "@/lib/auth/session";
+import { enabledSsoProvider, ssoClient } from "@/lib/auth/sso-config";
 import {
   appOrigin,
   clearAttemptCookie,
   notFound,
   redirectWithinApp,
 } from "@/lib/auth/sso-response";
+import { linkProvider, signInWithProvider } from "@/lib/auth/sso-signin";
 import { writeAnonymousAudit } from "@/lib/bff/audit";
 
 /**
- * `GET /api/auth/sso/google/callback` — Google sends the browser back here
- * (#1399). Registered on the OAuth client verbatim; see google-config.ts.
+ * `GET /api/auth/sso/[provider]/callback` — a registry provider sends the
+ * browser back here (#1399, #1843). Registered on each provider's OAuth client
+ * verbatim; Google's is `/api/auth/sso/google/callback`, the path it always
+ * had. See sso-config.ts.
  *
- * The attempt cookie is deleted on EVERY response from here, before anything
- * else can go wrong, so a callback URL replayed later finds no attempt and
- * fails with `sso_state` — the code is single-use at Google too, but the
- * cookie makes it single-use here without relying on that.
+ * The attempt read is the one cookie named AND sealed for this provider, so an
+ * attempt begun at another provider finds nothing here and fails `sso_state`.
+ * It is deleted on EVERY response from here, before anything else can go
+ * wrong, so a callback URL replayed later finds no attempt and fails the same
+ * way — the code is single-use at the provider too, but the cookie makes it
+ * single-use here without relying on that.
  *
  * Every outcome is a redirect: to where the person was going, to Settings
  * after a link, or to `/login?error=<code>` with one sentence of copy.
  */
-export async function GET(request: NextRequest): Promise<NextResponse> {
-  if (!googleSsoEnabled()) return notFound();
-  const outcome = await completeGoogleSignIn(
+export async function GET(
+  request: NextRequest,
+  { params }: { params: Promise<{ provider: string }> },
+): Promise<NextResponse> {
+  const provider = enabledSsoProvider((await params).provider);
+  if (!provider) return notFound();
+  const outcome = await completeSignIn(
+    provider,
     request.nextUrl.searchParams,
-    request.cookies.get(SSO_COOKIE)?.value,
+    request.cookies.get(attemptCookieName(provider))?.value,
   );
-  const origin = appOrigin();
+  const origin = appOrigin(ssoClient(provider));
 
   let target: string;
   let sessionToken: string | undefined;
@@ -40,19 +50,19 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
   if (!outcome.ok) {
     await writeAnonymousAudit(
       "auth.sso.failed",
-      { provider: "google", reason: outcome.reason },
+      { provider: provider.id, reason: outcome.reason },
       outcome.pending?.linkUserId ?? null,
     );
     target = `/login?error=${outcome.code}`;
   } else if (outcome.pending.intent === "link") {
-    ({ target } = await linkGoogle(
+    ({ target } = await linkProvider(
       outcome.claims,
       outcome.pending,
       await identityFromCookies(),
       origin,
     ));
   } else {
-    ({ target, sessionToken, sessionMaxAgeSeconds, pendingIdentity } = await signInWithGoogle(
+    ({ target, sessionToken, sessionMaxAgeSeconds, pendingIdentity } = await signInWithProvider(
       outcome.claims,
       outcome.pending,
       origin,
@@ -61,7 +71,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
   }
 
   const response = redirectWithinApp(target);
-  clearAttemptCookie(response);
+  clearAttemptCookie(response, provider);
   if (sessionToken) {
     response.cookies.set(SESSION_COOKIE, sessionToken, sessionCookieOptions(sessionMaxAgeSeconds));
   }

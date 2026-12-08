@@ -187,7 +187,7 @@ export async function registerFounder(
       await tx.insert(schema.identities).values({
         id: ulid().toLowerCase(),
         userId,
-        provider: "google",
+        provider: identity.provider,
         subject: identity.sub,
         emailAtLink: identity.email,
         hdAtLink: identity.hd,

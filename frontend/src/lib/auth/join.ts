@@ -102,7 +102,10 @@ export async function joinInvites(
       .select({ userId: schema.identities.userId })
       .from(schema.identities)
       .where(
-        and(eq(schema.identities.provider, "google"), eq(schema.identities.subject, identity.sub)),
+        and(
+          eq(schema.identities.provider, identity.provider),
+          eq(schema.identities.subject, identity.sub),
+        ),
       )
       .limit(1);
     const byEmail = await tx
@@ -132,7 +135,7 @@ export async function joinInvites(
       await tx.insert(schema.identities).values({
         id: ulid().toLowerCase(),
         userId,
-        provider: "google",
+        provider: identity.provider,
         subject: identity.sub,
         emailAtLink: identity.email,
         hdAtLink: identity.hd,
