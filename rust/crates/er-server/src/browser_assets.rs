@@ -23,7 +23,7 @@ pub fn publish(source: &Path, archive: &Path) -> io::Result<()> {
     }
     // Publish the raw file first. A collision must fail before this release
     // can add a different encoding next to the previous release's file.
-    entries.sort_by_key(|entry| entry.file_name());
+    entries.sort_by_key(fs::DirEntry::file_name);
     for entry in entries {
         if !entry.file_type()?.is_file() {
             return Err(io::Error::new(
