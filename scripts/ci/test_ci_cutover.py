@@ -64,7 +64,7 @@ class CutoverTests(unittest.TestCase):
     def test_failed_public_check_restores_old_colour_and_fails_release(self):
         operations = []
         with patch.object(self.gate, 'pod_ips', side_effect=[{'old'}, {'new'}]), \
-             patch.object(self.gate, 'wait_healthy', side_effect=lambda ips: operations.append(('healthy', ips))), \
+             patch.object(self.gate, 'wait_healthy', side_effect=lambda ips, previous: operations.append(('healthy', ips))), \
              patch.object(self.gate, 'public_ready'), \
              patch.object(self.gate, 'upgrade', side_effect=lambda c, overlap=False: operations.append((c, overlap))), \
              patch.object(self.gate, 'selected_color', side_effect=['green', 'blue']), \
@@ -175,7 +175,7 @@ class CutoverTests(unittest.TestCase):
         self.assertIn('efs.browserAssetsAccessPointId=fsap-web', args)
         self.assertIn('color.green.browserApp=true', args)
         self.assertIn('color.blue.browserApp=true', args)
-        self.assertFalse(any(arg.startswith('edge.customerTargetGroupArn=') for arg in args))
+        self.assertFalse(any('TargetGroupArn=' in arg for arg in args))
 
     def test_first_customer_rollout_requires_new_rust_listener_and_preserves_old_web_target(self):
         gate = self.customer_gate()
@@ -197,6 +197,46 @@ class CutoverTests(unittest.TestCase):
              patch.object(cutover.time, 'monotonic', side_effect=[0, 301]):
             with self.assertRaisesRegex(RuntimeError, 'healthy ALB targets'):
                 gate.wait_for_colours({'old'}, {'new'})
+
+    def test_browser_and_customer_can_be_introduced_in_different_releases(self):
+        gate = self.customer_gate(BROWSER_TARGET_GROUP_ARN='arn:browser', LIVE_CUSTOMER='true')
+        def states(group, port):
+            return {('arn:test', 3000): {'old': 'healthy', 'new': 'healthy'},
+                    ('arn:customer', 8001): {'old': 'healthy', 'new': 'healthy'},
+                    ('arn:browser', 8002): {'new': 'healthy'}}[group, port]
+        with patch.object(gate, 'targets', side_effect=states):
+            gate.wait_for_colours({'old'}, {'new'})
+        with patch.object(cutover, 'command', return_value='ok') as run:
+            gate.upgrade('blue', overlap=True)
+        self.assertIn('edge.browserTargetGroupArn=arn:browser', run.call_args.args[0])
+        gate.live_browser = True
+        with patch.object(gate, 'targets', side_effect=states), \
+             patch.object(cutover.time, 'monotonic', side_effect=[0, 301]):
+            with self.assertRaisesRegex(RuntimeError, 'healthy ALB targets'):
+                gate.wait_for_colours({'old'}, {'new'})
+
+    def test_unhealthy_browser_target_restores_live_colour_and_keeps_both_pods(self):
+        gate = self.customer_gate(BROWSER_TARGET_GROUP_ARN='arn:browser', LIVE_BROWSER='true')
+        def states(group, port):
+            return {'old': 'healthy', 'new': 'unhealthy' if port == 8002 else 'healthy'}
+        with patch.object(gate, 'pod_ips', side_effect=[{'old'}, {'new'}]), \
+             patch.object(gate, 'targets', side_effect=states), \
+             patch.object(gate, 'public_ready'), patch.object(gate, 'upgrade') as upgrade, \
+             patch.object(gate, 'selected_color', return_value='blue'), \
+             patch.object(cutover.time, 'monotonic', side_effect=[0, 0, 301, 302]):
+            with self.assertRaisesRegex(RuntimeError, 'healthy ALB targets'):
+                gate.execute()
+        upgrade.assert_called_with('blue')
+        self.assertFalse(Path(self.env['GITHUB_STEP_SUMMARY']).exists())
+
+    def test_draining_browser_target_keeps_the_retiring_pod(self):
+        gate = self.customer_gate(BROWSER_TARGET_GROUP_ARN='arn:browser')
+        def states(group, port):
+            return {'old': 'draining'} if port == 8002 else {}
+        with patch.object(gate, 'targets', side_effect=states), \
+             patch.object(cutover.time, 'monotonic', side_effect=[0, 301]):
+            with self.assertRaisesRegex(RuntimeError, 'still registered or draining'):
+                gate.wait_drained({'old'})
 
     def test_draining_the_customer_group_keeps_the_retiring_pod(self):
         gate = self.customer_gate(LIVE_CUSTOMER='true')

@@ -26,12 +26,15 @@ class Cutover:
             raise ValueError('cutover requires distinct blue/green colours')
         self.group = env.get('TARGET_GROUP_ARN', '')
         self.customer_group = env.get('CUSTOMER_TARGET_GROUP_ARN', '')
+        self.browser_group = env.get('BROWSER_TARGET_GROUP_ARN', '')
         self.live_customer = env.get('LIVE_CUSTOMER') == 'true'
         self.live_browser = env.get('LIVE_BROWSER') == 'true'
         self.customer_probe = env.get('PUBLIC_CUSTOMER_PROBE_URL', '')
         self.url = env.get('PUBLIC_HEALTH_URL', '')
         if self.customer_group and (not self.group or not self.customer_probe.startswith('https://')):
             raise ValueError('customer cutover requires the web group and an HTTPS customer probe')
+        if self.browser_group and not self.group:
+            raise ValueError('browser cutover requires the web target group')
         if env.get('DEPLOY_ENV') == 'prod' and not self.group:
             raise ValueError('production cutover requires the ALB target group')
         if self.group and not self.url.startswith('https://'):
@@ -99,6 +102,8 @@ class Cutover:
             values['edge.targetGroupArn'] = self.group
         if self.customer_group:
             values['edge.customerTargetGroupArn'] = self.customer_group
+        if self.browser_group:
+            values['edge.browserTargetGroupArn'] = self.browser_group
         if self.live_browser:
             values[f'color.{self.live}.browserApp'] = 'true'
         if self.live_customer:
@@ -114,17 +119,23 @@ class Cutover:
             args += ['--set', f'{key}={value}']
         print(command(args), flush=True)
 
-    def health_checks(self, ips, customer_ips=None):
-        yield self.targets(self.group, 3000), ips
-        if self.customer_group:
-            yield self.targets(self.customer_group, 8001), ips if customer_ips is None else customer_ips
+    def health_checks(self, ips, previous=frozenset()):
+        # A previously deployed pod can predate one listener while serving another.
+        for group, port, live in ((self.group, 3000, True),
+                                  (self.customer_group, 8001, self.live_customer),
+                                  (self.browser_group, 8002, self.live_browser)):
+            expected = ips if live else ips - previous
+            if group and expected:
+                yield port, self.targets(group, port), expected
 
-    def wait_healthy(self, ips, customer_ips=None):
+    def wait_healthy(self, ips, previous=frozenset()):
         deadline = time.monotonic() + 300
         while True:
+            checks = list(self.health_checks(ips, previous))
             if all(states.get(ip) == 'healthy'
-                   for states, expected in self.health_checks(ips, customer_ips) for ip in expected):
-                print(f'ALB reports {len(ips)} expected pod targets healthy', flush=True)
+                   for _, states, expected in checks for ip in expected):
+                for port, _, expected in checks:
+                    print(f'ALB reports {len(expected)} healthy pod targets on port {port}', flush=True)
                 return
             if time.monotonic() >= deadline:
                 raise RuntimeError('expected pod IPs did not become healthy ALB targets')
@@ -151,7 +162,7 @@ class Cutover:
         deadline = time.monotonic() + 180
         while True:
             if any(states.get(ip) != 'healthy'
-                   for states, expected in self.health_checks(ips) for ip in expected):
+                   for _, states, expected in self.health_checks(ips) for ip in expected):
                 raise RuntimeError('replacement ALB target lost health after cutover')
             self.public_ready()
             if time.monotonic() >= deadline:
@@ -163,7 +174,9 @@ class Cutover:
         deadline = time.monotonic() + 300
         while True:
             if all(states.get(ip) in (None, 'unused')
-                   for states, expected in self.health_checks(ips) for ip in expected):
+                   for _, states, expected in self.health_checks(ips) for ip in expected):
+                if self.browser_group:
+                    print('ALB browser targets drained on port 8002', flush=True)
                 return
             if time.monotonic() >= deadline:
                 raise RuntimeError('old targets are still registered or draining; retain old pods')
@@ -173,12 +186,7 @@ class Cutover:
         return self.kube('get', 'svc', 'er-web')['spec']['selector'].get('er.dupezero.com/color')
 
     def wait_for_colours(self, old, new):
-        # On first staging the old colour still serves the customer hostname
-        # through the BFF. Its pod has no Rust customer port to health-check.
-        if self.customer_group and not self.live_customer:
-            self.wait_healthy(old | new, customer_ips=new)
-        else:
-            self.wait_healthy(old | new)
+        self.wait_healthy(old | new, previous=old)
 
     def execute(self):
         old_ips = new_ips = set()
