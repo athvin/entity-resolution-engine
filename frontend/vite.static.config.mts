@@ -36,6 +36,7 @@ export default defineConfig({
   ],
   resolve: {
     alias: {
+      "@/lib/api/workspace-prefix": here("./static/workspace-prefix.ts"),
       "@": here("./src"),
       "next/link": here("./static/link.tsx"),
       "next/navigation": here("./static/navigation.ts"),

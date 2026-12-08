@@ -55,13 +55,16 @@ pub fn app(state: AppState, dir: &FilePath, config: BrowserConfig) -> std::io::R
         .route("/healthz", get(crate::healthz))
         .route("/readyz", get(crate::readyz))
         .route("/{org}/settings/usage", get(page))
-        .route("/api/auth/session", get(session))
-        .route("/api/auth/logout", post(logout))
-        .route("/api/orgs/{org}/browser-context", get(context))
-        .route("/api/orgs/{org}/record-usage", get(usage))
-        .route("/api/orgs/{org}/datasets", get(datasets))
-        .route("/api/orgs/{org}/datasets/{ds}/metrics", get(metrics))
-        .route("/api/orgs/{org}/datasets/{ds}/config", get(active_config))
+        .route("/app-api/auth/session", get(session))
+        .route("/app-api/auth/logout", post(logout))
+        .route("/app-api/orgs/{org}/browser-context", get(context))
+        .route("/app-api/orgs/{org}/record-usage", get(usage))
+        .route("/app-api/orgs/{org}/datasets", get(datasets))
+        .route("/app-api/orgs/{org}/datasets/{ds}/metrics", get(metrics))
+        .route(
+            "/app-api/orgs/{org}/datasets/{ds}/config",
+            get(active_config),
+        )
         .nest_service("/app-assets/assets", assets)
         .layer(Extension(Workspace { index, config }))
         .layer(from_fn(browser_headers))

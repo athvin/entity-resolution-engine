@@ -70,12 +70,27 @@ async fn existing_cookie_scopes_static_workspace_reads_and_logout() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(headers[header::CACHE_CONTROL], "no-store");
     assert_eq!(body, b"<main>Workspace</main>");
-    let (status, _, body) = request(&app, "GET", "/api/orgs/blue/record-usage", &viewer).await;
+    // The legacy same-origin API still belongs to the web app. Even on the
+    // migrated prefix, listing datasets does not expose the dataset mutation.
+    assert_eq!(
+        request(&app, "GET", "/api/orgs/blue/record-usage", &viewer)
+            .await
+            .0,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        request(&app, "POST", "/app-api/orgs/blue/datasets", &viewer)
+            .await
+            .0,
+        StatusCode::METHOD_NOT_ALLOWED
+    );
+    let (status, _, body) = request(&app, "GET", "/app-api/orgs/blue/record-usage", &viewer).await;
     assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
     let usage: Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(usage["allowance"], 200);
     assert_eq!(usage["unit"], "records");
-    let (status, _, body) = request(&app, "GET", "/api/orgs/blue/browser-context", &viewer).await;
+    let (status, _, body) =
+        request(&app, "GET", "/app-api/orgs/blue/browser-context", &viewer).await;
     assert_eq!(status, StatusCode::OK);
     let context: Value = serde_json::from_slice(&body).unwrap();
     assert!(context.get("sessionId").is_none());
@@ -86,8 +101,8 @@ async fn existing_cookie_scopes_static_workspace_reads_and_logout() {
     );
     for path in [
         "/red/settings/usage",
-        "/api/orgs/red/record-usage",
-        "/api/orgs/red/datasets",
+        "/app-api/orgs/red/record-usage",
+        "/app-api/orgs/red/datasets",
         "/internal/web/session",
     ] {
         assert_eq!(
@@ -104,7 +119,7 @@ async fn existing_cookie_scopes_static_workspace_reads_and_logout() {
         request(
             &app,
             "GET",
-            "/api/auth/session",
+            "/app-api/auth/session",
             &[("authorization", "Bearer test-operator")]
         )
         .await
@@ -114,7 +129,7 @@ async fn existing_cookie_scopes_static_workspace_reads_and_logout() {
     client.batch_execute("UPDATE erweb.sessions SET impersonating_org='blue',impersonated_role='viewer',impersonation_expires_at=now()+interval '1 hour' WHERE id='staff'").await.unwrap();
     let staff = [("cookie", "er_session=staff")];
     assert_eq!(
-        request(&app, "GET", "/api/orgs/red/browser-context", &staff)
+        request(&app, "GET", "/app-api/orgs/red/browser-context", &staff)
             .await
             .0,
         StatusCode::NOT_FOUND
@@ -128,13 +143,15 @@ async fn existing_cookie_scopes_static_workspace_reads_and_logout() {
         StatusCode::OK
     );
     assert_eq!(
-        request(&app, "POST", "/api/auth/logout", &viewer).await.0,
+        request(&app, "POST", "/app-api/auth/logout", &viewer)
+            .await
+            .0,
         StatusCode::FORBIDDEN
     );
     let (_, headers, _) = request(
         &app,
         "POST",
-        "/api/auth/logout",
+        "/app-api/auth/logout",
         &[viewer[0], ("origin", "https://example.test")],
     )
     .await;
@@ -145,11 +162,15 @@ async fn existing_cookie_scopes_static_workspace_reads_and_logout() {
             .contains("Max-Age=0")
     );
     assert_eq!(
-        request(&app, "GET", "/api/auth/session", &viewer).await.0,
+        request(&app, "GET", "/app-api/auth/session", &viewer)
+            .await
+            .0,
         StatusCode::UNAUTHORIZED
     );
     assert_eq!(
-        request(&app, "GET", "/api/auth/session", &staff).await.0,
+        request(&app, "GET", "/app-api/auth/session", &staff)
+            .await
+            .0,
         StatusCode::OK
     );
 }

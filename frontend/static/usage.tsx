@@ -8,6 +8,7 @@ import { AppShell, type ShellProps } from "@/components/shell/app-shell";
 import { RecordUsageCard } from "@/components/settings/record-usage-card";
 import { SettingsNav } from "@/components/settings/settings-nav";
 import { bffFetch, BffRequestError } from "@/lib/api/client";
+import { workspaceApiPrefix } from "@/lib/api/workspace-prefix";
 import { queryKeys } from "@/lib/query/keys";
 import { type SessionInfo } from "@/lib/query/hooks";
 import { useRecordUsage } from "@/lib/query/record-usage";
@@ -22,7 +23,7 @@ function Usage({ org }: { org: string }) {
     queryKey: [...queryKeys.org(org), "browser-context"],
     queryFn: async () => {
       const result = await bffFetch<Context>(
-        `/api/orgs/${encodeURIComponent(org)}/browser-context`,
+        `${workspaceApiPrefix}/orgs/${encodeURIComponent(org)}/browser-context`,
       );
       client.setQueryData(queryKeys.session(), result);
       return result;

@@ -60,6 +60,9 @@ kubectl -n "$CI_NAMESPACE" run "smoke-${GITHUB_RUN_ID:-local}" --rm -i --restart
 	  code=$(curl -sS -o /dev/null -w "%{http_code}" --max-time 10 http://er-browser-preview:8002/readyz)
 	  echo "er-browser-preview /readyz -> $code"
 	  [ "$code" = "200" ] || exit 1
+	  code=$(curl -sS -o /dev/null -w "%{http_code}" --max-time 10 http://er-browser-preview:8002/app-api/auth/session)
+	  echo "er-browser-preview /app-api/auth/session without a session -> $code"
+	  [ "$code" = "401" ] || exit 1
 	  code=$(curl -sS -o /dev/null -w "%{http_code}" --max-time 10 http://er-browser-preview:8002/preview/settings/usage)
 	  echo "er-browser-preview workspace without a session -> $code"
 	  [ "$code" = "307" ] || exit 1

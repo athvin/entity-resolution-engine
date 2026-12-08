@@ -24,7 +24,11 @@ current workspace grant on each data request. The record allowance comes from
 the same Rust operation a customer integration calls. The cookie listener on
 8002 has its own route list, separate from the private control plane on 8000
 and the bearer-key customer API on 8001. Its preview Service lets a release
-exercise it before the public edge sends it traffic.
+exercise it before the public edge sends it traffic. The static build uses
+`/app-api/` for the operations mounted on 8002. Next uses `/api/` for the
+same controls. Keep each method on its owning listener. For example, the
+static dataset switcher reads the list on 8002 and dataset creation still
+posts to the existing web handler.
 
 A release copies its own HTML shell from its web image and publishes the
 content-hashed scripts and styles to the namespace's browser-assets EFS access
