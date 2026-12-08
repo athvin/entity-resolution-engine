@@ -83,7 +83,7 @@ not alarms (#1637), and only prod's page. The queue age counts only jobs the
 dispatcher could claim, from when each became due, so a delayed or waiting job
 adds nothing (#1744). Impersonation
 volume is NOT alarmed yet: the containers log group is Infrequent-Access class,
-which refuses metric filters (#1301). The BFF already prints the identity-free
+which refuses metric filters (#1301). Rust emits the identity-free
 `er.audit.impersonation` line it will count. Dev is wired to
 `ER/Dev` for the shared `ci` deployment. The chart sets
 `ER_OPERATIONAL_METRICS=true` only in dev/ci and prod/app; local and developer

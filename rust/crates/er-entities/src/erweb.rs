@@ -536,10 +536,76 @@ FROM locked WHERE expires_at > clock_timestamp()
                 .collect();
             ::er_span::check(&__span, decoded)
         }
+
+        /// Serialize changes to a staff view before resolving the current session and its real actor.
+        #[derive(Debug, Clone, PartialEq, ::serde::Serialize)]
+        pub struct LockImpersonationRow {
+            pub id: String,
+        }
+
+        pub async fn lock_impersonation(
+            client: &impl ::tokio_postgres::GenericClient,
+            token_hash: &str,
+        ) -> ::std::result::Result<Vec<LockImpersonationRow>, ::tokio_postgres::Error> {
+            const SQL: &str = "SELECT id FROM erweb.sessions WHERE token_hash = $1 FOR UPDATE
+";
+            let __span = ::er_span::sql_span(
+                ::er_span::Store::Control,
+                "sessions",
+                "read",
+                "lock_impersonation",
+                "sessions",
+                SQL,
+            );
+            let __result = ::er_span::instrument(&__span, client.query(SQL, &[&token_hash])).await;
+            let __entered = __span.enter();
+            let rows = ::er_span::check(&__span, __result)?;
+            ::er_span::rows(&__span, rows.len() as u64);
+            let decoded = rows
+                .iter()
+                .map(|row| {
+                    Ok(LockImpersonationRow {
+                        id: row.try_get("id")?,
+                    })
+                })
+                .collect();
+            ::er_span::check(&__span, decoded)
+        }
     }
 
     pub mod update {
         //! @generated query functions for this entity + operation.
+        /// Enter a one-hour tenant view or clear it on the verified session.
+        pub async fn impersonation(
+            client: &impl ::tokio_postgres::GenericClient,
+            org: Option<&str>,
+            role: Option<&str>,
+            session_id: &str,
+        ) -> ::std::result::Result<u64, ::tokio_postgres::Error> {
+            const SQL: &str = "UPDATE erweb.sessions
+SET impersonating_org = $1,
+    impersonated_role = CAST(CAST($2 AS text) AS erweb.org_role),
+    impersonation_expires_at = CASE WHEN CAST($1 AS text) IS NULL THEN NULL
+                                    ELSE clock_timestamp() + interval '1 hour' END
+WHERE id = $3
+";
+            let __span = ::er_span::sql_span(
+                ::er_span::Store::Control,
+                "sessions",
+                "update",
+                "impersonation",
+                "sessions",
+                SQL,
+            );
+            let __result =
+                ::er_span::instrument(&__span, client.execute(SQL, &[&org, &role, &session_id]))
+                    .await;
+            let __entered = __span.enter();
+            let __n = ::er_span::check(&__span, __result)?;
+            ::er_span::rows(&__span, __n);
+            Ok(__n)
+        }
+
         /// Touch an active account at most hourly. Fixed staff sessions retain their original expiry.
         pub async fn renew(
             client: &impl ::tokio_postgres::GenericClient,

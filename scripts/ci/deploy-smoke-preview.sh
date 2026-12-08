@@ -81,6 +81,13 @@ kubectl -n "$CI_NAMESPACE" run "smoke-${GITHUB_RUN_ID:-local}" --rm -i --restart
 	    --cookie "er_session=unissued-deployment-readiness-cookie" http://er-web-preview:3000/api/auth/session)
 	  echo "er-web-preview /api/auth/session (unissued cookie) -> $code"
 	  [ "$code" = "401" ] || exit 1
+	  # An unissued session cannot change state. Checking the private route
+	  # here also distinguishes the new Rust handler from the prior image.
+	  code=$(curl -sS -o /dev/null -w "%{http_code}" --max-time 10 \
+	    -X DELETE -H "Authorization: Session unissued-deployment-readiness-cookie" \
+	    http://er-api-preview:8000/internal/web/impersonation)
+	  echo "er-api-preview /internal/web/impersonation (unissued session) -> $code"
+	  [ "$code" = "401" ] || exit 1
 	  # The new browser adapter asks Rust to validate this empty JSON object.
 	  # It cannot create a session, send mail, or touch an existing account.
 	  code=$(curl -sS -o /dev/null -w "%{http_code}" --max-time 10 \
