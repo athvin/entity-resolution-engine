@@ -73,6 +73,11 @@ What follows from it:
   `api.dupezero.com/v1/*` sent to Rust. Its initial value of zero keeps the
   existing gateway serving while the new path is exercised. Restore zero to
   route customer calls through the web gateway during this migration.
+- The browser listener uses port 8002 and its own `er-prod-browser` target
+  group. EKS registers the pods selected by `er-browser-edge`. The release
+  waits for each colour's supported listeners during overlap, then waits for
+  the retiring pod to drain on every port. Registration at zero weight lets
+  the release check browser target health before moving a website URL.
 - The dispatcher runs control tasks itself and launches Kubernetes Jobs for
   pipeline tasks. A fused sequence can share one Job.
 - The task pod template is the chart's `er-task-template` ConfigMap, mounted

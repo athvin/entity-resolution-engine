@@ -116,3 +116,4 @@ webIngressFromVpc:
   vpcCidr: 10.0.0.0/16
   port: 3000
   customerApi: false
+  browserApp: false
