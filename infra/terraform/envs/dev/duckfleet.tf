@@ -5,8 +5,7 @@ module "duckfleet_ci" {
   oidc_provider_arn = data.aws_iam_openid_connect_provider.github.arn
 }
 
-# This operator stack owns the public demo's logging and WAF. Keep its account
-# boundary and cost tags independent from the namespace deployment identity.
+# Keep the former demo's access logs under their existing expiration policy.
 provider "aws" {
   alias               = "duckfleet_exposure"
   region              = "us-east-2"
@@ -22,10 +21,5 @@ module "duckfleet_demo_exposure" {
   account     = data.aws_caller_identity.current.account_id
   region      = data.aws_region.current.region
   namespaces  = ["duckfleet-demo"]
-  waf_enabled = true
-}
-
-output "duckfleet_demo_waf_acl_arn" {
-  description = "Regional ACL to associate with the duckfleet-demo Ingress on er-dev."
-  value       = module.duckfleet_demo_exposure.waf_acl_arn
+  waf_enabled = false
 }

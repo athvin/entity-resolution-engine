@@ -507,6 +507,8 @@ jobs:
     # ref claim, so these three names are load-bearing, not decoration.
     environment: infra-apply-${{ matrix.key }}
     env:
+      # Only the protected DNS-owning apply can read the operator-created demo record.
+      TF_VAR_adopt_retired_duckfleet_dns: ${{ matrix.key == 'prod' }}
       # The Pages provider uses an ephemeral variable, omitted from plans/state.
       # Supply it at job scope so the saved-plan apply can authenticate too.
       TF_VAR_cloudflare_pages_api_token: ${{ secrets.CLOUDFLARE_PAGES_API_TOKEN }}
