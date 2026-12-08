@@ -92,6 +92,7 @@ async fn customer_request(
         &[
             "content-type",
             "content-disposition",
+            "idempotent-replayed",
             "retry-after",
             "x-er-snapshot",
             "x-er-next-cursor",

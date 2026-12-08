@@ -102,7 +102,7 @@ describe("forwardPublicApi", () => {
   });
 
   it("passes a write's body, its content type and its idempotency key through", async () => {
-    const fetchMock = upstream(202, { accepted: 1 });
+    const fetchMock = upstream(202, { accepted: 1 }, { "idempotent-replayed": "true" });
     const body = JSON.stringify({ records: [{ id: "1" }] });
     const response = await forwardPublicApi(
       new Request(`${API}/v1/orgs/acme/datasets/default/records/ingest`, {
@@ -119,6 +119,7 @@ describe("forwardPublicApi", () => {
     expect(call.init.method).toBe("POST");
     expect(call.headers["content-type"]).toBe("application/json");
     expect(call.headers["idempotency-key"]).toBe("batch-7");
+    expect(response.headers.get("idempotent-replayed")).toBe("true");
     expect(await new Response(call.init.body).text()).toBe(body);
     expect(response.status).toBe(202);
   });

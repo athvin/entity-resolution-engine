@@ -84,6 +84,7 @@ export const PUBLIC_OPERATION_COUNT = OPERATIONS.length;
 const RESPONSE_HEADERS = [
   "content-type",
   "content-disposition",
+  "idempotent-replayed",
   "retry-after",
   "x-er-snapshot",
   "x-er-next-cursor",
