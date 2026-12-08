@@ -96,7 +96,8 @@ test.describe("account entity type", () => {
       releaseFirst = resolve;
     });
     await page.route("**/sources/mapping", async (route) => {
-      if (route.request().postDataJSON().columns[0] === "old_id") {
+      const body = route.request().postDataJSON() as { columns: string[] };
+      if (body.columns[0] === "old_id") {
         await resume;
         await route.fulfill({
           json: {
@@ -117,7 +118,7 @@ test.describe("account entity type", () => {
       mimeType: "text/csv",
       buffer: Buffer.from("old_id,old_company\n1,Old\n"),
     });
-    await first;
+    const original = await first;
     await file.setInputFiles({
       name: "new.csv",
       mimeType: "text/csv",
@@ -125,11 +126,8 @@ test.describe("account entity type", () => {
     });
     await expect(page.getByTestId("wizard-profile")).toContainText("new.csv");
     await expect(page.getByText(/can still map this file by hand/)).toBeVisible();
-    const oldResponse = page.waitForResponse(
-      (r) => r.url().endsWith("/sources/mapping") && r.status() === 200,
-    );
     releaseFirst();
-    await oldResponse;
+    await original.response();
     await page.getByTestId("wizard-next").click();
     const company = page.getByTestId("map-company_name");
     await expect(company).toHaveValue("");
