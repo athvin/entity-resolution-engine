@@ -89,6 +89,7 @@ Distinct `resource "aws_*"` blocks across `infra/terraform/`, by count:
    2  aws_db_subnet_group
    2  aws_ecr_lifecycle_policy
    2  aws_ecr_repository
+   2  aws_efs_access_point
    2  aws_eks_access_policy_association
    2  aws_identitystore_group
    2  aws_identitystore_group_membership
@@ -115,7 +116,6 @@ Distinct `resource "aws_*"` blocks across `infra/terraform/`, by count:
    1  aws_config_configuration_recorder
    1  aws_config_configuration_recorder_status
    1  aws_config_delivery_channel
-   1  aws_efs_access_point
    1  aws_efs_backup_policy
    1  aws_efs_file_system
    1  aws_efs_mount_target
