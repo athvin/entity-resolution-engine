@@ -4,6 +4,7 @@ import { ulid } from "ulidx";
 import { z } from "zod";
 
 import { landingPath } from "@/lib/auth/landing";
+import { passwordWrite } from "@/lib/auth/password-write";
 import { verifyPassword } from "@/lib/auth/password";
 import { createSession, SESSION_COOKIE, sessionCookieOptions } from "@/lib/auth/session";
 import { BffFailure, respond } from "@/lib/bff/proxy";
@@ -33,16 +34,27 @@ export async function POST(request: Request): Promise<NextResponse> {
       // themselves, and in particular never say "this account uses Google".
       throw new BffFailure(401, "unauthorized", "invalid email or password");
     }
-    const token = await createSession(user.id);
-    await database.insert(schema.audit).values({
-      id: ulid().toLowerCase(),
-      userId: user.id,
-      actingRole: user.isSuperAdmin ? "super_admin" : "user",
-      action: "auth.login",
-      detail: { method: "password" },
+    const { token, account } = await passwordWrite(database, user.id, async (tx) => {
+      const [account] = await tx
+        .select()
+        .from(schema.users)
+        .where(eq(schema.users.id, user.id))
+        .for("share");
+      if (!account || account.disabledAt !== null || account.passwordHash !== user.passwordHash) {
+        throw new BffFailure(401, "unauthorized", "invalid email or password");
+      }
+      const token = await createSession(account.id, {}, tx);
+      await tx.insert(schema.audit).values({
+        id: ulid().toLowerCase(),
+        userId: account.id,
+        actingRole: account.isSuperAdmin ? "super_admin" : "user",
+        action: "auth.login",
+        detail: { method: "password" },
+      });
+      return { token, account };
     });
 
-    const response = NextResponse.json({ ok: true, redirect: await landingPath(user) });
+    const response = NextResponse.json({ ok: true, redirect: await landingPath(account) });
     response.cookies.set(SESSION_COOKIE, token, sessionCookieOptions());
     return response;
   });

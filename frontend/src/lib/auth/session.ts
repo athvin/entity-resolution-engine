@@ -4,7 +4,7 @@ import { cookies } from "next/headers";
 import { ulid } from "ulidx";
 
 import { upstreamFetch } from "@/lib/bff/upstream";
-import { db, schema } from "@/lib/db";
+import { db, schema, type Db } from "@/lib/db";
 import { env } from "@/lib/env";
 import { SESSION_COOKIE } from "./constants";
 
@@ -38,9 +38,13 @@ export interface SessionOptions {
 }
 
 /** Opaque 256-bit token; only its sha256 is stored. Returns the cookie value. */
-export async function createSession(userId: string, options: SessionOptions = {}): Promise<string> {
+export async function createSession(
+  userId: string,
+  options: SessionOptions = {},
+  transaction?: Pick<Db, "insert">,
+): Promise<string> {
   const token = randomBytes(32).toString("base64url");
-  const database = await db();
+  const database = transaction ?? (await db());
   const absolute = options.absoluteMs !== undefined;
   await database.insert(schema.sessions).values({
     id: ulid().toLowerCase(),

@@ -1,8 +1,9 @@
 import "server-only";
 import { createHash, randomBytes } from "node:crypto";
-import { and, eq, gte, isNotNull, isNull } from "drizzle-orm";
+import { and, eq, gt, gte, isNotNull, isNull, sql } from "drizzle-orm";
 import { ulid } from "ulidx";
 
+import { passwordWrite } from "@/lib/auth/password-write";
 import { db, schema, type Db } from "@/lib/db";
 import { env } from "@/lib/env";
 import { recordOnboarding } from "./onboarding";
@@ -342,14 +343,26 @@ export async function confirmPasswordReset(
   if (!reset || reset.expiresAt.getTime() < Date.now()) {
     throw new BffFailure(404, "not_found", "this reset link is no longer valid");
   }
-  await database
-    .update(schema.users)
-    .set({ passwordHash: await passwordHasher(password) })
-    .where(eq(schema.users.id, reset.userId));
-  await database
-    .update(schema.passwordResets)
-    .set({ usedAt: new Date() })
-    .where(eq(schema.passwordResets.id, reset.id));
-  // A password change ends every session: whoever knew the old one is out.
-  await database.delete(schema.sessions).where(eq(schema.sessions.userId, reset.userId));
+  const replacement = await passwordHasher(password);
+  await passwordWrite(database, reset.userId, async (tx) => {
+    const consumed = await tx
+      .update(schema.passwordResets)
+      .set({ usedAt: sql`clock_timestamp()` })
+      .where(
+        and(
+          eq(schema.passwordResets.id, reset.id),
+          isNull(schema.passwordResets.usedAt),
+          gt(schema.passwordResets.expiresAt, sql`clock_timestamp()`),
+        ),
+      )
+      .returning({ id: schema.passwordResets.id });
+    if (consumed.length !== 1) {
+      throw new BffFailure(404, "not_found", "this reset link is no longer valid");
+    }
+    await tx.delete(schema.sessions).where(eq(schema.sessions.userId, reset.userId));
+    await tx
+      .update(schema.users)
+      .set({ passwordHash: replacement })
+      .where(eq(schema.users.id, reset.userId));
+  });
 }
