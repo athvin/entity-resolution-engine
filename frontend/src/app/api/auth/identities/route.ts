@@ -1,8 +1,8 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 
-import { googleSsoEnabled } from "@/lib/auth/google-sso";
 import { listIdentities, unlinkIdentity } from "@/lib/auth/identities";
+import { ssoEnabled } from "@/lib/auth/sso-config";
 import { writeAudit } from "@/lib/bff/audit";
 import { BffFailure, requireIdentity, respond } from "@/lib/bff/proxy";
 
@@ -17,7 +17,7 @@ export async function GET(): Promise<NextResponse> {
   return respond(async () => {
     const identity = await requireIdentity();
     const methods = await listIdentities(identity.user.id);
-    return NextResponse.json({ ...methods, google_available: googleSsoEnabled() });
+    return NextResponse.json({ ...methods, google_available: ssoEnabled("google") });
   });
 }
 

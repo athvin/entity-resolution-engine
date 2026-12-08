@@ -11,6 +11,7 @@ import { AuthFrame } from "@/components/shell/auth-frame";
 import { Label } from "@/components/ui/label";
 import { SUPPORT_CONTACT_PATH } from "@/lib/site/contacts";
 import { bffFetch, BffRequestError } from "@/lib/api/client";
+import { ssoStartHref, type SsoChoice } from "@/lib/domain/sso";
 
 interface InvitePreview {
   org: string;
@@ -23,9 +24,15 @@ interface InvitePreview {
  * Accepting an invitation. The token in the URL is the credential, so this page
  * is unauthenticated: it previews what is being joined, collects a password
  * only when the person has no account yet, and signs them in on success — or,
- * where Google sign-in is offered, accepts it through Google with no password.
+ * through any sign-in provider on offer (#1843), accepts it with no password.
  */
-export function AcceptInvite({ token, google }: { token: string; google: boolean }) {
+export function AcceptInvite({
+  token,
+  providers,
+}: {
+  token: string;
+  providers: readonly SsoChoice[];
+}) {
   const router = useRouter();
   const [preview, setPreview] = useState<InvitePreview | null>(null);
   const [invalid, setInvalid] = useState(false);
@@ -141,15 +148,21 @@ export function AcceptInvite({ token, google }: { token: string; google: boolean
                   {error}
                 </p>
               )}
-              {google && (
-                <Button asChild variant="outline" className="w-full" data-testid="invite-google">
-                  {/* The invite rides in the sealed SSO attempt (#1400): Google
-                      proves the email, so no password is chosen here. */}
-                  <a href={`/api/auth/sso/google/start?invite=${encodeURIComponent(token)}`}>
-                    Continue with Google
+              {providers.map((provider) => (
+                <Button
+                  key={provider.id}
+                  asChild
+                  variant="outline"
+                  className="w-full"
+                  data-testid={`invite-${provider.id}`}
+                >
+                  {/* The invite rides in the sealed SSO attempt (#1400): the
+                      provider proves the email, so no password is chosen here. */}
+                  <a href={ssoStartHref(provider.id, { invite: token })}>
+                    {`Continue with ${provider.label}`}
                   </a>
                 </Button>
-              )}
+              ))}
             </form>
           ) : null}
           <p className="text-muted-foreground mt-4 text-center text-sm">

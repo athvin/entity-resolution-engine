@@ -39,7 +39,8 @@ let seq = 0;
 function claims(email: string, hd: string | null = null) {
   seq += 1;
   return {
-    sub: `sub-${String(seq)}`,
+    provider: "google",
+    subject: `sub-${String(seq)}`,
     email,
     hd,
     name: `Person ${String(seq)}`,
@@ -166,6 +167,83 @@ describe("the first-sign-in router, in order", () => {
   });
 });
 
+/**
+ * The router on another provider's claims (#1843): the same order, with one
+ * gate added before every step that matches on the email or makes it an
+ * account's address — the provider must have verified it. Google refuses an
+ * unverified address before the router; a provider that does not is the case
+ * these pin, so they use one ("acme") with `requireVerifiedEmail` off.
+ */
+describe("the router on an email the provider has not verified", () => {
+  function unverified(email: string) {
+    return { ...claims(email), provider: "acme", emailVerified: false };
+  }
+
+  async function auditPaths(): Promise<unknown[]> {
+    const database = await db();
+    const rows = await database
+      .select()
+      .from(schema.audit)
+      .where(eq(schema.audit.action, "auth.first_signin"));
+    return rows.map((row) => row.detail);
+  }
+
+  it("does not find a pending invite by the address", async () => {
+    await createInvite("acme", "unverified-invitee@new.test", "admin", "dana@acme.test");
+    const result = await firstSignIn(unverified("unverified-invitee@new.test"), pending);
+    expect(result).toEqual({ path: "unverified", target: "/login?error=sso_unverified" });
+    expect(await auditPaths()).toContainEqual({ provider: "acme", path: "unverified", org: null });
+  });
+
+  it("does not follow an invite link by matching the address", async () => {
+    const invite = await createInvite(
+      "acme",
+      "unverified-link@new.test",
+      "admin",
+      "dana@acme.test",
+    );
+    const result = await firstSignIn(unverified("unverified-link@new.test"), {
+      ...pending,
+      invite: invite.token,
+    });
+    expect(result).toEqual({ path: "unverified", target: "/login?error=sso_unverified" });
+  });
+
+  it("does not reveal that an account holds the address", async () => {
+    const result = await firstSignIn(unverified("a@x.com"), pending);
+    expect(result).toEqual({ path: "unverified", target: "/login?error=sso_unverified" });
+  });
+
+  it("does not found a workspace on the address", async () => {
+    const result = await firstSignIn(unverified("unverified-founder@new.test"), pending);
+    expect(result).toEqual({ path: "unverified", target: "/login?error=sso_unverified" });
+    expect(await usersWith("unverified-founder@new.test")).toEqual([]);
+  });
+
+  it("routes the same provider's VERIFIED address as Google's, and holds it for that provider", async () => {
+    await createInvite("globex", "verified-acme@new.test", "viewer", "dana@acme.test");
+    const result = await firstSignIn(
+      { ...claims("verified-acme@new.test"), provider: "acme" },
+      pending,
+    );
+    expect(result).toMatchObject({ path: "invite_email", target: "/join" });
+    expect(readPendingIdentity(result.pendingIdentity)).toMatchObject({
+      provider: "acme",
+      email: "verified-acme@new.test",
+    });
+  });
+
+  it("never makes another provider's account staff, whatever its claims say", async () => {
+    const result = await firstSignIn(
+      { ...claims("ops2@dupezero.com", "dupezero.com"), provider: "acme" },
+      pending,
+    );
+    expect(result.path).not.toBe("staff");
+    expect(result.sessionToken).toBeUndefined();
+    expect(await usersWith("ops2@dupezero.com")).toEqual([]);
+  });
+});
+
 async function freshRouter() {
   const { vi } = await import("vitest");
   vi.resetModules();
@@ -179,7 +257,46 @@ describe("isStaffAccount", () => {
     ["hd alone", "a@gmail.com", "dupezero.com", false],
     ["a look-alike domain", "a@dupezone.com", "dupezone.com", false],
   ])("%s", (_label, email, hd, expected) => {
-    expect(isStaffAccount({ email, hd, emailVerified: true }, "dupezero.com")).toBe(expected);
+    expect(
+      isStaffAccount({ provider: "google", email, hd, emailVerified: true }, "dupezero.com"),
+    ).toBe(expected);
+  });
+
+  it("is Google's alone: another provider asserting the same hd is not staff", () => {
+    const claims = { email: "a@dupezero.com", hd: "dupezero.com", emailVerified: true };
+    expect(isStaffAccount({ ...claims, provider: "google" }, "dupezero.com")).toBe(true);
+    expect(isStaffAccount({ ...claims, provider: "acme" }, "dupezero.com")).toBe(false);
+  });
+});
+
+describe("Join for another provider", () => {
+  it("writes the identity for the provider the pending identity names", async () => {
+    const invite = await createInvite("acme", "acme-joiner@new.test", "viewer", "dana@acme.test");
+    const who = {
+      provider: "acme",
+      sub: "acme-sub-joiner",
+      email: "acme-joiner@new.test",
+      hd: null,
+      name: null,
+      invite: null,
+    };
+    const joined = await joinInvites(who, [invite.invite_id]);
+    const database = await db();
+    const ids = await database
+      .select()
+      .from(schema.identities)
+      .where(eq(schema.identities.userId, joined.userId));
+    expect(ids.map((i) => [i.provider, i.subject])).toEqual([["acme", "acme-sub-joiner"]]);
+  });
+
+  it("reads a pending identity sealed before the registry as Google's", async () => {
+    const { seal } = await import("@/lib/auth/sealed-cookie");
+    const legacy = seal(
+      "pending-identity",
+      { sub: "s", email: "old@new.test", hd: null, name: null, invite: null },
+      60,
+    );
+    expect(readPendingIdentity(legacy)?.provider).toBe("google");
   });
 });
 
@@ -195,7 +312,14 @@ describe("Join", () => {
   });
 
   it("joins both, creating one password-less user with the Google identity", async () => {
-    const who = { sub: "sub-two", email: "two@new.test", hd: null, name: "Two", invite: null };
+    const who = {
+      provider: "google",
+      sub: "sub-two",
+      email: "two@new.test",
+      hd: null,
+      name: "Two",
+      invite: null,
+    };
     const { live } = await joinableInvites(who);
     const joined = await joinInvites(
       who,
@@ -222,7 +346,14 @@ describe("Join", () => {
 
   it("twice is one membership: the second submit is refused", async () => {
     const invite = await createInvite("acme", "twice@new.test", "viewer", "dana@acme.test");
-    const who = { sub: "sub-twice", email: "twice@new.test", hd: null, name: null, invite: null };
+    const who = {
+      provider: "google",
+      sub: "sub-twice",
+      email: "twice@new.test",
+      hd: null,
+      name: null,
+      invite: null,
+    };
     const [first, second] = await Promise.allSettled([
       joinInvites(who, [invite.invite_id]),
       joinInvites(who, [invite.invite_id]),
@@ -240,6 +371,7 @@ describe("Join", () => {
   it("refuses an invite sent to another email, whatever its id", async () => {
     const invite = await createInvite("acme", "victim@new.test", "admin", "dana@acme.test");
     const attacker = {
+      provider: "google",
       sub: "sub-att",
       email: "attacker@new.test",
       hd: null,
@@ -253,13 +385,27 @@ describe("Join", () => {
   it("refuses an expired invite", async () => {
     const invite = await createInvite("acme", "expired@new.test", "viewer", "dana@acme.test");
     await expire(invite.invite_id);
-    const who = { sub: "sub-exp", email: "expired@new.test", hd: null, name: null, invite: null };
+    const who = {
+      provider: "google",
+      sub: "sub-exp",
+      email: "expired@new.test",
+      hd: null,
+      name: null,
+      invite: null,
+    };
     await expect(joinInvites(who, [invite.invite_id])).rejects.toMatchObject({ status: 409 });
   });
 
   it("refuses to attach to an existing account with the same email (never auto-link)", async () => {
     const invite = await createInvite("globex", "a@x.com", "viewer", "dana@acme.test");
-    const who = { sub: "sub-takeover", email: "a@x.com", hd: null, name: null, invite: null };
+    const who = {
+      provider: "google",
+      sub: "sub-takeover",
+      email: "a@x.com",
+      hd: null,
+      name: null,
+      invite: null,
+    };
     await expect(joinInvites(who, [invite.invite_id])).rejects.toMatchObject({ status: 409 });
     const database = await db();
     expect(

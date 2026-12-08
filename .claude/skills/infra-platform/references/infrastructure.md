@@ -623,8 +623,13 @@ no wildcards:
 | dev | `https://<ns>.dev.dupezero.com/api/auth/sso/google/callback` — one per dev namespace with an Ingress, added when one is turned on |
 
 The app builds that URI from `ERWEB_PUBLIC_BASE_URL` and **never** from the
-request's Host header (`frontend/src/lib/auth/google-config.ts`), so a
-deployment with no configured origin simply has Google sign-in off.
+request's Host header (`frontend/src/lib/auth/sso-config.ts`), so a
+deployment with no configured origin simply has Google sign-in off. Google is
+one entry in the BFF's sign-in provider registry (#1843,
+`frontend/src/lib/auth/sso-providers.ts`); every provider's callback is
+`/api/auth/sso/<id>/callback` and its variables are
+`ERWEB_OIDC_<ID>_{CLIENT_ID,CLIENT_SECRET,ISSUER}` plus `ERWEB_<ID>_SSO_ENABLED`
+— for Google, the names and the URI above, unchanged.
 
 **The origin is a chart value.** `ERWEB_PUBLIC_BASE_URL` comes from the
 `er-platform.publicBaseUrl` helper: `web.publicBaseUrl` when set, else the

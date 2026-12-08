@@ -14,6 +14,9 @@ import { RequestResetForm } from "@/components/auth/request-reset-form";
  * away.
  */
 
+/** What the login page hands the card with Google the only provider on. */
+const GOOGLE = [{ id: "google", label: "Google" }];
+
 let search = "";
 vi.mock("next/navigation", () => ({
   useSearchParams: () => new URLSearchParams(search),
@@ -32,7 +35,7 @@ describe("the login card", () => {
   });
 
   it("links the Google button to the start route", () => {
-    render(<LoginDoorCard signupEnabled={false} />);
+    render(<LoginDoorCard signupEnabled={false} providers={GOOGLE} />);
     expect(screen.getByRole("link", { name: "Continue with Google" })).toHaveAttribute(
       "href",
       "/api/auth/sso/google/start",
@@ -41,7 +44,7 @@ describe("the login card", () => {
 
   it("carries next through to the start route, which sanitizes it", () => {
     search = "next=%2Facme%2Fdefault%2Frecords";
-    render(<LoginDoorCard signupEnabled={false} />);
+    render(<LoginDoorCard signupEnabled={false} providers={GOOGLE} />);
     expect(screen.getByRole("link", { name: "Continue with Google" })).toHaveAttribute(
       "href",
       "/api/auth/sso/google/start?next=%2Facme%2Fdefault%2Frecords",
@@ -65,18 +68,18 @@ describe("the login card", () => {
     ],
   ])("says what to do next for ?error=%s", (code, copy) => {
     search = `error=${code}`;
-    render(<LoginDoorCard signupEnabled={false} />);
+    render(<LoginDoorCard signupEnabled={false} providers={GOOGLE} />);
     expect(screen.getByTestId("login-error")).toHaveTextContent(copy);
   });
 
   it("shows nothing for an error code it does not know", () => {
     search = "error=constructor";
-    render(<LoginDoorCard signupEnabled={false} />);
+    render(<LoginDoorCard signupEnabled={false} providers={GOOGLE} />);
     expect(screen.queryByTestId("login-error")).toBeNull();
   });
 
   it("keeps the same password form one press away, behind a native disclosure", () => {
-    render(<LoginDoorCard signupEnabled={false} />);
+    render(<LoginDoorCard signupEnabled={false} providers={GOOGLE} />);
     const disclosure = screen.getByTestId("login-password");
     expect(disclosure.tagName).toBe("DETAILS");
     expect(disclosure).not.toHaveAttribute("open");
@@ -86,15 +89,15 @@ describe("the login card", () => {
 
   it("asks to create a workspace for intent=signup, only while signup is on", () => {
     search = "intent=signup";
-    render(<LoginDoorCard signupEnabled />);
+    render(<LoginDoorCard signupEnabled providers={GOOGLE} />);
     expect(screen.getByTestId("login-headline")).toHaveTextContent("Create your workspace");
     cleanup();
-    render(<LoginDoorCard signupEnabled={false} />);
+    render(<LoginDoorCard signupEnabled={false} providers={GOOGLE} />);
     expect(screen.getByTestId("login-headline")).toHaveTextContent("Sign in to your workspace");
   });
 
   it("is the plain sign-in card for anyone arriving without intent=signup", () => {
-    render(<LoginDoorCard signupEnabled />);
+    render(<LoginDoorCard signupEnabled providers={GOOGLE} />);
     expect(screen.getByTestId("login-headline")).toHaveTextContent("Sign in to your workspace");
   });
 
@@ -141,14 +144,14 @@ describe("a signup visit while self-serve signup is off", () => {
 
   it("tells the visitor on the front door while signup is still off", () => {
     search = "intent=signup";
-    render(<LoginDoorCard signupEnabled={false} />);
+    render(<LoginDoorCard signupEnabled={false} providers={GOOGLE} />);
     expect(screen.getByTestId("login-signup-soon")).toBeInTheDocument();
     expect(screen.getByTestId("login-headline")).toHaveTextContent("Sign in to your workspace");
   });
 
   it("is absent once signup is on: the card becomes the signup card", () => {
     search = "intent=signup";
-    render(<LoginDoorCard signupEnabled={true} />);
+    render(<LoginDoorCard signupEnabled={true} providers={GOOGLE} />);
     expect(screen.queryByTestId("login-signup-soon")).toBeNull();
     expect(screen.getByTestId("login-headline")).toHaveTextContent("Create your workspace");
   });
@@ -156,7 +159,7 @@ describe("a signup visit while self-serve signup is off", () => {
   it("is absent on a plain sign-in visit", () => {
     render(<LoginForm />);
     expect(screen.queryByTestId("login-signup-soon")).toBeNull();
-    render(<LoginDoorCard signupEnabled={false} />);
+    render(<LoginDoorCard signupEnabled={false} providers={GOOGLE} />);
     expect(screen.queryByTestId("login-signup-soon")).toBeNull();
   });
 });

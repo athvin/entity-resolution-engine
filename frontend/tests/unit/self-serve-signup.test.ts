@@ -74,6 +74,7 @@ let seq = 0;
 function founder(email?: string) {
   seq += 1;
   return {
+    provider: "google",
     sub: `founder-sub-${String(seq)}`,
     email: email ?? `founder${String(seq)}@new.test`,
     hd: null,
