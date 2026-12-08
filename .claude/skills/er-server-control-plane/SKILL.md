@@ -32,8 +32,8 @@ consequence you must not break: `set_actor` declares `er.actor` for the
 connection, which history triggers and the DDL ledger read. It is
 **session-scoped**, and that is only safe because each request owns its
 connection. Move the actor into the transaction before sharing those connections.
-Browser session lookup and logout use a dedicated pool. Its clients only run cookie
-queries, and each checkout resets connection settings before reuse.
+Browser sessions and password transactions share a dedicated pool. Each checkout
+resets connection settings. Release the client before hashing a password or sending mail.
 
 **Synchronous lake reads run through `with_dataset_lake`.** Resolve and
 authorize the dataset first, then keep the entire DuckDB session lifecycle

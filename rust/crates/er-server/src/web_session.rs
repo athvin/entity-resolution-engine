@@ -7,7 +7,6 @@ use axum::{Json, Router, routing::get};
 use deadpool::managed::{Manager, Metrics, Object, Pool, RecycleResult};
 use er_entities::erweb::{org_members, sessions};
 use serde_json::json;
-use sha2::{Digest, Sha256};
 use std::time::Duration;
 use tokio_postgres::{Client, Transaction};
 
@@ -22,6 +21,20 @@ pub(super) struct Refusal(pub StatusCode, pub &'static str, pub String);
 impl IntoResponse for Refusal {
     fn into_response(self) -> Response {
         (self.0, Json(json!({ "code": self.1, "message": self.2 }))).into_response()
+    }
+}
+
+impl From<tokio_postgres::Error> for Refusal {
+    fn from(error: tokio_postgres::Error) -> Self {
+        tracing::error!(
+            sqlstate = error.code().map(tokio_postgres::error::SqlState::code),
+            "account database operation failed"
+        );
+        Self(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "internal",
+            "the account operation could not be completed".into(),
+        )
     }
 }
 
@@ -40,7 +53,7 @@ pub(super) fn token_hash(headers: &HeaderMap) -> Result<String, Refusal> {
         .and_then(|s| s.strip_prefix("Session "))
         .filter(|s| !s.is_empty())
         .ok_or_else(signed_out)?;
-    Ok(hex::encode(Sha256::digest(token.as_bytes())))
+    Ok(pg::hash_secret(token))
 }
 
 /// Renew before taking the shared identity lock, so concurrent reads cannot
@@ -53,12 +66,12 @@ pub(super) async fn resolve(
     Ok(sessions::read::identity(tx, hash).await?.into_iter().next())
 }
 
-/// Only the cookie reader and logout can check out these connections. Handlers
-/// using a session-scoped audit actor still own a fresh connection per request.
+/// Browser identity and password transactions share this bounded pool. Handlers
+/// using a connection-scoped audit actor own a fresh connection per request.
 #[derive(Clone)]
 pub(super) struct SessionStore(Pool<SessionConnections>);
 
-struct SessionConnections(String);
+pub(super) struct SessionConnections(String);
 
 impl Manager for SessionConnections {
     type Type = Client;
@@ -94,7 +107,7 @@ impl SessionStore {
     }
 }
 
-async fn store(state: &AppState) -> Result<Object<SessionConnections>, Refusal> {
+pub(super) async fn store(state: &AppState) -> Result<Object<SessionConnections>, Refusal> {
     let unavailable = || {
         Refusal(
             StatusCode::SERVICE_UNAVAILABLE,

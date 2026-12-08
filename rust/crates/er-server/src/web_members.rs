@@ -158,17 +158,17 @@ async fn mutate(
         .await
         .map_err(database_error)?;
     let trace = forwarded_traceparent_header(headers);
-    audit::create::member_event(
+    audit::create::web_event(
         &tx,
         &UlidFactory.new_id().to_ascii_lowercase(),
         &actor.user_id,
-        org,
+        Some(org),
         acting_role,
         actor.super_admin && actor.acting_org.is_some() && actor.acting_role.is_some(),
         action,
         &detail,
         trace.as_deref().and_then(|v| v.split('-').nth(1)),
-        &actor.session_id,
+        Some(&actor.session_id),
     )
     .await
     .map_err(database_error)?;

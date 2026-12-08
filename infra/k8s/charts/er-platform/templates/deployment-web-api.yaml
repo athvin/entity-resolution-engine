@@ -104,6 +104,10 @@ spec:
               containerPort: 8001
             {{- end }}
           env:
+            {{- with include "er-platform.publicBaseUrl" $ }}
+            - name: ERWEB_PUBLIC_BASE_URL
+              value: {{ . | quote }}
+            {{- end }}
             {{- if $spec.customerApi }}
             - name: ER_CUSTOMER_API_ADDR
               value: "0.0.0.0:8001"

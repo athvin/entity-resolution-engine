@@ -1,0 +1,8 @@
+kind: statement
+operation: read
+mode: full
+description: "Resolve the account for an unconsumed recovery credential."
+params:
+  - { name: token_hash, type: varchar }
+returns:
+  - { name: user_id, type: varchar, nullable: false }

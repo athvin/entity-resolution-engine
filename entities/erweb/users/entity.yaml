@@ -30,3 +30,6 @@ columns:
     type: varchar
     nullable: false
     description: "Name shown for the authenticated account."
+  - name: password_hash
+    type: varchar
+    description: "Argon2 password verifier. Absent for a passwordless account."
