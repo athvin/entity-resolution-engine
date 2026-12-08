@@ -115,7 +115,7 @@ interface WizardState {
   idColumn: string;
   updatedAtColumn: string;
   dateFormat: string;
-  priorityRank: number;
+  rankOverride: number | null;
 }
 
 function describeError(cause: unknown, fallback: string): string {
@@ -149,7 +149,6 @@ export function NewSourceWizard({ org }: { org: string }) {
   const publish = usePublish(org, ds);
   const importFile = useImportFile(org, ds);
   const [step, setStep] = useState(0);
-  const [rankTouched, setRankTouched] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [draftVersion, setDraftVersion] = useState<number | null>(null);
   // #1614: the analysis' answers land in `state` like any other suggestion;
@@ -203,7 +202,7 @@ export function NewSourceWizard({ org }: { org: string }) {
     idColumn: "",
     updatedAtColumn: "",
     dateFormat: "%Y-%m-%d",
-    priorityRank: 99,
+    rankOverride: null,
   });
 
   const existingNames = useMemo(
@@ -224,6 +223,8 @@ export function NewSourceWizard({ org }: { org: string }) {
     while (usedRanks.has(rank)) rank += 1;
     return rank;
   }, [usedRanks]);
+  // A suggestion request can finish after the sources list has changed.
+  const priorityRank = state.rankOverride ?? nextFreeRank;
   const columnNames = state.columns.map((column) => column.name);
   // F2. Recomputed as the mapping changes, so a column mapped to the wrong
   // place is reported the moment it is chosen rather than at upload.
@@ -236,18 +237,6 @@ export function NewSourceWizard({ org }: { org: string }) {
     header: state.header,
   });
   const blocked = hasBlocker(findings);
-
-  // The sources query may resolve after the file was picked; keep the default
-  // rank collision-free until the user takes it over.
-  useEffect(() => {
-    if (!rankTouched) {
-      setState((current) =>
-        current.priorityRank === nextFreeRank
-          ? current
-          : { ...current, priorityRank: nextFreeRank },
-      );
-    }
-  }, [nextFreeRank, rankTouched]);
 
   /**
    * Analyse the sample (#1614): its record key, change time, the attributes
@@ -411,7 +400,7 @@ export function NewSourceWizard({ org }: { org: string }) {
       mapping: proposal?.columns ?? {},
       idColumn: proposal?.record_id_column ?? "",
       updatedAtColumn: proposal?.updated_at_column ?? "",
-      priorityRank: nextFreeRank,
+      rankOverride: null,
     }));
     setStep(1);
   }
@@ -423,7 +412,7 @@ export function NewSourceWizard({ org }: { org: string }) {
     }
     return {
       adapter: "csv",
-      priority_rank: state.priorityRank,
+      priority_rank: priorityRank,
       record_id_column: state.idColumn,
       updated_at_column: state.updatedAtColumn,
       date_format: state.dateFormat,
@@ -1025,19 +1014,19 @@ export function NewSourceWizard({ org }: { org: string }) {
               <Input
                 type="number"
                 min={1}
-                value={state.priorityRank}
+                value={priorityRank}
                 data-testid="wizard-priority"
                 onChange={(event) => {
-                  setRankTouched(true);
+                  const rankOverride = Number(event.target.value);
                   setState((current) => ({
                     ...current,
-                    priorityRank: Number(event.target.value),
+                    rankOverride,
                   }));
                 }}
               />
-              {usedRanks.has(state.priorityRank) && (
+              {usedRanks.has(priorityRank) && (
                 <span className="text-negative text-xs">
-                  rank {state.priorityRank} is taken — ranks must be unique across sources
+                  rank {priorityRank} is taken — ranks must be unique across sources
                 </span>
               )}
               <span className="text-muted-foreground text-xs">
@@ -1063,7 +1052,7 @@ export function NewSourceWizard({ org }: { org: string }) {
           </CardHeader>
           <CardContent className="p-4 pt-2">
             <pre className="bg-muted max-h-72 overflow-auto rounded-md p-3 font-mono text-xs">
-              {`sources:\n  ${state.name}:\n    adapter: csv\n    priority_rank: ${String(state.priorityRank)}\n    record_id_column: ${state.idColumn}\n    updated_at_column: ${state.updatedAtColumn}\n    date_format: "${state.dateFormat}"\n    columns:\n${Object.entries(
+              {`sources:\n  ${state.name}:\n    adapter: csv\n    priority_rank: ${String(priorityRank)}\n    record_id_column: ${state.idColumn}\n    updated_at_column: ${state.updatedAtColumn}\n    date_format: "${state.dateFormat}"\n    columns:\n${Object.entries(
                 state.mapping,
               )
                 .filter(([, column]) => column)
@@ -1093,7 +1082,7 @@ export function NewSourceWizard({ org }: { org: string }) {
                 (!state.name ||
                   !state.idColumn ||
                   !state.updatedAtColumn ||
-                  usedRanks.has(state.priorityRank) ||
+                  usedRanks.has(priorityRank) ||
                   existingNames.has(state.name) ||
                   // F2: a blocker means ingestion would fail or silently
                   // corrupt — a duplicate record id collapses two rows into
