@@ -56,7 +56,10 @@ fn rel_schema(entity: &er_entity_spec::Entity) -> RelSchema {
 pub fn build_store_catalog(catalog: &Catalog, store: Store) -> SchemaCatalog {
     let mut out = SchemaCatalog::new();
     for entity in catalog.for_store(store) {
-        out.insert(entity.qualified_name(store), Arc::new(rel_schema(entity)));
+        out.insert(
+            format!("{}.{}", catalog.qualifier(store), entity.relation),
+            Arc::new(rel_schema(entity)),
+        );
     }
     out
 }

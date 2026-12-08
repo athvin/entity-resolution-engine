@@ -155,6 +155,7 @@ mod pg_train_acct_dag;
 mod pg_unmatch;
 mod pg_unmerge;
 mod pg_upsert_apply;
+mod pg_web_members;
 mod pg_webhook_catalog;
 mod pg_webhook_dataset_scope;
 mod pg_webhook_deliver;

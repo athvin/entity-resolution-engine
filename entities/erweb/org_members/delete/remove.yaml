@@ -1,0 +1,8 @@
+kind: statement
+operation: delete
+mode: full
+description: "Remove the workspace membership while preserving the user and audit history."
+params:
+  - { name: org, type: varchar }
+  - { name: user_id, type: varchar }
+returns: none

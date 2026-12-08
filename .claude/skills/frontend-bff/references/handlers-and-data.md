@@ -134,6 +134,8 @@ pnpm db:generate   # drizzle-kit generate
 pnpm db:migrate    # node scripts/db-migrate.mjs
 ```
 
+For workspace role changes and removals, the web route forwards the opaque session to the private Rust API. Rust verifies the session, enforces membership policy and writes the audit row in the same transaction. Both services reach the same Postgres database. Drizzle still creates these tables.
+
 In deployment the migrate script runs as a Helm pre-install/pre-upgrade hook
 from the web image — see the infra-platform skill.
 
