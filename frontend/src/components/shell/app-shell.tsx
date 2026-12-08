@@ -1,8 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
 
-import { CommandPalette } from "@/components/palette/command-palette";
 import { FirstRunOffer, useReportOnboarding } from "@/components/tour/first-run";
 import { TourProvider } from "@/components/tour/tour-provider";
 import type { Membership, SessionUser } from "@/lib/auth/types";
@@ -14,6 +13,10 @@ import { BottomTabs } from "./bottom-tabs";
 import { ImpersonationBanner, type ImpersonationState } from "./impersonation-banner";
 import { NavRail } from "./nav-rail";
 import { TopBar } from "./top-bar";
+
+const CommandPalette = lazy(async () => ({
+  default: (await import("@/components/palette/command-palette")).CommandPalette,
+}));
 
 export interface ShellProps {
   org: string;
@@ -27,7 +30,20 @@ export interface ShellProps {
 }
 
 export function AppShell({ org, user, memberships, impersonation, tours, children }: ShellProps) {
-  const [paletteOpen, setPaletteOpen] = useState(false);
+  // Mount on first use and preserve the search when the dialog is dismissed.
+  const [paletteOpen, setPaletteOpen] = useState<boolean | null>(null);
+  useEffect(() => {
+    function togglePalette(event: KeyboardEvent) {
+      if (event.key === "k" && (event.metaKey || event.ctrlKey)) {
+        event.preventDefault();
+        setPaletteOpen((open) => !open);
+      }
+    }
+    document.addEventListener("keydown", togglePalette);
+    return () => {
+      document.removeEventListener("keydown", togglePalette);
+    };
+  }, []);
   const fixtureTours = tours?.fixtures ?? false;
   const registry = useMemo(() => tourRegistry({ fixtures: fixtureTours }), [fixtureTours]);
   // Tour progress is stored per user per workspace (#1404), and only for the
@@ -76,14 +92,18 @@ export function AppShell({ org, user, memberships, impersonation, tours, childre
       </div>
       <BottomTabs org={org} />
       {tours?.enabled && <FirstRunOffer org={org} impersonating={impersonation !== null} />}
-      <CommandPalette
-        org={org}
-        user={user}
-        memberships={memberships}
-        impersonating={impersonation !== null}
-        open={paletteOpen}
-        onOpenChange={setPaletteOpen}
-      />
+      {paletteOpen !== null && (
+        <Suspense fallback={null}>
+          <CommandPalette
+            org={org}
+            user={user}
+            memberships={memberships}
+            impersonating={impersonation !== null}
+            open={paletteOpen}
+            onOpenChange={setPaletteOpen}
+          />
+        </Suspense>
+      )}
     </div>
   );
   // With tours off the shell is exactly what it was before the engine

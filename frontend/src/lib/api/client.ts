@@ -1,4 +1,4 @@
-import { tableFromIPC, type Table } from "apache-arrow";
+import type { Table } from "apache-arrow";
 
 import { isBffError, type BffError } from "@/lib/bff/errors";
 import { interactionHeaders } from "@/lib/telemetry/interaction";
@@ -84,7 +84,11 @@ export async function arrowFetch(input: string, init?: RequestInit): Promise<Arr
       response.status,
     );
   }
-  const buffer = await response.arrayBuffer();
+  // JSON-only screens share this client. Load the IPC decoder on its first binary read.
+  const [buffer, { tableFromIPC }] = await Promise.all([
+    response.arrayBuffer(),
+    import("apache-arrow"),
+  ]);
   const table = tableFromIPC(new Uint8Array(buffer));
   const snapshot = response.headers.get("x-er-snapshot");
   return {

@@ -30,6 +30,9 @@ render "er-platform (dev profile)" er-platform infra/k8s/charts/er-platform \
 render "er-platform (ci profile)" er-platform infra/k8s/charts/er-platform \
   --namespace ci --set developer=ci -f infra/k8s/charts/er-platform/values-ci.yaml \
   --set efs.fileSystemId=fs-0 --set efs.accessPointId=fsap-0
+render "er-platform (staged workspace assets)" er-platform infra/k8s/charts/er-platform \
+  --namespace ci --set efs.fileSystemId=fs-0 --set efs.accessPointId=fsap-0 \
+  --set color.green.browserApp=true --set efs.browserAssetsAccessPointId=fsap-browser
 render "er-platform (kind profile)" er-platform infra/k8s/charts/er-platform \
   --namespace er -f infra/k8s/charts/er-platform/values-kind.yaml
 # The frontend full-stack tier's overlay (#1761): the only render where the

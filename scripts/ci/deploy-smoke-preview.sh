@@ -27,9 +27,42 @@ set -euo pipefail
 : "${CI_NAMESPACE:?CI_NAMESPACE must be set}"
 : "${TARGET:?TARGET must name the colour under test}"
 
+# Take the expected digest from the image's own compiled files, then read
+# the same lazily loaded script through the other colour's HTTP listener.
+workspace_palette() {
+    kubectl -n "$CI_NAMESPACE" exec "deployment/web-api-$1" -c er-server -- \
+        sh -ec 'cd /workspace/assets && sha256sum command-palette-*.js'
+}
+target_palette="$(workspace_palette "$TARGET")"
+live_palette=""
+if [[ "${LIVE_BROWSER:-false}" == true ]]; then
+    live_palette="$(workspace_palette "${LIVE:?live colour is required}")"
+fi
+
 kubectl -n "$CI_NAMESPACE" run "smoke-${GITHUB_RUN_ID:-local}" --rm -i --restart=Never \
 	--image=curlimages/curl:8.11.1 --quiet -- \
 	sh -ec '
+	  check_asset() {
+	    service=$1
+	    checksum=$2
+	    name=${checksum#*  }
+	    digest=${checksum%% *}
+	    case "$name" in command-palette-*.js) ;; *) exit 1 ;; esac
+	    curl -fsS --compressed --max-time 15 --output /tmp/asset "http://$service:8002/app-assets/assets/$name"
+	    echo "$digest  /tmp/asset" | sha256sum -c -
+	    echo "$service served the original bytes of $name"
+	  }
+	  check_asset er-browser-preview "$1"
+	  if [ -n "$2" ]; then
+	    check_asset er-browser-preview "$2"
+	    check_asset er-browser "$1"
+	  fi
+	  code=$(curl -sS -o /dev/null -w "%{http_code}" --max-time 10 http://er-browser-preview:8002/readyz)
+	  echo "er-browser-preview /readyz -> $code"
+	  [ "$code" = "200" ] || exit 1
+	  code=$(curl -sS -o /dev/null -w "%{http_code}" --max-time 10 http://er-browser-preview:8002/preview/settings/usage)
+	  echo "er-browser-preview workspace without a session -> $code"
+	  [ "$code" = "307" ] || exit 1
 	  code=$(curl -sS -o /dev/null -w "%{http_code}" --max-time 10 http://er-customer-api-preview:8001/readyz)
 	  echo "er-customer-api-preview /readyz -> $code"
 	  [ "$code" = "200" ] || exit 1
@@ -51,5 +84,5 @@ kubectl -n "$CI_NAMESPACE" run "smoke-${GITHUB_RUN_ID:-local}" --rm -i --restart
 	    -H "Content-Type: application/json" --data "{}" http://er-web-preview:3000/api/auth/login)
 	  echo "er-web-preview /api/auth/login (empty credentials) -> $code"
 	  [ "$code" = "422" ] || exit 1
-	'
+	' sh "$target_palette" "$live_palette"
 echo "the $TARGET colour serves through its own Services"

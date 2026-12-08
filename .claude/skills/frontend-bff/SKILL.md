@@ -15,6 +15,24 @@ defining property:
 That is why the boundary has five independent enforcement mechanisms rather
 than a convention.
 
+## Static workspace pilot
+
+The Usage entry in `frontend/static/` reuses React controls. Vite builds its
+HTML, CSS and scripts. A separate cookie-authenticated router in
+`er-server/src/browser_api.rs` serves the compiled screen and reads the
+current workspace grant on each data request. The record allowance comes from
+the same Rust operation a customer integration calls. The cookie listener on
+8002 has its own route list, separate from the private control plane on 8000
+and the bearer-key customer API on 8001. Its preview Service lets a release
+exercise it before the public edge sends it traffic.
+
+A release copies its own HTML shell from its web image and publishes the
+content-hashed scripts and styles to the namespace's browser-assets EFS access
+point. Both colours serve those files read-only. A tab can then load a feature
+for the first time after the colour that sent its HTML has been retired. The
+preview smoke compares the lazy palette script's bytes through both Services
+when the previous release already has the listener.
+
 ## Two clients, one set of types
 
 | Module | Runs | Talks to | Credential |
