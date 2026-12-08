@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { parse } from "yaml";
 
 import { DS, hydratedFill, login, ORG, triageOrg, USERS, wizardOrg } from "./helpers";
 import { countViewTransitions, viewTransitions } from "./motion";
@@ -468,9 +469,8 @@ test.describe("new-source wizard", () => {
     await page.getByTestId("wizard-file").setInputFiles({
       name: "dupes.csv",
       mimeType: "text/csv",
-      // The SAME headers `walkToReview` uses, so the regex maps every canonical
-      // attribute and step 2's own gate is satisfied — the only thing stopping
-      // this file is the repeated record id, which is what the test is about.
+      // The header proposal maps every required attribute. The duplicate id
+      // should be the only thing preventing this file from being accepted.
       buffer: Buffer.from(
         "erp_id,fname,lname,email_address,phone,street_address,city,state,zip,dob,last_modified\n" +
           "1,Ada,Lovelace,ada@example.com,+14155550001,10 Main St,SF,CA,94103,1970-01-01,2026-01-01\n" +
@@ -490,7 +490,7 @@ test.describe("new-source wizard", () => {
 
   /**
    * V8. The file this is for is the one with OPAQUE headers — `fnm`, `eml` —
-   * which is exactly where the regex table gives up and a person is left
+   * which is exactly where a header-only proposal leaves a person
    * guessing. The assertions that matter are the privacy ones: the request
    * body must carry shapes and never a cell value.
    */
@@ -513,8 +513,7 @@ test.describe("new-source wizard", () => {
     });
     await page.getByTestId("wizard-next").click();
 
-    // The regex table got `lnm`/`tel` wrong too, but `given_name` and `email`
-    // are the ones this asserts, because the mock answers exactly those.
+    // These columns have no header suggestion. The mock model proposes both.
     await expect(page.getByTestId("map-given_name")).toHaveValue("");
     await expect(page.getByTestId("map-email")).toHaveValue("");
     await expect(page.getByTestId("wizard-ai-privacy")).toContainText("never");
@@ -594,9 +593,46 @@ test.describe("new-source wizard", () => {
   test("save draft only leaves the config for an admin to publish", async ({ page }, testInfo) => {
     const org = wizardOrg(testInfo.project.name);
     await login(page, USERS.admin);
-    await walkToReview(page, org, `erp_draft_${testInfo.project.name.replaceAll("-", "_")}`);
-
+    // The source list can arrive while a file's header proposal is in flight.
+    // Its occupied ranks must still apply when the proposal is displayed.
+    const sourcesPath = `/api/orgs/${org}/datasets/${DS}/sources`;
+    let releaseSources!: () => void;
+    const mappingStarted = new Promise<void>((resolve) => {
+      releaseSources = resolve;
+    });
+    await page.route(`**${sourcesPath}`, async (route) => {
+      await mappingStarted;
+      await route.continue();
+    });
+    await page.route(`**${sourcesPath}/mapping`, async (route) => {
+      const sources = page.waitForResponse(`**${sourcesPath}`);
+      releaseSources();
+      const response = await sources;
+      await response.finished();
+      await route.continue();
+    });
+    const sourceName = `erp_draft_${testInfo.project.name.replaceAll("-", "_")}`;
+    await walkToReview(page, org, sourceName);
+    const postedDraft = page.waitForRequest(
+      (request) =>
+        request.method() === "POST" &&
+        request.url().endsWith(`/api/orgs/${org}/datasets/${DS}/config/versions`),
+    );
     await page.getByTestId("wizard-commit").click();
+    const { yaml } = (await postedDraft).postDataJSON() as { yaml: string };
+    const config = parse(yaml) as { sources: Record<string, { columns: Record<string, string> }> };
+    // Ingest hashes the mapped values in their YAML declaration order.
+    expect(Object.keys(config.sources[sourceName]?.columns ?? {})).toEqual([
+      "given_name",
+      "family_name",
+      "email",
+      "phone",
+      "address_line",
+      "addr_city",
+      "addr_region",
+      "addr_postal",
+      "birth_date",
+    ]);
     await expect(page.getByTestId("wizard-done")).toContainText("draft saved for review");
     await expect(page.getByTestId("wizard-done")).toContainText("Settings → Config");
   });

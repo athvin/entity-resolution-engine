@@ -34,6 +34,8 @@ pub mod ai_review;
 pub mod api_check;
 pub mod bedrock;
 pub mod bindings;
+pub mod browser_api;
+pub mod browser_assets;
 pub mod config_assist;
 pub mod config_check;
 pub mod connections;
@@ -21501,6 +21503,71 @@ struct SourceSampleIn {
     columns: Vec<SourceSampleColumnIn>,
 }
 
+/// Ordered names from the source header, with the spelling used in the file.
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+struct SourceMappingIn {
+    columns: Vec<String>,
+}
+
+/// One canonical attribute and its original CSV column name.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+struct SourceColumnMapping {
+    attribute: String,
+    column: String,
+}
+
+/// Suggested source configuration. A missing choice needs manual input.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+struct SourceMappingProposal {
+    entity_type: String,
+    record_id_column: Option<String>,
+    updated_at_column: Option<String>,
+    /// Suggested mappings in declaration order. Ingest hashes source values in this order.
+    mappings: Vec<SourceColumnMapping>,
+}
+
+/// Steward+: propose a mapping from header names for this dataset's entity type
+/// (`POST /v1/orgs/{org}/datasets/{ds}/source-mapping`).
+/// Returns the original column spelling. An ambiguous or unrecognized field
+/// stays unmapped. Accepts headers only, makes no model call and writes no state.
+/// Repeating the same request for the same dataset type returns the same proposal.
+async fn propose_source_mapping(
+    principal: Principal,
+    State(state): State<AppState>,
+    Path((org, ds)): Path<(String, String)>,
+    Json(body): Json<SourceMappingIn>,
+) -> impl IntoResponse {
+    if let Err(error) = guard(&principal, &org, Role::Steward) {
+        return error.into_response();
+    }
+    let dataset = match active_steward_dataset(&state, &org, &ds).await {
+        Ok(dataset) => dataset,
+        Err(response) => return *response,
+    };
+    if body.columns.iter().all(|name| name.trim().is_empty()) {
+        return detail_err(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "provide at least one named source column",
+        );
+    }
+    let proposal = er_ai::source_analysis::header_mapping(&dataset.entity_type, &body.columns);
+    Json(SourceMappingProposal {
+        entity_type: dataset.entity_type,
+        record_id_column: proposal.record_id.map(str::to_owned),
+        updated_at_column: proposal.updated_at.map(str::to_owned),
+        mappings: proposal
+            .mapping
+            .into_iter()
+            .map(|(attribute, column)| SourceColumnMapping {
+                attribute: attribute.to_owned(),
+                column: column.to_owned(),
+            })
+            .collect(),
+    })
+    .into_response()
+}
+
 /// `POST …/source-analysis`'s body: exactly one of `source` or `sample`.
 #[derive(Debug, Clone, Deserialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
@@ -23769,7 +23836,7 @@ fn build_routes(state: AppState) -> Router {
     // Read before `state` is moved into `with_state`: the import route's body
     // limit is a layer, built here rather than per request.
     let max_import_bytes = state.max_import_bytes;
-    Router::new()
+    let routes = Router::new()
         .route("/healthz", get(healthz))
         .route("/readyz", get(readyz))
         .route("/v1/orgs", get(list_orgs).post(create_org))
@@ -23988,6 +24055,10 @@ fn build_routes(state: AppState) -> Router {
         .route(
             "/v1/orgs/{org}/datasets/{ds}/reviews/{review_id}/recommend",
             post(recommend_review),
+        )
+        .route(
+            "/v1/orgs/{org}/datasets/{ds}/source-mapping",
+            post(propose_source_mapping),
         )
         .route(
             "/v1/orgs/{org}/datasets/{ds}/source-analysis",
@@ -24328,6 +24399,12 @@ fn build_routes(state: AppState) -> Router {
         .merge(web_members::routes())
         .merge(web_session::routes())
         .merge(web_password::routes())
+        .with_state(state);
+    trace_routes(routes)
+}
+
+fn trace_routes(routes: Router) -> Router {
+    routes
         // INSIDE the router, which is the whole point: `MatchedPath` is
         // inserted before a route service runs, so a layer here sees the route
         // TEMPLATE (`/v1/orgs/{org}/jobs`) rather than the populated path. The
@@ -24347,7 +24424,6 @@ fn build_routes(state: AppState) -> Router {
         .layer(tower_http::request_id::SetRequestIdLayer::x_request_id(
             tower_http::request_id::MakeRequestUuid,
         ))
-        .with_state(state)
 }
 
 /// The action verbs the BFF appends as `{id}:action`, each mapping to a

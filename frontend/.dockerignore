@@ -2,6 +2,7 @@
 # node_modules carries host-platform native binaries and must never be COPYed.
 node_modules
 .next
+out
 
 # Test output and the local dev substrate are not build inputs.
 test-results

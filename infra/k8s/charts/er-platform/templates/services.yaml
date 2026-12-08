@@ -84,6 +84,26 @@ spec:
       targetPort: customer-api
 {{- end }}
 {{- end }}
+{{- if or .Values.color.blue.browserApp .Values.color.green.browserApp }}
+{{- range $name, $color := dict "er-browser" $active "er-browser-preview" $inactive }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  namespace: {{ $.Release.Namespace }}
+  labels:
+    {{- include "er-platform.labels" $ | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "er-platform.selectorLabels" (dict "root" $ "name" "web-api" "color" $color) | nindent 4 }}
+  ports:
+    - name: browser-app
+      port: 8002
+      targetPort: browser-app
+{{- end }}
+{{- end }}
 {{- if .Values.web.enabled }}
 ---
 apiVersion: v1

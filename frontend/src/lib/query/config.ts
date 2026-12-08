@@ -3,6 +3,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { bffFetch } from "@/lib/api/client";
+import { workspaceApiPrefix } from "@/lib/api/workspace-prefix";
 import { parseConfig, type Thresholds } from "@/lib/domain/config";
 import { queryKeys } from "./keys";
 
@@ -46,7 +47,8 @@ export const configKey = (org: string, ds: string) => ["org", org, "ds", ds, "co
 export function useActiveConfig(org: string, ds: string) {
   return useQuery({
     queryKey: [...configKey(org, ds), "active"],
-    queryFn: () => bffFetch<ConfigVersionDetail>(`/api/orgs/${org}/datasets/${ds}/config`),
+    queryFn: () =>
+      bffFetch<ConfigVersionDetail>(`${workspaceApiPrefix}/orgs/${org}/datasets/${ds}/config`),
   });
 }
 
