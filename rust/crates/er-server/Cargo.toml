@@ -172,3 +172,6 @@ disposable-proof = ["er-duckfleet/disposable-proof"]
 [[example]]
 name = "artifact-proof"
 required-features = ["disposable-proof"]
+
+[build-dependencies]
+er-api-spec = { version = "0.1.0", path = "../er-api-spec" }

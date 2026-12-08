@@ -42,6 +42,7 @@ pub mod contact;
 pub mod cost_aws;
 pub mod cost_roll;
 pub mod cron;
+pub mod customer_api;
 pub mod dags;
 pub mod delivery;
 pub mod dispatcher;
