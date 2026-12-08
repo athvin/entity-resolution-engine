@@ -98,7 +98,11 @@ async fn staff_views_preserve_session_scope_and_audit_atomically() {
     }
     let (status, view) = request(&private, "POST", "fixed", red()).await;
     assert_eq!(status, StatusCode::OK, "{view}");
-    let ttl = chrono::DateTime::parse_from_rfc3339(view["expires_at"].as_str().unwrap()).unwrap()
+    let ttl = view["expires_at"]
+        .as_str()
+        .unwrap()
+        .parse::<chrono::DateTime<chrono::Utc>>()
+        .unwrap()
         - chrono::Utc::now();
     assert!((3590..=3601).contains(&ttl.num_seconds()));
     assert_eq!(
