@@ -14236,6 +14236,110 @@
         ]
       }
     },
+    "/v1/orgs/{org}/datasets/{ds}/source-mapping": {
+      "post": {
+        "summary": "propose a mapping from header names for this dataset's entity type",
+        "operationId": "post_orgs_by_org_datasets_by_ds_source_mapping",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "ds",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "columns"
+                ],
+                "properties": {
+                  "columns": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "2XX": {
+            "description": "Successful response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SourceMappingProposal"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "501": {
+            "$ref": "#/components/responses/Error501"
+          },
+          "default": {
+            "description": "Application error. Request-extractor or infrastructure rejections may use a different body.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "detail"
+                  ],
+                  "properties": {
+                    "detail": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": [
+              "steward"
+            ]
+          }
+        ]
+      }
+    },
     "/v1/orgs/{org}/datasets/{ds}/staged": {
       "get": {
         "summary": "how many steward actions await the next reconcile",
@@ -23818,6 +23922,41 @@
             "items": {
               "$ref": "#/components/schemas/SourceInsight"
             }
+          }
+        }
+      },
+      "SourceMappingProposal": {
+        "type": "object",
+        "description": "Suggested source configuration. A missing choice needs manual input.",
+        "required": [
+          "entity_type",
+          "columns"
+        ],
+        "properties": {
+          "columns": {
+            "type": "object",
+            "description": "Canonical attribute to original source column.",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "entity_type": {
+            "type": "string"
+          },
+          "record_id_column": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "updated_at_column": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },
