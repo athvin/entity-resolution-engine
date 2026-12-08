@@ -8,6 +8,7 @@ SELECT
   state,
   tier,
   created_by,
+  source_draft_fingerprint,
   created_at,
   published_at,
   updated_at

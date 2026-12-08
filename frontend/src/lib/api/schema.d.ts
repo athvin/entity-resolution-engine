@@ -2134,6 +2134,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/orgs/{org}/datasets/{ds}/source-drafts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** save a source mapping as a config draft against its reviewed active version */
+        post: operations["post_orgs_by_org_datasets_by_ds_source_drafts"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/orgs/{org}/datasets/{ds}/source-mapping": {
         parameters: {
             query?: never;
@@ -2145,6 +2162,23 @@ export interface paths {
         put?: never;
         /** propose a mapping from header names for this dataset's entity type */
         post: operations["post_orgs_by_org_datasets_by_ds_source_mapping"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/orgs/{org}/datasets/{ds}/sources": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** list configured sources in declaration order and suggest a free priority rank */
+        get: operations["get_orgs_by_org_datasets_by_ds_sources"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -3380,6 +3414,21 @@ export interface components {
             /** Format: int64 */
             version: number;
             yaml: string;
+        };
+        ConfiguredSource: {
+            name: string;
+            /** Format: int64 */
+            priority_rank: number | null;
+        };
+        ConfiguredSources: {
+            /** Format: int64 */
+            config_version: number;
+            /**
+             * Format: int64
+             * @description Lowest available positive priority rank in this version.
+             */
+            next_priority_rank: number;
+            sources: components["schemas"]["ConfiguredSource"][];
         };
         /**
          * @description Precision, recall, F1 and accuracy from a confusion matrix, or `Null` for any
@@ -5440,10 +5489,26 @@ export interface components {
             /** @description Naive lake text (`YYYY-MM-DD HH:MM:SS[.ffffff]`), not RFC 3339. */
             scored_at: string;
         };
-        /** @description One canonical attribute and its original CSV column name. */
+        /** @description Ordered source attribute and original header used on both sides of the mapping workflow. */
         SourceColumnMapping: {
             attribute: string;
             column: string;
+        };
+        /** @description A CSV source edit against the active configuration the customer reviewed. */
+        SourceDraftIn: {
+            /**
+             * Format: int64
+             * @description Version active when this source was edited.
+             */
+            base_version: number;
+            date_format: string;
+            /** @description Canonical attribute and input header in ingest declaration order. */
+            mappings: components["schemas"]["SourceColumnMapping"][];
+            name: string;
+            /** Format: int64 */
+            priority_rank: number;
+            record_id_column: string;
+            updated_at_column: string;
         };
         /**
          * @description One source checked against its dataset's grain (`config/validate`, #1612).
@@ -13385,6 +13450,62 @@ export interface operations {
             };
         };
     };
+    post_orgs_by_org_datasets_by_ds_source_drafts: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                ds: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    base_version: number;
+                    date_format: string;
+                    mappings: {
+                        attribute: string;
+                        column: string;
+                    }[];
+                    name: string;
+                    priority_rank: number;
+                    record_id_column: string;
+                    updated_at_column: string;
+                };
+            };
+        };
+        responses: {
+            401: components["responses"]["Error401"];
+            403: components["responses"]["Error403"];
+            404: components["responses"]["Error404"];
+            409: components["responses"]["Error409"];
+            422: components["responses"]["Error422"];
+            500: components["responses"]["Error500"];
+            501: components["responses"]["Error501"];
+            /** @description Successful response. */
+            "2XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConfigDraftCreated"];
+                };
+            };
+            /** @description Application error. Request-extractor or infrastructure rejections may use a different body. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        detail: string;
+                    };
+                };
+            };
+        };
+    };
     post_orgs_by_org_datasets_by_ds_source_mapping: {
         parameters: {
             query?: never;
@@ -13417,6 +13538,45 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SourceMappingProposal"];
+                };
+            };
+            /** @description Application error. Request-extractor or infrastructure rejections may use a different body. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        detail: string;
+                    };
+                };
+            };
+        };
+    };
+    get_orgs_by_org_datasets_by_ds_sources: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                ds: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            401: components["responses"]["Error401"];
+            403: components["responses"]["Error403"];
+            404: components["responses"]["Error404"];
+            500: components["responses"]["Error500"];
+            501: components["responses"]["Error501"];
+            /** @description Successful response. */
+            "2XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConfiguredSources"];
                 };
             };
             /** @description Application error. Request-extractor or infrastructure rejections may use a different body. */

@@ -50,6 +50,10 @@ columns:
     type: varchar
     nullable: false
     description: "Principal that created the version."
+  - name: source_draft_fingerprint
+    visibility: internal
+    type: varchar
+    description: "Digest of the actor and ordered source draft request including its base version. Identical retries recover their first version."
   - name: created_at
     type: timestamp
     nullable: false
@@ -69,3 +73,7 @@ indexes:
   # V17: the dataset-scoped read path.
   - name: config_versions_dataset
     columns: [dataset_id, version]
+  - name: config_versions_source_draft_fingerprint
+    columns: [dataset_id, source_draft_fingerprint]
+    unique: true
+    where: "source_draft_fingerprint IS NOT NULL"

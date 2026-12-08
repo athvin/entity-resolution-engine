@@ -1425,9 +1425,8 @@ pub struct ConfigVersionDetail {
     pub published_at: Option<String>,
 }
 
-/// Insert a new draft config version (`configsvc.py` `create_version`): the
-/// version is `max(version)+1` for the org. Returns the assigned version. The
-/// `(org, version)` PK rejects a concurrent duplicate.
+/// Insert a draft and return its new dataset-scoped version. Concurrent inserts
+/// retry allocation under the unique constraint on (dataset, version).
 ///
 /// # Errors
 /// Propagates the query/insert error.
@@ -1439,23 +1438,45 @@ pub async fn create_config_version(
     config_hash: &str,
     created_by: &str,
 ) -> Result<i64, PgError> {
-    // The statement allocates max(version)+1 atomically inside the INSERT; the
-    // (org, version) PK still rejects a concurrent duplicate.
-    let rows = er_entities::config_version::create::draft(
+    insert_config_version(
         client,
-        &er_ids::new_v7(),
         org_id,
         dataset_id,
         yaml,
         config_hash,
         created_by,
+        None,
     )
-    .await?;
-    Ok(rows
-        .into_iter()
-        .next()
-        .expect("draft RETURNING yields exactly one row")
-        .version)
+    .await
+}
+
+/// A READ COMMITTED retry gets a fresh view of the version allocated by another writer.
+pub(crate) async fn insert_config_version(
+    client: &impl tokio_postgres::GenericClient,
+    org_id: &str,
+    dataset_id: Option<&str>,
+    yaml: &str,
+    config_hash: &str,
+    created_by: &str,
+    source_fingerprint: Option<&str>,
+) -> Result<i64, PgError> {
+    let id = er_ids::new_v7();
+    loop {
+        let rows = er_entities::config_version::create::draft(
+            client,
+            &id,
+            org_id,
+            dataset_id,
+            yaml,
+            config_hash,
+            created_by,
+            source_fingerprint,
+        )
+        .await?;
+        if let Some(row) = rows.into_iter().next() {
+            return Ok(row.version);
+        }
+    }
 }
 
 /// An org's config versions, newest first (`configsvc.py` list; no `yaml`).
