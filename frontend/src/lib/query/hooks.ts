@@ -112,7 +112,13 @@ export interface JobRow {
   // (#1345), so it is gone: a new reader is now a compile error.
 }
 
-const ACTIVE_JOB_STATES = new Set(["queued", "dispatching", "running", "retrying", "canceling"]);
+export const ACTIVE_JOB_STATES = new Set([
+  "queued",
+  "dispatching",
+  "running",
+  "retrying",
+  "canceling",
+]);
 
 export interface SessionInfo {
   user: { id: string; email: string; displayName: string; isSuperAdmin: boolean };

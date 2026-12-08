@@ -12,7 +12,9 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Skeleton } from "@/components/ui/skeleton";
 import { PageHeader } from "@/components/ui/page-header";
 import { bffFetch, BffRequestError } from "@/lib/api/client";
-import { effectiveRole, useSession } from "@/lib/query/hooks";
+import { ACTIVE_JOB_STATES, effectiveRole, useSession } from "@/lib/query/hooks";
+import type { components } from "@/lib/api/schema";
+import { workspaceApiPrefix } from "@/lib/api/workspace-prefix";
 import { queryKeys } from "@/lib/query/keys";
 import { useImportFile, useSources } from "@/lib/query/steward";
 import { cn } from "@/lib/utils";
@@ -133,7 +135,67 @@ function ReceiptsPanel({ org }: { org: string }) {
   );
 }
 
-function SourceCard({ org, name, isSteward }: { org: string; name: string; isSteward: boolean }) {
+function ActivationStatus({ org, ds, id }: { org: string; ds: string; id: string }) {
+  const [open, setOpen] = useState(false);
+  const activation = useQuery({
+    queryKey: [...queryKeys.sources(org, ds), "activation", id],
+    queryFn: () =>
+      bffFetch<components["schemas"]["SourceActivationReceipt"]>(
+        `${workspaceApiPrefix}/orgs/${org}/datasets/${ds}/sources/activations/${id}`,
+      ),
+    enabled: open,
+    refetchInterval: (query) =>
+      open && query.state.data && ACTIVE_JOB_STATES.has(query.state.data.sample_state)
+        ? 3_000
+        : false,
+  });
+  const receipt = activation.data;
+  return (
+    <details onToggle={(event) => setOpen(event.currentTarget.open)}>
+      <summary className="cursor-pointer py-2 text-sm font-medium">Activation status</summary>
+      {open &&
+        (activation.isError ? (
+          <p role="alert">{activation.error.message}</p>
+        ) : !receipt ? (
+          <Skeleton className="h-12 w-full" />
+        ) : (
+          <div className="space-y-2 py-2 text-sm">
+            <p>Activated with config v{receipt.config_version}</p>
+            <ul className="space-y-1">
+              {[
+                ["Training", receipt.train_job_id, receipt.train_state],
+                ["Rebuild", receipt.rebuild_job_id, receipt.rebuild_state],
+                ["Sample run", receipt.sample_job_id, receipt.sample_state],
+              ].map(
+                ([label, job, status]) =>
+                  job && (
+                    <li key={job}>
+                      <Link className="text-brand-ink underline" href={`/${org}/${ds}/runs/${job}`}>
+                        {label}
+                      </Link>
+                      {" · "}
+                      {status}
+                    </li>
+                  ),
+              )}
+            </ul>
+          </div>
+        ))}
+    </details>
+  );
+}
+
+function SourceCard({
+  org,
+  name,
+  isSteward,
+  activationId,
+}: {
+  org: string;
+  name: string;
+  isSteward: boolean;
+  activationId?: string | null | undefined;
+}) {
   const ds = useDatasetSlug();
   const importFile = useImportFile(org, ds);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -194,6 +256,7 @@ function SourceCard({ org, name, isSteward }: { org: string; name: string; isSte
             ? "Drop a CSV here or choose a file — the import runs as an incremental job."
             : "Read-only: importing needs the steward role."}
         </p>
+        {activationId && <ActivationStatus org={org} ds={ds} id={activationId} />}
         {isSteward && (
           <div className="flex items-center gap-3">
             <input
@@ -280,7 +343,13 @@ export function SourcesContent({ org }: { org: string }) {
       ) : (
         <div className="grid gap-4 lg:grid-cols-2">
           {sources.data?.sources.map((source) => (
-            <SourceCard key={source.name} org={org} name={source.name} isSteward={isSteward} />
+            <SourceCard
+              key={source.name}
+              org={org}
+              name={source.name}
+              isSteward={isSteward}
+              activationId={source.last_activation_id}
+            />
           ))}
         </div>
       )}

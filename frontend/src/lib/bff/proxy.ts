@@ -210,6 +210,7 @@ export interface ForwardOptions {
   role?: Membership["role"];
   searchParams?: URLSearchParams;
   body?: unknown;
+  streamBody?: { body: ReadableStream<Uint8Array>; contentType: string };
   idempotencyKey?: string;
   /** An org's own model key for an er-server AI route (`UpstreamCall.aiKey`). */
   aiKey?: string | undefined;
@@ -239,6 +240,8 @@ async function rawFetch(
       method: options.method,
       searchParams: options.searchParams,
       json: options.body,
+      body: options.streamBody?.body,
+      contentType: options.streamBody?.contentType,
       idempotencyKey: options.idempotencyKey,
       actingUser: access.identity.user.email,
       aiKey: options.aiKey,

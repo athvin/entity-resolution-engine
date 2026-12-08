@@ -893,6 +893,7 @@ export function initialState() {
     // Absent means unlimited, as every fixture org is.
     allowances: {},
     sourceDrafts: new Map(),
+    sourceActivations: new Map(),
     // Orgs whose first `POST /v1/orgs` fails, to exercise "Try again" (#1402):
     // any name starting `flaky-` fails once, then provisions normally.
     failedOnce: new Set(),
@@ -2807,6 +2808,79 @@ function storeConfigDraft(state, org, yamlText) {
   return { org, version, config_hash: `mockhash-v${version}`, state: "draft" };
 }
 
+function reviewedDraft(state, org, body) {
+  const doc = parseDocument(state.configs[org].yaml);
+  if (doc.getIn(["sources", body.name]) !== undefined) {
+    return null;
+  }
+  doc.setIn(
+    ["sources", body.name],
+    doc.createNode({
+      adapter: "csv",
+      priority_rank: body.priority_rank,
+      record_id_column: body.record_id_column,
+      updated_at_column: body.updated_at_column,
+      date_format: body.date_format,
+      columns: Object.fromEntries(
+        body.mappings.map(({ attribute, column }) => [attribute, column]),
+      ),
+    }),
+  );
+  return storeConfigDraft(state, org, doc.toString());
+}
+
+function sampleJob(state, org, source) {
+  // Succeeds instantly, like mock train, so job-detail's success CTA renders
+  // on the first refetch instead of the suite simulating a dispatcher. A
+  // tour founder's sample run is the exception: it runs, to be watched.
+  const tour = isTourOrg(org);
+  const job = {
+    id: `01jmimport${String(Object.values(state.jobs).flat().length).padStart(4, "0")}`,
+    org_id: org,
+    kind: "run_all_incremental",
+    params: { source },
+    state: tour ? "queued" : "succeeded",
+    priority: 0,
+    idempotency_key: `import:${source}`,
+    run_id: null,
+    attempt: tour ? 0 : 1,
+    max_attempts: 3,
+    error_class: null,
+    error_detail: null,
+    ...jobTimestamps(),
+  };
+  (state.jobs[org] ??= []).unshift(job);
+  if (tour) {
+    state.advancing[job.id] = -1;
+    if (org.startsWith("tourfail-")) state.failing.add(job.id);
+    else state.pendingApplies[job.id] = (id) => tourResults(state, org, id);
+  }
+  return job;
+}
+
+function publishJobs(state, org, row) {
+  const enqueued = ["train", "run_all_full"].map((kind, index) => ({
+    id: `01jmpublish${kind.replace(/_/g, "")}${String(
+      Object.values(state.jobs).flat().length + index,
+    ).padStart(3, "0")}`,
+    org_id: org,
+    kind,
+    params: kind === "run_all_full" ? { skip_ingest: true } : {},
+    // Instantly succeeded, like mock train: the queue's serialization is
+    // the real stack's concern, not this suite's.
+    state: "succeeded",
+    priority: 0,
+    idempotency_key: `publish:${String(row.version)}:${kind}`,
+    run_id: null,
+    attempt: 1,
+    max_attempts: 3,
+    error_class: null,
+    error_detail: null,
+  }));
+  for (const job of enqueued) (state.jobs[org] ??= []).unshift(job);
+  return enqueued;
+}
+
 /**
  * The org's dataset rows, seeded on first read from the org itself.
  *
@@ -4043,6 +4117,9 @@ const server = http.createServer((req, res) => {
         ([name, source]) => ({
           name,
           priority_rank: source?.priority_rank ?? null,
+          last_activation_id: [...state.sourceActivations.values()].find(
+            (item) => item.org === org && item.ds === ds && item.receipt.source === name,
+          )?.receipt.id,
         }),
       );
       const ranks = new Set(sources.map((source) => source.priority_rank));
@@ -4053,6 +4130,70 @@ const server = http.createServer((req, res) => {
         sources,
         next_priority_rank: next,
       });
+    }
+    if (
+      (match = /^\/v1\/orgs\/([^/]+)\/datasets\/([^/]+)\/source-activations(?:\/([^/]+))?$/.exec(
+        path,
+      ))
+    ) {
+      const [, org, ds, id] = match;
+      if (req.method === "GET" && id) {
+        const accepted = [...state.sourceActivations.values()].find(
+          (item) => item.org === org && item.ds === ds && item.receipt.id === id,
+        );
+        return accepted
+          ? send(res, 200, accepted.receipt)
+          : send(res, 404, { detail: "source activation not found" });
+      }
+      if (req.method === "POST" && !id) {
+        const key = req.headers["idempotency-key"];
+        if (!key) return send(res, 422, { detail: "Idempotency-Key is required" });
+        const form = await new Response(req, {
+          headers: { "content-type": req.headers["content-type"] },
+        }).formData();
+        const review = JSON.parse(form.get("review"));
+        const file = form.get("file");
+        if (!file?.size) return send(res, 422, { detail: "a sample file is required" });
+        const request = createHash("sha256")
+          .update(JSON.stringify(review))
+          .update(Buffer.from(await file.arrayBuffer()))
+          .digest("hex");
+        const intent = JSON.stringify([org, ds, req.headers["x-acting-user"], key]);
+        const previous = state.sourceActivations.get(intent);
+        if (previous) {
+          if (previous.request !== request)
+            return send(res, 409, { detail: "This key names a different activation." });
+          res.setHeader("Idempotent-Replayed", "true");
+          return send(res, 202, previous.receipt);
+        }
+        const dataset = datasetsFor(state, org)?.find((row) => row.name === ds);
+        if (!dataset) return send(res, 404, { detail: "dataset not found" });
+        if (review.base_version !== dataset.active_config_version)
+          return send(res, 409, { detail: "The active configuration changed." });
+        const draft = reviewedDraft(state, org, review);
+        if (!draft) return send(res, 409, { detail: "a source with this name already exists" });
+        const row = state.configVersions[org].find((version) => version.version === draft.version);
+        Object.assign(row, { state: "published", tier: "C", published_at: "2026-09-27T12:05:00Z" });
+        state.configs[org] = { ...row };
+        dataset.active_config_version = row.version;
+        const [train, rebuild] = publishJobs(state, org, row);
+        const sample = sampleJob(state, org, review.name);
+        const receipt = {
+          id: `00000000-0000-7000-8000-${String(state.sourceActivations.size + 1).padStart(12, "0")}`,
+          source: review.name,
+          config_version: row.version,
+          delivery_id: `mockdelivery-${review.name}`,
+          train_job_id: train.id,
+          train_state: train.state,
+          rebuild_job_id: rebuild.id,
+          rebuild_state: rebuild.state,
+          sample_job_id: sample.id,
+          sample_state: sample.state,
+          run_id: sample.run_id,
+        };
+        state.sourceActivations.set(intent, { org, ds, request, receipt });
+        return send(res, 202, receipt);
+      }
     }
     if (
       req.method === "POST" &&
@@ -4069,24 +4210,8 @@ const server = http.createServer((req, res) => {
           detail: "The active configuration changed. Reload before saving.",
         });
       }
-      const doc = parseDocument(state.configs[org].yaml);
-      if (doc.getIn(["sources", body.name]) !== undefined) {
-        return send(res, 409, { detail: "a source with this name already exists" });
-      }
-      doc.setIn(
-        ["sources", body.name],
-        doc.createNode({
-          adapter: "csv",
-          priority_rank: body.priority_rank,
-          record_id_column: body.record_id_column,
-          updated_at_column: body.updated_at_column,
-          date_format: body.date_format,
-          columns: Object.fromEntries(
-            body.mappings.map(({ attribute, column }) => [attribute, column]),
-          ),
-        }),
-      );
-      const draft = storeConfigDraft(state, org, doc.toString());
+      const draft = reviewedDraft(state, org, body);
+      if (!draft) return send(res, 409, { detail: "a source with this name already exists" });
       state.sourceDrafts.set(draftKey, draft);
       return send(res, 201, draft);
     }
@@ -5741,31 +5866,7 @@ const server = http.createServer((req, res) => {
             `publish a config version containing sources.${source} first`,
         });
       }
-      // Succeeds instantly, like mock train, so job-detail's success CTA renders
-      // on the first refetch instead of the suite simulating a dispatcher. A
-      // tour founder's sample run is the exception: it runs, to be watched.
-      const tour = isTourOrg(org);
-      const job = {
-        id: `01jmimport${String(Object.values(state.jobs).flat().length).padStart(4, "0")}`,
-        org_id: org,
-        kind: "run_all_incremental",
-        params: { source },
-        state: tour ? "queued" : "succeeded",
-        priority: 0,
-        idempotency_key: `import:${source}`,
-        run_id: null,
-        attempt: tour ? 0 : 1,
-        max_attempts: 3,
-        error_class: null,
-        error_detail: null,
-        ...jobTimestamps(),
-      };
-      (state.jobs[org] ??= []).unshift(job);
-      if (tour) {
-        state.advancing[job.id] = -1;
-        if (org.startsWith("tourfail-")) state.failing.add(job.id);
-        else state.pendingApplies[job.id] = (id) => tourResults(state, org, id);
-      }
+      const job = sampleJob(state, org, source);
       return send(res, 202, { delivery_id: `mockdelivery-${source}`, job });
     }
     // ---- connections (#1604) and dataset bindings (#1605) --------------
@@ -6879,25 +6980,7 @@ const server = http.createServer((req, res) => {
         });
       }
       if (tierC) {
-        const enqueued = ["train", "run_all_full"].map((kind, index) => ({
-          id: `01jmpublish${kind.replace(/_/g, "")}${String(
-            Object.values(state.jobs).flat().length + index,
-          ).padStart(3, "0")}`,
-          org_id: org,
-          kind,
-          params: kind === "run_all_full" ? { skip_ingest: true } : {},
-          // Instantly succeeded, like mock train: the queue's serialization is
-          // the real stack's concern, not this suite's.
-          state: "succeeded",
-          priority: 0,
-          idempotency_key: `publish:${String(row.version)}:${kind}`,
-          run_id: null,
-          attempt: 1,
-          max_attempts: 3,
-          error_class: null,
-          error_detail: null,
-        }));
-        for (const job of enqueued) (state.jobs[org] ??= []).unshift(job);
+        const enqueued = publishJobs(state, org, row);
         return send(res, 200, {
           org,
           version: row.version,

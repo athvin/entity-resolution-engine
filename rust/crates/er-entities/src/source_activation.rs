@@ -307,6 +307,48 @@ WHERE a.org_id = $1 AND a.dataset_id = $2
         ::er_span::check(&__span, decoded)
     }
 
+    /// The most recent activation for each source in one dataset.
+    #[derive(Debug, Clone, PartialEq, ::serde::Serialize)]
+    pub struct LatestForSourcesRow {
+        pub source: String,
+        pub id: String,
+    }
+
+    pub async fn latest_for_sources(
+        client: &impl ::tokio_postgres::GenericClient,
+        org_id: &str,
+        dataset_id: &str,
+    ) -> ::std::result::Result<Vec<LatestForSourcesRow>, ::tokio_postgres::Error> {
+        const SQL: &str = "SELECT DISTINCT ON (a.source) a.source, a.id
+FROM public.source_activations a
+WHERE a.org_id = $1 AND a.dataset_id = $2
+ORDER BY a.source, a.created_at DESC, a.id DESC
+";
+        let __span = ::er_span::sql_span(
+            ::er_span::Store::Control,
+            "source_activation",
+            "read",
+            "latest_for_sources",
+            "source_activations",
+            SQL,
+        );
+        let __result =
+            ::er_span::instrument(&__span, client.query(SQL, &[&org_id, &dataset_id])).await;
+        let __entered = __span.enter();
+        let rows = ::er_span::check(&__span, __result)?;
+        ::er_span::rows(&__span, rows.len() as u64);
+        let decoded = rows
+            .iter()
+            .map(|row| {
+                Ok(LatestForSourcesRow {
+                    source: row.try_get("source")?,
+                    id: row.try_get("id")?,
+                })
+            })
+            .collect();
+        ::er_span::check(&__span, decoded)
+    }
+
     /// Find committed activation receipts whose shared file needs refreshing.
     #[derive(Debug, Clone, PartialEq, ::serde::Serialize)]
     pub struct PendingProjectionRow {

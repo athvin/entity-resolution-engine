@@ -567,14 +567,14 @@ test.describe("new-source wizard", () => {
     // to be measured: on a phone the review step is read scrolled down to its
     // button, and the card that replaces it used to render above the viewport
     // (#1550).
-    await page.route("**/imports?**", async (route) => {
+    await page.route("**/sources/activations", async (route) => {
       await new Promise((resolve) => setTimeout(resolve, 1_500));
       await route.continue();
     });
     await page.getByTestId("wizard-activate-run").click();
     await expect(page.getByTestId("wizard-activate")).toBeInViewport();
 
-    // Draft → publish → upload, then straight onto the import job's page.
+    // One accepted command opens the sample job.
     await page.waitForURL(/\/runs\//);
     await expect(page.getByTestId("job-detail")).toContainText("Incremental run");
     // The activation card opens into the run page's header (#1524): exactly
@@ -703,32 +703,41 @@ test.describe("new-source wizard", () => {
     );
   });
 
-  test("a failed sample upload names both recovery paths", async ({ page, isMobile }, testInfo) => {
-    test.skip(isMobile, "identical error surface; keep the matrix lean");
+  test("retrying a lost activation receipt recovers the accepted sample run", async ({
+    page,
+    isMobile,
+  }, testInfo) => {
+    test.skip(isMobile, "the retry journey runs once");
     const org = "source-upload-dev";
+    const name = `erp_retry_${String(testInfo.retry)}_${String(testInfo.repeatEachIndex)}`;
     await login(page, USERS.admin);
-    // Draft and publish go through; the upload is the hop that fails.
-    await page.route(`**/api/orgs/${org}/datasets/${DS}/imports*`, (route) =>
-      route.fulfill({
-        status: 422,
-        json: { code: "validation", message: "the drop dir rejected the delivery" },
-      }),
-    );
-    await walkToReview(
-      page,
-      org,
-      `erp_fail_${String(testInfo.retry)}_${String(testInfo.repeatEachIndex)}`,
-    );
-
+    const path = `**/api/orgs/${org}/datasets/${DS}/sources/activations`;
+    const keys: string[] = [];
+    const accepted: string[] = [];
+    await page.route(path, async (route) => {
+      keys.push(route.request().headers()["idempotency-key"] ?? "");
+      const response = await route.fetch();
+      expect(response.status()).toBe(202);
+      const receipt = (await response.json()) as { sample_job_id: string };
+      accepted.push(receipt.sample_job_id);
+      if (keys.length === 1) return route.abort("connectionreset");
+      return route.fulfill({ response });
+    });
+    await walkToReview(page, org, name);
     await page.getByTestId("wizard-activate-run").click();
-
-    await expect(page.getByTestId("wizard-activate")).toBeVisible();
-    await expect(page.getByTestId("activation-error")).toContainText(
-      "the drop dir rejected the delivery",
+    await expect(page.getByTestId("activation-error")).toBeVisible();
+    await page.getByTestId("activation-retry").click();
+    await page.waitForURL(/\/runs\//);
+    expect(keys).toEqual([expect.any(String), keys[0]]);
+    expect(keys[0]).toBeTruthy();
+    expect(accepted).toEqual([expect.any(String), accepted[0]]);
+    await page.goto(`/${org}/${DS}/sources`);
+    const card = page.getByTestId(`source-${name}`);
+    await card.getByText("Activation status").click();
+    await expect(card.getByRole("link", { name: "Sample run" })).toHaveAttribute(
+      "href",
+      `/${org}/${DS}/runs/${accepted[0]}`,
     );
-    // The source is already live — the panel says so and offers the retry.
-    await expect(page.getByTestId("wizard-activate")).toContainText("only the sample upload");
-    await expect(page.getByTestId("activation-retry")).toContainText("Retry upload");
   });
 });
 

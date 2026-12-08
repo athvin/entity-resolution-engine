@@ -4,15 +4,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useQueryClient } from "@tanstack/react-query";
-import {
-  ArrowLeft,
-  ArrowRight,
-  CheckCircle2,
-  Circle,
-  CircleAlert,
-  FileUp,
-  Sparkles,
-} from "lucide-react";
+import { ArrowLeft, ArrowRight, CheckCircle2, FileUp, Sparkles } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -29,14 +21,14 @@ import {
   type CanonicalAttribute,
   type ColumnProfile,
 } from "@/lib/domain/csv-profile";
-import { usePublish, useSaveSourceDraft } from "@/lib/query/config";
+import { useActivateSource, useSaveSourceDraft } from "@/lib/query/config";
 import { useDataset } from "@/lib/query/datasets";
 import { checkIntegrity, hasBlocker } from "@/lib/domain/integrity";
 import { IntegrityPanel } from "./integrity-panel";
 import { useSourceAnalysis, type SourceAnalysis } from "@/lib/query/source-analysis";
 import { sampleOf } from "@/lib/source-analysis/sample";
 import { AnalysisNotes, AnalysisSource, sure } from "./source-analysis";
-import { useImportFile, useSources } from "@/lib/query/steward";
+import { useSources } from "@/lib/query/steward";
 import { RunMorph, openRun } from "@/components/runs/run-morph";
 import { useTour } from "@/components/tour/tour-provider";
 import { SAMPLE_PATHS, SAMPLE_SOURCE_NAME } from "@/lib/tour/meridian-sample";
@@ -49,55 +41,15 @@ const STEPS = ["Sample", "Profile", "Map", "Identity", "Review"] as const;
 /** 256 MiB — the BFF's own cap, mirrored so the guard fires before any POST. */
 const MAX_IMPORT_BYTES = 256 * 1024 * 1024;
 
-/** The activation pipeline's phases, in order; retries re-enter at the failed one. */
 /** A run id no job has, used only to load the run page's code ahead of time. */
 const RUN_PAGE_PREFETCH = "prefetch";
-
-/** `done` is after the last step: the sample's run was accepted and the page is leaving. */
-type ActivationPhase = "draft" | "publish" | "upload" | "done";
-const ACTIVATION_PHASES: ActivationPhase[] = ["draft", "publish", "upload", "done"];
-
-type StepLook = "done" | "running" | "failed" | "waiting";
 
 /** The activation card, named after the sample's run once there is one (`RunMorph`). */
 function LandingMorph({ jobId, children }: { jobId: string | null; children: ReactNode }) {
   return jobId ? <RunMorph jobId={jobId}>{children}</RunMorph> : <>{children}</>;
 }
 
-/**
- * One activation step's mark, in a box that never changes size: hollow while
- * it waits, the house's working dots while its request is in flight, a check
- * that marks itself in when the request is seen to land, a cross on failure.
- * These are the browser's own requests, not a job, so their landing is the
- * thing to show.
- */
-function ActivationMark({ look, step }: { look: StepLook; step: string }) {
-  const seen = useObservedChange(look);
-  return (
-    <span className="flex size-4 shrink-0 items-center justify-center">
-      <span
-        key={seen}
-        className={cn("flex", seen > 0 && look === "done" && "animate-mark-in")}
-        data-testid={`activation-mark-${step}`}
-        data-look={look}
-      >
-        {look === "done" ? (
-          <CheckCircle2 className="text-positive size-4" />
-        ) : look === "running" ? (
-          <Working className="text-brand-ink" />
-        ) : look === "failed" ? (
-          <CircleAlert className="text-negative size-4" />
-        ) : (
-          <Circle className="text-muted-foreground size-4" />
-        )}
-      </span>
-    </span>
-  );
-}
-
 interface Activation {
-  phase: ActivationPhase;
-  running: boolean;
   error: string | null;
 }
 
@@ -126,15 +78,7 @@ function describeError(cause: unknown, fallback: string): string {
   return cause instanceof Error ? cause.message : fallback;
 }
 
-/**
- * The guided new-source workthrough (design §5.5), steps 1–4 + 6. The sample
- * file is profiled in the browser and retained; "Activate & run" then chains
- * draft → publish (tier C: retrain + full rebuild enqueued) → upload of the
- * retained sample (incremental run enqueued behind them) and lands on the
- * import job so the user can watch their file cluster. "Save draft only"
- * remains the operator-review path. Step 5 (match preview) still needs the
- * engine's score-only mode and stays on the roadmap.
- */
+/** The browser holds the review until the user saves a draft or submits it with the sample. */
 export function NewSourceWizard({ org, ds }: { org: string; ds: string }) {
   const router = useRouter();
   const queryClient = useQueryClient();
@@ -146,8 +90,9 @@ export function NewSourceWizard({ org, ds }: { org: string; ds: string }) {
   const [readingHeader, setReadingHeader] = useState(false);
   const sources = useSources(org, ds);
   const createDraft = useSaveSourceDraft(org, ds);
-  const publish = usePublish(org, ds);
-  const importFile = useImportFile(org, ds);
+  const activateSource = useActivateSource(org, ds);
+  const submitting = useRef(false);
+  const intent = useRef<{ file: File; review: string; key: string } | null>(null);
   const [step, setStep] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [draftVersion, setDraftVersion] = useState<number | null>(null);
@@ -403,11 +348,11 @@ export function NewSourceWizard({ org, ds }: { org: string; ds: string }) {
     setStep(1);
   }
 
-  function saveReviewedSource() {
+  function reviewedSource(): components["schemas"]["SourceDraftIn"] {
     if (state.baseVersion === null || state.rankOverride === null) {
       throw new Error("Publish a configuration and select the file again to add this source.");
     }
-    return createDraft.mutateAsync({
+    return {
       base_version: state.baseVersion,
       name: state.name,
       priority_rank: state.rankOverride,
@@ -417,112 +362,56 @@ export function NewSourceWizard({ org, ds }: { org: string; ds: string }) {
       mappings: Object.entries(state.mapping)
         .filter((entry): entry is [string, string] => Boolean(entry[1]))
         .map(([attribute, column]) => ({ attribute, column })),
-    });
+    };
   }
 
   async function saveDraft() {
     setError(null);
     try {
-      const draft = await saveReviewedSource();
+      const draft = await createDraft.mutateAsync(reviewedSource());
       setDraftVersion(draft.version);
     } catch (cause) {
       setError(describeError(cause, "draft creation failed"));
     }
   }
 
-  /** The activate pipeline, re-enterable at the phase a retry names. */
-  async function activate(from: ActivationPhase = "draft") {
+  async function activate() {
+    const file = state.file;
+    if (submitting.current || !file) return;
+    submitting.current = true;
     setError(null);
-    // Load the run page's code while the requests below are in flight. The
-    // morph into it pairs only if that page renders its header in the
-    // navigation's first commit; a page whose code is not loaded yet suspends
-    // first, and no pair forms (Next, "Designing view transitions"). A watch
-    // <Link> has this done by its viewport prefetch; a pushed route does not.
-    // The page's code is the same for every run, so a placeholder id loads it
-    // before the real one exists. It raises the share of loaded runs that
-    // pair; it does not make the morph certain (see motion.md).
+    setActivation({ error: null });
     router.prefetch(`/${org}/${ds}/runs/${RUN_PAGE_PREFETCH}`);
-    let version = draftVersion;
-    if (from === "draft") {
-      setActivation({ phase: "draft", running: true, error: null });
-      try {
-        version = (await saveReviewedSource()).version;
-        setDraftVersion(version);
-      } catch (cause) {
-        setActivation({
-          phase: "draft",
-          running: false,
-          error: describeError(cause, "draft creation failed"),
-        });
-        return;
-      }
-    }
-    if (from === "draft" || from === "publish") {
-      setActivation({ phase: "publish", running: true, error: null });
-      if (version === null) {
-        setActivation({
-          phase: "publish",
-          running: false,
-          error: "no draft version to publish — create the draft again",
-        });
-        return;
-      }
-      try {
-        await publish.mutateAsync(version);
-      } catch (cause) {
-        setActivation({
-          phase: "publish",
-          running: false,
-          error: describeError(cause, "publish failed"),
-        });
-        return;
-      }
-    }
-    setActivation({ phase: "upload", running: true, error: null });
-    if (!state.file) {
-      setActivation({
-        phase: "upload",
-        running: false,
-        error: "the sample file is no longer held in the browser — import it from the Sources page",
-      });
-      return;
-    }
     try {
-      const result = await importFile.mutateAsync({ source: state.name, file: state.file });
-      setActivation({ phase: "done", running: false, error: null });
-      // A watch <Link> has prefetched its run by the time it is clicked; a
-      // pushed route has not, so ask for it while the row is read.
-      router.prefetch(`/${org}/${ds}/runs/${result.job.id}`);
-      // Hold the run's row before leaving, so its page renders its header in
-      // the navigation's first commit: that is what pairs the morph (#1351).
-      // A failed read only costs the morph, never the navigation.
+      const review = JSON.stringify(reviewedSource());
+      if (intent.current?.file !== file || intent.current.review !== review) {
+        intent.current = { file, review, key: crypto.randomUUID() };
+      }
+      const body = new FormData();
+      body.set("review", review);
+      body.set("file", file);
+      const { sample_job_id: job } = await activateSource.mutateAsync({
+        key: intent.current.key,
+        body,
+      });
+      router.prefetch(`/${org}/${ds}/runs/${job}`);
+      // Seed the run header for the navigation transition. Opening the run still
+      // works when this optimistic read fails.
       await queryClient
         .query({
-          queryKey: queryKeys.job(org, ds, result.job.id),
-          queryFn: () => bffFetch<JobRow>(`/api/orgs/${org}/datasets/${ds}/jobs/${result.job.id}`),
+          queryKey: queryKeys.job(org, ds, job),
+          queryFn: () => bffFetch<JobRow>(`/api/orgs/${org}/datasets/${ds}/jobs/${job}`),
         })
         .catch(() => undefined);
-      setLanding(result.job.id);
+      setLanding(job);
     } catch (cause) {
-      setActivation({
-        phase: "upload",
-        running: false,
-        error: describeError(cause, "the sample upload failed"),
-      });
+      setActivation({ error: describeError(cause, "The source could not be activated.") });
+    } finally {
+      submitting.current = false;
     }
   }
 
   if (activation !== null) {
-    const phaseIndex = ACTIVATION_PHASES.indexOf(activation.phase);
-    const rows: { key: ActivationPhase; label: string }[] = [
-      {
-        key: "draft",
-        label:
-          draftVersion !== null ? `Draft config v${String(draftVersion)} created` : "Create draft",
-      },
-      { key: "publish", label: "Publish — retrain + full rebuild queued" },
-      { key: "upload", label: `Upload ${state.fileName} — incremental run queued behind them` },
-    ];
     return (
       <div
         ref={activationRef}
@@ -535,99 +424,34 @@ export function NewSourceWizard({ org, ds }: { org: string; ds: string }) {
             <CardHeader>
               <CardTitle className="text-lg">Activating {state.name}</CardTitle>
               <CardDescription>
-                The queue runs these in order: retrain, full rebuild, then your sample file's own
-                run — you land on that run to watch it.
+                Once accepted, your workspace will show the activation and its sample run under
+                Sources.
               </CardDescription>
             </CardHeader>
             <CardContent className="flex flex-col gap-3 text-sm">
-              {rows.map((row, index) => (
-                <div key={row.key} className="flex items-center gap-2">
-                  <ActivationMark
-                    step={row.key}
-                    look={
-                      index < phaseIndex
-                        ? "done"
-                        : index === phaseIndex && activation.running
-                          ? "running"
-                          : index === phaseIndex && activation.error
-                            ? "failed"
-                            : "waiting"
-                    }
-                  />
-                  <span className={index === phaseIndex ? "font-medium" : ""}>{row.label}</span>
-                </div>
-              ))}
-              {landing && (
-                <p className="text-muted-foreground animate-rise-in text-xs" role="status">
-                  Opening the sample&apos;s run…
-                </p>
-              )}
-              {activation.error && (
-                <div
-                  className="flex flex-col gap-2 pt-1"
-                  role="alert"
-                  data-testid="activation-error"
-                >
+              {activation.error ? (
+                <div className="flex flex-col gap-2" role="alert" data-testid="activation-error">
                   <p className="text-negative">{activation.error}</p>
-                  {activation.phase === "publish" ? (
-                    <div className="flex gap-2">
-                      <Button
-                        size="sm"
-                        onClick={() => void activate("publish")}
-                        data-testid="activation-retry"
-                      >
-                        Retry publish
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        onClick={() => {
-                          setActivation(null);
-                        }}
-                      >
-                        Keep as draft
-                      </Button>
-                    </div>
-                  ) : activation.phase === "upload" ? (
-                    <>
-                      <p className="text-muted-foreground text-xs">
-                        {state.name} is live and the rebuild is queued — only the sample upload
-                        failed. Retry it, or import the file any time from the Sources page.
-                      </p>
-                      <div className="flex gap-2">
-                        <Button
-                          size="sm"
-                          onClick={() => void activate("upload")}
-                          data-testid="activation-retry"
-                        >
-                          Retry upload
-                        </Button>
-                        <Button size="sm" variant="outline" asChild>
-                          <Link href={`/${org}/${ds}/sources`}>Go to sources</Link>
-                        </Button>
-                      </div>
-                    </>
-                  ) : (
-                    <div className="flex gap-2">
-                      <Button
-                        size="sm"
-                        onClick={() => void activate("draft")}
-                        data-testid="activation-retry"
-                      >
-                        Retry
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        onClick={() => {
-                          setActivation(null);
-                        }}
-                      >
-                        Back to review
-                      </Button>
-                    </div>
-                  )}
+                  <div className="flex gap-2">
+                    <Button
+                      size="sm"
+                      onClick={() => void activate()}
+                      data-testid="activation-retry"
+                    >
+                      Retry activation
+                    </Button>
+                    <Button size="sm" variant="outline" onClick={() => setActivation(null)}>
+                      Back to review
+                    </Button>
+                  </div>
                 </div>
+              ) : (
+                <p className="flex items-center gap-2" role="status">
+                  <Working className="text-brand-ink" />
+                  {landing
+                    ? "Opening the sample run…"
+                    : `Submitting ${state.fileName} and its reviewed mapping…`}
+                </p>
               )}
             </CardContent>
           </Card>

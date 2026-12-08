@@ -1,8 +1,7 @@
 //! Transaction boundary shared by the cookie and customer API handlers.
 
-use axum::Json;
 use axum::extract::Multipart;
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use er_entities::source_activation as receipts;
 use serde_json::json;
@@ -11,7 +10,7 @@ use std::path::Path;
 use tokio_postgres::Client;
 
 use super::sample::{Sample, receive};
-use crate::{AppState, Principal, Role, delivery, detail_err, pg, pg_err, publication};
+use crate::{AppState, Principal, delivery, detail_err, pg, pg_err, publication};
 
 fn db(error: tokio_postgres::Error) -> Box<Response> {
     Box::new(pg_err(error))
@@ -40,13 +39,11 @@ async fn status(
 }
 
 pub(crate) async fn inspect(
-    principal: Principal,
     state: AppState,
     org: String,
     ds: String,
     id: String,
-) -> Result<Response, Box<Response>> {
-    crate::guard(&principal, &org, Role::Viewer).map_err(|e| Box::new(e.into_response()))?;
+) -> Result<receipts::read::ByIdRow, Box<Response>> {
     let client = crate::connect_pg(
         state
             .dsn
@@ -56,7 +53,7 @@ pub(crate) async fn inspect(
     .await?;
     let org = crate::org_or_404(&client, &org).await?;
     let ds = crate::dataset_or_404(&client, &org, &ds).await?;
-    Ok(Json(status(&client, &org.id, &ds.id, &id).await?).into_response())
+    status(&client, &org.id, &ds.id, &id).await
 }
 
 pub(crate) async fn submit(
@@ -64,12 +61,9 @@ pub(crate) async fn submit(
     state: AppState,
     org: String,
     ds: String,
-    headers: HeaderMap,
+    key: String,
     parts: Multipart,
-) -> Result<Response, Box<Response>> {
-    crate::guard(&principal, &org, Role::Admin).map_err(|e| Box::new(e.into_response()))?;
-    let key =
-        crate::idempotency_key(&headers)?.ok_or_else(|| invalid("Idempotency-Key is required"))?;
+) -> Result<(receipts::read::ByIdRow, bool), Box<Response>> {
     let key_hash = pg::hash_secret(&key);
     let mut client = crate::connect_pg(
         state
@@ -123,7 +117,7 @@ async fn accept(
     dataset: &pg::DatasetDetail,
     key_hash: &str,
     sample: Sample,
-) -> Result<Response, Box<Response>> {
+) -> Result<(receipts::read::ByIdRow, bool), Box<Response>> {
     let request_hash = pg::hash_secret(
         &serde_json::to_string(&(&sample.review, &sample.sha256)).expect("source fields serialize"),
     );
@@ -148,12 +142,7 @@ async fn accept(
             )));
         }
         let response = status(tx.client(), &org.id, &dataset.id, &first.id).await?;
-        return Ok((
-            StatusCode::ACCEPTED,
-            [("Idempotent-Replayed", "true")],
-            Json(response),
-        )
-            .into_response());
+        return Ok((response, true));
     }
     check_active(&org, &dataset)?;
     if dataset.active_config_version != Some(sample.review.base_version) {
@@ -350,7 +339,7 @@ async fn accept(
     if let Err(error) = super::project_active(client, &dataset.id, &id).await {
         tracing::warn!(er.dataset_id=%dataset.id,error=%crate::errfmt::chain(&error),"dispatcher will retry the shared configuration refresh");
     }
-    Ok((StatusCode::ACCEPTED, Json(response)).into_response())
+    Ok((response, false))
 }
 
 fn validate_sample(path: &Path, spec: &er_config::SourceSpec) -> Result<(), String> {

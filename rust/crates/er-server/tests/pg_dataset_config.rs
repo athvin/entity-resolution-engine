@@ -904,6 +904,15 @@ async fn check_activation(
     .await;
     assert_eq!(read, StatusCode::OK);
     assert_eq!(receipt, first.1);
+    let (status, sources) = call(customer, "GET", &format!("{base}/sources"), admin, None).await;
+    assert_eq!(status, StatusCode::OK);
+    let listed = sources["sources"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|source| source["name"] == receipt["source"])
+        .unwrap();
+    assert_eq!(listed["last_activation_id"], receipt["id"]);
     assert_eq!(
         activate(
             customer,
