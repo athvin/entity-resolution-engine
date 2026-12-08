@@ -37,6 +37,7 @@ let seq = 0;
 function person(label: string) {
   seq += 1;
   return {
+    provider: "google",
     sub: `consent-sub-${String(seq)}`,
     email: `${label}${String(seq)}@consent.test`,
     hd: null,
