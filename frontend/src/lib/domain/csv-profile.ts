@@ -1,6 +1,6 @@
 /**
- * Browser-side CSV profiling for the new-source wizard: the sample file never
- * leaves the machine at this step — only the mapping the user confirms does.
+ * Browser-side CSV profiling for the new-source wizard. Only column names
+ * are sent for the initial mapping proposal. Sample rows stay local.
  */
 
 export interface ColumnProfile {
@@ -89,8 +89,7 @@ export function parseCsv(text: string, maxRows = 200): string[][] {
   return rows;
 }
 
-export function profileCsv(text: string): { columns: ColumnProfile[]; rowCount: number } {
-  const rows = parseCsv(text);
+export function profileRows(rows: string[][]): { columns: ColumnProfile[]; rowCount: number } {
   const header = rows[0];
   if (!header || header.length === 0) return { columns: [], rowCount: 0 };
   const body = rows.slice(1);
@@ -103,52 +102,4 @@ export function profileCsv(text: string): { columns: ColumnProfile[]; rowCount: 
     };
   });
   return { columns, rowCount: body.length };
-}
-
-const MAPPING_HINTS: [CanonicalAttribute, RegExp][] = [
-  ["given_name", /^(given|first)[_ ]?name$|^fname$|^name[_ ]?first$/i],
-  ["family_name", /^(family|last|sur)[_ ]?name$|^lname$|^name[_ ]?last$/i],
-  ["email", /e[-_ ]?mail/i],
-  ["phone", /phone|mobile|tel/i],
-  ["address_line", /^(street[_ ]?address|address[_ ]?(line)?1?|addr[_ ]?line)$/i],
-  ["addr_city", /city|town/i],
-  ["addr_region", /region|state|province/i],
-  ["addr_postal", /postal|zip/i],
-  ["birth_date", /birth|dob/i],
-];
-
-const ACCOUNT_MAPPING_HINTS: [CanonicalAttribute, RegExp][] = [
-  ["company_name", /company|organi|org[_ ]?name|account[_ ]?name|business|legal[_ ]?name/i],
-  ["domain", /domain|website|web[_ ]?site|url|homepage/i],
-  ["phone", /phone|tel/i],
-  ["addr_street", /^(street[_ ]?address|address[_ ]?(line)?1?|addr[_ ]?line|street)$/i],
-  ["addr_city", /city|town/i],
-  ["addr_region", /region|state|province/i],
-  ["addr_postal", /postal|zip/i],
-];
-
-/** Suggest a canonical mapping from column names; the user always confirms.
- * Entity-type-aware (Person default) so an Account source suggests company/domain. */
-export function suggestMapping(
-  columns: string[],
-  entityType: EntityType = "person",
-): Partial<Record<CanonicalAttribute, string>> {
-  const hints = entityType === "account" ? ACCOUNT_MAPPING_HINTS : MAPPING_HINTS;
-  const mapping: Partial<Record<CanonicalAttribute, string>> = {};
-  for (const [attribute, pattern] of hints) {
-    if (mapping[attribute]) continue;
-    const hit = columns.find((column) => pattern.test(column));
-    if (hit && !Object.values(mapping).includes(hit)) mapping[attribute] = hit;
-  }
-  return mapping;
-}
-
-export function suggestIdColumn(columns: string[]): string | null {
-  return columns.find((column) => /(^|_)(id|no|key|number)$/i.test(column)) ?? null;
-}
-
-export function suggestUpdatedAtColumn(columns: string[]): string | null {
-  return (
-    columns.find((column) => /updated|modified|last[_ ]?mod|timestamp|_ts$/i.test(column)) ?? null
-  );
 }

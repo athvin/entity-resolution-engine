@@ -3,17 +3,9 @@ import { dirname, join } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
+import { parseCsv } from "@/lib/domain/csv-profile";
 import {
-  canonicalAttributes,
-  parseCsv,
-  suggestIdColumn,
-  suggestMapping,
-  suggestUpdatedAtColumn,
-} from "@/lib/domain/csv-profile";
-import {
-  ACCOUNT_HEADER,
   meridianSampleCsv,
-  PERSON_HEADER,
   SAMPLE_PATHS,
   SAMPLE_STORY,
   type SampleKind,
@@ -54,20 +46,6 @@ describe("the Meridian sample", () => {
         expect(data.length).toBeLessThanOrEqual(200);
         expect(new Set(data.map((row) => row[0])).size).toBe(data.length);
         for (const row of data) expect(row).toHaveLength(rows(kind)[0]?.length ?? 0);
-      });
-
-      it("maps every column in the source wizard without an edit", () => {
-        const header = [...(kind === "account" ? ACCOUNT_HEADER : PERSON_HEADER)];
-        const mapping = suggestMapping(header, kind);
-        for (const attribute of canonicalAttributes(kind)) {
-          if (attribute === "birth_date" && kind === "person") {
-            expect(mapping.birth_date).toBe("birth_date");
-            continue;
-          }
-          expect(mapping[attribute], attribute).toBeDefined();
-        }
-        expect(suggestIdColumn(header)).toBe(header[0]);
-        expect(suggestUpdatedAtColumn(header)).toBe("updated_at");
       });
 
       it("carries the story's duplicate, close pair and namesake", () => {

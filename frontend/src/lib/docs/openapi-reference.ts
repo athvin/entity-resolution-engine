@@ -109,6 +109,7 @@ const WORKFLOW: { id: string; title: string; resources: string[] }[] = [
       "bindings",
       "source-analysis",
       "source-drafts",
+      "source-mapping",
     ],
   },
   { id: "api-ingest", title: "Ingest", resources: ["records", "imports", "uploads", "extract"] },
