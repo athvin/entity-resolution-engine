@@ -690,7 +690,7 @@ async fn check_source_drafts(
         })
         .collect();
     assert_eq!(sources["sources"], json!(expected));
-    let first_free = (1..)
+    let first_free = (1..=expected.len() + 1)
         .find(|rank| expected.iter().all(|s| s["priority_rank"] != *rank))
         .unwrap();
     assert_eq!(sources["next_priority_rank"], first_free);
@@ -743,7 +743,7 @@ async fn check_source_drafts(
         call(router, "POST", &path, admin, Some(edit.clone()))
     );
     let mut statuses = [one.0.as_u16(), two.0.as_u16()];
-    statuses.sort();
+    statuses.sort_unstable();
     assert_eq!(statuses, [200, 201], "{one:?} {two:?}");
     assert_eq!(one.1, two.1);
     let saved = one.1;
