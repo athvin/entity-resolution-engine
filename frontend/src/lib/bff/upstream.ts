@@ -60,8 +60,8 @@ import { TRACEPARENT_HEADER } from "@/lib/telemetry/traceparent";
 export interface UpstreamCall {
   /** Path on erserver, resolved against `ERSERVER_BASE_URL`. */
   path: string;
-  /** The full header value, e.g. `Bearer …`. Caller-selected; see above. */
-  authorization: string;
+  /** The full header value. Public sign-in and recovery explicitly pass null. */
+  authorization: string | null;
   method?: string | undefined;
   searchParams?: URLSearchParams | undefined;
   /**
@@ -115,7 +115,8 @@ export async function upstreamFetch(call: UpstreamCall): Promise<Response> {
   const url = new URL(call.path, env().ERSERVER_BASE_URL);
   if (call.searchParams) url.search = call.searchParams.toString();
 
-  const headers: Record<string, string> = { authorization: call.authorization };
+  const headers: Record<string, string> = {};
+  if (call.authorization !== null) headers.authorization = call.authorization;
 
   // The trace context, if this call is inside a request. `undefined` is a
   // normal answer — a cron or a handler outside `respond()` has none — and in
