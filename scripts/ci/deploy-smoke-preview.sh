@@ -45,5 +45,11 @@ kubectl -n "$CI_NAMESPACE" run "smoke-${GITHUB_RUN_ID:-local}" --rm -i --restart
 	    --cookie "er_session=unissued-deployment-readiness-cookie" http://er-web-preview:3000/api/auth/session)
 	  echo "er-web-preview /api/auth/session (unissued cookie) -> $code"
 	  [ "$code" = "401" ] || exit 1
+	  # The new browser adapter asks Rust to validate this empty JSON object.
+	  # It cannot create a session, send mail, or touch an existing account.
+	  code=$(curl -sS -o /dev/null -w "%{http_code}" --max-time 10 \
+	    -H "Content-Type: application/json" --data "{}" http://er-web-preview:3000/api/auth/login)
+	  echo "er-web-preview /api/auth/login (empty credentials) -> $code"
+	  [ "$code" = "422" ] || exit 1
 	'
 echo "the $TARGET colour serves through its own Services"

@@ -89,6 +89,7 @@ pub mod uploads;
 pub mod upsert_apply;
 pub mod urlguard;
 mod web_members;
+mod web_password;
 mod web_session;
 mod web_vault;
 pub mod webhook;
@@ -141,6 +142,7 @@ pub struct AppState {
     store: Arc<Mutex<JobStore>>,
     dsn: Option<String>,
     web_sessions: Option<web_session::SessionStore>,
+    web_public_base_url: String,
     /// Outbound email. Defaults to [`mail::Mailer::off`], which is why the
     /// network-free unit tests can construct a state without configuring one:
     /// `POST /v1/email` then answers 503, exactly as an environment with no mail
@@ -208,6 +210,7 @@ impl AppState {
             store: Arc::new(Mutex::new(JobStore::default())),
             dsn: None,
             web_sessions: None,
+            web_public_base_url: String::new(),
             mail: Arc::new(mail::Mailer::off()),
             contact_queue_url: None,
             max_import_bytes: DEFAULT_MAX_IMPORT_BYTES,
@@ -233,6 +236,7 @@ impl AppState {
             operator_token,
             store: Arc::new(Mutex::new(JobStore::default())),
             web_sessions: Some(web_session::SessionStore::new(dsn.clone())),
+            web_public_base_url: String::new(),
             dsn: Some(dsn),
             mail: Arc::new(mail::Mailer::off()),
             contact_queue_url: None,
@@ -248,6 +252,14 @@ impl AppState {
             ai_misconfigured: None,
             aws_principal: Ok(None),
         }
+    }
+
+    /// Use the configured website origin for links sent to a browser user.
+    #[must_use]
+    pub fn with_web_public_base_url(mut self, mut origin: String) -> Self {
+        origin.truncate(origin.trim_end_matches('/').len());
+        self.web_public_base_url = origin;
+        self
     }
 
     /// Attach the projected-ServiceAccount-token verifier (§6.4). Absent, the
@@ -24315,6 +24327,7 @@ fn build_routes(state: AppState) -> Router {
         )
         .merge(web_members::routes())
         .merge(web_session::routes())
+        .merge(web_password::routes())
         // INSIDE the router, which is the whole point: `MatchedPath` is
         // inserted before a route service runs, so a layer here sees the route
         // TEMPLATE (`/v1/orgs/{org}/jobs`) rather than the populated path. The
@@ -24424,6 +24437,7 @@ pub async fn state_from_env() -> AppState {
     // Async because a SES backend resolves credentials at construction; `off`
     // and `log` do not await anything.
     state
+        .with_web_public_base_url(std::env::var("ERWEB_PUBLIC_BASE_URL").unwrap_or_default())
         .with_mail(mail::Mailer::from_env().await)
         .with_provision(provision::Profile::from_env())
         .with_ai({
