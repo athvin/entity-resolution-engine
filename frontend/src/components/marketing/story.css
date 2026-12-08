@@ -1454,6 +1454,7 @@ html:has(.marketing-story) {
   border-color: var(--source-brand);
   background: var(--source-brand);
 }
+.trail-source-picker button[data-brand][aria-pressed="true"] small,
 .trail-source-picker button[data-brand][aria-pressed="true"] .source-logo,
 .story-source-picker button[data-brand][aria-pressed="true"] .source-logo {
   color: var(--source-on-fill, var(--brand-on-fill));
@@ -1587,7 +1588,7 @@ html:has(.marketing-story) {
    a mark's halo never crosses a label. */
 .trail-ingress .trail-source-picker {
   position: relative;
-  z-index: 2;
+  z-index: 4;
   gap: 20px;
   margin-top: 0;
 }
@@ -1595,13 +1596,11 @@ html:has(.marketing-story) {
   .trail-ingress .trail-source-picker {
     gap: 16px;
   }
-  /* On a phone the key wraps and the delivery card grows tall, so a record
-     under its surface reads as one that vanished. Carry the marks across the
-     surface (z 2) and under the card's text (z 4), so they visibly continue
-     to the card's exit and the bridge onward. */
-  .trail-ingress > .story-wires:not(.story-transmission) {
-    z-index: 3;
-  }
+}
+/* Keep source marks visible through the legend at every width. Labels and
+   picker controls paint above them, the delivery card's surface below. */
+.trail-ingress > .story-wires:not(.story-transmission) {
+  z-index: 3;
 }
 
 /* The key: which mark is which source, and the four stage shapes. */

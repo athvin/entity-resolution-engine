@@ -91,3 +91,37 @@ export function sourceWire(button: Box, buttons: readonly Box[], target: Box): s
   );
   return route + curve(gutter, exit);
 }
+
+/** The shared gutter between panels, measured in the drawing layer's coordinates. */
+export function bridgePath(
+  from: DOMRectReadOnly,
+  to: DOMRectReadOnly,
+  page: DOMRectReadOnly,
+  bounds: DOMRectReadOnly,
+  right = false,
+) {
+  const x1 = from.x + from.width / 2 - bounds.x;
+  const y1 = from.bottom - bounds.y;
+  const x2 = to.x + to.width / 2 - bounds.x;
+  const y2 = to.top - bounds.y;
+  const gutter = Math.max(8, (page.width - 1280) / 2 - 24);
+  const rail = (right ? page.right - gutter : page.left + gutter) - bounds.x;
+  const edge = right ? from.right - bounds.x + 16 : x1;
+  // An audit exit first moves right to clear its own labels.
+  const lead: [number, number][] = right
+    ? [
+        [x1, y1],
+        [edge, y1],
+        [edge, y1 + 16],
+        [rail, y1 + 16],
+      ]
+    : [
+        [x1, y1],
+        [x1, y1 + 12],
+        [rail, y1 + 12],
+      ];
+  return {
+    d: roundedTrail([...lead, [rail, y2 - 16], [x2, y2 - 16], [x2, y2]]),
+    passage: ` V${String(y2 + Math.max(to.height, 16))}`,
+  };
+}

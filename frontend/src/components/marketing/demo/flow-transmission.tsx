@@ -12,7 +12,7 @@ export function FlowTransmission({
   count,
   duration,
 }: {
-  wires: { id: string; d: string; surface: FlowSurface }[];
+  wires: { id: string; d: string; surface: FlowSurface; streamPhase?: number | undefined }[];
   count: number;
   duration: number;
 }) {
@@ -26,6 +26,7 @@ export function FlowTransmission({
           clip={wire.surface}
           count={count}
           duration={duration}
+          streamPhase={wire.streamPhase}
           start={0}
           travel={0.98}
           wire={false}
