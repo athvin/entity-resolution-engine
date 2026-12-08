@@ -2903,19 +2903,18 @@ impl<S: Send + Sync, T> axum::extract::FromRequest<S> for ReviewedUpload<T> {
 struct RequiredIdempotencyKey(String);
 impl<S: Send + Sync> FromRequestParts<S> for RequiredIdempotencyKey {
     type Rejection = axum::response::Response;
-    async fn from_request_parts(
+    fn from_request_parts(
         parts: &mut axum::http::request::Parts,
         _: &S,
-    ) -> Result<Self, Self::Rejection> {
-        idempotency_key(&parts.headers)
-            .map_err(|r| *r)?
-            .map(Self)
-            .ok_or_else(|| {
-                detail_err(
-                    StatusCode::UNPROCESSABLE_ENTITY,
-                    "Idempotency-Key is required",
-                )
-            })
+    ) -> impl std::future::Future<Output = Result<Self, Self::Rejection>> + Send {
+        std::future::ready(match idempotency_key(&parts.headers) {
+            Ok(Some(key)) => Ok(Self(key)),
+            Ok(None) => Err(detail_err(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "Idempotency-Key is required",
+            )),
+            Err(response) => Err(*response),
+        })
     }
 }
 

@@ -20,21 +20,18 @@ pub(super) struct Sample {
     pub sha256: String,
 }
 
-fn malformed(error: axum::extract::multipart::MultipartError) -> Box<Response> {
+fn malformed(error: axum::extract::multipart::MultipartError) -> Response {
     let status = if error.status() == StatusCode::PAYLOAD_TOO_LARGE {
         StatusCode::PAYLOAD_TOO_LARGE
     } else {
         StatusCode::UNPROCESSABLE_ENTITY
     };
-    Box::new(detail_err(status, "invalid or incomplete multipart upload"))
+    detail_err(status, "invalid or incomplete multipart upload")
 }
 
-fn staging_error(error: std::io::Error) -> Box<Response> {
+fn staging_error(error: std::io::Error) -> Response {
     tracing::warn!(kind = ?error.kind(), "cannot stage the source activation");
-    Box::new(detail_err(
-        StatusCode::SERVICE_UNAVAILABLE,
-        "cannot stage the sample",
-    ))
+    detail_err(StatusCode::SERVICE_UNAVAILABLE, "cannot stage the sample")
 }
 
 pub(super) async fn receive(

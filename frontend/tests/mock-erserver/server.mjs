@@ -2858,6 +2858,19 @@ function sampleJob(state, org, source) {
   return job;
 }
 
+function activationReceipt(state, accepted) {
+  const jobs = state.jobs[accepted.org];
+  const receipt = accepted.receipt;
+  const sample = jobs.find((job) => job.id === receipt.sample_job_id);
+  return {
+    ...receipt,
+    train_state: jobs.find((job) => job.id === receipt.train_job_id)?.state ?? null,
+    rebuild_state: jobs.find((job) => job.id === receipt.rebuild_job_id)?.state ?? null,
+    sample_state: sample.state,
+    run_id: sample.run_id,
+  };
+}
+
 function publishJobs(state, org, row) {
   const enqueued = ["train", "run_all_full"].map((kind, index) => ({
     id: `01jmpublish${kind.replace(/_/g, "")}${String(
@@ -4142,7 +4155,7 @@ const server = http.createServer((req, res) => {
           (item) => item.org === org && item.ds === ds && item.receipt.id === id,
         );
         return accepted
-          ? send(res, 200, accepted.receipt)
+          ? send(res, 200, activationReceipt(state, accepted))
           : send(res, 404, { detail: "source activation not found" });
       }
       if (req.method === "POST" && !id) {
@@ -4164,7 +4177,7 @@ const server = http.createServer((req, res) => {
           if (previous.request !== request)
             return send(res, 409, { detail: "This key names a different activation." });
           res.setHeader("Idempotent-Replayed", "true");
-          return send(res, 202, previous.receipt);
+          return send(res, 202, activationReceipt(state, previous));
         }
         const dataset = datasetsFor(state, org)?.find((row) => row.name === ds);
         if (!dataset) return send(res, 404, { detail: "dataset not found" });

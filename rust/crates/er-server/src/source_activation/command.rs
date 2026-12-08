@@ -12,11 +12,8 @@ use tokio_postgres::Client;
 use super::sample::{Sample, receive};
 use crate::{AppState, Principal, delivery, detail_err, pg, pg_err, publication};
 
-fn db(error: tokio_postgres::Error) -> Box<Response> {
-    Box::new(pg_err(error))
-}
-fn invalid(message: &str) -> Box<Response> {
-    Box::new(detail_err(StatusCode::UNPROCESSABLE_ENTITY, message))
+fn invalid(message: &str) -> Response {
+    detail_err(StatusCode::UNPROCESSABLE_ENTITY, message)
 }
 
 async fn status(
@@ -27,7 +24,7 @@ async fn status(
 ) -> Result<receipts::read::ByIdRow, Box<Response>> {
     receipts::read::by_id(client, org_id, dataset_id, id)
         .await
-        .map_err(db)?
+        .map_err(pg_err)?
         .into_iter()
         .next()
         .ok_or_else(|| {
@@ -77,7 +74,7 @@ pub(crate) async fn submit(
     let previous =
         receipts::read::by_request(&client, &org.id, &dataset.id, &principal.actor, &key_hash)
             .await
-            .map_err(db)?;
+            .map_err(pg_err)?;
     if previous.is_empty() {
         check_active(&org, &dataset)?;
         if let Some(response) = crate::allowance_refusal(&client, &org).await {
@@ -97,7 +94,24 @@ pub(crate) async fn submit(
         ))
     })?;
     let sample = receive(parts, Path::new(root), state.max_import_bytes).await?;
-    accept(&mut client, &principal, &org, &dataset, &key_hash, sample).await
+    // Parse the staged CSV before taking the dataset write lock. Check the result
+    // after looking up the receipt so a changed payload still gets a conflict.
+    let (sample, validation) = er_obs::spawn_blocking_in_span(move || {
+        let validation = validate_sample(&sample.path, &sample.review);
+        (sample, validation)
+    })
+    .await
+    .map_err(|_| detail_err(StatusCode::SERVICE_UNAVAILABLE, "cannot read the sample"))?;
+    accept(
+        &mut client,
+        &principal,
+        &org,
+        &dataset,
+        &key_hash,
+        sample,
+        validation,
+    )
+    .await
 }
 
 fn check_active(org: &pg::OrgDetail, dataset: &pg::DatasetDetail) -> Result<(), Box<Response>> {
@@ -117,21 +131,24 @@ async fn accept(
     dataset: &pg::DatasetDetail,
     key_hash: &str,
     sample: Sample,
+    validation: Result<(), String>,
 ) -> Result<(receipts::read::ByIdRow, bool), Box<Response>> {
     let request_hash = pg::hash_secret(
         &serde_json::to_string(&(&sample.review, &sample.sha256)).expect("source fields serialize"),
     );
-    pg::set_actor(client, &principal.actor).await.map_err(db)?;
-    let tx = client.transaction().await.map_err(db)?;
+    pg::set_actor(client, &principal.actor)
+        .await
+        .map_err(pg_err)?;
+    let tx = client.transaction().await.map_err(pg_err)?;
     er_entities::dataset::read::lock_for_source_draft(&tx, &dataset.id)
         .await
-        .map_err(db)?;
+        .map_err(pg_err)?;
     let org = crate::org_or_404(tx.client(), &org.name).await?;
     let dataset = crate::dataset_or_404(tx.client(), &org, &dataset.name).await?;
     if let Some(first) =
         receipts::read::by_request(&tx, &org.id, &dataset.id, &principal.actor, key_hash)
             .await
-            .map_err(db)?
+            .map_err(pg_err)?
             .into_iter()
             .next()
     {
@@ -151,6 +168,7 @@ async fn accept(
             "The active configuration changed. Reload it before activating this source.",
         )));
     }
+    validation.map_err(|msg| invalid(&msg))?;
     let (_, version, _) = crate::source_draft::persist_in_transaction(
         &tx,
         principal,
@@ -173,17 +191,6 @@ async fn accept(
             "dataset has no delivery directory",
         ))
     })?;
-    let path = sample.path.to_path_buf();
-    let columns = spec.clone();
-    er_obs::spawn_blocking_in_span(move || validate_sample(&path, &columns))
-        .await
-        .map_err(|_| {
-            Box::new(detail_err(
-                StatusCode::SERVICE_UNAVAILABLE,
-                "cannot read the sample",
-            ))
-        })?
-        .map_err(|msg| invalid(&msg))?;
     if let Some(response) = crate::staged_delivery_refusal(
         tx.client(),
         &org,
@@ -245,7 +252,7 @@ async fn accept(
         event: &review.event,
         cadence: &review.config.correction_pass.cadence,
     };
-    let jobs = published.record(&tx, principal).await.map_err(db)?;
+    let jobs = published.record(&tx, principal).await.map_err(pg_err)?;
     let job = pg::enqueue(
         &tx,
         &org.id,
@@ -257,7 +264,7 @@ async fn accept(
         principal.provenance(),
     )
     .await
-    .map_err(db)?;
+    .map_err(pg_err)?;
     publication::order_job(
         &tx,
         &org.id,
@@ -266,10 +273,10 @@ async fn accept(
         jobs.train.is_some() || jobs.rebuild.is_some(),
     )
     .await
-    .map_err(db)?;
+    .map_err(pg_err)?;
     let config = er_entities::config_version::read::by_version(&tx, &dataset.id, version)
         .await
-        .map_err(db)?
+        .map_err(pg_err)?
         .into_iter()
         .next()
         .ok_or_else(|| invalid("reviewed configuration missing"))?;
@@ -291,7 +298,7 @@ async fn accept(
         &principal.actor,
     )
     .await
-    .map_err(db)?;
+    .map_err(pg_err)?;
     let event = json!({"source":source, "delivery_id":delivery_id, "bytes":pin.bytes, "job_id":job.id, "activation_id":id});
     pg::audit(
         tx.client(),
@@ -302,7 +309,7 @@ async fn accept(
         &event,
     )
     .await
-    .map_err(db)?;
+    .map_err(pg_err)?;
     crate::webhook::emit(
         tx.client(),
         &org.id,
@@ -312,7 +319,7 @@ async fn accept(
         &event,
     )
     .await
-    .map_err(db)?;
+    .map_err(pg_err)?;
     let event = json!({"version":version, "tier":review.tier, "changed_blocks":review.changed,
         "jobs_enqueued":jobs.into_ids(), "published_by":principal.actor,"activation_id":id});
     pg::audit(
@@ -324,7 +331,7 @@ async fn accept(
         &event,
     )
     .await
-    .map_err(db)?;
+    .map_err(pg_err)?;
     crate::webhook::emit(
         tx.client(),
         &org.id,
@@ -334,35 +341,59 @@ async fn accept(
         &event,
     )
     .await
-    .map_err(db)?;
+    .map_err(pg_err)?;
     let response = status(tx.client(), &org.id, &dataset.id, &id).await?;
-    tx.commit().await.map_err(db)?;
+    tx.commit().await.map_err(pg_err)?;
     if let Err(error) = super::project_active(client, &dataset.id, &id).await {
-        tracing::warn!(er.dataset_id=%dataset.id,error=%crate::errfmt::chain(&error),"dispatcher will retry the shared configuration refresh");
+        tracing::warn!(er.dataset_id=%dataset.id,error=%error,"dispatcher will retry the shared configuration refresh");
     }
     Ok((response, false))
 }
 
-fn validate_sample(path: &Path, spec: &er_config::SourceSpec) -> Result<(), String> {
+/// Check the whole CSV structure and the same 200-row record-key preview used
+/// in the browser. Temporary memory for repeated keys is bounded by that preview.
+fn validate_sample(path: &Path, review: &crate::SourceDraftIn) -> Result<(), String> {
     let mut reader = csv::Reader::from_path(path).map_err(|_| "cannot open the staged CSV")?;
     let headers = reader.headers().map_err(|_| "invalid CSV header")?;
-    for column in [&spec.record_id_column, &spec.updated_at_column]
-        .into_iter()
-        .chain(spec.columns.values())
+    let names: std::collections::HashSet<_> = headers.iter().collect();
+    if names.len() != headers.len() {
+        return Err("CSV column names must be unique.".into());
+    }
+    let key = headers
+        .iter()
+        .position(|name| name == review.record_id_column)
+        .ok_or_else(|| {
+            format!(
+                "The sample must have one column named {}.",
+                review.record_id_column
+            )
+        })?;
+    for column in std::iter::once(&review.updated_at_column)
+        .chain(review.mappings.iter().map(|mapping| &mapping.column))
     {
-        if headers.iter().filter(|header| *header == column).count() != 1 {
+        if !names.contains(column.as_str()) {
             return Err(format!("The sample must have one column named {column}."));
         }
     }
     let mut record = csv::StringRecord::new();
-    let mut has_rows = false;
+    let mut rows = 0;
+    let mut seen = std::collections::HashSet::new();
     while reader
         .read_record(&mut record)
         .map_err(|_| "invalid CSV record")?
     {
-        has_rows = true;
+        if rows < 200 {
+            let id = record.get(key).unwrap_or_default().trim();
+            if id.is_empty() {
+                return Err("The record ID is empty in the sampled rows.".into());
+            }
+            if !seen.insert(id.to_owned()) {
+                return Err("The record ID repeats in the sampled rows.".into());
+            }
+        }
+        rows += 1;
     }
-    if !has_rows {
+    if rows == 0 {
         return Err("The sample needs a data row.".into());
     }
     Ok(())

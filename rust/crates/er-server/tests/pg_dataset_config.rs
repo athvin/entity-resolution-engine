@@ -918,6 +918,27 @@ async fn check_activation(
         .await
         .unwrap();
     assert_eq!(count().await, before);
+    for refused in [
+        format!("{csv}{}\n", data.join(",")),
+        csv.replace("r1,", " ,"),
+        format!(
+            "{},unused,unused\n{},a,b\n",
+            columns.join(","),
+            data.join(",")
+        ),
+    ] {
+        assert_eq!(
+            activate(customer, &uri, admin, "test", edit, &refused, false)
+                .await
+                .0,
+            StatusCode::UNPROCESSABLE_ENTITY
+        );
+    }
+    assert_eq!(
+        count().await,
+        before,
+        "rejected reviews must schedule no work"
+    );
     let (first, retry) = tokio::join!(
         activate(router, &uri, admin, "test", edit, &csv, true),
         activate(customer, &uri, admin, "test", edit, &csv, false)

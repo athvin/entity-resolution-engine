@@ -106,7 +106,12 @@ pub async fn run_loop(
         // loop means one place that stops on SIGTERM.
         if tokio::time::Instant::now() >= next_schedule_tick {
             next_schedule_tick = tokio::time::Instant::now() + SCHEDULE_TICK_EVERY;
-            crate::source_activation::recover_projections(client).await?;
+            if let Err(error) = crate::source_activation::recover_projections(client).await {
+                tracing::warn!(
+                    sqlstate = error.code().map(tokio_postgres::error::SqlState::code),
+                    "source activation configuration refreshes will retry"
+                );
+            }
             match schedule_tick(client, chrono::Utc::now()).await {
                 Ok(0) => {}
                 Ok(n) => tracing::info!(count = n, "the scheduler enqueued jobs"),

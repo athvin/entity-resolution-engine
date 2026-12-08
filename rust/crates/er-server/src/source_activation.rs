@@ -72,7 +72,7 @@ pub(super) async fn recover_projections(client: &mut Client) -> Result<(), tokio
                 &receipt.dataset_id,
             )
             .await?;
-            tracing::warn!(er.dataset_id = %receipt.dataset_id, error = %crate::errfmt::chain(&error), "source activation configuration refresh will retry");
+            tracing::warn!(er.dataset_id = %receipt.dataset_id, error = %error, "source activation configuration refresh will retry");
         }
     }
     Ok(())
