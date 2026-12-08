@@ -15,7 +15,6 @@ const PUBLIC_ROUTES: &[(&str, &str)] = include!(concat!(env!("OUT_DIR"), "/custo
 
 /// Serve the published operations, plus the same liveness and readiness probes
 /// as the private listener. The private listener retains its operator access.
-#[must_use]
 pub fn app(mut state: AppState) -> Router {
     let operator_hash: [u8; 32] = Sha256::digest(state.operator_token.as_bytes()).into();
     state.operator_token.clear();
@@ -42,7 +41,7 @@ async fn customer_request(
         .extensions()
         .get::<MatchedPath>()
         .map(MatchedPath::as_str);
-    if !template.is_some_and(|t| PUBLIC_ROUTES.binary_search(&(method.as_str(), t)).is_ok()) {
+    if template.is_none_or(|t| PUBLIC_ROUTES.binary_search(&(method.as_str(), t)).is_err()) {
         return problem(
             StatusCode::NOT_FOUND,
             &format!("no {method} {path} in the public API"),
