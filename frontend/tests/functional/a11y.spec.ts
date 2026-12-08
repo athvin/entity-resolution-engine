@@ -653,6 +653,17 @@ const SCREENS: {
     },
   },
   {
+    // The staff Sign-ups view (#1846): the filter form, the table of fixture
+    // users and the pager — the dense surface staff export from.
+    name: "admin-signups",
+    path: "/admin/signups",
+    user: USERS.superAdmin,
+    ready: async (page) => {
+      await expect(page.getByTestId("signups-table")).toBeVisible();
+      await expect(page.getByTestId("signups-summary")).toBeVisible();
+    },
+  },
+  {
     name: "admin-queue",
     path: "/admin/queue",
     user: USERS.superAdmin,
@@ -699,6 +710,8 @@ const SCREENS: {
     path: `/${ORG}/settings/profile`,
     ready: async (page) => {
       await expect(page.getByTestId("profile-page")).toBeVisible();
+      // The product-update choice (#1847), loaded, so its control is swept live.
+      await expect(page.getByTestId("email-product-updates")).toBeEnabled();
     },
   },
   {

@@ -22,7 +22,11 @@ import { db, schema } from "@/lib/db";
  * must have been sent to that cookie's verified email — `joinInvites` checks
  * both inside one transaction.
  */
-const joinSchema = z.object({ invite_ids: z.array(z.string().min(1).max(64)).min(1).max(20) });
+const joinSchema = z.object({
+  invite_ids: z.array(z.string().min(1).max(64)).min(1).max(20),
+  /** Product-update email (#1847): optional, and false unless sent as true. */
+  marketing_opt_in: z.boolean().optional(),
+});
 
 export async function POST(request: NextRequest): Promise<NextResponse> {
   return respond(async () => {
@@ -37,7 +41,9 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     const parsed = joinSchema.safeParse(await request.json().catch(() => null));
     if (!parsed.success) throw new BffFailure(422, "validation", "choose at least one workspace");
 
-    const joined = await joinInvites(identity, parsed.data.invite_ids);
+    const joined = await joinInvites(identity, parsed.data.invite_ids, {
+      marketingOptIn: parsed.data.marketing_opt_in === true,
+    });
     const token = await createSession(joined.userId);
     const database = await db();
     await database.insert(schema.audit).values({

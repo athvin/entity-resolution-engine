@@ -80,6 +80,28 @@ describe("a beat moves only on an event", () => {
   });
 });
 
+describe("product updates (#1847)", () => {
+  it("start off, and stay off when the terms are accepted", () => {
+    expect(WELCOME_START.updates).toBe(false);
+    expect(run(...TO_KIND, { type: "terms", accepted: true }).updates).toBe(false);
+  });
+
+  it("are chosen on the founder step only, independently of the terms", () => {
+    expect(run({ type: "updates", accepted: true }).updates).toBe(false);
+    const chosen = run(...TO_KIND, { type: "updates", accepted: true });
+    expect(chosen).toMatchObject({ beat: "kind", updates: true, terms: false });
+    expect(reduceWelcome(chosen, { type: "updates", accepted: false }).updates).toBe(false);
+  });
+
+  it("survive going back a beat", () => {
+    const back = run(...TO_KIND, { type: "updates", accepted: true }, { type: "back" });
+    expect(reduceWelcome(back, { type: "submit-name" })).toMatchObject({
+      beat: "kind",
+      updates: true,
+    });
+  });
+});
+
 describe("the provisioning scene shows only what the server reported", () => {
   it("shows no phase on creation: the first lands with the first report", () => {
     const created = run(...TO_KIND, CREATED);

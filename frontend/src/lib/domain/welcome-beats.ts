@@ -38,6 +38,9 @@ export interface WelcomeState {
   readonly name: string;
   readonly kind: EntityKind;
   readonly terms: boolean;
+  /** "Email me product updates and tips" (#1847): off until ticked, and
+   * nothing to do with the terms. */
+  readonly updates: boolean;
   /** Set once the server accepted the workspace. */
   readonly org: string | null;
   /** The furthest phase the status endpoint has reported; null before any. */
@@ -52,6 +55,7 @@ export type WelcomeEvent =
   | { readonly type: "back" }
   | { readonly type: "kind"; readonly kind: EntityKind }
   | { readonly type: "terms"; readonly accepted: boolean }
+  | { readonly type: "updates"; readonly accepted: boolean }
   | { readonly type: "created"; readonly org: string; readonly failed: boolean }
   | {
       readonly type: "status";
@@ -66,6 +70,7 @@ export const WELCOME_START: WelcomeState = {
   name: "",
   kind: "person",
   terms: false,
+  updates: false,
   org: null,
   phase: null,
   failed: false,
@@ -101,6 +106,8 @@ export function reduceWelcome(state: WelcomeState, event: WelcomeEvent): Welcome
       return state.beat === "kind" ? { ...state, kind: event.kind } : state;
     case "terms":
       return state.beat === "kind" ? { ...state, terms: event.accepted } : state;
+    case "updates":
+      return state.beat === "kind" ? { ...state, updates: event.accepted } : state;
     case "created":
       // The server holds the workspace from here: the first phase is shown
       // only when the status endpoint reports it, not because it was created.

@@ -94,9 +94,11 @@ describe("the content pages", () => {
 
   it("keeps the unreviewed legal pages noindex and unlisted, with their text filled in", () => {
     for (const [path, Page, meta, updated] of [
+      // All four moved together on 8 December, when privacy gained the
+      // product-update email purpose (#1847).
       ["/legal/privacy", PrivacyPage, privacyMeta, "8 December 2026"],
       ["/legal/terms", TermsPage, termsMeta, "8 December 2026"],
-      ["/legal/cookies", CookiesPage, cookiesMeta, "5 December 2026"],
+      ["/legal/cookies", CookiesPage, cookiesMeta, "8 December 2026"],
       ["/legal/refunds", RefundsPage, refundsMeta, "8 December 2026"],
     ] as const) {
       const { unmount } = render(<Page />);
@@ -124,6 +126,17 @@ describe("the content pages", () => {
     expect(screen.getByRole("link", { name: "info@dupezero.com" })).toHaveAttribute(
       "href",
       "mailto:info@dupezero.com",
+    );
+  });
+
+  it("states the product-update email purpose, and where to stop it (#1847)", () => {
+    render(<PrivacyPage />);
+    const use = document.getElementById("use");
+    expect(use).toHaveTextContent(
+      "With your permission, to email you product updates. You can stop at any time in Settings.",
+    );
+    expect(document.getElementById("collect")).toHaveTextContent(
+      "Whether you asked us to email you product updates, and when you chose.",
     );
   });
 

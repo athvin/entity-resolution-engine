@@ -1,10 +1,11 @@
 "use client";
 
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
 
 import { bffFetch } from "@/lib/api/client";
 import type { OrgRole } from "@/lib/auth/types";
+import { signupQuery, type SignupFilter, type SignupsPage } from "@/lib/domain/signups";
 import { queryKeys } from "./keys";
 import type { JobRow } from "./hooks";
 
@@ -39,6 +40,18 @@ export interface ProvisionResult {
   job_id?: string;
   admin_key?: string;
   admin_key_id?: string;
+}
+
+/** One server-side page of the staff Sign-ups view (#1846). */
+export function useAdminSignups(filter: SignupFilter, page: number) {
+  const query = signupQuery(filter, page).toString();
+  return useQuery({
+    queryKey: queryKeys.adminSignups(query),
+    queryFn: () => bffFetch<SignupsPage>(`/api/admin/signups${query ? `?${query}` : ""}`),
+    // The previous page stays on screen while the next loads, so paging and
+    // filtering never flash the table empty.
+    placeholderData: keepPreviousData,
+  });
 }
 
 export function useAdminOrgs() {

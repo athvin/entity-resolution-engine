@@ -7,6 +7,7 @@ import { operatorFetch } from "@/lib/bff/admin";
 import { BffFailure } from "@/lib/bff/proxy";
 import { db, schema } from "@/lib/db";
 import { env } from "@/lib/env";
+import { auditMarketingChoice } from "./marketing-consent";
 import { isStaffAccount } from "./staff";
 import type { PendingIdentity } from "./pending-identity";
 import { isUsableSlug, slugFor } from "./workspace-slug";
@@ -30,6 +31,9 @@ export interface SignupInput {
   entityType: EntityType;
   /** The founder may accept a suggested slug instead of the derived one. */
   slug?: string | undefined;
+  /** "Email me product updates and tips" (#1847): off unless ticked, and
+   * independent of the terms. */
+  marketingOptIn?: boolean | undefined;
 }
 
 /** Postgres `unique_violation`, as postgres.js and PGlite report it (possibly
@@ -158,8 +162,8 @@ async function chooseSlug(input: SignupInput): Promise<string> {
 
 /**
  * Register the founder and the workspace: the user (no password, terms
- * accepted now), the Google identity and the registry row, in ONE
- * transaction. Provisioning is the caller's next step (`provisionSelfServe`).
+ * accepted now, product updates only if asked for), the Google identity and
+ * the registry row, in ONE transaction. Provisioning is the caller's next step (`provisionSelfServe`).
  *
  * The registry's unique index on the founder's subject is what makes "one
  * workspace per person" hold against two concurrent submits; its primary key
@@ -183,7 +187,11 @@ export async function registerFounder(
         passwordHash: null,
         displayName: identity.name ?? identity.email,
         termsAcceptedAt: now,
+        marketingOptInAt: input.marketingOptIn === true ? now : null,
       });
+      if (input.marketingOptIn === true) {
+        await auditMarketingChoice(tx, { userId, actingRole: "user" }, true, "welcome");
+      }
       await tx.insert(schema.identities).values({
         id: ulid().toLowerCase(),
         userId,
