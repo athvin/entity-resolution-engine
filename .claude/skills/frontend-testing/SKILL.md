@@ -108,7 +108,7 @@ job carrying a Postgres service: PGlite cannot answer a question about
 
 The fixture runs the real Drizzle schema and migrations. It resolves and
 revokes sessions in process. Exercise the deployed session implementation
-with the `pg_web_members` Rust tests against PostgreSQL and the full-stack
+with the `pg_web_session` and `pg_web_members` Rust tests against PostgreSQL and the full-stack
 browser tier.
 
 ## Playwright fixtures

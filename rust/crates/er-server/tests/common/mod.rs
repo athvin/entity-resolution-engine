@@ -30,6 +30,8 @@
 
 #![allow(dead_code)] // Each test binary uses a subset of this module.
 
+use std::time::Duration;
+
 use er_server::pg;
 
 /// Create the web schema using the migrations that run before a deployment.
@@ -48,6 +50,21 @@ pub async fn migrate_web_schema(client: &tokio_postgres::Client) {
             .await
             .unwrap();
     }
+}
+
+/// Wait for the HTTP handlers under test to reach a lock in this test database.
+pub async fn wait_for_database_locks(observer: &tokio_postgres::Client, required: i64) {
+    tokio::time::timeout(Duration::from_secs(15), async {
+        loop {
+            let waiting: i64 = observer
+                .query_one("SELECT count(*) FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock'", &[])
+                .await.unwrap().get(0);
+            if waiting >= required {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    }).await.expect("HTTP requests reached the database lock");
 }
 
 /// A Postgres database owned by exactly one test.
