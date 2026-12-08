@@ -2852,6 +2852,8 @@ async fn save_source_draft(
     Path((org, ds)): Path<(String, String)>,
     Json(body): Json<SourceDraftIn>,
 ) -> impl IntoResponse {
+    use source_draft::Rejection;
+
     if let Err(e) = guard(&principal, &org, Role::Admin) {
         return e.into_response();
     }
@@ -2866,7 +2868,12 @@ async fn save_source_draft(
             }),
         )
             .into_response(),
-        Err(error) => *error,
+        Err(Rejection::Invalid(message)) => detail_err(StatusCode::UNPROCESSABLE_ENTITY, message),
+        Err(Rejection::Conflict(message)) => detail_err(StatusCode::CONFLICT, message),
+        Err(Rejection::Db(error)) => pg_err(error),
+        Err(Rejection::RegistryUnavailable) => config_registry_unavailable(),
+        Err(Rejection::MissingDataset) => detail_err(StatusCode::NOT_FOUND, "dataset not found"),
+        Err(Rejection::Scope(response)) => *response,
     }
 }
 
@@ -3959,6 +3966,27 @@ struct ConfigPublished {
     advisories: Vec<String>,
 }
 
+/// Get the immutable version named by this dataset's own active pointer.
+async fn published_dataset_config(
+    state: &AppState,
+    org: &str,
+    ds: &str,
+) -> Result<pg::ConfigVersionDetail, Box<axum::response::Response>> {
+    let dsn = state
+        .dsn
+        .as_deref()
+        .ok_or_else(|| Box::new(config_registry_unavailable()))?;
+    let client = connect_pg(dsn).await?;
+    let org_row = org_or_404(&client, org).await?;
+    let dataset = dataset_or_404(&client, &org_row, ds).await?;
+    let missing = || Box::new(detail_err(StatusCode::NOT_FOUND, "no published config"));
+    let active = dataset.active_config_version.ok_or_else(missing)?;
+    pg::get_config_version(&client, &dataset.id, active)
+        .await
+        .map_err(|error| Box::new(pg_err(error)))?
+        .ok_or_else(missing)
+}
+
 /// Viewer+: the org's active (published) config (`GET /v1/orgs/{org}/datasets/{ds}/config`),
 /// 404 if nothing is published.
 async fn active_config(
@@ -3969,41 +3997,66 @@ async fn active_config(
     if let Err(e) = guard(&principal, &org, Role::Viewer) {
         return e.into_response();
     }
-    let Some(dsn) = &state.dsn else {
-        return config_registry_unavailable();
-    };
-    let client = match connect_pg(dsn).await {
-        Ok(c) => c,
-        Err(r) => return *r,
-    };
-    let org_row = match org_or_404(&client, &org).await {
-        Ok(r) => r,
-        Err(r) => return *r,
-    };
-    // Scope-correct before anything is served: an unknown dataset 404s.
-    let d = match dataset_or_404(&client, &org_row, &ds).await {
-        Ok(row) => row,
-        Err(r) => return *r,
-    };
-    // The dataset's own pointer, not the org's deprecated mirror: the mirror
-    // tracks only the default dataset, so every other dataset was served the
-    // default's config here (#1010).
-    let Some(active) = d.active_config_version else {
-        return (
-            StatusCode::NOT_FOUND,
-            Json(json!({ "detail": "no published config" })),
-        )
-            .into_response();
-    };
-    match pg::get_config_version(&client, &d.id, active).await {
-        Ok(Some(d)) => Json(ConfigVersionView::from(&d)).into_response(),
-        Ok(None) => (
-            StatusCode::NOT_FOUND,
-            Json(json!({ "detail": "no published config" })),
-        )
-            .into_response(),
-        Err(e) => pg_err(e),
+    match published_dataset_config(&state, &org, &ds).await {
+        Ok(version) => Json(ConfigVersionView::from(&version)).into_response(),
+        Err(response) => *response,
     }
+}
+
+#[derive(Serialize, utoipa::ToSchema)]
+struct ConfiguredSource {
+    name: String,
+    priority_rank: Option<i64>,
+}
+
+#[derive(Serialize, utoipa::ToSchema)]
+struct ConfiguredSources {
+    config_version: i64,
+    sources: Vec<ConfiguredSource>,
+    /// Lowest available positive priority rank in this version.
+    next_priority_rank: i64,
+}
+
+/// Viewer+: list configured sources in declaration order and suggest a free priority rank
+/// (`GET /v1/orgs/{org}/datasets/{ds}/sources`).
+async fn configured_sources(
+    principal: Principal,
+    State(state): State<AppState>,
+    Path((org, ds)): Path<(String, String)>,
+) -> impl IntoResponse {
+    if let Err(error) = guard(&principal, &org, Role::Viewer) {
+        return error.into_response();
+    }
+    let active = match published_dataset_config(&state, &org, &ds).await {
+        Ok(active) => active,
+        Err(response) => return *response,
+    };
+    // Keep the source declaration order and the existing browser treatment
+    // of an absent rank. This projection needs no other config fields.
+    let doc = serde_norway::from_str::<serde_norway::Value>(&active.yaml).unwrap_or_default();
+    let sources: Vec<_> = doc["sources"]
+        .as_mapping()
+        .into_iter()
+        .flatten()
+        .filter_map(|(key, source)| {
+            Some(ConfiguredSource {
+                name: key.as_str()?.to_owned(),
+                priority_rank: source["priority_rank"].as_i64(),
+            })
+        })
+        .collect();
+    let used: std::collections::BTreeSet<_> =
+        sources.iter().filter_map(|s| s.priority_rank).collect();
+    let mut next_priority_rank = 1;
+    while used.contains(&next_priority_rank) {
+        next_priority_rank += 1;
+    }
+    Json(ConfiguredSources {
+        config_version: active.version,
+        sources,
+        next_priority_rank,
+    })
+    .into_response()
 }
 
 // ─── Nickname/synonym lexicon editing (finishing the M6 partial) ────────────
@@ -24024,6 +24077,10 @@ fn build_routes(state: AppState) -> Router {
             post(survivorship_preview),
         )
         .route("/v1/orgs/{org}/datasets/{ds}/config", get(active_config))
+        .route(
+            "/v1/orgs/{org}/datasets/{ds}/sources",
+            get(configured_sources),
+        )
         .route(
             "/v1/orgs/{org}/datasets/{ds}/transforms/preview",
             post(transform_preview),

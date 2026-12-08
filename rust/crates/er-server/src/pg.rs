@@ -1425,9 +1425,8 @@ pub struct ConfigVersionDetail {
     pub published_at: Option<String>,
 }
 
-/// Insert a new draft config version (`configsvc.py` `create_version`): the
-/// version is `max(version)+1` for the org. Returns the assigned version. The
-/// `(org, version)` PK rejects a concurrent duplicate.
+/// Insert a draft and return its new dataset-scoped version. Concurrent inserts
+/// retry allocation under the unique constraint on (dataset, version).
 ///
 /// # Errors
 /// Propagates the query/insert error.

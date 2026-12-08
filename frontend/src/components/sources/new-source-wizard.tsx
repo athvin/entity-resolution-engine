@@ -22,7 +22,6 @@ import { BffRequestError, bffFetch } from "@/lib/api/client";
 import type { components } from "@/lib/api/schema";
 import type { JobRow } from "@/lib/query/hooks";
 import { queryKeys } from "@/lib/query/keys";
-import { addSourceBlock } from "@/lib/domain/config";
 import {
   canonicalAttributes,
   parseCsv,
@@ -30,7 +29,8 @@ import {
   type CanonicalAttribute,
   type ColumnProfile,
 } from "@/lib/domain/csv-profile";
-import { useActiveConfig, useCreateDraft, useOrgEntityType, usePublish } from "@/lib/query/config";
+import { usePublish, useSaveSourceDraft } from "@/lib/query/config";
+import { useDataset } from "@/lib/query/datasets";
 import { checkIntegrity, hasBlocker } from "@/lib/domain/integrity";
 import { IntegrityPanel } from "./integrity-panel";
 import { useSourceAnalysis, type SourceAnalysis } from "@/lib/query/source-analysis";
@@ -43,7 +43,6 @@ import { SAMPLE_PATHS, SAMPLE_SOURCE_NAME } from "@/lib/tour/meridian-sample";
 import { Working } from "@/components/ui/working";
 import { useObservedChange } from "@/lib/use-motion";
 import { cn } from "@/lib/utils";
-import { useDatasetSlug } from "@/lib/use-dataset-slug";
 
 const STEPS = ["Sample", "Profile", "Map", "Identity", "Review"] as const;
 
@@ -103,6 +102,8 @@ interface Activation {
 }
 
 interface WizardState {
+  /** The version reviewed for this file, even after a background refetch. */
+  baseVersion: number | null;
   fileName: string;
   file: File | null;
   columns: ColumnProfile[];
@@ -134,18 +135,17 @@ function describeError(cause: unknown, fallback: string): string {
  * remains the operator-review path. Step 5 (match preview) still needs the
  * engine's score-only mode and stays on the roadmap.
  */
-export function NewSourceWizard({ org }: { org: string }) {
-  const ds = useDatasetSlug();
+export function NewSourceWizard({ org, ds }: { org: string; ds: string }) {
   const router = useRouter();
   const queryClient = useQueryClient();
-  const activeConfig = useActiveConfig(org, ds);
-  const entityType = useOrgEntityType(org, ds);
+  const dataset = useDataset(org, ds);
+  const entityType = dataset.data?.entity_type ?? "person";
   const [proposalType, setProposalType] = useState<"person" | "account" | null>(null);
   const canonical = canonicalAttributes(proposalType ?? entityType);
   const selection = useRef(0);
   const [readingHeader, setReadingHeader] = useState(false);
   const sources = useSources(org, ds);
-  const createDraft = useCreateDraft(org, ds);
+  const createDraft = useSaveSourceDraft(org, ds);
   const publish = usePublish(org, ds);
   const importFile = useImportFile(org, ds);
   const [step, setStep] = useState(0);
@@ -191,6 +191,7 @@ export function NewSourceWizard({ org }: { org: string }) {
     }
   }, [landing, router, org, ds]);
   const [state, setState] = useState<WizardState>({
+    baseVersion: null,
     fileName: "",
     file: null,
     columns: [],
@@ -218,13 +219,7 @@ export function NewSourceWizard({ org }: { org: string }) {
       ),
     [sources.data],
   );
-  const nextFreeRank = useMemo(() => {
-    let rank = 1;
-    while (usedRanks.has(rank)) rank += 1;
-    return rank;
-  }, [usedRanks]);
-  // A suggestion request can finish after the sources list has changed.
-  const priorityRank = state.rankOverride ?? nextFreeRank;
+  const priorityRank = state.rankOverride ?? sources.data?.next_priority_rank ?? null;
   const columnNames = state.columns.map((column) => column.name);
   // F2. Recomputed as the mapping changes, so a column mapped to the wrong
   // place is reported the moment it is chosen rather than at upload.
@@ -387,6 +382,7 @@ export function NewSourceWizard({ org }: { org: string }) {
     updatedTouched.current = false;
     setState((current) => ({
       ...current,
+      baseVersion: dataset.data?.active_config_version ?? null,
       fileName: file.name,
       file,
       columns,
@@ -407,44 +403,30 @@ export function NewSourceWizard({ org }: { org: string }) {
     setStep(1);
   }
 
-  function sourceBlock(): Record<string, unknown> {
-    const columns: Record<string, string> = {};
-    for (const [attribute, column] of Object.entries(state.mapping)) {
-      if (column) columns[attribute] = column;
+  function saveReviewedSource() {
+    if (state.baseVersion === null) {
+      throw new Error("Publish a configuration and select the file again to add this source.");
     }
-    return {
-      adapter: "csv",
+    if (priorityRank === null || sources.data?.config_version !== state.baseVersion) {
+      throw new Error("The published sources changed. Reload the page and review this file again.");
+    }
+    return createDraft.mutateAsync({
+      base_version: state.baseVersion,
+      name: state.name,
       priority_rank: priorityRank,
       record_id_column: state.idColumn,
       updated_at_column: state.updatedAtColumn,
       date_format: state.dateFormat,
-      columns,
-    };
-  }
-
-  /**
-   * Why the active config is missing, in the operator's words. The new source
-   * block is *appended* to the active config, so there is nothing to build a
-   * draft from until that read lands — and both entry points used to `return`
-   * silently here, which left the activation panel spinning on "Create draft"
-   * with no error shown and no request ever sent. That is the stuck state
-   * `grow-your-data.spec.ts` saw as a 120s `waitForURL` timeout.
-   */
-  function missingBaseConfig(): string {
-    return activeConfig.isError
-      ? describeError(activeConfig.error, "the org's active config could not be read")
-      : "the org's active config has not finished loading — retry in a moment";
+      mappings: Object.entries(state.mapping)
+        .filter((entry): entry is [string, string] => Boolean(entry[1]))
+        .map(([attribute, column]) => ({ attribute, column })),
+    });
   }
 
   async function saveDraft() {
     setError(null);
-    if (!activeConfig.data) {
-      setError(missingBaseConfig());
-      return;
-    }
     try {
-      const yaml = addSourceBlock(activeConfig.data.yaml, state.name, sourceBlock());
-      const draft = await createDraft.mutateAsync(yaml);
+      const draft = await saveReviewedSource();
       setDraftVersion(draft.version);
     } catch (cause) {
       setError(describeError(cause, "draft creation failed"));
@@ -466,13 +448,8 @@ export function NewSourceWizard({ org }: { org: string }) {
     let version = draftVersion;
     if (from === "draft") {
       setActivation({ phase: "draft", running: true, error: null });
-      if (!activeConfig.data) {
-        setActivation({ phase: "draft", running: false, error: missingBaseConfig() });
-        return;
-      }
       try {
-        const yaml = addSourceBlock(activeConfig.data.yaml, state.name, sourceBlock());
-        version = (await createDraft.mutateAsync(yaml)).version;
+        version = (await saveReviewedSource()).version;
         setDraftVersion(version);
       } catch (cause) {
         setActivation({
@@ -1016,7 +993,7 @@ export function NewSourceWizard({ org }: { org: string }) {
               <Input
                 type="number"
                 min={1}
-                value={priorityRank}
+                value={priorityRank ?? ""}
                 data-testid="wizard-priority"
                 onChange={(event) => {
                   const rankOverride = Number(event.target.value);
@@ -1026,7 +1003,25 @@ export function NewSourceWizard({ org }: { org: string }) {
                   }));
                 }}
               />
-              {usedRanks.has(priorityRank) && (
+              {state.baseVersion !== null && !sources.data && (
+                <span role="status" className="text-muted-foreground text-xs">
+                  {sources.isError ? (
+                    <>
+                      Could not read the published sources.{" "}
+                      <button
+                        type="button"
+                        className="underline"
+                        onClick={() => void sources.refetch()}
+                      >
+                        Try again
+                      </button>
+                    </>
+                  ) : (
+                    "Reading the published source priorities…"
+                  )}
+                </span>
+              )}
+              {priorityRank !== null && usedRanks.has(priorityRank) && (
                 <span className="text-negative text-xs">
                   rank {priorityRank} is taken — ranks must be unique across sources
                 </span>
@@ -1054,7 +1049,7 @@ export function NewSourceWizard({ org }: { org: string }) {
           </CardHeader>
           <CardContent className="p-4 pt-2">
             <pre className="bg-muted max-h-72 overflow-auto rounded-md p-3 font-mono text-xs">
-              {`sources:\n  ${state.name}:\n    adapter: csv\n    priority_rank: ${String(priorityRank)}\n    record_id_column: ${state.idColumn}\n    updated_at_column: ${state.updatedAtColumn}\n    date_format: "${state.dateFormat}"\n    columns:\n${Object.entries(
+              {`sources:\n  ${state.name}:\n    adapter: csv\n    priority_rank: ${String(priorityRank ?? "—")}\n    record_id_column: ${state.idColumn}\n    updated_at_column: ${state.updatedAtColumn}\n    date_format: "${state.dateFormat}"\n    columns:\n${Object.entries(
                 state.mapping,
               )
                 .filter(([, column]) => column)
@@ -1084,7 +1079,8 @@ export function NewSourceWizard({ org }: { org: string }) {
                 (!state.name ||
                   !state.idColumn ||
                   !state.updatedAtColumn ||
-                  usedRanks.has(priorityRank) ||
+                  (state.baseVersion !== null && (priorityRank === null || !sources.data)) ||
+                  (priorityRank !== null && usedRanks.has(priorityRank)) ||
                   existingNames.has(state.name) ||
                   // F2: a blocker means ingestion would fail or silently
                   // corrupt — a duplicate record id collapses two rows into
@@ -1103,7 +1099,7 @@ export function NewSourceWizard({ org }: { org: string }) {
             <div className="flex gap-2">
               <Button
                 variant="outline"
-                disabled={createDraft.isPending || !activeConfig.data}
+                disabled={createDraft.isPending || state.baseVersion === null}
                 data-testid="wizard-commit"
                 onClick={() => void saveDraft()}
               >
@@ -1118,7 +1114,7 @@ export function NewSourceWizard({ org }: { org: string }) {
               <Button
                 disabled={
                   createDraft.isPending ||
-                  !activeConfig.data ||
+                  state.baseVersion === null ||
                   state.file === null ||
                   state.file.size > MAX_IMPORT_BYTES
                 }
@@ -1128,11 +1124,9 @@ export function NewSourceWizard({ org }: { org: string }) {
                 Activate & run
               </Button>
             </div>
-            {!activeConfig.data && (
+            {state.baseVersion === null && (
               <p className="text-muted-foreground text-xs" data-testid="wizard-blocked-reason">
-                {activeConfig.isError
-                  ? "The org's active config could not be read, so there is no base to add this source to."
-                  : "Reading the org's active config — this source is added to it."}
+                Publish a configuration and select the file again to add this source.
               </p>
             )}
             {state.file !== null && state.file.size > MAX_IMPORT_BYTES && (

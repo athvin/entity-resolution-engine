@@ -9,10 +9,11 @@ export async function POST(
   { params }: { params: Promise<{ org: string; ds: string }> },
 ): Promise<NextResponse> {
   return respond(async () => {
-    const {org, ds} = await params;
+    const { org, ds } = await params;
     const access = await requireDatasetAccess(org, ds, "admin");
     const result = await forward<components["schemas"]["ConfigDraftCreated"]>(
-      access, datasetPath(access, "/source-drafts"),
+      access,
+      datasetPath(access, "/source-drafts"),
       { method: "POST", role: "admin", body: await request.json().catch(() => null) },
     );
     return NextResponse.json(result);

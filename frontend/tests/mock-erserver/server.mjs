@@ -16,7 +16,7 @@ import { fileURLToPath } from "node:url";
 
 import { encodeAccountGolden, encodePersonGolden } from "./arrow.mjs";
 import { handleOidc } from "./oidc.mjs";
-import { parse as parseYaml } from "yaml";
+import { parse as parseYaml, parseDocument } from "yaml";
 
 const PORT = Number(process.env.MOCK_ERSERVER_PORT ?? 8010);
 
@@ -892,6 +892,7 @@ export function initialState() {
     // `PATCH /v1/orgs/{org}/allowance` (#1651): org -> {plan, record_allowance}.
     // Absent means unlimited, as every fixture org is.
     allowances: {},
+    sourceDrafts: new Map(),
     // Orgs whose first `POST /v1/orgs` fails, to exercise "Try again" (#1402):
     // any name starting `flaky-` fails once, then provisions normally.
     failedOnce: new Set(),
@@ -2787,6 +2788,22 @@ const mockDataset = (org) => ({
   updated_at: org.created_at,
 });
 
+function storeConfigDraft(state, org, yamlText) {
+  const rows = (state.configVersions[org] ??= []);
+  const version = rows.length + 1;
+  rows.push({
+    version,
+    yaml: yamlText,
+    config_hash: `mockhash-v${version}`,
+    state: "draft",
+    tier: null,
+    created_by: "user:mock via key:mock",
+    created_at: "2026-09-27T12:00:00Z",
+    published_at: null,
+  });
+  return { org, version, config_hash: `mockhash-v${version}`, state: "draft" };
+}
+
 /**
  * The org's dataset rows, seeded on first read from the org itself.
  *
@@ -4011,6 +4028,65 @@ const server = http.createServer((req, res) => {
       });
     }
     // Recorded header proposals for the wizard and founder-tour fixtures.
+    if (
+      req.method === "GET" &&
+      (match = /^\/v1\/orgs\/([^/]+)\/datasets\/([^/]+)\/sources$/.exec(path))
+    ) {
+      const [, org, ds] = match;
+      const dataset = datasetsFor(state, org)?.find((row) => row.name === ds);
+      const config = state.configs[org];
+      if (!dataset || !config) return send(res, 404, { detail: "no published config" });
+      const sources = Object.entries(parseYaml(config.yaml)?.sources ?? {}).map(
+        ([name, source]) => ({
+          name,
+          priority_rank: source?.priority_rank ?? null,
+        }),
+      );
+      const ranks = new Set(sources.map((source) => source.priority_rank));
+      let next = 1;
+      while (ranks.has(next)) next++;
+      return send(res, 200, {
+        config_version: dataset.active_config_version,
+        sources,
+        next_priority_rank: next,
+      });
+    }
+    if (
+      req.method === "POST" &&
+      (match = /^\/v1\/orgs\/([^/]+)\/datasets\/([^/]+)\/source-drafts$/.exec(path))
+    ) {
+      const [, org, ds] = match;
+      const dataset = datasetsFor(state, org)?.find((row) => row.name === ds);
+      if (!dataset) return send(res, 404, { detail: "dataset not found" });
+      const body = await readBody(req);
+      const draftKey = JSON.stringify([org, ds, req.headers["x-acting-user"], body]);
+      if (state.sourceDrafts.has(draftKey)) return send(res, 200, state.sourceDrafts.get(draftKey));
+      if (dataset.active_config_version !== body.base_version) {
+        return send(res, 409, {
+          detail: "The active configuration changed. Reload before saving.",
+        });
+      }
+      const doc = parseDocument(state.configs[org].yaml);
+      if (doc.getIn(["sources", body.name]) !== undefined) {
+        return send(res, 409, { detail: "a source with this name already exists" });
+      }
+      doc.setIn(
+        ["sources", body.name],
+        doc.createNode({
+          adapter: "csv",
+          priority_rank: body.priority_rank,
+          record_id_column: body.record_id_column,
+          updated_at_column: body.updated_at_column,
+          date_format: body.date_format,
+          columns: Object.fromEntries(
+            body.mappings.map(({ attribute, column }) => [attribute, column]),
+          ),
+        }),
+      );
+      const draft = storeConfigDraft(state, org, doc.toString());
+      state.sourceDrafts.set(draftKey, draft);
+      return send(res, 201, draft);
+    }
     if (
       req.method === "POST" &&
       (match = /^\/v1\/orgs\/([^/]+)\/datasets\/([^/]+)\/source-mapping$/.exec(path))
@@ -6736,19 +6812,7 @@ const server = http.createServer((req, res) => {
       if (!yamlText.includes("tenant:")) {
         return send(res, 422, { detail: "invalid config: tenant is required", pointer: "/tenant" });
       }
-      const rows = (state.configVersions[org] ??= []);
-      const version = rows.length + 1;
-      rows.push({
-        version,
-        yaml: yamlText,
-        config_hash: `mockhash-v${version}`,
-        state: "draft",
-        tier: null,
-        created_by: "user:mock via key:mock",
-        created_at: "2026-09-27T12:00:00Z",
-        published_at: null,
-      });
-      return send(res, 201, { org, version, config_hash: `mockhash-v${version}`, state: "draft" });
+      return send(res, 201, storeConfigDraft(state, org, yamlText));
     }
     if (
       (match = /^\/v1\/orgs\/([^/]+)\/datasets\/(?:[^/]+)\/config\/versions\/(\d+)$/.exec(path)) &&
@@ -6760,14 +6824,14 @@ const server = http.createServer((req, res) => {
       return row ? send(res, 200, row) : send(res, 404, { detail: "no such version" });
     }
     if (
-      (match = /^\/v1\/orgs\/([^/]+)\/datasets\/(?:[^/]+)\/config\/versions\/(\d+):publish$/.exec(
+      (match = /^\/v1\/orgs\/([^/]+)\/datasets\/([^/]+)\/config\/versions\/(\d+):publish$/.exec(
         path,
       )) &&
       req.method === "POST"
     ) {
-      const org = match[1];
+      const [, org, ds, version] = match;
       const row = (state.configVersions[org] ?? []).find(
-        (candidate) => candidate.version === Number(match[2]),
+        (candidate) => candidate.version === Number(version),
       );
       if (!row) return send(res, 404, { detail: "no such version" });
       // Mirror configsvc.classify_tier for the studio-editable blocks:
@@ -6789,6 +6853,8 @@ const server = http.createServer((req, res) => {
       row.tier = tierC ? "C" : tierB ? "B" : "A";
       row.published_at = "2026-09-27T12:05:00Z";
       state.configs[org] = { ...row };
+      const dataset = datasetsFor(state, org)?.find((item) => item.name === ds);
+      if (dataset) dataset.active_config_version = row.version;
       if (tierB) {
         return send(res, 200, {
           org,

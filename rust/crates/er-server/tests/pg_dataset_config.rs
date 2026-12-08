@@ -675,6 +675,37 @@ async fn check_source_drafts(
     let config = format!("{base}/config");
     let (status, active) = call(router, "GET", &config, admin, None).await;
     assert_eq!(status, StatusCode::OK, "{active}");
+    let (status, sources) = call(customer, "GET", &format!("{base}/sources"), viewer, None).await;
+    assert_eq!(status, StatusCode::OK, "{sources}");
+    assert_eq!(sources["config_version"], active["version"]);
+    let yaml: serde_norway::Value =
+        serde_norway::from_str(active["yaml"].as_str().unwrap()).unwrap();
+    let declared = yaml["sources"].as_mapping().unwrap();
+    let expected: Vec<_> = declared
+        .iter()
+        .map(|(name, spec)| {
+            json!({
+                "name": name.as_str().unwrap(), "priority_rank": spec["priority_rank"].as_i64()
+            })
+        })
+        .collect();
+    assert_eq!(sources["sources"], json!(expected));
+    let first_free = (1..)
+        .find(|rank| expected.iter().all(|s| s["priority_rank"] != *rank))
+        .unwrap();
+    assert_eq!(sources["next_priority_rank"], first_free);
+    assert_eq!(
+        call(
+            customer,
+            "GET",
+            "/v1/orgs/other/datasets/default/sources",
+            viewer,
+            None
+        )
+        .await
+        .0,
+        StatusCode::NOT_FOUND
+    );
     let mappings: Vec<_> = er_config::canonical_attributes(er_config::EntityType::Person)
         .iter()
         .rev()
