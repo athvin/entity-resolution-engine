@@ -47,6 +47,7 @@ args=(
 	--set "color.active=$LIVE"
 	--set "color.$TARGET.replicas=1"
 	--set "color.$TARGET.customerApi=true"
+	--set "color.$TARGET.browserApp=true"
 	--set "color.$TARGET.api.digest=$NEW_API"
 	--set "color.$TARGET.web.digest=$NEW_WEB"
 )
@@ -71,6 +72,7 @@ if [ "$FIRST" != "true" ]; then
 	args+=(
 		--set "color.$LIVE.replicas=1"
 		--set "color.$LIVE.customerApi=${LIVE_CUSTOMER:-false}"
+		--set "color.$LIVE.browserApp=${LIVE_BROWSER:-false}"
 		--set "color.$LIVE.api.digest=$LIVE_API"
 		--set "color.$LIVE.web.digest=$LIVE_WEB"
 	)

@@ -308,6 +308,7 @@ jobs:
           LIVE_API: ${{ steps.colour.outputs.live_api }}
           LIVE_WEB: ${{ steps.colour.outputs.live_web }}
           LIVE_CUSTOMER: ${{ steps.colour.outputs.live_customer }}
+          LIVE_BROWSER: ${{ steps.colour.outputs.live_browser }}
           NEW_API: ${{ steps.digests.outputs.er_api }}
           NEW_WEB: ${{ steps.digests.outputs.er_web }}
           FS: ${{ steps.env.outputs.fs }}
@@ -350,6 +351,7 @@ jobs:
           LIVE_API: ${{ steps.colour.outputs.live_api }}
           LIVE_WEB: ${{ steps.colour.outputs.live_web }}
           LIVE_CUSTOMER: ${{ steps.colour.outputs.live_customer }}
+          LIVE_BROWSER: ${{ steps.colour.outputs.live_browser }}
           NEW_API: ${{ steps.digests.outputs.er_api }}
           NEW_WEB: ${{ steps.digests.outputs.er_web }}
           FS: ${{ steps.env.outputs.fs }}
@@ -504,6 +506,7 @@ jobs:
           TARGET_GROUP_ARN: ${{ steps.env.outputs.tg }}
           CUSTOMER_TARGET_GROUP_ARN: ${{ steps.env.outputs.customer_tg }}
           LIVE_CUSTOMER: ${{ steps.colour.outputs.live_customer }}
+          LIVE_BROWSER: ${{ steps.colour.outputs.live_browser }}
         run: bash scripts/ci/deploy-inactive-colour.sh
 
       - name: Say why the deploy failed
@@ -534,6 +537,7 @@ jobs:
           TARGET_GROUP_ARN: ${{ steps.env.outputs.tg }}
           CUSTOMER_TARGET_GROUP_ARN: ${{ steps.env.outputs.customer_tg }}
           LIVE_CUSTOMER: ${{ steps.colour.outputs.live_customer }}
+          LIVE_BROWSER: ${{ steps.colour.outputs.live_browser }}
         run: bash scripts/ci/deploy-cutover.sh
 
       - name: Retire the old colour

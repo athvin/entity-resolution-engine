@@ -6,12 +6,12 @@ use axum::response::{IntoResponse, Response};
 use axum::{Json, Router, routing::get};
 use deadpool::managed::{Manager, Metrics, Object, Pool, RecycleResult};
 use er_entities::erweb::{org_members, sessions};
-use serde_json::json;
+use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::time::Duration;
 use tokio_postgres::{Client, Transaction};
 
-use crate::{AppState, pg};
+use crate::{AppState, Role, pg};
 
 pub(super) fn routes() -> Router<AppState> {
     Router::new().route("/internal/web/session", get(context).delete(logout))
@@ -123,9 +123,50 @@ async fn context(
     headers: HeaderMap,
 ) -> Result<impl IntoResponse, Refusal> {
     let hash = token_hash(&headers)?;
-    let mut client = store(&state).await?;
+    let identity = read_identity(&state, &hash).await?;
+    let mut context = identity.public_context();
+    context["sessionId"] = json!(identity.actor.session_id);
+    Ok(([(header::CACHE_CONTROL, "no-store")], Json(context)))
+}
+
+pub(super) struct BrowserIdentity {
+    pub actor: sessions::read::IdentityRow,
+    pub grants: Vec<org_members::read::ForUserRow>,
+}
+
+/// Effective tenant role for both browser reads and transactional workspace writes.
+pub(super) fn tenant_role(
+    actor: &sessions::read::IdentityRow,
+    member: Option<&str>,
+    org: &str,
+) -> Result<Role, Refusal> {
+    let absent = || Refusal(StatusCode::NOT_FOUND, "not_found", "not found".into());
+    if actor.super_admin
+        && let Some(acting_org) = &actor.acting_org
+    {
+        if acting_org != org {
+            return Err(absent());
+        }
+        return actor
+            .acting_role
+            .as_deref()
+            .and_then(Role::parse_key_role)
+            .ok_or_else(absent);
+    }
+    match member {
+        Some(grant) => Role::parse_key_role(grant).ok_or_else(absent),
+        None if actor.super_admin => Ok(Role::Admin),
+        None => Err(absent()),
+    }
+}
+
+pub(super) async fn read_identity(
+    state: &AppState,
+    hash: &str,
+) -> Result<BrowserIdentity, Refusal> {
+    let mut client = store(state).await?;
     let tx = client.transaction().await.map_err(database_error)?;
-    let identity = resolve(&tx, &hash)
+    let identity = resolve(&tx, hash)
         .await
         .map_err(database_error)?
         .ok_or_else(signed_out)?;
@@ -133,42 +174,51 @@ async fn context(
         .await
         .map_err(database_error)?;
     tx.commit().await.map_err(database_error)?;
-    let memberships: Vec<_> = grants
-        .into_iter()
-        .map(|g| json!({"org": g.org, "role": g.role}))
-        .collect();
-    let impersonating = match (
-        identity.acting_org,
-        identity.acting_role,
-        identity.acting_expires_at,
-    ) {
-        (Some(org), Some(role), Some(until)) => Some(json!({
-            "org": org,
-            "role": role,
-            "expiresAt": until.to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
-        })),
-        _ => None,
-    };
-    let source = identity
-        .super_admin
-        .then_some(identity.super_admin_source.as_deref().unwrap_or("manual"));
-    let context = json!({
-        "sessionId": identity.session_id,
-        "user": {
-            "id": identity.user_id, "email": identity.email, "displayName": identity.display_name,
-            "isSuperAdmin": identity.super_admin, "superAdminSource": source
-        },
-        "memberships": memberships,
-        "impersonating": impersonating
-    });
-    Ok(([(header::CACHE_CONTROL, "no-store")], Json(context)))
+    Ok(BrowserIdentity {
+        actor: identity,
+        grants,
+    })
+}
+
+impl BrowserIdentity {
+    pub fn public_context(&self) -> Value {
+        let identity = &self.actor;
+        let impersonating = match (
+            identity.acting_org.as_deref(),
+            identity.acting_role.as_deref(),
+            identity.acting_expires_at,
+        ) {
+            (Some(org), Some(role), Some(until)) => Some(json!({
+                "org": org,
+                "role": role,
+                "expiresAt": until.to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+            })),
+            _ => None,
+        };
+        let source = identity
+            .super_admin
+            .then_some(identity.super_admin_source.as_deref().unwrap_or("manual"));
+        json!({
+            "user": {
+                "id": identity.user_id, "email": identity.email, "displayName": identity.display_name,
+                "isSuperAdmin": identity.super_admin, "superAdminSource": source
+            },
+            "memberships": self.grants,
+            "impersonating": impersonating
+        })
+    }
 }
 
 async fn logout(State(state): State<AppState>, headers: HeaderMap) -> Result<StatusCode, Refusal> {
     let hash = token_hash(&headers)?;
-    let client = store(&state).await?;
-    sessions::delete::revoke(&*client, &hash)
+    revoke(&state, &hash).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+pub(super) async fn revoke(state: &AppState, hash: &str) -> Result<(), Refusal> {
+    let client = store(state).await?;
+    sessions::delete::revoke(&*client, hash)
         .await
         .map_err(database_error)?;
-    Ok(StatusCode::NO_CONTENT)
+    Ok(())
 }

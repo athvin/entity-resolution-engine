@@ -166,12 +166,14 @@ class CutoverTests(unittest.TestCase):
                                **extra})
 
     def test_dev_listener_survives_the_flip_without_an_edge_target_group(self):
-        gate = self.dev_gate(LIVE_CUSTOMER='true')
+        gate = self.dev_gate(LIVE_CUSTOMER='true', LIVE_BROWSER='true')
         with patch.object(cutover, 'command', return_value='ok') as run:
             gate.upgrade('green')
         args = run.call_args.args[0]
         self.assertIn('color.green.customerApi=true', args)
         self.assertIn('color.blue.customerApi=true', args)
+        self.assertIn('color.green.browserApp=true', args)
+        self.assertIn('color.blue.browserApp=true', args)
         self.assertFalse(any(arg.startswith('edge.customerTargetGroupArn=') for arg in args))
 
     def test_first_customer_rollout_requires_new_rust_listener_and_preserves_old_web_target(self):
@@ -187,6 +189,7 @@ class CutoverTests(unittest.TestCase):
         self.assertIn('edge.customerTargetGroupArn=arn:customer', args)
         self.assertIn('color.green.customerApi=true', args)
         self.assertNotIn('color.blue.customerApi=true', args)
+        self.assertNotIn('color.blue.browserApp=true', args)
 
         gate = self.customer_gate(LIVE_CUSTOMER='true')
         with patch.object(gate, 'targets', side_effect=states), \

@@ -73,23 +73,24 @@ spec:
       terminationGracePeriodSeconds: 60
       securityContext:
         {{- include "er-platform.podSecurityContext" $ | nindent 8 }}
-      # NO init container. The control-plane schema is migrated by the
-      # `er-schema-migrate` pre-upgrade hook (job-schema-migrate.yaml), which
-      # runs `er-server migrate --expect-additive` and refuses — writing
-      # nothing — if the plan contains anything the live colour would not
-      # survive.
-      #
-      # It had to move. The init container was only safe because `Recreate`
-      # guaranteed the old pod was already gone, and that guarantee is exactly
-      # what blue/green gives up on purpose: the old colour keeps serving. An
-      # init container here would also migrate once PER COLOUR and at the wrong
-      # moment — the inactive colour's pod starting is not the release boundary.
-      #
-      # `ensure_schema` still rides the API's boot (idempotent,
-      # advisory-locked), so a store that somehow missed the hook converges on
-      # the first pod start rather than serving a stale schema.
+      # Schema changes run once in the pre-upgrade hook. The optional init
+      # container only copies the matching colour's compiled browser assets.
+      {{- if $spec.browserApp }}
+      initContainers:
+        - name: workspace-assets
+          image: {{ include "er-platform.colorImage" (dict "root" $ "spec" $spec "half" "web") }}
+          command: ["/bin/cp", "-R", "/app/workspace/.", "/workspace"]
+          securityContext:
+            {{- include "er-platform.containerSecurityContext" $ | nindent 12 }}
+            readOnlyRootFilesystem: true
+            runAsUser: 1000
+            runAsGroup: 1000
+          volumeMounts:
+            - name: workspace-assets
+              mountPath: /workspace
+      {{- end }}
       containers:
-        # --- the Rust control plane + in-process dispatcher ---
+        # --- the Rust control plane and its public listeners ---
         - name: er-server
           image: {{ include "er-platform.colorImage" (dict "root" $ "spec" $spec "half" "api") }}
           securityContext:
@@ -103,6 +104,10 @@ spec:
             - name: customer-api
               containerPort: 8001
             {{- end }}
+            {{- if $spec.browserApp }}
+            - name: browser-app
+              containerPort: 8002
+            {{- end }}
           env:
             {{- if $spec.customerApi }}
             - name: ER_CUSTOMER_API_ADDR
@@ -112,6 +117,22 @@ spec:
                 secretKeyRef:
                   name: er-erweb-env
                   key: ERWEB_CREDENTIAL_KEY
+            {{- end }}
+            {{- if $spec.browserApp }}
+            - name: ER_BROWSER_ADDR
+              value: "0.0.0.0:8002"
+            - name: ER_BROWSER_STATIC_DIR
+              value: "/workspace"
+            - name: ERWEB_PUBLIC_BASE_URL
+              value: {{ default "http://er-browser:8002" (include "er-platform.publicBaseUrl" $) | quote }}
+            {{- range $key := list "ERWEB_TOURS_ENABLED" "ERWEB_TEST_FIXTURES" "ERWEB_INSECURE_COOKIES" }}
+            - name: {{ $key }}
+              valueFrom:
+                secretKeyRef:
+                  name: er-erweb-env
+                  key: {{ $key }}
+                  optional: true
+            {{- end }}
             {{- end }}
             {{- include "er-platform.erserverEnv" $ | nindent 12 }}
             {{- include "er-platform.mailEnv" (dict "email" $.Values.erserver.email "api" true) | nindent 12 }}
@@ -175,6 +196,11 @@ spec:
           resources:
             {{- toYaml $.Values.api.resources | nindent 12 }}
           volumeMounts:
+            {{- if $spec.browserApp }}
+            - name: workspace-assets
+              mountPath: /workspace
+              readOnly: true
+            {{- end }}
             - name: er-efs
               mountPath: {{ $.Values.efs.mountPath }}
             - name: duckdb-tmp
@@ -268,6 +294,10 @@ spec:
             {{- toYaml $.Values.web.resources | nindent 12 }}
         {{- end }}
       volumes:
+        {{- if $spec.browserApp }}
+        - name: workspace-assets
+          emptyDir: { sizeLimit: 16Mi }
+        {{- end }}
         - name: er-efs
           persistentVolumeClaim:
             claimName: er-efs

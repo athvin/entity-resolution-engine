@@ -7,6 +7,7 @@ import dataBoundary from "./eslint-rules/data-boundary.mjs";
 export default defineConfig([
   globalIgnores([
     ".next/**",
+    "out/**",
     "node_modules/**",
     "coverage/**",
     "playwright-report/**",

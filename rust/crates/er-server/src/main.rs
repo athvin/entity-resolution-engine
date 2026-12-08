@@ -142,28 +142,48 @@ async fn async_main(args: Vec<String>) -> Result<(), Box<dyn std::error::Error>>
     // routed to when the signal lands) and a grace period long enough to cover
     // the drain. See `er_server::shutdown` for why SIGINT is deliberately left
     // on its default handler.
-    if let Some(customer_addr) = std::env::var("ER_CUSTOMER_API_ADDR")
-        .ok()
-        .filter(|s| !s.is_empty())
-    {
+    let mut listeners = Vec::new();
+    if let Some(customer_addr) = optional_addr("ER_CUSTOMER_API_ADDR") {
         let customer = tokio::net::TcpListener::bind(&customer_addr).await?;
-        let public = er_server::customer_api::app(state.clone());
         tracing::info!(addr = %customer_addr, "customer API listening");
-        tokio::try_join!(
-            axum::serve(customer, public).with_graceful_shutdown(er_server::shutdown::on_sigterm()),
-            axum::serve(listener, er_server::app(state))
-                .with_graceful_shutdown(er_server::shutdown::on_sigterm()),
-        )?;
-    } else {
-        axum::serve(listener, er_server::app(state))
-            .with_graceful_shutdown(er_server::shutdown::on_sigterm())
-            .await?;
+        listeners.push((customer, er_server::customer_api::app(state.clone())));
     }
+    if let Some(addr) = optional_addr("ER_BROWSER_ADDR") {
+        let dir = std::env::var("ER_BROWSER_STATIC_DIR")?;
+        let base = reqwest::Url::parse(&std::env::var("ERWEB_PUBLIC_BASE_URL")?)?;
+        if !matches!(base.scheme(), "http" | "https") || base.host().is_none() {
+            return Err("ERWEB_PUBLIC_BASE_URL must have an HTTP or HTTPS origin".into());
+        }
+        let enabled = std::env::var("ERWEB_TOURS_ENABLED").unwrap_or_default();
+        let config = er_server::browser_api::BrowserConfig {
+            origin: base.origin().ascii_serialization(),
+            insecure_cookies: std::env::var("ERWEB_INSECURE_COOKIES").as_deref() == Ok("1"),
+            tours: enabled == "1" || enabled.trim().eq_ignore_ascii_case("true"),
+            fixture_tours: std::env::var("ERWEB_TEST_FIXTURES").as_deref() == Ok("1"),
+        };
+        let app = er_server::browser_api::app(state.clone(), std::path::Path::new(&dir), config)?;
+        let browser = tokio::net::TcpListener::bind(&addr).await?;
+        tracing::info!(addr = %addr, "workspace browser API listening");
+        listeners.push((browser, app));
+    }
+    listeners.push((listener, er_server::app(state)));
+    futures_util::future::try_join_all(listeners.into_iter().map(
+        |(listener, router)| async move {
+            axum::serve(listener, router)
+                .with_graceful_shutdown(er_server::shutdown::on_sigterm())
+                .await
+        },
+    ))
+    .await?;
     if let Some(worker) = contact_worker {
         worker.abort();
     }
 
     Ok(())
+}
+
+fn optional_addr(name: &str) -> Option<String> {
+    std::env::var(name).ok().filter(|value| !value.is_empty())
 }
 
 /// `er-server migrate [--plan [--json]] [--expect-additive]`: the control-plane

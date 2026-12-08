@@ -176,36 +176,21 @@ async fn mutate(
     Ok(Json(response))
 }
 
-fn authorize<'a>(
-    actor: &'a IdentityRow,
+fn authorize(
+    actor: &IdentityRow,
     member_role: Option<&str>,
     org: &str,
-) -> Result<&'a str, Refusal> {
-    let insufficient = || {
-        Refusal(
+) -> Result<&'static str, Refusal> {
+    let role = web_session::tenant_role(actor, member_role, org)?;
+    if role < Role::Admin {
+        return Err(Refusal(
             StatusCode::FORBIDDEN,
             "forbidden",
             format!("requires the admin role in {org}"),
-        )
-    };
-    if actor.super_admin
-        && let (Some(acting_org), Some(role)) = (&actor.acting_org, &actor.acting_role)
-    {
-        if acting_org != org {
-            return Err(not_found());
-        }
-        return if role == "admin" {
-            Ok(role.as_str())
-        } else {
-            Err(insufficient())
-        };
+        ));
     }
-    if let Some(role) = member_role {
-        if role != "admin" {
-            return Err(insufficient());
-        }
-    } else if !actor.super_admin {
-        return Err(not_found());
+    if actor.super_admin && actor.acting_org.is_some() {
+        return Ok(role.as_str());
     }
     Ok(if actor.super_admin {
         "super_admin"

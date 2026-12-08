@@ -27,6 +27,7 @@ class Cutover:
         self.group = env.get('TARGET_GROUP_ARN', '')
         self.customer_group = env.get('CUSTOMER_TARGET_GROUP_ARN', '')
         self.live_customer = env.get('LIVE_CUSTOMER') == 'true'
+        self.live_browser = env.get('LIVE_BROWSER') == 'true'
         self.customer_probe = env.get('PUBLIC_CUSTOMER_PROBE_URL', '')
         self.url = env.get('PUBLIC_HEALTH_URL', '')
         if self.customer_group and (not self.group or not self.customer_probe.startswith('https://')):
@@ -80,6 +81,7 @@ class Cutover:
             'images.web.digest': e['NEW_WEB'], 'efs.fileSystemId': e['FS'],
             'efs.accessPointId': e['AP'], 'color.active': active,
             f'color.{self.target}.customerApi': 'true',
+            f'color.{self.target}.browserApp': 'true',
             f'color.{self.target}.replicas': '1', f'color.{self.live}.replicas': '1',
             f'color.{self.target}.api.digest': e['NEW_API'],
             f'color.{self.target}.web.digest': e['NEW_WEB'],
@@ -96,6 +98,8 @@ class Cutover:
             values['edge.targetGroupArn'] = self.group
         if self.customer_group:
             values['edge.customerTargetGroupArn'] = self.customer_group
+        if self.live_browser:
+            values[f'color.{self.live}.browserApp'] = 'true'
         if self.live_customer:
             values[f'color.{self.live}.customerApi'] = 'true'
         # Every value deploy-inactive-colour.sh sets must be set again here:

@@ -1,8 +1,7 @@
 "use client";
 
 import { useQueryClient } from "@tanstack/react-query";
-import dynamic from "next/dynamic";
-import { useCallback, useState } from "react";
+import { lazy, Suspense, useCallback, useState } from "react";
 
 import { resumesAt, shouldOffer, type OnboardingPatch } from "@/lib/domain/onboarding";
 import { sendOnboarding, useOnboarding, type OnboardingRead } from "@/lib/query/onboarding";
@@ -21,7 +20,7 @@ import { useTour } from "./tour-provider";
  */
 
 /** The marketing-look card, fetched only when one is actually offered. */
-const TourOffer = dynamic(() => import("./tour-offer"), { ssr: false });
+const TourOffer = lazy(() => import("./tour-offer"));
 
 /**
  * Record a change and keep the cached read in step with what the server now
@@ -62,22 +61,24 @@ export function FirstRunOffer({ org, impersonating }: { org: string; impersonati
   const { kind } = state;
 
   return (
-    <TourOffer
-      kind={kind}
-      workspace={read.data?.workspace ?? org}
-      resuming={at !== null}
-      onShown={() => {
-        report({ kind, offered: true });
-      }}
-      onStart={() => {
-        setAnswered(true);
-        tour.start(tourId, { at });
-      }}
-      onSkip={() => {
-        setAnswered(true);
-        report({ kind, dismissed: true });
-      }}
-    />
+    <Suspense fallback={null}>
+      <TourOffer
+        kind={kind}
+        workspace={read.data?.workspace ?? org}
+        resuming={at !== null}
+        onShown={() => {
+          report({ kind, offered: true });
+        }}
+        onStart={() => {
+          setAnswered(true);
+          tour.start(tourId, { at });
+        }}
+        onSkip={() => {
+          setAnswered(true);
+          report({ kind, dismissed: true });
+        }}
+      />
+    </Suspense>
   );
 }
 

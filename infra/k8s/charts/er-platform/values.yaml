@@ -182,11 +182,13 @@ color:
   # does not restart the pod serving the previous release.
   blue:
     customerApi: false
+    browserApp: false
     replicas: 1
     api: { tag: "", digest: "" }
     web: { tag: "", digest: "" }
   green:
     customerApi: false
+    browserApp: false
     replicas: 0
     api: { tag: "", digest: "" }
     web: { tag: "", digest: "" }
