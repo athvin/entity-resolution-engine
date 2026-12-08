@@ -82,8 +82,23 @@ export async function listMembers(
   };
 }
 
-async function adminCount(org: string): Promise<number> {
+type MembershipWriter = Pick<Db, "select" | "update" | "delete">;
+
+async function withMembershipLock(
+  org: string,
+  change: (tx: MembershipWriter) => Promise<void>,
+): Promise<void> {
   const database = await db();
+  await database.transaction(async (tx) => {
+    // Both colours use this transaction lock while ownership moves to Rust.
+    await tx.execute(
+      sql`select pg_advisory_xact_lock(hashtext('erweb.membership'), hashtext(${org}))`,
+    );
+    await change(tx);
+  });
+}
+
+async function adminCount(database: MembershipWriter, org: string): Promise<number> {
   const rows = await database
     .select({ count: sql<number>`count(*)::int` })
     .from(schema.orgMembers)
@@ -92,8 +107,11 @@ async function adminCount(org: string): Promise<number> {
 }
 
 /** Refuse the change that would leave `org` with no administrator. */
-async function assertNotLastAdmin(org: string, userId: string): Promise<void> {
-  const database = await db();
+async function assertNotLastAdmin(
+  database: MembershipWriter,
+  org: string,
+  userId: string,
+): Promise<void> {
   const rows = await database
     .select({ role: schema.orgMembers.role })
     .from(schema.orgMembers)
@@ -101,7 +119,7 @@ async function assertNotLastAdmin(org: string, userId: string): Promise<void> {
     .limit(1);
   const current = rows[0];
   if (!current) throw new BffFailure(404, "not_found", "not a member of this workspace");
-  if (current.role === "admin" && (await adminCount(org)) <= 1) {
+  if (current.role === "admin" && (await adminCount(database, org)) <= 1) {
     throw new BffFailure(
       409,
       "conflict",
@@ -178,22 +196,22 @@ export async function changeRole(
   userId: string,
   role: Membership["role"],
 ): Promise<void> {
-  if (role !== "admin") await assertNotLastAdmin(org, userId);
-  const database = await db();
-  await database
-    .update(schema.orgMembers)
-    .set({ role })
-    .where(and(eq(schema.orgMembers.org, org), eq(schema.orgMembers.userId, userId)));
+  await withMembershipLock(org, async (tx) => {
+    if (role !== "admin") await assertNotLastAdmin(tx, org, userId);
+    await tx
+      .update(schema.orgMembers)
+      .set({ role })
+      .where(and(eq(schema.orgMembers.org, org), eq(schema.orgMembers.userId, userId)));
+  });
 }
 
 export async function removeMember(org: string, userId: string): Promise<void> {
-  await assertNotLastAdmin(org, userId);
-  const database = await db();
-  // The membership goes; the account stays, so a re-invite is one click and
-  // the person's audit history keeps its subject.
-  await database
-    .delete(schema.orgMembers)
-    .where(and(eq(schema.orgMembers.org, org), eq(schema.orgMembers.userId, userId)));
+  await withMembershipLock(org, async (tx) => {
+    await assertNotLastAdmin(tx, org, userId);
+    await tx
+      .delete(schema.orgMembers)
+      .where(and(eq(schema.orgMembers.org, org), eq(schema.orgMembers.userId, userId)));
+  });
 }
 
 export interface InvitePreview {
