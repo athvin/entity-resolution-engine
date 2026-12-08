@@ -1,0 +1,131 @@
+//! Private transport for the web adapter while it still issues opaque cookies.
+
+use axum::extract::State;
+use axum::http::{HeaderMap, StatusCode, header};
+use axum::response::{IntoResponse, Response};
+use axum::{Json, Router, routing::get};
+use er_entities::erweb::{org_members, sessions};
+use serde_json::json;
+use sha2::{Digest, Sha256};
+use tokio_postgres::Transaction;
+
+use crate::{AppState, pg};
+
+pub(super) fn routes() -> Router<AppState> {
+    Router::new().route("/internal/web/session", get(context).delete(logout))
+}
+
+pub(super) struct Refusal(pub StatusCode, pub &'static str, pub String);
+
+impl IntoResponse for Refusal {
+    fn into_response(self) -> Response {
+        (self.0, Json(json!({ "code": self.1, "message": self.2 }))).into_response()
+    }
+}
+
+pub(super) fn signed_out() -> Refusal {
+    Refusal(
+        StatusCode::UNAUTHORIZED,
+        "unauthorized",
+        "sign in to continue".into(),
+    )
+}
+
+pub(super) fn token_hash(headers: &HeaderMap) -> Result<String, Refusal> {
+    let token = headers
+        .get(header::AUTHORIZATION)
+        .and_then(|h| h.to_str().ok())
+        .and_then(|s| s.strip_prefix("Session "))
+        .filter(|s| !s.is_empty())
+        .ok_or_else(signed_out)?;
+    Ok(hex::encode(Sha256::digest(token.as_bytes())))
+}
+
+/// Renew before taking the shared identity lock, so concurrent reads cannot
+/// each hold a share and then wait to upgrade to an exclusive lock.
+pub(super) async fn resolve(
+    tx: &Transaction<'_>,
+    hash: &str,
+) -> Result<Option<sessions::read::IdentityRow>, tokio_postgres::Error> {
+    sessions::update::renew(tx, hash).await?;
+    Ok(sessions::read::identity(tx, hash).await?.into_iter().next())
+}
+
+async fn store(state: &AppState) -> Result<tokio_postgres::Client, Refusal> {
+    let unavailable = || {
+        Refusal(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "internal",
+            "the session store is unavailable".into(),
+        )
+    };
+    pg::connect(state.dsn.as_deref().ok_or_else(unavailable)?)
+        .await
+        .map_err(|_| unavailable())
+}
+
+fn database_error(error: tokio_postgres::Error) -> Refusal {
+    tracing::error!(
+        sqlstate = error.code().map(tokio_postgres::error::SqlState::code),
+        "session database operation failed"
+    );
+    Refusal(
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "internal",
+        "the session operation could not be completed".into(),
+    )
+}
+
+async fn context(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<impl IntoResponse, Refusal> {
+    let hash = token_hash(&headers)?;
+    let mut client = store(&state).await?;
+    let tx = client.transaction().await.map_err(database_error)?;
+    let identity = resolve(&tx, &hash)
+        .await
+        .map_err(database_error)?
+        .ok_or_else(signed_out)?;
+    let grants = org_members::read::for_user(&tx, &identity.user_id)
+        .await
+        .map_err(database_error)?;
+    tx.commit().await.map_err(database_error)?;
+    let memberships: Vec<_> = grants
+        .into_iter()
+        .map(|g| json!({"org": g.org, "role": g.role}))
+        .collect();
+    let impersonating = match (
+        identity.acting_org,
+        identity.acting_role,
+        identity.acting_expires_at,
+    ) {
+        (Some(org), Some(role), Some(until)) => Some(json!({
+            "org": org,
+            "role": role,
+            "expiresAt": until.to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+        })),
+        _ => None,
+    };
+    let source = identity
+        .super_admin
+        .then_some(identity.super_admin_source.as_deref().unwrap_or("manual"));
+    let context = json!({
+        "sessionId": identity.session_id,
+        "user": {
+            "id": identity.user_id, "email": identity.email, "displayName": identity.display_name,
+            "isSuperAdmin": identity.super_admin, "superAdminSource": source
+        },
+        "memberships": memberships,
+        "impersonating": impersonating
+    });
+    Ok(([(header::CACHE_CONTROL, "no-store")], Json(context)))
+}
+
+async fn logout(State(state): State<AppState>, headers: HeaderMap) -> Result<StatusCode, Refusal> {
+    let hash = token_hash(&headers)?;
+    sessions::delete::revoke(&store(&state).await?, &hash)
+        .await
+        .map_err(database_error)?;
+    Ok(StatusCode::NO_CONTENT)
+}

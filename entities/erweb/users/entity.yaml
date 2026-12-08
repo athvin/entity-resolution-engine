@@ -22,3 +22,11 @@ columns:
   - name: super_admin_source
     type: varchar
     description: "Origin of the operator grant, including the Google staff domain."
+  - name: email
+    type: varchar
+    nullable: false
+    description: "Sign-in address returned to the authenticated account."
+  - name: display_name
+    type: varchar
+    nullable: false
+    description: "Name shown for the authenticated account."

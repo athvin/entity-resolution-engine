@@ -37,3 +37,7 @@ columns:
   - name: impersonation_expires_at
     type: timestamp
     description: "Instant after which the session returns to its own identity."
+  - name: last_seen_at
+    type: timestamp
+    nullable: false
+    description: "Last activity recorded for the hourly session renewal."

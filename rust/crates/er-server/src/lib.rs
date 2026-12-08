@@ -89,6 +89,7 @@ pub mod uploads;
 pub mod upsert_apply;
 pub mod urlguard;
 mod web_members;
+mod web_session;
 mod web_vault;
 pub mod webhook;
 pub mod writeback;
@@ -24311,6 +24312,7 @@ fn build_routes(state: AppState) -> Router {
             axum::routing::patch(update_schedule).delete(delete_schedule),
         )
         .merge(web_members::routes())
+        .merge(web_session::routes())
         // INSIDE the router, which is the whole point: `MatchedPath` is
         // inserted before a route service runs, so a layer here sees the route
         // TEMPLATE (`/v1/orgs/{org}/jobs`) rather than the populated path. The

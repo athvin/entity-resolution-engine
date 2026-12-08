@@ -44,6 +44,12 @@ api-contract skill), so the types are shared while the transport is not. It
 throws `BffRequestError`; there is also an Arrow fetch path for the columnar
 read surface.
 
+For a PostgreSQL deployment, `src/lib/auth/session.ts` forwards the opaque
+session cookie to the private Rust session endpoint for lookup and logout.
+Rust resolves the real user, memberships and current impersonation and owns
+the expiry rules. The BFF still issues cookies during sign-in. Frontend-only
+tests using in-process PGlite select the fixture in `src/lib/db/pglite-session.ts`.
+
 A browser module importing a server module is the mistake the whole boundary
 exists to prevent. `server-only` is the mechanism that makes it a build error
 rather than a review finding.

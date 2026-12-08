@@ -106,9 +106,10 @@ module top. The driver tier is the deliberate exception and the only frontend
 job carrying a Postgres service: PGlite cannot answer a question about
 `postgres.js`, because it never constructs that driver.
 
-The important property: it is the **real drizzle schema and real migrations**,
-not a mock. A query that works against PGlite works against Postgres, and a
-migration error surfaces in tests.
+The fixture runs the real Drizzle schema and migrations. It resolves and
+revokes sessions in process. Exercise the deployed session implementation
+with the `pg_web_members` Rust tests against PostgreSQL and the full-stack
+browser tier.
 
 ## Playwright fixtures
 

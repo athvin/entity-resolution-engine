@@ -172,6 +172,44 @@ pub mod org_members {
                 .collect();
             ::er_span::check(&__span, decoded)
         }
+
+        /// List the signed-in user's workspace grants in stable workspace order.
+        #[derive(Debug, Clone, PartialEq, ::serde::Serialize)]
+        pub struct ForUserRow {
+            pub org: String,
+            pub role: String,
+        }
+
+        pub async fn for_user(
+            client: &impl ::tokio_postgres::GenericClient,
+            user_id: &str,
+        ) -> ::std::result::Result<Vec<ForUserRow>, ::tokio_postgres::Error> {
+            const SQL: &str = "SELECT org, CAST(role AS text) AS role
+FROM erweb.org_members WHERE user_id = $1 ORDER BY org
+";
+            let __span = ::er_span::sql_span(
+                ::er_span::Store::Control,
+                "org_members",
+                "read",
+                "for_user",
+                "org_members",
+                SQL,
+            );
+            let __result = ::er_span::instrument(&__span, client.query(SQL, &[&user_id])).await;
+            let __entered = __span.enter();
+            let rows = ::er_span::check(&__span, __result)?;
+            ::er_span::rows(&__span, rows.len() as u64);
+            let decoded = rows
+                .iter()
+                .map(|row| {
+                    Ok(ForUserRow {
+                        org: row.try_get("org")?,
+                        role: row.try_get("role")?,
+                    })
+                })
+                .collect();
+            ::er_span::check(&__span, decoded)
+        }
     }
 
     pub mod update {
@@ -206,36 +244,68 @@ WHERE org = $2 AND user_id = $3
 }
 pub mod sessions {
 
+    pub mod delete {
+        //! @generated query functions for this entity + operation.
+        /// Revoke the caller's opaque session token, including when the account is disabled.
+        pub async fn revoke(
+            client: &impl ::tokio_postgres::GenericClient,
+            token_hash: &str,
+        ) -> ::std::result::Result<u64, ::tokio_postgres::Error> {
+            const SQL: &str = "DELETE FROM erweb.sessions WHERE token_hash = $1
+";
+            let __span = ::er_span::sql_span(
+                ::er_span::Store::Control,
+                "sessions",
+                "delete",
+                "revoke",
+                "sessions",
+                SQL,
+            );
+            let __result =
+                ::er_span::instrument(&__span, client.execute(SQL, &[&token_hash])).await;
+            let __entered = __span.enter();
+            let __n = ::er_span::check(&__span, __result)?;
+            ::er_span::rows(&__span, __n);
+            Ok(__n)
+        }
+    }
+
     pub mod read {
         //! @generated query functions for this entity + operation.
         /// Resolve the existing browser cookie, including the absolute staff-session bound and unexpired impersonation.
         #[derive(Debug, Clone, PartialEq, ::serde::Serialize)]
-        pub struct MembershipActorRow {
+        pub struct IdentityRow {
             pub session_id: String,
             pub user_id: String,
+            pub email: String,
+            pub display_name: String,
+            pub super_admin_source: Option<String>,
             pub super_admin: bool,
             pub acting_org: Option<String>,
             pub acting_role: Option<String>,
+            pub acting_expires_at: Option<::chrono::DateTime<::chrono::Utc>>,
         }
 
-        pub async fn membership_actor(
+        pub async fn identity(
             client: &impl ::tokio_postgres::GenericClient,
             token_hash: &str,
-        ) -> ::std::result::Result<Vec<MembershipActorRow>, ::tokio_postgres::Error> {
-            const SQL: &str = "SELECT s.id AS session_id, s.user_id,
+        ) -> ::std::result::Result<Vec<IdentityRow>, ::tokio_postgres::Error> {
+            const SQL: &str = "SELECT s.id AS session_id, s.user_id, u.email, u.display_name,
+       CAST(u.super_admin_source AS text) AS super_admin_source,
        u.is_super_admin AND (u.super_admin_source IS DISTINCT FROM 'google_domain' OR s.absolute_expiry) AS super_admin,
-       CASE WHEN s.impersonation_expires_at > now() THEN s.impersonating_org END AS acting_org,
-       CASE WHEN s.impersonation_expires_at > now() THEN CAST(s.impersonated_role AS text) END AS acting_role
+       CASE WHEN s.impersonation_expires_at > statement_timestamp() THEN s.impersonating_org END AS acting_org,
+       CASE WHEN s.impersonation_expires_at > statement_timestamp() THEN CAST(s.impersonated_role AS text) END AS acting_role,
+       s.impersonation_expires_at AS acting_expires_at
 FROM erweb.sessions AS s
 JOIN erweb.users AS u ON u.id = s.user_id
-WHERE s.token_hash = $1 AND s.expires_at > now() AND u.disabled_at IS NULL
+WHERE s.token_hash = $1 AND s.expires_at > clock_timestamp() AND u.disabled_at IS NULL
 FOR SHARE OF s, u
 ";
             let __span = ::er_span::sql_span(
                 ::er_span::Store::Control,
                 "sessions",
                 "read",
-                "membership_actor",
+                "identity",
                 "sessions",
                 SQL,
             );
@@ -246,16 +316,57 @@ FOR SHARE OF s, u
             let decoded = rows
                 .iter()
                 .map(|row| {
-                    Ok(MembershipActorRow {
+                    Ok(IdentityRow {
                         session_id: row.try_get("session_id")?,
                         user_id: row.try_get("user_id")?,
+                        email: row.try_get("email")?,
+                        display_name: row.try_get("display_name")?,
+                        super_admin_source: row.try_get("super_admin_source")?,
                         super_admin: row.try_get("super_admin")?,
                         acting_org: row.try_get("acting_org")?,
                         acting_role: row.try_get("acting_role")?,
+                        acting_expires_at: row.try_get("acting_expires_at")?,
                     })
                 })
                 .collect();
             ::er_span::check(&__span, decoded)
+        }
+    }
+
+    pub mod update {
+        //! @generated query functions for this entity + operation.
+        /// Touch an active account at most hourly. Fixed staff sessions retain their original expiry.
+        pub async fn renew(
+            client: &impl ::tokio_postgres::GenericClient,
+            token_hash: &str,
+        ) -> ::std::result::Result<u64, ::tokio_postgres::Error> {
+            const SQL: &str = "UPDATE erweb.sessions AS s
+SET last_seen_at = clock_timestamp(),
+    expires_at = CASE WHEN s.absolute_expiry THEN s.expires_at ELSE clock_timestamp() + interval '720 hours' END
+FROM (
+    SELECT candidate.id, candidate.expires_at FROM erweb.sessions AS candidate
+    JOIN erweb.users AS u ON u.id = candidate.user_id
+    WHERE candidate.token_hash = $1 AND u.disabled_at IS NULL
+      AND candidate.expires_at > clock_timestamp()
+      AND candidate.last_seen_at < clock_timestamp() - interval '1 hour'
+    FOR UPDATE OF candidate
+) AS due
+WHERE s.id = due.id AND due.expires_at > clock_timestamp()
+";
+            let __span = ::er_span::sql_span(
+                ::er_span::Store::Control,
+                "sessions",
+                "update",
+                "renew",
+                "sessions",
+                SQL,
+            );
+            let __result =
+                ::er_span::instrument(&__span, client.execute(SQL, &[&token_hash])).await;
+            let __entered = __span.enter();
+            let __n = ::er_span::check(&__span, __result)?;
+            ::er_span::rows(&__span, __n);
+            Ok(__n)
         }
     }
 }
