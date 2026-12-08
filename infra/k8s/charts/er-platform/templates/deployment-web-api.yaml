@@ -99,7 +99,20 @@ spec:
           ports:
             - name: api
               containerPort: 8000
+            {{- if $spec.customerApi }}
+            - name: customer-api
+              containerPort: 8001
+            {{- end }}
           env:
+            {{- if $spec.customerApi }}
+            - name: ER_CUSTOMER_API_ADDR
+              value: "0.0.0.0:8001"
+            - name: ERWEB_CREDENTIAL_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: er-erweb-env
+                  key: ERWEB_CREDENTIAL_KEY
+            {{- end }}
             {{- include "er-platform.erserverEnv" $ | nindent 12 }}
             {{- include "er-platform.mailEnv" (dict "email" $.Values.erserver.email "api" true) | nindent 12 }}
             {{- with $.Values.erserver.email.contactQueueUrl }}

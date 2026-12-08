@@ -178,11 +178,15 @@ costRoll:
 # what keeps the single-colour default working.
 color:
   active: blue
+  # Enable the customer listener separately on each colour so staging it
+  # does not restart the pod serving the previous release.
   blue:
+    customerApi: false
     replicas: 1
     api: { tag: "", digest: "" }
     web: { tag: "", digest: "" }
   green:
+    customerApi: false
     replicas: 0
     api: { tag: "", digest: "" }
     web: { tag: "", digest: "" }

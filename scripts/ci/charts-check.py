@@ -421,6 +421,25 @@ def main() -> int:
         overlap_deploys = {d["metadata"]["name"]: d["spec"] for d in overlap if d["kind"] == "Deployment"}
         if normal_deploys != overlap_deploys:
             problems.append("edge overlap must not change any Deployment spec")
+        # First rollout of the Rust customer listener: only the inactive
+        # pod may change. Both Services must use that listener's named port.
+        inactive = "green" if active == "blue" else "blue"
+        staged = render([*args, "--set", f"color.{inactive}.customerApi=true"])
+        deployments = {d["metadata"]["name"]: d["spec"] for d in staged if d["kind"] == "Deployment"}
+        if deployments[f"web-api-{active}"] != normal_deploys[f"web-api-{active}"]:
+            problems.append("enabling the preview customer API would restart the live colour")
+        containers = deployments[f"web-api-{inactive}"]["template"]["spec"]["containers"]
+        server = next(c for c in containers if c["name"] == "er-server")
+        ports = {p["name"]: p["containerPort"] for p in server["ports"]}
+        env = {e["name"]: e for e in server["env"]}
+        if ports.get("customer-api") != 8001 or env.get("ER_CUSTOMER_API_ADDR", {}).get("value") != "0.0.0.0:8001":
+            problems.append("the customer Service needs the public Rust listener on port 8001")
+        services = {d["metadata"]["name"]: d["spec"] for d in staged if d["kind"] == "Service"}
+        for name, colour in (("er-customer-api", active), ("er-customer-api-preview", inactive)):
+            spec = services.get(name, {})
+            if (spec.get("type") != "ClusterIP" or spec.get("selector", {}).get(COLOR) != colour or
+                    spec.get("ports") != [{"name": "customer-api", "port": 8001, "targetPort": "customer-api"}]):
+                problems.append(f"{name} must select the customer port on {colour}")
         for docs, expected_edge in ((normal, {active}), (overlap, {"blue", "green"})):
             ss = {d["metadata"]["name"]: d for d in docs if d["kind"] == "Service"}
             for name in ("er-web", "er-api"):
