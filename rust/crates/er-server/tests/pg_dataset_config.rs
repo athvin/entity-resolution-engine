@@ -128,9 +128,10 @@ async fn a_tenant_admin_configures_its_own_dataset() {
         account_env_extra: serde_json::Map::new(),
         engine_seed_dir: None,
     };
-    let router =
-        app(AppState::with_pg("op-secret".to_string(), dsn.clone())
-            .with_provision(Ok(Some(profile))));
+    let state =
+        AppState::with_pg("op-secret".to_string(), dsn.clone()).with_provision(Ok(Some(profile)));
+    let customer = er_server::customer_api::app(state.clone());
+    let router = app(state);
 
     // --- Setup: a BYO org (active at once) and its keys ---------------------
     let default_path = root.join("default.yaml");
@@ -658,5 +659,151 @@ async fn a_tenant_admin_configures_its_own_dataset() {
         "an inactive draft stays a draft: {v2}"
     );
 
+    check_source_drafts(&router, &customer, &client, &admin, &viewer).await;
     let _ = std::fs::remove_dir_all(&root);
+}
+
+async fn check_source_drafts(
+    router: &axum::Router,
+    customer: &axum::Router,
+    db: &tokio_postgres::Client,
+    admin: &str,
+    viewer: &str,
+) {
+    let base = "/v1/orgs/acme/datasets/default";
+    let path = format!("{base}/source-drafts");
+    let config = format!("{base}/config");
+    let (status, active) = call(router, "GET", &config, admin, None).await;
+    assert_eq!(status, StatusCode::OK, "{active}");
+    let (status, sources) = call(customer, "GET", &format!("{base}/sources"), viewer, None).await;
+    assert_eq!(status, StatusCode::OK, "{sources}");
+    assert_eq!(sources["config_version"], active["version"]);
+    let yaml: serde_norway::Value =
+        serde_norway::from_str(active["yaml"].as_str().unwrap()).unwrap();
+    let declared = yaml["sources"].as_mapping().unwrap();
+    let expected: Vec<_> = declared
+        .iter()
+        .map(|(name, spec)| {
+            json!({
+                "name": name.as_str().unwrap(), "priority_rank": spec["priority_rank"].as_i64()
+            })
+        })
+        .collect();
+    assert_eq!(sources["sources"], json!(expected));
+    let first_free = (1..=expected.len() + 1)
+        .find(|rank| expected.iter().all(|s| s["priority_rank"] != *rank))
+        .unwrap();
+    assert_eq!(sources["next_priority_rank"], first_free);
+    assert_eq!(
+        call(
+            customer,
+            "GET",
+            "/v1/orgs/other/datasets/default/sources",
+            viewer,
+            None
+        )
+        .await
+        .0,
+        StatusCode::NOT_FOUND
+    );
+    let mappings: Vec<_> = er_config::canonical_attributes(er_config::EntityType::Person)
+        .iter()
+        .rev()
+        .map(|a| json!({"attribute":a,"column":format!("CSV {a}")}))
+        .collect();
+    let edit = json!({"base_version":active["version"],"name":"new_feed","priority_rank":99,
+        "record_id_column":"row_id","updated_at_column":"change_time","date_format":"%Y-%m-%d","mappings":mappings});
+    let count_jobs = || async {
+        db.query_one("SELECT count(*) FROM public.jobs", &[])
+            .await
+            .unwrap()
+            .get::<_, i64>(0)
+    };
+    let jobs = count_jobs().await;
+    assert_eq!(
+        call(customer, "POST", &path, viewer, Some(edit.clone()))
+            .await
+            .0,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        call(
+            customer,
+            "POST",
+            "/v1/orgs/other/datasets/default/source-drafts",
+            admin,
+            Some(edit.clone())
+        )
+        .await
+        .0,
+        StatusCode::NOT_FOUND
+    );
+    let (one, two) = tokio::join!(
+        call(customer, "POST", &path, admin, Some(edit.clone())),
+        call(router, "POST", &path, admin, Some(edit.clone()))
+    );
+    let mut statuses = [one.0.as_u16(), two.0.as_u16()];
+    statuses.sort_unstable();
+    assert_eq!(statuses, [200, 201], "{one:?} {two:?}");
+    assert_eq!(one.1, two.1);
+    let saved = one.1;
+    assert_eq!(saved["state"], "draft");
+    let (status, detail) = call(
+        customer,
+        "GET",
+        &format!("{base}/config/versions/{}", saved["version"]),
+        admin,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{detail}");
+    let parsed = er_config::load_config_str(detail["yaml"].as_str().unwrap()).unwrap();
+    assert!(
+        parsed.sources["new_feed"]
+            .columns
+            .keys()
+            .map(String::as_str)
+            .eq(
+                er_config::canonical_attributes(er_config::EntityType::Person)
+                    .iter()
+                    .rev()
+                    .copied()
+            )
+    );
+    assert_eq!(call(router, "GET", &config, admin, None).await.1, active);
+    assert_eq!(count_jobs().await, jobs);
+    let mut invalid = edit.clone();
+    invalid["mappings"][0] = invalid["mappings"][1].clone();
+    assert_eq!(
+        call(customer, "POST", &path, admin, Some(invalid)).await.0,
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+    let mut collision = edit.clone();
+    collision["priority_rank"] = json!(
+        parsed
+            .sources
+            .values()
+            .map(|s| s.priority_rank)
+            .min()
+            .unwrap()
+    );
+    assert_eq!(
+        call(customer, "POST", &path, admin, Some(collision))
+            .await
+            .0,
+        StatusCode::CONFLICT
+    );
+    let (current, _) = draft_and_publish(router, admin, base, YAML).await;
+    let mut stale = edit.clone();
+    stale["name"] = json!("another_feed");
+    assert_eq!(
+        call(customer, "POST", &path, admin, Some(stale)).await.0,
+        StatusCode::CONFLICT
+    );
+    let retry = call(customer, "POST", &path, admin, Some(edit)).await;
+    assert_eq!(retry, (StatusCode::OK, saved));
+    assert_eq!(
+        call(router, "GET", &config, admin, None).await.1["version"],
+        current
+    );
 }

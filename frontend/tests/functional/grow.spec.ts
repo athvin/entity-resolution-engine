@@ -1,6 +1,9 @@
 import { expect, test, type Page } from "@playwright/test";
 import { parse } from "yaml";
 
+import type { components } from "@/lib/api/schema";
+import type { DatasetSummary } from "@/lib/query/datasets";
+
 import { DS, hydratedFill, login, ORG, triageOrg, USERS, wizardOrg } from "./helpers";
 import { countViewTransitions, viewTransitions } from "./motion";
 
@@ -591,38 +594,72 @@ test.describe("new-source wizard", () => {
   });
 
   test("save draft only leaves the config for an admin to publish", async ({ page }, testInfo) => {
-    const org = wizardOrg(testInfo.project.name);
+    const org = "source-drafts-dev";
     await login(page, USERS.admin);
-    // The source list can arrive while a file's header proposal is in flight.
-    // Its occupied ranks must still apply when the proposal is displayed.
+    // The cached dataset summary can predate the list the person actually reviews.
+    await page.route(`**/api/orgs/${org}/datasets/${DS}`, async (route) => {
+      const response = await route.fetch();
+      const summary = (await response.json()) as DatasetSummary;
+      await route.fulfill({ response, json: { ...summary, active_config_version: 91 } });
+    });
+    // Finish mapping the file while the published source priorities are still in flight.
     const sourcesPath = `/api/orgs/${org}/datasets/${DS}/sources`;
     let releaseSources!: () => void;
-    const mappingStarted = new Promise<void>((resolve) => {
+    const holdSources = new Promise<void>((resolve) => {
       releaseSources = resolve;
     });
     await page.route(`**${sourcesPath}`, async (route) => {
-      await mappingStarted;
+      await holdSources;
       await route.continue();
     });
-    await page.route(`**${sourcesPath}/mapping`, async (route) => {
-      const sources = page.waitForResponse(`**${sourcesPath}`);
-      releaseSources();
-      const response = await sources;
-      await response.finished();
-      await route.continue();
+    const configReads: string[] = [];
+    page.on("request", (request) => {
+      if (new URL(request.url()).pathname === `/api/orgs/${org}/datasets/${DS}/config`) {
+        configReads.push(request.url());
+      }
     });
     const sourceName = `erp_draft_${testInfo.project.name.replaceAll("-", "_")}`;
-    await walkToReview(page, org, sourceName);
-    const postedDraft = page.waitForRequest(
-      (request) =>
-        request.method() === "POST" &&
-        request.url().endsWith(`/api/orgs/${org}/datasets/${DS}/config/versions`),
+    await Promise.all([
+      walkToReview(page, org, sourceName),
+      (async () => {
+        try {
+          await expect(page.getByTestId("wizard-priority")).toBeVisible();
+          await expect(page.getByTestId("wizard-priority")).toHaveValue("");
+          await expect(page.getByTestId("wizard-next")).toBeDisabled();
+        } finally {
+          releaseSources();
+        }
+      })(),
+    ]);
+    const postedDraft = page.waitForResponse(
+      (response) =>
+        response.request().method() === "POST" &&
+        response.url().endsWith(`/api/orgs/${org}/datasets/${DS}/sources/drafts`),
     );
     await page.getByTestId("wizard-commit").click();
-    const { yaml } = (await postedDraft).postDataJSON() as { yaml: string };
-    const config = parse(yaml) as { sources: Record<string, { columns: Record<string, string> }> };
+    const response = await postedDraft;
+    expect(response.ok()).toBe(true);
+    const command = response.request().postDataJSON() as components["schemas"]["SourceDraftIn"];
+    expect(command).toMatchObject({ name: sourceName, base_version: expect.any(Number) });
+    expect(command).not.toHaveProperty("yaml");
+    const published = await page.request.get(sourcesPath);
+    expect(published.ok()).toBe(true);
+    const sources = (await published.json()) as components["schemas"]["ConfiguredSources"];
+    expect(command.base_version).toBe(sources.config_version);
+    expect(command.priority_rank).toBe(sources.next_priority_rank);
+    const attributes = command.mappings.map((mapping) => mapping.attribute);
+    const { version } = (await response.json()) as components["schemas"]["ConfigDraftCreated"];
+    const saved = await page.request.get(
+      `/api/orgs/${org}/datasets/${DS}/config/versions/${String(version)}`,
+    );
+    expect(saved.ok()).toBe(true);
+    const { yaml } = (await saved.json()) as { yaml: string };
+    const config = parse(yaml) as {
+      sources: Record<string, { columns: Record<string, string> }>;
+    };
+    expect(Object.keys(config.sources[sourceName]?.columns ?? {})).toEqual(attributes);
     // Ingest hashes the mapped values in their YAML declaration order.
-    expect(Object.keys(config.sources[sourceName]?.columns ?? {})).toEqual([
+    expect(attributes).toEqual([
       "given_name",
       "family_name",
       "email",
@@ -635,23 +672,26 @@ test.describe("new-source wizard", () => {
     ]);
     await expect(page.getByTestId("wizard-done")).toContainText("draft saved for review");
     await expect(page.getByTestId("wizard-done")).toContainText("Settings → Config");
+    expect(configReads).toEqual([]);
   });
 
-  test("neither action is offered before the base config lands", async ({
+  test("neither action is offered for a dataset without an active config", async ({
     page,
     isMobile,
   }, testInfo) => {
     test.skip(isMobile, "identical gating; keep the matrix lean");
     const org = wizardOrg(testInfo.project.name);
     await login(page, USERS.admin);
-    // The new source block is *appended* to the active config, so until that
-    // read lands there is nothing to build a draft from. Both buttons used to
-    // be live anyway and `activate()` returned silently, leaving the panel
-    // spinning on "Create draft" with no error and no request ever sent —
-    // which `grow-your-data.spec.ts` only ever saw as a 120s `waitForURL`
-    // timeout, two phases away from the real stall.
-    await page.route(`**/api/orgs/${org}/datasets/${DS}/config`, (route) =>
-      route.fulfill({ status: 500, json: { code: "internal", message: "config read failed" } }),
+    await page.route(`**/api/orgs/${org}/datasets/${DS}`, async (route) => {
+      const response = await route.fetch();
+      const dataset = (await response.json()) as DatasetSummary;
+      await route.fulfill({
+        response,
+        json: { ...dataset, active_config_version: null },
+      });
+    });
+    await page.route(`**/api/orgs/${org}/datasets/${DS}/sources`, (route) =>
+      route.fulfill({ status: 404, json: { code: "not_found", message: "no published config" } }),
     );
     await walkToReview(page, org, `erp_gate_${testInfo.project.name.replaceAll("-", "_")}`);
 
@@ -659,13 +699,13 @@ test.describe("new-source wizard", () => {
     await expect(page.getByTestId("wizard-commit")).toBeDisabled();
     // Disabled silently is the same sin one step earlier, so it says why.
     await expect(page.getByTestId("wizard-blocked-reason")).toContainText(
-      "could not be read, so there is no base to add this source to",
+      "Publish a configuration and select the file again",
     );
   });
 
   test("a failed sample upload names both recovery paths", async ({ page, isMobile }, testInfo) => {
     test.skip(isMobile, "identical error surface; keep the matrix lean");
-    const org = wizardOrg(testInfo.project.name);
+    const org = "source-upload-dev";
     await login(page, USERS.admin);
     // Draft and publish go through; the upload is the hop that fails.
     await page.route(`**/api/orgs/${org}/datasets/${DS}/imports*`, (route) =>
@@ -674,7 +714,11 @@ test.describe("new-source wizard", () => {
         json: { code: "validation", message: "the drop dir rejected the delivery" },
       }),
     );
-    await walkToReview(page, org, `erp_fail_${testInfo.project.name.replaceAll("-", "_")}`);
+    await walkToReview(
+      page,
+      org,
+      `erp_fail_${String(testInfo.retry)}_${String(testInfo.repeatEachIndex)}`,
+    );
 
     await page.getByTestId("wizard-activate-run").click();
 

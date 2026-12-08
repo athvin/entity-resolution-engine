@@ -106,6 +106,7 @@ erDiagram
         varchar state "in {draft, published}"
         varchar tier
         varchar created_by
+        varchar source_draft_fingerprint
         timestamp created_at
         timestamp published_at
         timestamp updated_at

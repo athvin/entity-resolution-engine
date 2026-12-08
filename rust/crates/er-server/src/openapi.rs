@@ -144,9 +144,12 @@ pub struct ApiDoc;
     crate::ConfigVersionView,
     crate::ConfigVersionItem,
     crate::ConfigDraftCreated,
+    crate::SourceColumnMapping,
+    crate::SourceDraftIn,
+    crate::ConfiguredSource,
+    crate::ConfiguredSources,
     crate::ConfigValidation,
     crate::SourceFinding,
-    crate::SourceColumnMapping,
     crate::SourceMappingProposal,
     crate::SurvivorshipPreview,
     crate::SurvivorshipPreviewEntity,
@@ -786,6 +789,28 @@ mod tests {
             ["2XX"]["content"]["application/vnd.apache.arrow.stream"]["schema"]["x-er-arrow-rows"]
             ["oneOf"];
         assert_eq!(rows.as_array().map(Vec::len), Some(2), "{rows}");
+    }
+
+    #[test]
+    fn customer_source_draft_documents_ordered_columns_and_rejections() {
+        let doc: serde_json::Value = serde_json::from_str(&openapi_json(Audience::Public)).unwrap();
+        let operation = &doc["paths"]["/v1/orgs/{org}/datasets/{ds}/source-drafts"]["post"];
+        assert_eq!(
+            operation["security"],
+            serde_json::json!([{ "bearerAuth": ["admin"] }])
+        );
+        let mappings = &doc["components"]["schemas"]["SourceDraftIn"]["properties"]["mappings"];
+        assert_eq!(mappings["type"], "array");
+        assert_eq!(
+            mappings["items"]["$ref"],
+            "#/components/schemas/SourceColumnMapping"
+        );
+        for status in ["401", "403", "404", "409", "422"] {
+            assert!(
+                operation["responses"][status].is_object(),
+                "missing {status}"
+            );
+        }
     }
 
     /// Every AI operation is in the PUBLIC contract (#1618), callable with a

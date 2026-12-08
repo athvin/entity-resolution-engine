@@ -595,6 +595,7 @@ $er$;"#,
   state text NOT NULL DEFAULT 'draft' CHECK (state IN ('draft', 'published')),
   tier text,
   created_by text NOT NULL,
+  source_draft_fingerprint text,
   created_at timestamptz NOT NULL DEFAULT now(),
   published_at timestamptz,
   updated_at timestamptz NOT NULL DEFAULT now(),
@@ -602,6 +603,7 @@ $er$;"#,
   UNIQUE (dataset_id, version)
 );
 CREATE INDEX IF NOT EXISTS config_versions_dataset ON public.config_versions (dataset_id, version);
+CREATE UNIQUE INDEX IF NOT EXISTS config_versions_source_draft_fingerprint ON public.config_versions (dataset_id, source_draft_fingerprint) WHERE source_draft_fingerprint IS NOT NULL;
 DO $er$
 DECLARE added name;
 BEGIN

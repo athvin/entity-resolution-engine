@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ulid } from "ulidx";
 
 import { bffFetch } from "@/lib/api/client";
+import type { components } from "@/lib/api/schema";
 import { queryKeys } from "./keys";
 
 export interface ScheduleRow {
@@ -21,15 +22,7 @@ export interface ScheduleRow {
   params: Record<string, unknown>;
 }
 
-export interface SourceInfo {
-  name: string;
-  priority_rank: number | null;
-}
-
-export interface SourcesPayload {
-  config_version: number;
-  sources: SourceInfo[];
-}
+type SourcesPayload = components["schemas"]["ConfiguredSources"];
 
 export function useSchedules(org: string, ds: string) {
   return useQuery({

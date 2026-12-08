@@ -1,0 +1,7 @@
+kind: statement
+operation: read
+mode: partial
+description: "Check the active version and serialize source draft requests with changes to the dataset’s active version."
+params:
+  - { name: id, type: varchar }
+returns: entity
