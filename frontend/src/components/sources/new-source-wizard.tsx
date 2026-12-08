@@ -25,7 +25,7 @@ import { queryKeys } from "@/lib/query/keys";
 import { addSourceBlock } from "@/lib/domain/config";
 import {
   canonicalAttributes,
-  parseCsv,
+  readCsvSample,
   profileRows,
   type CanonicalAttribute,
   type ColumnProfile,
@@ -342,9 +342,9 @@ export function NewSourceWizard({ org }: { org: string }) {
   async function onFile(file: File, chosen: number) {
     setError(null);
     setReadingHeader(true);
-    let text: string;
+    let sampled: string[][] | null;
     try {
-      text = await file.text();
+      sampled = await readCsvSample(file, () => chosen === selection.current);
     } catch {
       if (chosen === selection.current) {
         setReadingHeader(false);
@@ -352,8 +352,7 @@ export function NewSourceWizard({ org }: { org: string }) {
       }
       return;
     }
-    if (chosen !== selection.current) return;
-    const sampled = parseCsv(text);
+    if (sampled === null || chosen !== selection.current) return;
     const { columns, rowCount } = profileRows(sampled);
     if (columns.length === 0) {
       setReadingHeader(false);
