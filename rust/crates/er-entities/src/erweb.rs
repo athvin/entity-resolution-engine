@@ -3,18 +3,18 @@ pub mod audit {
 
     pub mod create {
         //! @generated query functions for this entity + operation.
-        /// Record the verified session and actor in the transaction changing the roster.
-        pub async fn member_event(
+        /// Record the verified session and actor in the transaction changing web account state.
+        pub async fn web_event(
             client: &impl ::tokio_postgres::GenericClient,
             id: &str,
             user_id: &str,
-            acting_org: &str,
+            acting_org: Option<&str>,
             acting_role: &str,
             impersonating: bool,
             action: &str,
             detail: &::serde_json::Value,
             trace_id: Option<&str>,
-            session_id: &str,
+            session_id: Option<&str>,
         ) -> ::std::result::Result<u64, ::tokio_postgres::Error> {
             const SQL: &str = "INSERT INTO erweb.audit (id, user_id, acting_org, acting_role, impersonating, action, detail, trace_id, session_id)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
@@ -23,7 +23,7 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
                 ::er_span::Store::Control,
                 "audit",
                 "create",
-                "member_event",
+                "web_event",
                 "audit",
                 SQL,
             );
@@ -242,10 +242,209 @@ WHERE org = $2 AND user_id = $3
         }
     }
 }
+pub mod orgs_registry {
+
+    pub mod read {
+        //! @generated query functions for this entity + operation.
+        /// Find the first registered workspace for an administrator without membership.
+        #[derive(Debug, Clone, PartialEq, ::serde::Serialize)]
+        pub struct FirstRegisteredRow {
+            pub org: String,
+        }
+
+        pub async fn first_registered(
+            client: &impl ::tokio_postgres::GenericClient,
+        ) -> ::std::result::Result<Vec<FirstRegisteredRow>, ::tokio_postgres::Error> {
+            const SQL: &str =
+                "SELECT org FROM erweb.orgs_registry ORDER BY registered_at, org LIMIT 1
+";
+            let __span = ::er_span::sql_span(
+                ::er_span::Store::Control,
+                "orgs_registry",
+                "read",
+                "first_registered",
+                "orgs_registry",
+                SQL,
+            );
+            let __result = ::er_span::instrument(&__span, client.query(SQL, &[])).await;
+            let __entered = __span.enter();
+            let rows = ::er_span::check(&__span, __result)?;
+            ::er_span::rows(&__span, rows.len() as u64);
+            let decoded = rows
+                .iter()
+                .map(|row| {
+                    Ok(FirstRegisteredRow {
+                        org: row.try_get("org")?,
+                    })
+                })
+                .collect();
+            ::er_span::check(&__span, decoded)
+        }
+    }
+}
+pub mod password_resets {
+
+    pub mod create {
+        //! @generated query functions for this entity + operation.
+        /// Create a recovery link only when the locked account is past its one-minute cooldown.
+        pub async fn request(
+            client: &impl ::tokio_postgres::GenericClient,
+            id: &str,
+            user_id: &str,
+            token_hash: &str,
+        ) -> ::std::result::Result<u64, ::tokio_postgres::Error> {
+            const SQL: &str = "INSERT INTO erweb.password_resets (id, user_id, token_hash, expires_at, created_at)
+SELECT CAST($1 AS text), CAST($2 AS text), CAST($3 AS text), clock_timestamp() + interval '1 hour', clock_timestamp()
+WHERE NOT EXISTS (
+    SELECT 1 FROM erweb.password_resets WHERE user_id = $2
+      AND created_at >= clock_timestamp() - interval '1 minute'
+)
+";
+            let __span = ::er_span::sql_span(
+                ::er_span::Store::Control,
+                "password_resets",
+                "create",
+                "request",
+                "password_resets",
+                SQL,
+            );
+            let __result =
+                ::er_span::instrument(&__span, client.execute(SQL, &[&id, &user_id, &token_hash]))
+                    .await;
+            let __entered = __span.enter();
+            let __n = ::er_span::check(&__span, __result)?;
+            ::er_span::rows(&__span, __n);
+            Ok(__n)
+        }
+    }
+
+    pub mod read {
+        //! @generated query functions for this entity + operation.
+        /// Resolve the account for an unconsumed recovery credential.
+        #[derive(Debug, Clone, PartialEq, ::serde::Serialize)]
+        pub struct ActiveRow {
+            pub user_id: String,
+        }
+
+        pub async fn active(
+            client: &impl ::tokio_postgres::GenericClient,
+            token_hash: &str,
+        ) -> ::std::result::Result<Vec<ActiveRow>, ::tokio_postgres::Error> {
+            const SQL: &str = "SELECT user_id FROM erweb.password_resets
+WHERE token_hash = $1 AND used_at IS NULL AND expires_at > now()
+";
+            let __span = ::er_span::sql_span(
+                ::er_span::Store::Control,
+                "password_resets",
+                "read",
+                "active",
+                "password_resets",
+                SQL,
+            );
+            let __result = ::er_span::instrument(&__span, client.query(SQL, &[&token_hash])).await;
+            let __entered = __span.enter();
+            let rows = ::er_span::check(&__span, __result)?;
+            ::er_span::rows(&__span, rows.len() as u64);
+            let decoded = rows
+                .iter()
+                .map(|row| {
+                    Ok(ActiveRow {
+                        user_id: row.try_get("user_id")?,
+                    })
+                })
+                .collect();
+            ::er_span::check(&__span, decoded)
+        }
+    }
+
+    pub mod update {
+        //! @generated query functions for this entity + operation.
+        /// Spend one unexpired recovery credential in the transaction changing the password.
+        pub async fn consume(
+            client: &impl ::tokio_postgres::GenericClient,
+            token_hash: &str,
+            user_id: &str,
+        ) -> ::std::result::Result<u64, ::tokio_postgres::Error> {
+            const SQL: &str = "UPDATE erweb.password_resets SET used_at = clock_timestamp()
+WHERE token_hash = $1 AND user_id = $2 AND used_at IS NULL AND expires_at > clock_timestamp()
+";
+            let __span = ::er_span::sql_span(
+                ::er_span::Store::Control,
+                "password_resets",
+                "update",
+                "consume",
+                "password_resets",
+                SQL,
+            );
+            let __result =
+                ::er_span::instrument(&__span, client.execute(SQL, &[&token_hash, &user_id])).await;
+            let __entered = __span.enter();
+            let __n = ::er_span::check(&__span, __result)?;
+            ::er_span::rows(&__span, __n);
+            Ok(__n)
+        }
+    }
+}
 pub mod sessions {
+
+    pub mod create {
+        //! @generated query functions for this entity + operation.
+        /// Issue an ordinary browser session for a verified password.
+        pub async fn password_login(
+            client: &impl ::tokio_postgres::GenericClient,
+            id: &str,
+            user_id: &str,
+            token_hash: &str,
+        ) -> ::std::result::Result<u64, ::tokio_postgres::Error> {
+            const SQL: &str = "INSERT INTO erweb.sessions (id, user_id, token_hash, expires_at, last_seen_at, absolute_expiry)
+VALUES ($1, $2, $3, clock_timestamp() + interval '720 hours', clock_timestamp(), FALSE)
+";
+            let __span = ::er_span::sql_span(
+                ::er_span::Store::Control,
+                "sessions",
+                "create",
+                "password_login",
+                "sessions",
+                SQL,
+            );
+            let __result =
+                ::er_span::instrument(&__span, client.execute(SQL, &[&id, &user_id, &token_hash]))
+                    .await;
+            let __entered = __span.enter();
+            let __n = ::er_span::check(&__span, __result)?;
+            ::er_span::rows(&__span, __n);
+            Ok(__n)
+        }
+    }
 
     pub mod delete {
         //! @generated query functions for this entity + operation.
+        /// Revoke account sessions after changing a password, optionally preserving the current one.
+        pub async fn for_password(
+            client: &impl ::tokio_postgres::GenericClient,
+            user_id: &str,
+            keep_session_id: Option<&str>,
+        ) -> ::std::result::Result<u64, ::tokio_postgres::Error> {
+            const SQL: &str = "DELETE FROM erweb.sessions WHERE user_id = $1
+  AND id IS DISTINCT FROM CAST($2 AS text)
+";
+            let __span = ::er_span::sql_span(
+                ::er_span::Store::Control,
+                "sessions",
+                "delete",
+                "for_password",
+                "sessions",
+                SQL,
+            );
+            let __result =
+                ::er_span::instrument(&__span, client.execute(SQL, &[&user_id, &keep_session_id]))
+                    .await;
+            let __entered = __span.enter();
+            let __n = ::er_span::check(&__span, __result)?;
+            ::er_span::rows(&__span, __n);
+            Ok(__n)
+        }
+
         /// Revoke the caller's opaque session token, including when the account is disabled.
         pub async fn revoke(
             client: &impl ::tokio_postgres::GenericClient,
@@ -372,6 +571,124 @@ WHERE s.id = due.id
             );
             let __result =
                 ::er_span::instrument(&__span, client.execute(SQL, &[&token_hash])).await;
+            let __entered = __span.enter();
+            let __n = ::er_span::check(&__span, __result)?;
+            ::er_span::rows(&__span, __n);
+            Ok(__n)
+        }
+    }
+}
+pub mod users {
+
+    pub mod read {
+        //! @generated query functions for this entity + operation.
+        /// Lock and recheck the current credential before changing account access.
+        #[derive(Debug, Clone, PartialEq, ::serde::Serialize)]
+        pub struct LockPasswordRow {
+            pub id: String,
+            pub password_hash: Option<String>,
+            pub disabled: bool,
+            pub super_admin: bool,
+        }
+
+        pub async fn lock_password(
+            client: &impl ::tokio_postgres::GenericClient,
+            user_id: &str,
+        ) -> ::std::result::Result<Vec<LockPasswordRow>, ::tokio_postgres::Error> {
+            const SQL: &str = "SELECT id, password_hash, disabled_at IS NOT NULL AS disabled,
+       is_super_admin AND super_admin_source IS DISTINCT FROM 'google_domain' AS super_admin
+FROM erweb.users
+WHERE id = $1
+FOR UPDATE
+";
+            let __span = ::er_span::sql_span(
+                ::er_span::Store::Control,
+                "users",
+                "read",
+                "lock_password",
+                "users",
+                SQL,
+            );
+            let __result = ::er_span::instrument(&__span, client.query(SQL, &[&user_id])).await;
+            let __entered = __span.enter();
+            let rows = ::er_span::check(&__span, __result)?;
+            ::er_span::rows(&__span, rows.len() as u64);
+            let decoded = rows
+                .iter()
+                .map(|row| {
+                    Ok(LockPasswordRow {
+                        id: row.try_get("id")?,
+                        password_hash: row.try_get("password_hash")?,
+                        disabled: row.try_get("disabled")?,
+                        super_admin: row.try_get("super_admin")?,
+                    })
+                })
+                .collect();
+            ::er_span::check(&__span, decoded)
+        }
+
+        /// Read the credential for a password sign-in.
+        #[derive(Debug, Clone, PartialEq, ::serde::Serialize)]
+        pub struct PasswordByEmailRow {
+            pub id: String,
+            pub password_hash: Option<String>,
+            pub disabled: bool,
+        }
+
+        pub async fn password_by_email(
+            client: &impl ::tokio_postgres::GenericClient,
+            email: &str,
+        ) -> ::std::result::Result<Vec<PasswordByEmailRow>, ::tokio_postgres::Error> {
+            const SQL: &str = "SELECT id, password_hash, disabled_at IS NOT NULL AS disabled
+FROM erweb.users WHERE email = $1
+";
+            let __span = ::er_span::sql_span(
+                ::er_span::Store::Control,
+                "users",
+                "read",
+                "password_by_email",
+                "users",
+                SQL,
+            );
+            let __result = ::er_span::instrument(&__span, client.query(SQL, &[&email])).await;
+            let __entered = __span.enter();
+            let rows = ::er_span::check(&__span, __result)?;
+            ::er_span::rows(&__span, rows.len() as u64);
+            let decoded = rows
+                .iter()
+                .map(|row| {
+                    Ok(PasswordByEmailRow {
+                        id: row.try_get("id")?,
+                        password_hash: row.try_get("password_hash")?,
+                        disabled: row.try_get("disabled")?,
+                    })
+                })
+                .collect();
+            ::er_span::check(&__span, decoded)
+        }
+    }
+
+    pub mod update {
+        //! @generated query functions for this entity + operation.
+        /// Replace the verifier of the locked account.
+        pub async fn password(
+            client: &impl ::tokio_postgres::GenericClient,
+            password_hash: &str,
+            user_id: &str,
+        ) -> ::std::result::Result<u64, ::tokio_postgres::Error> {
+            const SQL: &str = "UPDATE erweb.users SET password_hash = $1 WHERE id = $2
+";
+            let __span = ::er_span::sql_span(
+                ::er_span::Store::Control,
+                "users",
+                "update",
+                "password",
+                "users",
+                SQL,
+            );
+            let __result =
+                ::er_span::instrument(&__span, client.execute(SQL, &[&password_hash, &user_id]))
+                    .await;
             let __entered = __span.enter();
             let __n = ::er_span::check(&__span, __result)?;
             ::er_span::rows(&__span, __n);

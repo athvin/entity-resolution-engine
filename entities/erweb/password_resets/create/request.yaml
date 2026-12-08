@@ -1,0 +1,9 @@
+kind: statement
+operation: create
+mode: partial
+description: "Create a recovery link only when the locked account is past its one-minute cooldown."
+params:
+  - { name: id, type: varchar }
+  - { name: user_id, type: varchar }
+  - { name: token_hash, type: varchar }
+returns: none

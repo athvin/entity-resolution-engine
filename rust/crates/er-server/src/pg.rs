@@ -705,6 +705,15 @@ pub fn hash_secret(secret: &str) -> String {
     hex::encode(digest)
 }
 
+/// Generate random bytes and encode them as an unpadded URL-safe credential.
+pub(crate) fn random_token(bytes: usize) -> String {
+    use base64::Engine as _;
+    use rand::Rng;
+    let mut buf = vec![0u8; bytes];
+    rand::rng().fill_bytes(&mut buf);
+    base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(buf)
+}
+
 /// Mint an API key for an org (`auth.py` `issue_key`): a lowercased-ULID
 /// `key_id`, a random url-safe `secret`, and the plaintext token
 /// `erk_{key_id}_{secret}` returned to the caller ONCE. Only the SHA-256 hash of
