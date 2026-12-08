@@ -64,10 +64,12 @@ What follows from it:
 - Browser traffic enters the BFF on port 3000. The customer API can also
   enter its own Rust listener on port 8001. Both use the same control-plane
   operations. Port 8000 stays private.
-- A release stages `color.<colour>.customerApi` on the inactive pod. The
-  platform deploy discovers `er-prod-customer-api` after Terraform creates
-  it, checks the preview listener, verifies ALB target health and drains the
-  old group. `customer_api_traffic_percent` sets the share of requests to
+- Dev and prod enable `color.<colour>.customerApi` on the inactive pod and
+  check readiness through its preview Service. After cutover, the dev probe
+  reads its seeded dataset through the live customer Service with its tenant key.
+  In prod the deploy discovers `er-prod-customer-api` after Terraform creates
+  it, verifies ALB target health and drains the old group.
+  `customer_api_traffic_percent` sets the share of requests to
   `api.dupezero.com/v1/*` sent to Rust. Its initial value of zero keeps the
   existing gateway serving while the new path is exercised. Restore zero to
   route customer calls through the web gateway during this migration.

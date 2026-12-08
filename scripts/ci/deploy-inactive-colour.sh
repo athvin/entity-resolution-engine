@@ -46,6 +46,7 @@ args=(
 	--set "efs.accessPointId=$AP"
 	--set "color.active=$LIVE"
 	--set "color.$TARGET.replicas=1"
+	--set "color.$TARGET.customerApi=true"
 	--set "color.$TARGET.api.digest=$NEW_API"
 	--set "color.$TARGET.web.digest=$NEW_WEB"
 )
@@ -61,7 +62,7 @@ if [ -n "${TARGET_GROUP_ARN:-}" ]; then
 	args+=(--set "edge.targetGroupArn=$TARGET_GROUP_ARN")
 fi
 if [ -n "${CUSTOMER_TARGET_GROUP_ARN:-}" ]; then
-	args+=(--set "edge.customerTargetGroupArn=$CUSTOMER_TARGET_GROUP_ARN" --set "color.$TARGET.customerApi=true")
+	args+=(--set "edge.customerTargetGroupArn=$CUSTOMER_TARGET_GROUP_ARN")
 fi
 if [ "$FIRST" != "true" ]; then
 	# Pin the live colour to what it is ALREADY serving. Without this the

@@ -79,6 +79,7 @@ class Cutover:
             'developer': self.namespace, 'images.api.digest': e['NEW_API'],
             'images.web.digest': e['NEW_WEB'], 'efs.fileSystemId': e['FS'],
             'efs.accessPointId': e['AP'], 'color.active': active,
+            f'color.{self.target}.customerApi': 'true',
             f'color.{self.target}.replicas': '1', f'color.{self.live}.replicas': '1',
             f'color.{self.target}.api.digest': e['NEW_API'],
             f'color.{self.target}.web.digest': e['NEW_WEB'],
@@ -95,7 +96,6 @@ class Cutover:
             values['edge.targetGroupArn'] = self.group
         if self.customer_group:
             values['edge.customerTargetGroupArn'] = self.customer_group
-            values[f'color.{self.target}.customerApi'] = 'true'
         if self.live_customer:
             values[f'color.{self.live}.customerApi'] = 'true'
         # Every value deploy-inactive-colour.sh sets must be set again here:

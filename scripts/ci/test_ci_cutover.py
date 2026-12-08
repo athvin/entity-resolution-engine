@@ -165,6 +165,15 @@ class CutoverTests(unittest.TestCase):
                                'PUBLIC_CUSTOMER_PROBE_URL': 'https://api.test.invalid/v1/orgs/probe/usage',
                                **extra})
 
+    def test_dev_listener_survives_the_flip_without_an_edge_target_group(self):
+        gate = self.dev_gate(LIVE_CUSTOMER='true')
+        with patch.object(cutover, 'command', return_value='ok') as run:
+            gate.upgrade('green')
+        args = run.call_args.args[0]
+        self.assertIn('color.green.customerApi=true', args)
+        self.assertIn('color.blue.customerApi=true', args)
+        self.assertFalse(any(arg.startswith('edge.customerTargetGroupArn=') for arg in args))
+
     def test_first_customer_rollout_requires_new_rust_listener_and_preserves_old_web_target(self):
         gate = self.customer_gate()
         def states(group, port):
