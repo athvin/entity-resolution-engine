@@ -146,6 +146,7 @@ pub struct ApiDoc;
     crate::ConfigDraftCreated,
     crate::ConfigValidation,
     crate::SourceFinding,
+    crate::SourceMappingProposal,
     crate::SurvivorshipPreview,
     crate::SurvivorshipPreviewEntity,
     crate::SurvivorshipPreviewField,

@@ -291,6 +291,62 @@ fn mapping_of(body: &Value) -> Vec<(String, String)> {
     pairs
 }
 
+/// Exercise the published customer operation with AI configured for this org.
+async fn check_header_proposal(router: &axum::Router, customer: &axum::Router, steward: &str) {
+    let uri = "/v1/orgs/acme/datasets/accts/source-mapping";
+    let names = json!({"columns":["source_id","Company","Website","first_name","updated_at"]});
+    let request = |uri: &str, body: &Value, auth: &str| {
+        let mut req = op("POST", uri, body);
+        req.headers_mut()
+            .insert(header::AUTHORIZATION, auth.parse().unwrap());
+        req
+    };
+    let (status, proposal) = call(customer, request(uri, &names, steward)).await;
+    assert_eq!(status, StatusCode::OK, "{proposal}");
+    assert_eq!(
+        proposal,
+        json!({
+            "entity_type":"account",
+            "record_id_column":"source_id",
+            "updated_at_column":"updated_at",
+            "columns":{"company_name":"Company","domain":"Website"}
+        })
+    );
+    let (status, internal) = call(router, op("POST", uri, &names)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(internal, proposal);
+    for invalid in [
+        json!({"columns":[]}),
+        json!({"columns":[" "]}),
+        json!({"columns":["id"],"rows":[["1"]]}),
+    ] {
+        assert_eq!(
+            call(customer, request(uri, &invalid, steward)).await.0,
+            StatusCode::UNPROCESSABLE_ENTITY
+        );
+    }
+    for path in [
+        uri.replace("acme", "other"),
+        uri.replace("accts", "missing"),
+    ] {
+        assert_eq!(
+            call(customer, request(&path, &names, steward)).await.0,
+            StatusCode::NOT_FOUND
+        );
+    }
+    let (status, viewer) = call(
+        router,
+        op("POST", "/v1/orgs/acme/api-keys", &json!({"role":"viewer"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let auth = format!("Bearer {}", viewer["key"].as_str().unwrap());
+    assert_eq!(
+        call(customer, request(uri, &names, &auth)).await.0,
+        StatusCode::FORBIDDEN
+    );
+}
+
 async fn purpose_check(client: &tokio_postgres::Client) -> String {
     client
         .query_one(
@@ -579,6 +635,8 @@ async fn source_analysis_proposes_key_mapping_and_grain_from_statistics_and_shap
         request
     };
     let before = seen.lock().unwrap().keys.len();
+    check_header_proposal(&router, &customer, &bearer).await;
+    assert_eq!(seen.lock().unwrap().keys.len(), before);
     let (status, missing) = call(&customer, direct()).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(missing["ai_status"], "no_key");

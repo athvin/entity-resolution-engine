@@ -33,16 +33,18 @@ test.describe("account entity type", () => {
   test("the new-source wizard maps onto the account canonical attributes", async ({ page }) => {
     await login(page, USERS.admin);
 
-    // Wait for the active config to load before uploading: the wizard reads the
-    // entity type from it, and the auto-suggested mapping must run with account
-    // hints (not the person default it shows before the config resolves).
-    const configLoaded = page.waitForResponse(
-      (response) =>
-        response.url().includes(`/api/orgs/${ACCOUNT_ORG}/datasets/${DS}/config`) && response.ok(),
+    // The config client defaults to person while it loads. Reproduce that
+    // vocabulary even after the read lands, so timing cannot hide a wrong proposal.
+    await page.route(`**/api/orgs/${ACCOUNT_ORG}/datasets/${DS}/config`, (route) =>
+      route.fulfill({ json: { yaml: "entity_type: person\n" } }),
     );
+    const analysisRequests: string[] = [];
+    page.on("request", (request) => {
+      if (request.url().endsWith("/sources/analysis")) analysisRequests.push(request.url());
+    });
     await page.goto(`/${ACCOUNT_ORG}/${DS}/sources/new`);
-    await configLoaded;
     await expect(page.getByTestId("new-source-wizard")).toBeVisible();
+    const proposal = page.waitForRequest((request) => request.url().endsWith("/sources/mapping"));
 
     await page.getByTestId("wizard-file").setInputFiles({
       name: "vendor_accounts.csv",
@@ -54,6 +56,19 @@ test.describe("account entity type", () => {
       ),
     });
 
+    expect((await proposal).postDataJSON()).toEqual({
+      columns: [
+        "crm_id",
+        "company",
+        "website",
+        "phone",
+        "street",
+        "city",
+        "state",
+        "zip",
+        "last_modified",
+      ],
+    });
     // Step 2 (Profile) → Map.
     await expect(page.getByTestId("wizard-profile")).toContainText("2 sample rows, 9 columns");
     await page.getByTestId("wizard-next").click();
@@ -68,5 +83,57 @@ test.describe("account entity type", () => {
     await expect(page.getByTestId("map-domain")).toHaveValue("website");
     await expect(page.getByTestId("map-addr_street")).toHaveValue("street");
     await expect(page.getByTestId("map-addr_postal")).toHaveValue("zip");
+    expect(analysisRequests).toEqual([]);
+  });
+
+  test("a replacement file can be mapped by hand when suggestions are unavailable", async ({
+    page,
+  }) => {
+    await login(page, USERS.admin);
+    await page.goto(`/${ACCOUNT_ORG}/${DS}/sources/new`);
+    let releaseFirst!: () => void;
+    const resume = new Promise<void>((resolve) => {
+      releaseFirst = resolve;
+    });
+    await page.route("**/sources/mapping", async (route) => {
+      if (route.request().postDataJSON().columns[0] === "old_id") {
+        await resume;
+        await route.fulfill({
+          json: {
+            entity_type: "account",
+            record_id_column: "old_id",
+            updated_at_column: null,
+            columns: { company_name: "old_company" },
+          },
+        });
+      } else {
+        await route.fulfill({ status: 503, json: { detail: "unavailable" } });
+      }
+    });
+    const file = page.getByTestId("wizard-file");
+    const first = page.waitForRequest((req) => req.url().endsWith("/sources/mapping"));
+    await file.setInputFiles({
+      name: "old.csv",
+      mimeType: "text/csv",
+      buffer: Buffer.from("old_id,old_company\n1,Old\n"),
+    });
+    await first;
+    await file.setInputFiles({
+      name: "new.csv",
+      mimeType: "text/csv",
+      buffer: Buffer.from("new_id,new_company\n2,New\n"),
+    });
+    await expect(page.getByTestId("wizard-profile")).toContainText("new.csv");
+    await expect(page.getByText(/can still map this file by hand/)).toBeVisible();
+    const oldResponse = page.waitForResponse(
+      (r) => r.url().endsWith("/sources/mapping") && r.status() === 200,
+    );
+    releaseFirst();
+    await oldResponse;
+    await page.getByTestId("wizard-next").click();
+    const company = page.getByTestId("map-company_name");
+    await expect(company).toHaveValue("");
+    await company.selectOption("new_company");
+    await expect(company).toHaveValue("new_company");
   });
 });

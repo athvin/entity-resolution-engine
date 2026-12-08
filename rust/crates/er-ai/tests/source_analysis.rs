@@ -3,7 +3,7 @@ use std::time::Duration;
 use er_ai::anthropic::{Client, Config, Effort};
 use er_ai::source_analysis::{
     Abstention, ColumnStats, GrainWarning, Outcome, SourceProfile, analyse, baseline,
-    parse_analysis, request, shape_of,
+    canonical_attributes, header_mapping, parse_analysis, request, shape_of,
 };
 use serde_json::json;
 
@@ -413,5 +413,111 @@ fn in_a_small_file_uniqueness_alone_does_not_make_a_key() {
     assert_eq!(
         keys,
         vec![("acct_ref".to_string(), 0.9), ("batch".to_string(), 0.5)]
+    );
+}
+
+#[test]
+fn header_proposal_preserves_aliases_and_handles_collisions() {
+    let headers = "erp_ID,fname,lname,E-mail Address,zip,last modified,   ,phone,phone,unknown"
+        .split(',')
+        .map(str::to_owned)
+        .collect::<Vec<_>>();
+    let proposal = header_mapping("person", &headers);
+    assert_eq!(proposal.record_id, Some("erp_ID"));
+    assert_eq!(proposal.updated_at, Some("last modified"));
+    assert_eq!(
+        proposal.mapping,
+        [
+            ("given_name", "fname"),
+            ("family_name", "lname"),
+            ("email", "E-mail Address"),
+            ("addr_postal", "zip")
+        ]
+    );
+    let headers = "ID,ID,Phone_ID,phone,email_phone,city,zip"
+        .split(',')
+        .map(str::to_owned)
+        .collect::<Vec<_>>();
+    let proposal = header_mapping("person", &headers);
+    assert_eq!(proposal.record_id, Some("Phone_ID"));
+    assert_eq!(proposal.updated_at, None);
+    assert_eq!(
+        proposal.mapping,
+        [
+            ("email", "email_phone"),
+            ("phone", "phone"),
+            ("addr_city", "city"),
+            ("addr_postal", "zip")
+        ]
+    );
+}
+
+#[test]
+fn account_and_person_tour_files_open_fully_mapped() {
+    for (kind, file) in [
+        (
+            "person",
+            include_str!("../../../../frontend/public/samples/meridian-sample-person.csv"),
+        ),
+        (
+            "account",
+            include_str!("../../../../frontend/public/samples/meridian-sample-account.csv"),
+        ),
+    ] {
+        let header = file
+            .lines()
+            .next()
+            .unwrap()
+            .split(',')
+            .map(str::to_owned)
+            .collect::<Vec<_>>();
+        let proposal = header_mapping(kind, &header);
+        assert_eq!(proposal.record_id, Some(header[0].as_str()));
+        assert_eq!(proposal.updated_at, Some("updated_at"));
+        assert_eq!(
+            proposal
+                .mapping
+                .iter()
+                .map(|(attribute, _)| *attribute)
+                .collect::<Vec<_>>(),
+            canonical_attributes(kind)
+        );
+    }
+}
+
+#[test]
+fn static_demo_opens_with_the_dataset_specific_proposal() {
+    let headers = "Acct ID,Acct Name,DBA,Web,Ph#,Addr1,Locality,St,Post Cd,Owner"
+        .split(',')
+        .map(str::to_owned)
+        .collect::<Vec<_>>();
+    let proposal = header_mapping("account", &headers);
+    assert!(proposal.mapping.is_empty());
+    assert_eq!(proposal.record_id, None);
+    let headers = "contact_id,first_name,last_name,company,website,phone,street,city,state,zip"
+        .split(',')
+        .map(str::to_owned)
+        .collect::<Vec<_>>();
+    let account = header_mapping("account", &headers);
+    assert_eq!(account.record_id, Some("contact_id"));
+    assert_eq!(
+        account.mapping,
+        [
+            ("company_name", "company"),
+            ("domain", "website"),
+            ("phone", "phone"),
+            ("addr_street", "street"),
+            ("addr_city", "city"),
+            ("addr_region", "state"),
+            ("addr_postal", "zip")
+        ]
+    );
+    let person = header_mapping("person", &headers);
+    assert!(person.mapping.contains(&("given_name", "first_name")));
+    assert!(
+        !person
+            .mapping
+            .iter()
+            .any(|(attribute, _)| *attribute == "company_name")
     );
 }

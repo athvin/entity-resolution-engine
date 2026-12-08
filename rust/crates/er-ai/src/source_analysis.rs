@@ -217,7 +217,7 @@ fn key_like(name: &str) -> bool {
 
 /// Whether a name reads like a change time (`updated_at`, `last_modified`).
 fn time_like(name: &str) -> bool {
-    let n = lower(name);
+    let n = lower(name).replace(' ', "_");
     [
         "updated",
         "modified",
@@ -246,6 +246,7 @@ fn hint_matches(attribute: &str, name: &str) -> bool {
                     "last_name",
                     "lastname",
                     "surname",
+                    "sur_name",
                     "familyname",
                 ])
         }
@@ -253,10 +254,15 @@ fn hint_matches(attribute: &str, name: &str) -> bool {
         "phone" => any(&["phone", "mobile", "tel"]),
         "address_line" | "addr_street" => matches!(
             n.as_str(),
-            "street_address"
+            "streetaddress"
+                | "street_address"
                 | "address"
                 | "address_line"
                 | "address_line1"
+                | "addressline"
+                | "addressline1"
+                | "address_1"
+                | "addrline"
                 | "address1"
                 | "addr_line"
                 | "street"
@@ -269,12 +275,74 @@ fn hint_matches(attribute: &str, name: &str) -> bool {
             "company",
             "organi",
             "org_name",
+            "orgname",
             "account_name",
+            "accountname",
             "business",
             "legal_name",
+            "legalname",
         ]),
         "domain" => any(&["domain", "website", "web_site", "url", "homepage"]),
         _ => false,
+    }
+}
+
+/// A header-only proposal. The caller can edit any choice before publishing it.
+#[derive(Debug, PartialEq)]
+pub struct HeaderMapping<'a> {
+    pub record_id: Option<&'a str>,
+    pub updated_at: Option<&'a str>,
+    pub mapping: Vec<(&'static str, &'a str)>,
+}
+
+fn name_mappings<'a>(
+    entity_type: &str,
+    columns: impl Iterator<Item = &'a str> + Clone,
+    mut used: BTreeSet<&'a str>,
+) -> Vec<(&'static str, &'a str)> {
+    let mut mappings = Vec::new();
+    for &attribute in canonical_attributes(entity_type) {
+        if let Some(column) = columns
+            .clone()
+            .find(|c| !used.contains(c) && hint_matches(attribute, c))
+        {
+            used.insert(column);
+            mappings.push((attribute, column));
+        }
+    }
+    mappings
+}
+
+/// Use names alone when a file is selected. An id name is a suggestion to
+/// check, and only the later statistics can establish uniqueness. An exact
+/// duplicate header cannot identify one column. Return the original spelling.
+#[must_use]
+pub fn header_mapping<'a>(entity_type: &str, headers: &'a [String]) -> HeaderMapping<'a> {
+    let mut seen = BTreeSet::new();
+    let mut duplicates = BTreeSet::new();
+    for header in headers {
+        if !seen.insert(header.as_str()) {
+            duplicates.insert(header.as_str());
+        }
+    }
+    let names = headers
+        .iter()
+        .map(String::as_str)
+        .filter(|name| !name.trim().is_empty() && !duplicates.contains(name));
+    let record_id = names.clone().find(|name| {
+        let token = name.rsplit('_').next().unwrap_or(name);
+        ["id", "no", "key", "number"]
+            .iter()
+            .any(|candidate| token.eq_ignore_ascii_case(candidate))
+    });
+    let updated_at = names
+        .clone()
+        .find(|name| Some(*name) != record_id && time_like(name));
+    let used = record_id.into_iter().chain(updated_at).collect();
+    HeaderMapping {
+        record_id,
+        updated_at,
+        mapping: name_mappings(entity_type, names, used),
     }
 }
 
@@ -362,22 +430,20 @@ pub fn baseline(profile: &SourceProfile) -> SourceAnalysis {
     }
 
     // Mapping: the name hints, one column per attribute and vice versa.
-    let mut used: BTreeSet<&str> = out.record_key.iter().map(|k| k.column.as_str()).collect();
-    for attribute in canonical_attributes(&profile.entity_type) {
-        if let Some(column) = profile
-            .columns
-            .iter()
-            .find(|c| !used.contains(c.name.as_str()) && hint_matches(attribute, &c.name))
-        {
-            used.insert(column.name.as_str());
-            out.mappings.push(MappingChoice {
-                attribute: (*attribute).to_string(),
-                column: column.name.clone(),
-                confidence: 0.8,
-                reason: "The column name matches the attribute.".to_string(),
-                basis: "profile",
-            });
-        }
+    let used = out
+        .record_key
+        .iter()
+        .map(|key| key.column.as_str())
+        .collect();
+    let names = profile.columns.iter().map(|column| column.name.as_str());
+    for (attribute, column) in name_mappings(&profile.entity_type, names, used) {
+        out.mappings.push(MappingChoice {
+            attribute: attribute.to_string(),
+            column: column.to_string(),
+            confidence: 0.8,
+            reason: "The column name matches the attribute.".to_string(),
+            basis: "profile",
+        });
     }
     out
 }
