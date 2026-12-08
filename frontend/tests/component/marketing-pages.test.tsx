@@ -111,6 +111,7 @@ describe("the content pages", () => {
 
   it("gives visitors a direct privacy contact and explains the current payment status", () => {
     const { unmount } = render(<PrivacyPage />);
+    expect(screen.getByText(/DupeZero is based in Miami, Florida/)).toBeVisible();
     expect(screen.getByRole("link", { name: "info@dupezero.com" })).toHaveAttribute(
       "href",
       "mailto:info@dupezero.com",

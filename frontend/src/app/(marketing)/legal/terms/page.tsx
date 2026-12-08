@@ -103,7 +103,7 @@ export default function TermsPage() {
 
       <Section id="contact" title="Contact">
         <p className="page-section-intro">
-          For questions about these terms, email{" "}
+          DupeZero is based in Miami, Florida. For questions about these terms, email{" "}
           <a href={`mailto:${INFO_EMAIL}`} className="story-text-link">
             {INFO_EMAIL}
           </a>

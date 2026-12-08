@@ -119,7 +119,8 @@ export default function PrivacyPage() {
 
       <Section id="contact" title="Contact">
         <p className="page-section-intro">
-          For privacy questions or requests about your personal information, email DupeZero at{" "}
+          DupeZero is based in Miami, Florida. For privacy questions or requests about your personal
+          information, email{" "}
           <a href={`mailto:${INFO_EMAIL}`} className="story-text-link">
             {INFO_EMAIL}
           </a>

@@ -12,6 +12,7 @@ Decide these once and use them identically on every profile below:
 - [ ] One-sentence description, matching the site's product definition
 - [ ] Website: `https://dupezero.com` (no `www`, no trailing path)
 - [ ] Logo: the files in `frontend/public/brand/`
+- [x] Public location: Miami, Florida
 - [x] Public privacy contact: `info@dupezero.com`
 - [ ] Confirm the registration jurisdiction, publishable mailing address and markets served for the legal review in #1753.
 - [ ] Pricing summary: "priced only on total records across every connected system"
