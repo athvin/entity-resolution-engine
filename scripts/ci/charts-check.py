@@ -122,6 +122,8 @@ def main() -> int:
             # environment that needs them is live.
             "--set",
             "edge.targetGroupArn=arn:aws:elasticloadbalancing:us-east-2:0:targetgroup/t/0",
+            "--set", "edge.customerTargetGroupArn=arn:customer",
+            "--set", "color.blue.customerApi=true",
         ]
     )
     namespace_chart = render(
@@ -136,6 +138,7 @@ def main() -> int:
             # and the two flags are meant to be flipped together.
             "--set",
             "webIngressFromVpc.enabled=true",
+            "--set", "webIngressFromVpc.customerApi=true",
         ]
     )
 
@@ -224,6 +227,8 @@ def main() -> int:
         }
         api_ports = {port["port"] for port in api["spec"]["ports"]}
         print(f"  allow-alb-to-web opens {sorted(open_ports)}; er-api is on {sorted(api_ports)}")
+        if open_ports != {3000, 8001}:
+            problems.append(f"expected only the web and customer API ports, got {open_ports}")
         exposed = open_ports & api_ports
         if exposed:
             problems.append(
@@ -233,33 +238,17 @@ def main() -> int:
                 f"that true"
             )
 
-    # (3b) the TargetGroupBinding must reference the dedicated er-web-edge Service, by
-    # name and port. Binding a preview Service would health-check the colour
-    # not serving; a port the Service does not carry registers targets that
-    # never go healthy, which is the edge-stuck-at-503 failure #556 exists to
-    # close. Rendered on (above) precisely so this is checked here rather than
-    # against a live cluster.
-    tgb = next((d for d in platform if d.get("kind") == "TargetGroupBinding"), None)
-    web = next((s for s in services if s["metadata"]["name"] == "er-web-edge"), None)
-    if tgb is None or web is None:
-        problems.append(
-            "expected a TargetGroupBinding and a Service/er-web-edge to check the "
-            "edge binding against; one is missing, so this check examined nothing"
-        )
-    else:
-        ref = tgb["spec"]["serviceRef"]
-        web_ports = {port["port"] for port in web["spec"]["ports"]}
-        if ref["name"] != "er-web-edge":
-            problems.append(
-                f"TargetGroupBinding binds Service/{ref['name']}, not er-web-edge — "
-                f"the edge Service stages registration before removing old targets"
-            )
-        if ref["port"] not in web_ports:
-            problems.append(
-                f"TargetGroupBinding port {ref['port']} is not one of er-web-edge's "
-                f"ports {sorted(web_ports)} — targets would never health-check"
-            )
-        print(f"  TargetGroupBinding -> Service/{ref['name']}:{ref['port']}")
+    # Both target groups must bind the Service that stages ALB registration.
+    bindings = {d["metadata"]["name"]: d["spec"] for d in platform if d["kind"] == "TargetGroupBinding"}
+    by_name = {s["metadata"]["name"]: s["spec"] for s in services}
+    for name, port in (("er-web", 3000), ("er-customer-api", 8001)):
+        edge_name = name + "-edge"
+        ref = bindings.get(name, {}).get("serviceRef")
+        ports = {p["port"] for p in by_name.get(edge_name, {}).get("ports", [])}
+        if ref != {"name": edge_name, "port": port} or ports != {port}:
+            problems.append(f"TargetGroupBinding/{name} must bind Service/{edge_name}:{port}")
+        else:
+            print(f"  TargetGroupBinding/{name} -> Service/{edge_name}:{port}")
 
     # (4) the live pair and the preview pair must select DIFFERENT colours
     #
@@ -414,7 +403,8 @@ def main() -> int:
     for active in ("blue", "green"):
         args = ["er-platform", REPO_CHART, "--namespace", NAMESPACE,
                 "--set", "efs.fileSystemId=fs-0", "--set", "efs.accessPointId=fsap-0",
-                "--set", "edge.targetGroupArn=arn:test", "--set", f"color.active={active}"]
+                "--set", "edge.targetGroupArn=arn:test", "--set", "edge.customerTargetGroupArn=arn:customer",
+                "--set", f"color.active={active}"]
         normal = render(args)
         overlap = render([*args, "--set", "edge.overlap=true"])
         normal_deploys = {d["metadata"]["name"]: d["spec"] for d in normal if d["kind"] == "Deployment"}
@@ -445,11 +435,12 @@ def main() -> int:
             for name in ("er-web", "er-api"):
                 if ss[name]["spec"]["selector"].get(COLOR) != active:
                     problems.append(f"{name}: overlap erased the canonical active colour")
-            edge = ss["er-web-edge"]["spec"]
-            hits = {labels[COLOR] for _, labels in pod_templates(docs)
-                    if matches(edge["selector"], labels)}
-            if hits != expected_edge or [p["port"] for p in edge["ports"]] != [3000]:
-                problems.append(f"edge overlap: expected web-only {expected_edge}, got {hits}")
+            for name, port in (("er-web-edge", 3000), ("er-customer-api-edge", 8001)):
+                edge = ss[name]["spec"]
+                hits = {labels[COLOR] for _, labels in pod_templates(docs)
+                        if matches(edge["selector"], labels)}
+                if hits != expected_edge or [p["port"] for p in edge["ports"]] != [port]:
+                    problems.append(f"{name}: expected port {port} on {expected_edge}, got {hits}")
 
     # ---- 6. the app's public origin, per profile (#1397)
     #
@@ -495,7 +486,7 @@ def main() -> int:
             print(f"  - {problem}", file=sys.stderr)
         return 1
 
-    print("\ncharts-check passed: every selector resolves, the edge hole is web-only, "
+    print("\ncharts-check passed: every selector resolves, the private API port stays internal, "
           "and no pre-install hook needs a release-managed ServiceAccount.")
     return 0
 

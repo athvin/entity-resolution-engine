@@ -31,8 +31,8 @@ both cost and egress policy.
 
 | Template | Deploys |
 |---|---|
-| `deployment-web-api.yaml` | the one merged pod (control plane + BFF, dispatcher in-process) |
-| `services.yaml` | both services as ClusterIP — the API gets **no** load balancer in any env |
+| `deployment-web-api.yaml` | one web/API pod per replica of each colour |
+| `services.yaml` | live and preview ClusterIP Services for the browser, private control plane and enabled customer listener |
 | `ingress-web.yaml` | flag-gated, **web only**, a shared internal ALB via a group name, DNS through external-dns |
 | `externalsecrets.yaml` | External Secrets projections of the Secrets Manager entries |
 | `efs.yaml` | the static PV for the shared filesystem |
@@ -61,14 +61,18 @@ only identity bound to the namespaced Job-create Role
 
 What follows from it:
 
-- **The topology enforces the BFF boundary** — the frontend-bff skill's rule
-  made physical, stated in full in the skill body and visible in
-  `services.yaml` above.
-- **Per-task Kubernetes Jobs exist only for kinds on the `executor.dagKinds`
-  allowlist** (empty by default — the executor is inert until a kind is
-  listed, and the account's vCPU quota gates listing any). Every other kind
-  runs in-process inside the dispatcher pod on a blocking thread, exactly as
-  the merged pod used to run it.
+- Browser traffic enters the BFF on port 3000. The customer API can also
+  enter its own Rust listener on port 8001. Both use the same control-plane
+  operations. Port 8000 stays private.
+- A release stages `color.<colour>.customerApi` on the inactive pod. The
+  platform deploy discovers `er-prod-customer-api` after Terraform creates
+  it, checks the preview listener, verifies ALB target health and drains the
+  old group. `customer_api_traffic_percent` sets the share of requests to
+  `api.dupezero.com/v1/*` sent to Rust. Its initial value of zero keeps the
+  existing gateway serving while the new path is exercised. Restore zero to
+  route customer calls through the web gateway during this migration.
+- The dispatcher runs control tasks itself and launches Kubernetes Jobs for
+  pipeline tasks. A fused sequence can share one Job.
 - The task pod template is the chart's `er-task-template` ConfigMap, mounted
   into the dispatcher as a file — never read through the API, which is why
   `configmaps` stays out of the dispatcher's Role.
