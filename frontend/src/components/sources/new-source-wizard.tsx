@@ -24,7 +24,7 @@ import type { JobRow } from "@/lib/query/hooks";
 import { queryKeys } from "@/lib/query/keys";
 import {
   canonicalAttributes,
-  parseCsv,
+  readCsvSample,
   profileRows,
   type CanonicalAttribute,
   type ColumnProfile,
@@ -338,9 +338,9 @@ export function NewSourceWizard({ org, ds }: { org: string; ds: string }) {
   async function onFile(file: File, chosen: number) {
     setError(null);
     setReadingHeader(true);
-    let text: string;
+    let sampled: string[][] | null;
     try {
-      text = await file.text();
+      sampled = await readCsvSample(file, () => chosen === selection.current);
     } catch {
       if (chosen === selection.current) {
         setReadingHeader(false);
@@ -348,8 +348,7 @@ export function NewSourceWizard({ org, ds }: { org: string; ds: string }) {
       }
       return;
     }
-    if (chosen !== selection.current) return;
-    const sampled = parseCsv(text);
+    if (sampled === null || chosen !== selection.current) return;
     const { columns, rowCount } = profileRows(sampled);
     if (columns.length === 0) {
       setReadingHeader(false);

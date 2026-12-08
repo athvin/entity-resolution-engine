@@ -47,46 +47,73 @@ export function canonicalAttributes(
   return entityType === "account" ? ACCOUNT_CANONICAL_ATTRIBUTES : CANONICAL_ATTRIBUTES;
 }
 
-/** A small CSV parser: quoted fields, embedded commas/newlines, CRLF. */
-export function parseCsv(text: string, maxRows = 200): string[][] {
-  const rows: string[][] = [];
-  let row: string[] = [];
-  let field = "";
-  let inQuotes = false;
-  for (let i = 0; i < text.length; i += 1) {
-    const char = text[i] ?? "";
-    if (inQuotes) {
+const PREVIEW_ROWS = 200;
+const READ_BYTES = 64 * 1024;
+
+class CsvSample {
+  readonly rows: string[][] = [];
+  private row: string[] = [];
+  private field = "";
+  private quote: "outside" | "inside" | "after" = "outside";
+
+  private readonly maxRows: number;
+
+  constructor(maxRows: number) {
+    this.maxRows = maxRows;
+  }
+
+  /** A quote at a chunk boundary can close a field or start an escaped pair. */
+  append(text: string): boolean {
+    for (const char of text) {
       if (char === '"') {
-        if (text[i + 1] === '"') {
-          field += '"';
-          i += 1;
-        } else {
-          inQuotes = false;
-        }
-      } else {
-        field += char;
+        if (this.quote === "after") this.field += '"';
+        this.quote = this.quote === "inside" ? "after" : "inside";
+        continue;
       }
-    } else if (char === '"') {
-      inQuotes = true;
-    } else if (char === ",") {
-      row.push(field);
-      field = "";
-    } else if (char === "\n" || char === "\r") {
-      if (char === "\r" && text[i + 1] === "\n") i += 1;
-      row.push(field);
-      field = "";
-      if (row.some((value) => value !== "")) rows.push(row);
-      row = [];
-      if (rows.length > maxRows) break;
-    } else {
-      field += char;
+      if (this.quote === "after") this.quote = "outside";
+      if (this.quote === "outside" && char === ",") {
+        this.row.push(this.field);
+        this.field = "";
+      } else if (this.quote === "outside" && (char === "\r" || char === "\n")) {
+        // The LF after a CR outside quotes produces an empty row, which is discarded.
+        this.endRow();
+        if (this.rows.length > this.maxRows) return true; // Header plus data rows.
+      } else {
+        this.field += char;
+      }
     }
+    return false;
   }
-  if (field !== "" || row.length > 0) {
-    row.push(field);
-    if (row.some((value) => value !== "")) rows.push(row);
+
+  endRow(): void {
+    this.row.push(this.field);
+    if (this.row.some((value) => value !== "")) this.rows.push(this.row);
+    this.row = [];
+    this.field = "";
   }
-  return rows;
+}
+
+export function parseCsv(text: string, maxRows = PREVIEW_ROWS): string[][] {
+  const sample = new CsvSample(maxRows);
+  if (!sample.append(text)) sample.endRow();
+  return sample.rows;
+}
+
+/** Read whole records for the preview. The original blob remains available for upload. */
+export async function readCsvSample(
+  file: Blob,
+  isCurrent: () => boolean = () => true,
+): Promise<string[][] | null> {
+  const sample = new CsvSample(PREVIEW_ROWS);
+  const decoder = new TextDecoder();
+  for (let offset = 0; offset < file.size; offset += READ_BYTES) {
+    const bytes = await file.slice(offset, offset + READ_BYTES).arrayBuffer();
+    if (!isCurrent()) return null;
+    if (sample.append(decoder.decode(bytes, { stream: true }))) return sample.rows;
+  }
+  sample.append(decoder.decode());
+  sample.endRow(); // A final record may have no terminating newline.
+  return sample.rows;
 }
 
 export function profileRows(rows: string[][]): { columns: ColumnProfile[]; rowCount: number } {
