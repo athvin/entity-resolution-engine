@@ -20,7 +20,7 @@ def select(paths, metadata, full=False):
                 full = True
             else:
                 selected.add(owner)
-        elif path.startswith("frontend/src/lib/entities/") or path.startswith("frontend/drizzle/meta/"):
+        elif path.startswith(("frontend/src/lib/entities/", "frontend/drizzle/")):
             # Covered by entities, independently of the package test selection.
             continue
         elif path.startswith("frontend/"):

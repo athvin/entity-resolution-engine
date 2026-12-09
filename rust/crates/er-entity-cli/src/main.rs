@@ -198,6 +198,12 @@ fn load_tree(root: &Path) -> Result<GeneratedTree> {
     let mut tree = generate(&catalog).context("generating artifacts")?;
     append_query_modules(&entities_dir, &catalog, &mut tree)?;
     append_web_queries(root, &mut tree)?;
+    if root.join("entities/erweb").is_dir() {
+        tree.files.push(er_entity_gen::GeneratedFile {
+            path: PathBuf::from("rust/crates/er-server/ddl/web_migrations.json"),
+            contents: er_entity_gen::emit_web_migrations(&root.join("frontend/drizzle"))?,
+        });
+    }
     tree.files.push(er_entity_gen::GeneratedFile {
         path: PathBuf::from(".claude/skills/entity-framework/references/erd.md"),
         contents: render_erd(root, &catalog)?,

@@ -345,12 +345,14 @@ tenantMigrate:
     enabled: true
     schedule: "17 4 * * *"
 
+webSchema:
+  # The Rust browser service and Next.js share this schema during cutover.
+  enabled: true
+
 web:
   demoInviteRoleArn: ""
   contactIntakeEnabled: false
-  # `enabled: false` (the kind profile) drops the er-web container, its
-  # Service and the drizzle hook: the kind probe exercises the orchestration
-  # stack, and building the web image for a throwaway cluster buys nothing.
+  # `enabled: false` drops the er-web container and its Service.
   enabled: true
   replicas: 1
   # ERWEB_PUBLIC_BASE_URL — the app's absolute origin, no trailing slash (#1397).
