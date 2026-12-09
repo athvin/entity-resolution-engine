@@ -1,7 +1,7 @@
+import { DocumentLink } from "@/components/document-link";
 import operations from "./operations.json";
 import schema from "@/lib/api/openapi.json";
 import publicContract from "@/lib/api/openapi.public.json";
-import Link from "next/link";
 
 import { CodeExample } from "./code-example";
 
@@ -118,9 +118,9 @@ export function DeveloperReference() {
         <p>
           The public OpenAPI {publicContract.openapi} document declares{" "}
           <strong>{PUBLIC_OPERATIONS} operations</strong> with their schemas and error statuses; the{" "}
-          <Link href="/docs/api">API reference</Link> renders it operation by operation, and it is
-          served at <code>/api/openapi</code> for a client generator. The reference above is derived
-          separately, from the routed implementation.
+          <DocumentLink href="/docs/api">API reference</DocumentLink> renders it operation by
+          operation, and it is served at <code>/api/openapi</code> for a client generator. The
+          reference above is derived separately, from the routed implementation.
         </p>
         <p>
           These schemas describe registered wire types. A response envelope may wrap one or more
