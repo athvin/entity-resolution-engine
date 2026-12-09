@@ -5658,8 +5658,8 @@ const server = http.createServer((req, res) => {
         (state.connections[match[1]] ?? []).filter((c) => c.active),
       );
     }
-    // Who an S3 connection's role trusts (#1662): the deployment's account,
-    // narrowed to its roles. Before the `{connection_id}` route below, which
+    // Who an S3 connection's role trusts (#1848): the deployment's one
+    // connector role. Before the `{connection_id}` route below, which
     // would otherwise read `aws-principal` as an id — er-server's router
     // prefers the static segment the same way.
     if (
@@ -5667,8 +5667,8 @@ const server = http.createServer((req, res) => {
       req.method === "GET"
     ) {
       return send(res, 200, {
-        principal: "arn:aws:iam::123456789012:root",
-        principal_arn_like: "arn:aws:iam::123456789012:role/er-dev-*",
+        principal: "arn:aws:iam::123456789012:role/er-dev-connector-pod",
+        principal_arn_like: "arn:aws:iam::123456789012:role/er-dev-connector-pod",
       });
     }
     if ((match = /^\/v1\/orgs\/([^/]+)\/connections$/.exec(path)) && req.method === "POST") {

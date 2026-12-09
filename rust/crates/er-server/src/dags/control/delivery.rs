@@ -1,8 +1,10 @@
-//! `deliver`'s two control halves (#1607): `prepare_delivery` before the pod
-//! and `settle_delivery` after it. Both are Postgres work — the binding, the
-//! connection, the run, the journal, the connection's health and the webhook
-//! outbox — and neither opens a lake (`tests/control_tasks_no_engine.rs`). The
-//! pod between them is `tasks::DeliverResults`; the module-level account is
+//! `deliver`'s three control tasks (#1607, #1848): `prepare_delivery` before
+//! the pod, `push_delivery` after it, and `settle_delivery` last. None opens a
+//! lake (`tests/control_tasks_no_engine.rs`). Prepare and settle are Postgres
+//! work — the binding, the connection, the run, the journal, the connection's
+//! health and the webhook outbox. The push is the transfer into the
+//! customer's account, which only the connector runs. The pod between prepare
+//! and the push is `tasks::StageDelivery`; the module-level account is
 //! `crate::result_delivery`.
 
 use er_dag::{ControlCtx, ControlTask, Outcome, Plan, TaskError};
@@ -10,8 +12,9 @@ use serde_json::json;
 
 use super::super::PgClient;
 use crate::result_delivery::{
-    DeliverParams, DeliveryPlan, DeliveryReport, DeliverySettled, FailureClass, ItemState, KeyVars,
-    PlannedItem, S3Destination,
+    DeliverParams, DeliveryPlan, DeliveryReport, DeliverySettled, Failure, FailureClass,
+    ItemOutcome, ItemState, KeyVars, PlannedItem, S3Destination, S3Transport, Stamp, StagedReport,
+    StagedState, Staging,
 };
 
 fn transient(context: &str, e: &tokio_postgres::Error) -> TaskError {
@@ -191,6 +194,12 @@ impl ControlTask<PgClient> for PrepareDelivery {
             .unwrap_or_else(chrono::Utc::now)
             .format("%Y-%m-%d")
             .to_string();
+        // Where each kind is staged: the export location under the tenant's
+        // own area, decided here so the connector never takes a location from
+        // the pod (#1848). An enrolled org's S3 lake needs its prefix.
+        let tenant_prefix = crate::exports::readers()
+            .get(&order.org_id)
+            .map(|reader| reader.prefix.clone());
         let mut items = Vec::new();
         for kind in &kinds {
             let rendered = crate::result_delivery::render_template(
@@ -230,10 +239,18 @@ impl ControlTask<PgClient> for PrepareDelivery {
             if row.state == "sent" {
                 continue;
             }
+            let staging = Staging::for_delivery(
+                &order.lake_env,
+                &row.id,
+                &format,
+                tenant_prefix.as_deref(),
+            )
+            .map_err(|m| precondition(format!("where to stage {kind}: {m}")))?;
             items.push(PlannedItem {
                 delivery_id: row.id,
                 kind: kind.clone(),
                 key: row.object_key.unwrap_or(key),
+                staging,
             });
         }
         if items.is_empty() {
@@ -262,6 +279,125 @@ impl ControlTask<PgClient> for PrepareDelivery {
             }),
             er_dag::Counters(counters),
         ))
+    }
+}
+
+/// Send what the pod staged to the customer's bucket (#1848).
+///
+/// The one control task that reaches into a customer's account, and so the one
+/// the connector claims rather than the job loop's control pass: it runs in
+/// the dispatcher, under the connector's untagged identity, and a long
+/// transfer holds up no other job. Every kind goes through
+/// [`crate::result_delivery::deliver`]'s protocol unchanged — exactly once per
+/// (binding, run, kind), never over another delivery's object — reading the
+/// staged artifact as it streams. A kind the pod could not stage stays failed
+/// with the pod's reason; a refusal by the destination stops the rest, as
+/// every later kind would be refused the same way.
+///
+/// Where each artifact is read from comes from the PLAN. The pod's report
+/// contributes only what it measured, which the transfer checks against what
+/// it actually sent.
+pub struct PushDelivery {
+    pub egress: crate::urlguard::Egress,
+}
+
+impl Default for PushDelivery {
+    fn default() -> Self {
+        Self {
+            egress: crate::urlguard::Egress::Guarded,
+        }
+    }
+}
+
+impl ControlTask<PgClient> for PushDelivery {
+    const NAME: &'static str = crate::result_delivery::PUSH_TASK;
+    const VERSION: u32 = 1;
+    type Input = (Plan<DeliveryPlan>, Plan<StagedReport>);
+    type Output = Plan<DeliveryReport>;
+
+    async fn run(
+        &mut self,
+        ctx: &mut ControlCtx<'_, PgClient>,
+        (plan, staged): Self::Input,
+    ) -> Result<Outcome<Self::Output>, TaskError> {
+        let (plan, staged) = (plan.0, staged.0);
+        let settings = plan.destination.settings();
+        // Checked again at the moment of use, here where the database is
+        // (#1767): no other connection may hold this external id.
+        match crate::pg::assume_refusal(ctx.client, &settings).await {
+            Ok(Some(refusal)) => return Err(precondition(refusal)),
+            Ok(None) => {}
+            Err(e) => return Err(transient("checking the connection's external id", &e)),
+        }
+        if let Err(rejection) = crate::urlguard::check(&settings.endpoint(), self.egress).await {
+            return Err(precondition(format!(
+                "refused the destination endpoint: {rejection}"
+            )));
+        }
+        let client = crate::connections::s3_client(&settings, "er-result-delivery")
+            .await
+            .map_err(precondition)?;
+        let transport = S3Transport::new(client, &plan.destination.bucket, &settings.role_arn);
+        let mut report = DeliveryReport::default();
+        let mut refused: Option<Failure> = None;
+        for item in &plan.items {
+            let measured = staged
+                .items
+                .iter()
+                .find(|s| s.delivery_id == item.delivery_id)
+                .map(|s| &s.state);
+            let state = match (measured, &refused) {
+                (None, _) => ItemState::Failed {
+                    failure: Failure::new(
+                        FailureClass::Internal,
+                        format!("the pod reported nothing for {}", item.kind),
+                    ),
+                },
+                (Some(StagedState::Failed { failure }), _) => ItemState::Failed {
+                    failure: failure.clone(),
+                },
+                (Some(StagedState::Staged { .. }), Some(refusal)) => ItemState::Failed {
+                    failure: refusal.clone(),
+                },
+                (Some(StagedState::Staged { rows, bytes, sha256 }), None) => {
+                    let stamp = Stamp {
+                        delivery_id: item.delivery_id.clone(),
+                        sha256: sha256.clone(),
+                        rows: *rows,
+                        bytes: *bytes,
+                    };
+                    match crate::result_delivery::deliver(&transport, &plan, item, &stamp, || {
+                        crate::result_delivery::open_staged(&item.staging)
+                    })
+                    .await
+                    {
+                        Ok(state) => state,
+                        Err(failure) => {
+                            if failure.class == FailureClass::Access {
+                                refused = Some(failure.clone());
+                            }
+                            ItemState::Failed { failure }
+                        }
+                    }
+                }
+            };
+            report.items.push(ItemOutcome {
+                delivery_id: item.delivery_id.clone(),
+                kind: item.kind.clone(),
+                key: item.key.clone(),
+                state,
+            });
+        }
+        // Spent either way: a retry is a new job, whose pod stages afresh.
+        for item in &plan.items {
+            crate::result_delivery::discard_staged(&item.staging).await;
+        }
+        let failed = report.failures().count();
+        let counters = json!({
+            "sent": report.items.len() - failed,
+            "failed": failed,
+        });
+        Ok(Outcome::Done(Plan(report), er_dag::Counters(counters)))
     }
 }
 

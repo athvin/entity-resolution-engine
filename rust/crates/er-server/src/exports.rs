@@ -96,6 +96,17 @@ impl ExportFormat {
         ExportFormat::Parquet,
     ];
 
+    /// A stored format name (`csv`, `jsonl`, `parquet`) back to the format.
+    ///
+    /// # Errors
+    /// Not one of those.
+    pub fn parse(name: &str) -> Result<Self, String> {
+        Self::ALL
+            .into_iter()
+            .find(|f| f.extension() == name)
+            .ok_or_else(|| format!("format {name:?} is not csv, jsonl or parquet"))
+    }
+
     /// The file extension.
     #[must_use]
     pub fn extension(self) -> &'static str {

@@ -27,7 +27,7 @@ erserver:
   email:
     backend: log
   # kind has no AWS identity to assume a customer's role from, so it names no
-  # principal: an S3 connection's trust-policy route answers 503 (#1662).
+  # principal: an S3 connection's trust-policy route answers 503 (#1848).
   connectionPrincipal:
     enabled: false
 

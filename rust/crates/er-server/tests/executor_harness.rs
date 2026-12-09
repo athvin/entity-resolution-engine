@@ -49,10 +49,13 @@ pub async fn pump(
     }
 }
 
-/// A live executor over a real control plane, with the fake pod API's frames.
+/// A live executor over a real control plane, with the fake pod API's frames,
+/// and the connector's own connection beside it — the delivery push is
+/// claimed there, never by the executor's control pass (#1848).
 pub struct Harness {
     pub executor: Executor,
     pub frames: tokio::sync::mpsc::UnboundedReceiver<er_k8s::WatchFrame>,
+    pub connector: tokio_postgres::Client,
 }
 
 impl Harness {
@@ -133,7 +136,12 @@ impl Harness {
             .await
             .unwrap();
         executor.adopt().await;
-        Harness { executor, frames }
+        let connector = pg::connect(dsn).await.expect("the connector's connection");
+        Harness {
+            executor,
+            frames,
+            connector,
+        }
     }
 
     /// Pump until the job leaves `running`/`dispatching`, and return the state
@@ -163,6 +171,14 @@ impl Harness {
                 .await
                 .expect("dispatch_once");
             pump(&mut self.executor, &mut self.frames).await;
+            // The connector's transfers lane, as the dispatcher runs it.
+            er_server::connector::push_pass(
+                &mut self.connector,
+                self.executor.epoch(),
+                er_server::urlguard::Egress::Unguarded,
+            )
+            .await
+            .expect("the connector's push pass");
             state = pg::get_job(client, org_id, job_id)
                 .await
                 .unwrap()

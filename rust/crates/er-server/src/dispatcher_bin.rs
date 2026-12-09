@@ -48,6 +48,16 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
     // an in-cluster identity. Absent, this dispatcher does not claim — there
     // is nothing left to execute a job with (#645).
     let (executor, watch_frames) = crate::executor::from_env(&dsn).await;
+
+    // The connector (#1848): this pod's AWS identity is the one role that may
+    // assume a customer's role, so the connection test, the S3 ingress poll
+    // and the delivery push run here, beside the job loop on connections of
+    // their own. Pushes are claimed under the executor's epoch.
+    let connector = tokio::spawn(crate::connector::run(
+        dsn.clone(),
+        executor.as_ref().map(|ex| ex.epoch().to_string()),
+        std::sync::Arc::clone(&term),
+    ));
     Box::pin(dispatcher::run_loop(
         &client,
         &http,
@@ -56,5 +66,8 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
         watch_frames,
     ))
     .await?;
+    // Drained: let the connector finish the transfer in flight, which the
+    // pod's termination grace bounds.
+    let _ = connector.await;
     Ok(())
 }

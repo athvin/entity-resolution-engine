@@ -41,15 +41,6 @@ const DELIVERY_BUDGET: usize = 8;
 /// the delivery grace, so a settled attempt is released within one interval.
 const REMOTE_RECONCILE_EVERY: std::time::Duration = std::time::Duration::from_secs(30);
 
-/// How often the S3 auto-ingest poller sweeps (E9c).
-///
-/// Slower than the scheduler tick on purpose. The sweep costs one listing per
-/// configured source per tenant with auto-ingest on, which is a billed S3
-/// request, and the thing it is waiting for — a human or a nightly export
-/// dropping a file — does not happen on a twenty-second cadence. A minute of
-/// latency on an import nobody is watching is free; the requests are not.
-const S3_POLL_EVERY: Duration = Duration::from_secs(60);
-
 /// How often the retention sweep runs. Hourly rather than daily so a restart
 /// never postpones it a full day (each tick's deadline starts at boot), and
 /// because an in-window sweep is one indexed probe per table — cheap enough
@@ -77,7 +68,6 @@ pub async fn run_loop(
     tracing::info!("the dispatcher is up");
     let mut idle = IDLE_MIN;
     let mut next_schedule_tick = tokio::time::Instant::now();
-    let mut next_s3_poll = tokio::time::Instant::now();
     let mut next_retention_sweep = tokio::time::Instant::now();
     let mut next_ops_snapshot = tokio::time::Instant::now();
     let mut next_remote_reconcile = tokio::time::Instant::now();
@@ -114,22 +104,10 @@ pub async fn run_loop(
                 Err(e) => tracing::warn!(error = %e, "a scheduler tick failed"),
             }
         }
-        // Auto-ingest (E9c) rides the loop for the reason the scheduler tick
-        // does: one loop means one thing to stop on SIGTERM. A client is
-        // built per connection only when one of its bindings is due, so a
-        // deployment with no S3 source binding never constructs an AWS
-        // client and never resolves a credential.
-        if tokio::time::Instant::now() >= next_s3_poll {
-            next_s3_poll = tokio::time::Instant::now() + S3_POLL_EVERY;
-            match s3_poll_tick(client).await {
-                Ok(0) => {}
-                Ok(n) => tracing::info!(count = n, "s3 auto-ingest landed objects"),
-                // Same rule as the scheduler tick and the webhook drain: a
-                // failure here must not take the job loop down, or one
-                // tenant's misconfigured bucket stops every tenant's jobs.
-                Err(e) => tracing::warn!(error = %e, "an s3 auto-ingest tick failed"),
-            }
-        }
+        // Auto-ingest (E9c) is not here: reading a customer's bucket is the
+        // connector's work, on its own connection beside this loop
+        // (`crate::connector`, #1848), so a slow download never stalls
+        // dispatch.
 
         // Retention (spec 5.24): retire audit and settled webhook-delivery
         // rows past the deployment window. Hourly and batched — cheap when
@@ -341,16 +319,12 @@ async fn poll_binding(
         Err(e) => {
             // A refused listing is the connection's health, not a run's
             // failure: recorded where `GET …/connections/{id}` shows it.
-            let detail = format!(
-                "s3 ingress could not list s3://{}/{listing_prefix}/{source}/: {}",
-                settings.bucket,
-                crate::errfmt::chain(&e)
-                    .lines()
-                    .next()
-                    .unwrap_or_default()
-                    .chars()
-                    .take(300)
-                    .collect::<String>()
+            let detail = crate::connections::failure_detail(
+                &format!(
+                    "s3 ingress could not list s3://{}/{listing_prefix}/{source}/",
+                    settings.bucket
+                ),
+                &crate::errfmt::chain(&e),
             );
             tracing::warn!(er.binding_id = %binding.binding_id, er.source = %source, "s3 ingress could not list the source; recorded on the connection");
             let _ = er_entities::connection::update::record_check(

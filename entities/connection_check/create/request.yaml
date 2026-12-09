@@ -1,0 +1,9 @@
+kind: statement
+operation: create
+mode: partial
+description: "Ask the connector to test an S3 connection. The API writes this after its own refusals (#1767) have passed, then waits on the row."
+params:
+  - { name: check_id, type: varchar }
+  - { name: org_id, type: varchar }
+  - { name: connection_id, type: varchar }
+returns: none

@@ -1,0 +1,9 @@
+kind: statement
+operation: update
+mode: partial
+description: "Write a claimed test's outcome. Once only: a finished request keeps its first outcome."
+params:
+  - { name: ok, type: boolean }
+  - { name: detail, type: varchar }
+  - { name: check_id, type: varchar }
+returns: none

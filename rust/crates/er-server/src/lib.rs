@@ -37,6 +37,7 @@ pub mod bindings;
 pub mod config_assist;
 pub mod config_check;
 pub mod connections;
+pub mod connector;
 /// Durable delivery for messages received through the website.
 pub mod contact;
 pub mod cost_aws;
@@ -17258,23 +17259,25 @@ struct ConnectionItem {
 struct ConnectionTested {
     id: String,
     ok: bool,
-    /// What happened, in words: statuses and error classes, never a
-    /// credential or a raw provider response.
+    /// What happened, in words: statuses, error classes and the action a
+    /// provider refused, never a credential or a raw provider response.
     detail: String,
 }
 
 /// `GET /v1/orgs/{org}/connections/aws-principal`: who an S3 connection's
 /// role must trust. The trust policy allows `sts:AssumeRole` to `principal`
-/// when `sts:ExternalId` equals the connection's `external_id` and
-/// `aws:PrincipalArn` is like `principal_arn_like`.
+/// when `sts:ExternalId` equals the connection's `external_id`.
 #[derive(Debug, PartialEq, Serialize, utoipa::ToSchema)]
 struct AwsPrincipalItem {
-    /// The trust policy's `Principal.AWS`: this deployment's AWS account, as
-    /// `arn:aws:iam::<account>:root`.
+    /// The trust policy's `Principal.AWS`: the one role this deployment
+    /// assumes a customer's role from, e.g.
+    /// `arn:aws:iam::<account>:role/er-prod-connector-pod`.
     principal: String,
-    /// The `aws:PrincipalArn` the trust policy accepts (`ArnLike`): only this
-    /// deployment's own roles in that account, e.g.
-    /// `arn:aws:iam::<account>:role/er-prod-*`.
+    /// Deprecated: always equal to `principal`. It was the `aws:PrincipalArn`
+    /// pattern a trust policy that trusted the whole account had to narrow
+    /// with; a policy that trusts `principal` directly needs no such
+    /// condition, and one written the older way still names only this role.
+    #[schema(deprecated)]
     principal_arn_like: String,
 }
 
@@ -17718,15 +17721,14 @@ async fn connections_index(
 /// Viewer+: the AWS principal an S3 connection's role must trust
 /// (`GET /v1/orgs/{org}/connections/aws-principal`).
 ///
-/// This system reads an S3 connection's bucket by assuming the customer's
-/// role with the connection's external id. The role's trust policy allows
-/// `sts:AssumeRole` to `principal` (this deployment's AWS account) on two
-/// conditions: `sts:ExternalId` equals the connection's `external_id`, and
-/// `aws:PrincipalArn` is like `principal_arn_like` (only this deployment's
-/// own roles). With those three values a trust policy can be written from the
-/// API alone. 503 when this deployment is not configured to assume a
-/// customer's role: an S3 connection there cannot be tested or used, and no
-/// account is guessed.
+/// This system reads and writes an S3 connection's bucket by assuming the
+/// customer's role with the connection's external id, always from one role:
+/// `principal`. The role's trust policy allows `sts:AssumeRole` to
+/// `principal` when `sts:ExternalId` equals the connection's `external_id`,
+/// and needs nothing else — no `sts:TagSession`, no account root. With those
+/// two values a trust policy can be written from the API alone. 503 when this
+/// deployment is not configured to assume a customer's role: an S3
+/// connection there cannot be tested or used, and no role is guessed.
 async fn connections_aws_principal(
     principal: Principal,
     State(state): State<AppState>,
@@ -17738,7 +17740,7 @@ async fn connections_aws_principal(
     match &state.aws_principal {
         Ok(Some(aws)) => Json(AwsPrincipalItem {
             principal: aws.principal.clone(),
-            principal_arn_like: aws.principal_arn_like.clone(),
+            principal_arn_like: aws.principal.clone(),
         })
         .into_response(),
         Ok(None) => detail_err(
@@ -17920,9 +17922,14 @@ async fn patch_connection(
 ///
 /// S3: the regional endpoint passes the outbound-URL guard, this system
 /// assumes the customer's role with the external id, and lists one page of
-/// the prefix. Salesforce: the instance URL passes the guard and the
-/// client-credentials pair is exchanged for a token, which is discarded. The
-/// outcome is a sentence built from statuses and error classes; it never
+/// the prefix. Only the connector may assume a customer's role (#1848), so
+/// the API queues the test and waits for the connector's answer, up to 25
+/// seconds; 503 when none came, and the test is not run late. A refusal this
+/// system makes before anything leaves it — an external id it did not issue,
+/// or one another connection holds — is answered at once. Salesforce: the
+/// instance URL passes the guard and the client-credentials pair is exchanged
+/// for a token, which is discarded. The outcome is a sentence built from
+/// statuses, error classes and the action a provider refused; it never
 /// carries a credential.
 async fn test_connection(
     principal: Principal,
@@ -17956,7 +17963,73 @@ async fn test_connection(
                     ok: false,
                     detail: refusal,
                 },
-                Ok(None) => connections::check_s3(&settings).await,
+                // The connector runs the test and records the connection's
+                // health itself; the API only waits for its answer.
+                Ok(None) => {
+                    let check_id = er_ids::new_v7();
+                    if let Err(e) = er_entities::connection_check::create::request(
+                        &client,
+                        &check_id,
+                        &org_row.id,
+                        &connection_id,
+                    )
+                    .await
+                    {
+                        return pg_err(e);
+                    }
+                    let deadline = tokio::time::Instant::now() + connector::CHECK_WAIT;
+                    let answered = loop {
+                        tokio::time::sleep(connector::CHECK_POLL).await;
+                        match er_entities::connection_check::read::by_id(
+                            &client,
+                            &org_row.id,
+                            &check_id,
+                        )
+                        .await
+                        {
+                            Ok(rows) => {
+                                if let Some(done) =
+                                    rows.into_iter().find(|r| r.finished_at.is_some())
+                                {
+                                    break Some(connections::CheckOutcome {
+                                        ok: done.ok.unwrap_or(false),
+                                        detail: done.detail.unwrap_or_default(),
+                                    });
+                                }
+                            }
+                            Err(e) => return pg_err(e),
+                        }
+                        if tokio::time::Instant::now() >= deadline {
+                            break None;
+                        }
+                    };
+                    let Some(outcome) = answered else {
+                        return detail_err(
+                            StatusCode::SERVICE_UNAVAILABLE,
+                            format!(
+                                "the connector — the one process that may assume a customer's \
+                                 role — did not answer within {}s, so the test did not run; \
+                                 try again in a minute",
+                                connector::CHECK_WAIT.as_secs()
+                            ),
+                        );
+                    };
+                    let _ = pg::audit(
+                        &client,
+                        &principal.actor,
+                        Some(&org),
+                        None,
+                        "connection.test",
+                        &json!({ "connection_id": connection_id, "ok": outcome.ok }),
+                    )
+                    .await;
+                    return Json(ConnectionTested {
+                        id: connection_id,
+                        ok: outcome.ok,
+                        detail: outcome.detail,
+                    })
+                    .into_response();
+                }
                 Err(e) => return pg_err(e),
             },
             Err(msg) => connections::CheckOutcome {

@@ -1,0 +1,7 @@
+kind: statement
+operation: update
+mode: partial
+description: "The connector's claim: the oldest request still fresh enough that its caller is waiting, taken with SKIP LOCKED so two connectors never run one test. An older unclaimed request is left for the purge rather than run after its caller gave up."
+params:
+  - { name: fresh_secs, type: bigint }
+returns: entity

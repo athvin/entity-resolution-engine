@@ -459,9 +459,10 @@ async fn the_aws_principal_is_configured_or_says_it_is_not() {
     assert!(detail.contains(AWS_PRINCIPAL_ENV), "{detail}");
     assert!(body.get("principal").is_none(), "{body}");
 
-    // Misconfigured: 503 saying why, not the bad value as a principal.
+    // Misconfigured: 503 saying why, not the bad value as a principal. The
+    // pattern #1662 published is one such value now (#1848).
     let wrong = app(AppState::new("op-secret".to_string()).with_aws_principal(
-        AwsPrincipal::from_env_value(Some("arn:aws:iam::123456789012:role/*")),
+        AwsPrincipal::from_env_value(Some("arn:aws:iam::123456789012:role/er-prod-*")),
     ));
     let resp = wrong
         .oneshot(op_request("GET", uri, Body::empty()))
@@ -473,13 +474,16 @@ async fn the_aws_principal_is_configured_or_says_it_is_not() {
         .unwrap()
         .to_string();
     assert!(
-        detail.contains("misconfigured") && detail.contains("every role"),
+        detail.contains("misconfigured") && detail.contains("not one IAM role ARN"),
         "{detail}"
     );
 
-    // Configured: the account root and the condition that narrows it.
+    // Configured: the connector's one role (#1848). The deprecated pattern
+    // field repeats it, so a policy written the older way names only it too.
     let configured = app(AppState::new("op-secret".to_string()).with_aws_principal(
-        AwsPrincipal::from_env_value(Some("arn:aws:iam::123456789012:role/er-prod-*")),
+        AwsPrincipal::from_env_value(Some(
+            "arn:aws:iam::123456789012:role/er-prod-connector-pod",
+        )),
     ));
     let resp = configured
         .clone()
@@ -490,8 +494,8 @@ async fn the_aws_principal_is_configured_or_says_it_is_not() {
     assert_eq!(
         json_body(resp).await,
         serde_json::json!({
-            "principal": "arn:aws:iam::123456789012:root",
-            "principal_arn_like": "arn:aws:iam::123456789012:role/er-prod-*",
+            "principal": "arn:aws:iam::123456789012:role/er-prod-connector-pod",
+            "principal_arn_like": "arn:aws:iam::123456789012:role/er-prod-connector-pod",
         })
     );
 

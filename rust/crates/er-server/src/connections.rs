@@ -144,27 +144,26 @@ impl S3Settings {
     }
 }
 
-/// The variable naming the roles this deployment assumes a customer's role
-/// from (#1662), as an `aws:PrincipalArn` pattern; the chart sets it.
-pub const AWS_PRINCIPAL_ENV: &str = "ER_CONNECTION_PRINCIPAL_ARN_LIKE";
+/// The variable naming the role this deployment assumes a customer's role
+/// from (#1848): the connector's, which the chart derives for the
+/// environment and er-api serves at `GET …/connections/aws-principal`.
+pub const AWS_PRINCIPAL_ENV: &str = "ER_CONNECTION_PRINCIPAL_ARN";
 
-/// The AWS principal an S3 connection's role must trust (#1662).
+/// The AWS principal an S3 connection's role must trust (#1662, #1848).
 ///
-/// Three processes assume a customer's role, each under its own Pod Identity
-/// role: the API's connection test, the dispatcher's ingress poll and a
-/// runner's result delivery. So the trust policy cannot name one role. It
-/// names this deployment's account as the principal and narrows it, with an
-/// `aws:PrincipalArn` condition, to this deployment's own roles. The
-/// account's guard denies keep any other environment from minting a role
-/// that matches. Which of those roles may actually call `sts:AssumeRole` is
-/// this system's IAM, and every such grant also requires an external id.
+/// Exactly one role makes every call into a customer's account: the
+/// connector's, `er-<env>-connector-pod`, which only the dispatcher holds. Its
+/// EKS Pod Identity session carries no session tags, so assuming the
+/// customer's role needs `sts:AssumeRole` alone. The customer's trust policy
+/// is therefore the plain one: this role ARN as `Principal.AWS`, and an
+/// `sts:ExternalId` condition. (Until #1848 three roles called STS, each from
+/// a tagged session, and the policy had to trust the account root narrowed by
+/// `aws:PrincipalArn`.)
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AwsPrincipal {
-    /// `Principal.AWS`: `arn:<partition>:iam::<account>:root`.
+    /// `Principal.AWS`: the connector role,
+    /// `arn:<partition>:iam::<account>:role/<name>`.
     pub principal: String,
-    /// The `aws:PrincipalArn` the trust policy accepts (`ArnLike`), e.g.
-    /// `arn:aws:iam::123456789012:role/er-prod-*`.
-    pub principal_arn_like: String,
 }
 
 impl AwsPrincipal {
@@ -173,7 +172,7 @@ impl AwsPrincipal {
     /// guessing an account.
     ///
     /// # Errors
-    /// The value is set but is not a role ARN pattern [`Self::parse`] accepts.
+    /// The value is set but is not a role ARN [`Self::parse`] accepts.
     pub fn from_env_value(value: Option<&str>) -> Result<Option<Self>, String> {
         match value.map(str::trim) {
             None | Some("") => Ok(None),
@@ -181,56 +180,20 @@ impl AwsPrincipal {
         }
     }
 
-    /// Parse a role ARN pattern, `arn:<partition>:iam::<account>:role/<name>`,
-    /// where `<name>` may end in `*`. The account's root becomes the
-    /// principal.
+    /// Parse one role ARN, `arn:<partition>:iam::<account>:role/<name>`.
     ///
     /// # Errors
-    /// Not an IAM role ARN, a wildcard anywhere but the end, or a pattern
-    /// that matches every role in the account — a condition that narrows
-    /// nothing is refused rather than published.
-    pub fn parse(arn_like: &str) -> Result<Self, String> {
-        let shape = || {
-            format!(
-                "{AWS_PRINCIPAL_ENV} {arn_like:?} is not a role ARN pattern like \
-                 arn:aws:iam::123456789012:role/er-prod-*"
-            )
-        };
-        let rest = arn_like.strip_prefix("arn:").ok_or_else(shape)?;
-        let mut parts = rest.splitn(5, ':');
-        let partition = parts.next().unwrap_or_default();
-        let service = parts.next().unwrap_or_default();
-        let region = parts.next().unwrap_or_default();
-        let account = parts.next().unwrap_or_default();
-        let resource = parts.next().unwrap_or_default();
-        let name = resource.strip_prefix("role/").ok_or_else(shape)?;
-        if !matches!(partition, "aws" | "aws-us-gov" | "aws-cn")
-            || service != "iam"
-            || !region.is_empty()
-            || account.len() != 12
-            || !account.chars().all(|c| c.is_ascii_digit())
-            || name.is_empty()
-            || name.len() > 512
-            || !name
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || "+=,.@_-/*".contains(c))
-        {
-            return Err(shape());
-        }
-        let stem = name.strip_suffix('*').unwrap_or(name);
-        if stem.contains('*') {
+    /// Not an IAM role ARN — including a wildcard pattern, the account root or
+    /// any other principal: a customer must be told exactly one role to trust.
+    pub fn parse(arn: &str) -> Result<Self, String> {
+        if !valid_role_arn(arn) {
             return Err(format!(
-                "{AWS_PRINCIPAL_ENV} {arn_like:?} may only end in a wildcard"
-            ));
-        }
-        if stem.is_empty() {
-            return Err(format!(
-                "{AWS_PRINCIPAL_ENV} {arn_like:?} matches every role in the account; name this deployment's roles"
+                "{AWS_PRINCIPAL_ENV} {arn:?} is not one IAM role ARN like \
+                 arn:aws:iam::123456789012:role/er-prod-connector-pod"
             ));
         }
         Ok(Self {
-            principal: format!("arn:{partition}:iam::{account}:root"),
-            principal_arn_like: arn_like.to_string(),
+            principal: arn.to_string(),
         })
     }
 }
@@ -585,6 +548,84 @@ fn scrub(message: &str, secrets: &[&str]) -> String {
     line
 }
 
+/// The longest failure detail this module hands back: what a connection's
+/// health, a test's outcome and the delivery journal show.
+pub const DETAIL_CAP: usize = 600;
+
+/// `<what failed>: <the provider's message>` as one bounded line, keeping what
+/// a customer needs to fix it (#1848).
+///
+/// AWS says what it refused as `… is not authorized to perform: <action> on
+/// resource: <arn>`. That clause is kept whole, with the error class in front
+/// of it. What gives way instead is a Pod Identity session name
+/// (`assumed-role/<role>/eks-<cluster>-<pod>-<uuid>`, trimmed to
+/// `assumed-role/<role>/…`) and, if the line is still too long, the middle of
+/// `what`. Before, a 300-character cut from the front fell inside the session
+/// name and the refused action never reached the caller.
+#[must_use]
+pub fn failure_detail(what: &str, message: &str) -> String {
+    let message = trim_sessions(message.lines().next().unwrap_or_default());
+    let excerpt = match refusal_clause(&message) {
+        Some(clause) => {
+            let class = ["AccessDenied", "InvalidClientTokenId", "ExpiredToken"]
+                .into_iter()
+                .find(|code| message.contains(code));
+            match class {
+                Some(code) if !clause.starts_with(code) => format!("{code}: {clause}"),
+                _ => clause,
+            }
+        }
+        None => message,
+    };
+    let what = what.lines().next().unwrap_or_default();
+    let line = format!("{what}: {excerpt}");
+    if line.chars().count() <= DETAIL_CAP {
+        return line;
+    }
+    // The excerpt is the part worth keeping; `what` gives way from its middle.
+    let excerpt: String = excerpt.chars().take(DETAIL_CAP / 2).collect();
+    let room = DETAIL_CAP.saturating_sub(excerpt.chars().count() + 3);
+    let head: String = what.chars().take(room).collect();
+    format!("{head}…: {excerpt}")
+}
+
+/// `User: <arn> is not authorized to perform: <action> on resource: <arn>`
+/// out of an SDK error's text, when it is there.
+fn refusal_clause(message: &str) -> Option<String> {
+    const PERFORM: &str = "is not authorized to perform: ";
+    let at = message.find(PERFORM)?;
+    let start = message[..at].rfind("User: ").unwrap_or(at);
+    let tail = &message[at..];
+    // The clause ends where STS's message does: at the quote the SDK's debug
+    // form closes it with, or the line's end.
+    let end = tail.find('"').unwrap_or(tail.len());
+    Some(message[start..at + end].trim_end().to_string())
+}
+
+/// `assumed-role/<role>/<session>` → `assumed-role/<role>/…`, everywhere in
+/// `message`. The role says who was refused; the session is a pod's name and a
+/// UUID, which says nothing a customer can act on.
+fn trim_sessions(message: &str) -> String {
+    const MARK: &str = ":assumed-role/";
+    let mut out = String::with_capacity(message.len());
+    let mut rest = message;
+    while let Some(at) = rest.find(MARK) {
+        let after = &rest[at + MARK.len()..];
+        let Some(slash) = after.find('/') else { break };
+        let session = &after[slash + 1..];
+        let end = session
+            .find(|c: char| c.is_whitespace() || "\"',)}".contains(c))
+            .unwrap_or(session.len());
+        out.push_str(&rest[..at + MARK.len() + slash + 1]);
+        if end > 0 {
+            out.push('…');
+        }
+        rest = &session[end..];
+    }
+    out.push_str(rest);
+    out
+}
+
 /// Test an S3 connection: the external id is one this system generated
 /// ([`assume_refusal`], before anything leaves the process), the endpoint
 /// passes the outbound-URL guard, this system assumes the customer's role
@@ -621,19 +662,18 @@ pub async fn check_s3(settings: &S3Settings) -> CheckOutcome {
             settings.location(),
             page.key_count().unwrap_or_default()
         )),
-        Err(e) => {
-            let text = aws_sdk_s3::error::DisplayErrorContext(&e).to_string();
-            CheckOutcome::failed(format!(
-                "could not list {} as {}: {}",
+        Err(e) => CheckOutcome::failed(failure_detail(
+            &format!(
+                "could not list {} as {}",
                 settings.location(),
                 if settings.host_identity {
                     "this system"
                 } else {
                     settings.role_arn.as_str()
-                },
-                scrub(&text, &[])
-            ))
-        }
+                }
+            ),
+            &aws_sdk_s3::error::DisplayErrorContext(&e).to_string(),
+        )),
     }
 }
 
@@ -768,52 +808,37 @@ mod tests {
     }
 
     #[test]
-    fn the_aws_principal_is_the_account_narrowed_to_its_own_roles() {
-        let p = AwsPrincipal::parse("arn:aws:iam::123456789012:role/er-prod-*").unwrap();
-        assert_eq!(p.principal, "arn:aws:iam::123456789012:root");
-        assert_eq!(
-            p.principal_arn_like,
-            "arn:aws:iam::123456789012:role/er-prod-*"
-        );
-        // An exact role is a pattern too, and the partition carries over.
-        let gov = AwsPrincipal::parse("arn:aws-us-gov:iam::123456789012:role/er-api").unwrap();
-        assert_eq!(gov.principal, "arn:aws-us-gov:iam::123456789012:root");
+    fn the_aws_principal_is_the_connector_role() {
+        let p = AwsPrincipal::parse("arn:aws:iam::123456789012:role/er-prod-connector-pod").unwrap();
+        assert_eq!(p.principal, "arn:aws:iam::123456789012:role/er-prod-connector-pod");
+        let gov = AwsPrincipal::parse("arn:aws-us-gov:iam::123456789012:role/path/er-api").unwrap();
+        assert_eq!(gov.principal, "arn:aws-us-gov:iam::123456789012:role/path/er-api");
         // Unset or blank is "not configured", never a guess.
         assert_eq!(AwsPrincipal::from_env_value(None), Ok(None));
         assert_eq!(AwsPrincipal::from_env_value(Some("  ")), Ok(None));
         assert!(
-            AwsPrincipal::from_env_value(Some(" arn:aws:iam::123456789012:role/er-dev-* "))
+            AwsPrincipal::from_env_value(Some(" arn:aws:iam::123456789012:role/er-dev-connector-pod "))
                 .unwrap()
                 .is_some()
         );
     }
 
+    /// The pattern form #1662 published is refused now: a customer is told
+    /// one role to trust, so the variable must name one.
     #[test]
-    fn an_aws_principal_that_narrows_nothing_or_is_not_a_role_is_refused() {
-        for (value, expect) in [
-            ("arn:aws:iam::123456789012:role/*", "every role"),
-            (
-                "arn:aws:iam::123456789012:role/er-*-api",
-                "only end in a wildcard",
-            ),
-            ("arn:aws:iam::123456789012:root", "not a role ARN pattern"),
-            (
-                "arn:aws:iam::12345:role/er-prod-*",
-                "not a role ARN pattern",
-            ),
-            ("arn:aws:s3:::er-prod-*", "not a role ARN pattern"),
-            (
-                "arn:aws:iam:us-east-1:123456789012:role/x",
-                "not a role ARN pattern",
-            ),
-            (
-                "arn:aws:iam::123456789012:role/er prod",
-                "not a role ARN pattern",
-            ),
-            ("er-prod-*", "not a role ARN pattern"),
+    fn an_aws_principal_that_is_not_one_role_is_refused() {
+        for value in [
+            "arn:aws:iam::123456789012:role/er-prod-*",
+            "arn:aws:iam::123456789012:role/*",
+            "arn:aws:iam::123456789012:root",
+            "arn:aws:iam::12345:role/er-prod-connector-pod",
+            "arn:aws:s3:::er-prod-connector-pod",
+            "arn:aws:iam:us-east-1:123456789012:role/x",
+            "arn:aws:iam::123456789012:role/er prod",
+            "er-prod-connector-pod",
         ] {
             let err = AwsPrincipal::parse(value).unwrap_err();
-            assert!(err.contains(expect), "{value:?} → {err}");
+            assert!(err.contains("not one IAM role ARN"), "{value:?} → {err}");
             assert!(err.contains(AWS_PRINCIPAL_ENV), "names the variable: {err}");
         }
     }
@@ -896,6 +921,54 @@ mod tests {
             .unwrap_err()
             .contains("no external_id")
         );
+    }
+
+    /// What `DisplayErrorContext` printed for #1848's refusals, in shape: the
+    /// SDK's wrapping, then STS's message naming the caller by its Pod Identity
+    /// session — a name long enough that a 300-character cut fell inside it.
+    const STS_REFUSAL: &str = "dispatch failure: other: an error occurred while loading \
+        credentials: service error: unhandled error (AccessDenied): Error { code: \
+        \"AccessDenied\", message: \"User: arn:aws:sts::797781631727:assumed-role/\
+        er-dev-api-pod/eks-er-dev-web-api-bl-6f0bb83c-5d1e-4a7b-9c2f-0e1d2c3b4a59 is not \
+        authorized to perform: sts:TagSession on resource: \
+        arn:aws:iam::660360495170:role/er-1602-xacct-test-512317\", aws_request_id: \
+        \"7f1e2d3c-4b5a-6978-8a9b-0c1d2e3f4a5b\" }";
+
+    /// #1848: the refusal's detail must say WHICH action was refused, on what.
+    /// The cut used to fall inside the session name, so `sts:AssumeRole` and
+    /// `sts:TagSession` read the same and only CloudTrail could tell them
+    /// apart. The session name is what gets trimmed now.
+    #[test]
+    fn an_sts_refusal_names_the_refused_action_and_resource() {
+        let detail = failure_detail(
+            "could not list s3://er-1602-xacct-test-512317/ as \
+             arn:aws:iam::660360495170:role/er-1602-xacct-test-512317",
+            STS_REFUSAL,
+        );
+        assert!(
+            detail.contains(
+                "is not authorized to perform: sts:TagSession on resource: \
+                 arn:aws:iam::660360495170:role/er-1602-xacct-test-512317"
+            ),
+            "{detail}"
+        );
+        assert!(detail.contains("AccessDenied"), "the error class stays: {detail}");
+        assert!(
+            detail.contains("assumed-role/er-dev-api-pod/…"),
+            "the caller's role stays and its session name goes: {detail}"
+        );
+        assert!(!detail.contains("6f0bb83c"), "{detail}");
+        assert!(!detail.contains('\n'));
+        // However long the location in front of it, the clause survives whole.
+        let long = failure_detail(&format!("could not write s3://b/{}", "k/".repeat(400)), STS_REFUSAL);
+        assert!(long.chars().count() <= DETAIL_CAP, "{}", long.chars().count());
+        assert!(
+            long.ends_with("on resource: arn:aws:iam::660360495170:role/er-1602-xacct-test-512317"),
+            "{long}"
+        );
+        // A message with no refusal clause is still one bounded line.
+        let plain = failure_detail("could not list", &format!("timeout {}\nsecond", "x".repeat(900)));
+        assert!(plain.chars().count() <= DETAIL_CAP && !plain.contains("second"));
     }
 
     #[test]

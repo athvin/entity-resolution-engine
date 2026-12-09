@@ -1,8 +1,9 @@
 kind: statement
 operation: update
 mode: partial
-description: "The control-task claim: claim_launch without the org-slot and cap predicates (a control task holds no org slot and never leaves the dispatcher), committed before the body runs so a crash mid-body is recoverable (§3.6)."
+description: "The control-task claim: claim_launch without the org-slot and cap predicates (a control task holds no org slot and never leaves the dispatcher), committed before the body runs so a crash mid-body is recoverable (§3.6). Every control task except `connector_task`, which the connector inside the dispatcher claims itself (claim_connector) so a long transfer to a customer's bucket never holds up the job loop (#1848)."
 params:
   - { name: owner_epoch, type: varchar }
+  - { name: connector_task, type: varchar }
 reads: [job]
 returns: entity

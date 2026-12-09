@@ -24,14 +24,14 @@ use er_dag::{Dag, DagBuilder, TriggerRule};
 use control::{
     Activate, AdvanceSfCursor, ApplyMerges, ApplyUpserts, ConvertLeads, CreateCatalog,
     DrainActions, EmitWriteBack, PrepareAiReview, PrepareDelivery, PublishPreviews, PurgeDataset,
-    PurgeOrg, RegisterModel, RestoreMerges, SettleActions, SettleAiReview, SettleDelivery,
+    PurgeOrg, PushDelivery, RegisterModel, RestoreMerges, SettleActions, SettleAiReview, SettleDelivery,
     StageApproved,
 };
 use tasks::{
     AdjudicatePairs, ApplyStaged, Assemble, CorrectReconcile, CorrectionsInit,
-    CorrectionsReconcile, DeliverResults, ExportResults, ExtractPull, Finish, GenerateGolden,
+    CorrectionsReconcile, ExportResults, ExtractPull, Finish, GenerateGolden,
     Ingest, Init, LakeInit, Maintain, Match, MaterializePreviews, ProfileCorpus, Reconcile,
-    ReconcileSchema, Standardize, Train, WriteBackScan,
+    ReconcileSchema, StageDelivery, Standardize, Train, WriteBackScan,
 };
 
 /// The lake session type every pod task body takes; fixed here so `er-dag`
@@ -269,6 +269,15 @@ pub async fn run_control_task(
         (JobKind::Deliver, "prepare_delivery") => {
             completed(control::PrepareDelivery { egress }.run(ctx, ()).await?)
         }
+        // The one control task that reaches a customer's account. The
+        // connector claims it (`claim_connector`), never the job loop's
+        // control pass, so only the dispatcher's connector identity runs it.
+        (JobKind::Deliver, crate::result_delivery::PUSH_TASK) => {
+            let plan = control_pin::<er_dag::Plan<crate::result_delivery::DeliveryPlan>>(ctx, 0)?;
+            let staged =
+                control_pin::<er_dag::Plan<crate::result_delivery::StagedReport>>(ctx, 1)?;
+            completed(control::PushDelivery { egress }.run(ctx, (plan, staged)).await?)
+        }
         (JobKind::Deliver, "settle_delivery") => {
             let plan = control_pin::<er_dag::Plan<crate::result_delivery::DeliveryPlan>>(ctx, 0)?;
             let report =
@@ -463,9 +472,9 @@ pub fn run_pod_task(
             completed(tasks::AdjudicatePairs.run(ctx, (plan,))?)
         }
         (JobKind::Export, "export") => completed(tasks::ExportResults.run(ctx, ())?),
-        (JobKind::Deliver, "deliver_results") => {
+        (JobKind::Deliver, "stage_delivery") => {
             let plan = pin::<er_dag::Plan<crate::result_delivery::DeliveryPlan>>(ctx, 0)?;
-            completed(tasks::DeliverResults.run(ctx, (plan,))?)
+            completed(tasks::StageDelivery.run(ctx, (plan,))?)
         }
         (JobKind::MergePreview, "materialize_previews") => {
             completed(tasks::MaterializePreviews.run(ctx, ())?)
@@ -733,8 +742,11 @@ fn export() -> Dag {
 /// between. Read-only on the lake, so no `reconcile_schema`.
 fn deliver() -> Dag {
     let mut d = Builder::new(JobKind::Deliver.dag_name());
+    // Postgres, the lake (staging under the tenant's area), the customer's
+    // account (the connector), Postgres (#1848).
     let plan = d.control::<PrepareDelivery>(());
-    let report = d.then::<DeliverResults>((plan,));
+    let staged = d.then::<StageDelivery>((plan,));
+    let report = d.control::<PushDelivery>((plan, staged));
     let _ = d.control::<SettleDelivery>((plan, report));
     d.build().expect("the deliver DAG assembles")
 }

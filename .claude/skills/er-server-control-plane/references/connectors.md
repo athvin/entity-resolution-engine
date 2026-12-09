@@ -161,8 +161,9 @@ provenance.
 ### 3.3 Result delivery — files out to a customer's storage (as built, #1607)
 
 A destination binding (§4.1's note) is acted on by the `deliver` job:
-`prepare_delivery` (control) → `deliver_results` (pod) → `settle_delivery`
-(control), the `ai_review` shape. It is **not** writeback: it moves the
+`prepare_delivery` (control) → `stage_delivery` (pod) → `push_delivery`
+(control, claimed by the connector) → `settle_delivery` (control). It is
+**not** writeback: it moves the
 engine's results as files and changes nothing in a client system, so it needs
 no approval, and Salesforce is never a file destination.
 
@@ -186,22 +187,34 @@ no approval, and Salesforce is never a file destination.
   journal row id in `x-amz-meta-er-delivery-id`. The protocol (`deliver` in
   `result_delivery.rs`) HEADs the key first — its own object means a previous
   attempt got that far and is finished, not rewritten; anyone else's is a
-  `conflict` and untouched — then PUTs `<key>.part-<id>`, COPYs to the key with
-  `If-None-Match: *`, deletes the part, and writes `<key>.manifest.json` last
-  (dataset, run, snapshot, config version, kind, format, rows, bytes, sha256).
-- **Failures are outcomes, not run failures.** The pod reports each kind;
-  settle journals it with a class (`access`, `transient`, `conflict`,
+  `conflict` and untouched — then streams `<key>.part-<id>` (one PUT up to
+  `PART_BYTES`, multipart above it, one part in memory at a time), COPYs to the
+  key with `If-None-Match: *`, deletes the part, and writes
+  `<key>.manifest.json` last (dataset, run, snapshot, config version, kind,
+  format, rows, bytes, sha256). The bytes sent are hashed on the way and must
+  match what the pod staged, or nothing reaches the key.
+- **Staged, then pushed (#1848).** The pod evaluates tenant SQL, so it holds no
+  way into a customer's account: it writes each kind only to the staging
+  location the PLAN names — the export location under the tenant's own area,
+  `<lake>/exports/delivery-<id>.<ext>` on EFS or
+  `s3://<lake>/<prefix>exports/delivery-<id>.<ext>` (tagged for the lake's
+  expiry rule) — and reports rows, bytes and sha256. The connector's push
+  reads from the plan's location, never one the pod names (a pod that could
+  name the file could send another tenant's), and discards a staged file once
+  done; a staged object expires with the exports.
+- **Failures are outcomes, not run failures.** The pod reports each staged
+  kind, the push each sent one; settle journals it with a class (`access`, `transient`, `conflict`,
   `precondition`, `internal`), records an `access` refusal — or a later
   success — on the connection's health, emits `results.delivered` or
   `results.delivery_failed`, and fails the deliver job with the reason. A
   queued row whose job died reads as failed in the journal.
-- **Identity.** The pod assumes the customer's role with the connection's
-  external id through `connections::s3_client`. A host-identity connection
-  (#1606's operator ingest) is refused as a destination. The deployed runner
-  roles hold `sts:AssumeRole` on another account's role, only with an
-  external id (#1662, `envs/<env>/pod_identity.tf`), so a delivery reaches a
-  role whose trust policy names this deployment. Otherwise it fails `access`.
-- **Transports.** `Transport` (head / put / copy / delete) is the seam SFTP
+- **Identity.** The push assumes the customer's role with the connection's
+  external id through `connections::s3_client`, as the connector — see "One
+  identity reaches a customer's account" below. A host-identity connection
+  (#1606's operator ingest) is refused as a destination. A role whose trust
+  policy does not name the connector fails `access`, and the refused action is
+  in the detail.
+- **Transports.** `Transport` (head / put_stream / put_bytes / copy / delete) is the seam SFTP
   (#1015) or HTTPS implement; keys, journal, manifest and protocol are shared.
   The S3 transport is proven against RustFS in `tests/s3_delivery.rs`.
 
@@ -253,12 +266,31 @@ provider-specific extraction and action boundary against the shared API product.
 > chooses it (#1767): a request naming `settings.external_id` is a 422, and a
 > role is assumed only with an id of the generator's shape that no other
 > connection holds (`pg::assume_refusal`, at the test, the ingress poll and
-> delivery planning; the shape again at `connections::s3_client`). The role's trust
-> policy names the principal `GET /v1/orgs/{org}/connections/aws-principal`
-> serves (#1662): this deployment's account root, narrowed by an
-> `aws:PrincipalArn` `ArnLike` to its own `er-<env>-*` roles, read from
-> `ER_CONNECTION_PRINCIPAL_ARN_LIKE` and a 503 when unset, never a guess.
-> The customer-side policy is on `/docs#integrations`.
+> delivery planning, and again at the push; the shape again at
+> `connections::s3_client`). The role's trust policy is the plain standard
+> (#1848): `Principal.AWS` is the role `GET /v1/orgs/{org}/connections/aws-principal`
+> serves — this environment's connector role,
+> `arn:aws:iam::<account>:role/er-<env>-connector-pod`, read from
+> `ER_CONNECTION_PRINCIPAL_ARN` and a 503 when unset, never a guess —
+> `Action` is `sts:AssumeRole`, and the one condition is `StringEquals
+> sts:ExternalId`. No `sts:TagSession`, no account root. `principal_arn_like`
+> is still in the response, deprecated and equal to `principal`. The
+> customer-side policy is on `/docs#integrations`.
+>
+> **One identity reaches a customer's account (#1848).** The connector role is
+> bound by EKS Pod Identity to the `er-dispatcher` ServiceAccount with session
+> tags OFF; no other role holds a cross-account grant. Tags had to go: Pod
+> Identity's are transitive, so a chained `AssumeRole` from a tagged session
+> also needs `sts:TagSession`, and every customer test was refused for it.
+> So every cross-account call runs in the dispatcher, in `connector.rs`, beside
+> the job loop on connections of its own: the **checks** lane answers an S3
+> connection test — the API writes a `connection_checks` row and waits up to
+> 25 s for the answer (503 naming the connector past that; a request older
+> than 60 s is never run late) — and the **transfers** lane runs the ingress
+> poll and the delivery push (`claim_connector`; the job loop's
+> `claim_control` never takes `push_delivery`). A refusal's detail keeps
+> `is not authorized to perform: <action> on resource: <arn>` whole and trims
+> the Pod Identity session name instead (`connections::failure_detail`).
 >
 > **A connection reaches a dataset through a binding (#1605).**
 > `dataset_bindings` attaches one connection to one dataset in one direction:
@@ -272,7 +304,7 @@ provider-specific extraction and action boundary against the shared API product.
 > once it checks out against the delivery. S3 cadences are #1606's to act on;
 > destinations are delivered by the `deliver` job (§3.3).
 >
-> **S3 ingress is binding-driven (#1606).** The dispatcher's S3 tick sweeps live
+> **S3 ingress is binding-driven (#1606).** The connector's S3 tick sweeps live
 > S3 source bindings (`dataset_binding/read/s3_sources`), polls those due —
 > `continuous` every tick, a cron when a matching minute has passed since
 > `last_polled_at` — and lists `<connection prefix>/<key-pattern dir>/<source>/`

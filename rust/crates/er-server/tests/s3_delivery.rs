@@ -15,10 +15,13 @@
 //!     including one that crashed between the copy and the cleanup;
 //!   * another delivery's object at the key, or one nobody stamped, is a
 //!     `conflict`, and its bytes are untouched;
-//!   * the wrong credentials are `access`.
+//!   * the wrong credentials are `access`;
+//!   * an artifact larger than one part streams as a multipart upload, a part
+//!     at a time, and lands whole and stamped (#1848).
 //!
 //! What it does NOT pin is the role assumption itself: the stand-in has no
-//! STS, and the deployed roles cannot assume a customer's role until #1662.
+//! STS. The connector's real assumption is proven against a second account on
+//! dev (#1848's acceptance).
 //!
 //! Locally:
 //! ```sh
@@ -29,9 +32,10 @@
 //! ```
 
 use er_server::result_delivery::{
-    Artifact, DeliveryPlan, Failure, FailureClass, ItemState, Manifest, PlannedItem, S3Destination,
-    S3Transport, Trigger, deliver, digest, manifest_key, part_key,
+    DeliveryPlan, Failure, FailureClass, ItemState, Manifest, PART_BYTES, PlannedItem,
+    S3Destination, S3Transport, Source, Stamp, Staging, Trigger, deliver, manifest_key, part_key,
 };
+use sha2::Digest as _;
 
 struct StandIn {
     endpoint: String,
@@ -97,28 +101,37 @@ fn plan(bucket: &str, prefix: &str) -> DeliveryPlan {
                 delivery_id: er_ids::new_v7(),
                 kind: "golden".into(),
                 key: key("golden"),
+                // The opener below stands in for the staged artifact.
+                staging: Staging::File {
+                    path: "/staged/golden.jsonl".into(),
+                },
             },
             PlannedItem {
                 delivery_id: er_ids::new_v7(),
                 kind: "lineage".into(),
                 key: key("lineage"),
+                staging: Staging::File {
+                    path: "/staged/lineage.jsonl".into(),
+                },
             },
         ],
     }
 }
 
-fn artifact(body: &'static str) -> impl FnOnce() -> Result<Artifact, Failure> {
-    move || {
-        let path = std::env::temp_dir().join(format!("er-s3-delivery-{}.jsonl", er_ids::new_v7()));
-        std::fs::write(&path, body).unwrap();
-        let (bytes, sha256) = digest(&path).unwrap();
-        Ok(Artifact {
-            path,
-            rows: i64::try_from(body.lines().count()).unwrap(),
-            bytes,
-            sha256,
-        })
+/// What the pod would have measured, staging `body` for `item`.
+fn staged(item: &PlannedItem, body: &[u8]) -> Stamp {
+    Stamp {
+        delivery_id: item.delivery_id.clone(),
+        sha256: hex::encode(sha2::Sha256::digest(body)),
+        rows: i64::try_from(body.iter().filter(|b| **b == b'\n').count()).unwrap(),
+        bytes: i64::try_from(body.len()).unwrap(),
     }
+}
+
+/// The staged artifact, opened as the connector opens it.
+fn open(body: &[u8]) -> impl FnOnce() -> std::future::Ready<Result<Source, Failure>> {
+    let body = body.to_vec();
+    move || std::future::ready(Ok(Box::pin(std::io::Cursor::new(body)) as Source))
 }
 
 async fn keys(client: &aws_sdk_s3::Client, bucket: &str, prefix: &str) -> Vec<String> {
@@ -169,9 +182,15 @@ async fn a_delivery_lands_once_and_never_over_another() {
     const GOLDEN: &str = "{\"entity_id\":\"e1\"}\n{\"entity_id\":\"e2\"}\n";
 
     // ---- a first delivery: the object and its manifest, nothing else ----
-    let sent = deliver(&transport, &plan, golden, artifact(GOLDEN))
-        .await
-        .unwrap();
+    let sent = deliver(
+        &transport,
+        &plan,
+        golden,
+        &staged(golden, GOLDEN.as_bytes()),
+        open(GOLDEN.as_bytes()),
+    )
+    .await
+    .unwrap();
     let ItemState::Sent {
         manifest_key: written_manifest,
         rows,
@@ -220,15 +239,15 @@ async fn a_delivery_lands_once_and_never_over_another() {
 
     // ---- a retry finishes what it finds, and writes nothing twice ----
     let mut called = false;
-    let again = deliver(&transport, &plan, golden, || {
+    let again = deliver(&transport, &plan, golden, &staged(golden, b"changed\n"), || {
         called = true;
-        artifact("changed\n")()
+        open(b"changed\n")()
     })
     .await
     .unwrap();
     assert!(
         !called,
-        "a retry that finds its own object never re-reads the lake"
+        "a retry that finds its own object never reads the staged artifact again"
     );
     assert!(matches!(
         again,
@@ -260,9 +279,15 @@ async fn a_delivery_lands_once_and_never_over_another() {
             .await
             .unwrap();
     }
-    let finished = deliver(&transport, &plan, lineage, artifact("never\n"))
-        .await
-        .unwrap();
+    let finished = deliver(
+        &transport,
+        &plan,
+        lineage,
+        &staged(lineage, b"never\n"),
+        open(b"never\n"),
+    )
+    .await
+    .unwrap();
     assert!(matches!(
         finished,
         ItemState::Sent { already_present: true, rows: 7, ref sha256, .. } if sha256 == "f00d"
@@ -276,9 +301,15 @@ async fn a_delivery_lands_once_and_never_over_another() {
     // ---- another delivery's object, or one nobody stamped, is never replaced ----
     let mut theirs = plan.clone();
     theirs.items[0].delivery_id = er_ids::new_v7();
-    let refused = deliver(&transport, &theirs, &theirs.items[0], artifact("mine\n"))
-        .await
-        .unwrap_err();
+    let refused = deliver(
+        &transport,
+        &theirs,
+        &theirs.items[0],
+        &staged(&theirs.items[0], b"mine\n"),
+        open(b"mine\n"),
+    )
+    .await
+    .unwrap_err();
     assert_eq!(refused.class, FailureClass::Conflict, "{refused:?}");
     assert!(refused.detail.contains(&golden.delivery_id), "{refused:?}");
     assert_eq!(
@@ -298,9 +329,15 @@ async fn a_delivery_lands_once_and_never_over_another() {
         .unwrap();
     let mut onto = plan.clone();
     onto.items[0].key = hand_made.clone();
-    let refused = deliver(&transport, &onto, &onto.items[0], artifact("mine\n"))
-        .await
-        .unwrap_err();
+    let refused = deliver(
+        &transport,
+        &onto,
+        &onto.items[0],
+        &staged(&onto.items[0], b"mine\n"),
+        open(b"mine\n"),
+    )
+    .await
+    .unwrap_err();
     assert_eq!(refused.class, FailureClass::Conflict);
     assert!(refused.detail.contains("did not write"), "{refused:?}");
     assert_eq!(
@@ -312,11 +349,55 @@ async fn a_delivery_lands_once_and_never_over_another() {
     let wrong = S3Transport::new(client_with_wrong_secret(&s3), &s3.bucket, "a wrong key");
     let mut fresh = plan.clone();
     fresh.items[0].key = format!("{prefix}refused/golden.jsonl");
-    let refused = deliver(&wrong, &fresh, &fresh.items[0], artifact(GOLDEN))
-        .await
-        .unwrap_err();
+    let refused = deliver(
+        &wrong,
+        &fresh,
+        &fresh.items[0],
+        &staged(&fresh.items[0], GOLDEN.as_bytes()),
+        open(GOLDEN.as_bytes()),
+    )
+    .await
+    .unwrap_err();
     assert_eq!(refused.class, FailureClass::Access, "{refused:?}");
     assert!(refused.detail.contains("a wrong key"), "{refused:?}");
+
+    // ---- a large artifact streams as a multipart upload (#1848) ----
+    let mut large = plan.clone();
+    large.items[0].delivery_id = er_ids::new_v7();
+    large.items[0].key = format!("{prefix}large/golden.jsonl");
+    let line = b"{\"entity_id\":\"e-0123456789abcdef\",\"name\":\"a padded record line\"}\n";
+    let big: Vec<u8> = line
+        .iter()
+        .copied()
+        .cycle()
+        .take((PART_BYTES * 2 + PART_BYTES / 3) / line.len() * line.len())
+        .collect();
+    let sent = deliver(
+        &transport,
+        &large,
+        &large.items[0],
+        &staged(&large.items[0], &big),
+        open(&big),
+    )
+    .await
+    .unwrap();
+    assert!(
+        matches!(sent, ItemState::Sent { already_present: false, bytes, .. } if bytes == i64::try_from(big.len()).unwrap()),
+        "{sent:?}"
+    );
+    assert_eq!(body(&client, &s3.bucket, &large.items[0].key).await, big);
+    let head = client
+        .head_object()
+        .bucket(&s3.bucket)
+        .key(&large.items[0].key)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(
+        head.metadata().unwrap().get("er-delivery-id"),
+        Some(&large.items[0].delivery_id),
+        "the multipart upload's stamp survives the copy into place"
+    );
 
     // Leave the shared bucket as it was.
     for key in keys(&client, &s3.bucket, &prefix).await {

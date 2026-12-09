@@ -15,9 +15,13 @@
 //!   * **every kind's artifact comes out of the run's snapshot** — golden
 //!     records, lineage and entity events in every format, duplicates as
 //!     Parquet — through the same writer the pod uses;
+//!   * **the pod stages and the connector sends** (#1848): the pod writes
+//!     every kind under the tenant's own exports area and holds no way into
+//!     the customer's account; the connector's push reads what was staged and
+//!     discards it afterwards;
 //!   * **a destination that refuses this system fails visibly and leaves the
 //!     run alone**: the role here can never be assumed (its region does not
-//!     resolve — the state every deployed connection is in until #1662), so
+//!     resolve), so
 //!     the journal records each kind `failed` with class `access` and the
 //!     role in the detail, the connection's health says so, a
 //!     `results.delivery_failed` event is queued, the delivery job fails with
@@ -460,7 +464,7 @@ async fn a_run_is_delivered_once_per_destination_and_a_refusal_is_visible() {
                 format,
                 snapshot,
                 &run_id,
-                &er_ids::new_v7(),
+                &tmp.join(format!("artifact-{kind}.{format}")),
                 3,
                 er_server::exports::MAX_ROWS,
             )
@@ -501,6 +505,7 @@ async fn a_run_is_delivered_once_per_destination_and_a_refusal_is_visible() {
             counts["entity_events.parquet"],
             counts["entity_events.jsonl"]
         );
+        let refused_at = tmp.join("artifact-refused.csv");
         let refused = result_delivery::write_artifact(
             &session,
             er_config::EntityType::Person,
@@ -508,12 +513,13 @@ async fn a_run_is_delivered_once_per_destination_and_a_refusal_is_visible() {
             "csv",
             snapshot,
             &run_id,
-            &er_ids::new_v7(),
+            &refused_at,
             3,
             er_server::exports::MAX_ROWS,
         )
         .unwrap_err();
         assert_eq!(refused.class, result_delivery::FailureClass::Precondition);
+        assert!(!refused_at.exists(), "nothing is left behind on error");
     }
 
     // ---- the refused destination: visible, and the run untouched ----
@@ -529,6 +535,51 @@ async fn a_run_is_delivered_once_per_destination_and_a_refusal_is_visible() {
         detail.contains("3 of 3 result kind(s) were not delivered") && detail.contains(ROLE),
         "the job says why, naming the role: {detail}"
     );
+    // #1848: the pod staged every kind under the tenant's own area and sent
+    // nothing; the connector's push read the staging, was refused, and left
+    // no staged artifact behind.
+    let tasks: Vec<(String, Option<Value>)> = client
+        .query(
+            "SELECT task_id, counters FROM public.task_instances \
+             WHERE job_id = $1 AND live IS TRUE ORDER BY seq",
+            &[first_job],
+        )
+        .await
+        .unwrap()
+        .iter()
+        .map(|r| (r.get(0), r.get(1)))
+        .collect();
+    assert_eq!(
+        tasks.iter().map(|t| t.0.as_str()).collect::<Vec<_>>(),
+        [
+            "prepare_delivery",
+            "stage_delivery",
+            "push_delivery",
+            "settle_delivery"
+        ],
+        "{tasks:?}"
+    );
+    assert_eq!(
+        tasks[1].1,
+        Some(json!({ "staged": 3, "failed": 0 })),
+        "the pod staged every kind: {tasks:?}"
+    );
+    assert_eq!(
+        tasks[2].1,
+        Some(json!({ "sent": 0, "failed": 3 })),
+        "the connector sent none: {tasks:?}"
+    );
+    let exports_dir = data.parent().unwrap().join("exports");
+    let leftover: Vec<String> = std::fs::read_dir(&exports_dir)
+        .map(|entries| {
+            entries
+                .filter_map(Result::ok)
+                .map(|e| e.file_name().to_string_lossy().into_owned())
+                .filter(|name| name.starts_with("delivery-"))
+                .collect()
+        })
+        .unwrap_or_default();
+    assert!(leftover.is_empty(), "the push discards what it read: {leftover:?}");
     let rows = journal(&client, &every_run_id).await;
     assert_eq!(
         rows.iter().map(|r| r.0.as_str()).collect::<Vec<_>>(),

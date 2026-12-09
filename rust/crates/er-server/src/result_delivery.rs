@@ -8,23 +8,36 @@
 //!
 //! ## The job
 //!
-//! `deliver` is a three-task DAG, the `ai_review` shape: Postgres, then the
-//! lake, then Postgres.
+//! `deliver` is a four-task DAG: Postgres, the lake, the customer's account,
+//! then Postgres again.
 //!
 //! - `prepare_delivery` (control) resolves the binding, its S3 connection and
-//!   the run, renders each kind's key, and queues one journal row per kind.
-//!   A kind already `sent` is dropped here, so a job that finds every kind sent
-//!   does nothing at all.
-//! - `deliver_results` (pod) writes each kind's artifact from the run's
+//!   the run, renders each kind's key, queues one journal row per kind and
+//!   decides where each kind is STAGED: the export location under the
+//!   tenant's own area ([`Staging`]). A kind already `sent` is dropped here,
+//!   so a job that finds every kind sent does nothing at all.
+//! - `stage_delivery` (pod) writes each kind's artifact from the run's
 //!   snapshot with the export writer ([`crate::exports::write`]) — the same
-//!   bytes a download of that export would serve — and hands it to a
-//!   [`Transport`].
+//!   bytes a download of that export would serve — to its staging location,
+//!   and nowhere else. The pod evaluates tenant SQL, so it holds no way into a
+//!   customer's account (#1848).
+//! - `push_delivery` (control, run by the connector) streams each staged
+//!   artifact to the customer's bucket through a [`Transport`], under the one
+//!   identity that may assume a customer's role.
 //! - `settle_delivery` (control) journals each outcome, records a refusal on
 //!   the connection's health, and emits `results.delivered` or
 //!   `results.delivery_failed`.
 //!
 //! The run a delivery reads is a different job, so a failed delivery never
 //! fails, blocks or re-runs it; the delivery job fails on its own row.
+//!
+//! ## Who touches the customer's account
+//!
+//! Only `push_delivery`, and only in the dispatcher: the connector
+//! ([`crate::connector`]) claims it rather than the job loop's control pass,
+//! so a long transfer never holds up dispatch. Its input location comes from
+//! the PLAN, which a control task wrote, never from the pod's report — a pod
+//! that could name the file to send could send another tenant's.
 //!
 //! ## Exactly once, and never over another delivery
 //!
@@ -45,7 +58,10 @@
 //! The write itself goes to `<key>.part-<delivery id>` first and is then
 //! copied to the key, so the key never holds a partial object, and the copy
 //! carries `If-None-Match: *` so a store that honours it refuses to replace
-//! anything. A manifest goes beside it last (`<key>.manifest.json`): a
+//! anything. The write streams: a staged artifact is read once, a part at a
+//! time ([`PART_BYTES`], multipart above that), so no file is ever held in
+//! memory whole, and the bytes sent are hashed on the way and must match what
+//! the pod staged. A manifest goes beside it last (`<key>.manifest.json`): a
 //! consumer that waits for the manifest never reads an object that is still
 //! arriving.
 //!
@@ -55,7 +71,7 @@
 //! the journal, the keys, the manifest and the protocol stay shared. S3 is the
 //! first: [`S3Transport`], over the per-connection client
 //! [`crate::connections::s3_client`] builds — the customer's role assumed with
-//! the connection's external id.
+//! the connection's external id, from the connector's untagged session.
 //!
 //! A connection that uses this system's own identity (`"identity": "host"`,
 //! #1606) is refused as a destination. It exists for the operator's ingest
@@ -72,6 +88,10 @@ use sha2::{Digest as _, Sha256};
 
 /// The job kind.
 pub const KIND: &str = "deliver";
+
+/// The task that sends staged results into the customer's account — the one
+/// control task the connector claims instead of the job loop (#1848).
+pub const PUSH_TASK: &str = "push_delivery";
 
 /// The kinds of job whose success is a run with results to deliver: each ends
 /// in a `finish` task that publishes the snapshot holding them.
@@ -189,9 +209,11 @@ impl Failure {
     }
 }
 
-/// A provider message as one line of at most 300 characters: what the journal
-/// and the connection's health show. Neither ever holds row data, and S3 holds
-/// no secret for this system to leak.
+/// A message as one line of at most [`crate::connections::DETAIL_CAP`]
+/// characters: what the journal and the connection's health show. Neither
+/// ever holds row data, and S3 holds no secret for this system to leak. A
+/// provider's refusal is shaped by [`crate::connections::failure_detail`]
+/// first, which keeps the refused action and resource inside this bound.
 #[must_use]
 pub fn one_line(message: &str) -> String {
     message
@@ -199,7 +221,7 @@ pub fn one_line(message: &str) -> String {
         .next()
         .unwrap_or_default()
         .chars()
-        .take(300)
+        .take(crate::connections::DETAIL_CAP)
         .collect()
 }
 
@@ -330,6 +352,57 @@ impl S3Destination {
     }
 }
 
+/// Where a kind's artifact waits between the pod that writes it and the
+/// connector that sends it: the export location under the tenant's own area
+/// (#1240's [`crate::exports::artifact_location`], named `delivery-<id>`).
+/// A file beside a file-system lake on EFS, or an object under an enrolled
+/// org's prefix in the lake bucket, which the connector's role may read
+/// (`*/exports/delivery-*`) and the lake's lifecycle rule expires.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "store", rename_all = "snake_case")]
+pub enum Staging {
+    File { path: String },
+    S3 { bucket: String, key: String },
+}
+
+impl Staging {
+    /// Where delivery `delivery_id`'s artifact in `format` is staged for a
+    /// dataset whose lake env is `lake_env`. `tenant_prefix` is the org's
+    /// enrolled prefix, needed only for an S3 lake.
+    ///
+    /// # Errors
+    /// A format the export writer does not produce, or a location
+    /// [`crate::exports::artifact_location`] refuses.
+    pub fn for_delivery(
+        lake_env: &Value,
+        delivery_id: &str,
+        format: &str,
+        tenant_prefix: Option<&str>,
+    ) -> Result<Self, String> {
+        let format = crate::exports::ExportFormat::parse(format)?;
+        match crate::exports::artifact_location(
+            lake_env,
+            &format!("delivery-{delivery_id}"),
+            format,
+            tenant_prefix,
+        )? {
+            crate::exports::ArtifactLocation::File(path) => Ok(Self::File {
+                path: path.to_string_lossy().into_owned(),
+            }),
+            crate::exports::ArtifactLocation::S3 { bucket, key } => Ok(Self::S3 { bucket, key }),
+        }
+    }
+
+    /// `s3://bucket/key` or the path, for messages.
+    #[must_use]
+    pub fn describe(&self) -> String {
+        match self {
+            Self::File { path } => path.clone(),
+            Self::S3 { bucket, key } => format!("s3://{bucket}/{key}"),
+        }
+    }
+}
+
 /// One kind to deliver.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PlannedItem {
@@ -337,6 +410,39 @@ pub struct PlannedItem {
     pub delivery_id: String,
     pub kind: String,
     pub key: String,
+    /// Where the pod writes this kind and the connector reads it from. Part of
+    /// the plan, which a control task wrote, so the connector never takes a
+    /// location from the pod.
+    pub staging: Staging,
+}
+
+/// What the pod staged for one kind.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum StagedState {
+    /// The artifact is at the item's staging location.
+    Staged { rows: i64, bytes: i64, sha256: String },
+    /// It could not be written; the connector sends nothing for this kind.
+    Failed { failure: Failure },
+}
+
+/// One kind's staging outcome, by the journal row it belongs to.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StagedItem {
+    pub delivery_id: String,
+    #[serde(flatten)]
+    pub state: StagedState,
+}
+
+/// `stage_delivery`'s output: per kind, what was staged. Measurements and
+/// failures only — never a location (see [`PlannedItem::staging`]).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StagedReport {
+    pub items: Vec<StagedItem>,
+}
+
+impl er_dag::PlanDoc for StagedReport {
+    const STABLE_NAME: &'static str = "delivery_staged";
 }
 
 /// `prepare_delivery`'s output: everything the pod needs and nothing it could
@@ -389,7 +495,7 @@ pub struct ItemOutcome {
     pub state: ItemState,
 }
 
-/// `deliver_results`' output.
+/// `push_delivery`'s output.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DeliveryReport {
     pub items: Vec<ItemOutcome>,
@@ -489,17 +595,27 @@ pub enum Held {
     Taken(Stamp),
 }
 
+/// A staged artifact, opened for the one read that sends it.
+pub type Source = std::pin::Pin<Box<dyn tokio::io::AsyncRead + Send>>;
+
+/// The largest part held in memory at once. A staged artifact up to this size
+/// goes as one PUT; a larger one as a multipart upload of parts this size
+/// (S3's floor for every part but the last is 5 MiB). One buffer at a time,
+/// whatever the artifact's size (#1848).
+pub const PART_BYTES: usize = 8 * 1024 * 1024;
+
 /// The operations a delivery needs from a destination. Every key is a full
 /// key within the destination; the protocol, not the transport, decides
 /// which keys are written in what order.
 pub trait Transport {
     /// What is at `key`.
     fn head(&self, key: &str) -> impl Future<Output = Result<Held, Failure>> + Send;
-    /// Write `path` to `key`, stamped.
-    fn put_file(
+    /// Stream `body` to `key`, stamped, holding at most one [`PART_BYTES`]
+    /// buffer of it at a time.
+    fn put_stream(
         &self,
         key: &str,
-        path: &Path,
+        body: Source,
         content_type: &str,
         stamp: &Stamp,
     ) -> impl Future<Output = Result<(), Failure>> + Send;
@@ -518,7 +634,7 @@ pub trait Transport {
     fn delete(&self, key: &str) -> impl Future<Output = Result<(), Failure>> + Send;
 }
 
-/// One kind's artifact, written locally and measured.
+/// One kind's artifact, written and measured.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Artifact {
     pub path: PathBuf,
@@ -527,19 +643,67 @@ pub struct Artifact {
     pub sha256: String,
 }
 
-/// Deliver one kind to `key` through `transport`. `write` produces the
-/// artifact and is called only when the key is free, so a retry that finds
-/// its own object never re-reads the lake.
+/// A reader that counts and hashes what passes through it, so the protocol
+/// knows exactly what it sent — not what the pod said it staged.
+struct Measured {
+    inner: Source,
+    tally: std::sync::Arc<std::sync::Mutex<(Sha256, u64)>>,
+}
+
+impl Measured {
+    fn wrap(inner: Source) -> (Source, std::sync::Arc<std::sync::Mutex<(Sha256, u64)>>) {
+        let tally = std::sync::Arc::new(std::sync::Mutex::new((Sha256::new(), 0_u64)));
+        (
+            Box::pin(Self {
+                inner,
+                tally: std::sync::Arc::clone(&tally),
+            }),
+            tally,
+        )
+    }
+}
+
+impl tokio::io::AsyncRead for Measured {
+    fn poll_read(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+        buf: &mut tokio::io::ReadBuf<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        let before = buf.filled().len();
+        let polled = self.inner.as_mut().poll_read(cx, buf);
+        if let std::task::Poll::Ready(Ok(())) = &polled {
+            let read = &buf.filled()[before..];
+            if !read.is_empty()
+                && let Ok(mut tally) = self.tally.lock()
+            {
+                tally.0.update(read);
+                tally.1 += read.len() as u64;
+            }
+        }
+        polled
+    }
+}
+
+/// Deliver one staged kind to `key` through `transport`. `staged` is what the
+/// pod measured; `open` opens the staged artifact and is called only when the
+/// key is free, so a retry that finds its own object never reads it again.
 ///
 /// # Errors
 /// A [`Failure`] naming the step: the key held by another delivery is a
-/// `conflict`, and it is not touched.
-pub async fn deliver<T: Transport>(
+/// `conflict`, and it is not touched; bytes that differ from what the pod
+/// staged are `internal`, and nothing reaches the key.
+pub async fn deliver<T, F, Fut>(
     transport: &T,
     plan: &DeliveryPlan,
     item: &PlannedItem,
-    write: impl FnOnce() -> Result<Artifact, Failure>,
-) -> Result<ItemState, Failure> {
+    staged: &Stamp,
+    open: F,
+) -> Result<ItemState, Failure>
+where
+    T: Transport,
+    F: FnOnce() -> Fut,
+    Fut: Future<Output = Result<Source, Failure>>,
+{
     let format_type = content_type(&plan.format);
     let (stamp, already_present) = match transport.head(&item.key).await? {
         Held::Taken(stamp) if stamp.delivery_id == item.delivery_id => (stamp, true),
@@ -559,22 +723,33 @@ pub async fn deliver<T: Transport>(
             ));
         }
         Held::Free => {
-            let artifact = write()?;
-            let stamp = Stamp {
-                delivery_id: item.delivery_id.clone(),
-                sha256: artifact.sha256.clone(),
-                rows: artifact.rows,
-                bytes: artifact.bytes,
-            };
+            let stamp = staged.clone();
             let part = part_key(&item.key, &item.delivery_id);
             let sent = async {
+                let (body, tally) = Measured::wrap(open().await?);
                 transport
-                    .put_file(&part, &artifact.path, format_type, &stamp)
+                    .put_stream(&part, body, format_type, &stamp)
                     .await?;
+                let (sha256, bytes) = {
+                    let tally = tally.lock().map_err(|_| {
+                        Failure::new(FailureClass::Internal, "the transfer's tally was lost")
+                    })?;
+                    (hex::encode(tally.0.clone().finalize()), tally.1)
+                };
+                if i64::try_from(bytes).ok() != Some(stamp.bytes) || sha256 != stamp.sha256 {
+                    return Err(Failure::new(
+                        FailureClass::Internal,
+                        format!(
+                            "the staged {} is not what the pod wrote ({bytes} bytes, sha256 \
+                             {sha256}; it staged {} bytes, sha256 {}); nothing was copied to \
+                             the key",
+                            item.kind, stamp.bytes, stamp.sha256
+                        ),
+                    ));
+                }
                 transport.copy(&part, &item.key).await
             }
             .await;
-            let _ = std::fs::remove_file(&artifact.path);
             if let Err(failure) = sent {
                 let _ = transport.delete(&part).await;
                 return Err(failure);
@@ -676,11 +851,68 @@ impl S3Transport {
         let (class, text) = classify(e);
         Failure::new(
             class,
-            format!(
-                "{what} s3://{}/{key} as {}: {text}",
-                self.bucket, self.identity
+            crate::connections::failure_detail(
+                &format!("{what} s3://{}/{key} as {}", self.bucket, self.identity),
+                &text,
             ),
         )
+    }
+
+    /// The parts of a multipart upload, `first` (already read, `filled`
+    /// bytes) then the rest of `body`, one [`PART_BYTES`] buffer at a time,
+    /// then the completion.
+    async fn upload_parts(
+        &self,
+        key: &str,
+        upload_id: &str,
+        body: &mut Source,
+        first: Vec<u8>,
+        filled: usize,
+    ) -> Result<(), Failure> {
+        use aws_sdk_s3::types::{ChecksumAlgorithm, CompletedMultipartUpload, CompletedPart};
+        let mut parts = Vec::new();
+        let mut buffer = first;
+        let mut len = filled;
+        let mut number = 1_i32;
+        while len > 0 {
+            buffer.truncate(len);
+            let out = self
+                .client
+                .upload_part()
+                .bucket(&self.bucket)
+                .key(key)
+                .upload_id(upload_id)
+                .part_number(number)
+                .checksum_algorithm(ChecksumAlgorithm::Crc32)
+                .body(aws_sdk_s3::primitives::ByteStream::from(buffer))
+                .send()
+                .await
+                .map_err(|e| self.fail("could not write", key, &e))?;
+            parts.push(
+                CompletedPart::builder()
+                    .part_number(number)
+                    .set_e_tag(out.e_tag().map(str::to_string))
+                    .set_checksum_crc32(out.checksum_crc32().map(str::to_string))
+                    .build(),
+            );
+            number += 1;
+            buffer = vec![0_u8; PART_BYTES];
+            len = fill(body, &mut buffer).await?;
+        }
+        self.client
+            .complete_multipart_upload()
+            .bucket(&self.bucket)
+            .key(key)
+            .upload_id(upload_id)
+            .multipart_upload(
+                CompletedMultipartUpload::builder()
+                    .set_parts(Some(parts))
+                    .build(),
+            )
+            .send()
+            .await
+            .map(|_| ())
+            .map_err(|e| self.fail("could not finish writing", key, &e))
     }
 
     fn metadata(stamp: &Stamp) -> std::collections::HashMap<String, String> {
@@ -703,7 +935,7 @@ where
     E: aws_sdk_s3::error::ProvideErrorMetadata + std::error::Error + 'static,
 {
     use aws_sdk_s3::error::SdkError;
-    let text = one_line(&aws_sdk_s3::error::DisplayErrorContext(e).to_string());
+    let text = aws_sdk_s3::error::DisplayErrorContext(e).to_string();
     let lowered = text.to_ascii_lowercase();
     // Credentials are resolved when the request is signed, so a role that
     // cannot be assumed surfaces from whichever call came first.
@@ -758,6 +990,26 @@ fn encode_key(key: &str) -> String {
     out
 }
 
+/// Read from `body` until `buffer` is full or the body ends; how many bytes
+/// were read. A short count means the body ended.
+async fn fill(body: &mut Source, buffer: &mut [u8]) -> Result<usize, Failure> {
+    use tokio::io::AsyncReadExt as _;
+    let mut filled = 0;
+    while filled < buffer.len() {
+        let n = body.read(&mut buffer[filled..]).await.map_err(|e| {
+            Failure::new(
+                FailureClass::Internal,
+                format!("reading the staged artifact: {e}"),
+            )
+        })?;
+        if n == 0 {
+            break;
+        }
+        filled += n;
+    }
+    Ok(filled)
+}
+
 impl Transport for S3Transport {
     async fn head(&self, key: &str) -> Result<Held, Failure> {
         match self
@@ -789,29 +1041,62 @@ impl Transport for S3Transport {
         }
     }
 
-    async fn put_file(
+    async fn put_stream(
         &self,
         key: &str,
-        path: &Path,
+        mut body: Source,
         content_type: &str,
         stamp: &Stamp,
     ) -> Result<(), Failure> {
-        let body = aws_sdk_s3::primitives::ByteStream::from_path(path)
-            .await
-            .map_err(|e| {
-                Failure::new(FailureClass::Internal, format!("reading the artifact: {e}"))
-            })?;
-        self.client
-            .put_object()
+        let mut buffer = vec![0_u8; PART_BYTES];
+        let filled = fill(&mut body, &mut buffer).await?;
+        if filled < PART_BYTES {
+            // Small enough for one request: the common case, and the only one
+            // a store without multipart support ever sees.
+            buffer.truncate(filled);
+            return self
+                .client
+                .put_object()
+                .bucket(&self.bucket)
+                .key(key)
+                .content_type(content_type)
+                .set_metadata(Some(Self::metadata(stamp)))
+                .body(aws_sdk_s3::primitives::ByteStream::from(buffer))
+                .send()
+                .await
+                .map(|_| ())
+                .map_err(|e| self.fail("could not write", key, &e));
+        }
+        let upload = self
+            .client
+            .create_multipart_upload()
             .bucket(&self.bucket)
             .key(key)
             .content_type(content_type)
             .set_metadata(Some(Self::metadata(stamp)))
-            .body(body)
+            .checksum_algorithm(aws_sdk_s3::types::ChecksumAlgorithm::Crc32)
             .send()
             .await
-            .map(|_| ())
-            .map_err(|e| self.fail("could not write", key, &e))
+            .map_err(|e| self.fail("could not start writing", key, &e))?;
+        let Some(upload_id) = upload.upload_id().map(str::to_string) else {
+            return Err(Failure::new(
+                FailureClass::Internal,
+                format!("s3://{}/{key}: the store started an upload with no id", self.bucket),
+            ));
+        };
+        let sent = self.upload_parts(key, &upload_id, &mut body, buffer, filled).await;
+        if sent.is_err() {
+            // An abandoned upload's parts are billed until aborted.
+            let _ = self
+                .client
+                .abort_multipart_upload()
+                .bucket(&self.bucket)
+                .key(key)
+                .upload_id(&upload_id)
+                .send()
+                .await;
+        }
+        sent
     }
 
     async fn put_bytes(
@@ -862,14 +1147,14 @@ impl Transport for S3Transport {
 
 // ---- artifacts ---------------------------------------------------------------
 
-/// Write `kind` of the run at `snapshot` in `format` to a file under the
-/// temp directory, and measure it. Golden records, duplicate groups and
-/// lineage are the export writer's; entity events are the run's own ledger
-/// rows ([`write_entity_events`]).
+/// Write `kind` of the run at `snapshot` in `format` to `path`, and measure
+/// it. Golden records, duplicate groups and lineage are the export writer's;
+/// entity events are the run's own ledger rows ([`write_entity_events`]).
 ///
 /// # Errors
 /// A [`Failure`]: `precondition` for a kind and format the writer does not
 /// produce, the row ceiling or an expired snapshot; `internal` otherwise.
+/// Nothing is left at `path` on error.
 #[allow(clippy::too_many_arguments)] // the run's coordinates, each needed
 pub fn write_artifact(
     session: &dedupe_core::session::Session,
@@ -878,11 +1163,11 @@ pub fn write_artifact(
     format: &str,
     snapshot: i64,
     run_id: &str,
-    delivery_id: &str,
+    path: &Path,
     page: i64,
     max_rows: usize,
 ) -> Result<Artifact, Failure> {
-    let path = std::env::temp_dir().join(format!("er-deliver-{delivery_id}.{format}"));
+    let path = path.to_path_buf();
     let rows = if kind == "entity_events" {
         write_entity_events(session, snapshot, run_id, format, &path, page, max_rows)
     } else {
@@ -920,6 +1205,133 @@ pub fn write_artifact(
         bytes,
         sha256,
     })
+}
+
+/// Write `kind` to its staging location (the pod's half, #1848), and measure
+/// it. A file location is written beside itself as `.partial` and renamed
+/// into place, so the connector never opens half an artifact; an S3 location
+/// is written to the pod's temp directory first and PUT once, tagged for the
+/// lake's expiry rule, with the pod's own tenant identity.
+///
+/// # Errors
+/// As [`write_artifact`]; a staging location that cannot be written is
+/// `internal`.
+#[allow(clippy::too_many_arguments)] // the run's coordinates, each needed
+pub fn stage_artifact(
+    session: &dedupe_core::session::Session,
+    entity_type: er_config::EntityType,
+    item: &PlannedItem,
+    format: &str,
+    snapshot: i64,
+    run_id: &str,
+    page: i64,
+    max_rows: usize,
+) -> Result<Artifact, Failure> {
+    let internal = |what: &str, e: &dyn std::fmt::Display| {
+        Failure::new(FailureClass::Internal, format!("staging {}: {what}: {e}", item.kind))
+    };
+    match &item.staging {
+        Staging::File { path } => {
+            let path = PathBuf::from(path);
+            if let Some(dir) = path.parent() {
+                std::fs::create_dir_all(dir).map_err(|e| internal("the exports directory", &e))?;
+            }
+            let partial = PathBuf::from(format!("{}.partial", path.display()));
+            let written = write_artifact(
+                session,
+                entity_type,
+                &item.kind,
+                format,
+                snapshot,
+                run_id,
+                &partial,
+                page,
+                max_rows,
+            )?;
+            std::fs::rename(&partial, &path).map_err(|e| {
+                let _ = std::fs::remove_file(&partial);
+                internal("moving it into place", &e)
+            })?;
+            Ok(Artifact { path, ..written })
+        }
+        Staging::S3 { bucket, key } => {
+            let local =
+                std::env::temp_dir().join(format!("er-deliver-{}.{format}", item.delivery_id));
+            let written = write_artifact(
+                session,
+                entity_type,
+                &item.kind,
+                format,
+                snapshot,
+                run_id,
+                &local,
+                page,
+                max_rows,
+            )?;
+            let put = crate::exports::s3::put_blocking(bucket, key, &local, content_type(format));
+            let _ = std::fs::remove_file(&local);
+            put.map_err(|e| internal("the upload", &e))?;
+            Ok(Artifact {
+                path: PathBuf::from(key),
+                ..written
+            })
+        }
+    }
+}
+
+/// Open a staged artifact for the one read that sends it (the connector's
+/// half). A file through the dispatcher's EFS mount; an object with the
+/// connector's own identity, whose role may read `*/exports/delivery-*` and
+/// nothing else in the lake bucket.
+///
+/// # Errors
+/// `internal`: the artifact is gone (the pod's write did not land, or the
+/// expiry rule reached it first) or could not be read.
+pub async fn open_staged(staging: &Staging) -> Result<Source, Failure> {
+    let missing = |e: &dyn std::fmt::Display| {
+        Failure::new(
+            FailureClass::Internal,
+            format!("the staged artifact {} could not be opened: {e}", staging.describe()),
+        )
+    };
+    match staging {
+        Staging::File { path } => {
+            let file = tokio::fs::File::open(path).await.map_err(|e| missing(&e))?;
+            Ok(Box::pin(file))
+        }
+        Staging::S3 { bucket, key } => {
+            let https = aws_smithy_http_client::Builder::new()
+                .tls_provider(aws_smithy_http_client::tls::Provider::Rustls(
+                    aws_smithy_http_client::tls::rustls_provider::CryptoMode::Ring,
+                ))
+                .build_https();
+            let config = aws_config::defaults(aws_config::BehaviorVersion::latest())
+                .http_client(https)
+                .load()
+                .await;
+            let object = aws_sdk_s3::Client::new(&config)
+                .get_object()
+                .bucket(bucket)
+                .key(key)
+                .send()
+                .await
+                .map_err(|e| missing(&aws_sdk_s3::error::DisplayErrorContext(&e)))?;
+            Ok(Box::pin(object.body.into_async_read()))
+        }
+    }
+}
+
+/// Remove a staged artifact once the connector is done with it. A file only:
+/// the connector's role cannot delete in the lake bucket, so a staged object
+/// is left to the lifecycle rule that expires every export artifact, and a
+/// file the connector could not remove is swept with the exports beside it.
+pub async fn discard_staged(staging: &Staging) {
+    if let Staging::File { path } = staging
+        && let Err(e) = tokio::fs::remove_file(path).await
+        && e.kind() != std::io::ErrorKind::NotFound
+    {
+        tracing::warn!(error = %e, "a staged delivery artifact could not be removed; the exports sweep will");
+    }
 }
 
 /// The entity-event columns, in order, for every format.
@@ -1354,20 +1766,23 @@ mod tests {
                 .get(key)
                 .map_or(Held::Free, |(_, s)| Held::Taken(s.clone()))))
         }
-        fn put_file(
+        fn put_stream(
             &self,
             key: &str,
-            path: &Path,
+            mut body: Source,
             _content_type: &str,
             stamp: &Stamp,
         ) -> impl Future<Output = Result<(), Failure>> + Send {
+            use tokio::io::AsyncReadExt as _;
             self.calls.lock().unwrap().push(format!("put {key}"));
-            let body = std::fs::read(path).unwrap();
-            self.objects
-                .lock()
-                .unwrap()
-                .insert(key.to_string(), (body, stamp.clone()));
-            std::future::ready(Ok(()))
+            let key = key.to_string();
+            let stamp = stamp.clone();
+            async move {
+                let mut bytes = Vec::new();
+                body.read_to_end(&mut bytes).await.unwrap();
+                self.objects.lock().unwrap().insert(key, (bytes, stamp));
+                Ok(())
+            }
         }
         fn put_bytes(
             &self,
@@ -1425,27 +1840,27 @@ mod tests {
                 delivery_id: "d1".into(),
                 kind: "golden".into(),
                 key: "er/contacts/r1/golden.jsonl".into(),
+                staging: Staging::File {
+                    path: "/efs/acme/contacts/lake/exports/delivery-d1.jsonl".into(),
+                },
             }],
         }
     }
 
-    fn artifact(body: &str) -> impl FnOnce() -> Result<Artifact, Failure> {
-        let body = body.to_string();
-        move || {
-            let path = std::env::temp_dir().join(format!(
-                "er-deliver-test-{}-{}.jsonl",
-                std::process::id(),
-                er_ids::new_v7()
-            ));
-            std::fs::write(&path, &body).unwrap();
-            let (bytes, sha256) = digest(&path).unwrap();
-            Ok(Artifact {
-                path,
-                rows: 2,
-                bytes,
-                sha256,
-            })
+    /// What the pod measured for `body`, staged as delivery d1 with two rows.
+    fn staged(body: &str) -> Stamp {
+        Stamp {
+            delivery_id: "d1".into(),
+            sha256: hex::encode(Sha256::digest(body.as_bytes())),
+            rows: 2,
+            bytes: i64::try_from(body.len()).unwrap(),
         }
+    }
+
+    /// An opener over `body`, as the connector opens a staged artifact.
+    fn open(body: &str) -> impl FnOnce() -> std::future::Ready<Result<Source, Failure>> {
+        let body = body.as_bytes().to_vec();
+        move || std::future::ready(Ok(Box::pin(std::io::Cursor::new(body)) as Source))
     }
 
     fn run<F: Future>(f: F) -> F::Output {
@@ -1460,13 +1875,8 @@ mod tests {
         let store = Memory::default();
         let plan = plan();
         let item = &plan.items[0];
-        let sent = run(deliver(
-            &store,
-            &plan,
-            item,
-            artifact("{\"a\":1}\n{\"a\":2}\n"),
-        ))
-        .unwrap();
+        let body = "{\"a\":1}\n{\"a\":2}\n";
+        let sent = run(deliver(&store, &plan, item, &staged(body), open(body))).unwrap();
         let ItemState::Sent {
             manifest_key,
             rows,
@@ -1527,15 +1937,15 @@ mod tests {
                 .unwrap()
                 .insert(key, (b"earlier".to_vec(), stamp.clone()));
         }
-        let mut wrote = false;
-        let sent = run(deliver(&store, &plan, item, || {
-            wrote = true;
-            Err(Failure::new(FailureClass::Internal, "must not be called"))
+        let mut opened = false;
+        let sent = run(deliver(&store, &plan, item, &staged("again"), || {
+            opened = true;
+            std::future::ready(Err(Failure::new(FailureClass::Internal, "must not be called")))
         }))
         .unwrap();
         assert!(
-            !wrote,
-            "a retry that finds its own object never re-reads the lake"
+            !opened,
+            "a retry that finds its own object never reads the staged artifact again"
         );
         assert_eq!(
             sent,
@@ -1559,7 +1969,7 @@ mod tests {
         );
         // And a third attempt changes nothing at all.
         let before = store.objects.lock().unwrap().clone();
-        run(deliver(&store, &plan, item, artifact("x"))).unwrap();
+        run(deliver(&store, &plan, item, &staged("x"), open("x"))).unwrap();
         let after = store.objects.lock().unwrap().clone();
         assert_eq!(
             before.keys().collect::<Vec<_>>(),
@@ -1583,7 +1993,7 @@ mod tests {
             .lock()
             .unwrap()
             .insert(item.key.clone(), (b"theirs".to_vec(), theirs.clone()));
-        let err = run(deliver(&store, &plan, item, artifact("ours"))).unwrap_err();
+        let err = run(deliver(&store, &plan, item, &staged("ours"), open("ours"))).unwrap_err();
         assert_eq!(err.class, FailureClass::Conflict);
         assert!(err.detail.contains("someone-else"), "{err:?}");
         let objects = store.objects.lock().unwrap();
@@ -1603,7 +2013,7 @@ mod tests {
                 },
             ),
         );
-        let err = run(deliver(&store, &plan, item, artifact("ours"))).unwrap_err();
+        let err = run(deliver(&store, &plan, item, &staged("ours"), open("ours"))).unwrap_err();
         assert!(err.detail.contains("did not write"), "{err:?}");
     }
 
@@ -1613,14 +2023,14 @@ mod tests {
         *store.fail_copy.lock().unwrap() = true;
         let plan = plan();
         let item = &plan.items[0];
-        let err = run(deliver(&store, &plan, item, artifact("a"))).unwrap_err();
+        let err = run(deliver(&store, &plan, item, &staged("a"), open("a"))).unwrap_err();
         assert_eq!(err.class, FailureClass::Transient);
         assert!(
             !store.keys().contains(&item.key),
             "the key never holds a partial delivery"
         );
         *store.fail_copy.lock().unwrap() = false;
-        let sent = run(deliver(&store, &plan, item, artifact("a"))).unwrap();
+        let sent = run(deliver(&store, &plan, item, &staged("a"), open("a"))).unwrap();
         assert!(matches!(
             sent,
             ItemState::Sent {
@@ -1633,6 +2043,135 @@ mod tests {
             vec![item.key.clone(), manifest_key(&item.key)],
             "the retry's write replaced the stale staged copy and removed it"
         );
+    }
+
+    /// #1848: the connector checks what it sent against what the pod
+    /// staged. A staged artifact changed in between — truncated, replaced —
+    /// never reaches the key, and the staged part is removed.
+    #[test]
+    fn bytes_that_are_not_what_the_pod_staged_never_reach_the_key() {
+        let store = Memory::default();
+        let plan = plan();
+        let item = &plan.items[0];
+        let err = run(deliver(&store, &plan, item, &staged("the run's rows"), open("tampered")))
+            .unwrap_err();
+        assert_eq!(err.class, FailureClass::Internal);
+        assert!(err.detail.contains("is not what the pod wrote"), "{err:?}");
+        assert!(store.keys().is_empty(), "{:?}", store.keys());
+        assert!(!store.calls().iter().any(|c| c.starts_with("copy")));
+    }
+
+    /// The S3 transport's write reads the staged artifact a part at a time:
+    /// `fill` stops at the buffer, so one PUT is never handed more than
+    /// [`PART_BYTES`], and a short read means the artifact ended.
+    #[test]
+    fn a_staged_artifact_is_read_one_bounded_part_at_a_time() {
+        let total = PART_BYTES * 2 + 17;
+        let mut body: Source = Box::pin(std::io::Cursor::new(vec![7_u8; total]));
+        let mut buffer = vec![0_u8; PART_BYTES];
+        let mut reads = Vec::new();
+        loop {
+            let n = run(fill(&mut body, &mut buffer)).unwrap();
+            reads.push(n);
+            if n < PART_BYTES {
+                break;
+            }
+        }
+        assert_eq!(reads, vec![PART_BYTES, PART_BYTES, 17]);
+    }
+
+    /// The connector reads a staged file whole, through the protocol's
+    /// measured stream, and discards it afterwards; a missing one is an
+    /// `internal` failure naming where it was looked for, and discarding it
+    /// twice is not an error.
+    #[test]
+    fn the_connector_reads_a_staged_file_then_discards_it() {
+        let dir = std::env::temp_dir().join(format!("er-staged-{}", er_ids::new_v7()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("delivery-d1.jsonl");
+        std::fs::write(&path, "{\"a\":1}\n{\"a\":2}\n").unwrap();
+        let staging = Staging::File {
+            path: path.to_string_lossy().into_owned(),
+        };
+        let store = Memory::default();
+        let plan = DeliveryPlan {
+            items: vec![PlannedItem {
+                staging: staging.clone(),
+                ..plan().items[0].clone()
+            }],
+            ..plan()
+        };
+        let body = "{\"a\":1}\n{\"a\":2}\n";
+        let sent = run(async {
+            let sent = deliver(&store, &plan, &plan.items[0], &staged(body), || {
+                open_staged(&staging)
+            })
+            .await;
+            discard_staged(&staging).await;
+            discard_staged(&staging).await;
+            sent
+        })
+        .unwrap();
+        assert!(matches!(sent, ItemState::Sent { .. }), "{sent:?}");
+        assert_eq!(store.objects.lock().unwrap()[&plan.items[0].key].0, body.as_bytes());
+        assert!(!path.exists(), "discarded once sent");
+        let Err(missing) = run(open_staged(&staging)) else {
+            panic!("a missing staged file must not open");
+        };
+        assert_eq!(missing.class, FailureClass::Internal);
+        assert!(missing.detail.contains("delivery-d1.jsonl"), "{missing:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The staging location is the export location under the tenant's own
+    /// area, named for the delivery, so the connector's role can be granted
+    /// `*/exports/delivery-*` and nothing else in the lake bucket.
+    #[test]
+    fn a_kind_is_staged_beside_the_lake_or_under_the_tenant_prefix() {
+        let file = Staging::for_delivery(
+            &json!({ "ER_LAKE_DATA_PATH": "/efs/acme/contacts/lake/data" }),
+            "0193a000-0000-7000-8000-000000000001",
+            "csv",
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            file,
+            Staging::File {
+                path: "/efs/acme/contacts/lake/exports/delivery-0193a000-0000-7000-8000-000000000001.csv"
+                    .into()
+            }
+        );
+        let s3 = Staging::for_delivery(
+            &json!({ "ER_LAKE_DATA_PATH": "s3://lake/_isolation/probe-a/lake/" }),
+            "0193a000-0000-7000-8000-000000000001",
+            "parquet",
+            Some("_isolation/probe-a/"),
+        )
+        .unwrap();
+        assert_eq!(
+            s3,
+            Staging::S3 {
+                bucket: "lake".into(),
+                key: "_isolation/probe-a/exports/delivery-0193a000-0000-7000-8000-000000000001.parquet"
+                    .into()
+            }
+        );
+        // An S3 lake with no enrolled prefix has nowhere of its own to stage.
+        assert!(
+            Staging::for_delivery(
+                &json!({ "ER_LAKE_DATA_PATH": "s3://lake/x/lake/" }),
+                "d1",
+                "csv",
+                None
+            )
+            .is_err()
+        );
+        assert!(Staging::for_delivery(&json!({}), "d1", "xml", None).is_err());
+        // The plan carries it across the pod boundary.
+        let back: PlannedItem =
+            serde_json::from_value(serde_json::to_value(&plan().items[0]).unwrap()).unwrap();
+        assert_eq!(back, plan().items[0]);
     }
 
     #[test]

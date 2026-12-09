@@ -4,9 +4,10 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { BffRequestError } from "@/lib/api/client";
 
 /**
- * The trust policy an S3 connection's role needs (#1662): built from the
- * deployment's principal and this connection's external ID, and absent —
- * said as absent — when the deployment names no principal.
+ * The trust policy an S3 connection's role needs (#1848): the standard one —
+ * the deployment's one connector role and this connection's external ID, and
+ * nothing else — and absent, said as absent, when the deployment names no
+ * principal.
  */
 
 const principal = vi.hoisted(() => {
@@ -22,8 +23,8 @@ vi.mock("@/lib/query/connections", () => ({
 const { TrustPolicy } = await import("@/components/connections/trust-policy");
 
 const AWS = {
-  principal: "arn:aws:iam::123456789012:root",
-  principal_arn_like: "arn:aws:iam::123456789012:role/er-dev-*",
+  principal: "arn:aws:iam::123456789012:role/er-dev-connector-pod",
+  principal_arn_like: "arn:aws:iam::123456789012:role/er-dev-connector-pod",
 };
 
 beforeEach(() => {
@@ -31,7 +32,7 @@ beforeEach(() => {
 });
 
 describe("TrustPolicy", () => {
-  it("shows the policy that trusts this deployment's roles, with this connection's external ID", async () => {
+  it("shows the policy that trusts this deployment's connector role, with this connection's external ID", async () => {
     principal.current = { data: AWS, isPending: false, isError: false, error: null };
     const writeText = vi.fn(() => Promise.resolve());
     Object.assign(navigator, { clipboard: { writeText } });
@@ -48,12 +49,17 @@ describe("TrustPolicy", () => {
           Action: "sts:AssumeRole",
           Condition: {
             StringEquals: { "sts:ExternalId": "er-abc123" },
-            ArnLike: { "aws:PrincipalArn": AWS.principal_arn_like },
           },
         },
       ],
     });
-    expect(screen.getByTestId("trust-policy")).toHaveTextContent(AWS.principal_arn_like);
+    // The plain standard: one role, one condition. No account root to narrow,
+    // and no sts:TagSession — the connector's session carries no tags.
+    const text = screen.getByTestId("trust-policy-document").textContent;
+    expect(text).not.toContain(":root");
+    expect(text).not.toContain("PrincipalArn");
+    expect(text).not.toContain("TagSession");
+    expect(screen.getByTestId("trust-policy")).toHaveTextContent(AWS.principal);
 
     fireEvent.click(screen.getByTestId("trust-policy-copy"));
     expect(writeText).toHaveBeenCalledWith(screen.getByTestId("trust-policy-document").textContent);
