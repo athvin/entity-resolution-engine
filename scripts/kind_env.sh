@@ -166,6 +166,34 @@ EOF
         log "pods run ${got}, not the image just built (${want})"
         exit 1
     fi
+    if [ "${ER_KIND_WEB_SCHEMA:-}" = 1 ]; then
+        # A release can become ready with its hook absent. Read the real ledger
+        # and compare its timestamps and hashes with the original SQL bytes.
+        local expected actual
+        expected="$(python3 - "${ROOT}/frontend/drizzle" <<'PY'
+import hashlib
+import json
+from pathlib import Path
+import sys
+
+root = Path(sys.argv[1])
+entries = json.loads((root / "meta/_journal.json").read_text())["entries"]
+assert entries, "expected a nonempty migration history"
+for entry in entries:
+    sql = (root / (entry["tag"] + ".sql")).read_bytes()
+    print(f"{entry['when']}|{hashlib.sha256(sql).hexdigest()}")
+PY
+)"
+        actual="$(kubectl --context "${CTX}" -n "${NS}" exec deploy/er-postgres -- \
+            psql -X -U er -d er -At -v ON_ERROR_STOP=1 -c \
+            'SELECT created_at, hash FROM drizzle.__drizzle_migrations ORDER BY created_at, id')"
+        if [ "${expected}" != "${actual}" ]; then
+            log "the deployed web migration journal differs from Drizzle"
+            diff -u <(printf '%s\n' "${expected}") <(printf '%s\n' "${actual}") || true
+            exit 1
+        fi
+        log "the deployed web migration journal matches Drizzle"
+    fi
     log "up: er-platform installed in ${NS} from er-api:${IMAGE_TAG} (${want}) (kubectl --context ${CTX} -n ${NS} get pods)"
 }
 

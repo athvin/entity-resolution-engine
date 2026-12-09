@@ -88,6 +88,8 @@ jobs:
         # is stated there.
         run: bash scripts/ci/install-kind-tools.sh
       - name: kind up (cluster + image + chart)
+        env:
+          ER_KIND_WEB_SCHEMA: "1"
         run: bash scripts/kind_env.sh up
       - name: the probe
         run: bash scripts/check_kind.sh
