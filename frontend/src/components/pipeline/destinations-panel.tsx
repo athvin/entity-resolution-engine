@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from "react";
 import Link from "next/link";
+import { DocumentLink } from "@/components/document-link";
 import { Plus, Webhook } from "lucide-react";
 
 import { FileDestinationRow } from "@/components/pipeline/file-destination";
@@ -491,9 +492,9 @@ export function DestinationsPanel({
         )}
         <p className="text-muted-foreground text-xs">
           Golden records can always be read through the{" "}
-          <Link href="/docs/api" className="text-brand-ink underline">
+          <DocumentLink href="/docs/api" className="text-brand-ink underline">
             API
-          </Link>
+          </DocumentLink>
           {isAdmin && (
             <>
               ; webhooks for every dataset are managed under{" "}
