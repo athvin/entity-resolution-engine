@@ -41,9 +41,14 @@ workspace_assets() {
                     exit 1
                 fi
             done
+            if [ "$1" = required ] || [ -s /workspace/reference/api.html ]; then
+                sha256sum reference-*
+            fi
         ' sh "$2"
 }
 target_assets="$(workspace_assets "$TARGET" required)"
+target_reference="$(kubectl -n "$CI_NAMESPACE" exec "deployment/web-api-$TARGET" -c er-server -- \
+    sh -ec 'cd /workspace/reference && sha256sum api.html openapi.json')"
 live_assets=""
 if [[ "${LIVE_BROWSER:-false}" == true ]]; then
     live_assets="$(workspace_assets "${LIVE:?live colour is required}" optional)"
@@ -57,7 +62,7 @@ kubectl -n "$CI_NAMESPACE" run "smoke-${GITHUB_RUN_ID:-local}" --rm -i --restart
 	    checksum=$2
 	    name=${checksum#*  }
 	    digest=${checksum%% *}
-	    case "$name" in command-palette-*.js|sources-*.js) ;; *) exit 1 ;; esac
+	    case "$name" in command-palette-*.js|sources-*.js|reference-*) ;; *) exit 1 ;; esac
 	    curl -fsS --compressed --max-time 15 --output /tmp/asset "http://$service:8002/app-assets/assets/$name"
 	    echo "$digest  /tmp/asset" | sha256sum -c -
 	    echo "$service served the original bytes of $name"
@@ -72,6 +77,17 @@ kubectl -n "$CI_NAMESPACE" run "smoke-${GITHUB_RUN_ID:-local}" --rm -i --restart
 	    check_assets er-browser-preview "$2"
 	    check_assets er-browser "$1"
 	  fi
+	  printf "%s\n" "$3" | while IFS= read -r checksum; do
+	    case "${checksum#*  }" in
+	      api.html) path=/docs/api ;;
+	      openapi.json) path=/api/openapi ;;
+	      *) exit 1 ;;
+	    esac
+	    digest=${checksum%% *}
+	    curl -fsS --compressed --max-time 15 --output /tmp/reference "http://er-browser-preview:8002$path"
+	    echo "$digest  /tmp/reference" | sha256sum -c -
+	    echo "er-browser-preview served the original bytes of $path"
+	  done
 	  code=$(curl -sS -o /dev/null -w "%{http_code}" --max-time 10 http://er-browser-preview:8002/readyz)
 	  echo "er-browser-preview /readyz -> $code"
 	  [ "$code" = "200" ] || exit 1
@@ -124,5 +140,5 @@ kubectl -n "$CI_NAMESPACE" run "smoke-${GITHUB_RUN_ID:-local}" --rm -i --restart
 	    -H "Content-Type: application/json" --data "{}" http://er-web-preview:3000/api/auth/login)
 	  echo "er-web-preview /api/auth/login (empty credentials) -> $code"
 	  [ "$code" = "422" ] || exit 1
-	' sh "$target_assets" "$live_assets"
+	' sh "$target_assets" "$live_assets" "$target_reference"
 echo "the $TARGET colour serves through its own Services"

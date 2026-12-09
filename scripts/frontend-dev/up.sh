@@ -47,7 +47,7 @@ done
     { echo "controlplane-db did not become ready" >&2; exit 1; }
 
 echo "==> applying erweb migrations"
-(cd "${REPO_ROOT}/frontend" && corepack pnpm db:migrate)
+(cd "${REPO_ROOT}/rust" && cargo run -q -p er-server --bin er-server -- migrate-web)
 
 # `er-server migrate` ahead of the API, so the control-plane schema and the
 # DDL-ledger event triggers exist before anything serves. The API would ensure
