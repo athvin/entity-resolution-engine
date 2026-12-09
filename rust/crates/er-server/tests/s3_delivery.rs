@@ -33,7 +33,7 @@
 
 use er_server::result_delivery::{
     DeliveryPlan, Failure, FailureClass, ItemState, Manifest, PART_BYTES, PlannedItem,
-    S3Destination, S3Transport, Source, Stamp, Staging, Trigger, deliver, manifest_key, part_key,
+    S3Destination, S3Transport, Source, Staging, Stamp, Trigger, deliver, manifest_key, part_key,
 };
 use sha2::Digest as _;
 
@@ -239,10 +239,16 @@ async fn a_delivery_lands_once_and_never_over_another() {
 
     // ---- a retry finishes what it finds, and writes nothing twice ----
     let mut called = false;
-    let again = deliver(&transport, &plan, golden, &staged(golden, b"changed\n"), || {
-        called = true;
-        open(b"changed\n")()
-    })
+    let again = deliver(
+        &transport,
+        &plan,
+        golden,
+        &staged(golden, b"changed\n"),
+        || {
+            called = true;
+            open(b"changed\n")()
+        },
+    )
     .await
     .unwrap();
     assert!(
@@ -263,8 +269,8 @@ async fn a_delivery_lands_once_and_never_over_another() {
 
     // ---- a crash between the copy and the cleanup ----
     let lineage = &plan.items[1];
-    let staged = part_key(&lineage.key, &lineage.delivery_id);
-    for key in [&staged, &lineage.key] {
+    let staged_key = part_key(&lineage.key, &lineage.delivery_id);
+    for key in [&staged_key, &lineage.key] {
         client
             .put_object()
             .bucket(&s3.bucket)
@@ -293,7 +299,9 @@ async fn a_delivery_lands_once_and_never_over_another() {
         ItemState::Sent { already_present: true, rows: 7, ref sha256, .. } if sha256 == "f00d"
     ));
     assert!(
-        !keys(&client, &s3.bucket, &prefix).await.contains(&staged),
+        !keys(&client, &s3.bucket, &prefix)
+            .await
+            .contains(&staged_key),
         "the retry removed the staged copy the crash left"
     );
     assert_eq!(body(&client, &s3.bucket, &lineage.key).await, b"earlier\n");

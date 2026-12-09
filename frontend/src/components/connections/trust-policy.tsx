@@ -37,8 +37,8 @@ export function TrustPolicy({ org, externalId }: { org: string; externalId: stri
     <div className="flex min-w-0 flex-col gap-2" data-testid="trust-policy">
       <p className="text-xs">
         Give the role this trust policy. It lets this system&apos;s connector role (
-        <code className="font-mono break-all">{aws.data.principal}</code>) assume it, and only
-        with this connection&apos;s external ID.
+        <code className="font-mono break-all">{aws.data.principal}</code>) assume it, and only with
+        this connection&apos;s external ID.
       </p>
       <pre
         className="bg-background max-w-full overflow-x-auto rounded border p-2 font-mono text-xs"
