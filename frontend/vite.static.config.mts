@@ -41,7 +41,14 @@ export default defineConfig({
       "@": here("./src"),
       "next/link": here("./workspace/link.tsx"),
       "next/navigation": here("./workspace/navigation.ts"),
+      "next/image": here("./workspace/image.tsx"),
     },
   },
-  build: { outDir: here("./out/workspace"), emptyOutDir: true },
+  build: {
+    outDir: here("./out/workspace"),
+    emptyOutDir: true,
+    rolldownOptions: {
+      input: [here("./workspace/index.html"), here("./workspace/login.html")],
+    },
+  },
 });

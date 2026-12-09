@@ -20,6 +20,7 @@ use crate::{
     AppState,
     web_session::{self, Refusal},
 };
+pub(super) use accounts::Decision;
 use cookie::CookieKey;
 pub(super) use pending::{PendingIdentity, PendingSignIn};
 use protocol::Protocol;
@@ -104,11 +105,22 @@ pub(super) fn routes() -> Router<AppState> {
 }
 
 async fn providers(State(state): State<AppState>) -> Json<Value> {
-    Json(if state.google_sso.is_some() {
+    Json(provider_choices(&state))
+}
+
+pub(super) fn sign_in_options(state: &AppState) -> Value {
+    json!({
+        "providers": provider_choices(state),
+        "signupEnabled": state.google_sso.as_ref().is_some_and(|google| google.pending.can_found),
+    })
+}
+
+fn provider_choices(state: &AppState) -> Value {
+    if state.google_sso.is_some() {
         json!([{"id":"google","label":"Google"}])
     } else {
         json!([])
-    })
+    }
 }
 
 pub(super) async fn lock_subject(tx: &Transaction<'_>, subject: &str) -> Result<(), Refusal> {
@@ -154,13 +166,13 @@ struct Attempt {
 }
 
 #[derive(Deserialize)]
-struct Start {
+pub(super) struct Start {
     intent: Option<String>,
     next: Option<String>,
     invite: Option<String>,
 }
 
-fn local_path(value: &str, base: &Url) -> Option<String> {
+pub(super) fn local_path(value: &str, base: &Url) -> Option<String> {
     if !value.starts_with('/')
         || value.starts_with("//")
         || value.starts_with("/\\")
@@ -189,18 +201,44 @@ async fn start(
     State(state): State<AppState>,
     headers: HeaderMap,
     Json(request): Json<Start>,
-) -> Result<Json<Value>, Refusal> {
-    let google = configured(&state)?;
+) -> Result<Json<StartDecision>, Refusal> {
+    Ok(Json(prepare(&state, &headers, request).await?))
+}
+
+#[derive(Serialize)]
+pub(super) struct StartDecision {
+    pub(super) status: u16,
+    pub(super) location: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) attempt: Option<String>,
+}
+
+impl StartDecision {
+    fn return_to_app(location: &str) -> Self {
+        Self {
+            status: 303,
+            location: location.to_owned(),
+            attempt: None,
+        }
+    }
+}
+
+pub(super) async fn prepare(
+    state: &AppState,
+    headers: &HeaderMap,
+    request: Start,
+) -> Result<StartDecision, Refusal> {
+    let google = configured(state)?;
     let linking = request.intent.as_deref() == Some("link");
     let link_user_id = if linking {
-        let actor = match web_session::token_hash(&headers) {
-            Ok(hash) => web_session::read_identity(&state, &hash).await,
+        let actor = match web_session::token_hash(headers) {
+            Ok(hash) => web_session::read_identity(state, &hash).await,
             Err(refusal) => Err(refusal),
         };
         match actor {
             Ok(identity) => Some(identity.actor.user_id),
             Err(Refusal(StatusCode::UNAUTHORIZED, _, _)) => {
-                return Ok(Json(json!({"location":"/login","status":303})));
+                return Ok(StartDecision::return_to_app("/login"));
             }
             Err(refusal) => return Err(refusal),
         }
@@ -230,13 +268,13 @@ async fn start(
             .attempt_key
             .seal(&attempt, Utc::now().timestamp_millis() + 600_000)
     {
-        return Ok(Json(
-            json!({"status":302,"location":url.as_str(),"attempt":cookie}),
-        ));
+        return Ok(StartDecision {
+            status: 302,
+            location: url.to_string(),
+            attempt: Some(cookie),
+        });
     }
-    Ok(Json(
-        json!({"status":303,"location":"/login?error=sso_unavailable"}),
-    ))
+    Ok(StartDecision::return_to_app("/login?error=sso_unavailable"))
 }
 
 struct Verified {
@@ -313,29 +351,33 @@ async fn callback(
     State(state): State<AppState>,
     headers: HeaderMap,
     Json(request): Json<Return>,
-) -> Result<Json<accounts::Decision>, Refusal> {
-    let google = configured(&state)?;
-    let attempt = request
-        .cookie
-        .as_deref()
+) -> Result<Json<Decision>, Refusal> {
+    Ok(Json(
+        complete(&state, &headers, &request.query, request.cookie.as_deref()).await?,
+    ))
+}
+
+pub(super) async fn complete(
+    state: &AppState,
+    headers: &HeaderMap,
+    query: &str,
+    cookie: Option<&str>,
+) -> Result<Decision, Refusal> {
+    let google = configured(state)?;
+    let attempt = cookie
         .and_then(|s| {
             google
                 .attempt_key
                 .open::<Attempt>(s, Utc::now().timestamp_millis())
         })
         .filter(|a| !a.state.is_empty() && !a.nonce.is_empty() && a.verifier.len() >= 43);
-    let decision = match attempt {
-        Some(attempt) => match verify(google, &request.query, &attempt).await {
-            Ok(claims) => {
-                accounts::finish(&state, google, &headers, &claims, &attempt.intent).await?
-            }
-            Err(failure) => {
-                accounts::failed(&state, &headers, failure, Some(&attempt.intent)).await?
-            }
+    match attempt {
+        Some(attempt) => match verify(google, query, &attempt).await {
+            Ok(claims) => accounts::finish(state, google, headers, &claims, &attempt.intent).await,
+            Err(failure) => accounts::failed(state, headers, failure, Some(&attempt.intent)).await,
         },
-        None => accounts::failed(&state, &headers, Failure::StateMissing, None).await?,
-    };
-    Ok(Json(decision))
+        None => accounts::failed(state, headers, Failure::StateMissing, None).await,
+    }
 }
 
 #[cfg(test)]
