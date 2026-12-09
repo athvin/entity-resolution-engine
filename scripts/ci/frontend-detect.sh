@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # frontend.yml's detect step: does the frontend gate need to run?
 #
-# Inputs (env): EVENT, BASE_SHA, HEAD_SHA, PUSH_BEFORE, PUSH_AFTER, MQ_BASE,
-# MQ_HEAD, FULL_CI. Outputs ($GITHUB_OUTPUT): frontend, marketing_only.
+# Inputs (env): EVENT, BASE_SHA, HEAD_SHA, PUSH_BEFORE, PUSH_AFTER, FULL_CI.
+# Outputs ($GITHUB_OUTPUT): frontend, marketing_only.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
@@ -19,11 +19,6 @@ case "${EVENT:-}" in
   pull_request)
     # `base...head` = what the PR introduces.
     RANGE="$BASE_SHA...$HEAD_SHA"
-    ;;
-  merge_group)
-    # The queue's candidate against the main it will land on — the
-    # same question a PR asks, about the exact tree that will merge.
-    RANGE="$MQ_BASE...$MQ_HEAD"
     ;;
   push)
     # The merge that just landed. A squash-merged PR already ran this

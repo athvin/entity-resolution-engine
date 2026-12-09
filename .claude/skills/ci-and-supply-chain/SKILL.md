@@ -202,25 +202,9 @@ risk runs the other way: a tree that *should* gate them has to be added by
 hand. A terraform PR skips the frontend gate for free and never reaches
 `images.yml`, which runs on `push` only.
 
-## `merge_group` wiring, and content-addressed skips
+## Content-addressed skips
 
-`rust`, `frontend` and `infra` all trigger on `merge_group`. **Nothing consumes
-that today**, and the trigger is not evidence that anything does: GitHub's merge
-queue is not enabled here. Refresh from `origin/main` before merging and verify
-the updated branch. Probe rather than trust prose, the same way branch
-protection is probed above:
-
-```
-gh api graphql -f query='{repository(owner:"athvin",
-  name:"entity-resolution-engine"){mergeQueue(branch:"main"){id}}}'
-```
-
-`null` is no queue. The wiring stays because it is nearly free and because the
-day a queue did exist, a workflow missing `merge_group:` would stall every
-queued PR — the same failure as a `paths:` filter. The event handling is already
-written: each `detect` diffs `merge_group.base_sha...head_sha` with its usual
-filter, `rust.yml`'s `bench-compile`/`scale-tests` exclude the event, and
-`infra.yml`'s `plan` skips there (accepted by `plan-gate`).
+Refresh from `origin/main` before merging and verify the updated branch.
 
 Rust tests select changed packages and their transitive workspace dependents,
 including dev/build dependencies from Cargo metadata. Manifest/lockfile,
@@ -230,7 +214,7 @@ re-admitted. Main diffs from the last successful workflow ancestor; missing or
 untrusted history runs everything. `make ci-speed-check` exercises these rules.
 
 PR pass markers hash the tested input tree, ISO week and selected package set.
-They are PR-scoped and never consulted on pushes or merge groups. Updating the
+They are PR-scoped and never consulted on pushes. Updating the
 classifier and updating the key's input boundary are one change. Required test
 aggregates always run, reject failed classification and check whether each
 upstream job was selected before accepting its success or intentional skip.

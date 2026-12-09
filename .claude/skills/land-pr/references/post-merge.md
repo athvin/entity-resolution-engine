@@ -103,12 +103,12 @@ were `cancelled` with `jobs=0` and the 3 survivors had 19–22. So:
 | `devcontainer` | `pull_request push workflow_dispatch` |
 | `drift` | `schedule workflow_dispatch` |
 | `frontend-experiments` | `schedule workflow_dispatch` |
-| `frontend` | `merge_group pull_request push schedule workflow_dispatch` |
+| `frontend` | `pull_request push schedule workflow_dispatch` |
 | `images` | `pull_request push workflow_dispatch` |
-| `infra` | `merge_group pull_request push` |
+| `infra` | `pull_request push` |
 | `kind` | `pull_request schedule workflow_dispatch` |
 | `marketing-preview` | `pull_request push workflow_dispatch` |
-| `rust` | `merge_group pull_request push schedule workflow_dispatch` |
+| `rust` | `pull_request push schedule workflow_dispatch` |
 
 ### Of those, the ones no pull request can pre-test
 

@@ -14,10 +14,9 @@
 # workflow did something else. The `key` step sources that same file through
 # scripts/ci/pass-key.sh, which is what stops the filter and the key drifting.
 #
-# `merge_group` filters exactly like a PR: an infra-only or skills-only change
-# in the queue would otherwise pay the full backend gate there. Main pushes
-# select all changes since a successful ancestor; schedules, manual runs and
-# missing history select everything.
+# Pull requests filter their base...head. Main pushes select all changes since
+# a successful ancestor; schedules, manual runs and missing history select
+# everything.
 #
 # Inputs (env): EVENT, BASE_SHA, HEAD_SHA, PUSH_BEFORE, PUSH_AFTER, FULL_CI.
 # Outputs ($GITHUB_OUTPUT): code,
@@ -34,7 +33,7 @@ cd "$(dirname "$0")/../.."
 # supplies the last successful ancestor, never the immediately previous push.
 full=false
 case "${EVENT:-}" in
-pull_request|merge_group) range="${BASE_SHA:?}...${HEAD_SHA:?}" ;;
+pull_request) range="${BASE_SHA:?}...${HEAD_SHA:?}" ;;
 push)
     if [ -n "${SUCCESS_BASE:-}" ] && git merge-base --is-ancestor "$SUCCESS_BASE" "${PUSH_AFTER:?}"; then
         range="$SUCCESS_BASE..$PUSH_AFTER"

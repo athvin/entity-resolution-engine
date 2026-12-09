@@ -44,14 +44,14 @@ git -C "$tmp/repo" commit -qam marketing
 head="$(git -C "$tmp/repo" rev-parse HEAD)"
 detect() {
   : > "$tmp/out"
-  EVENT="$2" BASE_SHA="$base" HEAD_SHA="$head" MQ_BASE="$base" MQ_HEAD="$head" \
+  EVENT="$2" BASE_SHA="$base" HEAD_SHA="$head" \
     SUCCESS_BASE="${3-$base}" PUSH_AFTER="$head" FULL_CI="${4-false}" \
     GITHUB_OUTPUT="$tmp/out" bash "$tmp/repo/scripts/ci/$1-detect.sh" > "$tmp/detect.log" 2>&1 || return $?
   tr '\n' ' ' < "$tmp/out"
 }
 rust_all='code=true erd=true drift=true empty=false '
 rust_skip='code=false erd=false drift=false empty=false '
-for event in pull_request merge_group push; do
+for event in pull_request push; do
   expect "frontend $event: marketing subset" "$site" "$(detect frontend "$event")"
   expect "Rust $event: no compile" "$rust_skip" "$(detect rust "$event")"
 done

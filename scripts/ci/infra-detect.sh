@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # infra.yml's detect step: did terraform inputs change, did the charts?
 #
-# Inputs (env): EVENT, PR_BASE, PR_HEAD, PUSH_BEFORE, PUSH_AFTER, MQ_BASE,
-# MQ_HEAD. Outputs ($GITHUB_OUTPUT): infra, charts.
+# Inputs (env): EVENT, PR_BASE, PR_HEAD, PUSH_BEFORE, PUSH_AFTER.
+# Outputs ($GITHUB_OUTPUT): infra, charts.
 #
 # THE PUSH PATH FAILS SAFE, and the asymmetry is deliberate. A wrongly-skipped
 # *plan* is cosmetic — the PR simply shows nothing. A wrongly-skipped *apply*
@@ -13,9 +13,6 @@
 case "$EVENT" in
   pull_request)
     range="$PR_BASE...$PR_HEAD"
-    ;;
-  merge_group)
-    range="$MQ_BASE...$MQ_HEAD"
     ;;
   push)
     if [ -z "$PUSH_BEFORE" ] \

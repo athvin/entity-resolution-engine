@@ -20,12 +20,10 @@
 #   - The ISO WEEK is part of the key, bounding the floating inputs the tree
 #     cannot see (stable rustc via rust-toolchain.toml, DuckDB extension
 #     downloads, advisory databases) to at most a week.
-#   - `merge_group` and `push` never consult markers. Note what that does and
-#     does not buy with no merge queue enabled: nothing re-proves a skip
-#     BEFORE it lands, so a PR-level skip CAN let a finding reach `main`. What
-#     re-proves it is the push-to-main run, which consults no marker — so the
-#     skip cannot keep a finding hidden on `main`, only delay it until after
-#     the merge.
+#   - `push` never consults markers. Nothing re-proves a PR-level skip BEFORE
+#     it lands, so a skip CAN let a finding reach `main`. What re-proves it is
+#     the push-to-main run, which consults no marker — so the skip cannot keep
+#     a finding hidden on `main`, only delay it until after the merge.
 # Bypass with the `ci:full` label (or a workflow re-run after removing a
 # marker) when you want the full gate regardless.
 #
