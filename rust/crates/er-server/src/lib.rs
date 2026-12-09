@@ -94,6 +94,7 @@ pub mod uploads;
 pub mod upsert_apply;
 pub mod urlguard;
 mod web_impersonation;
+mod web_invitations;
 mod web_members;
 mod web_password;
 mod web_session;
@@ -24663,6 +24664,7 @@ fn build_routes(state: AppState) -> Router {
             axum::routing::patch(update_schedule).delete(delete_schedule),
         )
         .merge(web_impersonation::routes())
+        .merge(web_invitations::routes())
         .merge(web_members::routes())
         .merge(web_session::routes())
         .merge(web_password::routes())

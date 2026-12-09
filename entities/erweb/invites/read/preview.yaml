@@ -1,0 +1,12 @@
+kind: statement
+operation: read
+mode: full
+description: "Show the offer and whether the recipient already has an account."
+reads: [users]
+params:
+  - { name: token_hash, type: varchar }
+returns:
+  - { name: org, type: varchar, nullable: false }
+  - { name: email, type: varchar, nullable: false }
+  - { name: role, type: varchar, nullable: false }
+  - { name: needs_account, type: boolean, nullable: false }

@@ -1,0 +1,11 @@
+kind: statement
+operation: read
+mode: partial
+description: "Lock the selected live offers for the verified account in a consistent order."
+params:
+  - { name: invite_ids, type: json }
+  - { name: email, type: varchar }
+  - { name: link_hash, type: varchar, nullable: true }
+returns:
+  - { name: id, type: varchar, nullable: false }
+  - { name: org, type: varchar, nullable: false }

@@ -16,3 +16,7 @@ columns:
     type: timestamp
     nullable: false
     description: "Instant when the workspace was registered."
+  - name: display_name
+    type: varchar
+    nullable: false
+    description: "Workspace name shown to the invited person."

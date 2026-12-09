@@ -1,0 +1,15 @@
+kind: statement
+operation: read
+mode: full
+description: "List outstanding offers for the verified address, narrowed by an optional link."
+reads: [orgs_registry, users]
+params:
+  - { name: email, type: varchar }
+  - { name: link_hash, type: varchar, nullable: true }
+returns:
+  - { name: id, type: varchar, nullable: false }
+  - { name: org, type: varchar, nullable: false }
+  - { name: org_name, type: varchar, nullable: true }
+  - { name: role, type: varchar, nullable: false }
+  - { name: invited_by, type: varchar, nullable: true }
+  - { name: expires_at, type: timestamp, nullable: false }
