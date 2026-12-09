@@ -159,6 +159,7 @@ mod pg_unmerge;
 mod pg_upsert_apply;
 mod pg_web_identities;
 mod pg_web_impersonation;
+mod pg_web_invitations;
 mod pg_web_members;
 mod pg_web_password;
 mod pg_web_session;

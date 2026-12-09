@@ -1,0 +1,9 @@
+kind: statement
+operation: create
+mode: partial
+description: "Grant the offered role once and preserve an existing membership."
+reads: [invites]
+params:
+  - { name: user_id, type: varchar }
+  - { name: invite_id, type: varchar }
+returns: none

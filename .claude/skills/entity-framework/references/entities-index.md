@@ -30,7 +30,7 @@ statements is read or written only through the engine's own stage SQL, not
 through a typed query function.
 
 <!-- BEGIN GENERATED: entities-index -->
-**92 entities, 468 declared statements.**
+**93 entities, 476 declared statements.**
 
 | Entity | Relation | Store | Key | Natural key | History |
 |---|---|---|---|---|---|
@@ -63,6 +63,7 @@ through a typed query function.
 | `orgs_registry` | `erweb.orgs_registry` | postgres | `org` | — | — |
 | `password_resets` | `erweb.password_resets` | postgres | `id` | — | — |
 | `sessions` | `erweb.sessions` | postgres | `id` | — | — |
+| `user_onboarding` | `erweb.user_onboarding` | postgres | `user_id, org, tour_kind` | — | — |
 | `users` | `erweb.users` | postgres | `id` | — | — |
 | `fixup` | `fixups` | postgres | `id` | `name` | — |
 | `golden_lineage` | `golden_lineage` | duckdb | `id` | `entity_id, attribute` | — |
@@ -154,13 +155,14 @@ Declared statements per entity and operation:
 | `entity_membership` | 0 | 10 | 1 | 1 |
 | `audit` | 1 | 0 | 0 | 0 |
 | `identities` | 1 | 2 | 1 | 1 |
-| `invites` | 0 | 2 | 0 | 0 |
+| `invites` | 0 | 6 | 1 | 0 |
 | `org_ai_settings` | 0 | 1 | 0 | 0 |
-| `org_members` | 0 | 2 | 1 | 1 |
+| `org_members` | 1 | 2 | 1 | 1 |
 | `orgs_registry` | 0 | 1 | 0 | 0 |
 | `password_resets` | 1 | 1 | 1 | 0 |
 | `sessions` | 1 | 2 | 2 | 2 |
-| `users` | 1 | 4 | 2 | 0 |
+| `user_onboarding` | 1 | 0 | 0 | 0 |
+| `users` | 2 | 4 | 2 | 0 |
 | `fixup` | 1 | 1 | 0 | 0 |
 | `golden_lineage` | 0 | 1 | 0 | 0 |
 | `golden_override` | 1 | 0 | 0 | 1 |

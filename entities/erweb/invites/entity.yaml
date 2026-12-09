@@ -2,7 +2,7 @@ kind: entity
 version: 1
 name: invites
 relation: invites
-description: "Existing web invitations used to route the first provider sign-in."
+description: "Existing web invitations used for sign-in routing and workspace membership grants."
 key: [id]
 generate:
   stores: [postgres]
@@ -31,3 +31,11 @@ columns:
   - name: accepted_at
     type: timestamp
     description: "When the offer was accepted."
+  - name: role
+    type: varchar
+    nullable: false
+    description: "Workspace role offered to the recipient."
+  - name: invited_by
+    type: varchar
+    nullable: false
+    description: "Account email that issued the offer."

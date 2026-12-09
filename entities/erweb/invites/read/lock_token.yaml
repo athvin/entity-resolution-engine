@@ -1,0 +1,10 @@
+kind: statement
+operation: read
+mode: partial
+description: "Lock the live invitation link before granting its membership."
+params:
+  - { name: token_hash, type: varchar }
+returns:
+  - { name: id, type: varchar, nullable: false }
+  - { name: org, type: varchar, nullable: false }
+  - { name: email, type: varchar, nullable: false }

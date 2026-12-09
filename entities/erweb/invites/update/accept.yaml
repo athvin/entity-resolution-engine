@@ -1,0 +1,7 @@
+kind: statement
+operation: update
+mode: partial
+description: "Mark a locked invitation as consumed."
+params:
+  - { name: id, type: varchar }
+returns: none

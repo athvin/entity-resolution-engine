@@ -113,7 +113,7 @@ async fn verify_password(stored: Option<String>, password: String) -> Result<boo
     .await
 }
 
-async fn hash_password(password: String) -> Result<String, Refusal> {
+pub(super) async fn hash_password(password: String) -> Result<String, Refusal> {
     blocking(move || {
         let params = Params::new(19_456, 2, 1, None).expect("existing password work factor");
         Argon2::new(Algorithm::Argon2id, Version::V0x13, params)
