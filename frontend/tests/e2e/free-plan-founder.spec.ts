@@ -11,8 +11,8 @@ import { chooseGoogleAccount, snap } from "./helpers";
  *
  * - Google sign-in through the mock IdP (#1399), served beside the app.
  * - The first-sign-in router to /welcome (#1400).
- * - `POST /api/auth/signup/workspace` (#1402, #1720), which puts the workspace
- *   on the free plan (`PATCH …/allowance {"plan":"free"}`).
+ * - `POST /api/auth/signup/workspace` (#1402, #1720), which commits the founder,
+ *   the free plan and its provisioning job in one Rust transaction.
  * - Provisioning on the real er-server and dispatcher, through the kind
  *   cluster's `ER_PROVISION_*` profile (values-kind-fullstack.yaml), with
  *   every job a real Kubernetes Job (#1761).
@@ -82,8 +82,12 @@ test("a founder on the free plan delivers 200 records, the 201st is refused, and
   await page.getByTestId("welcome-type-account").check();
   await page.getByTestId("welcome-terms").check();
   await snap(page, "founder-welcome");
+  const registration = page.waitForResponse("**/api/auth/signup/workspace");
   await page.getByTestId("welcome-submit").click();
   const org = `free-${stamp}`;
+  expect((await registration).status()).toBe(201);
+  await expect(page).toHaveURL(new RegExp(`/welcome\\?org=${org}$`));
+  await page.reload();
   // Real provisioning: the `provision` job runs on the dispatcher and as
   // Kubernetes Jobs; "ready" is the org reading `active`.
   await expect(page.getByTestId("welcome-ready")).toBeVisible({ timeout: 180_000 });

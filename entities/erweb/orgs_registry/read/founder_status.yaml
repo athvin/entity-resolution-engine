@@ -6,5 +6,6 @@ params:
   - { name: org, type: varchar }
   - { name: user, type: varchar }
 returns:
+  - { name: display_name, type: varchar, nullable: false }
   - { name: provision_state, type: varchar, nullable: true }
   - { name: founded_entity_type, type: varchar, nullable: true }

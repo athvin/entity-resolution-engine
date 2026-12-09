@@ -21,6 +21,7 @@ import {
   type EntityKind,
   type Phase,
   type WelcomeEvent,
+  type WelcomeState,
 } from "@/lib/domain/welcome-beats";
 import { PRICING_CONFIG } from "@/lib/pricing/config";
 import { useInputModality } from "@/lib/use-input-modality";
@@ -69,8 +70,16 @@ interface Status {
  * action is a disqualifier), and reduced motion stills both. Focus moves to
  * each new beat's heading, so the whole flow runs on the keyboard.
  */
-export function WelcomeFlow({ email, name: personName }: { email: string; name: string | null }) {
-  const [state, dispatchState] = useReducer(reduceWelcome, WELCOME_START);
+export function WelcomeFlow({
+  email,
+  name: personName,
+  initial = WELCOME_START,
+}: {
+  email: string;
+  name: string | null;
+  initial?: WelcomeState;
+}) {
+  const [state, dispatchState] = useReducer(reduceWelcome, initial);
   const [moved, setMoved] = useState<{ beat: Beat; count: number } | null>(null);
   const [slug, setSlug] = useState<string | undefined>(undefined);
   const [suggestion, setSuggestion] = useState<string | null>(null);
@@ -88,6 +97,7 @@ export function WelcomeFlow({ email, name: personName }: { email: string; name: 
   const lastBeat = useRef<Beat>(state.beat);
 
   useEffect(() => {
+    started.current = Date.now();
     setHydrated(true);
   }, []);
 
@@ -183,6 +193,9 @@ export function WelcomeFlow({ email, name: personName }: { email: string; name: 
           }),
         },
       );
+      const url = new URL(window.location.href);
+      url.searchParams.set("org", result.org);
+      window.history.replaceState(window.history.state, "", url);
       started.current = Date.now();
       dispatch({ type: "created", org: result.org, failed: result.state === "failed" });
     } catch (cause) {

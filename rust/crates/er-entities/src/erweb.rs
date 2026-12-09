@@ -1129,6 +1129,7 @@ FROM erweb.orgs_registry WHERE founded_by_subject = $1
         /// Read the status of a workspace only for its own founder.
         #[derive(Debug, Clone, PartialEq, ::serde::Serialize)]
         pub struct FounderStatusRow {
+            pub display_name: String,
             pub provision_state: Option<String>,
             pub founded_entity_type: Option<String>,
         }
@@ -1138,7 +1139,7 @@ FROM erweb.orgs_registry WHERE founded_by_subject = $1
             org: &str,
             user: &str,
         ) -> ::std::result::Result<Vec<FounderStatusRow>, ::tokio_postgres::Error> {
-            const SQL: &str = "SELECT provision_state, founded_entity_type
+            const SQL: &str = "SELECT display_name, provision_state, founded_entity_type
 FROM erweb.orgs_registry
 WHERE org = $1 AND provisioned_by_user = $2 AND founded_by_subject IS NOT NULL
 ";
@@ -1158,6 +1159,7 @@ WHERE org = $1 AND provisioned_by_user = $2 AND founded_by_subject IS NOT NULL
                 .iter()
                 .map(|row| {
                     Ok(FounderStatusRow {
+                        display_name: row.try_get("display_name")?,
                         provision_state: row.try_get("provision_state")?,
                         founded_entity_type: row.try_get("founded_entity_type")?,
                     })

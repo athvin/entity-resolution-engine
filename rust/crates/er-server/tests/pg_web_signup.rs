@@ -102,12 +102,13 @@ async fn signup_commits_the_workspace_and_job_once_and_recovers_a_failed_attempt
         .with_web_signin(|name| {
             Some(
                 match name {
-                    "ERWEB_GOOGLE_SSO_ENABLED" | "ERWEB_SELF_SERVE_SIGNUP_ENABLED" => "1",
+                    "ERWEB_GOOGLE_SSO_ENABLED"
+                    | "ERWEB_SELF_SERVE_SIGNUP_ENABLED"
+                    | "ERWEB_SIGNUP_DAILY_CAP" => "1",
                     "ERWEB_SESSION_SECRET" => TEST_SECRET,
                     "ERWEB_PUBLIC_BASE_URL" => "http://localhost:3200",
                     "ERWEB_OIDC_GOOGLE_CLIENT_ID" => "test-provider-client",
                     "ERWEB_OIDC_GOOGLE_CLIENT_SECRET" => "test-provider-secret",
-                    "ERWEB_SIGNUP_DAILY_CAP" => "1",
                     _ => return None,
                 }
                 .into(),
@@ -248,6 +249,26 @@ async fn signup_commits_the_workspace_and_job_once_and_recovers_a_failed_attempt
     assert_eq!(
         post(
             &router,
+            "resume",
+            Some(b.1["session_token"].as_str().unwrap()),
+            json!({"org":"founder-workspace"}),
+        )
+        .await,
+        (
+            StatusCode::OK,
+            json!({
+                "status":{"org":"founder-workspace","phase":"keys_ready","failed":true},
+                "email":"founder@example.test",
+                "person_name":"founder@example.test",
+                "workspace_name":"Founder Workspace",
+                "entity_type":"account",
+                "resume_on_entry":true
+            })
+        )
+    );
+    assert_eq!(
+        post(
+            &router,
             "retry",
             Some(token),
             json!({"org":"founder-workspace"})
@@ -294,6 +315,17 @@ async fn only_the_founder_reads_the_workspace_phases_as_provisioning_progresses(
     ).await.unwrap();
     let router = app(AppState::with_pg("operator-test".into(), db.dsn().into()));
     assert_eq!(status(&router, "other").await.0, StatusCode::NOT_FOUND);
+    assert_eq!(
+        post(
+            &router,
+            "resume",
+            Some("other"),
+            json!({"org":"founder-workspace"}),
+        )
+        .await
+        .0,
+        StatusCode::NOT_FOUND
+    );
     assert_eq!(
         status(&router, "unsigned").await.0,
         StatusCode::UNAUTHORIZED

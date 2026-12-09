@@ -29,6 +29,7 @@ pub(super) fn routes() -> Router<AppState> {
     Router::new()
         .route("/internal/web/signup/workspace", post(register))
         .route("/internal/web/signup/status", post(status))
+        .route("/internal/web/signup/resume", post(resume))
         .route("/internal/web/signup/retry", post(retry))
 }
 
@@ -542,6 +543,13 @@ struct SignupStatus {
     failed: bool,
 }
 
+struct FounderProgress {
+    actor: sessions::read::IdentityRow,
+    registration: orgs_registry::read::FounderStatusRow,
+    status: SignupStatus,
+    resume_on_entry: bool,
+}
+
 fn unknown_workspace() -> Refusal {
     Refusal(
         StatusCode::NOT_FOUND,
@@ -555,30 +563,78 @@ async fn status(
     headers: HeaderMap,
     Json(input): Json<StatusRequest>,
 ) -> Result<impl IntoResponse, Refusal> {
-    let digest = web_session::token_hash(&headers)?;
-    let identity = web_session::read_identity(&state, &digest).await?;
+    let progress = founder_progress(&state, &headers, input).await?;
+    Ok(([(header::CACHE_CONTROL, "no-store")], Json(progress.status)))
+}
+
+async fn resume(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(input): Json<StatusRequest>,
+) -> Result<impl IntoResponse, Refusal> {
+    let progress = founder_progress(&state, &headers, input).await?;
+    let actor = progress.actor;
+    let entity_type = progress
+        .registration
+        .founded_entity_type
+        .as_deref()
+        .and_then(provision::parse_entity_type)
+        .unwrap_or(EntityType::Person);
+    Ok((
+        [(header::CACHE_CONTROL, "no-store")],
+        Json(json!({
+            "status": progress.status,
+            "email": actor.email,
+            "person_name": actor.display_name,
+            "workspace_name": progress.registration.display_name,
+            "entity_type": provision::entity_type_name(entity_type),
+            "resume_on_entry": progress.resume_on_entry,
+        })),
+    ))
+}
+
+async fn founder_progress(
+    state: &AppState,
+    headers: &HeaderMap,
+    input: StatusRequest,
+) -> Result<FounderProgress, Refusal> {
+    let digest = web_session::token_hash(headers)?;
+    let mut db = web_session::store(state).await?;
+    let tx = db.transaction().await?;
+    let actor = web_session::resolve(&tx, &digest)
+        .await?
+        .ok_or_else(web_session::signed_out)?;
     let org = org_param(input)?;
-    let db = web_session::store(&state).await?;
-    let registration = orgs_registry::read::founder_status(&*db, &org, &identity.actor.user_id)
+    let registration = orgs_registry::read::founder_status(&tx, &org, &actor.user_id)
         .await?
         .into_iter()
         .next()
         .ok_or_else(unknown_workspace)?;
+    tx.commit().await?;
     let registered = registration.provision_state.as_deref();
-    let (phase, failed) = current_phase(&db, &org, registered).await?;
-    Ok((
-        [(header::CACHE_CONTROL, "no-store")],
-        Json(SignupStatus { org, phase, failed }),
-    ))
+    let workspace = pg::get_org(&db, &org).await?;
+    let (phase, failed) = current_phase(&db, &org, workspace.as_ref(), registered).await?;
+    let resume_on_entry = match workspace.as_ref() {
+        Some(workspace) if workspace.state == "provisioning" => true,
+        Some(workspace) if workspace.state != "active" => false,
+        _ => registered == Some("failed"),
+    };
+    Ok(FounderProgress {
+        actor,
+        registration,
+        status: SignupStatus { org, phase, failed },
+        resume_on_entry,
+    })
 }
 
 async fn current_phase(
     db: &tokio_postgres::Client,
     org: &str,
+    workspace: Option<&pg::OrgDetail>,
     registered: Option<&str>,
 ) -> Result<(Phase, bool), Refusal> {
     let failed = registered == Some("failed");
-    let Some(workspace) = pg::get_org(db, org).await? else {
+    let Some(workspace) = workspace else {
         return Ok((Phase::Registered, failed));
     };
     if workspace.state == "failed" {
