@@ -578,6 +578,46 @@ WHERE org = $1
         }
     }
 }
+pub mod org_credentials {
+
+    pub mod read {
+        //! @generated query functions for this entity + operation.
+        /// Count a workspace's registered service credentials without reading any key.
+        #[derive(Debug, Clone, PartialEq, ::serde::Serialize)]
+        pub struct CountForOrgRow {
+            pub n: Option<i64>,
+        }
+
+        pub async fn count_for_org(
+            client: &impl ::tokio_postgres::GenericClient,
+            org: &str,
+        ) -> ::std::result::Result<Vec<CountForOrgRow>, ::tokio_postgres::Error> {
+            const SQL: &str = "SELECT COUNT(*) AS n FROM erweb.org_credentials WHERE org = $1
+";
+            let __span = ::er_span::sql_span(
+                ::er_span::Store::Control,
+                "org_credentials",
+                "read",
+                "count_for_org",
+                "org_credentials",
+                SQL,
+            );
+            let __result = ::er_span::instrument(&__span, client.query(SQL, &[&org])).await;
+            let __entered = __span.enter();
+            let rows = ::er_span::check(&__span, __result)?;
+            ::er_span::rows(&__span, rows.len() as u64);
+            let decoded = rows
+                .iter()
+                .map(|row| {
+                    Ok(CountForOrgRow {
+                        n: row.try_get("n")?,
+                    })
+                })
+                .collect();
+            ::er_span::check(&__span, decoded)
+        }
+    }
+}
 pub mod org_members {
 
     pub mod create {
@@ -785,6 +825,44 @@ pub mod orgs_registry {
                 .map(|row| {
                     Ok(FirstRegisteredRow {
                         org: row.try_get("org")?,
+                    })
+                })
+                .collect();
+            ::er_span::check(&__span, decoded)
+        }
+
+        /// Read the status of a workspace only for its own founder.
+        #[derive(Debug, Clone, PartialEq, ::serde::Serialize)]
+        pub struct FounderStatusRow {
+            pub provision_state: Option<String>,
+        }
+
+        pub async fn founder_status(
+            client: &impl ::tokio_postgres::GenericClient,
+            org: &str,
+            user: &str,
+        ) -> ::std::result::Result<Vec<FounderStatusRow>, ::tokio_postgres::Error> {
+            const SQL: &str = "SELECT provision_state
+FROM erweb.orgs_registry
+WHERE org = $1 AND provisioned_by_user = $2 AND founded_by_subject IS NOT NULL
+";
+            let __span = ::er_span::sql_span(
+                ::er_span::Store::Control,
+                "orgs_registry",
+                "read",
+                "founder_status",
+                "orgs_registry",
+                SQL,
+            );
+            let __result = ::er_span::instrument(&__span, client.query(SQL, &[&org, &user])).await;
+            let __entered = __span.enter();
+            let rows = ::er_span::check(&__span, __result)?;
+            ::er_span::rows(&__span, rows.len() as u64);
+            let decoded = rows
+                .iter()
+                .map(|row| {
+                    Ok(FounderStatusRow {
+                        provision_state: row.try_get("provision_state")?,
                     })
                 })
                 .collect();

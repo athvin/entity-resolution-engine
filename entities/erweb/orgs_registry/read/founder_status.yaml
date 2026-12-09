@@ -1,0 +1,9 @@
+kind: statement
+operation: read
+mode: full
+description: "Read the status of a workspace only for its own founder."
+params:
+  - { name: org, type: varchar }
+  - { name: user, type: varchar }
+returns:
+  - { name: provision_state, type: varchar, nullable: true }

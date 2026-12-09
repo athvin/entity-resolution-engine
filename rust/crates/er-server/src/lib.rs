@@ -99,6 +99,7 @@ mod web_invitations;
 mod web_members;
 mod web_password;
 mod web_session;
+mod web_signup;
 mod web_sso;
 mod web_vault;
 pub mod webhook;
@@ -24677,6 +24678,7 @@ fn build_routes(state: AppState) -> Router {
         .merge(web_members::routes())
         .merge(web_session::routes())
         .merge(web_sso::routes())
+        .merge(web_signup::routes())
         .merge(web_password::routes())
         .with_state(state);
     trace_routes(routes)

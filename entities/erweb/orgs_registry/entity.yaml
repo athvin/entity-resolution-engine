@@ -20,3 +20,12 @@ columns:
     type: varchar
     nullable: false
     description: "Workspace name shown to the invited person."
+  - name: provisioned_by_user
+    type: varchar
+    description: "Account that registered this workspace."
+  - name: founded_by_subject
+    type: varchar
+    description: "Verified provider subject for a self-serve workspace."
+  - name: provision_state
+    type: varchar
+    description: "How far the registered workspace has reached setup."
