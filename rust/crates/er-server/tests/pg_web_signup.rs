@@ -75,6 +75,11 @@ fn founder_request(subject: &str, slug: &str) -> Value {
 }
 
 #[tokio::test]
+async fn signup_provisions_a_workspace_once_and_recovers_a_failed_attempt() {
+    signup_commits_the_workspace_and_job_once_and_recovers_a_failed_attempt().await;
+    only_the_founder_reads_the_workspace_phases_as_provisioning_progresses().await;
+}
+
 async fn signup_commits_the_workspace_and_job_once_and_recovers_a_failed_attempt() {
     use er_server::provision::{Mode, Profile};
 
@@ -263,7 +268,6 @@ async fn signup_commits_the_workspace_and_job_once_and_recovers_a_failed_attempt
     assert_eq!(status(&router, token).await.1["failed"], false);
 }
 
-#[tokio::test]
 async fn only_the_founder_reads_the_workspace_phases_as_provisioning_progresses() {
     let Some(db) = common::fresh_db("web_signup").await else {
         return;
