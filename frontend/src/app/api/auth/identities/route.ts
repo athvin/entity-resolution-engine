@@ -3,7 +3,6 @@ import { z } from "zod";
 
 import { listIdentities, unlinkIdentity } from "@/lib/auth/identities";
 import { ssoEnabled } from "@/lib/auth/sso-config";
-import { writeAudit } from "@/lib/bff/audit";
 import { BffFailure, requireIdentity, respond } from "@/lib/bff/proxy";
 
 /**
@@ -28,8 +27,7 @@ export async function DELETE(request: Request): Promise<NextResponse> {
     const identity = await requireIdentity();
     const parsed = unlinkSchema.safeParse(await request.json().catch(() => null));
     if (!parsed.success) throw new BffFailure(422, "validation", "id is required");
-    const provider = await unlinkIdentity(identity.user.id, parsed.data.id);
-    await writeAudit(identity, "auth.identity.unlink", { provider });
+    await unlinkIdentity(identity, parsed.data.id);
     return NextResponse.json({ unlinked: true });
   });
 }
