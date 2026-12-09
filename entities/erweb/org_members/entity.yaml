@@ -20,3 +20,6 @@ columns:
     type: varchar
     nullable: false
     description: "Permission level inside this workspace."
+  - name: added_by
+    type: varchar
+    description: "Account email that granted this membership."

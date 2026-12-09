@@ -264,6 +264,9 @@ pub fn validate_erweb_projection(catalog: &Catalog, snapshot: &str) -> Result<()
                 // The web vault projects PostgreSQL bytea through encode(..., 'hex').
                 // Only query functions are emitted for this catalog.
                 "text" | "varchar" | "bytea" => ColumnType::Varchar,
+                // The web query catalog uses i64 for integral parameters. SQL
+                // casts to the existing int4 column when writing a tour version.
+                "integer" => ColumnType::Bigint,
                 "boolean" => ColumnType::Boolean,
                 "timestamp with time zone" => ColumnType::Timestamp,
                 "jsonb" => ColumnType::Json,
@@ -660,12 +663,14 @@ generate: { stores: [postgres], languages: [rust] }
 columns:
   - { name: id, type: varchar, nullable: false, description: Account identifier }
   - { name: super_admin_source, type: varchar, description: Grant source }
+  - { name: tour_version, type: bigint, nullable: false, description: Tour version }
 ",
         )
         .unwrap();
         let catalog = Catalog::from_entities(vec![entity]).unwrap();
         let mut snapshot = serde_json::json!({
             "tables": { "erweb.users": {"name": "users", "columns": {
+                "tour_version": {"name":"tour_version", "type":"integer", "notNull":true},
                 "id": {"name": "id", "type": "text", "notNull": true},
                 "disabled_at": {"name": "disabled_at", "type": "timestamp with time zone"},
                 "is_super_admin": {"name": "is_super_admin", "type": "boolean", "notNull": true},

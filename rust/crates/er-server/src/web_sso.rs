@@ -1,6 +1,7 @@
 //! Provider sign-in for the web account service.
 mod accounts;
 mod cookie;
+mod pending;
 mod protocol;
 mod token;
 
@@ -20,15 +21,16 @@ use crate::{
     web_session::{self, Refusal},
 };
 use cookie::CookieKey;
+pub(super) use pending::{PendingIdentity, PendingSignIn};
 use protocol::Protocol;
+use tokio_postgres::Transaction;
 
 pub(super) struct Google {
     origin: Url,
     protocol: Protocol,
     attempt_key: CookieKey,
-    pending_key: CookieKey,
+    pending: PendingSignIn,
     staff_domain: String,
-    self_serve: bool,
 }
 
 fn https_or_loopback(url: &Url) -> bool {
@@ -71,8 +73,7 @@ impl Google {
                 .unwrap_or_else(|| "dupezero.com".into())
                 .trim()
                 .to_lowercase(),
-            self_serve: flag_on(get("ERWEB_SELF_SERVE_SIGNUP_ENABLED")),
-            pending_key: CookieKey::new(&secret, "pending-identity"),
+            pending: PendingSignIn::new(&secret, flag_on(get("ERWEB_SELF_SERVE_SIGNUP_ENABLED"))),
             attempt_key: CookieKey::new(&secret, "sso-google"),
             protocol: Protocol::new(
                 required("ERWEB_OIDC_GOOGLE_CLIENT_ID")?,
@@ -99,6 +100,15 @@ async fn providers(State(state): State<AppState>) -> Json<Value> {
     } else {
         json!([])
     })
+}
+
+pub(super) async fn lock_subject(tx: &Transaction<'_>, subject: &str) -> Result<(), Refusal> {
+    tx.query_one(
+        "SELECT pg_advisory_xact_lock(hashtext('erweb.sso.google'), hashtext($1))",
+        &[&subject],
+    )
+    .await?;
+    Ok(())
 }
 
 fn configured(state: &AppState) -> Result<&Google, Refusal> {

@@ -9,15 +9,18 @@ import { RecordUsageCard } from "@/components/settings/record-usage-card";
 import { SettingsNav } from "@/components/settings/settings-nav";
 import { bffFetch, BffRequestError } from "@/lib/api/client";
 import { workspaceApiPrefix } from "@/lib/api/workspace-prefix";
+import { useDataset } from "@/lib/query/datasets";
 import { queryKeys } from "@/lib/query/keys";
 import { type SessionInfo } from "@/lib/query/hooks";
 import { useRecordUsage } from "@/lib/query/record-usage";
+import { useSources } from "@/lib/query/sources";
 import Link from "./link";
 import "@/app/globals.css";
 
 type Context = SessionInfo & { tours: NonNullable<ShellProps["tours"]> };
 
-const Sources = lazy(() => import("./sources"));
+const loadSources = () => import("./sources");
+const Sources = lazy(loadSources);
 
 function Workspace({
   org,
@@ -39,8 +42,10 @@ function Workspace({
       return result;
     },
   });
-  // Begin the allowance read alongside the shell. The card reuses the same query.
+  // Each page consumes the same cache entries as the shell's initial reads.
   useRecordUsage(org, ds === undefined);
+  const dataset = useDataset(org, ds ?? "", ds !== undefined);
+  useSources(org, ds ?? "", dataset.data?.state === "active");
   useEffect(() => {
     if (context.error instanceof BffRequestError && context.error.status === 401) {
       window.location.replace("/login?next=" + encodeURIComponent(window.location.pathname));
@@ -81,7 +86,10 @@ const container = document.getElementById("app");
 const [, org, section, route, action] = window.location.pathname.split("/");
 const ds = route === "sources" ? section : undefined;
 const newSource = ds !== undefined && action === "new";
-if (ds !== undefined) document.title = (newSource ? "New source" : "Sources") + " · DupeZero";
+if (ds !== undefined) {
+  document.title = (newSource ? "New source" : "Sources") + " · DupeZero";
+  void loadSources().catch(() => undefined);
+}
 if (container && org) {
   createRoot(container).render(
     <Providers>

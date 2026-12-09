@@ -16,7 +16,8 @@ import { ACTIVE_JOB_STATES, effectiveRole, useSession } from "@/lib/query/hooks"
 import type { components } from "@/lib/api/schema";
 import { workspaceApiPrefix } from "@/lib/api/workspace-prefix";
 import { queryKeys } from "@/lib/query/keys";
-import { useImportFile, useSources } from "@/lib/query/steward";
+import { useSources } from "@/lib/query/sources";
+import { useImportFile } from "@/lib/query/steward";
 import { cn } from "@/lib/utils";
 import { useDatasetSlug } from "@/lib/use-dataset-slug";
 import { relativeTime } from "@/lib/format";

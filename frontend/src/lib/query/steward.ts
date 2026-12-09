@@ -5,7 +5,6 @@ import { ulid } from "ulidx";
 
 import { bffFetch } from "@/lib/api/client";
 import { workspaceApiPrefix } from "@/lib/api/workspace-prefix";
-import type { components } from "@/lib/api/schema";
 import { queryKeys } from "./keys";
 
 export interface ScheduleRow {
@@ -23,7 +22,7 @@ export interface ScheduleRow {
   params: Record<string, unknown>;
 }
 
-type SourcesPayload = components["schemas"]["ConfiguredSources"];
+export { useSources } from "./sources";
 
 export function useSchedules(org: string, ds: string) {
   return useQuery({
@@ -85,15 +84,6 @@ export function useToggleSchedule(org: string, ds: string) {
       }
     },
     onSettled: () => void queryClient.invalidateQueries({ queryKey: queryKeys.schedules(org, ds) }),
-  });
-}
-
-export function useSources(org: string, ds: string, enabled = true) {
-  return useQuery({
-    queryKey: queryKeys.sources(org, ds),
-    queryFn: () =>
-      bffFetch<SourcesPayload>(`${workspaceApiPrefix}/orgs/${org}/datasets/${ds}/sources`),
-    enabled,
   });
 }
 

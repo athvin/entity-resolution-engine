@@ -95,6 +95,7 @@ pub mod upsert_apply;
 pub mod urlguard;
 mod web_identities;
 mod web_impersonation;
+mod web_invitations;
 mod web_members;
 mod web_password;
 mod web_session;
@@ -152,6 +153,7 @@ pub struct AppState {
     web_sessions: Option<web_session::SessionStore>,
     web_public_base_url: String,
     google_sso: Option<Arc<web_sso::Google>>,
+    pending_signin: Option<Arc<web_sso::PendingSignIn>>,
     /// Outbound email. Defaults to [`mail::Mailer::off`], which is why the
     /// network-free unit tests can construct a state without configuring one:
     /// `POST /v1/email` then answers 503, exactly as an environment with no mail
@@ -221,6 +223,7 @@ impl AppState {
             web_sessions: None,
             web_public_base_url: String::new(),
             google_sso: None,
+            pending_signin: None,
             mail: Arc::new(mail::Mailer::off()),
             contact_queue_url: None,
             max_import_bytes: DEFAULT_MAX_IMPORT_BYTES,
@@ -248,6 +251,7 @@ impl AppState {
             web_sessions: Some(web_session::SessionStore::new(dsn.clone())),
             web_public_base_url: String::new(),
             google_sso: None,
+            pending_signin: None,
             dsn: Some(dsn),
             mail: Arc::new(mail::Mailer::off()),
             contact_queue_url: None,
@@ -24702,6 +24706,7 @@ fn build_routes(state: AppState) -> Router {
         )
         .merge(web_identities::routes())
         .merge(web_impersonation::routes())
+        .merge(web_invitations::routes())
         .merge(web_members::routes())
         .merge(web_session::routes())
         .merge(web_sso::routes())
@@ -24815,6 +24820,8 @@ pub async fn state_from_env() -> AppState {
     let mut state = state.with_sa_verifier(satoken::Verifier::in_cluster());
     state.duckfleet_reads = duckfleet_reads::Config::from_lookup(|name| std::env::var(name).ok());
     state.google_sso = web_sso::Google::from_lookup(|name| std::env::var(name).ok()).map(Arc::new);
+    state.pending_signin =
+        web_sso::PendingSignIn::from_lookup(|name| std::env::var(name).ok()).map(Arc::new);
     state.contact_queue_url = std::env::var("ER_CONTACT_EVENT_QUEUE_URL")
         .ok()
         .filter(|url| !url.trim().is_empty());

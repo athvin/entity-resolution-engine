@@ -29,7 +29,7 @@ import { IntegrityPanel } from "./integrity-panel";
 import { useSourceAnalysis, type SourceAnalysis } from "@/lib/query/source-analysis";
 import { sampleOf } from "@/lib/source-analysis/sample";
 import { AnalysisNotes, AnalysisSource, sure } from "./source-analysis";
-import { useSources } from "@/lib/query/steward";
+import { useSources } from "@/lib/query/sources";
 import { RunMorph, openRun } from "@/components/runs/run-morph";
 import { useTour } from "@/components/tour/tour-provider";
 import { SAMPLE_PATHS, SAMPLE_SOURCE_NAME } from "@/lib/tour/meridian-sample";

@@ -7,7 +7,9 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use tokio_postgres::Transaction;
 
-use super::{Failure, Google, Intent, Purpose, Verified, local_path};
+use super::{
+    Failure, Google, Intent, PendingIdentity, Purpose, Verified, local_path, lock_subject,
+};
 use crate::web_session::{self, Refusal};
 use crate::{AppState, forwarded_traceparent_header, pg, web_password};
 
@@ -140,11 +142,7 @@ pub(super) async fn finish(
     // Reread ownership after acquiring the account lock and retry a changed owner.
     for _ in 0..2 {
         let tx = db.transaction().await?;
-        tx.query_one(
-            "SELECT pg_advisory_xact_lock(hashtext('erweb.sso.google'), hashtext($1))",
-            &[&claims.subject],
-        )
-        .await?;
+        lock_subject(&tx, &claims.subject).await?;
         let flow = AccountFlow {
             tx: &tx,
             google,
@@ -409,19 +407,22 @@ impl AccountFlow<'_, '_> {
         let mut decision = Decision::redirect(target);
         if hold {
             let claims = self.claims;
-            let pending = json!({"provider":claims.provider,"sub":claims.subject,"email":claims.email,"name":claims.name,"hd":claims.hd,"invite":invite});
-            decision.pending_identity = Some(
-                self.google
-                    .pending_key
-                    .seal(&pending, Utc::now().timestamp_millis() + 900_000)
-                    .ok_or_else(|| {
-                        Refusal(
-                            StatusCode::INTERNAL_SERVER_ERROR,
-                            "internal",
-                            "the verified sign-in could not be held".into(),
-                        )
-                    })?,
-            );
+            let pending = PendingIdentity {
+                provider: claims.provider.into(),
+                sub: claims.subject.clone(),
+                email: claims.email.clone(),
+                name: claims.name.clone(),
+                hd: claims.hd.clone(),
+                invite: invite.map(str::to_owned),
+            };
+            decision.pending_identity =
+                Some(self.google.pending.seal(&pending).ok_or_else(|| {
+                    Refusal(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        "internal",
+                        "the verified sign-in could not be held".into(),
+                    )
+                })?);
         }
         Ok(decision)
     }
@@ -508,7 +509,7 @@ impl AccountFlow<'_, '_> {
                 None,
             )
             .await?
-        } else if self.google.self_serve {
+        } else if self.google.pending.can_found {
             self.route("founder", "/welcome", None, true, None).await?
         } else {
             self.route("no_access", "/login?error=sso_no_access", None, false, None)

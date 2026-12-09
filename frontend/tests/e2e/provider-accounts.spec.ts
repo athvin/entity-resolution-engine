@@ -41,7 +41,7 @@ async function google(context: BrowserContext, account: GoogleAccount, query = "
   return result.headers()["location"];
 }
 
-test("a verified invite survives the callback and is accepted by the existing join screen", async ({
+test("a verified invite survives the callback and is accepted by the Rust join operation", async ({
   context,
   page,
 }) => {
@@ -76,6 +76,65 @@ test("a verified invite survives the callback and is accepted by the existing jo
       { action: string }[]
     >`select a.action from erweb.audit a join erweb.users u on u.id=a.user_id where u.email=${email}`;
     expect(events.map((row) => row.action)).toContain("auth.login");
+    const [acceptance] =
+      await db`select a.acting_org,a.impersonating,s.user_id=a.user_id as same_actor
+      from erweb.audit a join erweb.sessions s on s.id=a.session_id
+      where a.user_id=${session.user.id} and a.action='auth.join'`;
+    expect(acceptance).toMatchObject({
+      acting_org: "acme-dev",
+      impersonating: false,
+      same_actor: true,
+    });
+  } finally {
+    await db.end();
+  }
+});
+
+test("a verified member can accept multiple pending workspaces while a link only shows its own offer", async ({
+  context,
+  page,
+}) => {
+  const db = fixtureDatabase();
+  const email = randomUUID() + "@example.test";
+  const account = { sub: randomUUID(), email };
+  const secondOrg = `second-${randomUUID().slice(0, 8)}`;
+  const [first, second, expired] = [randomUUID(), randomUUID(), randomUUID()];
+  const link = randomBytes(32).toString("base64url");
+  const digest = createHash("sha256").update(link).digest("hex");
+  try {
+    await db`insert into erweb.invites(id,org,email,role,token_hash,invited_by,expires_at)
+      values (${first},'acme-dev',${email},'viewer',${digest},'fixture',now()+interval '1 day'),
+      (${second},${secondOrg},${email},'steward',${randomUUID()},'fixture',now()+interval '1 day'),
+      (${expired},'expired-fixture',${email},'admin',${randomUUID()},'fixture',now()-interval '1 day')`;
+    expect(await google(context, account, "?invite=" + link)).toBe("/join");
+    await page.goto("/join");
+    await expect(page.getByTestId("join-summary")).toContainText("as viewer");
+    await expect(page.getByText(secondOrg, { exact: false })).toHaveCount(0);
+
+    expect(await google(context, account)).toBe("/join");
+    await page.goto("/join");
+    await expect(page.getByRole("checkbox")).toHaveCount(2);
+    await expect(page.getByRole("checkbox", { name: /as viewer/ })).toBeChecked();
+    await expect(page.getByRole("checkbox", { name: /as steward/ })).toBeChecked();
+    await page.getByTestId("join-submit").click();
+    await expect(page).toHaveURL(/\/acme-dev(?:\/|$)/);
+    const session = await sessionFor(context);
+    expect(session.memberships).toEqual([
+      { org: "acme-dev", role: "viewer" },
+      { org: secondOrg, role: "steward" },
+    ]);
+    const offers =
+      await db`select id,accepted_at is not null as used from erweb.invites where email=${email}`;
+    expect(offers).toEqual(
+      expect.arrayContaining([
+        { id: first, used: true },
+        { id: second, used: true },
+        { id: expired, used: false },
+      ]),
+    );
+    const tours =
+      await db`select org from erweb.user_onboarding where user_id=${session.user.id} and tour_kind='member' order by org`;
+    expect(tours).toEqual([{ org: "acme-dev" }, { org: secondOrg }]);
   } finally {
     await db.end();
   }

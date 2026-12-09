@@ -1,0 +1,26 @@
+kind: entity
+version: 1
+name: user_onboarding
+relation: user_onboarding
+description: "Existing first-run state for a person joining or founding a workspace."
+key: [user_id, org, tour_kind]
+generate:
+  stores: [postgres]
+  languages: [rust]
+columns:
+  - name: user_id
+    type: varchar
+    nullable: false
+    description: "Account taking the tour."
+  - name: org
+    type: varchar
+    nullable: false
+    description: "Workspace where the tour is offered."
+  - name: tour_kind
+    type: varchar
+    nullable: false
+    description: "Onboarding path for a founder or member."
+  - name: tour_version
+    type: bigint
+    nullable: false
+    description: "Version of the tour originally offered."
