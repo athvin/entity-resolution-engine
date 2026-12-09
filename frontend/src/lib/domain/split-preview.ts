@@ -1,32 +1,10 @@
-/**
- * What an unmerge will do, said before anything is sent, and what it did,
- * read from the entity afterwards.
- *
- * er-server's `unmerge_entity` stages one `never` rule between each record
- * being split off and a single representative it keeps: the lexically smallest
- * member that is not being split off. So the count and the anchor are both
- * known before the request, and the preview can name them. Where the split
- * lands is not: the next reconcile re-clusters, and the larger fragment keeps
- * the entity's id. So after the job, the page reads what changed rather than
- * assuming the plan held (`departures`).
- */
+import type { UnmergePreview } from "@/lib/query/reviews";
 
-/** The member the server will keep as the anchor for the never rules. */
-export function representative(
-  keys: readonly string[],
-  marked: ReadonlySet<string>,
-): string | null {
-  return [...keys].filter((key) => !marked.has(key)).sort()[0] ?? null;
-}
-
-/** The sentence under the members list while records are ticked; `null` when none are. */
-export function splitPreview(keys: readonly string[], marked: ReadonlySet<string>): string | null {
-  const leaving = keys.filter((key) => marked.has(key)).length;
-  if (leaving === 0) return null;
-  const staying = keys.length - leaving;
-  if (staying === 0) return "At least one record has to stay in this entity.";
-  const anchor = representative(keys, marked) ?? "";
-  const others = staying - 1;
+/** Describe the rules in the plan returned by Rust. */
+export function splitDescription(plan: UnmergePreview): string {
+  const leaving = plan.records.length;
+  const anchor = plan.representative;
+  const others = plan.remaining - 1;
   const company = others > 0 ? ` with ${String(others)} other${others === 1 ? "" : "s"}` : "";
   return leaving === 1
     ? `1 record will leave this entity. A never-match rule will keep it apart from ${anchor}, which stays${company}.`

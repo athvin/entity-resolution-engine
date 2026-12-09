@@ -37,12 +37,13 @@ import {
   useProtectRecords,
   useSuppressRecords,
   useUnmerge,
+  useUnmergePreview,
   useUnmatchRecord,
   useUnverifyRecords,
   useVerifyRecords,
 } from "@/lib/query/reviews";
 import { describeEntityEvent } from "@/lib/domain/entity-events";
-import { splitPreview } from "@/lib/domain/split-preview";
+import { splitDescription } from "@/lib/domain/split-preview";
 import { useArrivals, useLeaving, useObservedChange } from "@/lib/use-motion";
 import { cn } from "@/lib/utils";
 import { MergeReceipt, type MergeRequest } from "./merge-receipt";
@@ -117,6 +118,8 @@ export function EntityView({ org, entityId }: { org: string; entityId: string })
   const countSeen = useObservedChange(query.data?.members.length);
   const role = effectiveRole(session.data, org);
   const isSteward = role !== null && ROLE_RANK[role] >= ROLE_RANK.steward;
+  const preview = useUnmergePreview(org, ds, entityId, marked, isSteward);
+  const splitPlan = preview.isError || preview.isFetching ? undefined : preview.data;
 
   if (query.error instanceof BffRequestError && query.error.status === 404) {
     return (
@@ -412,12 +415,12 @@ export function EntityView({ org, entityId }: { org: string; entityId: string })
               <Button
                 size="sm"
                 variant="outline"
-                disabled={marked.size === 0 || marked.size >= members.length || unmerge.isPending}
+                disabled={!splitPlan || unmerge.isPending}
                 data-testid="unmerge-button"
                 onClick={() => {
+                  if (!splitPlan) return;
                   setUnmergeMessage(null);
-                  const records = [...marked];
-                  unmerge.mutate(records, {
+                  unmerge.mutate(splitPlan, {
                     onSuccess: (result) => {
                       setMarked(new Set());
                       // Nothing is removed here: the split is a lake change and
@@ -428,7 +431,7 @@ export function EntityView({ org, entityId }: { org: string; entityId: string })
                           status: result.status,
                           pairs: result.pairs,
                           applyJob: result.apply_job ?? null,
-                          records,
+                          records: splitPlan.records,
                           before: members.map((member) => member.record_key),
                         },
                       });
@@ -437,6 +440,9 @@ export function EntityView({ org, entityId }: { org: string; entityId: string })
                       setUnmergeMessage(
                         error instanceof BffRequestError ? error.message : "unmerge failed",
                       );
+                      if (error instanceof BffRequestError && error.status === 409) {
+                        void preview.refetch();
+                      }
                     },
                   });
                 }}
@@ -733,11 +739,18 @@ export function EntityView({ org, entityId }: { org: string; entityId: string })
               data-testid="members-footer"
             >
               {isSteward && marked.size > 0 ? (
-                <p className="text-muted-foreground text-sm" data-testid="split-preview">
-                  {splitPreview(
-                    members.map((member) => member.record_key),
-                    marked,
-                  )}
+                <p
+                  className="text-muted-foreground text-sm"
+                  data-testid="split-preview"
+                  aria-live="polite"
+                >
+                  {splitPlan
+                    ? splitDescription(splitPlan)
+                    : preview.isError
+                      ? preview.error instanceof BffRequestError
+                        ? preview.error.message
+                        : "Could not check the split."
+                      : "Checking the split…"}
                 </p>
               ) : receipt?.kind === "unmerge" ? (
                 <UnmergeReceipt

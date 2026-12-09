@@ -3165,9 +3165,15 @@ const server = http.createServer((req, res) => {
       return send(res, 200, { settled: jobs.length });
     }
 
-    // Everything below requires a bearer, mirroring erserver's uniform 401.
+    const privateSplit =
+      /^\/internal\/web\/orgs\/([^/]+)\/datasets\/[^/]+\/entities\/([^/]+)\/split\/(preview|confirm)$/.exec(
+        path,
+      );
+
+    // The private split adapter uses the cookie token that the BFF has resolved.
     const auth = req.headers.authorization ?? "";
-    if (!auth.startsWith("Bearer ") || auth.length <= 7) {
+    const scheme = privateSplit ? "Session " : "Bearer ";
+    if (!auth.startsWith(scheme) || auth.length <= scheme.length) {
       return send(res, 401, { detail: "missing or invalid credentials" });
     }
 
@@ -7030,19 +7036,29 @@ const server = http.createServer((req, res) => {
         ],
       });
     }
-    if (
-      (match = /^\/v1\/orgs\/([^/]+)\/datasets\/(?:[^/]+)\/golden-records\/([^/:]+):unmerge$/.exec(
-        path,
-      )) &&
-      req.method === "POST"
-    ) {
+    const publicUnmerge =
+      /^\/v1\/orgs\/([^/]+)\/datasets\/[^/]+\/golden-records\/([^/:]+):unmerge$/.exec(path);
+    match = privateSplit ?? publicUnmerge;
+    if (match && req.method === "POST") {
       const body = await readBody(req);
       const detail = entityDetail(match[1], match[2]);
       if (!detail) return send(res, 404, { detail: "not found" });
-      const records = Array.isArray(body.records) ? body.records : [];
-      const remaining = detail.members.length - records.length;
-      if (remaining < 1) {
-        return send(res, 422, { detail: "leave at least one record behind" });
+      const selection = new Set(Array.isArray(body.records) ? body.records : []);
+      const members = detail.members.map((member) => member.record_key).sort();
+      const records = members.filter((key) => selection.has(key));
+      const retained = members.filter((key) => !selection.has(key));
+      if (records.length === 0 || retained.length === 0) {
+        return send(res, 422, { detail: "keep at least one selected and one unselected record" });
+      }
+      const plan = { records, representative: retained[0], remaining: retained.length };
+      if (privateSplit?.[3] === "preview") return send(res, 200, plan);
+      if (
+        privateSplit &&
+        (body.representative !== plan.representative ||
+          body.remaining !== plan.remaining ||
+          JSON.stringify(body.records) !== JSON.stringify(plan.records))
+      ) {
+        return send(res, 409, { detail: "the entity changed while you reviewed the split" });
       }
       // The server's `UnmergeApplied`: one never-rule per record split off (each
       // against the one member it keeps), the staged actions, and the

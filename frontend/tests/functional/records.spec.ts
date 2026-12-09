@@ -111,8 +111,7 @@ test.describe("golden records", () => {
   });
 
   // The members card with one record ticked (#1346): the preview line says
-  // what Unmerge would do before anything is sent. Ticking sends nothing, so
-  // the shared read-only entity is safe to use, and the state is at rest.
+  // what Unmerge would do. The preview leaves the shared entity unchanged.
   test("a split previewed, visual baseline @visual", async ({ page }) => {
     await login(page, USERS.steward);
     await page.goto(`/${ORG}/${DS}/records/${MULTI_MEMBER_ENTITY}`);

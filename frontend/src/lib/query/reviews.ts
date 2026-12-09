@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import {
   useInfiniteQuery,
   useMutation,
@@ -445,6 +445,44 @@ export function useContradictions(org: string, ds: string) {
   });
 }
 
+export interface UnmergePreview {
+  records: string[];
+  representative: string;
+  remaining: number;
+}
+
+function entitySplitPath(org: string, ds: string, entityId: string): string {
+  return `/api/orgs/${org}/datasets/${ds}/golden-records/${encodeURIComponent(entityId)}/split`;
+}
+
+export function useUnmergePreview(
+  org: string,
+  ds: string,
+  entityId: string,
+  selection: ReadonlySet<string>,
+  canPreview: boolean,
+) {
+  const [settled, setSettled] = useState(selection);
+  useEffect(() => {
+    const timer = setTimeout(() => setSettled(selection), 175);
+    return () => clearTimeout(timer);
+  }, [selection]);
+  // The planner opens the lake, so wait for a burst of checkbox changes to settle.
+  const records = canPreview && settled === selection ? [...selection] : [];
+  return useQuery({
+    queryKey: [...queryKeys.entity(org, ds, entityId), "split-preview", records],
+    queryFn: ({ signal }) =>
+      bffFetch<UnmergePreview>(`${entitySplitPath(org, ds, entityId)}/preview`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ records }),
+        signal,
+      }),
+    enabled: records.length > 0,
+    retry: false,
+  });
+}
+
 export interface UnmergeResult {
   status: "applied" | "staged";
   pairs: number;
@@ -454,15 +492,12 @@ export interface UnmergeResult {
 export function useUnmerge(org: string, ds: string, entityId: string) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (records: string[]) =>
-      bffFetch<UnmergeResult>(
-        `/api/orgs/${org}/datasets/${ds}/golden-records/${entityId}/unmerge`,
-        {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ records, apply_now: true }),
-        },
-      ),
+    mutationFn: (plan: UnmergePreview) =>
+      bffFetch<UnmergeResult>(`${entitySplitPath(org, ds, entityId)}/confirm`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(plan),
+      }),
     onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: queryKeys.entity(org, ds, entityId) });
       void queryClient.invalidateQueries({ queryKey: queryKeys.jobs(org, ds) });
