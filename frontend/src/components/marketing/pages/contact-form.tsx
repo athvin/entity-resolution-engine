@@ -1,9 +1,9 @@
 "use client";
 
 import { useEffect, useId, useRef, useState } from "react";
-import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 
+import { DocumentLink } from "@/components/document-link";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -253,9 +253,9 @@ function ContactFormFields({ endpoint }: { endpoint: string }) {
         <p className="text-sm">
           DupeZero receives your name, work email, topic and message to reply to you. Leave out
           customer records, passwords and payment details. Read our{" "}
-          <Link href="/legal/privacy" className="story-text-link">
+          <DocumentLink href="/legal/privacy" className="story-text-link">
             privacy policy
-          </Link>
+          </DocumentLink>
           .
         </p>
         <div className="grid gap-2">

@@ -3,6 +3,7 @@
 import { useEffect, useId, useMemo, useState } from "react";
 import Link from "next/link";
 
+import { DocumentLink } from "@/components/document-link";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -565,9 +566,9 @@ export function PricingCalculator() {
         <li>Paid tiers include all product features and unlimited users.</li>
         <li>
           See the{" "}
-          <Link className="story-text-link" href="/legal/refunds">
+          <DocumentLink className="story-text-link" href="/legal/refunds">
             refund policy
-          </Link>{" "}
+          </DocumentLink>{" "}
           for billing questions.
         </li>
         <li>Prices are in {CONFIG.currency} and subject to change.</li>

@@ -1,6 +1,7 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
 
+import { DocumentLink } from "@/components/document-link";
 /**
  * The frame around sign in, invite and reset: the form on one side and, from
  * `lg`, the product's one picture on the other.
@@ -60,12 +61,15 @@ export function AuthFrame({ children }: { children: ReactNode }) {
           aria-label="Legal"
           className="text-muted-foreground flex flex-wrap justify-center gap-x-4 text-sm"
         >
-          <Link className="inline-flex min-h-11 items-center underline" href="/legal/privacy">
+          <DocumentLink
+            className="inline-flex min-h-11 items-center underline"
+            href="/legal/privacy"
+          >
             Privacy policy
-          </Link>
-          <Link className="inline-flex min-h-11 items-center underline" href="/legal/terms">
+          </DocumentLink>
+          <DocumentLink className="inline-flex min-h-11 items-center underline" href="/legal/terms">
             Terms and conditions
-          </Link>
+          </DocumentLink>
           <Link className="inline-flex min-h-11 items-center underline" href="/legal/cookies">
             Cookie choices
           </Link>
