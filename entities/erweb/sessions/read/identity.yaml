@@ -1,0 +1,18 @@
+kind: statement
+operation: read
+mode: partial  # PostgreSQL row locks on the session and user.
+description: "Resolve the existing browser cookie, including the absolute staff-session bound and unexpired impersonation."
+reads: [users]
+params:
+  - { name: token_hash, type: varchar }
+returns:
+  - { name: session_id, type: varchar, nullable: false }
+  - { name: user_id, type: varchar, nullable: false }
+  - { name: email, type: varchar, nullable: false }
+  - { name: display_name, type: varchar, nullable: false }
+  - { name: has_password, type: boolean, nullable: false }
+  - { name: super_admin_source, type: varchar }
+  - { name: super_admin, type: boolean, nullable: false }
+  - { name: acting_org, type: varchar }
+  - { name: acting_role, type: varchar }
+  - { name: acting_expires_at, type: timestamp }

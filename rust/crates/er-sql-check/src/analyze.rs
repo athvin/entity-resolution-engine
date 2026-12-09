@@ -621,7 +621,7 @@ fn reads_checks(
         ControlFlow::<()>::Continue(())
     });
 
-    let qualifier = format!("{}.", store.qualifier());
+    let qualifier = format!("{}.", catalog.qualifier(store));
     let own = entity.relation.to_lowercase();
     for full in refs {
         let Some(rel) = full.strip_prefix(&qualifier) else {
@@ -631,7 +631,7 @@ fn reads_checks(
                     &stmt.path,
                     format!(
                         "references {full}, outside the statement's {} store",
-                        store.qualifier()
+                        catalog.qualifier(store)
                     ),
                 ));
             }

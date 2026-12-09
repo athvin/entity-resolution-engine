@@ -1,0 +1,8 @@
+kind: statement
+operation: update
+mode: partial
+description: "Apply a checked domain grant or revoke it on the locked account."
+params:
+  - { name: enabled, type: boolean }
+  - { name: user_id, type: varchar }
+returns: none

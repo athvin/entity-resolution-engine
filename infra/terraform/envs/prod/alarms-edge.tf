@@ -66,6 +66,29 @@ resource "aws_cloudwatch_metric_alarm" "web_no_healthy_targets" {
   ok_actions    = [local.edge_alarm_topic_arn]
 }
 
+# Page once the Rust group serves customer traffic. During staging its
+# absence is expected and the web target group continues to serve the API.
+resource "aws_cloudwatch_metric_alarm" "customer_api_no_healthy_targets" {
+  count               = var.customer_api_traffic_percent > 0 ? 1 : 0
+  alarm_name          = "er-prod-customer-api-no-healthy-targets"
+  alarm_description   = "The public Rust API has no healthy target. Check the er-customer-api TargetGroupBinding and port 8001 readiness before moving traffic."
+  namespace           = "AWS/ApplicationELB"
+  metric_name         = "HealthyHostCount"
+  statistic           = "Minimum"
+  period              = 60
+  comparison_operator = "LessThanThreshold"
+  threshold           = 1
+  evaluation_periods  = 5
+  datapoints_to_alarm = 3
+  treat_missing_data  = "breaching"
+  dimensions = {
+    LoadBalancer = aws_lb.edge.arn_suffix
+    TargetGroup  = aws_lb_target_group.customer_api.arn_suffix
+  }
+  alarm_actions = [local.edge_alarm_topic_arn]
+  ok_actions    = [local.edge_alarm_topic_arn]
+}
+
 # --- SES reputation at risk ---------------------------------------------------
 #
 # One alarm over AWS's two reputation numbers: it fires when EITHER reaches

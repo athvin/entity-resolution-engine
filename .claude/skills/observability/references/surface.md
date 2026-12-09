@@ -113,9 +113,15 @@ be grouped, filtered by target, or joined to a trace.
 - `er-server/src/result_delivery.rs`
 - `er-server/src/satoken.rs`
 - `er-server/src/shutdown.rs`
+- `er-server/src/source_activation.rs`
+- `er-server/src/source_activation/command.rs`
+- `er-server/src/source_activation/sample.rs`
 - `er-server/src/source_analysis.rs`
 - `er-server/src/survivorship_suggest.rs`
 - `er-server/src/telemetry.rs`
+- `er-server/src/web_impersonation.rs`
+- `er-server/src/web_members.rs`
+- `er-server/src/web_session.rs`
 - `er-span/src/lib.rs`
 
 The set below is split by `er_obs::init::Role::is_unattended`, because

@@ -144,8 +144,14 @@ pub struct ApiDoc;
     crate::ConfigVersionView,
     crate::ConfigVersionItem,
     crate::ConfigDraftCreated,
+    crate::SourceColumnMapping,
+    crate::SourceDraftIn,
+    crate::SourceActivationReceipt,
+    crate::ConfiguredSource,
+    crate::ConfiguredSources,
     crate::ConfigValidation,
     crate::SourceFinding,
+    crate::SourceMappingProposal,
     crate::SurvivorshipPreview,
     crate::SurvivorshipPreviewEntity,
     crate::SurvivorshipPreviewField,
@@ -327,7 +333,7 @@ fn add_operations(doc: &mut utoipa::openapi::OpenApi, audience: Audience) {
     let mut paths = PathsBuilder::new();
     for derived in operations {
         if audience == Audience::Public
-            && (derived.role == "operator" || derived.path.starts_with("/v1/internal/"))
+            && !er_api_spec::is_public_operation(&derived.path, &derived.role)
         {
             continue;
         }
@@ -356,8 +362,18 @@ fn add_operations(doc: &mut utoipa::openapi::OpenApi, audience: Audience) {
                 ParameterBuilder::new()
                     .name(*header)
                     .parameter_in(ParameterIn::Header)
-                    .required(Required::False)
-                    .description(Some(header_doc(header)))
+                    .required(
+                        if derived.surface.required_request_headers.contains(header) {
+                            Required::True
+                        } else {
+                            Required::False
+                        },
+                    )
+                    .description(Some(if derived.surface.required_request_headers.contains(header) {
+                        "Required retry key scoped to this actor and dataset. Retrying the same review and CSV returns the original activation and jobs. A changed request returns 409. Use 1–255 visible ASCII characters.".to_owned()
+                    } else {
+                        header_doc(header)
+                    }))
                     .schema(Some(json_schema(
                         serde_json::json!({"type": "string", "maxLength": 255}),
                     )))
@@ -784,6 +800,71 @@ mod tests {
             ["2XX"]["content"]["application/vnd.apache.arrow.stream"]["schema"]["x-er-arrow-rows"]
             ["oneOf"];
         assert_eq!(rows.as_array().map(Vec::len), Some(2), "{rows}");
+    }
+
+    #[test]
+    fn customer_source_draft_documents_ordered_columns_and_rejections() {
+        let doc: serde_json::Value = serde_json::from_str(&openapi_json(Audience::Public)).unwrap();
+        let operation = &doc["paths"]["/v1/orgs/{org}/datasets/{ds}/source-drafts"]["post"];
+        assert_eq!(
+            operation["security"],
+            serde_json::json!([{ "bearerAuth": ["admin"] }])
+        );
+        let mappings = &doc["components"]["schemas"]["SourceDraftIn"]["properties"]["mappings"];
+        assert_eq!(mappings["type"], "array");
+        assert_eq!(
+            mappings["items"]["$ref"],
+            "#/components/schemas/SourceColumnMapping"
+        );
+        for status in ["401", "403", "404", "409", "422"] {
+            assert!(
+                operation["responses"][status].is_object(),
+                "missing {status}"
+            );
+        }
+    }
+
+    #[test]
+    fn activation_documents_the_review_and_the_recoverable_receipt() {
+        let doc: serde_json::Value = serde_json::from_str(&openapi_json(Audience::Public)).unwrap();
+        let path = "/v1/orgs/{org}/datasets/{ds}/source-activations";
+        let submit = &doc["paths"][path]["post"];
+        let inspect = &doc["paths"][format!("{path}/{{id}}")]["get"];
+        assert_eq!(
+            submit["security"][0]["bearerAuth"],
+            serde_json::json!(["admin"])
+        );
+        assert_eq!(
+            inspect["security"][0]["bearerAuth"],
+            serde_json::json!(["viewer"])
+        );
+        let form = &submit["requestBody"]["content"]["multipart/form-data"]["schema"];
+        let draft = &doc["paths"]["/v1/orgs/{org}/datasets/{ds}/source-drafts"]["post"]["requestBody"]
+            ["content"]["application/json"]["schema"];
+        assert_eq!(&form["properties"]["review"], draft);
+        assert_eq!(form["properties"]["file"]["format"], "binary");
+        let required = form["required"].as_array().unwrap();
+        assert!(
+            required.iter().any(|name| name == "file")
+                && required.iter().any(|name| name == "review")
+        );
+        let retry = submit["parameters"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|param| param["name"] == "Idempotency-Key")
+            .unwrap();
+        assert_eq!(retry["required"], true);
+        for op in [submit, inspect] {
+            assert_eq!(
+                op["responses"]["2XX"]["content"]["application/json"]["schema"]["$ref"],
+                "#/components/schemas/SourceActivationReceipt"
+            );
+        }
+        for status in ["401", "402", "403", "404", "409", "413", "422", "503"] {
+            assert!(submit["responses"][status].is_object(), "missing {status}");
+        }
+        assert!(submit["responses"]["2XX"]["headers"]["Idempotent-Replayed"].is_object());
     }
 
     /// Every AI operation is in the PUBLIC contract (#1618), callable with a

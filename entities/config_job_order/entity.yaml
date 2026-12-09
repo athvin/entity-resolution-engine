@@ -1,0 +1,66 @@
+kind: entity
+version: 1
+name: config_job_order
+relation: config_job_orders
+description: "Orders the work from dataset publications and activations across retries."
+key: [id]
+natural_key: [job_id]
+generate:
+  stores: [postgres]
+  languages: [rust]
+columns:
+  - name: id
+    type: varchar
+    nullable: false
+    description: "UUIDv7 of this scheduling record."
+  - name: job_id
+    type: varchar
+    nullable: false
+    references: { relation: jobs, column: id }
+    description: "The job that waits for its predecessor."
+  - name: org_id
+    type: varchar
+    nullable: false
+    references: { relation: orgs, column: id }
+    description: "Workspace that owns the ordered job and its predecessor."
+  - name: dataset_id
+    type: varchar
+    nullable: false
+    references: { relation: datasets, column: id }
+    description: "The dataset whose publication lock established this order."
+  - name: predecessor_job_id
+    type: varchar
+    references: { relation: jobs, column: id }
+    description: "Job that must finish before this one can be claimed."
+  - name: require_success
+    type: boolean
+    nullable: false
+    description: "True within one publication or activation. A later publication can recover from a failed earlier one."
+  - name: is_tail
+    type: boolean
+    nullable: false
+    description: "Newest ordered job for the dataset. Updated while holding its publication lock."
+  - name: created_at
+    type: timestamp
+    nullable: false
+    default: "now()"
+    volatile: true
+    description: "When the dependency was recorded."
+  - name: updated_at
+    type: timestamp
+    nullable: false
+    default: "now()"
+    volatile: true
+    description: "When the dataset's job order last changed."
+indexes:
+  - name: config_job_order_job
+    columns: [job_id]
+    unique: true
+  - name: config_job_order_org_dataset
+    columns: [org_id, dataset_id]
+  - name: config_job_order_dataset
+    columns: [dataset_id]
+  - name: config_job_order_one_tail
+    columns: [dataset_id]
+    unique: true
+    where: "is_tail"

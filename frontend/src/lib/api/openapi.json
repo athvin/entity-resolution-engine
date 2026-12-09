@@ -361,6 +361,9 @@
           "501": {
             "$ref": "#/components/responses/Error501"
           },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          },
           "default": {
             "description": "Application error. Request-extractor or infrastructure rejections may use a different body.",
             "content": {
@@ -15306,6 +15309,273 @@
         ]
       }
     },
+    "/v1/orgs/{org}/datasets/{ds}/source-activations": {
+      "post": {
+        "summary": "accept a source mapping and its CSV as one durable operation",
+        "operationId": "post_orgs_by_org_datasets_by_ds_source_activations",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "description": "Required retry key scoped to this actor and dataset. Retrying the same review and CSV returns the original activation and jobs. A changed request returns 409. Use 1–255 visible ASCII characters.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 255
+            }
+          },
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "ds",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "review",
+                  "file"
+                ],
+                "properties": {
+                  "file": {
+                    "type": "string",
+                    "format": "binary"
+                  },
+                  "review": {
+                    "type": "object",
+                    "required": [
+                      "base_version",
+                      "name",
+                      "priority_rank",
+                      "record_id_column",
+                      "updated_at_column",
+                      "date_format",
+                      "mappings"
+                    ],
+                    "properties": {
+                      "base_version": {
+                        "type": "integer"
+                      },
+                      "date_format": {
+                        "type": "string"
+                      },
+                      "mappings": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "required": [
+                            "attribute",
+                            "column"
+                          ],
+                          "properties": {
+                            "attribute": {
+                              "type": "string"
+                            },
+                            "column": {
+                              "type": "string"
+                            }
+                          }
+                        }
+                      },
+                      "name": {
+                        "type": "string"
+                      },
+                      "priority_rank": {
+                        "type": "integer"
+                      },
+                      "record_id_column": {
+                        "type": "string"
+                      },
+                      "updated_at_column": {
+                        "type": "string"
+                      }
+                    },
+                    "additionalProperties": false
+                  }
+                }
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "2XX": {
+            "description": "Successful response.",
+            "headers": {
+              "Idempotent-Replayed": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "`true` when this response replays the receipt of an earlier request with the same Idempotency-Key; absent on a first delivery."
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SourceActivationReceipt"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "402": {
+            "$ref": "#/components/responses/Error402"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "501": {
+            "$ref": "#/components/responses/Error501"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          },
+          "default": {
+            "description": "Application error. Request-extractor or infrastructure rejections may use a different body.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "detail"
+                  ],
+                  "properties": {
+                    "detail": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": [
+              "admin"
+            ]
+          }
+        ]
+      }
+    },
+    "/v1/orgs/{org}/datasets/{ds}/source-activations/{id}": {
+      "get": {
+        "summary": "recover an activation and the status of its work",
+        "operationId": "get_orgs_by_org_datasets_by_ds_source_activations_by_id",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "ds",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "2XX": {
+            "description": "Successful response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SourceActivationReceipt"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "501": {
+            "$ref": "#/components/responses/Error501"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          },
+          "default": {
+            "description": "Application error. Request-extractor or infrastructure rejections may use a different body.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "detail"
+                  ],
+                  "properties": {
+                    "detail": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": [
+              "viewer"
+            ]
+          }
+        ]
+      }
+    },
     "/v1/orgs/{org}/datasets/{ds}/source-analysis": {
       "post": {
         "summary": "propose a source's record key, change time, mapping, grain fit and cleanup",
@@ -15552,6 +15822,326 @@
           {
             "bearerAuth": [
               "steward"
+            ]
+          }
+        ]
+      }
+    },
+    "/v1/orgs/{org}/datasets/{ds}/source-drafts": {
+      "post": {
+        "summary": "save a source mapping as a config draft against its reviewed active version",
+        "operationId": "post_orgs_by_org_datasets_by_ds_source_drafts",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "ds",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "base_version",
+                  "name",
+                  "priority_rank",
+                  "record_id_column",
+                  "updated_at_column",
+                  "date_format",
+                  "mappings"
+                ],
+                "properties": {
+                  "base_version": {
+                    "type": "integer"
+                  },
+                  "date_format": {
+                    "type": "string"
+                  },
+                  "mappings": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "required": [
+                        "attribute",
+                        "column"
+                      ],
+                      "properties": {
+                        "attribute": {
+                          "type": "string"
+                        },
+                        "column": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "priority_rank": {
+                    "type": "integer"
+                  },
+                  "record_id_column": {
+                    "type": "string"
+                  },
+                  "updated_at_column": {
+                    "type": "string"
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "2XX": {
+            "description": "Successful response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConfigDraftCreated"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "501": {
+            "$ref": "#/components/responses/Error501"
+          },
+          "default": {
+            "description": "Application error. Request-extractor or infrastructure rejections may use a different body.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "detail"
+                  ],
+                  "properties": {
+                    "detail": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": [
+              "admin"
+            ]
+          }
+        ]
+      }
+    },
+    "/v1/orgs/{org}/datasets/{ds}/source-mapping": {
+      "post": {
+        "summary": "propose a mapping from header names for this dataset's entity type",
+        "operationId": "post_orgs_by_org_datasets_by_ds_source_mapping",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "ds",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "columns"
+                ],
+                "properties": {
+                  "columns": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "2XX": {
+            "description": "Successful response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SourceMappingProposal"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "501": {
+            "$ref": "#/components/responses/Error501"
+          },
+          "default": {
+            "description": "Application error. Request-extractor or infrastructure rejections may use a different body.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "detail"
+                  ],
+                  "properties": {
+                    "detail": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": [
+              "steward"
+            ]
+          }
+        ]
+      }
+    },
+    "/v1/orgs/{org}/datasets/{ds}/sources": {
+      "get": {
+        "summary": "list configured sources in declaration order and suggest a free priority rank",
+        "operationId": "get_orgs_by_org_datasets_by_ds_sources",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "ds",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "2XX": {
+            "description": "Successful response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConfiguredSources"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "501": {
+            "$ref": "#/components/responses/Error501"
+          },
+          "default": {
+            "description": "Application error. Request-extractor or infrastructure rejections may use a different body.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "detail"
+                  ],
+                  "properties": {
+                    "detail": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": [
+              "viewer"
             ]
           }
         ]
@@ -20468,6 +21058,57 @@
           }
         }
       },
+      "ConfiguredSource": {
+        "type": "object",
+        "required": [
+          "name",
+          "priority_rank"
+        ],
+        "properties": {
+          "last_activation_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Latest durable activation for this source, available after a new session signs in."
+          },
+          "name": {
+            "type": "string"
+          },
+          "priority_rank": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          }
+        }
+      },
+      "ConfiguredSources": {
+        "type": "object",
+        "required": [
+          "config_version",
+          "sources",
+          "next_priority_rank"
+        ],
+        "properties": {
+          "config_version": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "next_priority_rank": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Lowest available positive priority rank in this version."
+          },
+          "sources": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ConfiguredSource"
+            }
+          }
+        }
+      },
       "ConfusionMetrics": {
         "type": "object",
         "description": "Precision, recall, F1 and accuracy from a confusion matrix, or `Null` for any\nratio whose denominator is zero.\n\nNull rather than `0.0`, which is O7a's rule and matters more here than on a\ndashboard tile: a precision of 0.0 says \"the model got every positive wrong\",\nwhile a null says \"it made no positive predictions on this label set\". Those\nare opposite conclusions and a steward acts differently on each.\nA confusion matrix and its rates; a rate is null when its denominator is 0.",
@@ -25282,6 +25923,130 @@
           }
         }
       },
+      "SourceActivationReceipt": {
+        "type": "object",
+        "description": "An accepted activation and the live status of its training, rebuild and import.",
+        "required": [
+          "id",
+          "source",
+          "config_version",
+          "delivery_id",
+          "sample_job_id",
+          "sample_state"
+        ],
+        "properties": {
+          "config_version": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "delivery_id": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "rebuild_job_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "rebuild_state": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "run_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Set once the sample job has a pipeline run."
+          },
+          "sample_job_id": {
+            "type": "string"
+          },
+          "sample_state": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          },
+          "train_job_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "train_state": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "SourceColumnMapping": {
+        "type": "object",
+        "description": "Ordered source attribute and original header used on both sides of the mapping workflow.",
+        "required": [
+          "attribute",
+          "column"
+        ],
+        "properties": {
+          "attribute": {
+            "type": "string"
+          },
+          "column": {
+            "type": "string"
+          }
+        }
+      },
+      "SourceDraftIn": {
+        "type": "object",
+        "description": "A CSV source edit against the active configuration the customer reviewed.",
+        "required": [
+          "base_version",
+          "name",
+          "priority_rank",
+          "record_id_column",
+          "updated_at_column",
+          "date_format",
+          "mappings"
+        ],
+        "properties": {
+          "base_version": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Version active when this source was edited."
+          },
+          "date_format": {
+            "type": "string"
+          },
+          "mappings": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SourceColumnMapping"
+            },
+            "description": "Canonical attribute and input header in ingest declaration order."
+          },
+          "name": {
+            "type": "string"
+          },
+          "priority_rank": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "record_id_column": {
+            "type": "string"
+          },
+          "updated_at_column": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
       "SourceFinding": {
         "type": "object",
         "description": "One source checked against its dataset's grain (`config/validate`, #1612).\n\nThe codes are the profile-findings registry's (P013–P017), the same ones a\nraw profile of the source stores, so a finding seen at validation and the\none on the source's profile are the same rule saying the same thing.",
@@ -25392,6 +26157,38 @@
             "items": {
               "$ref": "#/components/schemas/SourceInsight"
             }
+          }
+        }
+      },
+      "SourceMappingProposal": {
+        "type": "object",
+        "description": "Suggested source configuration. A missing choice needs manual input.",
+        "required": [
+          "entity_type",
+          "mappings"
+        ],
+        "properties": {
+          "entity_type": {
+            "type": "string"
+          },
+          "mappings": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SourceColumnMapping"
+            },
+            "description": "Suggested mappings in declaration order. Ingest hashes source values in this order."
+          },
+          "record_id_column": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "updated_at_column": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },

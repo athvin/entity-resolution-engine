@@ -1,0 +1,12 @@
+kind: statement
+operation: read
+mode: partial
+description: "Lock and read account standing for a verified provider identity."
+params:
+  - { name: id, type: varchar }
+returns:
+  - { name: id, type: varchar, nullable: false }
+  - { name: disabled, type: boolean, nullable: false }
+  - { name: has_password, type: boolean, nullable: false }
+  - { name: is_super_admin, type: boolean, nullable: false }
+  - { name: super_admin_source, type: varchar, nullable: true }

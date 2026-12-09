@@ -29,6 +29,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { bffFetch } from "@/lib/api/client";
+import { workspaceApiPrefix } from "@/lib/api/workspace-prefix";
 import type { Membership, SessionUser } from "@/lib/auth/types";
 import { useDatasets } from "@/lib/query/datasets";
 import { SUPPORT_CONTACT_PATH } from "@/lib/site/contacts";
@@ -51,7 +52,7 @@ export function TopBar({ org, user, memberships, impersonating, onOpenPalette }:
   const replayTour = useTourReplay(org, impersonating);
 
   async function signOut() {
-    await bffFetch("/api/auth/logout", { method: "POST" });
+    await bffFetch(`${workspaceApiPrefix}/auth/logout`, { method: "POST" });
     router.push("/login");
     router.refresh();
   }

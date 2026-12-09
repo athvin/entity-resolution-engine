@@ -23,6 +23,8 @@ pub const RESPONSE_HEADERS: &[(&str, &str)] = &[("idempotent-replayed", "Idempot
 /// A handler's non-success surface.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct Surface {
+    /// Headers required by typed extractors.
+    pub required_request_headers: BTreeSet<&'static str>,
     /// HTTP error statuses (4xx/5xx), ascending.
     pub statuses: BTreeSet<u16>,
     /// Canonical request header names it reads.
@@ -128,6 +130,12 @@ pub(super) fn derive(source: &Source<'_>, handler: &str) -> Surface {
         )
     {
         walk.surface.statuses.insert(401);
+    }
+    if source.functions.get(handler).is_some_and(|f| f.sig.inputs.iter().any(
+        |arg| matches!(arg,syn::FnArg::Typed(t) if quote_ty(&t.ty).ends_with("RequiredIdempotencyKey")))) {
+        walk.surface.request_headers.insert("Idempotency-Key");
+        walk.surface.required_request_headers.insert("Idempotency-Key");
+        walk.surface.statuses.insert(422);
     }
     while let Some(name) = walk.pending.pop() {
         if !walk.seen.insert(name.clone()) {

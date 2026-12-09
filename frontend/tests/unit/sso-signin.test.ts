@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { eq } from "drizzle-orm";
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 
 /**
  * What a VERIFIED provider account means to the product (#1399, #1843),
@@ -18,7 +18,7 @@ delete process.env.ERWEB_TEST_FIXTURES;
 
 const { db, schema } = await import("@/lib/db");
 const signin = await import("@/lib/auth/sso-signin");
-const identities = await import("@/lib/auth/identities");
+const identities = await import("@/lib/db/pglite-identities");
 const { firstSignIn } = await import("@/lib/auth/first-signin");
 
 const ORIGIN = "https://dupezero.com";
@@ -281,14 +281,30 @@ describe("linking a Google account", () => {
 
 describe("unlinking", () => {
   it("is refused when it would leave an account with no way in", async () => {
-    await expect(identities.unlinkIdentity("u-google-only", "i-google-only")).rejects.toMatchObject(
-      {
-        status: 409,
-      },
-    );
+    await expect(
+      identities.unlinkIdentity(identityOf("u-google-only"), "i-google-only"),
+    ).rejects.toMatchObject({
+      status: 409,
+    });
     const listed = await identities.listIdentities("u-google-only");
     expect(listed.identities.map((row) => row.id)).toEqual(["i-google-only"]);
     expect(listed.has_password).toBe(false);
+  });
+
+  it("keeps the sign-in method if its audit write fails", async () => {
+    const audit = await import("@/lib/bff/audit");
+    const failure = vi
+      .spyOn(audit, "writeAudit")
+      .mockRejectedValueOnce(new Error("audit unavailable"));
+    try {
+      await expect(identities.unlinkIdentity(identityOf("u-linked"), "i-linked")).rejects.toThrow(
+        "audit unavailable",
+      );
+    } finally {
+      failure.mockRestore();
+    }
+    const listed = await identities.listIdentities("u-linked");
+    expect(listed.identities.map((row) => row.id)).toContain("i-linked");
   });
 
   it("is allowed for an account that still has a password", async () => {
@@ -300,7 +316,7 @@ describe("unlinking", () => {
       subject: "sub-extra",
       emailAtLink: "linked@acme.test",
     });
-    expect(await identities.unlinkIdentity("u-linked", "i-extra")).toBe("google");
+    await identities.unlinkIdentity(identityOf("u-linked"), "i-extra");
     const listed = await identities.listIdentities("u-linked");
     expect(listed.identities.map((row) => row.id)).toEqual(["i-linked"]);
   });
@@ -314,11 +330,13 @@ describe("unlinking", () => {
       subject: "sub-g2",
       emailAtLink: "g@acme.test",
     });
-    expect(await identities.unlinkIdentity("u-google-only", "i-second")).toBe("google");
+    await identities.unlinkIdentity(identityOf("u-google-only"), "i-second");
   });
 
   it("answers 404 for someone else's identity", async () => {
-    await expect(identities.unlinkIdentity("u-password", "i-linked")).rejects.toMatchObject({
+    await expect(
+      identities.unlinkIdentity(identityOf("u-password"), "i-linked"),
+    ).rejects.toMatchObject({
       status: 404,
     });
   });

@@ -905,6 +905,31 @@
     "response": { "envelope": "wrapped", "key": "segments" }
   },
   {
+    "id": "get_orgs_by_org_datasets_by_ds_source_activations_by_id",
+    "method": "GET",
+    "path": "/v1/orgs/{org}/datasets/{ds}/source-activations/{id}",
+    "role": "viewer",
+    "params": ["org", "ds", "id"],
+    "body": null,
+    "needs_body": false,
+    "summary": "recover an activation and the status of its work",
+    "response": { "envelope": "scalar" }
+  },
+  {
+    "id": "get_orgs_by_org_datasets_by_ds_sources",
+    "method": "GET",
+    "path": "/v1/orgs/{org}/datasets/{ds}/sources",
+    "role": "viewer",
+    "params": ["org", "ds"],
+    "body": null,
+    "needs_body": false,
+    "summary": "list configured sources in declaration order and suggest a free priority rank",
+    "response": {
+      "envelope": "record",
+      "keys": ["config_version", "sources", "next_priority_rank"]
+    }
+  },
+  {
     "id": "get_orgs_by_org_datasets_by_ds_staged",
     "method": "GET",
     "path": "/v1/orgs/{org}/datasets/{ds}/staged",
@@ -2217,6 +2242,17 @@
     "response": null
   },
   {
+    "id": "post_orgs_by_org_datasets_by_ds_source_activations",
+    "method": "POST",
+    "path": "/v1/orgs/{org}/datasets/{ds}/source-activations",
+    "role": "admin",
+    "params": ["org", "ds"],
+    "body": null,
+    "needs_body": false,
+    "summary": "accept a source mapping and its CSV as one durable operation",
+    "response": null
+  },
+  {
     "id": "post_orgs_by_org_datasets_by_ds_source_analysis",
     "method": "POST",
     "path": "/v1/orgs/{org}/datasets/{ds}/source-analysis",
@@ -2263,6 +2299,62 @@
     },
     "needs_body": false,
     "summary": "propose a source's record key, change time, mapping, grain fit and cleanup",
+    "response": null
+  },
+  {
+    "id": "post_orgs_by_org_datasets_by_ds_source_drafts",
+    "method": "POST",
+    "path": "/v1/orgs/{org}/datasets/{ds}/source-drafts",
+    "role": "admin",
+    "params": ["org", "ds"],
+    "body": {
+      "type": "object",
+      "properties": {
+        "base_version": { "type": "integer" },
+        "name": { "type": "string" },
+        "priority_rank": { "type": "integer" },
+        "record_id_column": { "type": "string" },
+        "updated_at_column": { "type": "string" },
+        "date_format": { "type": "string" },
+        "mappings": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": { "attribute": { "type": "string" }, "column": { "type": "string" } },
+            "required": ["attribute", "column"],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "base_version",
+        "name",
+        "priority_rank",
+        "record_id_column",
+        "updated_at_column",
+        "date_format",
+        "mappings"
+      ],
+      "additionalProperties": false
+    },
+    "needs_body": false,
+    "summary": "save a source mapping as a config draft against its reviewed active version",
+    "response": null
+  },
+  {
+    "id": "post_orgs_by_org_datasets_by_ds_source_mapping",
+    "method": "POST",
+    "path": "/v1/orgs/{org}/datasets/{ds}/source-mapping",
+    "role": "steward",
+    "params": ["org", "ds"],
+    "body": {
+      "type": "object",
+      "properties": { "columns": { "type": "array", "items": { "type": "string" } } },
+      "required": ["columns"],
+      "additionalProperties": false
+    },
+    "needs_body": false,
+    "summary": "propose a mapping from header names for this dataset's entity type",
     "response": null
   },
   {

@@ -1,0 +1,25 @@
+kind: entity
+version: 1
+name: org_members
+relation: org_members
+description: "Existing web table used for workspace membership operations."
+key: [org, user_id]
+generate:
+  stores: [postgres]
+  languages: [rust]
+columns:
+  - name: org
+    type: varchar
+    nullable: false
+    description: "Workspace slug for this grant."
+  - name: user_id
+    type: varchar
+    nullable: false
+    description: "Account that holds the workspace grant."
+  - name: role
+    type: varchar
+    nullable: false
+    description: "Permission level inside this workspace."
+  - name: added_by
+    type: varchar
+    description: "Account email that granted this membership."

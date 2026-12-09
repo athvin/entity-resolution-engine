@@ -1,0 +1,8 @@
+kind: statement
+operation: update
+mode: partial
+description: "Acknowledge a shared configuration refresh under the dataset publication lock."
+params:
+  - { name: id, type: varchar }
+  - { name: dataset_id, type: varchar }
+returns: none

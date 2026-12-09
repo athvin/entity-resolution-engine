@@ -147,6 +147,7 @@ jobs:
       DEPLOY_PROBE_SOFT: "1"
       # The cost roll-up CronJob (#667); its IAM exists only for dev's `ci`.
       COST_ROLL: "true"
+      CHECK_CUSTOMER_API: "1"
       AWS_REGION: us-east-2
       # The commit being deployed. `workflow_run` does not check out anything
       # by default and `github.sha` here is the DEFAULT BRANCH tip, not the
@@ -306,10 +307,13 @@ jobs:
           FIRST: ${{ steps.colour.outputs.first }}
           LIVE_API: ${{ steps.colour.outputs.live_api }}
           LIVE_WEB: ${{ steps.colour.outputs.live_web }}
+          LIVE_CUSTOMER: ${{ steps.colour.outputs.live_customer }}
+          LIVE_BROWSER: ${{ steps.colour.outputs.live_browser }}
           NEW_API: ${{ steps.digests.outputs.er_api }}
           NEW_WEB: ${{ steps.digests.outputs.er_web }}
           FS: ${{ steps.env.outputs.fs }}
           AP: ${{ steps.env.outputs.ap }}
+          BROWSER_AP: ${{ steps.env.outputs.browser_ap }}
         run: |
           bash scripts/ci/deploy-probe.sh mark deploy-inactive
           bash scripts/ci/deploy-inactive-colour.sh
@@ -330,6 +334,8 @@ jobs:
         # scripts/ci/deploy-smoke-preview.sh.
         if: steps.colour.outputs.first != 'true'
         env:
+          LIVE: ${{ steps.colour.outputs.live }}
+          LIVE_BROWSER: ${{ steps.colour.outputs.live_browser }}
           TARGET: ${{ steps.colour.outputs.target }}
         run: |
           bash scripts/ci/deploy-probe.sh mark smoke
@@ -347,10 +353,13 @@ jobs:
           TARGET: ${{ steps.colour.outputs.target }}
           LIVE_API: ${{ steps.colour.outputs.live_api }}
           LIVE_WEB: ${{ steps.colour.outputs.live_web }}
+          LIVE_CUSTOMER: ${{ steps.colour.outputs.live_customer }}
+          LIVE_BROWSER: ${{ steps.colour.outputs.live_browser }}
           NEW_API: ${{ steps.digests.outputs.er_api }}
           NEW_WEB: ${{ steps.digests.outputs.er_web }}
           FS: ${{ steps.env.outputs.fs }}
           AP: ${{ steps.env.outputs.ap }}
+          BROWSER_AP: ${{ steps.env.outputs.browser_ap }}
         run: |
           bash scripts/ci/deploy-probe.sh mark cutover
           bash scripts/ci/deploy-cutover.sh
@@ -409,6 +418,7 @@ jobs:
       AWS_REGION: us-east-2
       DEPLOY_ENV: prod
       PUBLIC_HEALTH_URL: https://dupezero.com/api/healthz
+      PUBLIC_CUSTOMER_PROBE_URL: https://api.dupezero.com/v1/orgs/deploy-probe/usage
       # See deploy-dev's env block: the commit being deployed, never the
       # default-branch tip.
       DEPLOY_SHA: ${{ github.event.inputs.sha || github.event.workflow_run.head_sha }}
@@ -478,6 +488,9 @@ jobs:
         # prod flips the chart's two designed seams — bootstrap off (no
         # per-namespace Postgres role in prod), webIngressFromVpc on (the
         # ALB's path into pod IPs). Both are explained in the script.
+        env:
+          CUSTOMER_TARGET_GROUP_ARN: ${{ steps.env.outputs.customer_tg }}
+          BROWSER_TARGET_GROUP_ARN: ${{ steps.env.outputs.browser_tg }}
         run: bash scripts/ci/deploy-namespace-chart.sh
 
       - name: Read the live colour
@@ -495,7 +508,12 @@ jobs:
           NEW_WEB: ${{ steps.digests.outputs.er_web }}
           FS: ${{ steps.env.outputs.fs }}
           AP: ${{ steps.env.outputs.ap }}
+          BROWSER_AP: ${{ steps.env.outputs.browser_ap }}
           TARGET_GROUP_ARN: ${{ steps.env.outputs.tg }}
+          CUSTOMER_TARGET_GROUP_ARN: ${{ steps.env.outputs.customer_tg }}
+          BROWSER_TARGET_GROUP_ARN: ${{ steps.env.outputs.browser_tg }}
+          LIVE_CUSTOMER: ${{ steps.colour.outputs.live_customer }}
+          LIVE_BROWSER: ${{ steps.colour.outputs.live_browser }}
         run: bash scripts/ci/deploy-inactive-colour.sh
 
       - name: Say why the deploy failed
@@ -509,6 +527,8 @@ jobs:
       - name: Smoke-test the inactive colour
         if: steps.colour.outputs.first != 'true'
         env:
+          LIVE: ${{ steps.colour.outputs.live }}
+          LIVE_BROWSER: ${{ steps.colour.outputs.live_browser }}
           TARGET: ${{ steps.colour.outputs.target }}
         run: bash scripts/ci/deploy-smoke-preview.sh
 
@@ -523,7 +543,12 @@ jobs:
           NEW_WEB: ${{ steps.digests.outputs.er_web }}
           FS: ${{ steps.env.outputs.fs }}
           AP: ${{ steps.env.outputs.ap }}
+          BROWSER_AP: ${{ steps.env.outputs.browser_ap }}
           TARGET_GROUP_ARN: ${{ steps.env.outputs.tg }}
+          CUSTOMER_TARGET_GROUP_ARN: ${{ steps.env.outputs.customer_tg }}
+          BROWSER_TARGET_GROUP_ARN: ${{ steps.env.outputs.browser_tg }}
+          LIVE_CUSTOMER: ${{ steps.colour.outputs.live_customer }}
+          LIVE_BROWSER: ${{ steps.colour.outputs.live_browser }}
         run: bash scripts/ci/deploy-cutover.sh
 
       - name: Retire the old colour

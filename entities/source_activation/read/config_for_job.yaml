@@ -1,0 +1,11 @@
+kind: statement
+operation: read
+mode: full
+description: "Resolve the exact accepted configuration for an activation job inside its dataset."
+reads: [config_version]
+params:
+  - { name: org_id, type: varchar }
+  - { name: dataset_id, type: varchar }
+  - { name: job_id, type: varchar }
+returns:
+  - { name: yaml, type: varchar, nullable: false }

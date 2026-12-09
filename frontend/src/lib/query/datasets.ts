@@ -3,6 +3,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { bffFetch } from "@/lib/api/client";
+import { workspaceApiPrefix } from "@/lib/api/workspace-prefix";
 import { queryKeys } from "./keys";
 
 /**
@@ -34,7 +35,7 @@ export interface DatasetSummary {
 export function useDatasets(org: string) {
   return useQuery({
     queryKey: queryKeys.datasets(org),
-    queryFn: () => bffFetch<DatasetSummary[]>(`/api/orgs/${org}/datasets`),
+    queryFn: () => bffFetch<DatasetSummary[]>(`${workspaceApiPrefix}/orgs/${org}/datasets`),
     staleTime: 60_000,
   });
 }

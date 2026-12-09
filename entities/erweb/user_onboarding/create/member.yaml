@@ -1,0 +1,9 @@
+kind: statement
+operation: create
+mode: partial
+description: "Start the member tour once when an invitation creates a membership."
+params:
+  - { name: user_id, type: varchar }
+  - { name: org, type: varchar }
+  - { name: version, type: bigint }
+returns: none

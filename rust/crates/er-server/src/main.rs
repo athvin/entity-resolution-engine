@@ -101,6 +101,15 @@ async fn async_main(args: Vec<String>) -> Result<(), Box<dyn std::error::Error>>
             println!("{}", serde_json::to_string(&report)?);
             return Ok(());
         }
+        Some("publish-workspace-assets") => {
+            let [source, archive] = &args[2..] else {
+                return Err(
+                    "publish-workspace-assets requires SOURCE and ARCHIVE directories".into(),
+                );
+            };
+            er_server::browser_assets::publish(source.as_ref(), archive.as_ref())?;
+            return Ok(());
+        }
         Some("install-extensions") => return install_extensions(&args[2..]),
         _ => {}
     }
@@ -131,7 +140,10 @@ async fn async_main(args: Vec<String>) -> Result<(), Box<dyn std::error::Error>>
     // off `eprintln!` is its own change; this one ships here so the subscriber
     // is proven end to end rather than assumed.
     tracing::info!(addr = %addr, "er-server listening");
-    let state = er_server::state_from_env().await;
+    let mut state = er_server::state_from_env().await;
+    if let Ok(key) = std::env::var("ERWEB_CREDENTIAL_KEY") {
+        state = state.with_web_vault(&key)?;
+    }
     let contact_worker = er_server::contact::spawn_worker(&state);
     // Drain on SIGTERM rather than dying mid-response: axum stops accepting and
     // finishes what it already took. The chart pairs this with a `preStop` sleep
@@ -139,14 +151,51 @@ async fn async_main(args: Vec<String>) -> Result<(), Box<dyn std::error::Error>>
     // routed to when the signal lands) and a grace period long enough to cover
     // the drain. See `er_server::shutdown` for why SIGINT is deliberately left
     // on its default handler.
-    axum::serve(listener, er_server::app(state))
-        .with_graceful_shutdown(er_server::shutdown::on_sigterm())
-        .await?;
+    let mut listeners = Vec::new();
+    if let Some(customer_addr) = optional_addr("ER_CUSTOMER_API_ADDR") {
+        let customer = tokio::net::TcpListener::bind(&customer_addr).await?;
+        tracing::info!(addr = %customer_addr, "customer API listening");
+        listeners.push((customer, er_server::customer_api::app(state.clone())));
+    }
+    if let Some(addr) = optional_addr("ER_BROWSER_ADDR") {
+        let dir = std::env::var("ER_BROWSER_STATIC_DIR")?;
+        let origin = std::env::var("ER_BROWSER_ORIGIN")
+            .or_else(|_| std::env::var("ERWEB_PUBLIC_BASE_URL"))?;
+        let base = reqwest::Url::parse(&origin)?;
+        if !matches!(base.scheme(), "http" | "https") || base.host().is_none() {
+            return Err("the browser listener requires an HTTP or HTTPS origin".into());
+        }
+        let enabled = std::env::var("ERWEB_TOURS_ENABLED").unwrap_or_default();
+        let config = er_server::browser_api::BrowserConfig {
+            asset_dir: std::env::var_os("ER_BROWSER_ASSET_DIR").map(Into::into),
+            origin: base.origin().ascii_serialization(),
+            insecure_cookies: std::env::var("ERWEB_INSECURE_COOKIES").as_deref() == Ok("1"),
+            tours: enabled == "1" || enabled.trim().eq_ignore_ascii_case("true"),
+            fixture_tours: std::env::var("ERWEB_TEST_FIXTURES").as_deref() == Ok("1"),
+        };
+        let app = er_server::browser_api::app(state.clone(), std::path::Path::new(&dir), config)?;
+        let browser = tokio::net::TcpListener::bind(&addr).await?;
+        tracing::info!(addr = %addr, "workspace browser API listening");
+        listeners.push((browser, app));
+    }
+    listeners.push((listener, er_server::app(state)));
+    futures_util::future::try_join_all(listeners.into_iter().map(
+        |(listener, router)| async move {
+            axum::serve(listener, router)
+                .with_graceful_shutdown(er_server::shutdown::on_sigterm())
+                .await
+        },
+    ))
+    .await?;
     if let Some(worker) = contact_worker {
         worker.abort();
     }
 
     Ok(())
+}
+
+fn optional_addr(name: &str) -> Option<String> {
+    std::env::var(name).ok().filter(|value| !value.is_empty())
 }
 
 /// `er-server migrate [--plan [--json]] [--expect-additive]`: the control-plane

@@ -16,7 +16,7 @@ import { fileURLToPath } from "node:url";
 
 import { encodeAccountGolden, encodePersonGolden } from "./arrow.mjs";
 import { handleOidc } from "./oidc.mjs";
-import { parse as parseYaml } from "yaml";
+import { parse as parseYaml, parseDocument } from "yaml";
 
 const PORT = Number(process.env.MOCK_ERSERVER_PORT ?? 8010);
 
@@ -892,6 +892,8 @@ export function initialState() {
     // `PATCH /v1/orgs/{org}/allowance` (#1651): org -> {plan, record_allowance}.
     // Absent means unlimited, as every fixture org is.
     allowances: {},
+    sourceDrafts: new Map(),
+    sourceActivations: new Map(),
     // Orgs whose first `POST /v1/orgs` fails, to exercise "Try again" (#1402):
     // any name starting `flaky-` fails once, then provisions normally.
     failedOnce: new Set(),
@@ -1999,6 +2001,9 @@ export function initialState() {
     "wizard-dev",
     "wizard-ios",
     "wizard-android",
+    // The draft-only workspace keeps its published version through parallel saves.
+    "source-drafts-dev",
+    "source-upload-dev",
     "replacement-dev",
     "replacement-ios",
     "replacement-android",
@@ -2786,6 +2791,108 @@ const mockDataset = (org) => ({
   created_at: org.created_at,
   updated_at: org.created_at,
 });
+
+function storeConfigDraft(state, org, yamlText) {
+  const rows = (state.configVersions[org] ??= []);
+  const version = rows.length + 1;
+  rows.push({
+    version,
+    yaml: yamlText,
+    config_hash: `mockhash-v${version}`,
+    state: "draft",
+    tier: null,
+    created_by: "user:mock via key:mock",
+    created_at: "2026-09-27T12:00:00Z",
+    published_at: null,
+  });
+  return { org, version, config_hash: `mockhash-v${version}`, state: "draft" };
+}
+
+function reviewedDraft(state, org, body) {
+  const doc = parseDocument(state.configs[org].yaml);
+  if (doc.getIn(["sources", body.name]) !== undefined) {
+    return null;
+  }
+  doc.setIn(
+    ["sources", body.name],
+    doc.createNode({
+      adapter: "csv",
+      priority_rank: body.priority_rank,
+      record_id_column: body.record_id_column,
+      updated_at_column: body.updated_at_column,
+      date_format: body.date_format,
+      columns: Object.fromEntries(
+        body.mappings.map(({ attribute, column }) => [attribute, column]),
+      ),
+    }),
+  );
+  return storeConfigDraft(state, org, doc.toString());
+}
+
+function sampleJob(state, org, source) {
+  // Succeeds instantly, like mock train, so job-detail's success CTA renders
+  // on the first refetch instead of the suite simulating a dispatcher. A
+  // tour founder's sample run is the exception: it runs, to be watched.
+  const tour = isTourOrg(org);
+  const job = {
+    id: `01jmimport${String(Object.values(state.jobs).flat().length).padStart(4, "0")}`,
+    org_id: org,
+    kind: "run_all_incremental",
+    params: { source },
+    state: tour ? "queued" : "succeeded",
+    priority: 0,
+    idempotency_key: `import:${source}`,
+    run_id: null,
+    attempt: tour ? 0 : 1,
+    max_attempts: 3,
+    error_class: null,
+    error_detail: null,
+    ...jobTimestamps(),
+  };
+  (state.jobs[org] ??= []).unshift(job);
+  if (tour) {
+    state.advancing[job.id] = -1;
+    if (org.startsWith("tourfail-")) state.failing.add(job.id);
+    else state.pendingApplies[job.id] = (id) => tourResults(state, org, id);
+  }
+  return job;
+}
+
+function activationReceipt(state, accepted) {
+  const jobs = state.jobs[accepted.org];
+  const receipt = accepted.receipt;
+  const sample = jobs.find((job) => job.id === receipt.sample_job_id);
+  return {
+    ...receipt,
+    train_state: jobs.find((job) => job.id === receipt.train_job_id)?.state ?? null,
+    rebuild_state: jobs.find((job) => job.id === receipt.rebuild_job_id)?.state ?? null,
+    sample_state: sample.state,
+    run_id: sample.run_id,
+  };
+}
+
+function publishJobs(state, org, row) {
+  const enqueued = ["train", "run_all_full"].map((kind, index) => ({
+    id: `01jmpublish${kind.replace(/_/g, "")}${String(
+      Object.values(state.jobs).flat().length + index,
+    ).padStart(3, "0")}`,
+    org_id: org,
+    kind,
+    params: kind === "run_all_full" ? { skip_ingest: true } : {},
+    // Instantly succeeded, like mock train: the queue's serialization is
+    // the real stack's concern, not this suite's.
+    state: "succeeded",
+    priority: 0,
+    idempotency_key: `publish:${String(row.version)}:${kind}`,
+    run_id: null,
+    attempt: 1,
+    max_attempts: 3,
+    error_class: null,
+    error_detail: null,
+  }));
+  for (const job of enqueued) (state.jobs[org] ??= []).unshift(job);
+  return enqueued;
+}
 
 /**
  * The org's dataset rows, seeded on first read from the org itself.
@@ -4008,6 +4115,162 @@ const server = http.createServer((req, res) => {
         reasoning: "Same email and the same phone; the addresses differ only by unit formatting.",
         abstention: null,
         model: "claude-opus-5-5",
+      });
+    }
+    // Recorded header proposals for the wizard and founder-tour fixtures.
+    if (
+      req.method === "GET" &&
+      (match = /^\/v1\/orgs\/([^/]+)\/datasets\/([^/]+)\/sources$/.exec(path))
+    ) {
+      const [, org, ds] = match;
+      const dataset = datasetsFor(state, org)?.find((row) => row.name === ds);
+      const config = state.configs[org];
+      if (!dataset || !config) return send(res, 404, { detail: "no published config" });
+      const sources = Object.entries(parseYaml(config.yaml)?.sources ?? {}).map(
+        ([name, source]) => ({
+          name,
+          priority_rank: source?.priority_rank ?? null,
+          last_activation_id: [...state.sourceActivations.values()].find(
+            (item) => item.org === org && item.ds === ds && item.receipt.source === name,
+          )?.receipt.id,
+        }),
+      );
+      const ranks = new Set(sources.map((source) => source.priority_rank));
+      let next = 1;
+      while (ranks.has(next)) next++;
+      return send(res, 200, {
+        config_version: dataset.active_config_version,
+        sources,
+        next_priority_rank: next,
+      });
+    }
+    if (
+      req.method === "GET" &&
+      (match = /^\/v1\/orgs\/([^/]+)\/datasets\/([^/]+)\/source-activations\/([^/]+)$/.exec(path))
+    ) {
+      const [, org, ds, id] = match;
+      const accepted = [...state.sourceActivations.values()].find(
+        (item) => item.org === org && item.ds === ds && item.receipt.id === id,
+      );
+      return accepted
+        ? send(res, 200, activationReceipt(state, accepted))
+        : send(res, 404, { detail: "source activation not found" });
+    }
+    if (
+      req.method === "POST" &&
+      (match = /^\/v1\/orgs\/([^/]+)\/datasets\/([^/]+)\/source-activations$/.exec(path))
+    ) {
+      const [, org, ds] = match;
+      const key = req.headers["idempotency-key"];
+      if (!key) return send(res, 422, { detail: "Idempotency-Key is required" });
+      const form = await new Response(req, {
+        headers: { "content-type": req.headers["content-type"] },
+      }).formData();
+      const review = JSON.parse(form.get("review"));
+      const file = form.get("file");
+      if (!file?.size) return send(res, 422, { detail: "a sample file is required" });
+      const request = createHash("sha256")
+        .update(JSON.stringify(review))
+        .update(Buffer.from(await file.arrayBuffer()))
+        .digest("hex");
+      const intent = JSON.stringify([org, ds, req.headers["x-acting-user"], key]);
+      const previous = state.sourceActivations.get(intent);
+      if (previous) {
+        if (previous.request !== request)
+          return send(res, 409, { detail: "This key names a different activation." });
+        res.setHeader("Idempotent-Replayed", "true");
+        return send(res, 202, activationReceipt(state, previous));
+      }
+      const dataset = datasetsFor(state, org)?.find((row) => row.name === ds);
+      if (!dataset) return send(res, 404, { detail: "dataset not found" });
+      if (review.base_version !== dataset.active_config_version)
+        return send(res, 409, { detail: "The active configuration changed." });
+      const draft = reviewedDraft(state, org, review);
+      if (!draft) return send(res, 409, { detail: "a source with this name already exists" });
+      const row = state.configVersions[org].find((version) => version.version === draft.version);
+      Object.assign(row, { state: "published", tier: "C", published_at: "2026-09-27T12:05:00Z" });
+      state.configs[org] = { ...row };
+      dataset.active_config_version = row.version;
+      const [train, rebuild] = publishJobs(state, org, row);
+      const sample = sampleJob(state, org, review.name);
+      const receipt = {
+        id: `00000000-0000-7000-8000-${String(state.sourceActivations.size + 1).padStart(12, "0")}`,
+        source: review.name,
+        config_version: row.version,
+        delivery_id: `mockdelivery-${review.name}`,
+        train_job_id: train.id,
+        train_state: train.state,
+        rebuild_job_id: rebuild.id,
+        rebuild_state: rebuild.state,
+        sample_job_id: sample.id,
+        sample_state: sample.state,
+        run_id: sample.run_id,
+      };
+      state.sourceActivations.set(intent, { org, ds, request, receipt });
+      return send(res, 202, receipt);
+    }
+    if (
+      req.method === "POST" &&
+      (match = /^\/v1\/orgs\/([^/]+)\/datasets\/([^/]+)\/source-drafts$/.exec(path))
+    ) {
+      const [, org, ds] = match;
+      const dataset = datasetsFor(state, org)?.find((row) => row.name === ds);
+      if (!dataset) return send(res, 404, { detail: "dataset not found" });
+      const body = await readBody(req);
+      const draftKey = JSON.stringify([org, ds, req.headers["x-acting-user"], body]);
+      if (state.sourceDrafts.has(draftKey)) return send(res, 200, state.sourceDrafts.get(draftKey));
+      if (dataset.active_config_version !== body.base_version) {
+        return send(res, 409, {
+          detail: "The active configuration changed. Reload before saving.",
+        });
+      }
+      const draft = reviewedDraft(state, org, body);
+      if (!draft) return send(res, 409, { detail: "a source with this name already exists" });
+      state.sourceDrafts.set(draftKey, draft);
+      return send(res, 201, draft);
+    }
+    if (
+      req.method === "POST" &&
+      (match = /^\/v1\/orgs\/([^/]+)\/datasets\/([^/]+)\/source-mapping$/.exec(path))
+    ) {
+      const [, org, ds] = match;
+      const { columns } = await readBody(req);
+      const account = ds === "accounts" || isAccountOrg(org);
+      const tour = columns.includes("updated_at");
+      const legacy = columns.includes("rec_no");
+      // Each pair maps a canonical attribute to a column in the test file.
+      const mappingPairs = account
+        ? [
+            ["company_name", tour ? "company_name" : "company"],
+            ["domain", "website"],
+            ["phone", "phone"],
+            ["addr_street", "street"],
+            ["addr_city", "city"],
+            ["addr_region", "state"],
+            ["addr_postal", tour ? "postal_code" : "zip"],
+          ]
+        : [
+            ["given_name", tour ? "first_name" : "fname"],
+            ["family_name", tour ? "last_name" : "lname"],
+            ["email", tour ? "email" : "email_address"],
+            ["phone", legacy ? "tel" : "phone"],
+            ["address_line", tour ? "address" : "street_address"],
+            ["addr_city", "city"],
+            ["addr_region", "state"],
+            ["addr_postal", tour ? "postal_code" : "zip"],
+            ["birth_date", tour ? "birth_date" : "dob"],
+          ];
+      return send(res, 200, {
+        entity_type: account ? "account" : "person",
+        mappings: mappingPairs
+          .filter(([, name]) => columns.includes(name))
+          .map(([attribute, column]) => ({ attribute, column })),
+        record_id_column:
+          ["erp_id", "crm_id", "rec_no", "account_id", "contact_id"].find((name) =>
+            columns.includes(name),
+          ) ?? null,
+        updated_at_column:
+          ["updated_at", "last_modified"].find((name) => columns.includes(name)) ?? null,
       });
     }
     // ---- source analysis (#1614) ------------------------------------------
@@ -5617,31 +5880,7 @@ const server = http.createServer((req, res) => {
             `publish a config version containing sources.${source} first`,
         });
       }
-      // Succeeds instantly, like mock train, so job-detail's success CTA renders
-      // on the first refetch instead of the suite simulating a dispatcher. A
-      // tour founder's sample run is the exception: it runs, to be watched.
-      const tour = isTourOrg(org);
-      const job = {
-        id: `01jmimport${String(Object.values(state.jobs).flat().length).padStart(4, "0")}`,
-        org_id: org,
-        kind: "run_all_incremental",
-        params: { source },
-        state: tour ? "queued" : "succeeded",
-        priority: 0,
-        idempotency_key: `import:${source}`,
-        run_id: null,
-        attempt: tour ? 0 : 1,
-        max_attempts: 3,
-        error_class: null,
-        error_detail: null,
-        ...jobTimestamps(),
-      };
-      (state.jobs[org] ??= []).unshift(job);
-      if (tour) {
-        state.advancing[job.id] = -1;
-        if (org.startsWith("tourfail-")) state.failing.add(job.id);
-        else state.pendingApplies[job.id] = (id) => tourResults(state, org, id);
-      }
+      const job = sampleJob(state, org, source);
       return send(res, 202, { delivery_id: `mockdelivery-${source}`, job });
     }
     // ---- connections (#1604) and dataset bindings (#1605) --------------
@@ -6691,19 +6930,7 @@ const server = http.createServer((req, res) => {
       if (!yamlText.includes("tenant:")) {
         return send(res, 422, { detail: "invalid config: tenant is required", pointer: "/tenant" });
       }
-      const rows = (state.configVersions[org] ??= []);
-      const version = rows.length + 1;
-      rows.push({
-        version,
-        yaml: yamlText,
-        config_hash: `mockhash-v${version}`,
-        state: "draft",
-        tier: null,
-        created_by: "user:mock via key:mock",
-        created_at: "2026-09-27T12:00:00Z",
-        published_at: null,
-      });
-      return send(res, 201, { org, version, config_hash: `mockhash-v${version}`, state: "draft" });
+      return send(res, 201, storeConfigDraft(state, org, yamlText));
     }
     if (
       (match = /^\/v1\/orgs\/([^/]+)\/datasets\/(?:[^/]+)\/config\/versions\/(\d+)$/.exec(path)) &&
@@ -6715,14 +6942,14 @@ const server = http.createServer((req, res) => {
       return row ? send(res, 200, row) : send(res, 404, { detail: "no such version" });
     }
     if (
-      (match = /^\/v1\/orgs\/([^/]+)\/datasets\/(?:[^/]+)\/config\/versions\/(\d+):publish$/.exec(
+      (match = /^\/v1\/orgs\/([^/]+)\/datasets\/([^/]+)\/config\/versions\/(\d+):publish$/.exec(
         path,
       )) &&
       req.method === "POST"
     ) {
-      const org = match[1];
+      const [, org, ds, version] = match;
       const row = (state.configVersions[org] ?? []).find(
-        (candidate) => candidate.version === Number(match[2]),
+        (candidate) => candidate.version === Number(version),
       );
       if (!row) return send(res, 404, { detail: "no such version" });
       // Mirror configsvc.classify_tier for the studio-editable blocks:
@@ -6744,6 +6971,8 @@ const server = http.createServer((req, res) => {
       row.tier = tierC ? "C" : tierB ? "B" : "A";
       row.published_at = "2026-09-27T12:05:00Z";
       state.configs[org] = { ...row };
+      const dataset = datasetsFor(state, org)?.find((item) => item.name === ds);
+      if (dataset) dataset.active_config_version = row.version;
       if (tierB) {
         return send(res, 200, {
           org,
@@ -6765,25 +6994,7 @@ const server = http.createServer((req, res) => {
         });
       }
       if (tierC) {
-        const enqueued = ["train", "run_all_full"].map((kind, index) => ({
-          id: `01jmpublish${kind.replace(/_/g, "")}${String(
-            Object.values(state.jobs).flat().length + index,
-          ).padStart(3, "0")}`,
-          org_id: org,
-          kind,
-          params: kind === "run_all_full" ? { skip_ingest: true } : {},
-          // Instantly succeeded, like mock train: the queue's serialization is
-          // the real stack's concern, not this suite's.
-          state: "succeeded",
-          priority: 0,
-          idempotency_key: `publish:${String(row.version)}:${kind}`,
-          run_id: null,
-          attempt: 1,
-          max_attempts: 3,
-          error_class: null,
-          error_detail: null,
-        }));
-        for (const job of enqueued) (state.jobs[org] ??= []).unshift(job);
+        const enqueued = publishJobs(state, org, row);
         return send(res, 200, {
           org,
           version: row.version,

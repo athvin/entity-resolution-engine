@@ -34,6 +34,8 @@ pub mod ai_review;
 pub mod api_check;
 pub mod bedrock;
 pub mod bindings;
+pub mod browser_api;
+pub mod browser_assets;
 pub mod config_assist;
 pub mod config_check;
 pub mod connections;
@@ -42,6 +44,7 @@ pub mod contact;
 pub mod cost_aws;
 pub mod cost_roll;
 pub mod cron;
+pub mod customer_api;
 pub mod dags;
 pub mod delivery;
 pub mod dispatcher;
@@ -68,6 +71,7 @@ pub mod preview_job;
 pub mod profile_narrative;
 pub mod profile_params;
 pub mod provision;
+mod publication;
 pub mod purge;
 pub mod read;
 pub mod remote_attempts;
@@ -80,13 +84,23 @@ pub mod schema;
 pub mod sf_apply;
 pub mod sf_oauth;
 pub mod shutdown;
+mod source_activation;
 pub mod source_analysis;
+mod source_draft;
 pub mod survivorship_suggest;
 pub mod taskpg;
 pub mod telemetry;
 pub mod uploads;
 pub mod upsert_apply;
 pub mod urlguard;
+mod web_identities;
+mod web_impersonation;
+mod web_invitations;
+mod web_members;
+mod web_password;
+mod web_session;
+mod web_sso;
+mod web_vault;
 pub mod webhook;
 pub mod writeback;
 
@@ -128,8 +142,7 @@ struct JobStore {
 /// The job-queue backend is chosen by `dsn`: `None` uses the in-memory
 /// `JobStore` (the HTTP unit tests + the local dev default); `Some(dsn)` routes
 /// the job handlers to the Postgres SKIP-LOCKED queue in [`pg`], connecting
-/// per-request (mirroring the Python `db.connect(dsn)`-per-request model — no
-/// pool dependency).
+/// per request. Browser session lookup and logout use a separate bounded pool.
 #[derive(Clone)]
 pub struct AppState {
     duckfleet_reads: Option<Result<duckfleet_reads::Config, String>>,
@@ -137,6 +150,10 @@ pub struct AppState {
     pub operator_token: String,
     store: Arc<Mutex<JobStore>>,
     dsn: Option<String>,
+    web_sessions: Option<web_session::SessionStore>,
+    web_public_base_url: String,
+    google_sso: Option<Arc<web_sso::Google>>,
+    pending_signin: Option<Arc<web_sso::PendingSignIn>>,
     /// Outbound email. Defaults to [`mail::Mailer::off`], which is why the
     /// network-free unit tests can construct a state without configuring one:
     /// `POST /v1/email` then answers 503, exactly as an environment with no mail
@@ -181,6 +198,7 @@ pub struct AppState {
     /// fails naming what to set. On the state rather than read in the handler
     /// for the reason `provision` is: a test has to set it.
     anthropic: Option<ai_review::Deployment>,
+    web_vault: Option<Arc<web_vault::WebVault>>,
     /// Set when `ER_AI_PROVIDER` is configured wrongly (an unknown provider,
     /// Bedrock without a region), so a 503 names what is missing instead of
     /// a key a Bedrock deployment does not need. Kept apart from `None` for
@@ -202,6 +220,10 @@ impl AppState {
             operator_token,
             store: Arc::new(Mutex::new(JobStore::default())),
             dsn: None,
+            web_sessions: None,
+            web_public_base_url: String::new(),
+            google_sso: None,
+            pending_signin: None,
             mail: Arc::new(mail::Mailer::off()),
             contact_queue_url: None,
             max_import_bytes: DEFAULT_MAX_IMPORT_BYTES,
@@ -212,6 +234,7 @@ impl AppState {
             sa_verifier: None,
             duckfleet_reads: None,
             anthropic: None,
+            web_vault: None,
             ai_misconfigured: None,
             aws_principal: Ok(None),
         }
@@ -225,6 +248,10 @@ impl AppState {
         AppState {
             operator_token,
             store: Arc::new(Mutex::new(JobStore::default())),
+            web_sessions: Some(web_session::SessionStore::new(dsn.clone())),
+            web_public_base_url: String::new(),
+            google_sso: None,
+            pending_signin: None,
             dsn: Some(dsn),
             mail: Arc::new(mail::Mailer::off()),
             contact_queue_url: None,
@@ -236,9 +263,18 @@ impl AppState {
             sa_verifier: None,
             duckfleet_reads: None,
             anthropic: None,
+            web_vault: None,
             ai_misconfigured: None,
             aws_principal: Ok(None),
         }
+    }
+
+    /// Use the configured website origin for links sent to a browser user.
+    #[must_use]
+    pub fn with_web_public_base_url(mut self, mut origin: String) -> Self {
+        origin.truncate(origin.trim_end_matches('/').len());
+        self.web_public_base_url = origin;
+        self
     }
 
     /// Attach the projected-ServiceAccount-token verifier (§6.4). Absent, the
@@ -292,6 +328,18 @@ impl AppState {
         self.anthropic = deployment;
         self.ai_misconfigured = None;
         self
+    }
+
+    /// Configure the vault shared with the browser credential writer.
+    ///
+    /// # Errors
+    /// Returns a configuration error when the supplied key cannot open AES-256 envelopes.
+    pub fn with_web_vault(mut self, encoded: &str) -> Result<Self, &'static str> {
+        self.web_vault = Some(Arc::new(
+            web_vault::WebVault::from_base64(encoded)
+                .ok_or("ERWEB_CREDENTIAL_KEY must be a base64-encoded 32-byte key")?,
+        ));
+        Ok(self)
     }
 
     /// The deployment's model provider as [`ai_review::Deployment::from_env`]
@@ -2788,6 +2836,220 @@ fn config_invalid(e: &er_config::ConfigError) -> (StatusCode, Json<Value>) {
     )
 }
 
+/// Ordered source attribute and original header used on both sides of the mapping workflow.
+#[derive(Debug, Deserialize, Serialize, utoipa::ToSchema)]
+struct SourceColumnMapping {
+    attribute: String,
+    column: String,
+}
+
+/// A CSV source edit against the active configuration the customer reviewed.
+#[derive(Deserialize, Serialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+struct SourceDraftIn {
+    /// Version active when this source was edited.
+    base_version: i64,
+    name: String,
+    priority_rank: i64,
+    record_id_column: String,
+    updated_at_column: String,
+    date_format: String,
+    /// Canonical attribute and input header in ingest declaration order.
+    mappings: Vec<SourceColumnMapping>,
+}
+
+fn source_draft_error(rejection: source_draft::Rejection) -> axum::response::Response {
+    use source_draft::Rejection;
+
+    match rejection {
+        Rejection::Invalid(message) => detail_err(StatusCode::UNPROCESSABLE_ENTITY, message),
+        Rejection::Conflict(message) => detail_err(StatusCode::CONFLICT, message),
+        Rejection::Db(error) => pg_err(error),
+        Rejection::RegistryUnavailable => config_registry_unavailable(),
+        Rejection::MissingDataset => detail_err(StatusCode::NOT_FOUND, "dataset not found"),
+        Rejection::Scope(response) => *response,
+    }
+}
+
+/// Admin+: save a source mapping as a config draft against its reviewed active version
+/// (`POST /v1/orgs/{org}/datasets/{ds}/source-drafts`).
+async fn save_source_draft(
+    principal: Principal,
+    State(state): State<AppState>,
+    Path((org, ds)): Path<(String, String)>,
+    Json(body): Json<SourceDraftIn>,
+) -> impl IntoResponse {
+    if let Err(e) = guard(&principal, &org, Role::Admin) {
+        return e.into_response();
+    }
+    match source_draft::persist(&principal, &state, &org, &ds, &body).await {
+        Ok((status, version, config_hash)) => (
+            status,
+            Json(ConfigDraftCreated {
+                org,
+                version,
+                config_hash,
+                state: "draft",
+            }),
+        )
+            .into_response(),
+        Err(rejection) => source_draft_error(rejection),
+    }
+}
+
+/// A streamed CSV and a JSON review document in either part order.
+struct ReviewedUpload<T> {
+    parts: axum::extract::Multipart,
+    review: std::marker::PhantomData<T>,
+}
+
+impl<S: Send + Sync, T> axum::extract::FromRequest<S> for ReviewedUpload<T> {
+    type Rejection = axum::response::Response;
+    async fn from_request(request: Request, state: &S) -> Result<Self, Self::Rejection> {
+        let parts = axum::extract::Multipart::from_request(request, state)
+            .await
+            .map_err(|_| {
+                detail_err(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    "send a multipart review and CSV file",
+                )
+            })?;
+        Ok(Self {
+            parts,
+            review: std::marker::PhantomData,
+        })
+    }
+}
+
+/// Idempotency-Key is mandatory for operations that accept a durable command.
+struct RequiredIdempotencyKey(String);
+impl<S: Send + Sync> FromRequestParts<S> for RequiredIdempotencyKey {
+    type Rejection = axum::response::Response;
+    fn from_request_parts(
+        parts: &mut axum::http::request::Parts,
+        _: &S,
+    ) -> impl std::future::Future<Output = Result<Self, Self::Rejection>> + Send {
+        std::future::ready(match idempotency_key(&parts.headers) {
+            Ok(Some(key)) => Ok(Self(key)),
+            Ok(None) => Err(detail_err(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "Idempotency-Key is required",
+            )),
+            Err(response) => Err(*response),
+        })
+    }
+}
+
+/// An accepted activation and the live status of its training, rebuild and import.
+#[derive(Serialize, utoipa::ToSchema)]
+struct SourceActivationReceipt {
+    id: String,
+    source: String,
+    config_version: i64,
+    delivery_id: String,
+    train_job_id: Option<String>,
+    train_state: Option<String>,
+    rebuild_job_id: Option<String>,
+    rebuild_state: Option<String>,
+    sample_job_id: String,
+    sample_state: String,
+    /// Set once the sample job has a pipeline run.
+    run_id: Option<String>,
+}
+impl From<er_entities::source_activation::read::ByIdRow> for SourceActivationReceipt {
+    fn from(row: er_entities::source_activation::read::ByIdRow) -> Self {
+        Self {
+            id: row.id,
+            source: row.source,
+            config_version: row.config_version,
+            delivery_id: row.delivery_id,
+            train_job_id: row.train_job_id,
+            train_state: row.train_state,
+            rebuild_job_id: row.rebuild_job_id,
+            rebuild_state: row.rebuild_state,
+            sample_job_id: row.sample_job_id,
+            sample_state: row.sample_state,
+            run_id: row.run_id,
+        }
+    }
+}
+
+// Storage and database errors can include deployment details. Return an error the
+// client can act on and retain the full diagnostic at the failing operation.
+fn activation_storage_error(status: StatusCode) -> axum::response::Response {
+    match status {
+        StatusCode::SERVICE_UNAVAILABLE | StatusCode::NOT_IMPLEMENTED => detail_err(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "Source activation is temporarily unavailable.",
+        ),
+        _ => detail_err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "The source activation request could not be completed.",
+        ),
+    }
+}
+
+fn activation_submit_error(error: axum::response::Response) -> axum::response::Response {
+    match error.status() {
+        StatusCode::PAYMENT_REQUIRED
+        | StatusCode::FORBIDDEN
+        | StatusCode::NOT_FOUND
+        | StatusCode::CONFLICT
+        | StatusCode::PAYLOAD_TOO_LARGE
+        | StatusCode::UNPROCESSABLE_ENTITY => error,
+        status => activation_storage_error(status),
+    }
+}
+
+/// Admin+: accept a source mapping and its CSV as one durable operation
+/// (`POST /v1/orgs/{org}/datasets/{ds}/source-activations`).
+async fn activate_source(
+    principal: Principal,
+    State(state): State<AppState>,
+    Path((org, ds)): Path<(String, String)>,
+    key: RequiredIdempotencyKey,
+    upload: ReviewedUpload<SourceDraftIn>,
+) -> impl IntoResponse {
+    if let Err(error) = guard(&principal, &org, Role::Admin) {
+        return error.into_response();
+    }
+    match source_activation::command::submit(principal, state, org, ds, key.0, upload.parts).await {
+        Ok((row, replayed)) => {
+            let mut headers = axum::http::HeaderMap::new();
+            if replayed {
+                headers.insert(
+                    "Idempotent-Replayed",
+                    axum::http::HeaderValue::from_static("true"),
+                );
+            }
+            (
+                StatusCode::ACCEPTED,
+                headers,
+                Json::<SourceActivationReceipt>(row.into()),
+            )
+                .into_response()
+        }
+        Err(error) => activation_submit_error(*error),
+    }
+}
+
+/// Viewer+: recover an activation and the status of its work
+/// (`GET /v1/orgs/{org}/datasets/{ds}/source-activations/{id}`).
+async fn source_activation_status(
+    principal: Principal,
+    State(state): State<AppState>,
+    Path((org, ds, id)): Path<(String, String, String)>,
+) -> impl IntoResponse {
+    if let Err(error) = guard(&principal, &org, Role::Viewer) {
+        return error.into_response();
+    }
+    match source_activation::command::inspect(state, org, ds, id).await {
+        Ok(row) => Json::<SourceActivationReceipt>(row.into()).into_response(),
+        Err(error) if error.status() == StatusCode::NOT_FOUND => *error,
+        Err(error) => activation_storage_error(error.status()),
+    }
+}
+
 /// Admin+: create a draft config version (`POST /v1/orgs/{org}/datasets/{ds}/config/versions`).
 /// The YAML is structurally validated and hashed; the version is `max+1`.
 async fn create_config_version(
@@ -3877,6 +4139,35 @@ struct ConfigPublished {
     advisories: Vec<String>,
 }
 
+/// Get the immutable version named by this dataset's own active pointer.
+async fn published_dataset_config(
+    state: &AppState,
+    org: &str,
+    ds: &str,
+) -> Result<
+    (
+        tokio_postgres::Client,
+        pg::DatasetDetail,
+        pg::ConfigVersionDetail,
+    ),
+    Box<axum::response::Response>,
+> {
+    let dsn = state
+        .dsn
+        .as_deref()
+        .ok_or_else(|| Box::new(config_registry_unavailable()))?;
+    let client = connect_pg(dsn).await?;
+    let org_row = org_or_404(&client, org).await?;
+    let dataset = dataset_or_404(&client, &org_row, ds).await?;
+    let missing = || Box::new(detail_err(StatusCode::NOT_FOUND, "no published config"));
+    let active = dataset.active_config_version.ok_or_else(missing)?;
+    let version = pg::get_config_version(&client, &dataset.id, active)
+        .await
+        .map_err(|error| Box::new(pg_err(error)))?
+        .ok_or_else(missing)?;
+    Ok((client, dataset, version))
+}
+
 /// Viewer+: the org's active (published) config (`GET /v1/orgs/{org}/datasets/{ds}/config`),
 /// 404 if nothing is published.
 async fn active_config(
@@ -3887,41 +4178,83 @@ async fn active_config(
     if let Err(e) = guard(&principal, &org, Role::Viewer) {
         return e.into_response();
     }
-    let Some(dsn) = &state.dsn else {
-        return config_registry_unavailable();
-    };
-    let client = match connect_pg(dsn).await {
-        Ok(c) => c,
-        Err(r) => return *r,
-    };
-    let org_row = match org_or_404(&client, &org).await {
-        Ok(r) => r,
-        Err(r) => return *r,
-    };
-    // Scope-correct before anything is served: an unknown dataset 404s.
-    let d = match dataset_or_404(&client, &org_row, &ds).await {
-        Ok(row) => row,
-        Err(r) => return *r,
-    };
-    // The dataset's own pointer, not the org's deprecated mirror: the mirror
-    // tracks only the default dataset, so every other dataset was served the
-    // default's config here (#1010).
-    let Some(active) = d.active_config_version else {
-        return (
-            StatusCode::NOT_FOUND,
-            Json(json!({ "detail": "no published config" })),
-        )
-            .into_response();
-    };
-    match pg::get_config_version(&client, &d.id, active).await {
-        Ok(Some(d)) => Json(ConfigVersionView::from(&d)).into_response(),
-        Ok(None) => (
-            StatusCode::NOT_FOUND,
-            Json(json!({ "detail": "no published config" })),
-        )
-            .into_response(),
-        Err(e) => pg_err(e),
+    match published_dataset_config(&state, &org, &ds).await {
+        Ok((_, _, version)) => Json(ConfigVersionView::from(&version)).into_response(),
+        Err(response) => *response,
     }
+}
+
+#[derive(Serialize, utoipa::ToSchema)]
+struct ConfiguredSource {
+    name: String,
+    /// Latest durable activation for this source, available after a new session signs in.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    last_activation_id: Option<String>,
+    #[schema(required = true)]
+    priority_rank: Option<i64>,
+}
+
+#[derive(Serialize, utoipa::ToSchema)]
+struct ConfiguredSources {
+    config_version: i64,
+    sources: Vec<ConfiguredSource>,
+    /// Lowest available positive priority rank in this version.
+    next_priority_rank: i64,
+}
+
+/// Viewer+: list configured sources in declaration order and suggest a free priority rank
+/// (`GET /v1/orgs/{org}/datasets/{ds}/sources`).
+async fn configured_sources(
+    principal: Principal,
+    State(state): State<AppState>,
+    Path((org, ds)): Path<(String, String)>,
+) -> impl IntoResponse {
+    if let Err(error) = guard(&principal, &org, Role::Viewer) {
+        return error.into_response();
+    }
+    let (client, dataset, active) = match published_dataset_config(&state, &org, &ds).await {
+        Ok(active) => active,
+        Err(response) => return *response,
+    };
+    let mut activations: std::collections::HashMap<_, _> =
+        match er_entities::source_activation::read::latest_for_sources(
+            &client,
+            &dataset.org_id,
+            &dataset.id,
+        )
+        .await
+        {
+            Ok(rows) => rows.into_iter().map(|row| (row.source, row.id)).collect(),
+            Err(error) => return pg_err(error),
+        };
+    // Keep the source declaration order and the existing browser treatment
+    // of an absent rank. This projection needs no other config fields.
+    let doc = serde_norway::from_str::<serde_norway::Value>(&active.yaml).unwrap_or_default();
+    let sources: Vec<_> = doc["sources"]
+        .as_mapping()
+        .into_iter()
+        .flatten()
+        .filter_map(|(key, source)| {
+            let name = key.as_str()?;
+            Some(ConfiguredSource {
+                last_activation_id: activations.remove(name),
+                name: name.to_owned(),
+                priority_rank: source["priority_rank"].as_i64(),
+            })
+        })
+        .collect();
+    let used: std::collections::BTreeSet<_> =
+        sources.iter().filter_map(|s| s.priority_rank).collect();
+    let mut next_priority_rank = 1;
+    while used.contains(&next_priority_rank) {
+        next_priority_rank += 1;
+    }
+    Json(ConfiguredSources {
+        config_version: active.version,
+        sources,
+        next_priority_rank,
+    })
+    .into_response()
 }
 
 // ─── Nickname/synonym lexicon editing (finishing the M6 partial) ────────────
@@ -4540,9 +4873,20 @@ fn tier_for(changed: &[String]) -> Option<&'static str> {
 /// rename), the file the dispatcher reads. Synchronous IO is acceptable here —
 /// publish is rare and not on a hot path.
 fn write_config_file(path: &str, yaml: &str) -> std::io::Result<()> {
-    let tmp = format!("{path}.tmp");
-    std::fs::write(&tmp, yaml)?;
-    std::fs::rename(&tmp, path)
+    use std::io::Write;
+    let path = std::path::Path::new(path);
+    let parent = path
+        .parent()
+        .filter(|dir| !dir.as_os_str().is_empty())
+        .unwrap_or(std::path::Path::new("."));
+    let mut temp = tempfile::NamedTempFile::new_in(parent)?;
+    if let Ok(metadata) = std::fs::metadata(path) {
+        temp.as_file().set_permissions(metadata.permissions())?;
+    }
+    temp.write_all(yaml.as_bytes())?;
+    temp.as_file().sync_all()?;
+    temp.persist(path)?;
+    std::fs::File::open(parent)?.sync_all()
 }
 
 /// What publishing a config to a dataset would do, decided without doing it:
@@ -5269,6 +5613,102 @@ async fn survivorship_preview(
     }
 }
 
+/// Review the actual version under the dataset lock. Ordinary publication and
+/// source activation must classify a change against the same predecessor.
+async fn review_publication(
+    tx: &tokio_postgres::Transaction<'_>,
+    org: &pg::OrgDetail,
+    dataset: &pg::DatasetDetail,
+    version: i64,
+    role: Role,
+) -> Result<publication::Reviewed, Box<axum::response::Response>> {
+    let client = tx.client();
+    let db = |error| Box::new(pg_err(error));
+    let detail = pg::get_config_version(client, &dataset.id, version)
+        .await
+        .map_err(db)?
+        .ok_or_else(|| {
+            Box::new(config_version_missing(&org.name, &version.to_string()).into_response())
+        })?;
+    let config = load_config_str(&detail.yaml)
+        .map_err(|error| Box::new(config_invalid(&error).into_response()))?;
+    let preflight = config_preflight(client, dataset, &config, role)
+        .await
+        .map_err(db)?;
+    let invalid = |problems: &[String]| {
+        Box::new(detail_err(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            format!(
+                "the config cannot be published as written: {}",
+                problems.join("; ")
+            ),
+        ))
+    };
+    if !preflight.reference_problems.is_empty() {
+        return Err(invalid(&preflight.reference_problems));
+    }
+    if let Some(problem) = preflight.model_problem {
+        return Err(Box::new(detail_err(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            problem,
+        )));
+    }
+    if !preflight.operator_only.is_empty() {
+        return Err(Box::new(detail_err(
+            StatusCode::FORBIDDEN,
+            format!(
+                "blocks {:?} are operator-only; publish refused",
+                preflight.operator_only
+            ),
+        )));
+    }
+    let blocking: Vec<_> = config_grain_findings(dataset, &config, &detail.yaml)
+        .await
+        .iter()
+        .filter(|finding| finding.blocking)
+        .map(grain_problem)
+        .collect();
+    if !blocking.is_empty() {
+        return Err(invalid(&blocking));
+    }
+    if org.state != "active" {
+        return Err(Box::new(detail_err(
+            StatusCode::CONFLICT,
+            format!("org '{}' is not active", org.name),
+        )));
+    }
+    if dataset.state != "active" {
+        return Err(Box::new(detail_err(
+            StatusCode::CONFLICT,
+            format!(
+                "dataset '{}' is {}; only an active dataset publishes",
+                dataset.name, dataset.state
+            ),
+        )));
+    }
+    // Include the predecessor's publish time, so rolling back and publishing
+    // again creates new work even when both version numbers have appeared before.
+    let event = match dataset.active_config_version {
+        Some(prior) => {
+            let stamp = pg::get_config_version(client, &dataset.id, prior)
+                .await
+                .map_err(db)?
+                .and_then(|row| row.published_at)
+                .unwrap_or_default();
+            format!("{version}:from:{prior}@{stamp}")
+        }
+        None => format!("{version}:from:none"),
+    };
+    Ok(publication::Reviewed {
+        yaml: detail.yaml,
+        config,
+        tier: preflight.tier,
+        changed: preflight.changed,
+        is_default: preflight.is_default,
+        event,
+    })
+}
+
 /// Admin+ (operator for structural blocks): publish a draft config version
 /// (`POST /v1/orgs/{org}/datasets/{ds}/config/versions/{version}/publish`; the Python
 /// `{version}:publish` action). Re-validates, classifies the change tier versus
@@ -5306,215 +5746,52 @@ async fn publish_config_version(
         Err(r) => return *r,
     };
 
-    // The version being published + its re-validated config.
-    let detail = match pg::get_config_version(&client, &d.id, version).await {
-        Ok(Some(d)) => d,
-        Ok(None) => return config_version_missing(&org, &version.to_string()).into_response(),
-        Err(e) => return pg_err(e),
-    };
-    let new_config = match load_config_str(&detail.yaml) {
-        Ok(c) => c,
-        Err(e) => return config_invalid(&e).into_response(),
-    };
-
-    let preflight = match config_preflight(&client, &d, &new_config, principal.role).await {
-        Ok(p) => p,
-        Err(e) => return pg_err(e),
-    };
-    if !preflight.reference_problems.is_empty() {
-        return detail_err(
-            StatusCode::UNPROCESSABLE_ENTITY,
-            // Not "references unknown columns": `config_reference_problems`
-            // grew past column references — it also rejects a malformed
-            // ensemble, a survivorship group mistake, and a `tf: true` with no
-            // exact level to scale against. Naming only columns made the
-            // refusal misdescribe its own reason, which is worse than a vague
-            // message because the reader goes looking for a typo that is not
-            // there. The problems themselves each say what is wrong.
-            format!(
-                "the config cannot be published as written: {}",
-                preflight.reference_problems.join("; ")
-            ),
-        )
-        .into_response();
+    if let Err(e) = pg::set_actor(&client, &principal.actor).await {
+        return pg_err(e);
     }
-    if let Some(problem) = preflight.model_problem {
-        return detail_err(StatusCode::UNPROCESSABLE_ENTITY, problem);
-    }
-    let is_default = preflight.is_default;
-    let tier = preflight.tier;
-    let changed = preflight.changed;
-    if !preflight.operator_only.is_empty() {
-        return detail_err(
-            StatusCode::FORBIDDEN,
-            format!(
-                "blocks {:?} are operator-only; publish refused",
-                preflight.operator_only
-            ),
-        );
-    }
-    // A source whose record key would lose rows, or whose mapping names an
-    // attribute twice, is refused here — before any version is published or
-    // any rebuild queued (#1612). The advisory grain findings are left to
-    // `config/validate` and the source's profile: they describe the data, and
-    // a publish is not the place to argue with it.
-    let blocking: Vec<String> = config_grain_findings(&d, &new_config, &detail.yaml)
-        .await
-        .iter()
-        .filter(|f| f.blocking)
-        .map(grain_problem)
-        .collect();
-    if !blocking.is_empty() {
-        return detail_err(
-            StatusCode::UNPROCESSABLE_ENTITY,
-            format!(
-                "the config cannot be published as written: {}",
-                blocking.join("; ")
-            ),
-        );
-    }
-    let config_path = d.config_path.clone();
-
-    // The publish EVENT, for the rebuild's idempotency key (#530): this version,
-    // the version it replaces, and when that one was published. Keyed on the
-    // version alone, republishing an earlier version — the documented rollback —
-    // matched its first publish's key, got that long-finished job back, and ran
-    // no rebuild, so the bad version's results stayed. The replaced version's
-    // own publish time makes each publish distinct (a v1 → v2 → v1 → v2 cycle
-    // included), while a retried request still sees the same prior and dedupes.
-    //
-    // And the DATASET (#1649). `jobs_idempotency` is unique on (org, key), and
-    // an event is only unique within its dataset: every dataset's first
-    // publish is `1:from:none`, so before this the second dataset of an org to
-    // publish v1 got the FIRST dataset's long-finished jobs back, and never
-    // trained or rebuilt. The delivery path's keys carry the dataset for the
-    // same reason (`finish_delivery`).
-    let publish_event = match d.active_config_version {
-        Some(prior) => {
-            let stamp = match pg::get_config_version(&client, &d.id, prior).await {
-                Ok(row) => row.and_then(|r| r.published_at).unwrap_or_default(),
-                Err(e) => return pg_err(e),
-            };
-            format!("{version}:from:{prior}@{stamp}")
-        }
-        None => format!("{version}:from:none"),
-    };
-
-    // Refuse publishing to a suspended/provisioning org or dataset atomically.
-    if org_row.state != "active" {
-        return (
-            StatusCode::CONFLICT,
-            Json(json!({ "detail": format!("org '{org}' is not active") })),
-        )
-            .into_response();
-    }
-    if d.state != "active" {
-        return detail_err(
-            StatusCode::CONFLICT,
-            format!(
-                "dataset '{ds}' is {}; only an active dataset publishes",
-                d.state
-            ),
-        );
-    }
-
-    // Write the YAML the dispatcher reads, then record the publish + repoint the
-    // org, then enqueue the tier's rebuild jobs.
-    if let Err(e) = write_config_file(&config_path, &detail.yaml) {
-        return (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(json!({ "detail": format!("config write: {e}") })),
-        )
-            .into_response();
-    }
-    // History images record the acting principal (er.actor). Session-scoped,
-    // so it holds inside the transaction below.
-    let _ = pg::set_actor(&client, &principal.actor).await;
-    // The publish and the jobs it owes commit TOGETHER (#1672). Apart, a
-    // failed enqueue left the version published with nothing queued, and the
-    // retry could not recover it: the retry classifies against the active
-    // config, which by then IS this version, so it saw no change, enqueued
-    // nothing and answered 200 over a lake still built from the old config.
-    // In one transaction a failure rolls the publish back too, so the retry
-    // is the same first publish (same prior, same keys) and queues the jobs.
-    // An early return drops `tx`, and with it the connection, which rolls
-    // back.
     let tx = match client.transaction().await {
         Ok(tx) => tx,
         Err(e) => return pg_err(e),
     };
-    if let Err(e) = pg::publish_config_version(&tx, &org, &d.id, version, tier, is_default).await {
+    // Another publication may have committed since the scoped dataset lookup.
+    // Re-read under its lock before computing what work the change requires.
+    if let Err(e) = er_entities::dataset::read::lock_for_source_draft(&tx, &d.id).await {
         return pg_err(e);
     }
-    // The published document's `correction_pass.cadence` becomes a real
-    // schedule. It had been stored by every tenant config and read by nothing,
-    // so the periodic correction pass it describes never ran.
-    if let Ok(config) = load_config_str(&detail.yaml)
-        && let Err(e) = pg::ensure_correction_schedule(
-            &tx,
-            &org_row.id,
-            Some(d.id.as_str()),
-            &config.correction_pass.cadence,
-        )
-        .await
-    {
-        return pg_err(e);
+    let d = match dataset_or_404(tx.client(), &org_row, &ds).await {
+        Ok(row) => row,
+        Err(r) => return *r,
+    };
+    let publication::Reviewed {
+        yaml,
+        config: new_config,
+        tier,
+        changed,
+        is_default,
+        event: publish_event,
+    } = match review_publication(&tx, &org_row, &d, version, principal.role).await {
+        Ok(review) => review,
+        Err(r) => return *r,
+    };
+    if let Err(e) = write_config_file(&d.config_path, &yaml) {
+        return detail_err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!("config write: {e}"),
+        );
     }
-
-    let mut jobs_enqueued = Vec::new();
-    let rebuild_key = format!("publish:{}:{publish_event}:rebuild", d.id);
-    let rebuild_params = json!({ "skip_ingest": true });
-    match tier {
-        Some("C") => {
-            let train_key = format!("publish:{}:{publish_event}:train", d.id);
-            match pg::enqueue(
-                &tx,
-                &org_row.id,
-                Some(d.id.as_str()),
-                "train",
-                0,
-                Some(&train_key),
-                None,
-                principal.provenance(),
-            )
-            .await
-            {
-                Ok(j) => jobs_enqueued.push(j.id),
-                Err(e) => return pg_err(e),
-            }
-            match pg::enqueue(
-                &tx,
-                &org_row.id,
-                Some(d.id.as_str()),
-                "run_all_full",
-                0,
-                Some(&rebuild_key),
-                Some(&rebuild_params),
-                principal.provenance(),
-            )
-            .await
-            {
-                Ok(j) => jobs_enqueued.push(j.id),
-                Err(e) => return pg_err(e),
-            }
-        }
-        Some("A" | "B") => match pg::enqueue(
-            &tx,
-            &org_row.id,
-            Some(d.id.as_str()),
-            "run_all_full",
-            0,
-            Some(&rebuild_key),
-            Some(&rebuild_params),
-            principal.provenance(),
-        )
-        .await
-        {
-            Ok(j) => jobs_enqueued.push(j.id),
-            Err(e) => return pg_err(e),
-        },
-        _ => {}
-    }
+    let publication = publication::Publication {
+        org: &org_row,
+        dataset: &d,
+        version,
+        tier,
+        is_default,
+        event: &publish_event,
+        cadence: &new_config.correction_pass.cadence,
+    };
+    let jobs_enqueued = match publication.record(&tx, &principal).await {
+        Ok(jobs) => jobs.into_ids(),
+        Err(e) => return pg_err(e),
+    };
     if let Err(e) = tx.commit().await {
         return pg_err(e);
     }
@@ -6632,7 +6909,7 @@ async fn attempt_work_order(
     // The job's DATASET env, not the org's: each dataset is its own lake, so a
     // pod handed the org-level env for a dataset job would open the wrong one.
     // Same resolver the in-process dispatcher uses (`pg::lake_env_for_job`).
-    let (lake_env, drop_root) = match pg::get_org_by_id(&client, &current.org_id).await {
+    let (mut lake_env, drop_root) = match pg::get_org_by_id(&client, &current.org_id).await {
         Ok(Some(org)) => {
             match pg::lake_env_for_job(&client, &org, job.dataset_id.as_deref()).await {
                 Ok(Some(pair)) => pair,
@@ -6645,6 +6922,24 @@ async fn attempt_work_order(
         Ok(None) => (serde_json::Value::Null, None),
         Err(e) => return pg_err(e),
     };
+    if let Some(kind) = dags::JobKind::parse(&job.kind)
+        && source_activation::bind_configuration(
+            &client,
+            kind,
+            &current.org_id,
+            job.dataset_id.as_deref(),
+            &job.id,
+            drop_root.as_deref(),
+            &mut lake_env,
+        )
+        .await
+        .is_err()
+    {
+        return detail_err(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "the accepted configuration is unavailable",
+        );
+    }
     // The model registry, resolved HERE because the pod holds no
     // control-plane credential (§6.4) and therefore cannot read it. The
     // dataset's own active versions only: each dataset trains and scores
@@ -8569,9 +8864,9 @@ struct AiSettingsOut {
     enabled: bool,
     /// The model id the org chose; null inherits the deployment's default.
     model: Option<String>,
-    /// Whether the org brought its own model key. The key itself is held by
-    /// the web app and never crosses this API; unattended work runs only on
-    /// the deployment's key, so an org with its own is not run unattended.
+    /// Whether interactive requests use the org's sealed model key. This
+    /// endpoint returns only the setting. Unattended model calls require
+    /// deployment credentials and are disabled for an org using its own key.
     own_key: bool,
     /// Whether the org has ever chosen, as opposed to inheriting.
     configured: bool,
@@ -8602,7 +8897,7 @@ struct AiSettingsIn {
     /// A model id, or null for the deployment's default.
     #[serde(default)]
     model: Option<String>,
-    /// Whether the org brought its own model key (held by the web app).
+    /// Whether interactive calls use the org's sealed model key.
     #[serde(default)]
     own_key: bool,
 }
@@ -11798,6 +12093,13 @@ pub(crate) async fn org_active_config(
     load_config_str(&yaml).map_err(|e| Box::new(config_invalid(&e).into_response()))
 }
 
+fn valid_source_segment(source: &str) -> bool {
+    !source.is_empty()
+        && source
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+}
+
 /// The checks every delivery shares, whatever shape it arrived in: the org
 /// exists and is active, the source is declared in the ACTIVE config, and the
 /// org has a `drop_root` to land into (created if absent).
@@ -11851,10 +12153,7 @@ pub(crate) async fn delivery_preconditions(
     };
     // The source is a key of the active config, so it cannot traverse; assert it
     // anyway, because this value becomes a path segment.
-    if !source
-        .chars()
-        .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
-    {
+    if !valid_source_segment(source) {
         return Err(Refusal::new(
             StatusCode::UNPROCESSABLE_ENTITY,
             format!("source '{source}' is not a valid path segment"),
@@ -20815,10 +21114,9 @@ struct ReviewRecommendationOut {
 /// `POST …/reviews/bulk-resolve`, by a person or the dataset's `review.ai`
 /// policy. Metered as `review_adjudicate`, one row per request.
 ///
-/// 409 when the organization has AI switched off; 503 when no model key
-/// reaches the server (an org on its own key sends it through the web app);
-/// 404 for no such review; 422 for a review that names no record pair; 502
-/// when the model could not be reached.
+/// Returns 409 when the organization has switched AI off and 503 when its
+/// model credentials are unavailable. An unknown review returns 404, a review
+/// without a record pair returns 422 and a model connection failure returns 502.
 async fn recommend_review(
     principal: Principal,
     State(state): State<AppState>,
@@ -20860,13 +21158,12 @@ async fn recommend_review(
              settings",
         );
     }
-    let Some(deployment) = request_deployment(&state, &settings, &headers) else {
+    let Some(deployment) = request_deployment(&state, &client, &org, &settings, &headers).await
+    else {
         return detail_err(
             StatusCode::SERVICE_UNAVAILABLE,
             if settings.own_key {
-                "this organization uses its own model key, which reaches the server only \
-                 through the web app; call this operation through the public API endpoint"
-                    .to_string()
+                "this organization uses its own model key, which could not be read".to_string()
             } else {
                 state.ai_unavailable()
             },
@@ -21470,6 +21767,64 @@ struct SourceSampleIn {
     columns: Vec<SourceSampleColumnIn>,
 }
 
+/// Ordered names from the source header, with the spelling used in the file.
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+struct SourceMappingIn {
+    columns: Vec<String>,
+}
+
+/// Suggested source configuration. A missing choice needs manual input.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+struct SourceMappingProposal {
+    entity_type: String,
+    record_id_column: Option<String>,
+    updated_at_column: Option<String>,
+    /// Suggested mappings in declaration order. Ingest hashes source values in this order.
+    mappings: Vec<SourceColumnMapping>,
+}
+
+/// Steward+: propose a mapping from header names for this dataset's entity type
+/// (`POST /v1/orgs/{org}/datasets/{ds}/source-mapping`).
+/// Returns the original column spelling. An ambiguous or unrecognized field
+/// stays unmapped. Accepts headers only, makes no model call and writes no state.
+/// Repeating the same request for the same dataset type returns the same proposal.
+async fn propose_source_mapping(
+    principal: Principal,
+    State(state): State<AppState>,
+    Path((org, ds)): Path<(String, String)>,
+    Json(body): Json<SourceMappingIn>,
+) -> impl IntoResponse {
+    if let Err(error) = guard(&principal, &org, Role::Steward) {
+        return error.into_response();
+    }
+    let dataset = match active_steward_dataset(&state, &org, &ds).await {
+        Ok(dataset) => dataset,
+        Err(response) => return *response,
+    };
+    if body.columns.iter().all(|name| name.trim().is_empty()) {
+        return detail_err(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "provide at least one named source column",
+        );
+    }
+    let proposal = er_ai::source_analysis::header_mapping(&dataset.entity_type, &body.columns);
+    Json(SourceMappingProposal {
+        entity_type: dataset.entity_type,
+        record_id_column: proposal.record_id.map(str::to_owned),
+        updated_at_column: proposal.updated_at.map(str::to_owned),
+        mappings: proposal
+            .mapping
+            .into_iter()
+            .map(|(attribute, column)| SourceColumnMapping {
+                attribute: attribute.to_owned(),
+                column: column.to_owned(),
+            })
+            .collect(),
+    })
+    .into_response()
+}
+
 /// `POST …/source-analysis`'s body: exactly one of `source` or `sample`.
 #[derive(Debug, Clone, Deserialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
@@ -21584,39 +21939,44 @@ fn model_call_failed(error: &er_ai::anthropic::CallError) -> axum::response::Res
     }
 }
 
-/// The header a caller forwards an org's own model key in, for an org that
-/// brought one: er-server holds no bring-your-own key (#1613), so the web app,
-/// which seals it, hands it over for the one request. Never stored, never
-/// logged.
+/// The private BFF's credential header, supported until the last web writer
+/// switches over. The public listener removes this header before routing.
 const AI_KEY_HEADER: &str = "x-er-ai-key";
 
-/// The key an interactive AI call spends: the org's own when it brought one
-/// (forwarded for this request in [`AI_KEY_HEADER`]), the deployment's
-/// otherwise. An own-key org is never billed to the deployment's key behind
-/// its back — without its forwarded key there is no call.
-fn request_deployment(
+/// Resolve the key only after the handler has authorized the workspace. A
+/// configured vault is authoritative, including when its row cannot be opened.
+async fn request_deployment(
     state: &AppState,
+    client: &tokio_postgres::Client,
+    org: &str,
     settings: &pg::AiSettings,
     headers: &axum::http::HeaderMap,
 ) -> Option<ai_review::Deployment> {
+    if !settings.enabled {
+        return None;
+    }
     if !settings.own_key {
         return state.anthropic.clone();
     }
-    headers
-        .get(AI_KEY_HEADER)
-        .and_then(|v| v.to_str().ok())
-        .map(str::trim)
-        .filter(|k| !k.is_empty())
-        .map(|key| ai_review::Deployment::Anthropic {
-            api_key: key.to_string(),
-            // An org's key is an Anthropic key: it goes to the Anthropic API
-            // whatever the deployment runs on — to the deployment's base URL
-            // only when the deployment is on the first-party API too.
-            base_url: match &state.anthropic {
-                Some(ai_review::Deployment::Anthropic { base_url, .. }) => base_url.clone(),
-                _ => er_ai::anthropic::DEFAULT_BASE_URL.to_string(),
-            },
-        })
+    let key = if let Some(vault) = &state.web_vault {
+        let rows = er_entities::erweb::org_ai_settings::read::model_key(client, org)
+            .await
+            .ok()?;
+        let row = rows.first()?;
+        vault.model_key(org, row.ciphertext.as_deref()?, row.nonce.as_deref()?)?
+    } else {
+        headers.get(AI_KEY_HEADER)?.to_str().ok()?.trim().to_owned()
+    };
+    if key.is_empty() {
+        return None;
+    }
+    Some(ai_review::Deployment::Anthropic {
+        api_key: key,
+        base_url: match &state.anthropic {
+            Some(ai_review::Deployment::Anthropic { base_url, .. }) => base_url.clone(),
+            _ => er_ai::anthropic::DEFAULT_BASE_URL.to_string(),
+        },
+    })
 }
 
 /// Steward+: propose a source's record key, change time, mapping, grain fit
@@ -21751,7 +22111,7 @@ async fn analyse_source(
         Ok(s) => s,
         Err(e) => return pg_err(e),
     };
-    let deployment = request_deployment(&state, &settings, &headers);
+    let deployment = request_deployment(&state, &client, &org, &settings, &headers).await;
     // The dataset grain rules' verdict (#1612), measured where a delivery
     // was: it stands whatever the model reads.
     let grain = source_analysis::grain_warnings(&entity_type, &profile, &findings);
@@ -21873,8 +22233,10 @@ struct ConfigProposalOut {
 
 /// The org's AI switch and key for a config assistant, or the documented
 /// refusal: 409 with AI off, 503 with no key reaching the server.
-fn assistant_deployment(
+async fn assistant_deployment(
     state: &AppState,
+    client: &tokio_postgres::Client,
+    org: &str,
     settings: &pg::AiSettings,
     headers: &axum::http::HeaderMap,
 ) -> Result<(ai_review::Deployment, String), Box<axum::response::Response>> {
@@ -21885,13 +22247,11 @@ fn assistant_deployment(
              settings",
         )));
     }
-    let Some(deployment) = request_deployment(state, settings, headers) else {
+    let Some(deployment) = request_deployment(state, client, org, settings, headers).await else {
         return Err(Box::new(detail_err(
             StatusCode::SERVICE_UNAVAILABLE,
             if settings.own_key {
-                "this organization uses its own model key, which reaches the server only \
-                 through the web app; call this operation through the public API endpoint"
-                    .to_string()
+                "this organization uses its own model key, which could not be read".to_string()
             } else {
                 state.ai_unavailable()
             },
@@ -21960,10 +22320,11 @@ async fn explain_config_rule(
         Ok(s) => s,
         Err(e) => return pg_err(e),
     };
-    let (deployment, model) = match assistant_deployment(&state, &settings, &headers) {
-        Ok(found) => found,
-        Err(response) => return *response,
-    };
+    let (deployment, model) =
+        match assistant_deployment(&state, &client, &org, &settings, &headers).await {
+            Ok(found) => found,
+            Err(response) => return *response,
+        };
     let Ok(ai) = ai_review::client_with(
         &deployment,
         &model,
@@ -22095,10 +22456,11 @@ async fn draft_config_change(
         Ok(s) => s,
         Err(e) => return pg_err(e),
     };
-    let (deployment, model) = match assistant_deployment(&state, &settings, &headers) {
-        Ok(found) => found,
-        Err(response) => return *response,
-    };
+    let (deployment, model) =
+        match assistant_deployment(&state, &client, &org, &settings, &headers).await {
+            Ok(found) => found,
+            Err(response) => return *response,
+        };
     let current = match published_config_text(&client, &d, &ds).await {
         Ok(text) => text,
         Err(response) => return *response,
@@ -22227,10 +22589,11 @@ async fn propose_starter_config(
         Ok(s) => s,
         Err(e) => return pg_err(e),
     };
-    let (deployment, model) = match assistant_deployment(&state, &settings, &headers) {
-        Ok(found) => found,
-        Err(response) => return *response,
-    };
+    let (deployment, model) =
+        match assistant_deployment(&state, &client, &org, &settings, &headers).await {
+            Ok(found) => found,
+            Err(response) => return *response,
+        };
     let current = match published_config_text(&client, &d, &ds).await {
         Ok(text) => text,
         Err(response) => return *response,
@@ -22391,10 +22754,11 @@ async fn narrate_profile(
         Ok(s) => s,
         Err(e) => return pg_err(e),
     };
-    let (deployment, model) = match assistant_deployment(&state, &settings, &headers) {
-        Ok(found) => found,
-        Err(response) => return *response,
-    };
+    let (deployment, model) =
+        match assistant_deployment(&state, &client, &org, &settings, &headers).await {
+            Ok(found) => found,
+            Err(response) => return *response,
+        };
     let read = with_dataset_lake(d.clone(), move |session, _dataset| {
         let (snapshot, _) = read::page_start(session, None).map_err(|e| match e {
             read::PageStartError::BadCursor => "invalid cursor".to_string(),
@@ -22552,10 +22916,11 @@ async fn enrich_golden_record(
         Ok(s) => s,
         Err(e) => return pg_err(e),
     };
-    let (deployment, model) = match assistant_deployment(&state, &settings, &headers) {
-        Ok(found) => found,
-        Err(response) => return *response,
-    };
+    let (deployment, model) =
+        match assistant_deployment(&state, &client, &org, &settings, &headers).await {
+            Ok(found) => found,
+            Err(response) => return *response,
+        };
     let wanted = entity_id.clone();
     let read = with_dataset_lake(d.clone(), move |session, dataset| {
         let entity_type = match dataset.entity_type.as_str() {
@@ -22873,7 +23238,7 @@ async fn suggest_survivorship(
         Ok(s) => s,
         Err(e) => return pg_err(e),
     };
-    let deployment = request_deployment(&state, &settings, &headers);
+    let deployment = request_deployment(&state, &client, &org, &settings, &headers).await;
     let suggested = if !settings.enabled {
         survivorship_suggest::baseline_only(&profile, source_analysis::Skipped::Off)
     } else if let Some(deployment) = deployment {
@@ -23728,7 +24093,7 @@ fn build_routes(state: AppState) -> Router {
     // Read before `state` is moved into `with_state`: the import route's body
     // limit is a layer, built here rather than per request.
     let max_import_bytes = state.max_import_bytes;
-    Router::new()
+    let routes = Router::new()
         .route("/healthz", get(healthz))
         .route("/readyz", get(readyz))
         .route("/v1/orgs", get(list_orgs).post(create_org))
@@ -23847,6 +24212,20 @@ fn build_routes(state: AppState) -> Router {
             post(activate_model_version),
         )
         .route(
+            "/v1/orgs/{org}/datasets/{ds}/source-activations",
+            post(activate_source).layer(axum::extract::DefaultBodyLimit::max(
+                max_import_bytes.saturating_add(128 * 1024),
+            )),
+        )
+        .route(
+            "/v1/orgs/{org}/datasets/{ds}/source-activations/{id}",
+            get(source_activation_status),
+        )
+        .route(
+            "/v1/orgs/{org}/datasets/{ds}/source-drafts",
+            post(save_source_draft),
+        )
+        .route(
             "/v1/orgs/{org}/datasets/{ds}/config/versions",
             post(create_config_version).get(list_config_versions),
         )
@@ -23868,6 +24247,10 @@ fn build_routes(state: AppState) -> Router {
             post(survivorship_preview),
         )
         .route("/v1/orgs/{org}/datasets/{ds}/config", get(active_config))
+        .route(
+            "/v1/orgs/{org}/datasets/{ds}/sources",
+            get(configured_sources),
+        )
         .route(
             "/v1/orgs/{org}/datasets/{ds}/transforms/preview",
             post(transform_preview),
@@ -23947,6 +24330,10 @@ fn build_routes(state: AppState) -> Router {
         .route(
             "/v1/orgs/{org}/datasets/{ds}/reviews/{review_id}/recommend",
             post(recommend_review),
+        )
+        .route(
+            "/v1/orgs/{org}/datasets/{ds}/source-mapping",
+            post(propose_source_mapping),
         )
         .route(
             "/v1/orgs/{org}/datasets/{ds}/source-analysis",
@@ -24284,6 +24671,19 @@ fn build_routes(state: AppState) -> Router {
             "/v1/orgs/{org}/datasets/{ds}/schedules/{schedule_id}",
             axum::routing::patch(update_schedule).delete(delete_schedule),
         )
+        .merge(web_identities::routes())
+        .merge(web_impersonation::routes())
+        .merge(web_invitations::routes())
+        .merge(web_members::routes())
+        .merge(web_session::routes())
+        .merge(web_sso::routes())
+        .merge(web_password::routes())
+        .with_state(state);
+    trace_routes(routes)
+}
+
+fn trace_routes(routes: Router) -> Router {
+    routes
         // INSIDE the router, which is the whole point: `MatchedPath` is
         // inserted before a route service runs, so a layer here sees the route
         // TEMPLATE (`/v1/orgs/{org}/jobs`) rather than the populated path. The
@@ -24303,7 +24703,6 @@ fn build_routes(state: AppState) -> Router {
         .layer(tower_http::request_id::SetRequestIdLayer::x_request_id(
             tower_http::request_id::MakeRequestUuid,
         ))
-        .with_state(state)
 }
 
 /// The action verbs the BFF appends as `{id}:action`, each mapping to a
@@ -24387,12 +24786,16 @@ pub async fn state_from_env() -> AppState {
     // channel stays fallback-token-only.
     let mut state = state.with_sa_verifier(satoken::Verifier::in_cluster());
     state.duckfleet_reads = duckfleet_reads::Config::from_lookup(|name| std::env::var(name).ok());
+    state.google_sso = web_sso::Google::from_lookup(|name| std::env::var(name).ok()).map(Arc::new);
+    state.pending_signin =
+        web_sso::PendingSignIn::from_lookup(|name| std::env::var(name).ok()).map(Arc::new);
     state.contact_queue_url = std::env::var("ER_CONTACT_EVENT_QUEUE_URL")
         .ok()
         .filter(|url| !url.trim().is_empty());
     // Async because a SES backend resolves credentials at construction; `off`
     // and `log` do not await anything.
     state
+        .with_web_public_base_url(std::env::var("ERWEB_PUBLIC_BASE_URL").unwrap_or_default())
         .with_mail(mail::Mailer::from_env().await)
         .with_provision(provision::Profile::from_env())
         .with_ai({

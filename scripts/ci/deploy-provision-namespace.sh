@@ -32,7 +32,7 @@
 # `steps.env.outputs.fs` / `.ap` (and `.tg` for prod).
 #
 # Inputs (env): CI_NAMESPACE; DEPLOY_ENV (dev|prod, default dev).
-# Outputs ($GITHUB_OUTPUT): fs, ap; prod also tg.
+# Outputs ($GITHUB_OUTPUT): fs, ap, browser_ap; prod also tg, customer_tg and browser_tg.
 # Run: bash scripts/ci/deploy-provision-namespace.sh
 set -euo pipefail
 
@@ -40,6 +40,29 @@ cd "$(dirname "$0")/../.."
 
 : "${CI_NAMESPACE:?CI_NAMESPACE must be set}"
 DEPLOY_ENV="${DEPLOY_ENV:-dev}"
+
+# Use the release archive's access point for both colours. Tenant jobs
+# continue to get the access point rooted at the namespace directory.
+browser_access_point() {
+  local id
+  # The image and Terraform workflows can finish in either order on the
+  # release that first introduces this access point. Stop before staging if
+  # Terraform fails or never creates it.
+  local deadline=$((SECONDS + 600))
+  while true; do
+    id="$(aws efs describe-access-points --file-system-id "$1" \
+      --query "AccessPoints[?RootDirectory.Path=='/browser-releases/$CI_NAMESPACE' && LifeCycleState=='available'].AccessPointId | [0]" --output text)"
+    if [[ "$id" == fsap-* ]]; then
+      echo "browser_ap=$id" >> "$GITHUB_OUTPUT"
+      return
+    fi
+    if (( SECONDS >= deadline )); then
+      echo "::error::no available browser archive access point for $CI_NAMESPACE" >&2
+      return 1
+    fi
+    sleep 10
+  done
+}
 
 case "$DEPLOY_ENV" in
 dev)
@@ -50,6 +73,7 @@ dev)
 
 	echo "fs=$ER_EFS_FS_ID" >>"$GITHUB_OUTPUT"
 	echo "ap=$ER_EFS_AP_ID" >>"$GITHUB_OUTPUT"
+	browser_access_point "$ER_EFS_FS_ID"
 	;;
 prod)
 	fs="$(aws efs describe-file-systems \
@@ -77,11 +101,26 @@ prod)
 		echo "::notice::no target group named er-prod-web — deploying with no TargetGroupBinding (the edge will 503 until envs/prod/edge.tf applies)"
 		tg=""
 	fi
+	# Listing by predicate returns None before Terraform creates the group.
+	# An AWS error must fail the step: treating it as absence would unbind
+	# an already serving listener on the next Helm upgrade.
+	customer_tg="$(aws elbv2 describe-target-groups \
+		--query "TargetGroups[?TargetGroupName=='er-prod-customer-api'].TargetGroupArn | [0]" --output text)"
+	if [ "$customer_tg" = "None" ]; then customer_tg=""; fi
+	browser_tg="$(aws elbv2 describe-target-groups --names er-prod-browser \
+		--query 'TargetGroups[0].TargetGroupArn' --output text)"
+	if [ -z "$browser_tg" ] || [ "$browser_tg" = "None" ]; then
+		echo "::error::the production browser target group is missing"
+		exit 1
+	fi
+	browser_access_point "$fs"
 	echo "fs=$fs ap=$ap tg=${tg:-none}"
 	{
 		echo "fs=$fs"
 		echo "ap=$ap"
 		echo "tg=$tg"
+		echo "customer_tg=$customer_tg"
+		echo "browser_tg=$browser_tg"
 	} >>"$GITHUB_OUTPUT"
 	;;
 *)

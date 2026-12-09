@@ -18,8 +18,8 @@ Reading the table:
 
 - **Store** is which database the entity lives in. `duckdb` means the lake,
   `postgres` the control plane. A statement is planned against its own store
-  only.
-- **Key** is the primary key, which is `id` for every entity by convention.
+  only. An `erweb.` relation describes the columns Rust uses from an existing Drizzle table.
+- **Key** is the primary key. Schema-managed entities use `id`. Web projections retain the physical table’s key.
 - **Natural key** is the upsert identity: a MERGE's `ON` clause must match it
   exactly (E015), and those columns are immutable (E005).
 - **History** marks entities with a jsonb row-image companion table, written by
@@ -30,7 +30,7 @@ statements is read or written only through the engine's own stage SQL, not
 through a typed query function.
 
 <!-- BEGIN GENERATED: entities-index -->
-**81 entities, 424 declared statements.**
+**93 entities, 476 declared statements.**
 
 | Entity | Relation | Store | Key | Natural key | History |
 |---|---|---|---|---|---|
@@ -45,6 +45,7 @@ through a typed query function.
 | `candidate_key` | `candidate_keys` | duckdb | `id` | `profile_run_id, key_columns` | — |
 | `column_profile` | `column_profiles` | duckdb | `id` | `profile_run_id, column_name` | — |
 | `compute_rate` | `compute_rates` | postgres | `id` | `resource_class, billing_period` | — |
+| `config_job_order` | `config_job_orders` | postgres | `id` | `job_id` | — |
 | `config_version` | `config_versions` | postgres | `id` | `dataset_id, version` | yes |
 | `connection` | `connections` | postgres | `id` | — | — |
 | `contact_submission` | `contact_submissions` | postgres | `id` | — | — |
@@ -54,6 +55,16 @@ through a typed query function.
 | `entity_event` | `entity_events` | duckdb | `id` | `run_id, entity_id, event_type, details_hash` | — |
 | `entity_link` | `entity_links` | postgres | `id` | `dataset_id, parent_entity_id, child_entity_id, kind` | yes |
 | `entity_membership` | `entity_membership` | duckdb | `id` | `source_system, source_record_id` | — |
+| `audit` | `erweb.audit` | postgres | `id` | — | — |
+| `identities` | `erweb.identities` | postgres | `id` | — | — |
+| `invites` | `erweb.invites` | postgres | `id` | — | — |
+| `org_ai_settings` | `erweb.org_ai_settings` | postgres | `org` | — | — |
+| `org_members` | `erweb.org_members` | postgres | `org, user_id` | — | — |
+| `orgs_registry` | `erweb.orgs_registry` | postgres | `org` | — | — |
+| `password_resets` | `erweb.password_resets` | postgres | `id` | — | — |
+| `sessions` | `erweb.sessions` | postgres | `id` | — | — |
+| `user_onboarding` | `erweb.user_onboarding` | postgres | `user_id, org, tour_kind` | — | — |
+| `users` | `erweb.users` | postgres | `id` | — | — |
 | `fixup` | `fixups` | postgres | `id` | `name` | — |
 | `golden_lineage` | `golden_lineage` | duckdb | `id` | `entity_id, attribute` | — |
 | `golden_override` | `golden_overrides` | duckdb | `id` | `entity_id, attribute` | — |
@@ -101,6 +112,7 @@ through a typed query function.
 | `schema_migration` | `schema_migrations` | postgres | `id` | — | — |
 | `scored_record` | `scored_records` | duckdb | `id` | `record_key, model_version, tf_snapshot_id` | — |
 | `sf_extract_cursor` | `sf_extract_cursors` | postgres | `id` | `dataset_id, source` | — |
+| `source_activation` | `source_activations` | postgres | `id` | `dataset_id, created_by, request_key_hash` | — |
 | `source_delivery_provenance` | `source_delivery_provenance` | postgres | `id` | `dataset_id, run_id` | — |
 | `staged_steward_action` | `staged_steward_actions` | postgres | `id` | — | — |
 | `statement_execution` | `statement_executions` | duckdb | `id` | `run_id, stage, seq` | — |
@@ -131,15 +143,26 @@ Declared statements per entity and operation:
 | `candidate_key` | 1 | 1 | 0 | 0 |
 | `column_profile` | 1 | 2 | 0 | 0 |
 | `compute_rate` | 1 | 1 | 0 | 0 |
-| `config_version` | 1 | 2 | 1 | 0 |
+| `config_job_order` | 1 | 1 | 1 | 0 |
+| `config_version` | 1 | 3 | 1 | 0 |
 | `connection` | 2 | 3 | 3 | 0 |
 | `contact_submission` | 1 | 2 | 5 | 1 |
-| `dataset` | 1 | 3 | 5 | 0 |
+| `dataset` | 1 | 4 | 5 | 0 |
 | `dataset_binding` | 1 | 4 | 3 | 0 |
 | `ddl_log` | 0 | 1 | 0 | 0 |
 | `entity_event` | 1 | 4 | 0 | 1 |
 | `entity_link` | 1 | 1 | 0 | 1 |
 | `entity_membership` | 0 | 10 | 1 | 1 |
+| `audit` | 1 | 0 | 0 | 0 |
+| `identities` | 1 | 2 | 1 | 1 |
+| `invites` | 0 | 6 | 1 | 0 |
+| `org_ai_settings` | 0 | 1 | 0 | 0 |
+| `org_members` | 1 | 2 | 1 | 1 |
+| `orgs_registry` | 0 | 1 | 0 | 0 |
+| `password_resets` | 1 | 1 | 1 | 0 |
+| `sessions` | 1 | 2 | 2 | 2 |
+| `user_onboarding` | 1 | 0 | 0 | 0 |
+| `users` | 2 | 4 | 2 | 0 |
 | `fixup` | 1 | 1 | 0 | 0 |
 | `golden_lineage` | 0 | 1 | 0 | 0 |
 | `golden_override` | 1 | 0 | 0 | 1 |
@@ -187,6 +210,7 @@ Declared statements per entity and operation:
 | `schema_migration` | 1 | 2 | 0 | 0 |
 | `scored_record` | 0 | 2 | 1 | 2 |
 | `sf_extract_cursor` | 1 | 1 | 0 | 0 |
+| `source_activation` | 1 | 5 | 2 | 0 |
 | `source_delivery_provenance` | 1 | 3 | 0 | 0 |
 | `staged_steward_action` | 1 | 1 | 1 | 0 |
 | `statement_execution` | 0 | 1 | 0 | 0 |

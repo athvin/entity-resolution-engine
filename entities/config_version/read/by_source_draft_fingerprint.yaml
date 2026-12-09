@@ -1,0 +1,8 @@
+kind: statement
+operation: read
+mode: full
+description: "Recover a previously accepted source draft in the same dataset."
+params:
+  - { name: dataset_id, type: varchar }
+  - { name: fingerprint, type: varchar }
+returns: entity

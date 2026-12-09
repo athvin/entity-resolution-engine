@@ -1,0 +1,9 @@
+kind: statement
+operation: update
+mode: partial
+description: "Change the role after the workspace and current roster have been checked."
+params:
+  - { name: role, type: varchar }
+  - { name: org, type: varchar }
+  - { name: user_id, type: varchar }
+returns: none

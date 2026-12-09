@@ -86,9 +86,8 @@ pub const NO_KEY: &str = "no model key reaches the server on this deployment";
 ///   `ER_ANTHROPIC_API_KEY` (and `ER_ANTHROPIC_BASE_URL`, for a deployment
 ///   that routes elsewhere). The chart fills the key from the same secret key
 ///   the web app reads, so the two never disagree about whether AI is
-///   available. An org's own key, forwarded for one request, is this variant
-///   too: an Anthropic key goes to the Anthropic API whatever the deployment
-///   runs on.
+///   available. An org's own key also uses this variant for its request.
+///   Anthropic keys go to the Anthropic API for either deployment provider.
 /// - **`bedrock`**: Claude on Amazon Bedrock in `AWS_REGION`, invoking the
 ///   inference profile `ER_AI_BEDROCK_MODEL` (default
 ///   [`crate::bedrock::DEFAULT_MODEL`]), signed by the process's own AWS

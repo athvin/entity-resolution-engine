@@ -6,6 +6,23 @@ SET state = 'dispatching', started_at = now(), updated_at = now(),
 WHERE id = (
   SELECT j.id FROM public.jobs j
   WHERE j.state = 'queued' AND (j.not_before IS NULL OR j.not_before <= now())
+    -- Delayed retries keep their place in a publication. A later publication
+    -- can proceed after failure. Required failures are settled by the dispatcher.
+    AND NOT EXISTS (
+      SELECT 1 FROM public.config_job_orders ordered
+      JOIN public.jobs predecessor ON predecessor.id = ordered.predecessor_job_id
+        AND predecessor.dataset_id = ordered.dataset_id AND predecessor.org_id = ordered.org_id
+      WHERE ordered.job_id = j.id AND ordered.org_id = j.org_id AND predecessor.state NOT IN ('succeeded', 'failed', 'canceled'))
+    -- Dispatch the old release's already-queued publications before the first
+    -- ordered publication. These jobs have no row in the new ordering table.
+    AND NOT EXISTS (
+      SELECT 1 FROM public.config_job_orders ordered
+      JOIN public.jobs legacy ON legacy.dataset_id = ordered.dataset_id AND legacy.org_id = ordered.org_id
+      WHERE ordered.job_id = j.id AND ordered.org_id = j.org_id AND ordered.predecessor_job_id IS NULL
+        AND legacy.id <> j.id AND legacy.kind IN ('train', 'run_all_full')
+        AND starts_with(legacy.idempotency_key, 'publish:' || ordered.dataset_id || ':')
+        AND legacy.state NOT IN ('succeeded', 'failed', 'canceled')
+        AND NOT EXISTS (SELECT 1 FROM public.config_job_orders known WHERE known.job_id = legacy.id))
     -- The writer lock, per DATASET (each dataset is its own lake). An
     -- org-level job (dataset_id IS NULL: provision, a pre-dataset row)
     -- conflicts with ANY active job of its org — it reconciles the org's

@@ -9,6 +9,7 @@
 //! Tokens and verifiers are secrets. Nothing here logs one, and the errors
 //! carry Salesforce's error CODE, never a token or a response body.
 
+use crate::pg::random_token;
 use base64::Engine as _;
 use sha2::{Digest, Sha256};
 
@@ -59,14 +60,6 @@ pub enum OAuthError {
     OrgMismatch,
     #[error("the destination is refused")]
     Refused(#[from] urlguard::UrlRejection),
-}
-
-/// A random URL-safe token of `bytes` bytes.
-fn random_token(bytes: usize) -> String {
-    use rand::Rng;
-    let mut buf = vec![0u8; bytes];
-    rand::rng().fill_bytes(&mut buf);
-    base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(buf)
 }
 
 /// A fresh `state` value and the SHA-256 the store keeps instead of it.

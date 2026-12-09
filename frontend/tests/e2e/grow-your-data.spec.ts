@@ -1,11 +1,13 @@
 import { expect, test, type Page } from "@playwright/test";
 
+import type { components } from "@/lib/api/schema";
+
 import { DS, openPasswordForm, snap } from "./helpers";
 
 /**
  * The M4 slice of the full-stack story: a threshold change published through
  * the studio runs its tier-A rebuild on the real engine; the wizard activates
- * a genuinely new source end to end (publish → upload → the queue's train,
+ * a genuinely new source end to end (accept the review and sample → the queue's train,
  * rebuild and import runs → duplicates); a segment exports real golden
  * records; and — only when a real ANTHROPIC_API_KEY is present — the
  * assistant answers over live data.
@@ -82,17 +84,21 @@ test("the studio publishes a threshold change and the tier-A rebuild succeeds", 
   await snap(page, "real-config-diff");
 });
 
-test("the wizard activates a new source and its file clusters", async ({ page, isMobile }) => {
+test("the wizard activates a new source and its file clusters", async ({
+  page: wizard,
+  context,
+  isMobile,
+}) => {
   test.skip(isMobile, "the wizard journey runs once");
   // Publish enqueues train + full rebuild before the import's own incremental
   // run — three real engine jobs back to back.
   test.setTimeout(900_000);
-  await loginAs(page, "admin@acme.dev");
-  await page.goto(`/${ORG}/${DS}/sources/new`);
+  await loginAs(wizard, "admin@acme.dev");
+  await wizard.goto(`/${ORG}/${DS}/sources/new`);
   // Two rows, one persona: the new source arrives carrying its own duplicate,
   // so the run must end with a fresh two-member group whatever else the
   // corpus holds.
-  await page.getByTestId("wizard-file").setInputFiles({
+  await wizard.getByTestId("wizard-file").setInputFiles({
     name: "erp_export.csv",
     mimeType: "text/csv",
     buffer: Buffer.from(
@@ -101,30 +107,52 @@ test("the wizard activates a new source and its file clusters", async ({ page, i
         "2,Ada,Lovelace,ada.lovelace@example.com,+14155550001,10 Main St,SF,CA,94103,1970-01-01,2026-01-02\n",
     ),
   });
-  await page.getByTestId("wizard-next").click(); // profile → map
-  await page.getByTestId("wizard-next").click(); // map → identity
+  await wizard.getByTestId("wizard-next").click(); // profile → map
+  await wizard.getByTestId("wizard-next").click(); // map → identity
   const sourceName = `erp${Date.now().toString(36).slice(-5)}`;
-  await page.getByTestId("wizard-name").fill(sourceName);
-  await page.getByTestId("wizard-next").click(); // identity → review
-  await page.getByTestId("wizard-activate-run").click();
-
-  // Draft → publish → upload land the browser on the import job's page while
-  // it queues behind the publish's train + rebuild.
-  await page.waitForURL(/\/runs\//, { timeout: 120_000 });
+  await wizard.getByTestId("wizard-name").fill(sourceName);
+  await wizard.getByTestId("wizard-next").click(); // identity → review
+  // The server commits before this response. Discard the tab and its session
+  // immediately so a browser callback cannot be responsible for scheduling.
+  const [accepted] = await Promise.all([
+    wizard.waitForResponse(
+      (r) => r.url().endsWith("/sources/activations") && r.request().method() === "POST",
+      { timeout: 120_000 },
+    ),
+    wizard.getByTestId("wizard-activate-run").click(),
+  ]);
+  expect(accepted.status()).toBe(202);
+  const receipt = (await accepted.json()) as components["schemas"]["SourceActivationReceipt"];
+  if (!receipt.train_job_id || !receipt.rebuild_job_id) {
+    throw new Error("A new source activation must include its training and rebuild job IDs.");
+  }
+  await wizard.close();
+  await context.clearCookies();
+  const page = await context.newPage();
+  await loginAs(page, "admin@acme.dev");
+  await page.goto(`/${ORG}/${DS}/sources`);
+  const source = page.getByTestId(`source-${sourceName}`);
+  await source.getByText("Activation status").click();
+  const sample = source.getByRole("link", { name: "Sample run" });
+  await expect(sample).toHaveAttribute("href", `/${ORG}/${DS}/runs/${receipt.sample_job_id}`);
+  await sample.click();
   await expect(page.getByTestId("job-detail")).toContainText("Incremental run");
   await snap(page, "real-wizard-import-queued");
 
-  await waitForQuietQueue(page, 780_000);
-
-  // The queue ran exactly the promised sequence, newest first, all green.
-  const jobs = (await (
-    await page.request.get(`/api/orgs/${ORG}/datasets/${DS}/jobs?limit=3`)
-  ).json()) as {
-    state: string;
-    kind: string;
-  }[];
-  expect(jobs.map((job) => job.kind)).toEqual(["run_all_incremental", "run_all_full", "train"]);
-  expect(jobs.every((job) => job.state === "succeeded")).toBe(true);
+  // Another publication may add its own work while the browser is closed.
+  // Follow the three jobs Rust actually accepted for this sample.
+  const jobs = [
+    [receipt.train_job_id, "train"],
+    [receipt.rebuild_job_id, "run_all_full"],
+    [receipt.sample_job_id, "run_all_incremental"],
+  ] as const;
+  await expect(async () => {
+    for (const [id, kind] of jobs) {
+      const response = await page.request.get(`/api/orgs/${ORG}/datasets/${DS}/jobs/${id}`);
+      expect(response.ok()).toBe(true);
+      expect(await response.json()).toMatchObject({ id, kind, state: "succeeded" });
+    }
+  }).toPass({ timeout: 780_000, intervals: [3_000] });
 
   // The import job's page now offers the results CTA; follow it to the groups.
   await page.reload();
@@ -148,7 +176,7 @@ test("the wizard activates a new source and its file clusters", async ({ page, i
       await page.request.get(`/api/orgs/${ORG}/datasets/${DS}/duplicates?${params.toString()}`)
     ).json()) as { items: { members: string[] }[]; next_cursor: string | null };
     found = groups.items.some((group) =>
-      group.members.some((member) => member.startsWith(`${sourceName}:`)),
+      ["1", "2"].every((id) => group.members.includes(`${sourceName}:${id}`)),
     );
     if (!groups.next_cursor) break;
     cursor = groups.next_cursor;

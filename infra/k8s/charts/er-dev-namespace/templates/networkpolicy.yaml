@@ -34,10 +34,8 @@ spec:
 # are off by default and are meant to be turned on together — the failure was
 # waiting at the end of task 1.4, not in any diff.
 #
-# Selecting the merged pod does NOT expose the control plane, and that is the
-# port list's doing rather than the selector's: the rule admits one port, the
-# BFF's, and er-server's 8000 is not in it. §4.1's "er-api is on no load
-# balancer in any environment" therefore still holds for the whole pod.
+# The API and BFF share a pod. Name each permitted public port explicitly so
+# the private control-plane listener on 8000 stays namespace-local.
 #
 # COLOUR-AGNOSTIC ON PURPOSE. `web-api` is two Deployments now, one per colour,
 # and both carry this label — so the hole admits whichever colour is live
@@ -64,4 +62,12 @@ spec:
       ports:
         - protocol: TCP
           port: {{ .Values.webIngressFromVpc.port }}
+        {{- if .Values.webIngressFromVpc.customerApi }}
+        - protocol: TCP
+          port: 8001
+        {{- end }}
+        {{- if .Values.webIngressFromVpc.browserApp }}
+        - protocol: TCP
+          port: 8002
+        {{- end }}
 {{- end }}

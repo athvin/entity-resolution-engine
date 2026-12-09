@@ -1,0 +1,321 @@
+//! Cookie-authenticated application routes. Only the explicitly mounted
+//! operations share the same origin as the static workspace UI.
+
+use std::path::{Path as FilePath, PathBuf};
+
+use axum::extract::{Extension, Path, Request, State};
+use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
+use axum::middleware::{Next, from_fn};
+use axum::response::{Html, IntoResponse, Redirect, Response};
+use axum::routing::{get, post};
+use axum::{Json, Router, body::Bytes};
+use serde_json::{Value, json};
+use tower_http::services::ServeDir;
+
+use crate::web_session::{self, BrowserIdentity, Refusal, signed_out};
+use crate::{AppState, Principal, pg};
+
+/// Deployment-specific browser settings. The static build is identical across environments.
+#[derive(Clone)]
+pub struct BrowserConfig {
+    /// Shared release assets, mounted read-only on a serving pod.
+    pub asset_dir: Option<PathBuf>,
+    /// Canonical web origin used to verify browser writes.
+    pub origin: String,
+    /// Allow the session cookie to be cleared over HTTP in local development.
+    pub insecure_cookies: bool,
+    /// Offer workspace tours to signed-in users.
+    pub tours: bool,
+    /// Include the test-fixture tour in ephemeral environments.
+    pub fixture_tours: bool,
+}
+
+#[derive(Clone)]
+struct Workspace {
+    index: Bytes,
+    config: BrowserConfig,
+}
+
+/// Open the generated shell at startup so an incomplete release cannot become ready.
+///
+/// # Errors
+/// Returns the filesystem error if the generated index cannot be read.
+pub fn app(state: AppState, dir: &FilePath, config: BrowserConfig) -> std::io::Result<Router> {
+    let index = std::fs::read(dir.join("index.html"))?.into();
+    let assets = ServeDir::new(
+        config
+            .asset_dir
+            .clone()
+            .unwrap_or_else(|| dir.join("assets")),
+    )
+    .append_index_html_on_directories(false)
+    .precompressed_br()
+    .precompressed_gzip();
+    let routes = Router::new()
+        .route("/healthz", get(crate::healthz))
+        .route("/readyz", get(crate::readyz))
+        .route("/{org}/settings/usage", get(page))
+        .route("/app-api/auth/session", get(session))
+        .route("/app-api/auth/logout", post(logout))
+        .route("/app-api/orgs/{org}/browser-context", get(context))
+        .route("/app-api/orgs/{org}/record-usage", get(usage))
+        .route("/app-api/orgs/{org}/datasets", get(datasets))
+        .route("/app-api/orgs/{org}/datasets/{ds}/metrics", get(metrics))
+        .route(
+            "/app-api/orgs/{org}/datasets/{ds}/config",
+            get(active_config),
+        )
+        .nest_service("/app-assets/assets", assets)
+        .layer(Extension(Workspace { index, config }))
+        .layer(from_fn(browser_headers))
+        .with_state(state);
+    Ok(crate::trace_routes(routes))
+}
+
+async fn browser_headers(request: Request, next: Next) -> Response {
+    let asset = request.uri().path().starts_with("/app-assets/assets/");
+    let mut response = next.run(request).await;
+    let cache = if asset && response.status().is_success() {
+        "public, max-age=31536000, immutable"
+    } else {
+        "no-store"
+    };
+    for (name, value) in [
+        ("cache-control", cache),
+        ("x-content-type-options", "nosniff"),
+        ("x-frame-options", "DENY"),
+        (
+            "strict-transport-security",
+            "max-age=63072000; includeSubDomains",
+        ),
+        (
+            "permissions-policy",
+            "camera=(), microphone=(), geolocation=()",
+        ),
+        ("referrer-policy", "strict-origin-when-cross-origin"),
+        (
+            "content-security-policy",
+            "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; frame-src 'none'; frame-ancestors 'none'; object-src 'none'; base-uri 'self'; form-action 'self'",
+        ),
+    ] {
+        response
+            .headers_mut()
+            .insert(name, HeaderValue::from_static(value));
+    }
+    response
+}
+
+fn session_hash(headers: &HeaderMap) -> Result<String, Refusal> {
+    headers
+        .get_all(header::COOKIE)
+        .iter()
+        .filter_map(|h| h.to_str().ok())
+        .flat_map(|line| line.split(';'))
+        .filter_map(|pair| pair.trim().split_once('='))
+        .find(|(name, value)| *name == "er_session" && !value.is_empty())
+        .map(|(_, token)| pg::hash_secret(token))
+        .ok_or_else(signed_out)
+}
+
+async fn identity(state: &AppState, headers: &HeaderMap) -> Result<BrowserIdentity, Refusal> {
+    web_session::read_identity(state, &session_hash(headers)?).await
+}
+
+fn not_found() -> Refusal {
+    Refusal(StatusCode::NOT_FOUND, "not_found", "not found".into())
+}
+
+impl BrowserIdentity {
+    fn acting_org(&self) -> Option<&str> {
+        self.actor
+            .acting_org
+            .as_deref()
+            .filter(|_| self.actor.super_admin)
+    }
+
+    fn tenant_principal(&self, org: &str, headers: &HeaderMap) -> Result<Principal, Refusal> {
+        if !crate::valid_org_name(org) {
+            return Err(not_found());
+        }
+        let member = self
+            .grants
+            .iter()
+            .find(|g| g.org == org)
+            .map(|g| g.role.as_str());
+        let role = web_session::tenant_role(&self.actor, member, org)?;
+        Ok(Principal {
+            actor: format!("user:{}", self.actor.email),
+            org: Some(org.to_owned()),
+            role,
+            trace_context: crate::forwarded_traceparent_header(headers),
+        })
+    }
+}
+
+async fn session(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<Json<Value>, Refusal> {
+    Ok(Json(identity(&state, &headers).await?.public_context()))
+}
+
+async fn logout(
+    State(state): State<AppState>,
+    Extension(web): Extension<Workspace>,
+    headers: HeaderMap,
+) -> Result<Response, Refusal> {
+    if headers.get(header::ORIGIN).and_then(|h| h.to_str().ok()) != Some(web.config.origin.as_str())
+    {
+        return Err(Refusal(
+            StatusCode::FORBIDDEN,
+            "forbidden",
+            "a same-origin request is required".into(),
+        ));
+    }
+    let hash = session_hash(&headers)?;
+    web_session::revoke(&state, &hash).await?;
+    let cookie = if web.config.insecure_cookies {
+        "er_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0"
+    } else {
+        "er_session=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0"
+    };
+    Ok(([(header::SET_COOKIE, cookie)], Json(json!({"ok": true}))).into_response())
+}
+
+async fn page(
+    State(state): State<AppState>,
+    Extension(web): Extension<Workspace>,
+    Path(org): Path<String>,
+    headers: HeaderMap,
+) -> Result<Response, Refusal> {
+    if !crate::valid_org_name(&org) {
+        return Err(not_found());
+    }
+    let Ok(hash) = session_hash(&headers) else {
+        return Ok(
+            Redirect::temporary(&format!("/login?next=%2F{org}%2Fsettings%2Fusage"))
+                .into_response(),
+        );
+    };
+    let actor = match web_session::read_identity(&state, &hash).await {
+        Ok(actor) => actor,
+        Err(error) if error.0 == StatusCode::UNAUTHORIZED => {
+            return Ok(Redirect::temporary(&format!("/login?next=%2F{org}")).into_response());
+        }
+        Err(error) => return Err(error),
+    };
+    if let Some(acting_org) = actor.acting_org()
+        && acting_org != org
+        && crate::valid_org_name(acting_org)
+    {
+        return Ok(Redirect::temporary(&format!("/{acting_org}")).into_response());
+    }
+    actor.tenant_principal(&org, &headers)?;
+    Ok(Html(web.index).into_response())
+}
+
+async fn context(
+    State(state): State<AppState>,
+    Extension(web): Extension<Workspace>,
+    Path(org): Path<String>,
+    headers: HeaderMap,
+) -> Result<Json<Value>, Refusal> {
+    let actor = identity(&state, &headers).await?;
+    actor.tenant_principal(&org, &headers)?;
+    let mut context = actor.public_context();
+    context["tours"] = json!({ "enabled": web.config.tours, "fixtures": web.config.fixture_tours });
+    Ok(Json(context))
+}
+
+// Preserve the JSON error contract expected by the application. Internal storage
+// errors can contain connection details and are represented by their class.
+fn browser_read(response: Response) -> Result<Response, Refusal> {
+    let status = response.status();
+    if status.is_success() {
+        return Ok(response);
+    }
+    let (code, msg) = match status {
+        StatusCode::NOT_FOUND => return Err(not_found()),
+        StatusCode::FORBIDDEN => ("forbidden", "access denied"),
+        StatusCode::SERVICE_UNAVAILABLE => ("lake_unavailable", "the lake is unavailable"),
+        StatusCode::CONFLICT => ("dataset_not_active", "the dataset is not active"),
+        _ => {
+            return Err(Refusal(
+                StatusCode::BAD_GATEWAY,
+                "internal",
+                "the read could not be completed".into(),
+            ));
+        }
+    };
+    Err(Refusal(status, code, msg.into()))
+}
+
+async fn usage(
+    state: State<AppState>,
+    path: Path<String>,
+    headers: HeaderMap,
+) -> Result<Response, Refusal> {
+    let principal = identity(&state, &headers)
+        .await?
+        .tenant_principal(&path, &headers)?;
+    browser_read(
+        crate::org_usage(principal, state, path)
+            .await
+            .into_response(),
+    )
+}
+
+async fn datasets(
+    state: State<AppState>,
+    path: Path<String>,
+    headers: HeaderMap,
+) -> Result<Response, Refusal> {
+    let principal = identity(&state, &headers)
+        .await?
+        .tenant_principal(&path, &headers)?;
+    browser_read(
+        crate::list_datasets_route(principal, state, path)
+            .await
+            .into_response(),
+    )
+}
+
+async fn dataset_principal(
+    state: &AppState,
+    (org, ds): &(String, String),
+    headers: &HeaderMap,
+) -> Result<Principal, Refusal> {
+    let principal = identity(state, headers)
+        .await?
+        .tenant_principal(org, headers)?;
+    if !crate::valid_org_name(ds) {
+        return Err(not_found());
+    }
+    Ok(principal)
+}
+
+async fn metrics(
+    state: State<AppState>,
+    path: Path<(String, String)>,
+    headers: HeaderMap,
+) -> Result<Response, Refusal> {
+    let principal = dataset_principal(&state, &path, &headers).await?;
+    browser_read(
+        crate::org_metrics(principal, state, path)
+            .await
+            .into_response(),
+    )
+}
+
+async fn active_config(
+    state: State<AppState>,
+    path: Path<(String, String)>,
+    headers: HeaderMap,
+) -> Result<Response, Refusal> {
+    let principal = dataset_principal(&state, &path, &headers).await?;
+    browser_read(
+        crate::active_config(principal, state, path)
+            .await
+            .into_response(),
+    )
+}

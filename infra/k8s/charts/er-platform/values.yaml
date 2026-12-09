@@ -50,6 +50,7 @@ externalSecrets:
 efs:
   fileSystemId: "" # fs-…       (required to install; the PV cannot mount without it)
   accessPointId: "" # fsap-…    (posix user 1001:1001 — the er uid in Dockerfile.api)
+  browserAssetsAccessPointId: "" # separate release archive shared only by web colours
   mountPath: /srv/er
   # The kind profile: a node-local directory instead of EFS. When set, the PV
   # is a hostPath under the kind node's extraMount and the fs/accessPoint ids
@@ -178,11 +179,17 @@ costRoll:
 # what keeps the single-colour default working.
 color:
   active: blue
+  # Enable the customer listener separately on each colour so staging it
+  # does not restart the pod serving the previous release.
   blue:
+    customerApi: false
+    browserApp: false
     replicas: 1
     api: { tag: "", digest: "" }
     web: { tag: "", digest: "" }
   green:
+    customerApi: false
+    browserApp: false
     replicas: 0
     api: { tag: "", digest: "" }
     web: { tag: "", digest: "" }
@@ -398,6 +405,8 @@ ingress:
 # says why). This is the ONLY prod edge: `ingress` above stays off there.
 edge:
   targetGroupArn: ""
+  customerTargetGroupArn: ""
+  browserTargetGroupArn: ""
   # Temporary deploy-controlled overlap AFTER preview smoke; normal releases
   # select one colour. Neither workload labels nor pod templates change.
   overlap: false

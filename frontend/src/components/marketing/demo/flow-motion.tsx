@@ -70,15 +70,36 @@ export function useFlowMotion(host: RefObject<HTMLElement | null>, paused: boole
     const build = () => {
       clear();
       if (!preference.matches) {
-        root.querySelectorAll<SVGPathElement>("[data-flow-path]").forEach((path) => {
-          const length = path.getTotalLength();
-          const start = Number(path.dataset.start ?? 0);
-          const travel = Number(path.dataset.travel ?? 0.22);
+        const paths = Array.from(
+          root.querySelectorAll<SVGPathElement>("[data-flow-path]"),
+          (path) => ({
+            path,
+            length: path.getTotalLength(),
+          }),
+        );
+        const streamLength = Math.max(
+          1,
+          ...paths
+            .filter(({ path }) => path.hasAttribute("data-stream-phase"))
+            .map(({ length }) => length),
+        );
+        paths.forEach(({ path, length }) => {
+          const windowStart = Number(path.dataset.start ?? 0);
+          const windowLength = Number(path.dataset.travel ?? 0.22);
+          const phase = path.dataset.streamPhase;
+          // Ingress paths share a tail. Shorter approaches leave later so
+          // records travel the shared wire at one speed, evenly interleaved.
+          const travel =
+            phase === undefined ? windowLength : windowLength * (length / streamLength);
+          const start = windowStart + (windowLength - travel);
           const count = Number(path.dataset.count ?? 2);
           const duration = Number(path.dataset.duration ?? 8000);
           const originX = Number(path.dataset.originX ?? 0);
           const originY = Number(path.dataset.originY ?? 0);
-          const key = `${path.getAttribute("d") ?? ""}|${String(start)}|${String(travel)}|${String(duration)}`;
+          const key =
+            phase !== undefined
+              ? "ingress"
+              : `${path.getAttribute("d") ?? ""}|${String(start)}|${String(travel)}|${String(duration)}`;
           let group = groups.get(key);
           if (!group) {
             group = { animations: [], visible: new Set() };
@@ -130,7 +151,10 @@ export function useFlowMotion(host: RefObject<HTMLElement | null>, paused: boole
               iterations: path.dataset.once === "true" ? 1 : Infinity,
               easing: "linear",
               fill: "both",
-              delay: path.dataset.once === "true" ? batch * 140 : -(duration / count) * batch,
+              delay:
+                path.dataset.once === "true"
+                  ? batch * 140
+                  : -(duration / count) * (batch + Number(phase ?? 0)),
             });
             animation.currentTime = clocks.current.get(key) ?? elapsed.current;
             group.animations.push(animation);
@@ -183,6 +207,7 @@ export function FlowPath({
   viewBox,
   clip,
   start = 0,
+  streamPhase,
   travel = 0.22,
   active = true,
   kind,
@@ -203,6 +228,8 @@ export function FlowPath({
   viewBox?: string;
   clip?: { x: number; y: number; width: number; height: number };
   start?: number;
+  /** Position within one batch of sources that share an outgoing wire. */
+  streamPhase?: number | undefined;
   travel?: number;
   active?: boolean;
   kind?: RecordState | undefined;
@@ -218,15 +245,17 @@ export function FlowPath({
   inspect?: (kind: RecordState) => void;
   hover?: (held: boolean) => void;
 }) {
+  const hasPackets = active && count > 0;
   const geometry = (
     <>
       {wire && <path d={d} className="dz-flow-wire" />}
-      {active && (
+      {hasPackets && (
         <path
           d={d + passage}
           data-flow-path
           data-flow-html={html || undefined}
           data-start={start}
+          data-stream-phase={streamPhase}
           data-travel={travel}
           data-count={count}
           data-duration={duration}
@@ -311,7 +340,7 @@ export function FlowPath({
         <svg viewBox={viewBox} aria-hidden="true">
           {geometry}
         </svg>
-        {active && (
+        {hasPackets && (
           <>
             <span className="dz-flow-visibility" aria-hidden="true" />
             <div
@@ -333,7 +362,7 @@ export function FlowPath({
   return (
     <g className="dz-flow-link" data-active={active} data-kind={kind} data-source={source}>
       {geometry}
-      {active && (
+      {hasPackets && (
         <foreignObject
           x={clip?.x ?? 0}
           y={clip?.y ?? 0}

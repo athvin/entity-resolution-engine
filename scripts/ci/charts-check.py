@@ -122,6 +122,11 @@ def main() -> int:
             # environment that needs them is live.
             "--set",
             "edge.targetGroupArn=arn:aws:elasticloadbalancing:us-east-2:0:targetgroup/t/0",
+            "--set", "edge.customerTargetGroupArn=arn:customer",
+            "--set", "edge.browserTargetGroupArn=arn:browser",
+            "--set", "color.blue.customerApi=true",
+            "--set", "color.blue.browserApp=true",
+            "--set", "efs.browserAssetsAccessPointId=fsap-browser",
         ]
     )
     namespace_chart = render(
@@ -136,6 +141,8 @@ def main() -> int:
             # and the two flags are meant to be flipped together.
             "--set",
             "webIngressFromVpc.enabled=true",
+            "--set", "webIngressFromVpc.customerApi=true",
+            "--set", "webIngressFromVpc.browserApp=true",
         ]
     )
 
@@ -224,6 +231,8 @@ def main() -> int:
         }
         api_ports = {port["port"] for port in api["spec"]["ports"]}
         print(f"  allow-alb-to-web opens {sorted(open_ports)}; er-api is on {sorted(api_ports)}")
+        if open_ports != {3000, 8001, 8002}:
+            problems.append(f"expected web, customer and browser ports, got {open_ports}")
         exposed = open_ports & api_ports
         if exposed:
             problems.append(
@@ -233,33 +242,18 @@ def main() -> int:
                 f"that true"
             )
 
-    # (3b) the TargetGroupBinding must reference the dedicated er-web-edge Service, by
-    # name and port. Binding a preview Service would health-check the colour
-    # not serving; a port the Service does not carry registers targets that
-    # never go healthy, which is the edge-stuck-at-503 failure #556 exists to
-    # close. Rendered on (above) precisely so this is checked here rather than
-    # against a live cluster.
-    tgb = next((d for d in platform if d.get("kind") == "TargetGroupBinding"), None)
-    web = next((s for s in services if s["metadata"]["name"] == "er-web-edge"), None)
-    if tgb is None or web is None:
-        problems.append(
-            "expected a TargetGroupBinding and a Service/er-web-edge to check the "
-            "edge binding against; one is missing, so this check examined nothing"
-        )
-    else:
-        ref = tgb["spec"]["serviceRef"]
-        web_ports = {port["port"] for port in web["spec"]["ports"]}
-        if ref["name"] != "er-web-edge":
-            problems.append(
-                f"TargetGroupBinding binds Service/{ref['name']}, not er-web-edge — "
-                f"the edge Service stages registration before removing old targets"
-            )
-        if ref["port"] not in web_ports:
-            problems.append(
-                f"TargetGroupBinding port {ref['port']} is not one of er-web-edge's "
-                f"ports {sorted(web_ports)} — targets would never health-check"
-            )
-        print(f"  TargetGroupBinding -> Service/{ref['name']}:{ref['port']}")
+    # Each target group must bind the Service that stages ALB registration.
+    bindings = {d["metadata"]["name"]: d["spec"] for d in platform if d["kind"] == "TargetGroupBinding"}
+    by_name = {s["metadata"]["name"]: s["spec"] for s in services}
+    for name, port, target in (("er-web", 3000, "http"), ("er-customer-api", 8001, "customer-api"),
+                               ("er-browser", 8002, "browser-app")):
+        edge_name = name + "-edge"
+        ref = bindings.get(name, {}).get("serviceRef")
+        ports = {(p["port"], p["targetPort"]) for p in by_name.get(edge_name, {}).get("ports", [])}
+        if ref != {"name": edge_name, "port": port} or ports != {(port, target)}:
+            problems.append(f"TargetGroupBinding/{name} must bind Service/{edge_name}:{port}")
+        else:
+            print(f"  TargetGroupBinding/{name} -> Service/{edge_name}:{port}")
 
     # (4) the live pair and the preview pair must select DIFFERENT colours
     #
@@ -414,23 +408,88 @@ def main() -> int:
     for active in ("blue", "green"):
         args = ["er-platform", REPO_CHART, "--namespace", NAMESPACE,
                 "--set", "efs.fileSystemId=fs-0", "--set", "efs.accessPointId=fsap-0",
-                "--set", "edge.targetGroupArn=arn:test", "--set", f"color.active={active}"]
+                "--set", "edge.targetGroupArn=arn:test", "--set", "edge.customerTargetGroupArn=arn:customer",
+                "--set", "edge.browserTargetGroupArn=arn:browser",
+                "--set", f"color.active={active}"]
         normal = render(args)
         overlap = render([*args, "--set", "edge.overlap=true"])
         normal_deploys = {d["metadata"]["name"]: d["spec"] for d in normal if d["kind"] == "Deployment"}
         overlap_deploys = {d["metadata"]["name"]: d["spec"] for d in overlap if d["kind"] == "Deployment"}
         if normal_deploys != overlap_deploys:
             problems.append("edge overlap must not change any Deployment spec")
+        # First rollout of the Rust customer listener: only the inactive
+        # pod may change. Both Services must use that listener's named port.
+        inactive = "green" if active == "blue" else "blue"
+        staged = render([*args, "--set", f"color.{inactive}.customerApi=true"])
+        deployments = {d["metadata"]["name"]: d["spec"] for d in staged if d["kind"] == "Deployment"}
+        if deployments[f"web-api-{active}"] != normal_deploys[f"web-api-{active}"]:
+            problems.append("enabling the preview customer API would restart the live colour")
+        containers = deployments[f"web-api-{inactive}"]["template"]["spec"]["containers"]
+        server = next(c for c in containers if c["name"] == "er-server")
+        ports = {p["name"]: p["containerPort"] for p in server["ports"]}
+        env = {e["name"]: e for e in server["env"]}
+        if ports.get("customer-api") != 8001 or env.get("ER_CUSTOMER_API_ADDR", {}).get("value") != "0.0.0.0:8001":
+            problems.append("the customer Service needs the public Rust listener on port 8001")
+        services = {d["metadata"]["name"]: d["spec"] for d in staged if d["kind"] == "Service"}
+        for name, colour in (("er-customer-api", active), ("er-customer-api-preview", inactive)):
+            spec = services.get(name, {})
+            if (spec.get("type") != "ClusterIP" or spec.get("selector", {}).get(COLOR) != colour or
+                    spec.get("ports") != [{"name": "customer-api", "port": 8001, "targetPort": "customer-api"}]):
+                problems.append(f"{name} must select the customer port on {colour}")
+        workspace = render([*args, "--set", f"color.{inactive}.browserApp=true",
+                            "--set", "efs.browserAssetsAccessPointId=fsap-browser-test"])
+        workspace_deploys = {d["metadata"]["name"]: d["spec"] for d in workspace if d["kind"] == "Deployment"}
+        if workspace_deploys[f"web-api-{active}"] != normal_deploys[f"web-api-{active}"]:
+            problems.append("staging the workspace listener must preserve the live Deployment")
+        pod = workspace_deploys[f"web-api-{inactive}"]["template"]["spec"]
+        api = next(c for c in pod["containers"] if c["name"] == "er-server")
+        web = next(c for c in pod["containers"] if c["name"] == "er-web")
+        stager = next((c for c in pod.get("initContainers", []) if c["name"] == "workspace-assets"), {})
+        if stager.get("image") != web["image"] or stager.get("command", [])[:1] != ["/bin/cp"]:
+            problems.append("workspace assets must come from the target colour's compiled web build")
+        if not any(m.get("name") == "workspace-assets" and m.get("readOnly") for m in api["volumeMounts"]):
+            problems.append("the Rust workspace listener must have a read-only asset mount")
+        browser_env = [v["name"] for v in api["env"]]
+        if len(set(browser_env)) != len(browser_env) or next(
+            (v.get("value") for v in api["env"] if v["name"] == "ER_BROWSER_ORIGIN"), None
+        ) != "http://er-browser:8002":
+            problems.append("a private preview needs its own browser origin and unique environment keys")
+        publisher = next((c for c in pod.get("initContainers", []) if c["name"] == "publish-workspace-assets"), {})
+        if (publisher.get("image") != api["image"] or
+                publisher.get("command") != ["er-server", "publish-workspace-assets", "/workspace/assets", "/archive"]):
+            problems.append("the inactive Rust release must publish its assets before serving")
+        for container in pod["initContainers"] + pod["containers"]:
+            archive = [m for m in container.get("volumeMounts", []) if m["name"] == "browser-archive"]
+            if container["name"] in ("publish-workspace-assets", "er-server"):
+                if (len(archive) != 1 or archive[0]["mountPath"] != "/archive" or
+                        bool(archive[0].get("readOnly")) != (container["name"] == "er-server")):
+                    problems.append("only the release publisher may write the browser archive")
+            elif archive:
+                problems.append(f"{container['name']} unexpectedly mounts the release archive")
+        archive_pv = next((d["spec"] for d in workspace if d["kind"] == "PersistentVolume" and
+                           d["metadata"]["name"] == f"er-browser-assets-{NAMESPACE}"), {})
+        claim = next((d["spec"] for d in workspace if d["kind"] == "PersistentVolumeClaim" and
+                      d["metadata"]["name"] == "er-browser-assets"), {})
+        if (archive_pv.get("csi", {}).get("volumeHandle") != "fs-0::fsap-browser-test" or
+                archive_pv.get("claimRef", {}).get("name") != "er-browser-assets" or
+                claim.get("volumeName") != f"er-browser-assets-{NAMESPACE}"):
+            problems.append("browser assets must bind to their dedicated EFS access point")
+        for name, colour in (("er-browser", active), ("er-browser-preview", inactive)):
+            spec = next((d["spec"] for d in workspace if d["kind"] == "Service" and d["metadata"]["name"] == name), {})
+            if (spec.get("type") != "ClusterIP" or spec.get("selector", {}).get(COLOR) != colour or
+                    spec.get("ports") != [{"name": "browser-app", "port": 8002, "targetPort": "browser-app"}]):
+                problems.append(f"{name} must select only the workspace listener on {colour}")
         for docs, expected_edge in ((normal, {active}), (overlap, {"blue", "green"})):
             ss = {d["metadata"]["name"]: d for d in docs if d["kind"] == "Service"}
             for name in ("er-web", "er-api"):
                 if ss[name]["spec"]["selector"].get(COLOR) != active:
                     problems.append(f"{name}: overlap erased the canonical active colour")
-            edge = ss["er-web-edge"]["spec"]
-            hits = {labels[COLOR] for _, labels in pod_templates(docs)
-                    if matches(edge["selector"], labels)}
-            if hits != expected_edge or [p["port"] for p in edge["ports"]] != [3000]:
-                problems.append(f"edge overlap: expected web-only {expected_edge}, got {hits}")
+            for name, port in (("er-web-edge", 3000), ("er-customer-api-edge", 8001), ("er-browser-edge", 8002)):
+                edge = ss[name]["spec"]
+                hits = {labels[COLOR] for _, labels in pod_templates(docs)
+                        if matches(edge["selector"], labels)}
+                if hits != expected_edge or [p["port"] for p in edge["ports"]] != [port]:
+                    problems.append(f"{name}: expected port {port} on {expected_edge}, got {hits}")
 
     # ---- 6. the app's public origin, per profile (#1397)
     #
@@ -476,7 +535,7 @@ def main() -> int:
             print(f"  - {problem}", file=sys.stderr)
         return 1
 
-    print("\ncharts-check passed: every selector resolves, the edge hole is web-only, "
+    print("\ncharts-check passed: every selector resolves, the private API port stays internal, "
           "and no pre-install hook needs a release-managed ServiceAccount.")
     return 0
 

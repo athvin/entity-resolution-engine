@@ -61,27 +61,29 @@ Distinct `resource "aws_*"` blocks across `infra/terraform/`, by count:
   37  aws_iam_role_policy
   30  aws_iam_role
   15  aws_eks_pod_identity_association
-  13  aws_cloudwatch_metric_alarm
+  14  aws_cloudwatch_metric_alarm
   10  aws_s3_bucket
   10  aws_s3_bucket_public_access_block
    8  aws_iam_role_policy_attachment
    8  aws_s3_bucket_server_side_encryption_configuration
    7  aws_secretsmanager_secret
    7  aws_secretsmanager_secret_version
+   6  aws_lb_listener_rule
    6  aws_s3_bucket_lifecycle_configuration
    6  aws_s3_bucket_policy
+   5  aws_vpc_security_group_ingress_rule
    4  aws_cloudwatch_log_group
    4  aws_eks_addon
    4  aws_kms_alias
    4  aws_kms_key
-   4  aws_lb_listener_rule
    4  aws_s3_bucket_versioning
    4  aws_security_group
    4  aws_ssoadmin_account_assignment
    4  aws_ssoadmin_permission_set
    3  aws_eks_access_entry
+   3  aws_lb_target_group
    3  aws_ssoadmin_managed_policy_attachment
-   3  aws_vpc_security_group_ingress_rule
+   3  aws_vpc_security_group_egress_rule
    2  aws_acm_certificate
    2  aws_acm_certificate_validation
    2  aws_budgets_budget
@@ -89,6 +91,7 @@ Distinct `resource "aws_*"` blocks across `infra/terraform/`, by count:
    2  aws_db_subnet_group
    2  aws_ecr_lifecycle_policy
    2  aws_ecr_repository
+   2  aws_efs_access_point
    2  aws_eks_access_policy_association
    2  aws_identitystore_group
    2  aws_identitystore_group_membership
@@ -113,7 +116,6 @@ Distinct `resource "aws_*"` blocks across `infra/terraform/`, by count:
    1  aws_config_configuration_recorder
    1  aws_config_configuration_recorder_status
    1  aws_config_delivery_channel
-   1  aws_efs_access_point
    1  aws_efs_backup_policy
    1  aws_efs_file_system
    1  aws_efs_mount_target
@@ -130,7 +132,6 @@ Distinct `resource "aws_*"` blocks across `infra/terraform/`, by count:
    1  aws_internet_gateway
    1  aws_lb
    1  aws_lb_listener_certificate
-   1  aws_lb_target_group
    1  aws_nat_gateway
    1  aws_organizations_account
    1  aws_organizations_organization
@@ -144,7 +145,6 @@ Distinct `resource "aws_*"` blocks across `infra/terraform/`, by count:
    1  aws_sqs_queue_policy
    1  aws_vpc
    1  aws_vpc_endpoint
-   1  aws_vpc_security_group_egress_rule
    1  aws_wafv2_web_acl
    1  aws_wafv2_web_acl_association
 ```
@@ -171,7 +171,7 @@ drops off this list on the next regeneration, so an absence here cannot rot.
 
 | Resource type | Declared |
 |---|---|
-| `aws_cloudwatch_metric_alarm` | 13 |
+| `aws_cloudwatch_metric_alarm` | 14 |
 | `aws_sns_topic` | 2 |
 | `aws_sns_topic_subscription` | 2 |
 | `aws_cloudwatch_dashboard` | 2 |

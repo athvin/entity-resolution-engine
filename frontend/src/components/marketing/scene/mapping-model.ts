@@ -9,9 +9,8 @@
  * - **The attributes are the account type's own** (`ACCOUNT_CANONICAL_ATTRIBUTES`,
  *   labelled as the app labels them), and every one must be mapped before a
  *   source can be created, as the new-source wizard requires.
- * - **A dropped file starts where the wizard starts it**: its header hints
- *   (`suggestMapping`, `suggestIdColumn`) fill what they recognise. They
- *   recognise nothing in accounts.csv, and every attribute in contacts.csv.
+ * - **A dropped file opens with its prerecorded proposal.** The Accounts
+ *   example starts empty. The Contacts example has all seven attributes.
  * - **An attribute takes one column, and a column feeds one attribute**, the
  *   shape of a source's `columns:` block and the rule the analysis enforces on
  *   the model's answer. A second column dropped on a taken attribute is caught
@@ -45,9 +44,7 @@ import { ACCOUNT_GOLDEN_ATTRIBUTES } from "@/lib/domain/attributes";
 import {
   ACCOUNT_CANONICAL_ATTRIBUTES,
   parseCsv,
-  profileCsv,
-  suggestIdColumn,
-  suggestMapping,
+  profileRows,
   type ColumnProfile,
 } from "@/lib/domain/csv-profile";
 import { checkIntegrity, type Finding } from "@/lib/domain/integrity";
@@ -430,14 +427,16 @@ function accountsAnswer(): Suggestion[] {
 /** The reason er-ai's baseline gives a mapping its name hints found. */
 export const NAME_HINT_REASON = "The column name matches the attribute.";
 
-/** For a file whose headers the hints read, the analysis' mapping is theirs. */
-function hintAnswer(columns: readonly Column[]): Suggestion[] {
-  const hinted = suggestMapping([...columns], "account");
-  return ATTRIBUTES.flatMap(({ key }) => {
-    const column = hinted[key];
-    return column ? [{ attribute: key, column, reason: NAME_HINT_REASON }] : [];
-  });
-}
+/** The Rust proposal for the fictional contacts file, captured for the static demo. */
+const CONTACT_MAPPING: Record<Attribute, Column> = {
+  company_name: "company",
+  domain: "website",
+  phone: "phone",
+  addr_street: "street",
+  addr_city: "city",
+  addr_region: "state",
+  addr_postal: "zip",
+};
 
 export const FILES: Readonly<Record<FileKey, DeskFile>> = {
   accounts: {
@@ -510,7 +509,7 @@ function derived(key: FileKey): Derived {
   const text = fileText(FILES[key]);
   const parsed = parseCsv(text);
   const [header = [], ...rows] = parsed;
-  const made = { parsed, profile: profileCsv(text), sample: sampleOf(header, rows).columns };
+  const made = { parsed, profile: profileRows(parsed), sample: sampleOf(header, rows).columns };
   DERIVED.set(key, made);
   return made;
 }
@@ -521,7 +520,7 @@ export const COLUMNS = ACCOUNT_COLUMNS;
 export const ROWS = ACCOUNT_ROWS;
 export const FILE_TEXT = fileText(FILES.accounts);
 
-/** A column's fill rate, through the wizard's own `profileCsv`. */
+/** A column's fill rate, through the wizard's own `profileRows`. */
 export function fillRate(column: Column, file: FileKey = "accounts"): number {
   return derived(file).profile.columns.find((entry) => entry.name === column)?.fillRate ?? 0;
 }
@@ -535,7 +534,11 @@ export function shapesOf(column: Column, file: FileKey = "accounts"): string[] {
 
 const ANSWERS: Record<FileKey, readonly Suggestion[]> = {
   accounts: accountsAnswer(),
-  contacts: hintAnswer(CONTACT_COLUMNS),
+  contacts: ATTRIBUTES.map(({ key }) => ({
+    attribute: key,
+    column: CONTACT_MAPPING[key],
+    reason: NAME_HINT_REASON,
+  })),
 };
 
 /** accounts.csv's answer, under its old name. */
@@ -910,12 +913,11 @@ export type DeskAction =
 
 /** A file as the wizard opens it: whatever its header hints recognise, filled. */
 export function startFor(file: FileKey): DeskState {
-  const columns = [...FILES[file].columns];
   return {
     file,
-    mapping: suggestMapping(columns, "account"),
+    mapping: file === "contacts" ? { ...CONTACT_MAPPING } : {},
     reasons: {},
-    recordId: suggestIdColumn(columns),
+    recordId: file === "contacts" ? "contact_id" : null,
     recordIdReason: null,
     picked: null,
     conflict: null,

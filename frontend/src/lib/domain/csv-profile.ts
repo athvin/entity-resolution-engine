@@ -1,6 +1,6 @@
 /**
- * Browser-side CSV profiling for the new-source wizard: the sample file never
- * leaves the machine at this step — only the mapping the user confirms does.
+ * Browser-side CSV profiling for the new-source wizard. Only column names
+ * are sent for the initial mapping proposal. Sample rows stay local.
  */
 
 export interface ColumnProfile {
@@ -47,50 +47,76 @@ export function canonicalAttributes(
   return entityType === "account" ? ACCOUNT_CANONICAL_ATTRIBUTES : CANONICAL_ATTRIBUTES;
 }
 
-/** A small CSV parser: quoted fields, embedded commas/newlines, CRLF. */
-export function parseCsv(text: string, maxRows = 200): string[][] {
-  const rows: string[][] = [];
-  let row: string[] = [];
-  let field = "";
-  let inQuotes = false;
-  for (let i = 0; i < text.length; i += 1) {
-    const char = text[i] ?? "";
-    if (inQuotes) {
+const PREVIEW_ROWS = 200;
+const READ_BYTES = 64 * 1024;
+
+class CsvSample {
+  readonly rows: string[][] = [];
+  private row: string[] = [];
+  private field = "";
+  private quote: "outside" | "inside" | "after" = "outside";
+
+  private readonly maxRows: number;
+
+  constructor(maxRows: number) {
+    this.maxRows = maxRows;
+  }
+
+  /** A quote at a chunk boundary can close a field or start an escaped pair. */
+  append(text: string): boolean {
+    for (const char of text) {
       if (char === '"') {
-        if (text[i + 1] === '"') {
-          field += '"';
-          i += 1;
-        } else {
-          inQuotes = false;
-        }
-      } else {
-        field += char;
+        if (this.quote === "after") this.field += '"';
+        this.quote = this.quote === "inside" ? "after" : "inside";
+        continue;
       }
-    } else if (char === '"') {
-      inQuotes = true;
-    } else if (char === ",") {
-      row.push(field);
-      field = "";
-    } else if (char === "\n" || char === "\r") {
-      if (char === "\r" && text[i + 1] === "\n") i += 1;
-      row.push(field);
-      field = "";
-      if (row.some((value) => value !== "")) rows.push(row);
-      row = [];
-      if (rows.length > maxRows) break;
-    } else {
-      field += char;
+      if (this.quote === "after") this.quote = "outside";
+      if (this.quote === "outside" && char === ",") {
+        this.row.push(this.field);
+        this.field = "";
+      } else if (this.quote === "outside" && (char === "\r" || char === "\n")) {
+        // The LF after a CR outside quotes produces an empty row, which is discarded.
+        this.endRow();
+        if (this.rows.length > this.maxRows) return true; // Header plus data rows.
+      } else {
+        this.field += char;
+      }
     }
+    return false;
   }
-  if (field !== "" || row.length > 0) {
-    row.push(field);
-    if (row.some((value) => value !== "")) rows.push(row);
+
+  endRow(): void {
+    this.row.push(this.field);
+    if (this.row.some((value) => value !== "")) this.rows.push(this.row);
+    this.row = [];
+    this.field = "";
   }
-  return rows;
 }
 
-export function profileCsv(text: string): { columns: ColumnProfile[]; rowCount: number } {
-  const rows = parseCsv(text);
+export function parseCsv(text: string, maxRows = PREVIEW_ROWS): string[][] {
+  const sample = new CsvSample(maxRows);
+  if (!sample.append(text)) sample.endRow();
+  return sample.rows;
+}
+
+/** Read whole records for the preview. The original blob remains available for upload. */
+export async function readCsvSample(
+  file: Blob,
+  isCurrent: () => boolean = () => true,
+): Promise<string[][] | null> {
+  const sample = new CsvSample(PREVIEW_ROWS);
+  const decoder = new TextDecoder();
+  for (let offset = 0; offset < file.size; offset += READ_BYTES) {
+    const bytes = await file.slice(offset, offset + READ_BYTES).arrayBuffer();
+    if (!isCurrent()) return null;
+    if (sample.append(decoder.decode(bytes, { stream: true }))) return sample.rows;
+  }
+  sample.append(decoder.decode());
+  sample.endRow(); // A final record may have no terminating newline.
+  return sample.rows;
+}
+
+export function profileRows(rows: string[][]): { columns: ColumnProfile[]; rowCount: number } {
   const header = rows[0];
   if (!header || header.length === 0) return { columns: [], rowCount: 0 };
   const body = rows.slice(1);
@@ -103,52 +129,4 @@ export function profileCsv(text: string): { columns: ColumnProfile[]; rowCount: 
     };
   });
   return { columns, rowCount: body.length };
-}
-
-const MAPPING_HINTS: [CanonicalAttribute, RegExp][] = [
-  ["given_name", /^(given|first)[_ ]?name$|^fname$|^name[_ ]?first$/i],
-  ["family_name", /^(family|last|sur)[_ ]?name$|^lname$|^name[_ ]?last$/i],
-  ["email", /e[-_ ]?mail/i],
-  ["phone", /phone|mobile|tel/i],
-  ["address_line", /^(street[_ ]?address|address[_ ]?(line)?1?|addr[_ ]?line)$/i],
-  ["addr_city", /city|town/i],
-  ["addr_region", /region|state|province/i],
-  ["addr_postal", /postal|zip/i],
-  ["birth_date", /birth|dob/i],
-];
-
-const ACCOUNT_MAPPING_HINTS: [CanonicalAttribute, RegExp][] = [
-  ["company_name", /company|organi|org[_ ]?name|account[_ ]?name|business|legal[_ ]?name/i],
-  ["domain", /domain|website|web[_ ]?site|url|homepage/i],
-  ["phone", /phone|tel/i],
-  ["addr_street", /^(street[_ ]?address|address[_ ]?(line)?1?|addr[_ ]?line|street)$/i],
-  ["addr_city", /city|town/i],
-  ["addr_region", /region|state|province/i],
-  ["addr_postal", /postal|zip/i],
-];
-
-/** Suggest a canonical mapping from column names; the user always confirms.
- * Entity-type-aware (Person default) so an Account source suggests company/domain. */
-export function suggestMapping(
-  columns: string[],
-  entityType: EntityType = "person",
-): Partial<Record<CanonicalAttribute, string>> {
-  const hints = entityType === "account" ? ACCOUNT_MAPPING_HINTS : MAPPING_HINTS;
-  const mapping: Partial<Record<CanonicalAttribute, string>> = {};
-  for (const [attribute, pattern] of hints) {
-    if (mapping[attribute]) continue;
-    const hit = columns.find((column) => pattern.test(column));
-    if (hit && !Object.values(mapping).includes(hit)) mapping[attribute] = hit;
-  }
-  return mapping;
-}
-
-export function suggestIdColumn(columns: string[]): string | null {
-  return columns.find((column) => /(^|_)(id|no|key|number)$/i.test(column)) ?? null;
-}
-
-export function suggestUpdatedAtColumn(columns: string[]): string | null {
-  return (
-    columns.find((column) => /updated|modified|last[_ ]?mod|timestamp|_ts$/i.test(column)) ?? null
-  );
 }

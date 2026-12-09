@@ -2117,6 +2117,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/orgs/{org}/datasets/{ds}/source-activations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** accept a source mapping and its CSV as one durable operation */
+        post: operations["post_orgs_by_org_datasets_by_ds_source_activations"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/orgs/{org}/datasets/{ds}/source-activations/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** recover an activation and the status of its work */
+        get: operations["get_orgs_by_org_datasets_by_ds_source_activations_by_id"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/orgs/{org}/datasets/{ds}/source-analysis": {
         parameters: {
             query?: never;
@@ -2128,6 +2162,57 @@ export interface paths {
         put?: never;
         /** propose a source's record key, change time, mapping, grain fit and cleanup */
         post: operations["post_orgs_by_org_datasets_by_ds_source_analysis"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/orgs/{org}/datasets/{ds}/source-drafts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** save a source mapping as a config draft against its reviewed active version */
+        post: operations["post_orgs_by_org_datasets_by_ds_source_drafts"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/orgs/{org}/datasets/{ds}/source-mapping": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** propose a mapping from header names for this dataset's entity type */
+        post: operations["post_orgs_by_org_datasets_by_ds_source_mapping"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/orgs/{org}/datasets/{ds}/sources": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** list configured sources in declaration order and suggest a free priority rank */
+        get: operations["get_orgs_by_org_datasets_by_ds_sources"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -3363,6 +3448,23 @@ export interface components {
             /** Format: int64 */
             version: number;
             yaml: string;
+        };
+        ConfiguredSource: {
+            /** @description Latest durable activation for this source, available after a new session signs in. */
+            last_activation_id?: string | null;
+            name: string;
+            /** Format: int64 */
+            priority_rank: number | null;
+        };
+        ConfiguredSources: {
+            /** Format: int64 */
+            config_version: number;
+            /**
+             * Format: int64
+             * @description Lowest available positive priority rank in this version.
+             */
+            next_priority_rank: number;
+            sources: components["schemas"]["ConfiguredSource"][];
         };
         /**
          * @description Precision, recall, F1 and accuracy from a confusion matrix, or `Null` for any
@@ -5423,6 +5525,43 @@ export interface components {
             /** @description Naive lake text (`YYYY-MM-DD HH:MM:SS[.ffffff]`), not RFC 3339. */
             scored_at: string;
         };
+        /** @description An accepted activation and the live status of its training, rebuild and import. */
+        SourceActivationReceipt: {
+            /** Format: int64 */
+            config_version: number;
+            delivery_id: string;
+            id: string;
+            rebuild_job_id?: string | null;
+            rebuild_state?: string | null;
+            /** @description Set once the sample job has a pipeline run. */
+            run_id?: string | null;
+            sample_job_id: string;
+            sample_state: string;
+            source: string;
+            train_job_id?: string | null;
+            train_state?: string | null;
+        };
+        /** @description Ordered source attribute and original header used on both sides of the mapping workflow. */
+        SourceColumnMapping: {
+            attribute: string;
+            column: string;
+        };
+        /** @description A CSV source edit against the active configuration the customer reviewed. */
+        SourceDraftIn: {
+            /**
+             * Format: int64
+             * @description Version active when this source was edited.
+             */
+            base_version: number;
+            date_format: string;
+            /** @description Canonical attribute and input header in ingest declaration order. */
+            mappings: components["schemas"]["SourceColumnMapping"][];
+            name: string;
+            /** Format: int64 */
+            priority_rank: number;
+            record_id_column: string;
+            updated_at_column: string;
+        };
         /**
          * @description One source checked against its dataset's grain (`config/validate`, #1612).
          *
@@ -5474,6 +5613,14 @@ export interface components {
             /** Format: int64 */
             snapshot: number;
             sources: components["schemas"]["SourceInsight"][];
+        };
+        /** @description Suggested source configuration. A missing choice needs manual input. */
+        SourceMappingProposal: {
+            entity_type: string;
+            /** @description Suggested mappings in declaration order. Ingest hashes source values in this order. */
+            mappings: components["schemas"]["SourceColumnMapping"][];
+            record_id_column?: string | null;
+            updated_at_column?: string | null;
         };
         /** @description One staged steward correction: recorded, not yet applied to the lake. */
         Staged: {
@@ -6635,6 +6782,7 @@ export interface operations {
             409: components["responses"]["Error409"];
             500: components["responses"]["Error500"];
             501: components["responses"]["Error501"];
+            503: components["responses"]["Error503"];
             /** @description Successful response. */
             "2XX": {
                 headers: {
@@ -13289,6 +13437,115 @@ export interface operations {
             };
         };
     };
+    post_orgs_by_org_datasets_by_ds_source_activations: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required retry key scoped to this actor and dataset. Retrying the same review and CSV returns the original activation and jobs. A changed request returns 409. Use 1–255 visible ASCII characters. */
+                "Idempotency-Key": string;
+            };
+            path: {
+                org: string;
+                ds: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": {
+                    /** Format: binary */
+                    file: string;
+                    review: {
+                        base_version: number;
+                        date_format: string;
+                        mappings: {
+                            attribute: string;
+                            column: string;
+                        }[];
+                        name: string;
+                        priority_rank: number;
+                        record_id_column: string;
+                        updated_at_column: string;
+                    };
+                };
+            };
+        };
+        responses: {
+            401: components["responses"]["Error401"];
+            402: components["responses"]["Error402"];
+            403: components["responses"]["Error403"];
+            404: components["responses"]["Error404"];
+            409: components["responses"]["Error409"];
+            413: components["responses"]["Error413"];
+            422: components["responses"]["Error422"];
+            500: components["responses"]["Error500"];
+            501: components["responses"]["Error501"];
+            503: components["responses"]["Error503"];
+            /** @description Successful response. */
+            "2XX": {
+                headers: {
+                    /** @description `true` when this response replays the receipt of an earlier request with the same Idempotency-Key; absent on a first delivery. */
+                    "Idempotent-Replayed"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SourceActivationReceipt"];
+                };
+            };
+            /** @description Application error. Request-extractor or infrastructure rejections may use a different body. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        detail: string;
+                    };
+                };
+            };
+        };
+    };
+    get_orgs_by_org_datasets_by_ds_source_activations_by_id: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                ds: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            401: components["responses"]["Error401"];
+            403: components["responses"]["Error403"];
+            404: components["responses"]["Error404"];
+            500: components["responses"]["Error500"];
+            501: components["responses"]["Error501"];
+            503: components["responses"]["Error503"];
+            /** @description Successful response. */
+            "2XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SourceActivationReceipt"];
+                };
+            };
+            /** @description Application error. Request-extractor or infrastructure rejections may use a different body. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        detail: string;
+                    };
+                };
+            };
+        };
+    };
     post_orgs_by_org_datasets_by_ds_source_analysis: {
         parameters: {
             query?: never;
@@ -13340,6 +13597,148 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Application error. Request-extractor or infrastructure rejections may use a different body. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        detail: string;
+                    };
+                };
+            };
+        };
+    };
+    post_orgs_by_org_datasets_by_ds_source_drafts: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                ds: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    base_version: number;
+                    date_format: string;
+                    mappings: {
+                        attribute: string;
+                        column: string;
+                    }[];
+                    name: string;
+                    priority_rank: number;
+                    record_id_column: string;
+                    updated_at_column: string;
+                };
+            };
+        };
+        responses: {
+            401: components["responses"]["Error401"];
+            403: components["responses"]["Error403"];
+            404: components["responses"]["Error404"];
+            409: components["responses"]["Error409"];
+            422: components["responses"]["Error422"];
+            500: components["responses"]["Error500"];
+            501: components["responses"]["Error501"];
+            /** @description Successful response. */
+            "2XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConfigDraftCreated"];
+                };
+            };
+            /** @description Application error. Request-extractor or infrastructure rejections may use a different body. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        detail: string;
+                    };
+                };
+            };
+        };
+    };
+    post_orgs_by_org_datasets_by_ds_source_mapping: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                ds: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    columns: string[];
+                };
+            };
+        };
+        responses: {
+            401: components["responses"]["Error401"];
+            403: components["responses"]["Error403"];
+            404: components["responses"]["Error404"];
+            409: components["responses"]["Error409"];
+            422: components["responses"]["Error422"];
+            500: components["responses"]["Error500"];
+            501: components["responses"]["Error501"];
+            /** @description Successful response. */
+            "2XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SourceMappingProposal"];
+                };
+            };
+            /** @description Application error. Request-extractor or infrastructure rejections may use a different body. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        detail: string;
+                    };
+                };
+            };
+        };
+    };
+    get_orgs_by_org_datasets_by_ds_sources: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                ds: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            401: components["responses"]["Error401"];
+            403: components["responses"]["Error403"];
+            404: components["responses"]["Error404"];
+            500: components["responses"]["Error500"];
+            501: components["responses"]["Error501"];
+            /** @description Successful response. */
+            "2XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConfiguredSources"];
                 };
             };
             /** @description Application error. Request-extractor or infrastructure rejections may use a different body. */

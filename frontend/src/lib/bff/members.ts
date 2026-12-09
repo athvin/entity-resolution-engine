@@ -1,8 +1,9 @@
 import "server-only";
 import { createHash, randomBytes } from "node:crypto";
-import { and, eq, gte, isNotNull, isNull, sql } from "drizzle-orm";
+import { and, eq, gt, gte, isNotNull, isNull, sql } from "drizzle-orm";
 import { ulid } from "ulidx";
 
+import { passwordWrite } from "@/lib/auth/password-write";
 import { db, schema, type Db } from "@/lib/db";
 import { env } from "@/lib/env";
 import { recordOnboarding } from "./onboarding";
@@ -10,18 +11,8 @@ import { BffFailure } from "./proxy";
 
 import type { Membership } from "@/lib/auth/session";
 
-/**
- * Org membership management (design §2.2): list, invite, change role, remove.
- *
- * Two rules are load-bearing and live only here:
- *
- * * **An org never loses its last admin.** Demoting or removing the final
- *   admin would leave a workspace nobody can administer — including nobody who
- *   can invite a new admin — so both paths refuse.
- * * **Invite tokens are hashed at rest.** The raw token exists inside the
- *   emailed link and nowhere else, exactly as session tokens do.
- */
-
+/** Workspace roster, invitations and reset links. The Rust web API owns
+ * membership role changes and removals, including their audit records. */
 const INVITE_DAYS = 7;
 const RESET_HOURS = 1;
 
@@ -80,34 +71,6 @@ export async function listMembers(
     members: members.map((row) => ({ ...row, joined_at: row.joined_at.toISOString() })),
     invites: pending.map((row) => ({ ...row, expires_at: row.expires_at.toISOString() })),
   };
-}
-
-async function adminCount(org: string): Promise<number> {
-  const database = await db();
-  const rows = await database
-    .select({ count: sql<number>`count(*)::int` })
-    .from(schema.orgMembers)
-    .where(and(eq(schema.orgMembers.org, org), eq(schema.orgMembers.role, "admin")));
-  return rows[0]?.count ?? 0;
-}
-
-/** Refuse the change that would leave `org` with no administrator. */
-async function assertNotLastAdmin(org: string, userId: string): Promise<void> {
-  const database = await db();
-  const rows = await database
-    .select({ role: schema.orgMembers.role })
-    .from(schema.orgMembers)
-    .where(and(eq(schema.orgMembers.org, org), eq(schema.orgMembers.userId, userId)))
-    .limit(1);
-  const current = rows[0];
-  if (!current) throw new BffFailure(404, "not_found", "not a member of this workspace");
-  if (current.role === "admin" && (await adminCount(org)) <= 1) {
-    throw new BffFailure(
-      409,
-      "conflict",
-      "this is the workspace's last admin — promote someone else first",
-    );
-  }
 }
 
 /** The link an invitee follows; the raw token never touches the database. */
@@ -171,29 +134,6 @@ export async function storePendingInvite(
     throw new BffFailure(409, "conflict", `${invite.email} is already a member of this workspace`);
   }
   await tx.insert(schema.invites).values(invite);
-}
-
-export async function changeRole(
-  org: string,
-  userId: string,
-  role: Membership["role"],
-): Promise<void> {
-  if (role !== "admin") await assertNotLastAdmin(org, userId);
-  const database = await db();
-  await database
-    .update(schema.orgMembers)
-    .set({ role })
-    .where(and(eq(schema.orgMembers.org, org), eq(schema.orgMembers.userId, userId)));
-}
-
-export async function removeMember(org: string, userId: string): Promise<void> {
-  await assertNotLastAdmin(org, userId);
-  const database = await db();
-  // The membership goes; the account stays, so a re-invite is one click and
-  // the person's audit history keeps its subject.
-  await database
-    .delete(schema.orgMembers)
-    .where(and(eq(schema.orgMembers.org, org), eq(schema.orgMembers.userId, userId)));
 }
 
 export interface InvitePreview {
@@ -403,14 +343,26 @@ export async function confirmPasswordReset(
   if (!reset || reset.expiresAt.getTime() < Date.now()) {
     throw new BffFailure(404, "not_found", "this reset link is no longer valid");
   }
-  await database
-    .update(schema.users)
-    .set({ passwordHash: await passwordHasher(password) })
-    .where(eq(schema.users.id, reset.userId));
-  await database
-    .update(schema.passwordResets)
-    .set({ usedAt: new Date() })
-    .where(eq(schema.passwordResets.id, reset.id));
-  // A password change ends every session: whoever knew the old one is out.
-  await database.delete(schema.sessions).where(eq(schema.sessions.userId, reset.userId));
+  const replacement = await passwordHasher(password);
+  await passwordWrite(database, reset.userId, async (tx) => {
+    const consumed = await tx
+      .update(schema.passwordResets)
+      .set({ usedAt: sql`clock_timestamp()` })
+      .where(
+        and(
+          eq(schema.passwordResets.id, reset.id),
+          isNull(schema.passwordResets.usedAt),
+          gt(schema.passwordResets.expiresAt, sql`clock_timestamp()`),
+        ),
+      )
+      .returning({ id: schema.passwordResets.id });
+    if (consumed.length !== 1) {
+      throw new BffFailure(404, "not_found", "this reset link is no longer valid");
+    }
+    await tx.delete(schema.sessions).where(eq(schema.sessions.userId, reset.userId));
+    await tx
+      .update(schema.users)
+      .set({ passwordHash: replacement })
+      .where(eq(schema.users.id, reset.userId));
+  });
 }

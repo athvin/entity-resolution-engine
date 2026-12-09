@@ -12,15 +12,12 @@
 # say what each Deployment runs, while `images.*` means "the release this
 # upgrade is about".
 #
-# Two optional inputs carry an environment's extra surface. PLATFORM_VALUES is
-# a values FILE layered under every --set here (`--set` always wins over `-f`),
-# which is where prod's static values live (values-prod.yaml) so that the three
-# helm-driving scripts share one definition rather than three copies that can
-# drift. TARGET_GROUP_ARN is prod's one dynamic value, discovered by name in
-# deploy-provision-namespace.sh; empty renders no TargetGroupBinding.
+# PLATFORM_VALUES supplies the environment's static Helm values. Production
+# discovers its web, customer and browser target group ARNs by name and passes
+# them to each Helm upgrade so the bindings survive the colour change.
 #
 # Inputs (env): CI_NAMESPACE, LIVE, TARGET, FIRST, LIVE_API, LIVE_WEB,
-# NEW_API, NEW_WEB, FS, AP, MIGRATION_HELM_TIMEOUT_MINUTES; optional PLATFORM_VALUES, TARGET_GROUP_ARN.
+# NEW_API, NEW_WEB, FS, AP, BROWSER_AP, MIGRATION_HELM_TIMEOUT_MINUTES.
 set -euo pipefail
 
 # §3.5's refusal, at the boundary where it cannot be bypassed: a deploy passes
@@ -44,8 +41,11 @@ args=(
 	--set "images.web.digest=$NEW_WEB"
 	--set "efs.fileSystemId=$FS"
 	--set "efs.accessPointId=$AP"
+	--set "efs.browserAssetsAccessPointId=${BROWSER_AP:?browser release access point is required}"
 	--set "color.active=$LIVE"
 	--set "color.$TARGET.replicas=1"
+	--set "color.$TARGET.customerApi=true"
+	--set "color.$TARGET.browserApp=true"
 	--set "color.$TARGET.api.digest=$NEW_API"
 	--set "color.$TARGET.web.digest=$NEW_WEB"
 )
@@ -60,12 +60,20 @@ fi
 if [ -n "${TARGET_GROUP_ARN:-}" ]; then
 	args+=(--set "edge.targetGroupArn=$TARGET_GROUP_ARN")
 fi
+if [ -n "${CUSTOMER_TARGET_GROUP_ARN:-}" ]; then
+	args+=(--set "edge.customerTargetGroupArn=$CUSTOMER_TARGET_GROUP_ARN")
+fi
+if [ -n "${BROWSER_TARGET_GROUP_ARN:-}" ]; then
+	args+=(--set "edge.browserTargetGroupArn=$BROWSER_TARGET_GROUP_ARN")
+fi
 if [ "$FIRST" != "true" ]; then
 	# Pin the live colour to what it is ALREADY serving. Without this the
 	# live Deployment re-renders to the new digest and restarts the pod
 	# taking traffic, which is the outage this exists to remove.
 	args+=(
 		--set "color.$LIVE.replicas=1"
+		--set "color.$LIVE.customerApi=${LIVE_CUSTOMER:-false}"
+		--set "color.$LIVE.browserApp=${LIVE_BROWSER:-false}"
 		--set "color.$LIVE.api.digest=$LIVE_API"
 		--set "color.$LIVE.web.digest=$LIVE_WEB"
 	)

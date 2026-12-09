@@ -29,13 +29,10 @@ const VAULT_ROLE = "ai";
 /**
  * Where the org's AI switch lives (#1613).
  *
- * **er-server owns the switch and the model; this app owns only the key.** An
- * AI decision made after a scheduled run happens in er-server with nobody
- * signed in, and it must read the same row a person's request does — so
- * `enabled: false` stops every AI path from one place. The bring-your-own key
- * stays sealed here until er-server can seal keys of its own; er-server only
- * learns that the org HAS one (`own_key`), because unattended work runs on
- * the deployment key and an org with its own is not run unattended.
+ * er-server owns the switch and model for interactive and unattended work.
+ * This app seals the org's key in `erweb.org_ai_settings`. For an authorized
+ * interactive request, a vault-enabled er-server reads that key directly.
+ * Unattended work uses deployment credentials and skips orgs using their own key.
  *
  * `erweb.org_ai_settings` keeps `enabled`/`model` written in step, so a
  * rollback to a release that reads them finds the current choice.

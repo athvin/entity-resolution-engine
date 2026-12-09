@@ -1,0 +1,43 @@
+kind: entity
+version: 1
+name: sessions
+relation: sessions
+description: "Existing web table used for workspace membership operations."
+key: [id]
+generate:
+  stores: [postgres]
+  languages: [rust]
+columns:
+  - name: id
+    type: varchar
+    nullable: false
+    description: "Session identifier recorded in the audit trail."
+  - name: user_id
+    type: varchar
+    nullable: false
+    description: "Account to which the session was issued."
+  - name: token_hash
+    type: varchar
+    nullable: false
+    description: "Hex-encoded SHA-256 digest of the opaque cookie."
+  - name: expires_at
+    type: timestamp
+    nullable: false
+    description: "Instant after which the session cannot authorize a request."
+  - name: absolute_expiry
+    type: boolean
+    nullable: false
+    description: "Whether the session has a fixed expiry for the staff sign-in policy."
+  - name: impersonating_org
+    type: varchar
+    description: "Workspace the operator selected for impersonation."
+  - name: impersonated_role
+    type: varchar
+    description: "Workspace role selected for impersonation."
+  - name: impersonation_expires_at
+    type: timestamp
+    description: "Instant after which the session returns to its own identity."
+  - name: last_seen_at
+    type: timestamp
+    nullable: false
+    description: "Last activity recorded for the hourly session renewal."

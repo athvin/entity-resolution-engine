@@ -20,6 +20,11 @@ variable "subnet_ids" {
   type = list(string)
 }
 
+variable "browser_release_namespace" {
+  description = "Namespace whose blue and green web releases share immutable browser assets."
+  type        = string
+}
+
 resource "aws_kms_key" "this" {
   description             = "${var.name} EFS (config roots and CSV import drops)"
   enable_key_rotation     = true
@@ -55,6 +60,25 @@ resource "aws_efs_file_system" "this" {
   lifecycle {
     prevent_destroy = true
   }
+}
+
+# Browser scripts are executable on the public site. Their archive lives
+# outside the access-point roots mounted by tenant jobs and the dispatcher.
+resource "aws_efs_access_point" "browser_assets" {
+  file_system_id = aws_efs_file_system.this.id
+  posix_user {
+    uid = 1001
+    gid = 1001
+  }
+  root_directory {
+    path = "/browser-releases/${var.browser_release_namespace}"
+    creation_info {
+      owner_uid   = 1001
+      owner_gid   = 1001
+      permissions = "0750"
+    }
+  }
+  tags = { Name = "${var.name}-browser-assets-${var.browser_release_namespace}" }
 }
 
 # "Backup is a checkbox, and ticking it is the decision" (§7.4): AWS Backup's

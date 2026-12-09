@@ -25,7 +25,16 @@ class Cutover:
         if {self.live, self.target} != {'blue', 'green'}:
             raise ValueError('cutover requires distinct blue/green colours')
         self.group = env.get('TARGET_GROUP_ARN', '')
+        self.customer_group = env.get('CUSTOMER_TARGET_GROUP_ARN', '')
+        self.browser_group = env.get('BROWSER_TARGET_GROUP_ARN', '')
+        self.live_customer = env.get('LIVE_CUSTOMER') == 'true'
+        self.live_browser = env.get('LIVE_BROWSER') == 'true'
+        self.customer_probe = env.get('PUBLIC_CUSTOMER_PROBE_URL', '')
         self.url = env.get('PUBLIC_HEALTH_URL', '')
+        if self.customer_group and (not self.group or not self.customer_probe.startswith('https://')):
+            raise ValueError('customer cutover requires the web group and an HTTPS customer probe')
+        if self.browser_group and not self.group:
+            raise ValueError('browser cutover requires the web target group')
         if env.get('DEPLOY_ENV') == 'prod' and not self.group:
             raise ValueError('production cutover requires the ALB target group')
         if self.group and not self.url.startswith('https://'):
@@ -62,18 +71,21 @@ class Cutover:
             raise RuntimeError(f'{color} must have ready, non-terminating pods')
         return {p['status']['podIP'] for p in pods}
 
-    def targets(self):
+    def targets(self, group, port):
         response = json.loads(command(['aws', 'elbv2', 'describe-target-health',
-                                       '--target-group-arn', self.group, '--output', 'json']))
+                                       '--target-group-arn', group, '--output', 'json']))
         return {t['Target']['Id']: t['TargetHealth']['State']
-                for t in response['TargetHealthDescriptions'] if t['Target']['Port'] == 3000}
+                for t in response['TargetHealthDescriptions'] if t['Target']['Port'] == port}
 
     def upgrade(self, active, overlap=False):
         e = self.env
         values = {
             'developer': self.namespace, 'images.api.digest': e['NEW_API'],
             'images.web.digest': e['NEW_WEB'], 'efs.fileSystemId': e['FS'],
+            'efs.browserAssetsAccessPointId': e['BROWSER_AP'],
             'efs.accessPointId': e['AP'], 'color.active': active,
+            f'color.{self.target}.customerApi': 'true',
+            f'color.{self.target}.browserApp': 'true',
             f'color.{self.target}.replicas': '1', f'color.{self.live}.replicas': '1',
             f'color.{self.target}.api.digest': e['NEW_API'],
             f'color.{self.target}.web.digest': e['NEW_WEB'],
@@ -88,6 +100,14 @@ class Cutover:
             args += ['-f', e['PLATFORM_VALUES']]
         if self.group:
             values['edge.targetGroupArn'] = self.group
+        if self.customer_group:
+            values['edge.customerTargetGroupArn'] = self.customer_group
+        if self.browser_group:
+            values['edge.browserTargetGroupArn'] = self.browser_group
+        if self.live_browser:
+            values[f'color.{self.live}.browserApp'] = 'true'
+        if self.live_customer:
+            values[f'color.{self.live}.customerApi'] = 'true'
         # Every value deploy-inactive-colour.sh sets must be set again here:
         # this upgrade is not --reuse-values, so a value it omits is reset to
         # the chart default. The cost roll-up CronJob (#667) was created by the
@@ -99,12 +119,23 @@ class Cutover:
             args += ['--set', f'{key}={value}']
         print(command(args), flush=True)
 
-    def wait_healthy(self, ips):
+    def health_checks(self, ips, previous=frozenset()):
+        # A previously deployed pod can predate one listener while serving another.
+        for group, port, live in ((self.group, 3000, True),
+                                  (self.customer_group, 8001, self.live_customer),
+                                  (self.browser_group, 8002, self.live_browser)):
+            expected = ips if live else ips - previous
+            if group and expected:
+                yield port, self.targets(group, port), expected
+
+    def wait_healthy(self, ips, previous=frozenset()):
         deadline = time.monotonic() + 300
         while True:
-            states = self.targets()
-            if all(states.get(ip) == 'healthy' for ip in ips):
-                print(f'ALB reports {len(ips)} expected pod targets healthy', flush=True)
+            checks = list(self.health_checks(ips, previous))
+            if all(states.get(ip) == 'healthy'
+                   for _, states, expected in checks for ip in expected):
+                for port, _, expected in checks:
+                    print(f'ALB reports {len(expected)} healthy pod targets on port {port}', flush=True)
                 return
             if time.monotonic() >= deadline:
                 raise RuntimeError('expected pod IPs did not become healthy ALB targets')
@@ -120,12 +151,18 @@ class Cutover:
         body = json.loads(payload)
         if body.get('ready') is not True or body.get('upstream') != 'ok':
             raise RuntimeError('public readiness response is not ready')
+        if self.customer_group:
+            response = command(['curl', '--silent', '--show-error', '--max-time', '10',
+                                '--write-out', '\n%{http_code}', self.customer_probe])
+            payload, _, status = response.rpartition('\n')
+            if status != '401' or json.loads(payload).get('detail') != 'an API key is required: send Authorization: Bearer <key>':
+                raise RuntimeError('public customer operation did not return its credential challenge')
 
     def verify_public(self, ips):
         deadline = time.monotonic() + 180
         while True:
-            states = self.targets()
-            if any(states.get(ip) != 'healthy' for ip in ips):
+            if any(states.get(ip) != 'healthy'
+                   for _, states, expected in self.health_checks(ips) for ip in expected):
                 raise RuntimeError('replacement ALB target lost health after cutover')
             self.public_ready()
             if time.monotonic() >= deadline:
@@ -136,8 +173,10 @@ class Cutover:
     def wait_drained(self, ips):
         deadline = time.monotonic() + 300
         while True:
-            states = self.targets()
-            if all(states.get(ip) in (None, 'unused') for ip in ips):
+            if all(states.get(ip) in (None, 'unused')
+                   for _, states, expected in self.health_checks(ips) for ip in expected):
+                if self.browser_group:
+                    print('ALB browser targets drained on port 8002', flush=True)
                 return
             if time.monotonic() >= deadline:
                 raise RuntimeError('old targets are still registered or draining; retain old pods')
@@ -146,6 +185,9 @@ class Cutover:
     def selected_color(self):
         return self.kube('get', 'svc', 'er-web')['spec']['selector'].get('er.dupezero.com/color')
 
+    def wait_for_colours(self, old, new):
+        self.wait_healthy(old | new, previous=old)
+
     def execute(self):
         old_ips = new_ips = set()
         if self.group:
@@ -153,12 +195,12 @@ class Cutover:
             old_ips, new_ips = self.pod_ips(self.live), self.pod_ips(self.target)
             if old_ips & new_ips:
                 raise RuntimeError('old and replacement pod IPs must be distinct')
-            self.wait_healthy(old_ips)
+            self.wait_for_colours(old_ips, set())
             self.public_ready()
         try:
             if self.group:
                 self.upgrade(self.live, overlap=True)
-                self.wait_healthy(old_ips | new_ips)
+                self.wait_for_colours(old_ips, new_ips)
             self.probe_mark('flip')
             self.upgrade(self.target)
             if self.selected_color() != self.target:
@@ -171,7 +213,7 @@ class Cutover:
             try:
                 if self.group:
                     self.upgrade(self.live, overlap=True)
-                    self.wait_healthy(old_ips)
+                    self.wait_for_colours(old_ips, set())
                 self.probe_mark('flip-back')
                 self.upgrade(self.live)
                 if self.selected_color() != self.live:

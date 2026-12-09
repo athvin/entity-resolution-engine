@@ -369,6 +369,65 @@ ORDER BY name
             })
             .collect())
     }
+
+    /// Check the active version and serialize source draft requests with changes to the dataset’s active version.
+    pub async fn lock_for_source_draft(
+        client: &impl ::tokio_postgres::GenericClient,
+        id: &str,
+    ) -> ::std::result::Result<Vec<super::Dataset>, ::tokio_postgres::Error> {
+        const SQL: &str = "SELECT
+  id,
+  org_id,
+  name,
+  display_name,
+  entity_type,
+  config_path,
+  env,
+  drop_root,
+  s3_ingest_bucket,
+  s3_ingest_prefix,
+  active_config_version,
+  state,
+  sample,
+  created_at,
+  updated_at
+FROM public.datasets
+WHERE id = $1
+FOR NO KEY UPDATE
+";
+        let __span = ::er_span::sql_span(
+            ::er_span::Store::Control,
+            "dataset",
+            "read",
+            "lock_for_source_draft",
+            "datasets",
+            SQL,
+        );
+        let __result = ::er_span::instrument(&__span, client.query(SQL, &[&id])).await;
+        let __entered = __span.enter();
+        let rows = ::er_span::check(&__span, __result)?;
+        ::er_span::rows(&__span, rows.len() as u64);
+        Ok(rows
+            .iter()
+            .map(|row| super::Dataset {
+                id: row.get("id"),
+                org_id: row.get("org_id"),
+                name: row.get("name"),
+                display_name: row.get("display_name"),
+                entity_type: row.get("entity_type"),
+                config_path: row.get("config_path"),
+                env: row.get("env"),
+                drop_root: row.get("drop_root"),
+                s3_ingest_bucket: row.get("s3_ingest_bucket"),
+                s3_ingest_prefix: row.get("s3_ingest_prefix"),
+                active_config_version: row.get("active_config_version"),
+                state: row.get("state"),
+                sample: row.get("sample"),
+                created_at: row.get("created_at"),
+                updated_at: row.get("updated_at"),
+            })
+            .collect())
+    }
 }
 
 pub mod update {

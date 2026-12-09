@@ -33,6 +33,7 @@
  *              holding a page from the old colour still needs its chunks
  *   healthz    `/api/healthz` (web → er-server)
  *   v1         `/v1/…/datasets/default` with the canary key (web → er-server → Postgres)
+ *   customer-api  the same dataset through the live Rust customer Service after cutover
  *   v1-lake    `/v1/…/stream/golden-records` (… → the tenant's lake; not the
  *              dataset the runs write, see #1742)
  *   stream     one export download, read SLOWLY so it is still open at the
@@ -439,6 +440,14 @@ async function call(base, method, path, token, payload, extra = {}) {
     json = null;
   }
   return { status: r.status, json, error: r.error, text: r.body?.toString("utf8").slice(0, 400) };
+}
+
+/** Verify that the customer service can read the dataset setup created. */
+export async function checkCustomerDataset(base, org, key) {
+  const result = await call(base, "GET", `/v1/orgs/${encodeURIComponent(org)}/datasets/default`, key);
+  return result.status === 200 && result.json?.name === "default"
+    ? { status: 200 }
+    : { status: result.status, error: "customer dataset read failed" };
 }
 
 function multipartCsv(filename, content) {
@@ -913,6 +922,11 @@ async function run() {
   console.log(`[run ${now()}] stop received; draining the stream and the in-flight run`);
   await Promise.all([streamTask, runTask]);
 
+  // The first release introduces this Service. Read it after the previous
+  // colour has retired, using the same short-lived key as the rest of the probe.
+  if (env("CHECK_CUSTOMER_API", "0") === "1") {
+    record("customer-api", "dataset", await checkCustomerDataset("http://er-customer-api:8001", ORG, KEY));
+  }
   const marksFile = join(WORK, "marks");
   const marks = existsSync(marksFile) ? parseMarks(readFileSync(marksFile, "utf8")) : [];
   const verdict = summarize({ tally, failures, builds: [...buildMap.values()], streams, runs, marks, start, end: now() });

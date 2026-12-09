@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  addSourceBlock,
   applyEdits,
   type BlockingRule,
   blockingWarnings,
@@ -70,12 +69,6 @@ describe("applying studio edits", () => {
     expect(next).toMatch(/email:\s*\[\s*recency,\s*validated\s*\]/);
     // The other chain is untouched.
     expect(parseConfig(next).survivorship.given_name).toEqual(["source_priority", "frequency"]);
-  });
-
-  it("adds a wizard source block and refuses duplicates", () => {
-    const next = addSourceBlock(CONFIG, "erp", { adapter: "csv", priority_rank: 2 });
-    expect(parseConfig(next).sources).toEqual(["crm", "erp"]);
-    expect(() => addSourceBlock(next, "erp", {})).toThrow(/already exists/);
   });
 
   it("labels threshold/survivorship edits tier A", () => {

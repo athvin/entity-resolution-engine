@@ -1,0 +1,8 @@
+kind: statement
+operation: update
+mode: partial  # Recovery expiry is rechecked against the PostgreSQL wall clock.
+description: "Spend one unexpired recovery credential in the transaction changing the password."
+params:
+  - { name: token_hash, type: varchar }
+  - { name: user_id, type: varchar }
+returns: none

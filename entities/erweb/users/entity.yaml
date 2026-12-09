@@ -1,0 +1,35 @@
+kind: entity
+version: 1
+name: users
+relation: users
+description: "Existing web table used for workspace membership operations."
+key: [id]
+generate:
+  stores: [postgres]
+  languages: [rust]
+columns:
+  - name: id
+    type: varchar
+    nullable: false
+    description: "Stable account identifier used by sessions and workspace grants."
+  - name: disabled_at
+    type: timestamp
+    description: "When this account lost sign-in access."
+  - name: is_super_admin
+    type: boolean
+    nullable: false
+    description: "Whether the account holds an operator grant."
+  - name: super_admin_source
+    type: varchar
+    description: "Origin of the operator grant, including the Google staff domain."
+  - name: email
+    type: varchar
+    nullable: false
+    description: "Sign-in address returned to the authenticated account."
+  - name: display_name
+    type: varchar
+    nullable: false
+    description: "Name shown for the authenticated account."
+  - name: password_hash
+    type: varchar
+    description: "Argon2 password verifier. Absent for a passwordless account."

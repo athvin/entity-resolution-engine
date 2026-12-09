@@ -26,6 +26,9 @@ done
 # Check both mailbox routes with synthetic Directory responses.
 terraform -chdir=infra/terraform/bootstrap/workspace-mail test -no-color
 
+# Exercise the public browser route matrix with mocked providers.
+terraform -chdir=infra/terraform/envs/prod test -no-color
+
 # Mock-provider plans exercise tenant trust/prefix boundaries without AWS.
 terraform -chdir=infra/terraform/modules/tenant-runner init -backend=false -input=false
 terraform -chdir=infra/terraform/modules/tenant-runner test -no-color
