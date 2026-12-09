@@ -578,6 +578,47 @@ WHERE org = $1
         }
     }
 }
+pub mod org_credentials {
+
+    pub mod read {
+        //! @generated query functions for this entity + operation.
+        /// Find the legacy activation retry scope without reading the credential.
+        #[derive(Debug, Clone, PartialEq, ::serde::Serialize)]
+        pub struct AdminKeyIdRow {
+            pub key_id: String,
+        }
+
+        pub async fn admin_key_id(
+            client: &impl ::tokio_postgres::GenericClient,
+            org: &str,
+        ) -> ::std::result::Result<Vec<AdminKeyIdRow>, ::tokio_postgres::Error> {
+            const SQL: &str =
+                "SELECT key_id FROM erweb.org_credentials WHERE org = $1 AND role = 'admin'
+";
+            let __span = ::er_span::sql_span(
+                ::er_span::Store::Control,
+                "org_credentials",
+                "read",
+                "admin_key_id",
+                "org_credentials",
+                SQL,
+            );
+            let __result = ::er_span::instrument(&__span, client.query(SQL, &[&org])).await;
+            let __entered = __span.enter();
+            let rows = ::er_span::check(&__span, __result)?;
+            ::er_span::rows(&__span, rows.len() as u64);
+            let decoded = rows
+                .iter()
+                .map(|row| {
+                    Ok(AdminKeyIdRow {
+                        key_id: row.try_get("key_id")?,
+                    })
+                })
+                .collect();
+            ::er_span::check(&__span, decoded)
+        }
+    }
+}
 pub mod org_members {
 
     pub mod create {

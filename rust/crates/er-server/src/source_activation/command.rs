@@ -59,9 +59,13 @@ pub(crate) async fn submit(
     org: String,
     ds: String,
     key: String,
+    receipt_owner: Option<String>,
     parts: Multipart,
 ) -> Result<(receipts::read::ByIdRow, bool), Box<Response>> {
-    let key_hash = pg::hash_secret(&key);
+    let request = RequestScope {
+        owner: receipt_owner.as_deref().unwrap_or(&principal.actor),
+        key_hash: pg::hash_secret(&key),
+    };
     let mut client = crate::connect_pg(
         state
             .dsn
@@ -71,10 +75,15 @@ pub(crate) async fn submit(
     .await?;
     let org = crate::org_or_404(&client, &org).await?;
     let dataset = crate::dataset_or_404(&client, &org, &ds).await?;
-    let previous =
-        receipts::read::by_request(&client, &org.id, &dataset.id, &principal.actor, &key_hash)
-            .await
-            .map_err(pg_err)?;
+    let previous = receipts::read::by_request(
+        &client,
+        &org.id,
+        &dataset.id,
+        request.owner,
+        &request.key_hash,
+    )
+    .await
+    .map_err(pg_err)?;
     if previous.is_empty() {
         check_active(&org, &dataset)?;
         if let Some(response) = crate::allowance_refusal(&client, &org).await {
@@ -107,7 +116,7 @@ pub(crate) async fn submit(
         &principal,
         &org,
         &dataset,
-        &key_hash,
+        &request,
         sample,
         validation,
     )
@@ -124,12 +133,17 @@ fn check_active(org: &pg::OrgDetail, dataset: &pg::DatasetDetail) -> Result<(), 
     Ok(())
 }
 
+struct RequestScope<'a> {
+    owner: &'a str,
+    key_hash: String,
+}
+
 async fn accept(
     client: &mut Client,
     principal: &Principal,
     org: &pg::OrgDetail,
     dataset: &pg::DatasetDetail,
-    key_hash: &str,
+    request: &RequestScope<'_>,
     sample: Sample,
     validation: Result<(), String>,
 ) -> Result<(receipts::read::ByIdRow, bool), Box<Response>> {
@@ -146,7 +160,7 @@ async fn accept(
     let org = crate::org_or_404(tx.client(), &org.name).await?;
     let dataset = crate::dataset_or_404(tx.client(), &org, &dataset.name).await?;
     if let Some(first) =
-        receipts::read::by_request(&tx, &org.id, &dataset.id, &principal.actor, key_hash)
+        receipts::read::by_request(&tx, &org.id, &dataset.id, request.owner, &request.key_hash)
             .await
             .map_err(pg_err)?
             .into_iter()
@@ -207,8 +221,9 @@ async fn accept(
         return Err(Box::new(response));
     }
     // Recovery before a database commit reuses the same files for these bytes.
-    let identity = serde_json::to_vec(&(&dataset.id, &principal.actor, key_hash, &request_hash))
-        .expect("strings serialize");
+    let identity =
+        serde_json::to_vec(&(&dataset.id, request.owner, &request.key_hash, &request_hash))
+            .expect("strings serialize");
     let digest = Sha256::digest(identity);
     let delivery_id =
         uuid::Builder::from_custom_bytes(digest[..16].try_into().expect("SHA-256 has 32 bytes"))
@@ -289,13 +304,13 @@ async fn accept(
         source,
         sample.review.base_version,
         &config.id,
-        key_hash,
+        &request.key_hash,
         &request_hash,
         &delivery_id,
         jobs.train.as_deref(),
         jobs.rebuild.as_deref(),
         &job.id,
-        &principal.actor,
+        request.owner,
     )
     .await
     .map_err(pg_err)?;

@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ulid } from "ulidx";
 
 import { bffFetch } from "@/lib/api/client";
-import type { components } from "@/lib/api/schema";
+import { workspaceApiPrefix } from "@/lib/api/workspace-prefix";
 import { queryKeys } from "./keys";
 
 export interface ScheduleRow {
@@ -22,7 +22,7 @@ export interface ScheduleRow {
   params: Record<string, unknown>;
 }
 
-type SourcesPayload = components["schemas"]["ConfiguredSources"];
+export { useSources } from "./sources";
 
 export function useSchedules(org: string, ds: string) {
   return useQuery({
@@ -87,14 +87,6 @@ export function useToggleSchedule(org: string, ds: string) {
   });
 }
 
-export function useSources(org: string, ds: string, enabled = true) {
-  return useQuery({
-    queryKey: queryKeys.sources(org, ds),
-    queryFn: () => bffFetch<SourcesPayload>(`/api/orgs/${org}/datasets/${ds}/sources`),
-    enabled,
-  });
-}
-
 export interface ImportResult {
   job: { id: string };
   batch_id?: string;
@@ -107,7 +99,7 @@ export function useImportFile(org: string, ds: string) {
       const body = new FormData();
       body.set("file", file);
       return bffFetch<ImportResult>(
-        `/api/orgs/${org}/datasets/${ds}/imports?source=${encodeURIComponent(source)}`,
+        `${workspaceApiPrefix}/orgs/${org}/datasets/${ds}/imports?source=${encodeURIComponent(source)}`,
         { method: "POST", body },
       );
     },

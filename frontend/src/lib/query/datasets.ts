@@ -3,7 +3,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { bffFetch } from "@/lib/api/client";
-import { workspaceApiPrefix } from "@/lib/api/workspace-prefix";
+import { prefetchedWorkspaceStaleTime, workspaceApiPrefix } from "@/lib/api/workspace-prefix";
 import { queryKeys } from "./keys";
 
 /**
@@ -45,10 +45,12 @@ export function useDatasets(org: string) {
  * provisioning the guard polls this until it turns active, so the interval is
  * conditional rather than always-on.
  */
-export function useDataset(org: string, ds: string) {
+export function useDataset(org: string, ds: string, enabled = true) {
   return useQuery({
     queryKey: queryKeys.dataset(org, ds),
-    queryFn: () => bffFetch<DatasetSummary>(`/api/orgs/${org}/datasets/${ds}`),
+    queryFn: () => bffFetch<DatasetSummary>(`${workspaceApiPrefix}/orgs/${org}/datasets/${ds}`),
+    enabled,
+    staleTime: prefetchedWorkspaceStaleTime,
     refetchInterval: (query) => (query.state.data?.state === "provisioning" ? 2000 : false),
   });
 }

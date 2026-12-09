@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { lazy, Suspense, useEffect } from "react";
 import { createRoot } from "react-dom/client";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 
@@ -9,15 +9,28 @@ import { RecordUsageCard } from "@/components/settings/record-usage-card";
 import { SettingsNav } from "@/components/settings/settings-nav";
 import { bffFetch, BffRequestError } from "@/lib/api/client";
 import { workspaceApiPrefix } from "@/lib/api/workspace-prefix";
+import { useDataset } from "@/lib/query/datasets";
 import { queryKeys } from "@/lib/query/keys";
 import { type SessionInfo } from "@/lib/query/hooks";
 import { useRecordUsage } from "@/lib/query/record-usage";
+import { useSources } from "@/lib/query/sources";
 import Link from "./link";
 import "@/app/globals.css";
 
 type Context = SessionInfo & { tours: NonNullable<ShellProps["tours"]> };
 
-function Usage({ org }: { org: string }) {
+const loadSources = () => import("./sources");
+const Sources = lazy(loadSources);
+
+function Workspace({
+  org,
+  ds,
+  newSource,
+}: {
+  org: string;
+  ds: string | undefined;
+  newSource: boolean;
+}) {
   const client = useQueryClient();
   const context = useQuery({
     queryKey: [...queryKeys.org(org), "browser-context"],
@@ -29,8 +42,10 @@ function Usage({ org }: { org: string }) {
       return result;
     },
   });
-  // Begin the allowance read alongside the shell. The card reuses the same query.
-  useRecordUsage(org);
+  // Each page consumes the same cache entries as the shell's initial reads.
+  useRecordUsage(org, ds === undefined);
+  const dataset = useDataset(org, ds ?? "", ds !== undefined);
+  useSources(org, ds ?? "", dataset.data?.state === "active");
   useEffect(() => {
     if (context.error instanceof BffRequestError && context.error.status === 401) {
       window.location.replace("/login?next=" + encodeURIComponent(window.location.pathname));
@@ -53,21 +68,33 @@ function Usage({ org }: { org: string }) {
       impersonation={impersonating}
       tours={tours}
     >
-      <div className="mx-auto flex w-full max-w-4xl min-w-0 flex-col gap-4">
-        <SettingsNav org={org} />
-        <RecordUsageCard org={org} />
-      </div>
+      {ds === undefined ? (
+        <div className="mx-auto flex w-full max-w-4xl min-w-0 flex-col gap-4">
+          <SettingsNav org={org} />
+          <RecordUsageCard org={org} />
+        </div>
+      ) : (
+        <Suspense fallback={<p role="status">Loading sources…</p>}>
+          <Sources org={org} ds={ds} newSource={newSource} />
+        </Suspense>
+      )}
     </AppShell>
   );
 }
 
 const container = document.getElementById("app");
-const org = window.location.pathname.split("/")[1];
+const [, org, section, route, action] = window.location.pathname.split("/");
+const ds = route === "sources" ? section : undefined;
+const newSource = ds !== undefined && action === "new";
+if (ds !== undefined) {
+  document.title = (newSource ? "New source" : "Sources") + " · DupeZero";
+  void loadSources().catch(() => undefined);
+}
 if (container && org) {
   createRoot(container).render(
     <Providers>
       <AppProviders>
-        <Usage org={org} />
+        <Workspace org={org} ds={ds} newSource={newSource} />
       </AppProviders>
     </Providers>,
   );
