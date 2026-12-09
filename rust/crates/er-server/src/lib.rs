@@ -15532,7 +15532,7 @@ async fn imports_recent(
     Query(params): Query<ImportsRecentQuery>,
 ) -> impl IntoResponse {
     match recent_import_receipts(&principal, &state, &org, &ds, params).await {
-        Ok(items) => Json(items).into_response(),
+        Ok(items) => Json::<Vec<read::ImportReceipt>>(items).into_response(),
         Err(response) => *response,
     }
 }
