@@ -60,7 +60,6 @@ async function waitForQuietQueue(page: Page, org: string, ds: string): Promise<v
 }
 
 test("a founder on the free plan delivers 200 records, the 201st is refused, and reads keep working", async ({
-  baseURL,
   browser,
   page,
   isMobile,
@@ -154,7 +153,7 @@ test("a founder on the free plan delivers 200 records, the 201st is refused, and
   await expect(page.getByTestId("record-usage-total")).toContainText("200");
   await snap(page, "founder-usage-at-limit");
 
-  const fresh = await browser.newContext({ baseURL });
+  const fresh = await browser.newContext({ baseURL: new URL(page.url()).origin });
   try {
     await chooseGoogleAccount(fresh, account);
     const reopened = await fresh.newPage();
