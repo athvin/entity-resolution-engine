@@ -12,7 +12,7 @@ use axum::response::{Html, IntoResponse, Redirect, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router, body::Bytes};
 use serde_json::{Value, json};
-use tower_http::services::ServeDir;
+use tower_http::services::{ServeDir, ServeFile};
 
 use crate::web_session::{self, BrowserIdentity, Refusal, signed_out};
 use crate::{AppState, Principal, pg, pricing};
@@ -57,6 +57,14 @@ pub fn app(state: AppState, dir: &FilePath, config: BrowserConfig) -> std::io::R
         .route("/healthz", get(crate::healthz))
         .route("/readyz", get(crate::readyz))
         .merge(pricing_routes())
+        .route_service(
+            "/docs/api",
+            ServeFile::new(dir.join("reference/api.html")).precompressed_gzip(),
+        )
+        .route_service(
+            "/api/openapi",
+            ServeFile::new(dir.join("reference/openapi.json")),
+        )
         .route("/{org}/settings/usage", get(page))
         .route("/{org}/{ds}/sources", get(source_page))
         .route("/{org}/{ds}/sources/new", get(source_page))
@@ -100,9 +108,14 @@ async fn pricing_estimate(
 
 async fn browser_headers(request: Request, next: Next) -> Response {
     let asset = request.uri().path().starts_with("/app-assets/assets/");
+    let contract = request.uri().path() == "/api/openapi";
     let mut response = next.run(request).await;
     let cache = if asset && response.status().is_success() {
         "public, max-age=31536000, immutable"
+    } else if contract
+        && (response.status().is_success() || response.status() == StatusCode::NOT_MODIFIED)
+    {
+        "public, max-age=300"
     } else {
         "no-store"
     };
@@ -410,6 +423,61 @@ mod pricing_route_tests {
             assert_eq!(
                 estimate["quote"]["options"]["yearly"]["perYearCents"],
                 187_500
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+mod public_reference_tests {
+    use axum::body::{Body, to_bytes};
+    use axum::http::{Request, StatusCode, header};
+    use tower::ServiceExt;
+
+    #[tokio::test]
+    async fn serves_the_packaged_reference_and_contract_without_a_session() {
+        let release = tempfile::tempdir().unwrap();
+        let root = release.path();
+        let reference = root.join("reference");
+        std::fs::create_dir(&reference).unwrap();
+        std::fs::write(root.join("index.html"), "<main>Workspace</main>").unwrap();
+        std::fs::write(reference.join("api.html"), "<main>API reference</main>").unwrap();
+        std::fs::write(reference.join("openapi.json"), r#"{"openapi":"3.1.0"}"#).unwrap();
+        let app = super::app(
+            crate::AppState::new("fixture-operator".to_owned()),
+            root,
+            super::BrowserConfig {
+                asset_dir: None,
+                origin: "https://dupezero.com".to_owned(),
+                insecure_cookies: false,
+                tours: false,
+                fixture_tours: false,
+            },
+        )
+        .unwrap();
+        for (path, expected, cache) in [
+            ("/docs/api", "<main>API reference</main>", "no-store"),
+            (
+                "/api/openapi",
+                r#"{"openapi":"3.1.0"}"#,
+                "public, max-age=300",
+            ),
+        ] {
+            let request = Request::get(path).body(Body::empty()).unwrap();
+            let response = app.clone().oneshot(request).await.unwrap();
+            assert_eq!(response.status(), StatusCode::OK);
+            assert_eq!(response.headers()[header::CACHE_CONTROL], cache);
+            let bytes = to_bytes(response.into_body(), 1024).await.unwrap();
+            assert_eq!(bytes.as_ref(), expected.as_bytes());
+
+            let request = Request::head(path).body(Body::empty()).unwrap();
+            let response = app.clone().oneshot(request).await.unwrap();
+            assert_eq!(response.status(), StatusCode::OK);
+            assert!(
+                to_bytes(response.into_body(), 1024)
+                    .await
+                    .unwrap()
+                    .is_empty()
             );
         }
     }
