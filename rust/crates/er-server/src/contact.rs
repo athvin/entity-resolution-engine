@@ -15,8 +15,8 @@ use crate::{AppState, pg};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Submission {
-    id: String,
+pub(crate) struct Submission {
+    pub(crate) id: String,
     topic: Topic,
     name: String,
     email: String,
@@ -80,11 +80,48 @@ fn db_problem() -> StatusCode {
     StatusCode::SERVICE_UNAVAILABLE
 }
 
+fn contact_available(state: &AppState) -> bool {
+    state.contact_queue_url.is_some() && state.mail.supports_contact()
+}
+
+fn valid_browser_email(address: &str) -> bool {
+    let Some((local, domain)) = address.split_once('@') else {
+        return false;
+    };
+    let Some((_, suffix)) = domain.rsplit_once('.') else {
+        return false;
+    };
+    // Keep the website form's existing email contract as well as the sender's
+    // address restrictions in `valid_email`.
+    !local.starts_with('.')
+        && !local.ends_with(['.', '\''])
+        && !local.contains("..")
+        && suffix.len() >= 2
+        && suffix.bytes().all(|ch| ch.is_ascii_alphabetic())
+        && valid_email(address)
+}
+
+pub(crate) async fn accept_browser_contact(
+    state: &AppState,
+    mut submission: Submission,
+) -> Result<String, StatusCode> {
+    submission.name = submission.name.trim().into();
+    submission.message = submission.message.trim().into();
+    if !valid_browser_email(&submission.email) || !validated(&submission) {
+        return Err(StatusCode::UNPROCESSABLE_ENTITY);
+    }
+    if !contact_available(state) {
+        return Err(StatusCode::SERVICE_UNAVAILABLE);
+    }
+    store_validated(state, &submission).await?;
+    Ok(submission.id)
+}
+
 pub(crate) async fn queue_website_contact(
     state: &AppState,
     params: BTreeMap<String, Value>,
 ) -> Response {
-    if state.contact_queue_url.is_none() || !state.mail.supports_contact() {
+    if !contact_available(state) {
         return StatusCode::SERVICE_UNAVAILABLE.into_response();
     }
     let Ok(data) =
@@ -92,16 +129,16 @@ pub(crate) async fn queue_website_contact(
     else {
         return StatusCode::UNPROCESSABLE_ENTITY.into_response();
     };
-    match store(state, &data).await {
+    if !validated(&data) {
+        return StatusCode::UNPROCESSABLE_ENTITY.into_response();
+    }
+    match store_validated(state, &data).await {
         Ok(()) => (StatusCode::ACCEPTED, axum::Json(json!({}))).into_response(),
         Err(code) => code.into_response(),
     }
 }
 
-async fn store(state: &AppState, data: &Submission) -> Result<(), StatusCode> {
-    if !validated(data) {
-        return Err(StatusCode::UNPROCESSABLE_ENTITY);
-    }
+async fn store_validated(state: &AppState, data: &Submission) -> Result<(), StatusCode> {
     let client = db_client(state).await?;
     let id = &data.id;
     let topic = data.topic.as_str();
