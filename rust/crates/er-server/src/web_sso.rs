@@ -2,6 +2,7 @@
 mod accounts;
 mod cookie;
 mod protocol;
+mod token;
 
 use axum::{
     Json, Router,
@@ -10,7 +11,7 @@ use axum::{
     routing::{get, post},
 };
 use chrono::Utc;
-use oidc_http::Url;
+use reqwest::Url;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -117,7 +118,8 @@ enum Purpose {
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Intent {
-    intent: Purpose,
+    #[serde(rename = "intent")]
+    purpose: Purpose,
     next: Option<String>,
     invite: Option<String>,
     link_user_id: Option<String>,
@@ -187,7 +189,7 @@ async fn start(
         None
     };
     let intent = Intent {
-        intent: if linking {
+        purpose: if linking {
             Purpose::Link
         } else {
             Purpose::Login
@@ -218,13 +220,10 @@ async fn start(
     ))
 }
 
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
 struct Verified {
     provider: &'static str,
     subject: String,
     email: String,
-    email_verified: bool,
     name: Option<String>,
     hd: Option<String>,
 }

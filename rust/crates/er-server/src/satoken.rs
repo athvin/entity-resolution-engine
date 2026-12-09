@@ -26,6 +26,7 @@ use serde::Deserialize;
 use tokio::sync::Mutex;
 
 mod ring_jwt;
+pub(crate) use ring_jwt::install as install_jwt_provider;
 
 /// The audience the task template's projected volume binds (§6.2).
 pub const AUDIENCE: &str = "er-control-plane";

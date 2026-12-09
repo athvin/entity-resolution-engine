@@ -159,8 +159,7 @@ aws-sdk-bedrockruntime = { version = "1.158.0", default-features = false, featur
 deadpool = { version = "0.13.1", default-features = false, features = ["managed", "rt_tokio_1"] }
 argon2 = "0.6.0"
 yaml-edit = { version = "0.3.6", default-features = false }
-openid = { version = "=0.26.0", default-features = false }
-oidc-http = { version = "=0.13.5", package = "reqwest", default-features = false, features = ["rustls-no-provider"] }
+oauth2 = { version = "=5.0.0", default-features = false, features = ["reqwest"] }
 
 [lints]
 workspace = true

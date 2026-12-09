@@ -1,61 +1,76 @@
-//! Google discovery, PKCE and verification. Product decisions consume verified claims.
+//! Discover the configured issuer and redeem its authorization code with PKCE.
 use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
 
-use chrono::Utc;
-use oidc_http::Url;
-use openid::{
-    Client, CompactJson, CustomClaims, Discovered, Options, Prompt, StandardClaims, Token,
+use jsonwebtoken::{Algorithm, decode_header, jwk::JwkSet};
+use oauth2::{
+    AccessToken, AuthUrl, AuthorizationCode, Client, ClientId, ClientSecret, CsrfToken,
+    EndpointNotSet, EndpointSet, ExtraTokenFields, PkceCodeChallenge, PkceCodeVerifier,
+    RedirectUrl, RequestTokenError, Scope, StandardRevocableToken, StandardTokenResponse,
+    TokenResponse, TokenUrl,
+    basic::{
+        BasicErrorResponse, BasicRevocationErrorResponse, BasicTokenIntrospectionResponse,
+        BasicTokenType,
+    },
 };
+use reqwest::{Client as Http, Url};
 use serde::{Deserialize, Serialize};
 use tokio::sync::Mutex;
 
-use super::{Attempt, Failure, Intent, Verified};
+use super::{Attempt, Failure, Intent, Verified, token};
 use crate::pg;
 
-#[derive(Clone, Deserialize, Serialize)]
-#[serde(try_from = "serde_json::Value")]
-struct GoogleClaims {
-    #[serde(flatten)]
-    standard: StandardClaims,
-    hd: Option<String>,
-    #[serde(skip)]
-    exact_issuer: String,
+#[derive(Debug, Deserialize, Serialize)]
+struct IdTokenResponse {
+    id_token: Option<AccessToken>,
+}
+impl ExtraTokenFields for IdTokenResponse {}
+
+type OAuth = Client<
+    BasicErrorResponse,
+    StandardTokenResponse<IdTokenResponse, BasicTokenType>,
+    BasicTokenIntrospectionResponse,
+    StandardRevocableToken,
+    BasicRevocationErrorResponse,
+    EndpointSet,
+    EndpointNotSet,
+    EndpointNotSet,
+    EndpointNotSet,
+    EndpointSet,
+>;
+
+#[derive(Deserialize)]
+struct Discovery {
+    issuer: String,
+    authorization_endpoint: Url,
+    token_endpoint: Url,
+    jwks_uri: Url,
 }
 
-// Keep the issuer exactly as signed. URL parsing normalizes spelling such as
-// a trailing slash, while OpenID Connect issuer identifiers compare as strings.
-impl TryFrom<serde_json::Value> for GoogleClaims {
-    type Error = serde_json::Error;
-
-    fn try_from(value: serde_json::Value) -> Result<Self, Self::Error> {
-        let exact_issuer = value["iss"].as_str().unwrap_or_default().to_owned();
-        let hd = value["hd"].as_str().map(str::to_owned);
-        Ok(Self {
-            standard: serde_json::from_value(value)?,
-            hd,
-            exact_issuer,
-        })
-    }
-}
-impl CompactJson for GoogleClaims {}
-impl CustomClaims for GoogleClaims {
-    fn standard_claims(&self) -> &StandardClaims {
-        &self.standard
-    }
+struct Provider {
+    oauth: OAuth,
+    http: Http,
+    keys: JwkSet,
 }
 
-type GoogleClient = Client<Discovered, GoogleClaims>;
+#[derive(Default)]
+struct Cache {
+    provider: Option<(Instant, Arc<Provider>)>,
+    last_attempt: Option<Instant>,
+}
 
 pub(super) struct Protocol {
     id: String,
     secret: String,
     redirect: String,
     issuer: String,
-    cached: Mutex<Option<(Instant, Arc<GoogleClient>)>>,
+    cache: Mutex<Cache>,
 }
+
+const FRESH: Duration = Duration::from_secs(300);
+const RETRY_AFTER: Duration = Duration::from_secs(30);
 
 impl Protocol {
     pub(super) fn new(id: String, secret: String, redirect: String, issuer: String) -> Self {
@@ -64,7 +79,7 @@ impl Protocol {
             secret,
             redirect,
             issuer,
-            cached: Mutex::new(None),
+            cache: Mutex::new(Cache::default()),
         }
     }
 
@@ -72,140 +87,151 @@ impl Protocol {
         self.issuer == issuer
     }
 
-    async fn client(&self, max_age: Duration) -> Result<Arc<GoogleClient>, Failure> {
-        let mut cached = self.cached.lock().await;
-        if let Some((since, client)) = cached.as_ref()
-            && since.elapsed() < max_age
-        {
-            return Ok(Arc::clone(client));
-        }
+    async fn discover(&self) -> Result<Provider, Failure> {
         let issuer = Url::parse(&self.issuer).map_err(|_| Failure::Unavailable)?;
-        if !super::https_or_loopback(&issuer) {
+        if !super::https_or_loopback(&issuer)
+            || issuer.query().is_some()
+            || issuer.fragment().is_some()
+        {
             return Err(Failure::Unavailable);
         }
-        er_pg_tls::install_default_provider();
-        let http = oidc_http::Client::builder()
-            .redirect(oidc_http::redirect::Policy::none())
+        let http = Http::builder()
+            .redirect(reqwest::redirect::Policy::none())
             .timeout(Duration::from_secs(8))
             .build()
             .map_err(|_| Failure::Unavailable)?;
-        let client = if issuer.scheme() == "http" {
-            GoogleClient::discover_with_client_insecure(
-                http,
-                self.id.clone(),
-                self.secret.clone(),
-                self.redirect.clone(),
-                issuer,
-            )
+        let uri = format!(
+            "{}/.well-known/openid-configuration",
+            self.issuer.trim_end_matches('/')
+        );
+        let metadata: Discovery = http
+            .get(uri)
+            .send()
             .await
-        } else {
-            GoogleClient::discover_with_client(
-                http,
-                self.id.clone(),
-                self.secret.clone(),
-                self.redirect.clone(),
-                issuer,
-            )
+            .and_then(reqwest::Response::error_for_status)
+            .map_err(|_| Failure::Unavailable)?
+            .json()
             .await
+            .map_err(|_| Failure::Unavailable)?;
+        // Google uses several HTTPS origins. Plain HTTP is available only to a
+        // local test issuer whose endpoints share its exact loopback origin.
+        if metadata.issuer != self.issuer
+            || [
+                &metadata.authorization_endpoint,
+                &metadata.token_endpoint,
+                &metadata.jwks_uri,
+            ]
+            .iter()
+            .any(|url| {
+                !(url.scheme() == "https"
+                    || issuer.scheme() == "http" && issuer.origin() == url.origin())
+                    || !url.username().is_empty()
+                    || url.password().is_some()
+                    || url.fragment().is_some()
+            })
+        {
+            return Err(Failure::Unavailable);
         }
-        .map_err(|_| Failure::Unavailable)?;
-        let client = Arc::new(client);
-        *cached = Some((Instant::now(), Arc::clone(&client)));
-        Ok(client)
+        let keys: JwkSet = http
+            .get(metadata.jwks_uri)
+            .send()
+            .await
+            .and_then(reqwest::Response::error_for_status)
+            .map_err(|_| Failure::Unavailable)?
+            .json()
+            .await
+            .map_err(|_| Failure::Unavailable)?;
+        let oauth = Client::new(ClientId::new(self.id.clone()))
+            .set_client_secret(ClientSecret::new(self.secret.clone()))
+            .set_auth_uri(AuthUrl::from_url(metadata.authorization_endpoint))
+            .set_token_uri(TokenUrl::from_url(metadata.token_endpoint))
+            .set_redirect_uri(
+                RedirectUrl::new(self.redirect.clone()).map_err(|_| Failure::Unavailable)?,
+            );
+        crate::satoken::install_jwt_provider();
+        Ok(Provider { oauth, http, keys })
+    }
+
+    async fn provider(&self, max_age: Duration) -> Result<Arc<Provider>, Failure> {
+        let mut cache = self.cache.lock().await;
+        if let Some((at, provider)) = &cache.provider
+            && at.elapsed() < max_age
+        {
+            return Ok(Arc::clone(provider));
+        }
+        if cache
+            .last_attempt
+            .is_some_and(|at| at.elapsed() < RETRY_AFTER)
+        {
+            return Err(Failure::Unavailable);
+        }
+        cache.last_attempt = Some(Instant::now());
+        let provider = Arc::new(self.discover().await?);
+        cache.provider = Some((Instant::now(), Arc::clone(&provider)));
+        Ok(provider)
     }
 
     pub(super) async fn begin(&self, intent: Intent) -> Result<(Url, Attempt), Failure> {
-        let client = self.client(Duration::from_secs(300)).await?;
-        let state = pg::random_token(32);
+        let provider = self.provider(FRESH).await?;
+        let (challenge, verifier) = PkceCodeChallenge::new_random_sha256();
         let nonce = pg::random_token(32);
-        let (url, pkce) = client.auth_url_with_new_pkce(&Options {
-            state: Some(state.clone()),
-            nonce: Some(nonce.clone()),
-            scope: Some("openid email profile".into()),
-            prompt: Some([Prompt::SelectAccount].into()),
-            ..Options::default()
-        });
+        let (url, state) = provider
+            .oauth
+            .authorize_url(CsrfToken::new_random)
+            .add_scope(Scope::new("openid".into()))
+            .add_scope(Scope::new("email".into()))
+            .add_scope(Scope::new("profile".into()))
+            .add_extra_param("nonce", &nonce)
+            .add_extra_param("prompt", "select_account")
+            .set_pkce_challenge(challenge)
+            .url();
         Ok((
             url,
             Attempt {
-                state,
+                state: state.into_secret(),
                 nonce,
-                verifier: pkce.code_verifier().to_owned(),
+                verifier: verifier.into_secret(),
                 intent,
             },
         ))
     }
 
     pub(super) async fn redeem(&self, code: &str, attempt: &Attempt) -> Result<Verified, Failure> {
-        let client = self.client(Duration::from_secs(300)).await?;
-        let bearer = client
-            .request_token_pkce(code, Some(&attempt.verifier))
+        let provider = self.provider(FRESH).await?;
+        let response = provider
+            .oauth
+            .exchange_code(AuthorizationCode::new(code.to_owned()))
+            .set_pkce_verifier(PkceCodeVerifier::new(attempt.verifier.clone()))
+            .request_async(&provider.http)
             .await
             .map_err(|error| match error {
-                openid::error::ClientError::Reqwest(_) => Failure::Unavailable,
+                RequestTokenError::Request(_) => Failure::Unavailable,
                 _ => Failure::CodeRejected,
             })?;
-        let mut token: Token<GoogleClaims> = bearer.into();
-        let id_token = token.id_token.as_mut().ok_or(Failure::ClaimsMissing)?;
-        let header = id_token
-            .unverified_header()
-            .map_err(|_| Failure::TokenInvalid)?;
-        if header.registered.algorithm != openid::biscuit::jwa::SignatureAlgorithm::RS256 {
+        let jwt = response
+            .extra_fields()
+            .id_token
+            .as_ref()
+            .ok_or(Failure::ClaimsMissing)?
+            .secret();
+        let header = decode_header(jwt).map_err(|_| Failure::TokenInvalid)?;
+        if header.alg != Algorithm::RS256 {
             return Err(Failure::TokenInvalid);
         }
-        // Providers publish new signing keys between cache refreshes. Limit rediscovery to once
-        // per thirty seconds and verify the same signed token using the refreshed key set.
-        let verified_by = match client.decode_token(id_token) {
-            Ok(()) => client,
-            Err(_) => {
-                let fresh = self.client(Duration::from_secs(30)).await?;
-                if Arc::ptr_eq(&client, &fresh) {
-                    return Err(Failure::TokenInvalid);
-                }
-                fresh
-                    .decode_token(id_token)
-                    .map_err(|_| Failure::TokenInvalid)?;
-                fresh
-            }
+        let kid = header.kid.ok_or(Failure::TokenInvalid)?;
+        let key = if let Some(key) = token::signing_key(&provider.keys, &kid) {
+            key
+        } else {
+            let updated = self.provider(RETRY_AFTER).await?;
+            token::signing_key(&updated.keys, &kid).ok_or(Failure::TokenInvalid)?
         };
-        verified_by
-            .validate_token(id_token, attempt.nonce.as_str(), None)
-            .map_err(|_| Failure::TokenInvalid)?;
-        let claims = id_token.payload().map_err(|_| Failure::TokenInvalid)?;
-        if !self.matches_issuer(&claims.exact_issuer)
-            || claims.standard.iat > Utc::now().timestamp() + 30
-        {
-            return Err(Failure::TokenInvalid);
-        }
-        let user = &claims.standard.userinfo;
-        let email = user
-            .email
-            .as_deref()
-            .unwrap_or_default()
-            .trim()
-            .to_lowercase();
-        if email.is_empty() || user.sub.is_empty() {
-            return Err(Failure::ClaimsMissing);
-        }
-        if !user.email_verified {
-            return Err(Failure::Unverified);
-        }
-        Ok(Verified {
-            provider: "google",
-            subject: user.sub.clone(),
-            email,
-            email_verified: true,
-            name: user
-                .name
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map(str::to_owned),
-            hd: claims
-                .hd
-                .as_deref()
-                .filter(|s| !s.is_empty())
-                .map(str::to_lowercase),
-        })
+        token::verify(
+            jwt,
+            &key,
+            &self.issuer,
+            &self.id,
+            &attempt.nonce,
+            response.access_token().secret(),
+        )
     }
 }

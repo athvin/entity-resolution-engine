@@ -152,7 +152,7 @@ pub(super) async fn finish(
             intent,
             trace,
         };
-        let result = match intent.intent {
+        let result = match intent.purpose {
             Purpose::Login => flow.login().await?,
             Purpose::Link => flow.link(headers).await?,
         };
@@ -282,7 +282,6 @@ impl AccountFlow<'_, '_> {
     fn staff(&self) -> bool {
         let domain = self.google.staff_domain.as_str();
         !domain.is_empty()
-            && self.claims.email_verified
             && self.claims.hd.as_deref() == Some(domain)
             && self
                 .claims
@@ -466,7 +465,15 @@ impl AccountFlow<'_, '_> {
                 .await?
                 .first()
         {
-            let decision = if invite.email != *email {
+            let decision = if invite.email == *email {
+                let path = if invite.expires_at > now {
+                    "invite_link"
+                } else {
+                    "invite_expired"
+                };
+                self.route(path, "/join", Some(&invite.org), true, Some(token))
+                    .await?
+            } else {
                 self.route(
                     "invite_other_email",
                     "/login?error=sso_invite_email",
@@ -475,14 +482,6 @@ impl AccountFlow<'_, '_> {
                     None,
                 )
                 .await?
-            } else {
-                let path = if invite.expires_at > now {
-                    "invite_link"
-                } else {
-                    "invite_expired"
-                };
-                self.route(path, "/join", Some(&invite.org), true, Some(token))
-                    .await?
             };
             return Ok(Some(decision));
         }
