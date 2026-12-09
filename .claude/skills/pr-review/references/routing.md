@@ -121,8 +121,8 @@ a stage, that is another pod" is usually false.
 - A control body that links `er_cli::`, `dedupe_core::` or `open_lake` —
   `er-server/tests/control_tasks_no_engine.rs` scans every file under
   `src/dags/control/` and fails.
-- A `JobKind` the queue can hold with nowhere to go —
-  `tests/dispatch_coverage.rs` checks both destinations.
+- A `JobKind` the queue can hold with no compiled DAG —
+  `tests/dispatch_coverage.rs` checks the registry and assembles each DAG.
 - A second executor growing in the product — `tests/no_second_executor.rs`.
 - A DAG with two unordered lake-writing tasks — refused at assembly (§3.3), and
   `verify_all` runs every assembly at boot, so it is a refusal to start.

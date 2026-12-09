@@ -7,8 +7,8 @@
 //! DSN is set (`ER_PG_DSN`); handlers connect to Postgres per-request (no pool),
 //! mirroring the Python `db.connect(dsn)` model. Live surfaces:
 //!   - orgs CRUD + lifecycle (create/list/get/suspend/resume),
-//!   - jobs (enqueue/list/get/cancel) over the SKIP-LOCKED queue, and the real
-//!     [`dispatch_pg`] bridge (claim → runner → mark),
+//!   - jobs (enqueue/list/get/cancel) over the SKIP-LOCKED queue, dispatched
+//!     through their compiled DAGs,
 //!   - config versions (create/list/get/active/publish, with tier classification),
 //!   - the DuckLake-backed read API in [`read`] (golden-records list/detail,
 //!     metrics, duplicates, match-scores, records, reviews, assertions, imports,
@@ -6436,74 +6436,6 @@ pub fn dispatch_next(
     }
     .to_string();
     Some(slot.clone())
-}
-
-/// The REAL dispatcher step (`dispatch_next`'s Postgres twin, the control ->
-/// data-plane bridge): claim the next runnable job from the SKIP-LOCKED queue
-/// (`pg::claim`, which also enforces one-active-per-org), move it `running`, run
-/// it via `runner`, then record `succeeded`/`failed`. Returns the job in its
-/// final state, or `None` if nothing was claimable.
-///
-/// `runner` is injected so the queue mechanics stay backend-agnostic: the
-/// production dispatcher process wires a runner that resolves the job's org to
-/// its per-org DuckLake + published config + delivery/model inputs and calls
-/// `er_cli::run_all` (proven end-to-end over a real DuckLake by the gated
-/// `tests/pg_dispatch.rs`). The org -> inputs resolution (drop-file + model
-/// registry lookup) is the remaining infrastructure-bound wiring.
-///
-/// # Errors
-/// Propagates a queue (claim/mark) error. A `runner` failure is NOT an error —
-/// it is classified and recorded on the row, with its message in
-/// `error_detail`, so a test can observe WHY a job failed and not merely that
-/// it did. Every class lands in `failed`: retry is per task attempt now (#645),
-/// and this helper has no tasks because it has no executor.
-pub async fn dispatch_pg<F>(
-    client: &tokio_postgres::Client,
-    runner: F,
-    webhook_http: Option<&reqwest::Client>,
-) -> Result<Option<Job>, tokio_postgres::Error>
-where
-    F: FnOnce(&Job) -> Result<(), String>,
-{
-    let Some(job) = pg::claim(client, pg::org_job_cap()).await? else {
-        return Ok(None);
-    };
-    pg::mark(client, &job.id, "running").await?;
-    let completed = match runner(&job) {
-        Ok(()) => {
-            pg::mark(client, &job.id, "succeeded").await?;
-            Job {
-                state: "succeeded".to_string(),
-                ..job
-            }
-        }
-        // Classify and record, so the REASON is persisted.
-        //
-        // This used to `mark(…, "failed")` and DROP the runner's string, which
-        // meant a job failed through this helper carried no explanation at all:
-        // a test could observe that a bad request failed but never why, and a
-        // failed job with no reason is a bug class this repo has already
-        // shipped once.
-        //
-        // The class no longer changes where the row lands — `fail_or_retry`
-        // became terminal with the legacy arm (#645). It is recorded because
-        // `error_class` is what the UI renders and what `pg_profile.rs` asserts
-        // a refused request leaves behind.
-        Err(detail) => {
-            let class = pg::FailureClass::classify(&detail);
-            pg::fail_or_retry(client, &job.id, class, &detail).await?
-        }
-    };
-    // Record the job's outcome event, then — when given a client — drain it.
-    // The real dispatcher splits these across its loop; doing both here keeps
-    // this helper's contract "dispatch, and deliver what that produced", which
-    // is what its tests observe. Best-effort: a subscriber lookup or delivery
-    // failure never fails the job, whose outcome is already persisted.
-    let _ = webhook::emit_job_event(client, &completed, None).await;
-    if let Some(http) = webhook_http {
-        let _ = webhook::drain(client, http, 16).await;
-    }
-    Ok(Some(completed))
 }
 
 /// One dataset's jobs, newest first: the body of `GET …/jobs`.

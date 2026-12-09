@@ -51,7 +51,7 @@ client; preview work is bounded. Mark **partial coverage** in the report — thi
 check (contrast `SCHEDULABLE_KINDS`, which *is* enforced for schedules). Unknown kinds fail later in the
 dispatcher, so it's a queue/table-growth lever, not RCE. `pg::claim` enforces one-active-per-org,
 which bounds execution but not insertion. Fix: validate `kind` against the known vocabulary at
-submission. Test: extend a jobs pg test (e.g. alongside `pg_dispatch.rs`).
+submission. Test: extend a jobs pg test (e.g. alongside `pg_e2e.rs`).
 
 ## Config-publish panics
 
