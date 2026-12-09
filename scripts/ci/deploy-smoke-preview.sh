@@ -116,12 +116,12 @@ kubectl -n "$CI_NAMESPACE" run "smoke-${GITHUB_RUN_ID:-local}" --rm -i --restart
 	        "http://$endpoint/api/pricing/estimate" > "/tmp/estimate-$endpoint"
 	    done
 	    cmp /tmp/estimate-er-browser-preview:8002 /tmp/estimate-er-web-preview:3000
-	    grep -F ""status":"$state"" /tmp/estimate-er-browser-preview:8002 >/dev/null
+	    grep -F "\"status\":\"$state\"" /tmp/estimate-er-browser-preview:8002 >/dev/null
 	    echo "both preview services returned the same $state estimate for $records records"
 	  }
 	  check_pricing 150 free
 	  check_pricing 25000 priced
-  # An absent cookie would short-circuit in the web adapter. An unissued
+	  # An absent cookie would short-circuit in the web adapter. An unissued
 	  # cookie exercises the Rust session lookup and its PostgreSQL schema.
 	  code=$(curl -sS -o /dev/null -w "%{http_code}" --max-time 10 \
 	    --cookie "er_session=unissued-deployment-readiness-cookie" http://er-web-preview:3000/api/auth/session)
