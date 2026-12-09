@@ -404,6 +404,7 @@ mod public_reference_tests {
                 insecure_cookies: false,
                 tours: false,
                 fixture_tours: false,
+                contact_intake: false,
             },
         )
         .unwrap();
