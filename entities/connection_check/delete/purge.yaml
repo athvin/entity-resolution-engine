@@ -1,0 +1,7 @@
+kind: statement
+operation: delete
+mode: partial
+description: "Retire test requests older than a day, in bounded batches. A request's only reader is the API call that made it, which stops waiting within a minute, so a day is generous; the outcome that matters is already on the connection's own health columns."
+params:
+  - { name: batch, type: bigint }
+returns: none

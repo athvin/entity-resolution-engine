@@ -334,7 +334,7 @@ impl Executor {
         for (name, result) in [
             ("cancel sweep", self.cancel_sweep().await),
             ("readiness pass", self.readiness_pass().await),
-            ("control pass", self.control_pass().await),
+            ("control pass", Box::pin(self.control_pass()).await),
             ("launcher", self.launch_pass().await),
             ("zombie sweep", self.zombie_sweep().await),
             ("stuck-pending sweep", self.stuck_pending_sweep().await),
@@ -601,24 +601,61 @@ impl Executor {
     /// Claim → run → finish, one at a time: these are short Postgres writes,
     /// so there is no capacity argument for concurrency, and running them
     /// serially keeps the failure story simple.
+    ///
+    /// Every control task but the delivery push: that one reaches into a
+    /// customer's account, so the connector claims it on its own connection
+    /// ([`crate::connector`], #1848) and a long transfer never stalls this
+    /// loop.
     async fn control_pass(&mut self) -> Result<bool, tokio_postgres::Error> {
         let mut worked = false;
         loop {
-            let claimed =
-                er_entities::task_instance::update::claim_control(&self.client, &self.epoch)
-                    .await?;
+            let claimed = er_entities::task_instance::update::claim_control(
+                &self.client,
+                &self.epoch,
+                crate::result_delivery::PUSH_TASK,
+            )
+            .await?;
             let Some(row) = claimed.into_iter().next() else {
                 return Ok(worked);
             };
             worked = true;
-            self.run_one_control(&row).await;
+            Box::pin(run_control_row(
+                &mut self.client,
+                &self.epoch,
+                row,
+                &self.cfg.profile,
+                self.cfg.egress,
+                &self.cfg.ai_deployment,
+            ))
+            .await;
         }
     }
 
-    async fn run_one_control(&mut self, row: &TaskInstance) {
-        let Some(kind) = JobKind::parse_row_kind(&self.client, row).await else {
+    /// This process's epoch: every row it claims is owned under it. The
+    /// connector claims the delivery push under the same one, so adoption and
+    /// `finish_control` treat that row as any other control row.
+    #[must_use]
+    pub fn epoch(&self) -> &str {
+        &self.epoch
+    }
+}
+
+/// Run one claimed CONTROL row's body and record how it ended: the executor's
+/// control pass for every control task, and the connector for the delivery
+/// push (#1848). `epoch` is the claim's owner, which `finish_control` checks.
+pub(crate) async fn run_control_row(
+    client: &mut Client,
+    epoch: &str,
+    row: TaskInstance,
+    profile: &Result<Option<crate::provision::Profile>, crate::provision::ProfileError>,
+    egress: crate::urlguard::Egress,
+    ai_deployment: &crate::ai_review::Availability,
+) {
+    let row = &row;
+    {
+        let Some(kind) = JobKind::parse_row_kind(&*client, row).await else {
             let _ = taskpg::fail_or_retry_task(
-                &mut self.client,
+                client,
                 &row.id,
                 &taskpg::TaskFailure {
                     terminal_state: "failed",
@@ -640,25 +677,25 @@ impl Executor {
         // the provisioning plan. Reading a YAML file is not opening a lake, so
         // this does not make a control task a pod task (§3.5 draws that line
         // at the lake, and `control_tasks_no_engine.rs` enforces it).
-        let (mut lake_env, drop_root, params) =
-            match pg::get_org_by_id(&self.client, &row.org_id).await {
-                Ok(Some(org)) => {
-                    let pair = pg::lake_env_for_job(&self.client, &org, row.dataset_id.as_deref())
-                        .await
-                        .ok()
-                        .flatten()
-                        .unwrap_or((Value::Null, None));
-                    let params = pg::get_job(&self.client, &row.org_id, &row.job_id)
-                        .await
-                        .ok()
-                        .flatten()
-                        .map_or(Value::Null, |j| j.params);
-                    (pair.0, pair.1, params)
-                }
-                _ => (Value::Null, None, Value::Null),
-            };
+        let (mut lake_env, drop_root, params) = match pg::get_org_by_id(&*client, &row.org_id).await
+        {
+            Ok(Some(org)) => {
+                let pair = pg::lake_env_for_job(&*client, &org, row.dataset_id.as_deref())
+                    .await
+                    .ok()
+                    .flatten()
+                    .unwrap_or((Value::Null, None));
+                let params = pg::get_job(&*client, &row.org_id, &row.job_id)
+                    .await
+                    .ok()
+                    .flatten()
+                    .map_or(Value::Null, |j| j.params);
+                (pair.0, pair.1, params)
+            }
+            _ => (Value::Null, None, Value::Null),
+        };
         if crate::source_activation::bind_configuration(
-            &self.client,
+            &*client,
             kind,
             &row.org_id,
             row.dataset_id.as_deref(),
@@ -670,7 +707,7 @@ impl Executor {
         .is_err()
         {
             let _ = taskpg::fail_or_retry_task(
-                &mut self.client,
+                client,
                 &row.id,
                 &taskpg::TaskFailure {
                     terminal_state: "failed",
@@ -712,27 +749,20 @@ impl Executor {
         };
         let mut ctx = er_dag::ControlCtx {
             order: &order,
-            client: &self.client,
+            client: &*client,
         };
-        match dags::run_control_task(
-            kind,
-            &row.task_id,
-            &mut ctx,
-            &self.cfg.profile,
-            self.cfg.egress,
-            &self.cfg.ai_deployment,
-        )
-        .await
+        match dags::run_control_task(kind, &row.task_id, &mut ctx, profile, egress, ai_deployment)
+            .await
         {
             Ok(run) => {
                 let _ = er_entities::task_instance::update::finish_control(
-                    &self.client,
+                    &*client,
                     run.skipped,
                     run.outcome,
                     Some(&run.output),
                     run.counters.as_ref(),
                     &row.id,
-                    &self.epoch,
+                    epoch,
                 )
                 .await;
             }
@@ -752,11 +782,13 @@ impl Executor {
                 };
                 let mut failure = taskpg::control_failure(&e);
                 failure.error_detail = detail.as_deref();
-                let _ = taskpg::fail_or_retry_task(&mut self.client, &row.id, &failure).await;
+                let _ = taskpg::fail_or_retry_task(client, &row.id, &failure).await;
             }
         }
     }
+}
 
+impl Executor {
     // ---- the launcher -------------------------------------------------------
 
     async fn launch_pass(&mut self) -> Result<bool, tokio_postgres::Error> {

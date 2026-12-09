@@ -61,14 +61,14 @@ erserver:
   # The account the per-tenant export reader roles live in (#1240); the chart
   # builds their ARNs from it and tenant-runners.json.
   awsAccountId: "797781631727"
-  # #1662: who an S3 connection's role must trust. The chart derives the
-  # `aws:PrincipalArn` pattern its trust policy narrows this account's root to,
-  # arn:aws:iam::<awsAccountId>:role/er-<environment>-*, and sets it as
-  # ER_CONNECTION_PRINCIPAL_ARN_LIKE; er-api serves it at
+  # #1848: who an S3 connection's role must trust — the environment's one
+  # connector role, arn:aws:iam::<awsAccountId>:role/er-<environment>-connector-pod,
+  # set as ER_CONNECTION_PRINCIPAL_ARN; er-api serves it at
   # GET …/connections/aws-principal. Derived rather than written out, so a prod
-  # install cannot advertise dev's roles. Disabled renders no variable, and the
-  # route answers 503 instead of guessing an account. The roles it names hold
-  # the AssumeRole grant in envs/{dev,prod}/pod_identity.tf.
+  # install cannot advertise dev's role. Disabled renders no variable, and the
+  # route answers 503 instead of guessing a role. The role is
+  # modules/connector-identity, bound tag-free to the er-dispatcher
+  # ServiceAccount: the only identity that may assume a customer's role.
   connectionPrincipal:
     enabled: true
   # s3://{lake.bucket}/{lake.prefix}/{ns}/ — §7.3's nonprod layout. prefix

@@ -226,23 +226,22 @@ describe("the create body", () => {
   });
 });
 
-describe("the trust policy an S3 connection's role needs (#1662)", () => {
+describe("the trust policy an S3 connection's role needs (#1848)", () => {
   const aws = {
-    principal: "arn:aws:iam::123456789012:root",
-    principal_arn_like: "arn:aws:iam::123456789012:role/er-prod-*",
+    principal: "arn:aws:iam::123456789012:role/er-prod-connector-pod",
+    principal_arn_like: "arn:aws:iam::123456789012:role/er-prod-connector-pod",
   };
 
-  it("trusts the account, only from the deployment's roles and only with the external ID", () => {
+  it("trusts the deployment's one connector role, only with the external ID", () => {
     expect(JSON.parse(trustPolicy(aws, "er-abc123"))).toEqual({
       Version: "2012-10-17",
       Statement: [
         {
           Effect: "Allow",
-          Principal: { AWS: "arn:aws:iam::123456789012:root" },
+          Principal: { AWS: "arn:aws:iam::123456789012:role/er-prod-connector-pod" },
           Action: "sts:AssumeRole",
           Condition: {
             StringEquals: { "sts:ExternalId": "er-abc123" },
-            ArnLike: { "aws:PrincipalArn": "arn:aws:iam::123456789012:role/er-prod-*" },
           },
         },
       ],

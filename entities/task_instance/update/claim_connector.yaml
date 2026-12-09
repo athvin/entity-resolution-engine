@@ -1,0 +1,9 @@
+kind: statement
+operation: update
+mode: partial
+description: "The connector's claim (#1848): claim_control for exactly `connector_task` — the delivery push, the one control task that reaches a customer's account. The connector runs it on its own connection inside the dispatcher process, under the executor's epoch, so finish_control and the retry path treat it as any other control row while a long transfer never holds up the job loop."
+params:
+  - { name: owner_epoch, type: varchar }
+  - { name: connector_task, type: varchar }
+reads: [job]
+returns: entity

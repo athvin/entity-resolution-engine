@@ -30,7 +30,7 @@ statements is read or written only through the engine's own stage SQL, not
 through a typed query function.
 
 <!-- BEGIN GENERATED: entities-index -->
-**94 entities, 490 declared statements.**
+**95 entities, 496 declared statements.**
 
 | Entity | Relation | Store | Key | Natural key | History |
 |---|---|---|---|---|---|
@@ -48,6 +48,7 @@ through a typed query function.
 | `config_job_order` | `config_job_orders` | postgres | `id` | `job_id` | — |
 | `config_version` | `config_versions` | postgres | `id` | `dataset_id, version` | yes |
 | `connection` | `connections` | postgres | `id` | — | — |
+| `connection_check` | `connection_checks` | postgres | `id` | — | — |
 | `contact_submission` | `contact_submissions` | postgres | `id` | — | — |
 | `dataset` | `datasets` | postgres | `id` | `org_id, name` | yes |
 | `dataset_binding` | `dataset_bindings` | postgres | `id` | — | — |
@@ -147,6 +148,7 @@ Declared statements per entity and operation:
 | `config_job_order` | 1 | 1 | 1 | 0 |
 | `config_version` | 1 | 3 | 1 | 0 |
 | `connection` | 2 | 3 | 3 | 0 |
+| `connection_check` | 1 | 1 | 2 | 1 |
 | `contact_submission` | 1 | 2 | 5 | 1 |
 | `dataset` | 1 | 4 | 5 | 0 |
 | `dataset_binding` | 1 | 4 | 3 | 0 |
@@ -218,7 +220,7 @@ Declared statements per entity and operation:
 | `statement_execution` | 0 | 1 | 0 | 0 |
 | `tag` | 1 | 3 | 1 | 0 |
 | `tagging` | 1 | 2 | 0 | 1 |
-| `task_instance` | 3 | 6 | 22 | 0 |
+| `task_instance` | 3 | 6 | 23 | 0 |
 | `tenant_catalog_role` | 1 | 1 | 0 | 1 |
 | `tenant_schema_state` | 2 | 1 | 0 | 0 |
 | `upsert_apply` | 1 | 2 | 2 | 0 |

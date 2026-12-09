@@ -4,7 +4,7 @@ SET state = 'running', started_at = now(), heartbeat_at = now(), owner_epoch = $
 WHERE id = (
   SELECT t.id FROM public.task_instances t
   JOIN public.jobs j ON j.id = t.job_id
-  WHERE t.live IS TRUE AND t.kind = 'control'
+  WHERE t.live IS TRUE AND t.kind = 'control' AND t.task_id <> $connector_task
     AND t.state IN ('scheduled', 'up_for_retry')
     AND (t.not_before IS NULL OR t.not_before <= now())
     AND (j.state = 'running' OR (j.state = 'canceling' AND t.teardown))
