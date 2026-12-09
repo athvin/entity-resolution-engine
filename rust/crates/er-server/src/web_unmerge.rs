@@ -28,30 +28,30 @@ struct SplitSelection {
     records: Vec<String>,
 }
 
-struct SplitRefusal(Box<Response>);
+pub(super) struct StewardRefusal(pub(super) Box<Response>);
 
-impl IntoResponse for SplitRefusal {
+impl IntoResponse for StewardRefusal {
     fn into_response(self) -> Response {
         *self.0
     }
 }
 
-impl From<Refusal> for SplitRefusal {
+impl From<Refusal> for StewardRefusal {
     fn from(refusal: Refusal) -> Self {
         Self(Box::new(refusal.into_response()))
     }
 }
 
-async fn steward(
+pub(super) async fn steward(
     state: &AppState,
     headers: &HeaderMap,
     org: &str,
-) -> Result<Principal, SplitRefusal> {
+) -> Result<Principal, StewardRefusal> {
     let hash = web_session::token_hash(headers)?;
     let identity = web_session::read_identity(state, &hash).await?;
     let principal = identity.tenant_principal(org, headers)?;
     guard(&principal, org, Role::Steward)
-        .map_err(|refusal| SplitRefusal(Box::new(refusal.into_response())))?;
+        .map_err(|refusal| StewardRefusal(Box::new(refusal.into_response())))?;
     Ok(principal)
 }
 
@@ -60,12 +60,12 @@ async fn preview(
     Path((org, ds, entity_id)): Path<(String, String, String)>,
     headers: HeaderMap,
     Json(body): Json<SplitSelection>,
-) -> Result<Json<UnmergePreview>, SplitRefusal> {
+) -> Result<Json<UnmergePreview>, StewardRefusal> {
     steward(&state, &headers, &org).await?;
-    validate_unmerge_records(&body.records).map_err(SplitRefusal)?;
+    validate_unmerge_records(&body.records).map_err(StewardRefusal)?;
     let plan = plan_unmerge(&state, &org, &ds, &entity_id, body.records)
         .await
-        .map_err(SplitRefusal)?;
+        .map_err(StewardRefusal)?;
     Ok(Json(plan.preview))
 }
 
@@ -74,20 +74,20 @@ async fn confirm(
     Path((org, ds, entity_id)): Path<(String, String, String)>,
     headers: HeaderMap,
     Json(expected): Json<UnmergePreview>,
-) -> Result<Response, SplitRefusal> {
+) -> Result<Response, StewardRefusal> {
     let principal = steward(&state, &headers, &org).await?;
-    validate_unmerge_records(&expected.records).map_err(SplitRefusal)?;
+    validate_unmerge_records(&expected.records).map_err(StewardRefusal)?;
     let dsn = state.dsn.as_deref().ok_or_else(|| {
-        SplitRefusal(Box::new(detail_err(
+        StewardRefusal(Box::new(detail_err(
             StatusCode::NOT_IMPLEMENTED,
             "steward actions require Postgres",
         )))
     })?;
     let plan = plan_unmerge(&state, &org, &ds, &entity_id, expected.records.clone())
         .await
-        .map_err(SplitRefusal)?;
+        .map_err(StewardRefusal)?;
     if plan.preview != expected {
-        return Err(SplitRefusal(Box::new(detail_err(
+        return Err(StewardRefusal(Box::new(detail_err(
             StatusCode::CONFLICT,
             "the entity changed while you reviewed the split. Review the refreshed preview.",
         ))));

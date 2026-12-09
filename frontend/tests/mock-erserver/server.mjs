@@ -2698,6 +2698,79 @@ function isAccountOrg(org) {
   return /(^|\n)entity_type:\s*account\b/.test(state.configs[org]?.yaml ?? "");
 }
 
+function stageAssertion(org, body) {
+  const assertion = {
+    assertion_id: `01jmassertnew${String((state.assertions[org] ?? []).length)}`,
+    rec_a_key: String(body.a ?? ""),
+    rec_b_key: String(body.b ?? ""),
+    kind: body.kind === "always" ? "always" : "never",
+    active: true,
+    created_by: "user:mock via key:mock",
+    created_at: "2026-09-26T12:00:00Z",
+    retracted_by: null,
+    retracted_at: null,
+    note: typeof body.note === "string" ? body.note : null,
+  };
+  (state.assertions[org] ??= []).unshift(assertion);
+  // The server's answer (`add_assertion`): the rule is a STAGED action,
+  // with the `apply_corrections` job it was handed to when `apply_now`
+  // (`StagedApplied`), and none when not (`staged_response`). This mock
+  // used to answer `applied` with no job, so the merge dialog's copy only
+  // ever exercised a branch production never reaches.
+  const action_id = `${assertion.assertion_id}-action`;
+  if (body.apply_now !== true) {
+    return { status: "staged", action_id, pending_until_next_reconcile: false };
+  }
+  const apply_job = registerApplyJob(org, (runId) => {
+    if (assertion.kind === "always") {
+      applyMerge(org, assertion.rec_a_key, [assertion.rec_b_key], runId);
+    }
+  });
+  return {
+    status: "staged",
+    action_id,
+    pending_until_next_reconcile: false,
+    apply_job,
+  };
+}
+
+async function answerEntityMerge(req, res, org, entity, phase) {
+  const body = await readBody(req);
+  if (body.target_id === entity) return send(res, 422, { detail: "choose different entities" });
+  const source = entityDetail(org, entity);
+  const target = entityDetail(org, body.target_id);
+  if (!source || !target) return send(res, 404, { detail: "entity not found" });
+  const source_members = source.members.map((member) => member.record_key).sort();
+  const target_members = target.members.map((member) => member.record_key).sort();
+  const pair = [source_members[0], target_members[0]].sort();
+  const version = createHash("sha256")
+    .update(JSON.stringify([source, target]))
+    .digest("hex");
+
+  if (phase === "preview") {
+    return send(res, 200, {
+      version,
+      source: source.golden,
+      target: target.golden,
+      source_members,
+      target_count: target_members.length,
+      pair,
+    });
+  }
+  if (body.version !== version) return send(res, 409, { detail: "review the refreshed preview" });
+  return send(
+    res,
+    201,
+    stageAssertion(org, {
+      kind: "always",
+      a: pair[0],
+      b: pair[1],
+      note: "ad-hoc merge from records",
+      apply_now: true,
+    }),
+  );
+}
+
 async function answerUnmerge(req, res, org, entity, phase) {
   const body = await readBody(req);
   const detail = entityDetail(org, entity);
@@ -3216,6 +3289,19 @@ const server = http.createServer((req, res) => {
         return send(res, 401, { detail: "missing or invalid credentials" });
       }
       return answerUnmerge(req, res, match[1], match[2], match[3]);
+    }
+
+    if (
+      (match =
+        /^\/internal\/web\/orgs\/([^/]+)\/datasets\/(?:[^/]+)\/entities\/([^/]+)\/merge\/(preview|confirm)$/.exec(
+          path,
+        )) &&
+      req.method === "POST"
+    ) {
+      if (!auth.startsWith("Session ") || auth.length <= 8) {
+        return send(res, 401, { detail: "missing or invalid credentials" });
+      }
+      return answerEntityMerge(req, res, match[1], match[2], match[3]);
     }
 
     if (!auth.startsWith("Bearer ") || auth.length <= 7) {
@@ -5042,39 +5128,7 @@ const server = http.createServer((req, res) => {
       req.method === "POST"
     ) {
       const body = await readBody(req);
-      const assertion = {
-        assertion_id: `01jmassertnew${String((state.assertions[match[1]] ?? []).length)}`,
-        rec_a_key: String(body.a ?? ""),
-        rec_b_key: String(body.b ?? ""),
-        kind: body.kind === "always" ? "always" : "never",
-        active: true,
-        created_by: "user:mock via key:mock",
-        created_at: "2026-09-26T12:00:00Z",
-        retracted_by: null,
-        retracted_at: null,
-        note: typeof body.note === "string" ? body.note : null,
-      };
-      (state.assertions[match[1]] ??= []).unshift(assertion);
-      // The server's answer (`add_assertion`): the rule is a STAGED action,
-      // with the `apply_corrections` job it was handed to when `apply_now`
-      // (`StagedApplied`), and none when not (`staged_response`). This mock
-      // used to answer `applied` with no job, so the merge dialog's copy only
-      // ever exercised a branch production never reaches.
-      const action_id = `${assertion.assertion_id}-action`;
-      if (body.apply_now !== true) {
-        return send(res, 201, { status: "staged", action_id, pending_until_next_reconcile: false });
-      }
-      const apply_job = registerApplyJob(match[1], (runId) => {
-        if (assertion.kind === "always") {
-          applyMerge(match[1], assertion.rec_a_key, [assertion.rec_b_key], runId);
-        }
-      });
-      return send(res, 201, {
-        status: "staged",
-        action_id,
-        pending_until_next_reconcile: false,
-        apply_job,
-      });
+      return send(res, 201, stageAssertion(match[1], body));
     }
     if (
       (match = /^\/v1\/orgs\/([^/]+)\/datasets\/(?:[^/]+)\/assertions:contradictions$/.exec(

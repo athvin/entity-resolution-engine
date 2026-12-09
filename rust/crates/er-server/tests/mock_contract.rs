@@ -28,6 +28,8 @@ const ROUTER_SRC: &str = concat!(
     include_str!("../src/lib.rs"),
     "\n",
     include_str!("../src/web_unmerge.rs"),
+    "\n",
+    include_str!("../src/web_merge.rs"),
 );
 
 /// The frontend's stand-in for this server.

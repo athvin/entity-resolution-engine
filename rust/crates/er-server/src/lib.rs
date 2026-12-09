@@ -98,6 +98,7 @@ mod web_identities;
 mod web_impersonation;
 mod web_invitations;
 mod web_members;
+mod web_merge;
 pub mod web_migrate;
 mod web_password;
 mod web_session;
@@ -24811,6 +24812,7 @@ fn build_routes(state: AppState) -> Router {
         .merge(web_invitations::routes())
         .merge(web_members::routes())
         .merge(web_unmerge::routes())
+        .merge(web_merge::routes())
         .merge(web_session::routes())
         .merge(web_sso::routes())
         .merge(web_signup::routes())
