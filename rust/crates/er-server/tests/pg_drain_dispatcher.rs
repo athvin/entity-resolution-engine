@@ -471,7 +471,7 @@ async fn verify_browser_merge(
         ).await.unwrap();
         client
             .execute(
-                "INSERT INTO erweb.org_members (user_id,org,role) VALUES ($1,'acme',$2)",
+                "INSERT INTO erweb.org_members (user_id,org,role) VALUES ($1,'acme',$2::text::erweb.org_role)",
                 &[&user, &role],
             )
             .await
