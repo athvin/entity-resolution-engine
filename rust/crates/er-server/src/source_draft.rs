@@ -89,30 +89,39 @@ pub(super) async fn persist(
     ds: &str,
     body: &SourceDraftIn,
 ) -> Result<(StatusCode, i64, String), Rejection> {
-    // Config hashes sort keys. The ordered edit is the identity of this command:
-    // a retry from the same actor and base version recovers its accepted draft.
-    let fingerprint = pg::hash_secret(
-        &serde_json::to_string(&(&principal.actor, body)).expect("source fields serialize"),
-    );
     let dsn = state.dsn.as_deref().ok_or(Rejection::RegistryUnavailable)?;
     let mut client = super::connect_pg(dsn).await?;
     let org_row = super::org_or_404(&client, org).await?;
     let dataset = super::dataset_or_404(&client, &org_row, ds).await?;
     pg::set_actor(&client, &principal.actor).await?;
     let tx = client.transaction().await?;
-    let locked = er_entities::dataset::read::lock_for_source_draft(&tx, &dataset.id)
+    let result = persist_in_transaction(&tx, principal, &org_row.id, &dataset.id, body).await?;
+    tx.commit().await?;
+    Ok(result)
+}
+
+pub(super) async fn persist_in_transaction(
+    tx: &tokio_postgres::Transaction<'_>,
+    principal: &Principal,
+    org_id: &str,
+    dataset_id: &str,
+    body: &SourceDraftIn,
+) -> Result<(StatusCode, i64, String), Rejection> {
+    // Config hashes sort keys. The ordered edit is the identity of this command:
+    // a retry from the same actor and base version recovers its accepted draft.
+    let fingerprint = pg::hash_secret(
+        &serde_json::to_string(&(&principal.actor, body)).expect("source fields serialize"),
+    );
+    let locked = er_entities::dataset::read::lock_for_source_draft(tx, dataset_id)
         .await?
         .into_iter()
-        .find(|r| r.org_id == org_row.id && r.state != "purging")
+        .find(|r| r.org_id == org_id && r.state != "purging")
         .ok_or(Rejection::MissingDataset)?;
-    if let Some(first) = er_entities::config_version::read::by_source_draft_fingerprint(
-        &tx,
-        &dataset.id,
-        &fingerprint,
-    )
-    .await?
-    .into_iter()
-    .next()
+    if let Some(first) =
+        er_entities::config_version::read::by_source_draft_fingerprint(tx, dataset_id, &fingerprint)
+            .await?
+            .into_iter()
+            .next()
     {
         return Ok((StatusCode::OK, first.version, first.config_hash));
     }
@@ -122,7 +131,7 @@ pub(super) async fn persist(
         ));
     }
     let source = body.spec(&locked.entity_type)?;
-    let active = er_entities::config_version::read::by_version(&tx, &dataset.id, body.base_version)
+    let active = er_entities::config_version::read::by_version(tx, dataset_id, body.base_version)
         .await?
         .into_iter()
         .next()
@@ -135,16 +144,15 @@ pub(super) async fn persist(
         }
     })?;
     let version = pg::insert_config_version(
-        &tx,
-        &org_row.id,
-        Some(&dataset.id),
+        tx,
+        org_id,
+        Some(dataset_id),
         &edited,
         &hash,
         &principal.actor,
         Some(&fingerprint),
     )
     .await?;
-    tx.commit().await?;
     Ok((StatusCode::CREATED, version, hash))
 }
 

@@ -110,6 +110,7 @@ const WORKFLOW: { id: string; title: string; resources: string[] }[] = [
       "sources",
       "source-analysis",
       "source-drafts",
+      "source-activations",
       "source-mapping",
     ],
   },

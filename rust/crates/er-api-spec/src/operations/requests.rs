@@ -121,6 +121,14 @@ pub(super) fn derive(
                 required,
                 schema: schema(source, modules, schemas, inner, &mut BTreeSet::new())?,
             })
+        } else if let Some(review) = generic(ty, "ReviewedUpload") {
+            let review = schema(source, modules, schemas, review, &mut BTreeSet::new())?;
+            Some(Request {
+                media_type: "multipart/form-data",
+                required,
+                schema: json!({"type":"object","required":["review","file"],"properties":{
+                    "review":review,"file":{"type":"string","format":"binary"}}}),
+            })
         } else if type_name(ty).is_some_and(|n| n == "Body") {
             // A raw streamed body (an upload part): bytes, not a document.
             Some(Request {
@@ -139,7 +147,14 @@ pub(super) fn derive(
                 name.as_str(),
                 // `Extension` carries server-side request state (#1429's reused
                 // key-auth connection), never client input.
-                "Principal" | "State" | "Path" | "Query" | "RawQuery" | "HeaderMap" | "Extension"
+                "Principal"
+                    | "State"
+                    | "Path"
+                    | "Query"
+                    | "RawQuery"
+                    | "HeaderMap"
+                    | "RequiredIdempotencyKey"
+                    | "Extension"
             )
         }) {
             None

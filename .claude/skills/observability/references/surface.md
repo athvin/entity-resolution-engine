@@ -114,6 +114,8 @@ be grouped, filtered by target, or joined to a trace.
 - `er-server/src/satoken.rs`
 - `er-server/src/shutdown.rs`
 - `er-server/src/source_activation.rs`
+- `er-server/src/source_activation/command.rs`
+- `er-server/src/source_activation/sample.rs`
 - `er-server/src/source_analysis.rs`
 - `er-server/src/survivorship_suggest.rs`
 - `er-server/src/telemetry.rs`

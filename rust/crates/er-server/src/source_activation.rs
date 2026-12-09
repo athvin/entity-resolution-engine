@@ -2,6 +2,9 @@
 //! with its sample. The control plane owns this association. Pods receive an
 //! ordinary configuration path through their existing work orders.
 
+pub(super) mod command;
+mod sample;
+
 use std::fs::{self, File};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};

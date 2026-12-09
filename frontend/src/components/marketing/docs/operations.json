@@ -905,6 +905,17 @@
     "response": { "envelope": "wrapped", "key": "segments" }
   },
   {
+    "id": "get_orgs_by_org_datasets_by_ds_source_activations_by_id",
+    "method": "GET",
+    "path": "/v1/orgs/{org}/datasets/{ds}/source-activations/{id}",
+    "role": "viewer",
+    "params": ["org", "ds", "id"],
+    "body": null,
+    "needs_body": false,
+    "summary": "recover an activation and the status of its work",
+    "response": { "envelope": "scalar" }
+  },
+  {
     "id": "get_orgs_by_org_datasets_by_ds_sources",
     "method": "GET",
     "path": "/v1/orgs/{org}/datasets/{ds}/sources",
@@ -2228,6 +2239,17 @@
     },
     "needs_body": false,
     "summary": "create an API-sourced schedule",
+    "response": null
+  },
+  {
+    "id": "post_orgs_by_org_datasets_by_ds_source_activations",
+    "method": "POST",
+    "path": "/v1/orgs/{org}/datasets/{ds}/source-activations",
+    "role": "admin",
+    "params": ["org", "ds"],
+    "body": null,
+    "needs_body": false,
+    "summary": "accept a source mapping and its CSV as one durable operation",
     "response": null
   },
   {

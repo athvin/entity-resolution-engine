@@ -2849,6 +2849,19 @@ struct SourceDraftIn {
     mappings: Vec<SourceColumnMapping>,
 }
 
+fn source_draft_error(rejection: source_draft::Rejection) -> axum::response::Response {
+    use source_draft::Rejection;
+
+    match rejection {
+        Rejection::Invalid(message) => detail_err(StatusCode::UNPROCESSABLE_ENTITY, message),
+        Rejection::Conflict(message) => detail_err(StatusCode::CONFLICT, message),
+        Rejection::Db(error) => pg_err(error),
+        Rejection::RegistryUnavailable => config_registry_unavailable(),
+        Rejection::MissingDataset => detail_err(StatusCode::NOT_FOUND, "dataset not found"),
+        Rejection::Scope(response) => *response,
+    }
+}
+
 /// Admin+: save a source mapping as a config draft against its reviewed active version
 /// (`POST /v1/orgs/{org}/datasets/{ds}/source-drafts`).
 async fn save_source_draft(
@@ -2857,8 +2870,6 @@ async fn save_source_draft(
     Path((org, ds)): Path<(String, String)>,
     Json(body): Json<SourceDraftIn>,
 ) -> impl IntoResponse {
-    use source_draft::Rejection;
-
     if let Err(e) = guard(&principal, &org, Role::Admin) {
         return e.into_response();
     }
@@ -2873,12 +2884,160 @@ async fn save_source_draft(
             }),
         )
             .into_response(),
-        Err(Rejection::Invalid(message)) => detail_err(StatusCode::UNPROCESSABLE_ENTITY, message),
-        Err(Rejection::Conflict(message)) => detail_err(StatusCode::CONFLICT, message),
-        Err(Rejection::Db(error)) => pg_err(error),
-        Err(Rejection::RegistryUnavailable) => config_registry_unavailable(),
-        Err(Rejection::MissingDataset) => detail_err(StatusCode::NOT_FOUND, "dataset not found"),
-        Err(Rejection::Scope(response)) => *response,
+        Err(rejection) => source_draft_error(rejection),
+    }
+}
+
+/// A streamed CSV and a JSON review document in either part order.
+struct ReviewedUpload<T> {
+    parts: axum::extract::Multipart,
+    review: std::marker::PhantomData<T>,
+}
+
+impl<S: Send + Sync, T> axum::extract::FromRequest<S> for ReviewedUpload<T> {
+    type Rejection = axum::response::Response;
+    async fn from_request(request: Request, state: &S) -> Result<Self, Self::Rejection> {
+        let parts = axum::extract::Multipart::from_request(request, state)
+            .await
+            .map_err(|_| {
+                detail_err(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    "send a multipart review and CSV file",
+                )
+            })?;
+        Ok(Self {
+            parts,
+            review: std::marker::PhantomData,
+        })
+    }
+}
+
+/// Idempotency-Key is mandatory for operations that accept a durable command.
+struct RequiredIdempotencyKey(String);
+impl<S: Send + Sync> FromRequestParts<S> for RequiredIdempotencyKey {
+    type Rejection = axum::response::Response;
+    fn from_request_parts(
+        parts: &mut axum::http::request::Parts,
+        _: &S,
+    ) -> impl std::future::Future<Output = Result<Self, Self::Rejection>> + Send {
+        std::future::ready(match idempotency_key(&parts.headers) {
+            Ok(Some(key)) => Ok(Self(key)),
+            Ok(None) => Err(detail_err(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "Idempotency-Key is required",
+            )),
+            Err(response) => Err(*response),
+        })
+    }
+}
+
+/// An accepted activation and the live status of its training, rebuild and import.
+#[derive(Serialize, utoipa::ToSchema)]
+struct SourceActivationReceipt {
+    id: String,
+    source: String,
+    config_version: i64,
+    delivery_id: String,
+    train_job_id: Option<String>,
+    train_state: Option<String>,
+    rebuild_job_id: Option<String>,
+    rebuild_state: Option<String>,
+    sample_job_id: String,
+    sample_state: String,
+    /// Set once the sample job has a pipeline run.
+    run_id: Option<String>,
+}
+impl From<er_entities::source_activation::read::ByIdRow> for SourceActivationReceipt {
+    fn from(row: er_entities::source_activation::read::ByIdRow) -> Self {
+        Self {
+            id: row.id,
+            source: row.source,
+            config_version: row.config_version,
+            delivery_id: row.delivery_id,
+            train_job_id: row.train_job_id,
+            train_state: row.train_state,
+            rebuild_job_id: row.rebuild_job_id,
+            rebuild_state: row.rebuild_state,
+            sample_job_id: row.sample_job_id,
+            sample_state: row.sample_state,
+            run_id: row.run_id,
+        }
+    }
+}
+
+// Storage and database errors can include deployment details. Return an error the
+// client can act on and retain the full diagnostic at the failing operation.
+fn activation_storage_error(status: StatusCode) -> axum::response::Response {
+    match status {
+        StatusCode::SERVICE_UNAVAILABLE | StatusCode::NOT_IMPLEMENTED => detail_err(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "Source activation is temporarily unavailable.",
+        ),
+        _ => detail_err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "The source activation request could not be completed.",
+        ),
+    }
+}
+
+fn activation_submit_error(error: axum::response::Response) -> axum::response::Response {
+    match error.status() {
+        StatusCode::PAYMENT_REQUIRED
+        | StatusCode::FORBIDDEN
+        | StatusCode::NOT_FOUND
+        | StatusCode::CONFLICT
+        | StatusCode::PAYLOAD_TOO_LARGE
+        | StatusCode::UNPROCESSABLE_ENTITY => error,
+        status => activation_storage_error(status),
+    }
+}
+
+/// Admin+: accept a source mapping and its CSV as one durable operation
+/// (`POST /v1/orgs/{org}/datasets/{ds}/source-activations`).
+async fn activate_source(
+    principal: Principal,
+    State(state): State<AppState>,
+    Path((org, ds)): Path<(String, String)>,
+    key: RequiredIdempotencyKey,
+    upload: ReviewedUpload<SourceDraftIn>,
+) -> impl IntoResponse {
+    if let Err(error) = guard(&principal, &org, Role::Admin) {
+        return error.into_response();
+    }
+    match source_activation::command::submit(principal, state, org, ds, key.0, upload.parts).await {
+        Ok((row, replayed)) => {
+            let mut headers = axum::http::HeaderMap::new();
+            if replayed {
+                headers.insert(
+                    "Idempotent-Replayed",
+                    axum::http::HeaderValue::from_static("true"),
+                );
+            }
+            (
+                StatusCode::ACCEPTED,
+                headers,
+                Json::<SourceActivationReceipt>(row.into()),
+            )
+                .into_response()
+        }
+        Err(error) => activation_submit_error(*error),
+    }
+}
+
+/// Viewer+: recover an activation and the status of its work
+/// (`GET /v1/orgs/{org}/datasets/{ds}/source-activations/{id}`).
+async fn source_activation_status(
+    principal: Principal,
+    State(state): State<AppState>,
+    Path((org, ds, id)): Path<(String, String, String)>,
+) -> impl IntoResponse {
+    if let Err(error) = guard(&principal, &org, Role::Viewer) {
+        return error.into_response();
+    }
+    match source_activation::command::inspect(state, org, ds, id).await {
+        Ok(row) => Json::<SourceActivationReceipt>(row.into()).into_response(),
+        Err(error) if error.status() == StatusCode::NOT_FOUND => *error,
+        Err(error) => activation_storage_error(error.status()),
     }
 }
 
@@ -3976,7 +4135,14 @@ async fn published_dataset_config(
     state: &AppState,
     org: &str,
     ds: &str,
-) -> Result<pg::ConfigVersionDetail, Box<axum::response::Response>> {
+) -> Result<
+    (
+        tokio_postgres::Client,
+        pg::DatasetDetail,
+        pg::ConfigVersionDetail,
+    ),
+    Box<axum::response::Response>,
+> {
     let dsn = state
         .dsn
         .as_deref()
@@ -3986,10 +4152,11 @@ async fn published_dataset_config(
     let dataset = dataset_or_404(&client, &org_row, ds).await?;
     let missing = || Box::new(detail_err(StatusCode::NOT_FOUND, "no published config"));
     let active = dataset.active_config_version.ok_or_else(missing)?;
-    pg::get_config_version(&client, &dataset.id, active)
+    let version = pg::get_config_version(&client, &dataset.id, active)
         .await
         .map_err(|error| Box::new(pg_err(error)))?
-        .ok_or_else(missing)
+        .ok_or_else(missing)?;
+    Ok((client, dataset, version))
 }
 
 /// Viewer+: the org's active (published) config (`GET /v1/orgs/{org}/datasets/{ds}/config`),
@@ -4003,7 +4170,7 @@ async fn active_config(
         return e.into_response();
     }
     match published_dataset_config(&state, &org, &ds).await {
-        Ok(version) => Json(ConfigVersionView::from(&version)).into_response(),
+        Ok((_, _, version)) => Json(ConfigVersionView::from(&version)).into_response(),
         Err(response) => *response,
     }
 }
@@ -4011,6 +4178,9 @@ async fn active_config(
 #[derive(Serialize, utoipa::ToSchema)]
 struct ConfiguredSource {
     name: String,
+    /// Latest durable activation for this source, available after a new session signs in.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    last_activation_id: Option<String>,
     #[schema(required = true)]
     priority_rank: Option<i64>,
 }
@@ -4033,10 +4203,21 @@ async fn configured_sources(
     if let Err(error) = guard(&principal, &org, Role::Viewer) {
         return error.into_response();
     }
-    let active = match published_dataset_config(&state, &org, &ds).await {
+    let (client, dataset, active) = match published_dataset_config(&state, &org, &ds).await {
         Ok(active) => active,
         Err(response) => return *response,
     };
+    let mut activations: std::collections::HashMap<_, _> =
+        match er_entities::source_activation::read::latest_for_sources(
+            &client,
+            &dataset.org_id,
+            &dataset.id,
+        )
+        .await
+        {
+            Ok(rows) => rows.into_iter().map(|row| (row.source, row.id)).collect(),
+            Err(error) => return pg_err(error),
+        };
     // Keep the source declaration order and the existing browser treatment
     // of an absent rank. This projection needs no other config fields.
     let doc = serde_norway::from_str::<serde_norway::Value>(&active.yaml).unwrap_or_default();
@@ -4045,8 +4226,10 @@ async fn configured_sources(
         .into_iter()
         .flatten()
         .filter_map(|(key, source)| {
+            let name = key.as_str()?;
             Some(ConfiguredSource {
-                name: key.as_str()?.to_owned(),
+                last_activation_id: activations.remove(name),
+                name: name.to_owned(),
                 priority_rank: source["priority_rank"].as_i64(),
             })
         })
@@ -24018,6 +24201,16 @@ fn build_routes(state: AppState) -> Router {
         .route(
             "/v1/orgs/{org}/datasets/{ds}/models/{name}/versions/{version}/activate",
             post(activate_model_version),
+        )
+        .route(
+            "/v1/orgs/{org}/datasets/{ds}/source-activations",
+            post(activate_source).layer(axum::extract::DefaultBodyLimit::max(
+                max_import_bytes.saturating_add(128 * 1024),
+            )),
+        )
+        .route(
+            "/v1/orgs/{org}/datasets/{ds}/source-activations/{id}",
+            get(source_activation_status),
         )
         .route(
             "/v1/orgs/{org}/datasets/{ds}/source-drafts",

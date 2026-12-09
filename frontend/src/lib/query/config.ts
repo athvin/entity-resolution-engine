@@ -123,6 +123,23 @@ export function useSaveSourceDraft(org: string, ds: string) {
   });
 }
 
+export function useActivateSource(org: string, ds: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ key, body }: { key: string; body: FormData }) =>
+      bffFetch<components["schemas"]["SourceActivationReceipt"]>(
+        `${workspaceApiPrefix}/orgs/${org}/datasets/${ds}/sources/activations`,
+        { method: "POST", headers: { "idempotency-key": key }, body },
+      ),
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey: configKey(org, ds) });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.dataset(org, ds) });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.jobs(org, ds) });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.sources(org, ds) });
+    },
+  });
+}
+
 export function usePublish(org: string, ds: string) {
   const queryClient = useQueryClient();
   return useMutation({
