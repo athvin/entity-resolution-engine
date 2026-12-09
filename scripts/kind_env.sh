@@ -28,6 +28,7 @@
 #                           `__ER_KIND_DATA_DIR__` in it is substituted
 #   ER_KIND_VALUES          extra chart values files, colon-separated, layered
 #                           after values-kind.yaml
+#   ER_KIND_WEB_SCHEMA      1 enables the web schema hook on the local database
 set -euo pipefail
 
 CLUSTER="${ER_KIND_CLUSTER:-er-kind}"
@@ -132,6 +133,14 @@ EOF
             --from-literal=ERSERVER_DSN="host=er-postgres port=5432 user=er password=er dbname=er" \
             --from-literal=ERSERVER_OPERATOR_TOKEN="$(head -c32 /dev/urandom | od -An -tx1 | tr -d ' \n')"
     fi
+    if [ "${ER_KIND_WEB_SCHEMA:-}" = 1 ]; then
+        kubectl --context "${CTX}" -n "${NS}" create secret generic er-erweb-env \
+            --from-literal=ERWEB_DATABASE_URL="postgresql://er:er@er-postgres:5432/er" \
+            --dry-run=client -o yaml |
+            kubectl --context "${CTX}" -n "${NS}" apply --server-side \
+                --field-manager=er-kind-web-schema -f - >/dev/null
+        EXTRA_VALUES+=(--set webSchema.enabled=true)
+    fi
 
     kubectl --context "${CTX}" -n "${NS}" rollout status deploy/er-postgres --timeout=120s
 
@@ -144,14 +153,16 @@ EOF
         --set "images.registry=localhost:${REG_PORT}" \
         --set "images.tag=${IMAGE_TAG}" \
         --atomic --wait --timeout 5m
-    # Verify by image ID, never by tag: every er-api pod must run the digest
-    # just pushed.
+    # Check the serving workloads. Completed hook and task pods can retain
+    # the preceding release's digest until their Job history expires.
     local want got
     want="$(docker inspect --format '{{index .RepoDigests 0}}' "localhost:${REG_PORT}/er-api:${IMAGE_TAG}" | sed 's/.*@//')"
-    got="$(kubectl --context "${CTX}" -n "${NS}" get pods -l app.kubernetes.io/part-of=er \
+    got="$(kubectl --context "${CTX}" -n "${NS}" get pods \
+        -l 'app.kubernetes.io/component in (web-api,dispatcher)' \
+        --field-selector=status.phase=Running \
         -o jsonpath='{range .items[*]}{range .status.containerStatuses[*]}{.imageID}{"\n"}{end}{end}' \
-        | grep 'er-api' | sed 's/.*@//' | sort -u)"
-    if [ -n "${got}" ] && [ "${got}" != "${want}" ]; then
+        | sed -n '/er-api/s/.*@//p' | sort -u)"
+    if [ "${got}" != "${want}" ]; then
         log "pods run ${got}, not the image just built (${want})"
         exit 1
     fi

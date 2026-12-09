@@ -161,6 +161,7 @@ mod pg_web_identities;
 mod pg_web_impersonation;
 mod pg_web_invitations;
 mod pg_web_members;
+mod pg_web_migrate;
 mod pg_web_password;
 mod pg_web_session;
 mod pg_webhook_catalog;

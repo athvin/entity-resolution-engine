@@ -131,13 +131,14 @@ from the Rust control plane's `public` schema. Migrations are owned here:
 
 ```sh
 pnpm db:generate   # drizzle-kit generate
-pnpm db:migrate    # node scripts/db-migrate.mjs
+pnpm db:migrate    # legacy Drizzle runner for rollback and driver checks
 ```
 
-For workspace role changes and removals, the web route forwards the opaque session to the private Rust API. Rust verifies the session, enforces membership policy and writes the audit row in the same transaction. Both services reach the same Postgres database. Drizzle still creates these tables.
+For workspace role changes and removals, the web route forwards the opaque session to the private Rust API. Rust verifies the session, enforces membership policy and writes the audit row in the same transaction. Both services reach the same Postgres database.
 
-In deployment the migrate script runs as a Helm pre-install/pre-upgrade hook
-from the web image — see the infra-platform skill.
+The host dev stack and the Helm release run `er-server migrate-web`. Rust applies
+the committed web migrations using the existing Drizzle journal. See the
+infra-platform skill for the Helm hook.
 
 The database layer branches on the URL: a `pglite:` URL dynamically imports
 PGlite and its drizzle adapter instead of connecting to Postgres, which is what

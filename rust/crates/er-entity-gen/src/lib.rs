@@ -22,6 +22,7 @@ mod erd;
 mod pg_ddl;
 mod rust;
 mod typescript;
+mod web_migrations;
 
 use std::path::PathBuf;
 
@@ -29,6 +30,7 @@ use er_entity_spec::{Catalog, Entity, Language, Store, Wire};
 
 pub use convert::{ConvertError, to_lake_table_spec};
 pub use erd::{ErdError, emit_erd, validate_erweb_projection};
+pub use web_migrations::{WebMigrationError, emit_web_migrations};
 
 /// One generated file: a repo-relative path and its full contents.
 #[derive(Debug, Clone, PartialEq, Eq)]
