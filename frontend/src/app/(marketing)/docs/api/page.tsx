@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { DocumentLink } from "@/components/document-link";
 
 import { Breadcrumbs, LastUpdated, PAGE_UPDATED, SHARE_IMAGE } from "@/components/marketing/seo";
 import { API_REFERENCE_GROUPS, ApiReference } from "@/components/marketing/docs/api-reference";
@@ -77,11 +78,8 @@ function ApiReferencePageContent() {
             takes an organization&apos;s key.
           </p>
           <p>
-            The document itself is at{" "}
-            <Link href="/api/openapi" prefetch={false}>
-              /api/openapi
-            </Link>
-            , ready for a client generator. For integration help,{" "}
+            The document itself is at <DocumentLink href="/api/openapi">/api/openapi</DocumentLink>,
+            ready for a client generator. For integration help,{" "}
             <Link href={SUPPORT_CONTACT_PATH}>contact support</Link>.
           </p>
           <h2>Connect in three steps.</h2>

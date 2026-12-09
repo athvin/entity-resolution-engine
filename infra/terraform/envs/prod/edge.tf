@@ -547,13 +547,24 @@ resource "aws_lb_listener_rule" "browser_assets" {
   }
 }
 
-# Route browser operations to Rust. Dashboard pages move separately (#1877, #1912).
+# The browser listener serves only these dashboard operations. The pages
+# continue to use the website target until their separate rollouts (#1877, #1912).
 resource "aws_lb_listener_rule" "browser_api" {
   for_each = {
     pricing = {
       priority = 25
       methods  = ["POST"]
       paths    = ["^/api/pricing/estimate$"]
+    }
+    public_reference = {
+      priority = 26
+      methods  = ["GET", "HEAD"]
+      paths    = ["^/docs/api$", "^/api/openapi$"]
+    }
+    public_contact = {
+      priority = 27
+      methods  = ["GET", "POST"]
+      paths    = ["^/api/contact$"]
     }
     reads = {
       priority = 21

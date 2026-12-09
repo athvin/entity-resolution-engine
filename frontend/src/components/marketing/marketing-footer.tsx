@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { DocumentLink } from "@/components/document-link";
 
 import { FOOTER } from "@/components/marketing/content";
 import { FOOTER_COLUMNS } from "@/components/marketing/site-links";
@@ -23,16 +24,19 @@ export function MarketingFooter() {
           <nav key={col.heading} aria-label={`${col.heading} links`}>
             <h2 className="text-foreground mb-2 text-sm font-semibold">{col.heading}</h2>
             <ul>
-              {col.links.map((l) => (
-                <li key={l.href}>
-                  <Link
-                    href={l.href}
-                    className="hover:text-foreground inline-flex min-h-11 items-center underline-offset-4 hover:underline"
-                  >
-                    {l.label}
-                  </Link>
-                </li>
-              ))}
+              {col.links.map((link) => {
+                const FooterLink = link.href === "/docs/api" ? DocumentLink : Link;
+                return (
+                  <li key={link.href}>
+                    <FooterLink
+                      href={link.href}
+                      className="hover:text-foreground inline-flex min-h-11 items-center underline-offset-4 hover:underline"
+                    >
+                      {link.label}
+                    </FooterLink>
+                  </li>
+                );
+              })}
             </ul>
           </nav>
         ))}
