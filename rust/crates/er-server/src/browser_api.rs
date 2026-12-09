@@ -3,6 +3,7 @@
 
 mod public_contact;
 mod public_counts;
+mod sign_in;
 mod sources;
 
 use std::path::{Path as FilePath, PathBuf};
@@ -84,6 +85,7 @@ pub fn app(state: AppState, dir: &FilePath, config: BrowserConfig) -> std::io::R
         .route("/{org}/settings/usage", get(page))
         .route("/{org}/{ds}/sources", get(source_page))
         .route("/{org}/{ds}/sources/new", get(source_page))
+        .merge(sign_in::routes(dir))
         .route("/app-api/auth/session", get(session))
         .route("/app-api/auth/logout", post(logout))
         .route("/app-api/orgs/{org}/browser-context", get(context))
@@ -127,6 +129,8 @@ async fn pricing_estimate(
 async fn browser_headers(request: Request, next: Next) -> Response {
     let asset = request.uri().path().starts_with("/app-assets/assets/");
     let contract = request.uri().path() == "/api/openapi";
+    let sign_in =
+        request.uri().path() == "/login" || request.uri().path().starts_with("/api/auth/sso/");
     let mut response = next.run(request).await;
     let cache = if asset && response.status().is_success() {
         "public, max-age=31536000, immutable"
@@ -149,7 +153,14 @@ async fn browser_headers(request: Request, next: Next) -> Response {
             "permissions-policy",
             "camera=(), microphone=(), geolocation=()",
         ),
-        ("referrer-policy", "strict-origin-when-cross-origin"),
+        (
+            "referrer-policy",
+            if sign_in {
+                "no-referrer"
+            } else {
+                "strict-origin-when-cross-origin"
+            },
+        ),
         (
             "content-security-policy",
             "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; frame-src 'none'; frame-ancestors 'none'; object-src 'none'; base-uri 'self'; form-action 'self'",
@@ -162,15 +173,19 @@ async fn browser_headers(request: Request, next: Next) -> Response {
     response
 }
 
-fn session_hash(headers: &HeaderMap) -> Result<String, Refusal> {
+fn cookie_value<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
     headers
         .get_all(header::COOKIE)
         .iter()
         .filter_map(|h| h.to_str().ok())
         .flat_map(|line| line.split(';'))
         .filter_map(|pair| pair.trim().split_once('='))
-        .find(|(name, value)| *name == "er_session" && !value.is_empty())
-        .map(|(_, token)| pg::hash_secret(token))
+        .find_map(|(key, value)| (key == name && !value.is_empty()).then_some(value))
+}
+
+fn session_hash(headers: &HeaderMap) -> Result<String, Refusal> {
+    cookie_value(headers, "er_session")
+        .map(pg::hash_secret)
         .ok_or_else(signed_out)
 }
 

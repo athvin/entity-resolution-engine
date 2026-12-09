@@ -136,7 +136,7 @@ pub(super) async fn lock_account(tx: &Transaction<'_>, user_id: &str) -> Result<
 }
 
 #[derive(Deserialize)]
-struct Credentials {
+pub(super) struct Credentials {
     email: String,
     password: String,
 }
@@ -146,11 +146,22 @@ async fn login(
     body: Result<Json<Credentials>, JsonRejection>,
 ) -> Result<impl IntoResponse, Refusal> {
     let Json(input) = body.map_err(|_| invalid("email and password are required"))?;
+    let (token, redirect) = authenticate(&state, input).await?;
+    Ok((
+        [(header::CACHE_CONTROL, "no-store")],
+        Json(json!({"token":token,"redirect":redirect})),
+    ))
+}
+
+pub(super) async fn authenticate(
+    state: &AppState,
+    input: Credentials,
+) -> Result<(String, String), Refusal> {
     if input.email.encode_utf16().count() < 3 || input.password.is_empty() {
         return Err(invalid("email and password are required"));
     }
     let email = input.email.to_lowercase();
-    let row = users::read::password_by_email(&*store(&state).await?, &email)
+    let row = users::read::password_by_email(&*store(state).await?, &email)
         .await?
         .into_iter()
         .next();
@@ -159,7 +170,7 @@ async fn login(
     let user = row
         .filter(|r| matched && !r.disabled)
         .ok_or_else(invalid_credentials)?;
-    let mut db = store(&state).await?;
+    let mut db = store(state).await?;
     let tx = db.transaction().await?;
     lock_account(&tx, &user.id).await?;
     let user = users::read::lock_password(&tx, &user.id)
@@ -190,10 +201,7 @@ async fn login(
     .await?;
     let redirect = web_session::landing(&tx, &user.id, user.super_admin).await?;
     tx.commit().await?;
-    Ok((
-        [(header::CACHE_CONTROL, "no-store")],
-        Json(json!({"token":token,"redirect":redirect})),
-    ))
+    Ok((token, redirect))
 }
 
 #[derive(Deserialize)]
