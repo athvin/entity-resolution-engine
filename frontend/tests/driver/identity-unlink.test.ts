@@ -8,7 +8,7 @@ process.env.ERWEB_CREDENTIAL_KEY = Buffer.alloc(32).toString("base64");
 process.env.ERSERVER_OPERATOR_TOKEN = "test";
 
 const { db, schema } = await import("@/lib/db");
-const { listIdentities, unlinkIdentity } = await import("@/lib/auth/identities");
+const { listIdentities, unlinkIdentity } = await import("@/lib/db/pglite-identities");
 const { hashPassword } = await import("@/lib/auth/password");
 const { passwordWrite } = await import("@/lib/auth/password-write");
 

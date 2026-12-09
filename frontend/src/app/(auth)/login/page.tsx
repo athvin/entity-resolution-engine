@@ -5,7 +5,7 @@ import { FrontDoorFrame } from "@/components/auth/front-door/front-door-frame";
 import { LoginDoorCard } from "@/components/auth/front-door/login-door";
 import { LoginScene } from "@/components/auth/front-door/login-scene";
 import { LoginForm } from "@/components/auth/login-form";
-import { enabledSsoChoices } from "@/lib/auth/sso-config";
+import { offeredProviders } from "@/lib/bff/sso";
 import { selfServeSignupEnabled } from "@/lib/auth/signup-flags";
 
 export const metadata = {
@@ -29,7 +29,7 @@ export const metadata = {
  */
 export default async function LoginPage() {
   await connection();
-  const providers = enabledSsoChoices();
+  const providers = await offeredProviders();
   if (providers.length === 0) {
     return (
       <Suspense>

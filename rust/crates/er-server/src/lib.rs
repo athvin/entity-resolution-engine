@@ -93,10 +93,12 @@ pub mod telemetry;
 pub mod uploads;
 pub mod upsert_apply;
 pub mod urlguard;
+mod web_identities;
 mod web_impersonation;
 mod web_members;
 mod web_password;
 mod web_session;
+mod web_sso;
 mod web_vault;
 pub mod webhook;
 pub mod writeback;
@@ -149,6 +151,7 @@ pub struct AppState {
     dsn: Option<String>,
     web_sessions: Option<web_session::SessionStore>,
     web_public_base_url: String,
+    google_sso: Option<Arc<web_sso::Google>>,
     /// Outbound email. Defaults to [`mail::Mailer::off`], which is why the
     /// network-free unit tests can construct a state without configuring one:
     /// `POST /v1/email` then answers 503, exactly as an environment with no mail
@@ -217,6 +220,7 @@ impl AppState {
             dsn: None,
             web_sessions: None,
             web_public_base_url: String::new(),
+            google_sso: None,
             mail: Arc::new(mail::Mailer::off()),
             contact_queue_url: None,
             max_import_bytes: DEFAULT_MAX_IMPORT_BYTES,
@@ -243,6 +247,7 @@ impl AppState {
             store: Arc::new(Mutex::new(JobStore::default())),
             web_sessions: Some(web_session::SessionStore::new(dsn.clone())),
             web_public_base_url: String::new(),
+            google_sso: None,
             dsn: Some(dsn),
             mail: Arc::new(mail::Mailer::off()),
             contact_queue_url: None,
@@ -24662,9 +24667,11 @@ fn build_routes(state: AppState) -> Router {
             "/v1/orgs/{org}/datasets/{ds}/schedules/{schedule_id}",
             axum::routing::patch(update_schedule).delete(delete_schedule),
         )
+        .merge(web_identities::routes())
         .merge(web_impersonation::routes())
         .merge(web_members::routes())
         .merge(web_session::routes())
+        .merge(web_sso::routes())
         .merge(web_password::routes())
         .with_state(state);
     trace_routes(routes)
@@ -24774,6 +24781,7 @@ pub async fn state_from_env() -> AppState {
     // channel stays fallback-token-only.
     let mut state = state.with_sa_verifier(satoken::Verifier::in_cluster());
     state.duckfleet_reads = duckfleet_reads::Config::from_lookup(|name| std::env::var(name).ok());
+    state.google_sso = web_sso::Google::from_lookup(|name| std::env::var(name).ok()).map(Arc::new);
     state.contact_queue_url = std::env::var("ER_CONTACT_EVENT_QUEUE_URL")
         .ok()
         .filter(|url| !url.trim().is_empty());

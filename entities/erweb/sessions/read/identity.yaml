@@ -10,6 +10,7 @@ returns:
   - { name: user_id, type: varchar, nullable: false }
   - { name: email, type: varchar, nullable: false }
   - { name: display_name, type: varchar, nullable: false }
+  - { name: has_password, type: boolean, nullable: false }
   - { name: super_admin_source, type: varchar }
   - { name: super_admin, type: boolean, nullable: false }
   - { name: acting_org, type: varchar }

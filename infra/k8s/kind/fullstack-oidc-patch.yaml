@@ -1,0 +1,34 @@
+# The browser and er-server must reach the same test issuer at localhost:8030.
+# Playwright forwards the port to this sidecar in the disposable full-stack cluster.
+spec:
+  template:
+    metadata:
+      annotations:
+        er.dupezero.com/fullstack-oidc-revision: "__FIXTURE_REVISION__"
+    spec:
+      containers:
+        - name: mock-google
+          image: __NODE_IMAGE__
+          command: ["node", "/fixture/e2e/mock-idp.mjs"]
+          readinessProbe:
+            httpGet:
+              path: /oidc/.well-known/openid-configuration
+              port: 8030
+          resources:
+            requests: { cpu: 10m, memory: 32Mi }
+            limits: { memory: 128Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            runAsUser: 1000
+            capabilities: { drop: ["ALL"] }
+          volumeMounts:
+            - { name: fullstack-oidc, mountPath: /fixture, readOnly: true }
+      volumes:
+        - name: fullstack-oidc
+          configMap:
+            name: fullstack-oidc
+            items:
+              - { key: mock-idp.mjs, path: e2e/mock-idp.mjs }
+              - { key: oidc.mjs, path: mock-erserver/oidc.mjs }

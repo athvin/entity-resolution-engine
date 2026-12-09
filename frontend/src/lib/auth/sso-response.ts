@@ -1,9 +1,17 @@
 import "server-only";
 import { NextResponse } from "next/server";
 
-import { attemptCookieName, SSO_COOKIE_MAX_AGE, SSO_COOKIE_PATH } from "./oidc-sso";
 import type { OidcClient } from "./sso-config";
 import type { SsoProvider } from "./sso-providers";
+
+/** The attempt's cookie path: the SSO routes only. */
+export const SSO_COOKIE_PATH = "/api/auth/sso";
+export const SSO_COOKIE_MAX_AGE = 10 * 60;
+
+/** One attempt cookie per provider and browser: `er_sso_google` for Google. */
+export function attemptCookieName(provider: Pick<SsoProvider, "id">): string {
+  return `er_sso_${provider.id}`;
+}
 
 /**
  * Response helpers for the two SSO routes (#1399, #1843).

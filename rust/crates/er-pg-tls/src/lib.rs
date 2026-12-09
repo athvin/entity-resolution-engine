@@ -255,6 +255,13 @@ fn ring_provider() -> Arc<CryptoProvider> {
     Arc::new(ring::default_provider())
 }
 
+/// Install the workspace TLS provider for clients that use the rustls process default.
+pub fn install_default_provider() {
+    if CryptoProvider::get_default().is_none() {
+        let _ = Arc::unwrap_or_clone(ring_provider()).install_default();
+    }
+}
+
 /// The connector every `tokio_postgres::connect` in the workspace passes where
 /// `NoTls` used to go, for DSNs at `require` or below. `verify-full` DSNs go
 /// through [`make_tls_verified`] instead.

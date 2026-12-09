@@ -13,7 +13,7 @@ use axum::{
     response::IntoResponse,
     routing::post,
 };
-use er_entities::erweb::{audit, org_members, orgs_registry, password_resets, sessions, users};
+use er_entities::erweb::{audit, password_resets, sessions, users};
 use er_ids::{IdFactory, UlidFactory};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -126,7 +126,7 @@ async fn hash_password(password: String) -> Result<String, Refusal> {
 
 // Serialize credential checks that can issue or invalidate a session for this
 // account. Hashing runs before the transaction takes this lock.
-async fn lock_account(tx: &Transaction<'_>, user_id: &str) -> Result<(), Refusal> {
+pub(super) async fn lock_account(tx: &Transaction<'_>, user_id: &str) -> Result<(), Refusal> {
     tx.query_one(
         "SELECT pg_advisory_xact_lock(hashtext('erweb.password'), hashtext($1))",
         &[&user_id],
@@ -169,7 +169,7 @@ async fn login(
         .filter(|r| !r.disabled && r.password_hash == hash)
         .ok_or_else(invalid_credentials)?;
     let token = pg::random_token(32);
-    sessions::create::password_login(&tx, &new_id(), &user.id, &pg::hash_secret(&token)).await?;
+    sessions::create::login(&tx, &new_id(), &user.id, &pg::hash_secret(&token), false).await?;
     let role = if user.super_admin {
         "super_admin"
     } else {
@@ -188,16 +188,7 @@ async fn login(
         None,
     )
     .await?;
-    let redirect = if let Some(member) = org_members::read::for_user(&tx, &user.id).await?.first() {
-        format!("/{}", member.org)
-    } else if user.super_admin {
-        orgs_registry::read::first_registered(&tx)
-            .await?
-            .first()
-            .map_or_else(|| "/admin".into(), |r| format!("/{}", r.org))
-    } else {
-        "/login?error=no-workspace".into()
-    };
+    let redirect = web_session::landing(&tx, &user.id, user.super_admin).await?;
     tx.commit().await?;
     Ok((
         [(header::CACHE_CONTROL, "no-store")],

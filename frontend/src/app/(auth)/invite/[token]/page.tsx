@@ -1,7 +1,7 @@
 import { connection } from "next/server";
 
 import { AcceptInvite } from "@/components/auth/accept-invite";
-import { enabledSsoChoices } from "@/lib/auth/sso-config";
+import { offeredProviders } from "@/lib/bff/sso";
 
 export const metadata = {
   title: "Accept your invitation",
@@ -17,5 +17,5 @@ export const metadata = {
 export default async function AcceptInvitePage({ params }: { params: Promise<{ token: string }> }) {
   await connection();
   const { token } = await params;
-  return <AcceptInvite token={token} providers={enabledSsoChoices()} />;
+  return <AcceptInvite token={token} providers={await offeredProviders()} />;
 }
