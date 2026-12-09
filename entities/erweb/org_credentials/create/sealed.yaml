@@ -1,0 +1,11 @@
+kind: statement
+operation: create
+mode: partial
+description: "Store a role-scoped key encrypted for the compatible Next.js release."
+params:
+  - { name: org, type: varchar }
+  - { name: role, type: varchar }
+  - { name: key_id, type: varchar }
+  - { name: ciphertext, type: varchar }
+  - { name: nonce, type: varchar }
+returns: none

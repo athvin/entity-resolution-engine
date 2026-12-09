@@ -690,7 +690,10 @@ pub async fn merge_org_env(
 ///
 /// # Errors
 /// Propagates the query error.
-pub async fn list_jobs(client: &Client, org_id: &str) -> Result<Vec<Job>, PgError> {
+pub async fn list_jobs(
+    client: &impl tokio_postgres::GenericClient,
+    org_id: &str,
+) -> Result<Vec<Job>, PgError> {
     // Newest first, all of the org's jobs (no page cap on the per-org view).
     er_entities::job::read::list(client, Some(org_id), None, i64::MAX).await
 }
@@ -723,7 +726,7 @@ pub(crate) fn random_token(bytes: usize) -> String {
 /// # Errors
 /// Propagates the insert error (incl. the FK violation / role CHECK violation).
 pub async fn issue_key(
-    client: &Client,
+    client: &impl tokio_postgres::GenericClient,
     org_id: &str,
     role: &str,
 ) -> Result<(String, String), PgError> {
@@ -967,6 +970,27 @@ pub async fn upsert_org_byo(
     )
     .await?;
     Ok(())
+}
+
+/// Reserve the control-plane row for a new workspace without overwriting an
+/// existing tenant. The caller commits this alongside the provisioning job.
+pub(crate) async fn reserve_provisioning_org(
+    client: &impl tokio_postgres::GenericClient,
+    id: &str,
+    plan: &crate::provision::Plan,
+) -> Result<bool, EnvWriteError> {
+    let env = plan.env_json();
+    refuse_credential_keys(&env)?;
+    let n = er_entities::org::create::for_provision(
+        client,
+        id,
+        &plan.org,
+        &plan.config_path.to_string_lossy(),
+        &env,
+        &plan.drop_root.to_string_lossy(),
+    )
+    .await?;
+    Ok(n == 1)
 }
 
 /// Whether an org exists (for the org-or-404 precheck).
@@ -1431,7 +1455,7 @@ pub struct ConfigVersionDetail {
 /// # Errors
 /// Propagates the query/insert error.
 pub async fn create_config_version(
-    client: &Client,
+    client: &impl tokio_postgres::GenericClient,
     org_id: &str,
     dataset_id: Option<&str>,
     yaml: &str,
@@ -1684,7 +1708,7 @@ pub async fn pending_count(client: &Client, dataset_id: &str) -> Result<i64, PgE
 /// # Errors
 /// Propagates the insert error.
 pub async fn audit(
-    client: &Client,
+    client: &impl tokio_postgres::GenericClient,
     actor: &str,
     org: Option<&str>,
     dataset: Option<&str>,

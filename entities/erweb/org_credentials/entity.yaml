@@ -2,7 +2,7 @@ kind: entity
 version: 1
 name: org_credentials
 relation: org_credentials
-description: "Existing workspace service credentials. Only their identifiers support activation retries during the browser migration."
+description: "Workspace service credentials sealed for the Next.js adapter during the browser migration."
 key: [org, role]
 generate:
   stores: [postgres]
@@ -20,3 +20,13 @@ columns:
     type: varchar
     nullable: false
     description: "Identifier recorded by legacy browser writes."
+  - name: ciphertext
+    type: varchar
+    nullable: false
+    visibility: internal
+    description: "Encrypted bytes with the GCM tag appended, projected as hexadecimal text."
+  - name: nonce
+    type: varchar
+    nullable: false
+    visibility: internal
+    description: "The GCM nonce, projected as hexadecimal text."

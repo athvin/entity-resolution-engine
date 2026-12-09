@@ -11,8 +11,8 @@ import { chooseGoogleAccount, snap } from "./helpers";
  *
  * - Google sign-in through the mock IdP (#1399), served beside the app.
  * - The first-sign-in router to /welcome (#1400).
- * - `POST /api/auth/signup/workspace` (#1402, #1720), which puts the workspace
- *   on the free plan (`PATCH …/allowance {"plan":"free"}`).
+ * - `POST /api/auth/signup/workspace` (#1402, #1720), which commits the founder,
+ *   the free plan and its provisioning job in one Rust transaction.
  * - Provisioning on the real er-server and dispatcher, through the kind
  *   cluster's `ER_PROVISION_*` profile (values-kind-fullstack.yaml), with
  *   every job a real Kubernetes Job (#1761).
@@ -60,6 +60,7 @@ async function waitForQuietQueue(page: Page, org: string, ds: string): Promise<v
 }
 
 test("a founder on the free plan delivers 200 records, the 201st is refused, and reads keep working", async ({
+  browser,
   page,
   isMobile,
 }) => {
@@ -67,9 +68,10 @@ test("a founder on the free plan delivers 200 records, the 201st is refused, and
   test.setTimeout(900_000);
   const stamp = Date.now().toString(36);
   const email = `founder-${stamp}@founders.test`;
+  const account = { sub: `sub-${email}`, email, name: "Free Founder" };
 
   // --- sign in with Google, and found a workspace --------------------------
-  await chooseGoogleAccount(page.context(), { sub: `sub-${email}`, email, name: "Free Founder" });
+  await chooseGoogleAccount(page.context(), account);
   await page.goto("/api/auth/sso/google/start");
   await expect(page).toHaveURL(/\/welcome$/);
   // The front door's beats (#1403): who you are, the workspace's name, what it
@@ -82,8 +84,12 @@ test("a founder on the free plan delivers 200 records, the 201st is refused, and
   await page.getByTestId("welcome-type-account").check();
   await page.getByTestId("welcome-terms").check();
   await snap(page, "founder-welcome");
+  const registration = page.waitForResponse("**/api/auth/signup/workspace");
   await page.getByTestId("welcome-submit").click();
   const org = `free-${stamp}`;
+  expect((await registration).status()).toBe(201);
+  await expect(page).toHaveURL(new RegExp(`/welcome\\?org=${org}$`));
+  await page.reload();
   // Real provisioning: the `provision` job runs on the dispatcher and as
   // Kubernetes Jobs; "ready" is the org reading `active`.
   await expect(page.getByTestId("welcome-ready")).toBeVisible({ timeout: 180_000 });
@@ -142,8 +148,30 @@ test("a founder on the free plan delivers 200 records, the 201st is refused, and
   expect(datasets.ok()).toBe(true);
   const usage = await page.request.get(`/api/orgs/${org}/record-usage`);
   expect(await usage.json()).toMatchObject({ plan: "free", records: 200, allowance: 200 });
+  const usageLoaded = page.waitForResponse(`**/api/orgs/${org}/record-usage`, { timeout: 60_000 });
   await page.goto(`/${org}/settings/usage`);
-  await expect(page.getByTestId("record-usage-plan")).toHaveText("Free plan — 200 records");
+  const usageResponse = await usageLoaded;
+  expect(usageResponse.ok(), await usageResponse.text()).toBe(true);
+  await expect(page.getByTestId("record-usage-plan")).toHaveText("Free plan — 200 records", {
+    timeout: 15_000,
+  });
   await expect(page.getByTestId("record-usage-total")).toContainText("200");
   await snap(page, "founder-usage-at-limit");
+
+  const fresh = await browser.newContext({ baseURL: new URL(page.url()).origin });
+  try {
+    await chooseGoogleAccount(fresh, account);
+    const reopened = await fresh.newPage();
+    await reopened.goto("/api/auth/sso/google/start");
+    await expect(reopened).toHaveURL(new RegExp(`/${org}(/|$)`), { timeout: 60_000 });
+    const signedInUsage = await reopened.request.get(`/api/orgs/${org}/record-usage`);
+    expect(signedInUsage.ok(), await signedInUsage.text()).toBe(true);
+    expect(await signedInUsage.json()).toMatchObject({
+      plan: "free",
+      records: 200,
+      allowance: 200,
+    });
+  } finally {
+    await fresh.close();
+  }
 });

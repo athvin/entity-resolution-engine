@@ -12,7 +12,9 @@ import { registerFounder } from "@/lib/auth/signup";
 import { selfServeSignupEnabled } from "@/lib/auth/signup-flags";
 import { provisionSelfServe } from "@/lib/bff/provisioning";
 import { BffFailure, respond } from "@/lib/bff/proxy";
+import { registerWorkspace } from "@/lib/bff/signup";
 import { db, schema } from "@/lib/db";
+import { env } from "@/lib/env";
 
 /**
  * `POST /api/auth/signup/workspace` — a founder creates their workspace (#1402).
@@ -34,6 +36,9 @@ const signupSchema = z.object({
 });
 
 export async function POST(request: NextRequest): Promise<NextResponse> {
+  if (!env().ERWEB_DATABASE_URL.startsWith("pglite:")) {
+    return respond(() => registerWorkspace(request));
+  }
   if (!selfServeSignupEnabled()) return NextResponse.json({ detail: "not found" }, { status: 404 });
   return respond(async () => {
     const identity = readPendingIdentity(request.cookies.get(PENDING_IDENTITY_COOKIE)?.value);

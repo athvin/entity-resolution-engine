@@ -160,6 +160,7 @@ deadpool = { version = "0.13.1", default-features = false, features = ["managed"
 argon2 = "0.6.0"
 yaml-edit = { version = "0.3.6", default-features = false }
 oauth2 = { version = "=5.0.0", default-features = false, features = ["reqwest"] }
+unicode-normalization = "0.1.26"
 
 [lints]
 workspace = true

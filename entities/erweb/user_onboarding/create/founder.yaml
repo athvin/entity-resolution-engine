@@ -1,0 +1,8 @@
+kind: statement
+operation: create
+mode: partial
+description: "Register the first workspace tour for its founder once."
+params:
+  - { name: user, type: varchar }
+  - { name: org, type: varchar }
+returns: none

@@ -8,6 +8,9 @@ generate:
   stores: [postgres]
   languages: [rust]
 columns:
+  - name: terms_accepted_at
+    type: timestamp
+    description: "Instant when the founder accepted the customer terms."
   - name: id
     type: varchar
     nullable: false
