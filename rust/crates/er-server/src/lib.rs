@@ -16698,6 +16698,10 @@ struct TaggingList {
     truncated: bool,
 }
 
+// The public bulk tag read and the browser export use the same cap. Larger
+// tenants need a different join strategy so the file cannot imply completeness.
+const TAGGINGS_CAP: usize = 100_000;
+
 /// `POST …/tags/{tag_id}/apply`: always `true` (a missing tag is a 404).
 #[derive(Serialize, utoipa::ToSchema)]
 struct TagApplied {
@@ -17453,15 +17457,11 @@ async fn taggings_index(
         Ok(row) => row,
         Err(r) => return *r,
     };
-    /// Past this a tenant has outgrown the prequery shape and the export wants
-    /// a taggings join in the lake read instead — a real design conversation,
-    /// not a silent subset.
-    const TAGGINGS_CAP: i64 = 100_000;
-    match pg::taggings_for_dataset(&client, &d.id, subject_type, TAGGINGS_CAP + 1).await {
+    match pg::taggings_for_dataset(&client, &d.id, subject_type, TAGGINGS_CAP as i64 + 1).await {
         Ok(rows) => {
-            let truncated = rows.len() as i64 > TAGGINGS_CAP;
+            let truncated = rows.len() > TAGGINGS_CAP;
             let rows = if truncated {
-                &rows[..TAGGINGS_CAP as usize]
+                &rows[..TAGGINGS_CAP]
             } else {
                 &rows[..]
             };

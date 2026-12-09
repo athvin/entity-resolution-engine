@@ -145,6 +145,7 @@ mod pg_schema_coverage;
 mod pg_schema_finish;
 mod pg_schema_race;
 mod pg_schema_replay;
+mod pg_segment_export;
 mod pg_segments;
 mod pg_serial;
 mod pg_sf_delegated_auth;
