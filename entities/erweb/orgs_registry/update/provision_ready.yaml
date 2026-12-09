@@ -1,0 +1,8 @@
+kind: statement
+operation: update
+mode: partial
+description: "Record the durable provisioning job after all founder setup rows exist."
+params:
+  - { name: org, type: varchar }
+  - { name: job, type: varchar, nullable: true }
+returns: none

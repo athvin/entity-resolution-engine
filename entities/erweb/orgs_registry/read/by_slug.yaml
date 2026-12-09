@@ -1,0 +1,8 @@
+kind: statement
+operation: read
+mode: full
+description: "Check whether a workspace address is already reserved in the web registry."
+params:
+  - { name: org, type: varchar }
+returns:
+  - { name: org, type: varchar }

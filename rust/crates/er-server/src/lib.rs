@@ -99,6 +99,7 @@ mod web_invitations;
 mod web_members;
 mod web_password;
 mod web_session;
+mod web_signup;
 mod web_sso;
 mod web_vault;
 pub mod webhook;
@@ -154,6 +155,7 @@ pub struct AppState {
     web_public_base_url: String,
     google_sso: Option<Arc<web_sso::Google>>,
     pending_signin: Option<Arc<web_sso::PendingSignIn>>,
+    signup_daily_cap: Option<i64>,
     /// Outbound email. Defaults to [`mail::Mailer::off`], which is why the
     /// network-free unit tests can construct a state without configuring one:
     /// `POST /v1/email` then answers 503, exactly as an environment with no mail
@@ -224,6 +226,7 @@ impl AppState {
             web_public_base_url: String::new(),
             google_sso: None,
             pending_signin: None,
+            signup_daily_cap: Some(25),
             mail: Arc::new(mail::Mailer::off()),
             contact_queue_url: None,
             max_import_bytes: DEFAULT_MAX_IMPORT_BYTES,
@@ -252,6 +255,7 @@ impl AppState {
             web_public_base_url: String::new(),
             google_sso: None,
             pending_signin: None,
+            signup_daily_cap: Some(25),
             dsn: Some(dsn),
             mail: Arc::new(mail::Mailer::off()),
             contact_queue_url: None,
@@ -274,6 +278,22 @@ impl AppState {
     pub fn with_web_public_base_url(mut self, mut origin: String) -> Self {
         origin.truncate(origin.trim_end_matches('/').len());
         self.web_public_base_url = origin;
+        self
+    }
+
+    /// Configure the provider and self-serve admission from the web environment.
+    #[must_use]
+    pub fn with_web_signin(mut self, get: impl Fn(&str) -> Option<String>) -> Self {
+        self.google_sso = web_sso::Google::from_lookup(&get).map(Arc::new);
+        self.pending_signin = web_sso::PendingSignIn::from_lookup(&get).map(Arc::new);
+        self.signup_daily_cap = get("ERWEB_SIGNUP_DAILY_CAP").map_or(Some(25), |raw| {
+            raw.trim().parse().ok().filter(|cap| *cap > 0)
+        });
+        if self.pending_signin.as_ref().is_some_and(|s| s.can_found)
+            && self.signup_daily_cap.is_none()
+        {
+            tracing::error!("ERWEB_SIGNUP_DAILY_CAP must be a positive integer");
+        }
         self
     }
 
@@ -1182,11 +1202,7 @@ async fn provision_org(
     // Read and vet the starter BEFORE touching the database: a missing or
     // unreadable template is an operator error, and discovering it after the org
     // row exists would leave a half-provisioned tenant behind.
-    let Starter {
-        template,
-        yaml,
-        config,
-    } = match starter_for(profile, entity_type) {
+    let starter = match starter_for(profile, entity_type) {
         Ok(starter) => starter,
         Err(r) => return *r,
     };
@@ -1285,61 +1301,21 @@ async fn provision_org(
         Err(e) => return pg_err(e),
     };
 
-    // The org's one dataset exists from its first moment rather than at the
-    // next boot's convergence sweep, so everything below can stamp it — and
-    // it is born AS the requested type. Deriving the type from the active
-    // config, as the sweep does, cannot work here: v1 is published below, so
-    // the lookup would find nothing and answer `person` for every tenant.
-    if let Err(e) = fixups::ensure_default_dataset_as(&client, name, wanted).await {
-        return detail_err(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            format!("creating the default dataset: {e}"),
-        );
-    }
-    let ds = stamp_dataset(&client, &org_row.id).await;
-
-    // The starter config as version 1, published so the tenant has an active
-    // config from the start — the wizard and the upload path both require one.
-    // A resumed provisioning whose first attempt got this far keeps the
-    // version it published rather than stacking another copy of the starter.
-    let already = match ds.as_deref() {
-        Some(ds_id) => match pg::get_dataset_by_id(&client, ds_id).await {
-            Ok(row) => row.and_then(|d| d.active_config_version),
-            Err(e) => return pg_err(e),
-        },
-        None => None,
+    let StarterVersion {
+        dataset_id,
+        version,
+        already_published,
+    } = match stage_starter_version(&client, name, &org_row.id, &starter, &principal.actor).await {
+        Ok(staged) => staged,
+        Err(StarterSetupError::Database(e)) => return pg_err(e),
+        Err(e) => return detail_err(StatusCode::INTERNAL_SERVER_ERROR, errfmt::chain(&e)),
     };
-    let hash = config_hash(&config);
-    let version = match already {
-        Some(v) => v,
-        None => match pg::create_config_version(
-            &client,
-            &org_row.id,
-            ds.as_deref(),
-            &yaml,
-            &hash,
-            &principal.actor,
-        )
-        .await
-        {
-            Ok(v) => v,
-            Err(e) => return pg_err(e),
-        },
-    };
-    if let Err(e) = provision::create_workspace(&plan, &template) {
+    if let Err(e) = provision::create_workspace(&plan, &starter.template) {
         return detail_err(StatusCode::INTERNAL_SERVER_ERROR, e);
     }
-    // (org_id, org_name) — the two are adjacent `&str`s, so a swap compiles and
-    // silently publishes nothing. Caught by asserting `active_config_version`.
-    let Some(ds_id) = ds.as_deref() else {
-        return detail_err(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "the default dataset was just converged yet cannot be read back",
-        );
-    };
-    if already.is_none()
+    if !already_published
         && let Err(e) =
-            pg::publish_config_version(&client, name, ds_id, version, Some("C"), true).await
+            pg::publish_config_version(&client, name, &dataset_id, version, Some("C"), true).await
     {
         return pg_err(e);
     }
@@ -1349,38 +1325,9 @@ async fn provision_org(
         Err(e) => return pg_err(e),
     };
 
-    // Org-level by design: the provision job creates the tenant itself. A
-    // replay hands back the job already under way (the idempotency key), but
-    // a FAILED or canceled one is retried under a key naming the attempt it
-    // follows, because handing it back would leave the org provisioning for
-    // good. A replay of that replay then finds the retry.
-    let latest = match latest_provision_job(&client, &org_row.id).await {
+    let job = match queue_provision(&client, &org_row.id, name, principal.provenance()).await {
         Ok(job) => job,
         Err(e) => return pg_err(e),
-    };
-    let job = match latest {
-        Some(job) if !matches!(job.state.as_str(), "failed" | "canceled") => job,
-        latest => {
-            let idem = match &latest {
-                Some(failed) => format!("provision:{name}:after:{}", failed.id),
-                None => format!("provision:{name}"),
-            };
-            match pg::enqueue(
-                &client,
-                &org_row.id,
-                None,
-                "provision",
-                0,
-                Some(&idem),
-                None,
-                principal.provenance(),
-            )
-            .await
-            {
-                Ok(job) => job,
-                Err(e) => return pg_err(e),
-            }
-        }
     };
     let _ = pg::audit(
         &client,
@@ -1413,7 +1360,7 @@ async fn provision_org(
 
 /// The org's newest `provision` job, if it has one.
 async fn latest_provision_job(
-    client: &tokio_postgres::Client,
+    client: &impl tokio_postgres::GenericClient,
     org_id: &str,
 ) -> Result<Option<Job>, tokio_postgres::Error> {
     // Newest first; org-level jobs carry no dataset.
@@ -1421,6 +1368,85 @@ async fn latest_provision_job(
         .await?
         .into_iter()
         .find(|j| j.kind == "provision" && j.dataset_id.is_none()))
+}
+
+/// The current provisioning attempt or one new attempt after a terminal failure.
+async fn queue_provision(
+    client: &impl tokio_postgres::GenericClient,
+    org_id: &str,
+    name: &str,
+    provenance: pg::Provenance<'_>,
+) -> Result<Job, tokio_postgres::Error> {
+    let latest = latest_provision_job(client, org_id).await?;
+    let idem = match latest {
+        Some(job) if !matches!(job.state.as_str(), "failed" | "canceled") => return Ok(job),
+        Some(failed) => format!("provision:{name}:after:{}", failed.id),
+        None => format!("provision:{name}"),
+    };
+    pg::enqueue(
+        client,
+        org_id,
+        None,
+        "provision",
+        0,
+        Some(&idem),
+        None,
+        provenance,
+    )
+    .await
+}
+
+#[derive(Debug, thiserror::Error)]
+enum StarterSetupError {
+    #[error("creating the default dataset")]
+    Dataset(#[from] pg::SchemaError),
+    #[error("the default dataset cannot be read back")]
+    MissingDataset,
+    #[error(transparent)]
+    Database(#[from] tokio_postgres::Error),
+}
+
+struct StarterVersion {
+    dataset_id: String,
+    version: i64,
+    already_published: bool,
+}
+
+/// Converge the typed default dataset and stage the starter only if the
+/// workspace did not already publish one.
+async fn stage_starter_version(
+    client: &impl tokio_postgres::GenericClient,
+    org: &str,
+    org_id: &str,
+    starter: &Starter,
+    actor: &str,
+) -> Result<StarterVersion, StarterSetupError> {
+    let kind = provision::entity_type_name(starter.config.entity_type);
+    fixups::ensure_default_dataset_as(client, org, kind).await?;
+    let dataset = er_entities::dataset::read::by_org_and_name(client, org_id, "default")
+        .await?
+        .into_iter()
+        .next()
+        .ok_or(StarterSetupError::MissingDataset)?;
+    let version = match dataset.active_config_version {
+        Some(v) => v,
+        None => {
+            pg::create_config_version(
+                client,
+                org_id,
+                Some(&dataset.id),
+                &starter.yaml,
+                &config_hash(&starter.config),
+                actor,
+            )
+            .await?
+        }
+    };
+    Ok(StarterVersion {
+        dataset_id: dataset.id,
+        version,
+        already_published: dataset.active_config_version.is_some(),
+    })
 }
 
 /// The answer to a replay of `POST /v1/orgs` for an org that is already
@@ -24710,6 +24736,7 @@ fn build_routes(state: AppState) -> Router {
         .merge(web_members::routes())
         .merge(web_session::routes())
         .merge(web_sso::routes())
+        .merge(web_signup::routes())
         .merge(web_password::routes())
         .with_state(state);
     trace_routes(routes)
@@ -24819,9 +24846,7 @@ pub async fn state_from_env() -> AppState {
     // channel stays fallback-token-only.
     let mut state = state.with_sa_verifier(satoken::Verifier::in_cluster());
     state.duckfleet_reads = duckfleet_reads::Config::from_lookup(|name| std::env::var(name).ok());
-    state.google_sso = web_sso::Google::from_lookup(|name| std::env::var(name).ok()).map(Arc::new);
-    state.pending_signin =
-        web_sso::PendingSignIn::from_lookup(|name| std::env::var(name).ok()).map(Arc::new);
+    state = state.with_web_signin(|name| std::env::var(name).ok());
     state.contact_queue_url = std::env::var("ER_CONTACT_EVENT_QUEUE_URL")
         .ok()
         .filter(|url| !url.trim().is_empty());

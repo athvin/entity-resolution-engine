@@ -1,0 +1,11 @@
+kind: statement
+operation: create
+mode: partial
+description: "Reserve a new workspace without updating an existing org's paths or configuration."
+params:
+  - { name: id, type: varchar }
+  - { name: name, type: varchar }
+  - { name: config_path, type: varchar }
+  - { name: env, type: json }
+  - { name: drop_root, type: varchar }
+returns: none

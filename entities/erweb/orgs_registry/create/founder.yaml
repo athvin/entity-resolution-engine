@@ -1,0 +1,12 @@
+kind: statement
+operation: create
+mode: partial
+description: "Reserve one workspace per verified founder and one founder per workspace."
+params:
+  - { name: org, type: varchar }
+  - { name: display_name, type: varchar }
+  - { name: user, type: varchar }
+  - { name: subject, type: varchar }
+  - { name: entity_type, type: varchar }
+  - { name: registered_at, type: timestamp }
+returns: none

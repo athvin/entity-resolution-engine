@@ -43,6 +43,15 @@ fn flag_on(value: Option<String>) -> bool {
 }
 
 impl Google {
+    pub(super) fn staff_claims(&self, email: &str, hd: Option<&str>) -> bool {
+        let domain = self.staff_domain.as_str();
+        !domain.is_empty()
+            && hd == Some(domain)
+            && email
+                .rsplit_once('@')
+                .is_some_and(|(user, d)| !user.is_empty() && d == domain)
+    }
+
     pub(super) fn from_lookup(get: impl Fn(&str) -> Option<String>) -> Option<Self> {
         if !flag_on(get("ERWEB_GOOGLE_SSO_ENABLED")) {
             return None;

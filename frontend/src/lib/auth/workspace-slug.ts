@@ -18,6 +18,8 @@ const APP_ROUTES = [
   "admin",
   "api",
   "app",
+  "app-api",
+  "app-assets",
   "auth",
   "docs",
   "invite",

@@ -1,7 +1,8 @@
-//! Open credentials written by the web vault during the Rust cutover.
+//! Read and write the web vault envelope used across the Rust cutover.
 
 use base64::Engine;
 use ring::aead::{AES_256_GCM, Aad, LessSafeKey, Nonce, UnboundKey};
+use ring::rand::{SecureRandom, SystemRandom};
 
 pub(crate) struct WebVault(LessSafeKey);
 
@@ -12,6 +13,26 @@ impl WebVault {
             .ok()?;
         let key = UnboundKey::new(&AES_256_GCM, &bytes).ok()?;
         Some(Self(LessSafeKey::new(key)))
+    }
+
+    pub(crate) fn seal_service_key(
+        &self,
+        org: &str,
+        role: &str,
+        key: String,
+    ) -> Option<(String, String)> {
+        let mut nonce = [0; 12];
+        SystemRandom::new().fill(&mut nonce).ok()?;
+        let aad = format!("{org}\0{role}");
+        let mut sealed = key.into_bytes();
+        self.0
+            .seal_in_place_append_tag(
+                Nonce::assume_unique_for_key(nonce),
+                Aad::from(aad.as_bytes()),
+                &mut sealed,
+            )
+            .ok()?;
+        Some((hex::encode(sealed), hex::encode(nonce)))
     }
 
     pub(crate) fn model_key(&self, org: &str, ciphertext: &str, nonce: &str) -> Option<String> {

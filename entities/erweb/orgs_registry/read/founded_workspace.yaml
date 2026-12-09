@@ -1,0 +1,9 @@
+kind: statement
+operation: read
+mode: full
+description: "Resolve the workspace reserved by a verified provider subject for repeat submissions."
+params:
+  - { name: subject, type: varchar }
+returns:
+  - { name: org, type: varchar, nullable: false }
+  - { name: provisioned_by_user, type: varchar, nullable: true }
