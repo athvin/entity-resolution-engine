@@ -13,12 +13,12 @@ use crate::common;
 
 const ORIGIN: &str = "https://example.test";
 
-fn seeded_lake(dir: &Path, name: &str, rows: &str) -> (Value, i64) {
+fn seeded_lake(dir: &Path, name: &str, schema: &str, rows: &str) -> (Value, i64) {
     let catalog = dir.join(format!("{name}.ducklake"));
     let data = dir.join(name);
     std::fs::create_dir_all(&data).unwrap();
     let session = er_cli::open_lake(catalog.to_str().unwrap(), data.to_str().unwrap()).unwrap();
-    er_cli::reconcile_lake_schema(&session).unwrap();
+    session.execute_batch(schema).unwrap();
     session.execute_batch(rows).unwrap();
     let snapshot = session.snapshot_bounds().unwrap().1;
     (
@@ -70,6 +70,7 @@ async fn exports_person_and_account_segments_through_the_browser_session() {
     let (people, people_snapshot) = seeded_lake(
         dir.path(),
         "people",
+        include_str!("../../er-entities/ddl/lake/golden_records.sql"),
         r#"
         INSERT INTO lake.main.golden_records
           (id,given_name,email,phone_e164,addr_postal,birth_date,survivorship_version,assembled_at,created_at,updated_at)
@@ -86,11 +87,12 @@ async fn exports_person_and_account_segments_through_the_browser_session() {
     let (accounts, accounts_snapshot) = seeded_lake(
         dir.path(),
         "accounts",
-        r#"
+        include_str!("../../er-entities/ddl/lake/acct_golden_records.sql"),
+        r"
         INSERT INTO lake.main.acct_golden_records
           (id,company_name,phone_e164,addr_postal,survivorship_version,assembled_at,created_at,updated_at)
         VALUES ('account-1','Example Account','+15550101','10002','fixture',now(),now(),now())
-        "#,
+        ",
     );
     let mut client = pg::connect(db.dsn()).await.unwrap();
     pg::ensure_schema(&mut client).await.unwrap();

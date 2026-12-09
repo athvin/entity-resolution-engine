@@ -401,7 +401,7 @@ mod tests {
             csv_field("a, \"quoted\" field"),
             "\"a, \"\"quoted\"\" field\""
         );
-        assert!(trim_field("\u{feff}\u{a0}\t ").is_empty());
+        assert_eq!(trim_field("\u{feff}\u{a0}\t "), "");
         assert_eq!(trim_field("\u{85}"), "\u{85}");
     }
 }
