@@ -551,6 +551,11 @@ resource "aws_lb_listener_rule" "browser_assets" {
 # continue to use the website target until their separate rollouts (#1877, #1912).
 resource "aws_lb_listener_rule" "browser_api" {
   for_each = {
+    public_reference = {
+      priority = 26
+      methods  = ["GET", "HEAD"]
+      paths    = ["^/docs/api$", "^/api/openapi$"]
+    }
     reads = {
       priority = 21
       methods  = ["GET", "HEAD"]
