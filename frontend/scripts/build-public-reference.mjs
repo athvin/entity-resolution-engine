@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import { extname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { gzipSync } from "node:zlib";
@@ -140,6 +140,10 @@ await Promise.all([
   writeFile(join(reference, "api.html"), html),
   writeFile(join(reference, "api.html.gz"), compressed),
   writeFile(join(reference, "openapi.json"), spec),
+  copyFile(
+    join(frontend, "src/lib/site/marketing-paths.json"),
+    join(workspace, "marketing-paths.json"),
+  ),
 ]);
 console.log(
   `Public API reference: ${String(operationCount)} operations, ${String(schemaCount)} schemas, ${String(compressed.length)} gzipped HTML bytes`,
