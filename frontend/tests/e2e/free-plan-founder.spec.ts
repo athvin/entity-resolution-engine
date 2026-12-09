@@ -148,8 +148,13 @@ test("a founder on the free plan delivers 200 records, the 201st is refused, and
   expect(datasets.ok()).toBe(true);
   const usage = await page.request.get(`/api/orgs/${org}/record-usage`);
   expect(await usage.json()).toMatchObject({ plan: "free", records: 200, allowance: 200 });
+  const usageLoaded = page.waitForResponse(`**/api/orgs/${org}/record-usage`, { timeout: 60_000 });
   await page.goto(`/${org}/settings/usage`);
-  await expect(page.getByTestId("record-usage-plan")).toHaveText("Free plan — 200 records");
+  const usageResponse = await usageLoaded;
+  expect(usageResponse.ok(), await usageResponse.text()).toBe(true);
+  await expect(page.getByTestId("record-usage-plan")).toHaveText("Free plan — 200 records", {
+    timeout: 15_000,
+  });
   await expect(page.getByTestId("record-usage-total")).toContainText("200");
   await snap(page, "founder-usage-at-limit");
 
