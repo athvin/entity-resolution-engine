@@ -49,10 +49,10 @@ run "workspace_browser_routes" {
       for key, rule in aws_lb_listener_rule.browser_api :
       toset(flatten([for c in rule.condition : [for h in c.host_header : tolist(h.values)]])) == toset([var.edge_domain]) &&
       toset(flatten([for c in rule.condition : [for m in c.http_request_method : tolist(m.values)]])) == (
-        contains(["reads", "source_reads"], key) ? toset(["GET", "HEAD"]) : toset(["POST"])
+        contains(["reads", "source_reads", "public_reference"], key) ? toset(["GET", "HEAD"]) : toset(["POST"])
       )
     ])
-    error_message = "Browser reads require GET or HEAD on the website hostname. Logout and source submissions require POST."
+    error_message = "Browser reads require GET or HEAD on the website hostname. Browser writes require POST."
   }
 
   assert {
@@ -78,6 +78,15 @@ run "workspace_browser_routes" {
       ]) == accepted
     ])
     error_message = "The Rust read paths must match the published browser adapter's exact resource list."
+  }
+
+  assert {
+    condition = aws_lb_listener_rule.browser_api["public_reference"].priority == 26 && toset(flatten([
+      for c in aws_lb_listener_rule.browser_api["public_reference"].condition : [
+        for p in c.path_pattern : tolist(p.regex_values)
+      ]
+    ])) == toset(["^/docs/api$", "^/api/openapi$"])
+    error_message = "Only the public reference and its OpenAPI document reach this rule."
   }
 
   assert {
