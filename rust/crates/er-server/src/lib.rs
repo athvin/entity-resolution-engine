@@ -24739,6 +24739,7 @@ fn build_routes(state: AppState) -> Router {
         .merge(web_sso::routes())
         .merge(web_signup::routes())
         .merge(web_password::routes())
+        .merge(browser_api::pricing_routes())
         .with_state(state);
     trace_routes(routes)
 }

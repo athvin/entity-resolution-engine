@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::FREE_PLAN_RECORDS;
+use crate::{ALLOWANCE_BUFFER_PERCENT, FREE_PLAN_RECORDS};
 
 const MAX_ESTIMATE_RECORDS: i64 = 25_000_000;
 const MAX_INPUT_RECORDS: i64 = 9_007_199_254_740_991;
@@ -510,14 +510,20 @@ pub fn published_reference() -> Value {
         "tiers": TIERS,
         "terms": TERMS,
         "maxEstimateRecords": MAX_ESTIMATE_RECORDS,
-        "softBufferBp": 1_000,
+        "softBufferBp": ALLOWANCE_BUFFER_PERCENT * 100,
+        "supportRateBp": BILLING.support,
         "defaultRecords": DEFAULT_RECORDS,
         "exampleQuotes": examples,
         "defaultQuote": default_quote,
+        "homeQuote": quote(
+            QuoteInput { records: 100_000, term: Term::Yearly, support: false },
+            SHOW_CUSTOM_ESTIMATE, SHOW_COMPETITOR_COMPARISON,
+        ),
         "defaultSavings": default_savings,
         "savingsInputs": SAVINGS_DEFAULTS,
         "maxUsers": MAX_USERS,
         "maxCostPerUserCents": MAX_COST_PER_USER_CENTS,
+        "workHoursPerYear": WORK_HOURS_PER_YEAR,
     })
 }
 
@@ -585,6 +591,22 @@ mod tests {
             standard["quote"]["options"]["yearly"]["perMonthCents"],
             17_969
         );
+    }
+
+    #[test]
+    fn minimum_fees_and_included_support_apply_to_the_correct_terms() {
+        let rates = BillingRates {
+            min_support_cents: 100_000,
+            min_onboarding_cents: 200_000,
+            ..BILLING
+        };
+        let options = billing_options(450_000, true, rates);
+        assert_eq!(options[&Term::Monthly].due_at_signup_cents, 345_000);
+        assert_eq!(options[&Term::Yearly].per_year_cents, 550_000);
+        for term in [Term::TwoYear, Term::ThreeYear] {
+            assert_eq!(options[&term].support, "included");
+            assert_eq!(options[&term].onboarding_cents, 0);
+        }
     }
 
     #[test]
@@ -663,6 +685,11 @@ mod tests {
 
     #[test]
     fn rejects_invalid_figures_and_preserves_record_counts_at_the_input_limit() {
+        for unrelated in ["systems", "connectors", "users", "workspaces", "orgs"] {
+            let mut quote = json!({ "records": 201, "term": "yearly", "support": false });
+            quote[unrelated] = json!(5);
+            assert!(serde_json::from_value::<EstimateInput>(json!({ "quote": quote })).is_err());
+        }
         for records in [0, -1, MAX_INPUT_RECORDS + 1] {
             let input = QuoteInput {
                 records,

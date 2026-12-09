@@ -561,6 +561,74 @@
     }
   ],
   "freePlanRecords": 200,
+  "homeQuote": {
+    "annualListCents": 187500,
+    "cheapest": "threeYear",
+    "competitor": null,
+    "estimate": false,
+    "options": {
+      "monthly": {
+        "billing": "monthly",
+        "dueAtSignupCents": 37500,
+        "months": 12,
+        "onboarding": "charged",
+        "onboardingCents": 18750,
+        "perMonthCents": 18750,
+        "perYearCents": 225000,
+        "savingsPct": 0,
+        "support": "not-added",
+        "term": "monthly",
+        "totalCents": 243750
+      },
+      "threeYear": {
+        "billing": "upfront",
+        "dueAtSignupCents": 450000,
+        "months": 36,
+        "onboarding": "free",
+        "onboardingCents": 0,
+        "perMonthCents": 12500,
+        "perYearCents": 150000,
+        "savingsPct": 33,
+        "support": "included",
+        "term": "threeYear",
+        "totalCents": 450000
+      },
+      "twoYear": {
+        "billing": "upfront",
+        "dueAtSignupCents": 375000,
+        "months": 24,
+        "onboarding": "free",
+        "onboardingCents": 0,
+        "perMonthCents": 15625,
+        "perYearCents": 187500,
+        "savingsPct": 17,
+        "support": "included",
+        "term": "twoYear",
+        "totalCents": 375000
+      },
+      "yearly": {
+        "billing": "upfront",
+        "dueAtSignupCents": 187500,
+        "months": 12,
+        "onboarding": "free",
+        "onboardingCents": 0,
+        "perMonthCents": 15625,
+        "perYearCents": 187500,
+        "savingsPct": 17,
+        "support": "not-added",
+        "term": "yearly",
+        "totalCents": 187500
+      }
+    },
+    "records": 100000,
+    "selected": "yearly",
+    "status": "priced",
+    "tier": {
+      "capRecords": 300000,
+      "id": "standard",
+      "name": "Standard"
+    }
+  },
   "maxCostPerUserCents": 50000000,
   "maxEstimateRecords": 25000000,
   "maxUsers": 5000,
@@ -573,6 +641,7 @@
     "users": 25
   },
   "softBufferBp": 1000,
+  "supportRateBp": 1500,
   "terms": [
     "monthly",
     "yearly",
@@ -598,5 +667,6 @@
       "maxRecords": 2500000,
       "name": "Enterprise"
     }
-  ]
+  ],
+  "workHoursPerYear": 2080
 }

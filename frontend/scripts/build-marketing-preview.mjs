@@ -73,6 +73,16 @@ await writeFile(
     "export const CONTACT_INTAKE_PATH: string | null = null;",
   ),
 );
+const estimateFile = resolve(stage, "src/lib/pricing/estimate.ts");
+const estimateSource = await readFile(estimateFile, "utf8");
+const estimatePath = 'const path: string | null = "/app-api/pricing/estimate";';
+if (!estimateSource.includes(estimatePath)) {
+  throw new Error("The estimate path changed. Update the static preview's pricing configuration.");
+}
+await writeFile(
+  estimateFile,
+  estimateSource.replace(estimatePath, "const path: string | null = null;"),
+);
 // Cloudflare headers apply even when crawlers ignore robots.txt.
 await writeFile(resolve(stage, "public/robots.txt"), "User-agent: *\nDisallow: /\n");
 await writeFile(

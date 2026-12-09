@@ -1,30 +1,40 @@
-import { cleanup, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { PriceCrescendo, pricingHref } from "@/components/marketing/demo/price-crescendo";
 import { PricingCalculator } from "@/components/marketing/pricing/pricing-calculator";
-import { calculate, formatRecords, formatUsd } from "@/lib/pricing/calculator";
+import { formatRecords, formatUsd } from "@/lib/pricing/calculator";
 import { PRICING_CONFIG } from "@/lib/pricing/config";
+import { pricingFixture } from "../pricing-estimate-fixture";
 
 /**
- * Home 07 ends in a price, and it must be /pricing's price: both go through
- * `calculate` for the same record count (yearly, no support add-on, which is
- * where the calculator opens), and the link hands that count over.
+ * The home example and the calculator show the same quote for the same
+ * record count. The link opens yearly pricing without the support add-on.
  */
 describe("home's price", () => {
+  beforeEach(() => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (_url, options) =>
+      Response.json(pricingFixture(JSON.parse(String(options?.body)))),
+    );
+  });
   afterEach(() => {
     cleanup();
+    vi.restoreAllMocks();
     window.history.replaceState(null, "", "/");
   });
 
-  it("is the pricing calculator's price for the same record count", () => {
+  it("is the pricing calculator's price for the same record count", async () => {
     for (const records of [10_000, 100_000, 300_000, 300_001, 999_999, 2_500_000]) {
-      const result = calculate({ records, term: "yearly", support: false });
-      if (result.status !== "priced") throw new Error(`${String(records)} is not priced`);
+      const { quote: result } = pricingFixture({
+        quote: { records, term: "yearly", support: false },
+      });
+      if (result?.status !== "priced") throw new Error(`${String(records)} should have a price`);
       const yearly = formatUsd(result.options.yearly.perYearCents);
 
       render(<PriceCrescendo records={records} sources={3} />);
-      expect(screen.getByTestId("usage-estimate"), String(records)).toHaveTextContent(yearly);
+      await waitFor(() =>
+        expect(screen.getByTestId("usage-estimate"), String(records)).toHaveTextContent(yearly),
+      );
       expect(screen.getByTestId("usage-tier"), String(records)).toHaveTextContent(result.tier.name);
       cleanup();
 
@@ -34,7 +44,7 @@ describe("home's price", () => {
       expect(screen.getByTestId("pricing-records"), String(records)).toHaveValue(
         formatRecords(records),
       );
-      expect(screen.getByTestId("pricing-tier"), String(records)).toHaveTextContent(
+      expect(await screen.findByTestId("pricing-tier"), String(records)).toHaveTextContent(
         result.tier.name,
       );
       expect(screen.getByTestId("pricing-selected"), String(records)).toHaveTextContent(yearly);
@@ -42,22 +52,28 @@ describe("home's price", () => {
     }
   });
 
-  it("says 'Talk to us' above the largest tier", () => {
+  it("says 'Talk to us' above the largest tier", async () => {
     const top = PRICING_CONFIG.tiers.at(-1)?.maxRecords ?? 0;
     render(<PriceCrescendo records={top + 1} sources={2} />);
-    expect(screen.getByTestId("usage-estimate")).toHaveTextContent("Talk to us");
+    await waitFor(() =>
+      expect(screen.getByTestId("usage-estimate")).toHaveTextContent("Talk to us"),
+    );
     expect(screen.getByTestId("usage-estimate")).not.toHaveTextContent("$");
     expect(screen.getByTestId("usage-price")).toHaveAttribute("data-status", "contact-us");
   });
 
-  it("never prices a source: only the record count moves it", () => {
-    const estimates = [1, 4, 8].map((sources) => {
-      render(<PriceCrescendo records={640_000} sources={sources} />);
-      const text = screen.getByTestId("usage-estimate").textContent;
-      cleanup();
-      return text;
-    });
-    expect(new Set(estimates).size).toBe(1);
+  it("sends only the record count when the source count changes", async () => {
+    const { rerender } = render(<PriceCrescendo records={640_000} sources={1} />);
+    await waitFor(() => expect(screen.getByTestId("usage-estimate")).toHaveTextContent("$4,500"));
+    rerender(<PriceCrescendo records={640_000} sources={8} />);
+    expect(screen.getByTestId("usage-estimate")).toHaveTextContent("$4,500");
+    expect(globalThis.fetch).toHaveBeenCalledOnce();
+    expect(globalThis.fetch).toHaveBeenCalledWith(
+      "/app-api/pricing/estimate",
+      expect.objectContaining({
+        body: '{"quote":{"records":640000,"term":"yearly","support":false}}',
+      }),
+    );
   });
 
   it("hands the count to /pricing's calculator", () => {

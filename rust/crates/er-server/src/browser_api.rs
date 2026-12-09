@@ -56,10 +56,7 @@ pub fn app(state: AppState, dir: &FilePath, config: BrowserConfig) -> std::io::R
     let routes = Router::new()
         .route("/healthz", get(crate::healthz))
         .route("/readyz", get(crate::readyz))
-        .route(
-            "/app-api/pricing/estimate",
-            post(pricing_estimate).layer(DefaultBodyLimit::max(1_024)),
-        )
+        .merge(pricing_routes())
         .route("/{org}/settings/usage", get(page))
         .route("/{org}/{ds}/sources", get(source_page))
         .route("/{org}/{ds}/sources/new", get(source_page))
@@ -81,16 +78,24 @@ pub fn app(state: AppState, dir: &FilePath, config: BrowserConfig) -> std::io::R
     Ok(crate::trace_routes(routes))
 }
 
+pub(crate) fn pricing_routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
+    Router::new().route(
+        "/app-api/pricing/estimate",
+        post(pricing_estimate).layer(DefaultBodyLimit::max(1_024)),
+    )
+}
+
 async fn pricing_estimate(
     Json(input): Json<pricing::EstimateInput>,
-) -> Result<Json<pricing::Estimate>, Refusal> {
-    pricing::estimate(input).map(Json).map_err(|detail| {
+) -> Result<impl IntoResponse, Refusal> {
+    let estimate = pricing::estimate(input).map_err(|detail| {
         Refusal(
             StatusCode::UNPROCESSABLE_ENTITY,
             "validation",
             detail.into(),
         )
-    })
+    })?;
+    Ok(([(header::CACHE_CONTROL, "no-store")], Json(estimate)))
 }
 
 async fn browser_headers(request: Request, next: Next) -> Response {
@@ -377,4 +382,35 @@ async fn active_config(
             .await
             .into_response(),
     )
+}
+
+#[cfg(test)]
+mod pricing_route_tests {
+    use axum::body::{Body, to_bytes};
+    use axum::http::{Request, StatusCode, header};
+    use serde_json::Value;
+    use tower::ServiceExt;
+
+    #[tokio::test]
+    async fn pricing_returns_the_same_public_estimate_through_both_routes() {
+        let state = crate::AppState::new("fixture-operator".to_owned());
+        for app in [super::pricing_routes(), crate::app(state)] {
+            let request = Request::post("/app-api/pricing/estimate")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    r#"{"quote":{"records":201,"term":"yearly","support":false}}"#,
+                ))
+                .unwrap();
+            let response = app.oneshot(request).await.unwrap();
+            assert_eq!(response.status(), StatusCode::OK);
+            assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+            let body = to_bytes(response.into_body(), 8192).await.unwrap();
+            let estimate: Value = serde_json::from_slice(&body).unwrap();
+            assert_eq!(estimate["quote"]["tier"]["id"], "standard");
+            assert_eq!(
+                estimate["quote"]["options"]["yearly"]["perYearCents"],
+                187_500
+            );
+        }
+    }
 }

@@ -6,8 +6,8 @@ import { Input } from "@/components/ui/input";
 import { formatRecords, formatUsd } from "@/lib/pricing/calculator";
 import { RollingFigure } from "./rolling-figure";
 import { PRICING_CONFIG as CONFIG } from "@/lib/pricing/config";
+import type { SavingsAssumptions } from "@/lib/pricing/estimate";
 import {
-  calculateSavings,
   formatHours,
   parseWhole,
   wholeErrorMessage,
@@ -136,17 +136,7 @@ function summary(r: SavingsResult | null): string {
   return `${base} Net of DupeZero, ${formatUsd(r.netCents)} a year.`;
 }
 
-export function SavingsCalculator({
-  records,
-  annualCostCents,
-  costLabel,
-}: {
-  records: number | null;
-  annualCostCents: number | null;
-  /** What `annualCostCents` is, for example "Professional, Yearly". */
-  costLabel: string | null;
-}) {
-  const id = useId();
+export function useSavingsFields() {
   const [usersText, setUsersText] = useState(String(D.users));
   const [costText, setCostText] = useState(formatRecords(D.costPerUserCents / 100));
   const [timeLostBp, setTimeLostBp] = useState(D.timeLostBp);
@@ -164,19 +154,67 @@ export function SavingsCalculator({
     ? null
     : wholeErrorMessage(cost.error, "$1", formatUsd(S.MAX_COST_PER_USER_CENTS));
 
-  const result =
+  const assumptions: SavingsAssumptions | undefined =
     users.ok && cost.ok
-      ? calculateSavings({
+      ? {
           users: users.value,
           costPerUserCents: cost.value * 100,
           timeLostBp,
           duplicateShareBp,
           duplicateRateBp,
           resolvedBp,
-          records,
-          annualCostCents,
-        })
-      : null;
+        }
+      : undefined;
+
+  return {
+    assumptions,
+    usersText,
+    setUsersText,
+    usersError,
+    costText,
+    setCostText,
+    costError,
+    timeLostBp,
+    setTimeLostBp,
+    duplicateShareBp,
+    setDuplicateShareBp,
+    duplicateRateBp,
+    setDuplicateRateBp,
+    resolvedBp,
+    setResolvedBp,
+  };
+}
+
+export function SavingsCalculator({
+  fields: {
+    usersText,
+    setUsersText,
+    usersError,
+    costText,
+    setCostText,
+    costError,
+    timeLostBp,
+    setTimeLostBp,
+    duplicateShareBp,
+    setDuplicateShareBp,
+    duplicateRateBp,
+    setDuplicateRateBp,
+    resolvedBp,
+    setResolvedBp,
+  },
+  annualCostCents,
+  costLabel,
+  result,
+  status,
+}: {
+  fields: ReturnType<typeof useSavingsFields>;
+  annualCostCents: number | null;
+  /** The tier and term of the estimate used for annual cost. */
+  costLabel: string | null;
+  result: SavingsResult | null;
+  status: string | null;
+}) {
+  const id = useId();
 
   const barMax = result ? Math.max(result.recoveredCents, annualCostCents ?? 0, 1) : 1;
   const bar = (cents: number) => ({ "--bar-s": String(cents / barMax) }) as React.CSSProperties;
@@ -248,9 +286,13 @@ export function SavingsCalculator({
 
         <div className="pricing-result savings-result" data-testid="savings-result">
           <p className="sr-only" aria-live="polite" aria-atomic="true">
-            {summary(result)}
+            {result || !status ? summary(result) : status}
           </p>
-          {!result && <p className="story-muted">Fix the highlighted field to see your savings.</p>}
+          {!result && (
+            <p className="story-muted">
+              {status ?? "Fix the highlighted field to see your savings."}
+            </p>
+          )}
           {result && (
             <>
               <div>
