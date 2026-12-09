@@ -576,6 +576,11 @@ resource "aws_lb_listener_rule" "browser_api" {
       methods  = ["GET", "HEAD"]
       paths    = ["^/legal/(privacy|terms|refunds)$"]
     }
+    public_crawl = {
+      priority = 30
+      methods  = ["GET", "HEAD"]
+      paths    = ["^/(robots[.]txt|sitemap[.]xml)$"]
+    }
     reads = {
       priority = 21
       methods  = ["GET", "HEAD"]

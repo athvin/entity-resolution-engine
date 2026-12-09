@@ -53,6 +53,7 @@ run "workspace_browser_routes" {
         source_reads     = ["GET", "HEAD"]
         public_reference = ["GET", "HEAD"]
         public_legal     = ["GET", "HEAD"]
+        public_crawl     = ["GET", "HEAD"]
         public_contact   = ["GET", "POST"]
         logout           = ["POST"]
         pricing          = ["POST"]
@@ -113,6 +114,15 @@ run "workspace_browser_routes" {
       ]
     ])) == toset(["^/legal/(privacy|terms|refunds)$"])
     error_message = "Only privacy, terms and refunds reach the static legal page rule."
+  }
+
+  assert {
+    condition = aws_lb_listener_rule.browser_api["public_crawl"].priority == 30 && toset(flatten([
+      for c in aws_lb_listener_rule.browser_api["public_crawl"].condition : [
+        for p in c.path_pattern : tolist(p.regex_values)
+      ]
+    ])) == toset(["^/(robots[.]txt|sitemap[.]xml)$"])
+    error_message = "Only robots.txt and sitemap.xml reach the static crawl metadata rule."
   }
 
   assert {
