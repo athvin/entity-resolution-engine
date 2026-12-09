@@ -556,6 +556,11 @@ resource "aws_lb_listener_rule" "browser_api" {
       methods  = ["GET", "HEAD"]
       paths    = ["^/docs/api$", "^/api/openapi$"]
     }
+    public_contact = {
+      priority = 27
+      methods  = ["GET", "POST"]
+      paths    = ["^/api/contact$"]
+    }
     reads = {
       priority = 21
       methods  = ["GET", "HEAD"]
