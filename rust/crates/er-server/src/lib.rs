@@ -98,6 +98,7 @@ mod web_identities;
 mod web_impersonation;
 mod web_invitations;
 mod web_members;
+pub mod web_migrate;
 mod web_password;
 mod web_session;
 mod web_signup;

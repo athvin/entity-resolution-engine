@@ -1,0 +1,72 @@
+[
+  {
+    "tag": "0000_amusing_jack_flag",
+    "when": 1790440636847,
+    "sql": "CREATE SCHEMA \"erweb\";\n--> statement-breakpoint\nCREATE TYPE \"erweb\".\"org_role\" AS ENUM('viewer', 'steward', 'admin');--> statement-breakpoint\nCREATE TABLE \"erweb\".\"audit\" (\n\t\"id\" text PRIMARY KEY NOT NULL,\n\t\"at\" timestamp with time zone DEFAULT now() NOT NULL,\n\t\"user_id\" text NOT NULL,\n\t\"acting_org\" text,\n\t\"acting_role\" text NOT NULL,\n\t\"impersonating\" boolean DEFAULT false NOT NULL,\n\t\"action\" text NOT NULL,\n\t\"detail\" jsonb DEFAULT '{}'::jsonb NOT NULL\n);\n--> statement-breakpoint\nCREATE TABLE \"erweb\".\"org_credentials\" (\n\t\"org\" text NOT NULL,\n\t\"role\" \"erweb\".\"org_role\" NOT NULL,\n\t\"key_id\" text NOT NULL,\n\t\"ciphertext\" \"bytea\" NOT NULL,\n\t\"nonce\" \"bytea\" NOT NULL,\n\t\"created_at\" timestamp with time zone DEFAULT now() NOT NULL,\n\t\"rotated_at\" timestamp with time zone,\n\tCONSTRAINT \"org_credentials_org_role_pk\" PRIMARY KEY(\"org\",\"role\")\n);\n--> statement-breakpoint\nCREATE TABLE \"erweb\".\"org_members\" (\n\t\"user_id\" text NOT NULL,\n\t\"org\" text NOT NULL,\n\t\"role\" \"erweb\".\"org_role\" NOT NULL,\n\t\"added_by\" text,\n\t\"created_at\" timestamp with time zone DEFAULT now() NOT NULL,\n\tCONSTRAINT \"org_members_user_id_org_pk\" PRIMARY KEY(\"user_id\",\"org\")\n);\n--> statement-breakpoint\nCREATE TABLE \"erweb\".\"orgs_registry\" (\n\t\"org\" text PRIMARY KEY NOT NULL,\n\t\"display_name\" text NOT NULL,\n\t\"provisioned_by_user\" text,\n\t\"provision_job_id\" text,\n\t\"registered_at\" timestamp with time zone DEFAULT now() NOT NULL,\n\t\"notes\" text\n);\n--> statement-breakpoint\nCREATE TABLE \"erweb\".\"sessions\" (\n\t\"id\" text PRIMARY KEY NOT NULL,\n\t\"user_id\" text NOT NULL,\n\t\"token_hash\" text NOT NULL,\n\t\"created_at\" timestamp with time zone DEFAULT now() NOT NULL,\n\t\"last_seen_at\" timestamp with time zone DEFAULT now() NOT NULL,\n\t\"expires_at\" timestamp with time zone NOT NULL,\n\t\"impersonating_org\" text,\n\t\"impersonated_role\" \"erweb\".\"org_role\",\n\t\"impersonation_expires_at\" timestamp with time zone\n);\n--> statement-breakpoint\nCREATE TABLE \"erweb\".\"users\" (\n\t\"id\" text PRIMARY KEY NOT NULL,\n\t\"email\" text NOT NULL,\n\t\"password_hash\" text NOT NULL,\n\t\"display_name\" text NOT NULL,\n\t\"is_super_admin\" boolean DEFAULT false NOT NULL,\n\t\"created_at\" timestamp with time zone DEFAULT now() NOT NULL,\n\t\"disabled_at\" timestamp with time zone\n);\n--> statement-breakpoint\nALTER TABLE \"erweb\".\"org_members\" ADD CONSTRAINT \"org_members_user_id_users_id_fk\" FOREIGN KEY (\"user_id\") REFERENCES \"erweb\".\"users\"(\"id\") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint\nALTER TABLE \"erweb\".\"sessions\" ADD CONSTRAINT \"sessions_user_id_users_id_fk\" FOREIGN KEY (\"user_id\") REFERENCES \"erweb\".\"users\"(\"id\") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint\nCREATE INDEX \"audit_at_idx\" ON \"erweb\".\"audit\" USING btree (\"at\");--> statement-breakpoint\nCREATE INDEX \"audit_org_idx\" ON \"erweb\".\"audit\" USING btree (\"acting_org\");--> statement-breakpoint\nCREATE INDEX \"org_members_org_idx\" ON \"erweb\".\"org_members\" USING btree (\"org\");--> statement-breakpoint\nCREATE UNIQUE INDEX \"sessions_token_hash_idx\" ON \"erweb\".\"sessions\" USING btree (\"token_hash\");--> statement-breakpoint\nCREATE INDEX \"sessions_user_idx\" ON \"erweb\".\"sessions\" USING btree (\"user_id\");--> statement-breakpoint\nCREATE UNIQUE INDEX \"users_email_lower_idx\" ON \"erweb\".\"users\" USING btree (\"email\");"
+  },
+  {
+    "tag": "0001_curvy_warbound",
+    "when": 1790556592619,
+    "sql": "CREATE TABLE \"erweb\".\"segments\" (\n\t\"id\" text PRIMARY KEY NOT NULL,\n\t\"org\" text NOT NULL,\n\t\"name\" text NOT NULL,\n\t\"definition\" jsonb NOT NULL,\n\t\"created_by\" text NOT NULL,\n\t\"created_at\" timestamp with time zone DEFAULT now() NOT NULL,\n\t\"updated_at\" timestamp with time zone DEFAULT now() NOT NULL\n);\n--> statement-breakpoint\nCREATE INDEX \"segments_org_idx\" ON \"erweb\".\"segments\" USING btree (\"org\");"
+  },
+  {
+    "tag": "0002_powerful_mentor",
+    "when": 1790735665727,
+    "sql": "CREATE TABLE \"erweb\".\"invites\" (\n\t\"id\" text PRIMARY KEY NOT NULL,\n\t\"org\" text NOT NULL,\n\t\"email\" text NOT NULL,\n\t\"role\" \"erweb\".\"org_role\" NOT NULL,\n\t\"token_hash\" text NOT NULL,\n\t\"invited_by\" text NOT NULL,\n\t\"created_at\" timestamp with time zone DEFAULT now() NOT NULL,\n\t\"expires_at\" timestamp with time zone NOT NULL,\n\t\"accepted_at\" timestamp with time zone\n);\n--> statement-breakpoint\nCREATE TABLE \"erweb\".\"password_resets\" (\n\t\"id\" text PRIMARY KEY NOT NULL,\n\t\"user_id\" text NOT NULL,\n\t\"token_hash\" text NOT NULL,\n\t\"created_at\" timestamp with time zone DEFAULT now() NOT NULL,\n\t\"expires_at\" timestamp with time zone NOT NULL,\n\t\"used_at\" timestamp with time zone\n);\n--> statement-breakpoint\nALTER TABLE \"erweb\".\"password_resets\" ADD CONSTRAINT \"password_resets_user_id_users_id_fk\" FOREIGN KEY (\"user_id\") REFERENCES \"erweb\".\"users\"(\"id\") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint\nCREATE UNIQUE INDEX \"invites_token_hash_idx\" ON \"erweb\".\"invites\" USING btree (\"token_hash\");--> statement-breakpoint\nCREATE INDEX \"invites_org_idx\" ON \"erweb\".\"invites\" USING btree (\"org\");--> statement-breakpoint\nCREATE UNIQUE INDEX \"password_resets_token_hash_idx\" ON \"erweb\".\"password_resets\" USING btree (\"token_hash\");"
+  },
+  {
+    "tag": "0003_moaning_power_pack",
+    "when": 1792803042606,
+    "sql": "CREATE TABLE \"erweb\".\"org_ai_settings\" (\n\t\"org\" text PRIMARY KEY NOT NULL,\n\t\"enabled\" boolean NOT NULL,\n\t\"model\" text,\n\t\"ciphertext\" \"bytea\",\n\t\"nonce\" \"bytea\",\n\t\"key_set_at\" timestamp with time zone,\n\t\"updated_by\" text NOT NULL,\n\t\"updated_at\" timestamp with time zone DEFAULT now() NOT NULL\n);\n"
+  },
+  {
+    "tag": "0004_whole_gabe_jones",
+    "when": 1792858175153,
+    "sql": "CREATE TABLE \"erweb\".\"review_recommendations\" (\n\t\"org\" text NOT NULL,\n\t\"review_id\" text NOT NULL,\n\t\"verdict\" text NOT NULL,\n\t\"confidence\" double precision NOT NULL,\n\t\"reasoning\" text NOT NULL,\n\t\"model\" text NOT NULL,\n\t\"match_probability\" double precision,\n\t\"requested_by\" text NOT NULL,\n\t\"created_at\" timestamp with time zone DEFAULT now() NOT NULL,\n\tCONSTRAINT \"review_recommendations_org_review_id_pk\" PRIMARY KEY(\"org\",\"review_id\")\n);\n--> statement-breakpoint\nCREATE INDEX \"review_recommendations_org_idx\" ON \"erweb\".\"review_recommendations\" USING btree (\"org\");"
+  },
+  {
+    "tag": "0005_material_peter_quill",
+    "when": 1793106770395,
+    "sql": "CREATE TABLE \"erweb\".\"usage_events\" (\n\t\"id\" text PRIMARY KEY NOT NULL,\n\t\"org\" text NOT NULL,\n\t\"kind\" text NOT NULL,\n\t\"units\" double precision NOT NULL,\n\t\"unit\" text NOT NULL,\n\t\"detail\" text,\n\t\"at\" timestamp with time zone DEFAULT now() NOT NULL\n);\n--> statement-breakpoint\nCREATE INDEX \"usage_events_org_at_idx\" ON \"erweb\".\"usage_events\" USING btree (\"org\",\"at\");"
+  },
+  {
+    "tag": "0006_early_molten_man",
+    "when": 1793107298299,
+    "sql": "CREATE TABLE \"erweb\".\"saved_views\" (\n\t\"id\" text PRIMARY KEY NOT NULL,\n\t\"org\" text NOT NULL,\n\t\"surface\" text NOT NULL,\n\t\"name\" text NOT NULL,\n\t\"definition\" jsonb NOT NULL,\n\t\"created_by\" text NOT NULL,\n\t\"created_at\" timestamp with time zone DEFAULT now() NOT NULL\n);\n--> statement-breakpoint\nCREATE UNIQUE INDEX \"saved_views_org_surface_name_idx\" ON \"erweb\".\"saved_views\" USING btree (\"org\",\"surface\",\"name\");--> statement-breakpoint\nCREATE INDEX \"saved_views_org_surface_idx\" ON \"erweb\".\"saved_views\" USING btree (\"org\",\"surface\");"
+  },
+  {
+    "tag": "0007_thick_cyclops",
+    "when": 1793627353780,
+    "sql": "DROP INDEX \"erweb\".\"saved_views_org_surface_name_idx\";--> statement-breakpoint\nDROP INDEX \"erweb\".\"saved_views_org_surface_idx\";--> statement-breakpoint\nDROP INDEX \"erweb\".\"segments_org_idx\";--> statement-breakpoint\nALTER TABLE \"erweb\".\"review_recommendations\" ADD COLUMN \"dataset\" text DEFAULT 'default' NOT NULL;--> statement-breakpoint\nALTER TABLE \"erweb\".\"saved_views\" ADD COLUMN \"dataset\" text DEFAULT 'default' NOT NULL;--> statement-breakpoint\nALTER TABLE \"erweb\".\"segments\" ADD COLUMN \"dataset\" text DEFAULT 'default' NOT NULL;--> statement-breakpoint\nALTER TABLE \"erweb\".\"usage_events\" ADD COLUMN \"dataset\" text;--> statement-breakpoint\nALTER TABLE \"erweb\".\"review_recommendations\" DROP CONSTRAINT \"review_recommendations_org_review_id_pk\";--> statement-breakpoint\nALTER TABLE \"erweb\".\"review_recommendations\" ADD CONSTRAINT \"review_recommendations_org_dataset_review_id_pk\" PRIMARY KEY(\"org\",\"dataset\",\"review_id\");--> statement-breakpoint\nCREATE UNIQUE INDEX \"saved_views_org_ds_surface_name_idx\" ON \"erweb\".\"saved_views\" USING btree (\"org\",\"dataset\",\"surface\",\"name\");--> statement-breakpoint\nCREATE INDEX \"saved_views_org_ds_surface_idx\" ON \"erweb\".\"saved_views\" USING btree (\"org\",\"dataset\",\"surface\");--> statement-breakpoint\nCREATE INDEX \"segments_org_ds_idx\" ON \"erweb\".\"segments\" USING btree (\"org\",\"dataset\");\n"
+  },
+  {
+    "tag": "0008_dark_hemingway",
+    "when": 1793876990007,
+    "sql": "ALTER TABLE \"erweb\".\"audit\" ADD COLUMN \"trace_id\" text;--> statement-breakpoint\nALTER TABLE \"erweb\".\"audit\" ADD COLUMN \"session_id\" text;--> statement-breakpoint\nCREATE INDEX \"audit_session_idx\" ON \"erweb\".\"audit\" USING btree (\"session_id\");--> statement-breakpoint\nCREATE INDEX \"audit_trace_idx\" ON \"erweb\".\"audit\" USING btree (\"trace_id\");"
+  },
+  {
+    "tag": "0009_mushy_frightful_four",
+    "when": 1796506345816,
+    "sql": "CREATE TYPE \"erweb\".\"super_admin_source\" AS ENUM('manual', 'google_domain');--> statement-breakpoint\nCREATE TABLE \"erweb\".\"identities\" (\n\t\"id\" text PRIMARY KEY NOT NULL,\n\t\"user_id\" text NOT NULL,\n\t\"provider\" text NOT NULL,\n\t\"subject\" text NOT NULL,\n\t\"email_at_link\" text NOT NULL,\n\t\"hd_at_link\" text,\n\t\"created_at\" timestamp with time zone DEFAULT now() NOT NULL,\n\t\"last_login_at\" timestamp with time zone\n);\n--> statement-breakpoint\nALTER TABLE \"erweb\".\"users\" ALTER COLUMN \"password_hash\" DROP NOT NULL;--> statement-breakpoint\nALTER TABLE \"erweb\".\"users\" ADD COLUMN \"super_admin_source\" \"erweb\".\"super_admin_source\";--> statement-breakpoint\nALTER TABLE \"erweb\".\"users\" ADD COLUMN \"terms_accepted_at\" timestamp with time zone;--> statement-breakpoint\nALTER TABLE \"erweb\".\"identities\" ADD CONSTRAINT \"identities_user_id_users_id_fk\" FOREIGN KEY (\"user_id\") REFERENCES \"erweb\".\"users\"(\"id\") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint\nCREATE UNIQUE INDEX \"identities_provider_subject_idx\" ON \"erweb\".\"identities\" USING btree (\"provider\",\"subject\");--> statement-breakpoint\nCREATE INDEX \"identities_user_idx\" ON \"erweb\".\"identities\" USING btree (\"user_id\");"
+  },
+  {
+    "tag": "0010_backfill_super_admin_source",
+    "when": 1796506351120,
+    "sql": "-- Custom SQL migration file, put your code below! --\n-- #1398: every super admin that exists before Google sign-in was granted by\n-- hand, so it is `manual`. Only a `google_domain` grant is ever revoked\n-- automatically (#1401), and a NULL source already reads as manual, so this is\n-- the record being made explicit rather than a behaviour change. Idempotent:\n-- it touches only super admins with no source yet.\nUPDATE \"erweb\".\"users\" SET \"super_admin_source\" = 'manual' WHERE \"is_super_admin\" AND \"super_admin_source\" IS NULL;\n"
+  },
+  {
+    "tag": "0011_slim_santa_claus",
+    "when": 1796511666066,
+    "sql": "ALTER TABLE \"erweb\".\"orgs_registry\" ADD COLUMN \"founded_by_subject\" text;--> statement-breakpoint\nALTER TABLE \"erweb\".\"orgs_registry\" ADD COLUMN \"founded_entity_type\" text;--> statement-breakpoint\nALTER TABLE \"erweb\".\"orgs_registry\" ADD COLUMN \"provision_state\" text;--> statement-breakpoint\nCREATE UNIQUE INDEX \"orgs_registry_founded_by_subject_idx\" ON \"erweb\".\"orgs_registry\" USING btree (\"founded_by_subject\");"
+  },
+  {
+    "tag": "0012_colossal_spacker_dave",
+    "when": 1796546249825,
+    "sql": "ALTER TABLE \"erweb\".\"sessions\" ADD COLUMN \"absolute_expiry\" boolean DEFAULT false NOT NULL;"
+  },
+  {
+    "tag": "0013_cynical_phantom_reporter",
+    "when": 1796552723265,
+    "sql": "CREATE TYPE \"erweb\".\"tour_kind\" AS ENUM('founder', 'member');--> statement-breakpoint\nCREATE TABLE \"erweb\".\"user_onboarding\" (\n\t\"user_id\" text NOT NULL,\n\t\"org\" text NOT NULL,\n\t\"tour_kind\" \"erweb\".\"tour_kind\" NOT NULL,\n\t\"tour_version\" integer NOT NULL,\n\t\"offered_at\" timestamp with time zone,\n\t\"started_at\" timestamp with time zone,\n\t\"completed_at\" timestamp with time zone,\n\t\"dismissed_at\" timestamp with time zone,\n\t\"last_step\" text,\n\t\"created_at\" timestamp with time zone DEFAULT now() NOT NULL,\n\tCONSTRAINT \"user_onboarding_user_id_org_tour_kind_pk\" PRIMARY KEY(\"user_id\",\"org\",\"tour_kind\")\n);\n--> statement-breakpoint\nALTER TABLE \"erweb\".\"user_onboarding\" ADD CONSTRAINT \"user_onboarding_user_id_users_id_fk\" FOREIGN KEY (\"user_id\") REFERENCES \"erweb\".\"users\"(\"id\") ON DELETE cascade ON UPDATE no action;"
+  }
+]
