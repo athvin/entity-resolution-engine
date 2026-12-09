@@ -68,6 +68,7 @@ pub mod openapi;
 pub mod ops;
 pub mod pg;
 pub mod preview_job;
+pub mod pricing;
 pub mod profile_narrative;
 pub mod profile_params;
 pub mod provision;

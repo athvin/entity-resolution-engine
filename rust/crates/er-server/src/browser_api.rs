@@ -5,7 +5,7 @@ mod sources;
 
 use std::path::{Path as FilePath, PathBuf};
 
-use axum::extract::{Extension, OriginalUri, Path, Request, State};
+use axum::extract::{DefaultBodyLimit, Extension, OriginalUri, Path, Request, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::middleware::{Next, from_fn};
 use axum::response::{Html, IntoResponse, Redirect, Response};
@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 use tower_http::services::ServeDir;
 
 use crate::web_session::{self, BrowserIdentity, Refusal, signed_out};
-use crate::{AppState, Principal, pg};
+use crate::{AppState, Principal, pg, pricing};
 
 /// Deployment-specific browser settings. The static build is identical across environments.
 #[derive(Clone)]
@@ -56,6 +56,10 @@ pub fn app(state: AppState, dir: &FilePath, config: BrowserConfig) -> std::io::R
     let routes = Router::new()
         .route("/healthz", get(crate::healthz))
         .route("/readyz", get(crate::readyz))
+        .route(
+            "/app-api/pricing/estimate",
+            post(pricing_estimate).layer(DefaultBodyLimit::max(1_024)),
+        )
         .route("/{org}/settings/usage", get(page))
         .route("/{org}/{ds}/sources", get(source_page))
         .route("/{org}/{ds}/sources/new", get(source_page))
@@ -75,6 +79,18 @@ pub fn app(state: AppState, dir: &FilePath, config: BrowserConfig) -> std::io::R
         .layer(from_fn(browser_headers))
         .with_state(state);
     Ok(crate::trace_routes(routes))
+}
+
+async fn pricing_estimate(
+    Json(input): Json<pricing::EstimateInput>,
+) -> Result<Json<pricing::Estimate>, Refusal> {
+    pricing::estimate(input).map(Json).map_err(|detail| {
+        Refusal(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "validation",
+            detail.into(),
+        )
+    })
 }
 
 async fn browser_headers(request: Request, next: Next) -> Response {

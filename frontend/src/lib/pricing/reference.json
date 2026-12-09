@@ -1,0 +1,602 @@
+{
+  "currency": "USD",
+  "defaultQuote": {
+    "annualListCents": 450000,
+    "cheapest": "threeYear",
+    "competitor": null,
+    "estimate": false,
+    "options": {
+      "monthly": {
+        "billing": "monthly",
+        "dueAtSignupCents": 90000,
+        "months": 12,
+        "onboarding": "charged",
+        "onboardingCents": 45000,
+        "perMonthCents": 45000,
+        "perYearCents": 540000,
+        "savingsPct": 0,
+        "support": "not-added",
+        "term": "monthly",
+        "totalCents": 585000
+      },
+      "threeYear": {
+        "billing": "upfront",
+        "dueAtSignupCents": 1080000,
+        "months": 36,
+        "onboarding": "free",
+        "onboardingCents": 0,
+        "perMonthCents": 30000,
+        "perYearCents": 360000,
+        "savingsPct": 33,
+        "support": "included",
+        "term": "threeYear",
+        "totalCents": 1080000
+      },
+      "twoYear": {
+        "billing": "upfront",
+        "dueAtSignupCents": 900000,
+        "months": 24,
+        "onboarding": "free",
+        "onboardingCents": 0,
+        "perMonthCents": 37500,
+        "perYearCents": 450000,
+        "savingsPct": 17,
+        "support": "included",
+        "term": "twoYear",
+        "totalCents": 900000
+      },
+      "yearly": {
+        "billing": "upfront",
+        "dueAtSignupCents": 450000,
+        "months": 12,
+        "onboarding": "free",
+        "onboardingCents": 0,
+        "perMonthCents": 37500,
+        "perYearCents": 450000,
+        "savingsPct": 17,
+        "support": "not-added",
+        "term": "yearly",
+        "totalCents": 450000
+      }
+    },
+    "records": 750000,
+    "selected": "yearly",
+    "status": "priced",
+    "tier": {
+      "capRecords": 1000000,
+      "id": "professional",
+      "name": "Professional"
+    }
+  },
+  "defaultRecords": 750000,
+  "defaultSavings": {
+    "duplicateCostCents": 10000000,
+    "duplicateRecords": 75000,
+    "hoursRecovered": 1664,
+    "netCents": 7550000,
+    "paybackTenths": 7,
+    "recoveredCents": 8000000,
+    "resolvedRecords": 60000,
+    "roiPct": 1678,
+    "timeLostCents": 25000000
+  },
+  "exampleQuotes": [
+    {
+      "base": {
+        "capRecords": 200,
+        "records": 200,
+        "selected": "yearly",
+        "status": "free"
+      },
+      "label": "Free",
+      "records": 200,
+      "supported": {
+        "capRecords": 200,
+        "records": 200,
+        "selected": "yearly",
+        "status": "free"
+      }
+    },
+    {
+      "base": {
+        "annualListCents": 187500,
+        "cheapest": "threeYear",
+        "competitor": null,
+        "estimate": false,
+        "options": {
+          "monthly": {
+            "billing": "monthly",
+            "dueAtSignupCents": 37500,
+            "months": 12,
+            "onboarding": "charged",
+            "onboardingCents": 18750,
+            "perMonthCents": 18750,
+            "perYearCents": 225000,
+            "savingsPct": 0,
+            "support": "not-added",
+            "term": "monthly",
+            "totalCents": 243750
+          },
+          "threeYear": {
+            "billing": "upfront",
+            "dueAtSignupCents": 450000,
+            "months": 36,
+            "onboarding": "free",
+            "onboardingCents": 0,
+            "perMonthCents": 12500,
+            "perYearCents": 150000,
+            "savingsPct": 33,
+            "support": "included",
+            "term": "threeYear",
+            "totalCents": 450000
+          },
+          "twoYear": {
+            "billing": "upfront",
+            "dueAtSignupCents": 375000,
+            "months": 24,
+            "onboarding": "free",
+            "onboardingCents": 0,
+            "perMonthCents": 15625,
+            "perYearCents": 187500,
+            "savingsPct": 17,
+            "support": "included",
+            "term": "twoYear",
+            "totalCents": 375000
+          },
+          "yearly": {
+            "billing": "upfront",
+            "dueAtSignupCents": 187500,
+            "months": 12,
+            "onboarding": "free",
+            "onboardingCents": 0,
+            "perMonthCents": 15625,
+            "perYearCents": 187500,
+            "savingsPct": 17,
+            "support": "not-added",
+            "term": "yearly",
+            "totalCents": 187500
+          }
+        },
+        "records": 300000,
+        "selected": "yearly",
+        "status": "priced",
+        "tier": {
+          "capRecords": 300000,
+          "id": "standard",
+          "name": "Standard"
+        }
+      },
+      "label": "Standard",
+      "records": 300000,
+      "supported": {
+        "annualListCents": 187500,
+        "cheapest": "threeYear",
+        "competitor": null,
+        "estimate": false,
+        "options": {
+          "monthly": {
+            "billing": "monthly",
+            "dueAtSignupCents": 40313,
+            "months": 12,
+            "onboarding": "charged",
+            "onboardingCents": 18750,
+            "perMonthCents": 21563,
+            "perYearCents": 258756,
+            "savingsPct": 0,
+            "support": "added",
+            "term": "monthly",
+            "totalCents": 277506
+          },
+          "threeYear": {
+            "billing": "upfront",
+            "dueAtSignupCents": 450000,
+            "months": 36,
+            "onboarding": "free",
+            "onboardingCents": 0,
+            "perMonthCents": 12500,
+            "perYearCents": 150000,
+            "savingsPct": 42,
+            "support": "included",
+            "term": "threeYear",
+            "totalCents": 450000
+          },
+          "twoYear": {
+            "billing": "upfront",
+            "dueAtSignupCents": 375000,
+            "months": 24,
+            "onboarding": "free",
+            "onboardingCents": 0,
+            "perMonthCents": 15625,
+            "perYearCents": 187500,
+            "savingsPct": 28,
+            "support": "included",
+            "term": "twoYear",
+            "totalCents": 375000
+          },
+          "yearly": {
+            "billing": "upfront",
+            "dueAtSignupCents": 215625,
+            "months": 12,
+            "onboarding": "free",
+            "onboardingCents": 0,
+            "perMonthCents": 17969,
+            "perYearCents": 215625,
+            "savingsPct": 17,
+            "support": "added",
+            "term": "yearly",
+            "totalCents": 215625
+          }
+        },
+        "records": 300000,
+        "selected": "yearly",
+        "status": "priced",
+        "tier": {
+          "capRecords": 300000,
+          "id": "standard",
+          "name": "Standard"
+        }
+      }
+    },
+    {
+      "base": {
+        "annualListCents": 450000,
+        "cheapest": "threeYear",
+        "competitor": null,
+        "estimate": false,
+        "options": {
+          "monthly": {
+            "billing": "monthly",
+            "dueAtSignupCents": 90000,
+            "months": 12,
+            "onboarding": "charged",
+            "onboardingCents": 45000,
+            "perMonthCents": 45000,
+            "perYearCents": 540000,
+            "savingsPct": 0,
+            "support": "not-added",
+            "term": "monthly",
+            "totalCents": 585000
+          },
+          "threeYear": {
+            "billing": "upfront",
+            "dueAtSignupCents": 1080000,
+            "months": 36,
+            "onboarding": "free",
+            "onboardingCents": 0,
+            "perMonthCents": 30000,
+            "perYearCents": 360000,
+            "savingsPct": 33,
+            "support": "included",
+            "term": "threeYear",
+            "totalCents": 1080000
+          },
+          "twoYear": {
+            "billing": "upfront",
+            "dueAtSignupCents": 900000,
+            "months": 24,
+            "onboarding": "free",
+            "onboardingCents": 0,
+            "perMonthCents": 37500,
+            "perYearCents": 450000,
+            "savingsPct": 17,
+            "support": "included",
+            "term": "twoYear",
+            "totalCents": 900000
+          },
+          "yearly": {
+            "billing": "upfront",
+            "dueAtSignupCents": 450000,
+            "months": 12,
+            "onboarding": "free",
+            "onboardingCents": 0,
+            "perMonthCents": 37500,
+            "perYearCents": 450000,
+            "savingsPct": 17,
+            "support": "not-added",
+            "term": "yearly",
+            "totalCents": 450000
+          }
+        },
+        "records": 1000000,
+        "selected": "yearly",
+        "status": "priced",
+        "tier": {
+          "capRecords": 1000000,
+          "id": "professional",
+          "name": "Professional"
+        }
+      },
+      "label": "Professional",
+      "records": 1000000,
+      "supported": {
+        "annualListCents": 450000,
+        "cheapest": "threeYear",
+        "competitor": null,
+        "estimate": false,
+        "options": {
+          "monthly": {
+            "billing": "monthly",
+            "dueAtSignupCents": 96750,
+            "months": 12,
+            "onboarding": "charged",
+            "onboardingCents": 45000,
+            "perMonthCents": 51750,
+            "perYearCents": 621000,
+            "savingsPct": 0,
+            "support": "added",
+            "term": "monthly",
+            "totalCents": 666000
+          },
+          "threeYear": {
+            "billing": "upfront",
+            "dueAtSignupCents": 1080000,
+            "months": 36,
+            "onboarding": "free",
+            "onboardingCents": 0,
+            "perMonthCents": 30000,
+            "perYearCents": 360000,
+            "savingsPct": 42,
+            "support": "included",
+            "term": "threeYear",
+            "totalCents": 1080000
+          },
+          "twoYear": {
+            "billing": "upfront",
+            "dueAtSignupCents": 900000,
+            "months": 24,
+            "onboarding": "free",
+            "onboardingCents": 0,
+            "perMonthCents": 37500,
+            "perYearCents": 450000,
+            "savingsPct": 28,
+            "support": "included",
+            "term": "twoYear",
+            "totalCents": 900000
+          },
+          "yearly": {
+            "billing": "upfront",
+            "dueAtSignupCents": 517500,
+            "months": 12,
+            "onboarding": "free",
+            "onboardingCents": 0,
+            "perMonthCents": 43125,
+            "perYearCents": 517500,
+            "savingsPct": 17,
+            "support": "added",
+            "term": "yearly",
+            "totalCents": 517500
+          }
+        },
+        "records": 1000000,
+        "selected": "yearly",
+        "status": "priced",
+        "tier": {
+          "capRecords": 1000000,
+          "id": "professional",
+          "name": "Professional"
+        }
+      }
+    },
+    {
+      "base": {
+        "annualListCents": 750000,
+        "cheapest": "threeYear",
+        "competitor": null,
+        "estimate": false,
+        "options": {
+          "monthly": {
+            "billing": "monthly",
+            "dueAtSignupCents": 150000,
+            "months": 12,
+            "onboarding": "charged",
+            "onboardingCents": 75000,
+            "perMonthCents": 75000,
+            "perYearCents": 900000,
+            "savingsPct": 0,
+            "support": "not-added",
+            "term": "monthly",
+            "totalCents": 975000
+          },
+          "threeYear": {
+            "billing": "upfront",
+            "dueAtSignupCents": 1800000,
+            "months": 36,
+            "onboarding": "free",
+            "onboardingCents": 0,
+            "perMonthCents": 50000,
+            "perYearCents": 600000,
+            "savingsPct": 33,
+            "support": "included",
+            "term": "threeYear",
+            "totalCents": 1800000
+          },
+          "twoYear": {
+            "billing": "upfront",
+            "dueAtSignupCents": 1500000,
+            "months": 24,
+            "onboarding": "free",
+            "onboardingCents": 0,
+            "perMonthCents": 62500,
+            "perYearCents": 750000,
+            "savingsPct": 17,
+            "support": "included",
+            "term": "twoYear",
+            "totalCents": 1500000
+          },
+          "yearly": {
+            "billing": "upfront",
+            "dueAtSignupCents": 750000,
+            "months": 12,
+            "onboarding": "free",
+            "onboardingCents": 0,
+            "perMonthCents": 62500,
+            "perYearCents": 750000,
+            "savingsPct": 17,
+            "support": "not-added",
+            "term": "yearly",
+            "totalCents": 750000
+          }
+        },
+        "records": 2500000,
+        "selected": "yearly",
+        "status": "priced",
+        "tier": {
+          "capRecords": 2500000,
+          "id": "enterprise",
+          "name": "Enterprise"
+        }
+      },
+      "label": "Enterprise",
+      "records": 2500000,
+      "supported": {
+        "annualListCents": 750000,
+        "cheapest": "threeYear",
+        "competitor": null,
+        "estimate": false,
+        "options": {
+          "monthly": {
+            "billing": "monthly",
+            "dueAtSignupCents": 161250,
+            "months": 12,
+            "onboarding": "charged",
+            "onboardingCents": 75000,
+            "perMonthCents": 86250,
+            "perYearCents": 1035000,
+            "savingsPct": 0,
+            "support": "added",
+            "term": "monthly",
+            "totalCents": 1110000
+          },
+          "threeYear": {
+            "billing": "upfront",
+            "dueAtSignupCents": 1800000,
+            "months": 36,
+            "onboarding": "free",
+            "onboardingCents": 0,
+            "perMonthCents": 50000,
+            "perYearCents": 600000,
+            "savingsPct": 42,
+            "support": "included",
+            "term": "threeYear",
+            "totalCents": 1800000
+          },
+          "twoYear": {
+            "billing": "upfront",
+            "dueAtSignupCents": 1500000,
+            "months": 24,
+            "onboarding": "free",
+            "onboardingCents": 0,
+            "perMonthCents": 62500,
+            "perYearCents": 750000,
+            "savingsPct": 28,
+            "support": "included",
+            "term": "twoYear",
+            "totalCents": 1500000
+          },
+          "yearly": {
+            "billing": "upfront",
+            "dueAtSignupCents": 862500,
+            "months": 12,
+            "onboarding": "free",
+            "onboardingCents": 0,
+            "perMonthCents": 71875,
+            "perYearCents": 862500,
+            "savingsPct": 17,
+            "support": "added",
+            "term": "yearly",
+            "totalCents": 862500
+          }
+        },
+        "records": 2500000,
+        "selected": "yearly",
+        "status": "priced",
+        "tier": {
+          "capRecords": 2500000,
+          "id": "enterprise",
+          "name": "Enterprise"
+        }
+      }
+    },
+    {
+      "base": {
+        "records": 5000000,
+        "selected": "yearly",
+        "status": "contact-us"
+      },
+      "label": "5M records",
+      "records": 5000000,
+      "supported": {
+        "records": 5000000,
+        "selected": "yearly",
+        "status": "contact-us"
+      }
+    },
+    {
+      "base": {
+        "records": 10000000,
+        "selected": "yearly",
+        "status": "contact-us"
+      },
+      "label": "10M records",
+      "records": 10000000,
+      "supported": {
+        "records": 10000000,
+        "selected": "yearly",
+        "status": "contact-us"
+      }
+    },
+    {
+      "base": {
+        "records": 25000000,
+        "selected": "yearly",
+        "status": "contact-us"
+      },
+      "label": "25M records",
+      "records": 25000000,
+      "supported": {
+        "records": 25000000,
+        "selected": "yearly",
+        "status": "contact-us"
+      }
+    }
+  ],
+  "freePlanRecords": 200,
+  "maxCostPerUserCents": 50000000,
+  "maxEstimateRecords": 25000000,
+  "maxUsers": 5000,
+  "savingsInputs": {
+    "costPerUserCents": 10000000,
+    "duplicateRateBp": 1000,
+    "duplicateShareBp": 4000,
+    "resolvedBp": 8000,
+    "timeLostBp": 1000,
+    "users": 25
+  },
+  "softBufferBp": 1000,
+  "terms": [
+    "monthly",
+    "yearly",
+    "twoYear",
+    "threeYear"
+  ],
+  "tiers": [
+    {
+      "annualCents": 187500,
+      "id": "standard",
+      "maxRecords": 300000,
+      "name": "Standard"
+    },
+    {
+      "annualCents": 450000,
+      "id": "professional",
+      "maxRecords": 1000000,
+      "name": "Professional"
+    },
+    {
+      "annualCents": 750000,
+      "id": "enterprise",
+      "maxRecords": 2500000,
+      "name": "Enterprise"
+    }
+  ]
+}
