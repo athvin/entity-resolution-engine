@@ -1,3 +1,14 @@
+import { ANALYTICS_HEADER } from "@/lib/site/analytics";
+import {
+  allowsAnalytics,
+  allowsDatasetMemory,
+  allowsPageCounts,
+  browserCookies,
+  PRIVACY_CHANGED,
+  savedChoice,
+  savePrivacyChoices,
+} from "@/lib/site/privacy-choices";
+
 function revealFragment() {
   let fragment: string;
   try {
@@ -84,3 +95,43 @@ document.addEventListener("keydown", (event) => {
 
 revealFragment();
 window.addEventListener("hashchange", revealFragment);
+
+const consent = document.querySelector<HTMLElement>("[aria-label='Website analytics preferences']");
+let pageCounted = false;
+
+function refreshPageCounts() {
+  const cookie = browserCookies();
+  if (consent) consent.hidden = Boolean(savedChoice(cookie));
+  if (!allowsPageCounts(cookie)) {
+    pageCounted = false;
+    return;
+  }
+  if (pageCounted) return;
+  pageCounted = true;
+  void fetch("/api/site-analytics", {
+    method: "POST",
+    headers: { [ANALYTICS_HEADER]: location.pathname },
+    referrerPolicy: "no-referrer",
+    keepalive: true,
+  }).catch(() => undefined);
+}
+
+consent?.addEventListener("click", (event) => {
+  if (!(event.target instanceof Element)) return;
+  const button = event.target.closest<HTMLButtonElement>("[data-page-count-choice]");
+  if (!button) return;
+  const cookie = browserCookies();
+  const saved = savePrivacyChoices(
+    allowsDatasetMemory(cookie),
+    allowsAnalytics(cookie),
+    button.dataset.pageCountChoice === "allow",
+  );
+  const status = consent.querySelector<HTMLElement>("[data-page-count-status]");
+  if (status) status.hidden = saved;
+});
+if (consent) {
+  window.addEventListener(PRIVACY_CHANGED, refreshPageCounts);
+  window.addEventListener("focus", refreshPageCounts);
+  window.addEventListener("pageshow", refreshPageCounts);
+  refreshPageCounts();
+}

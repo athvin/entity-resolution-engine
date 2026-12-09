@@ -4,7 +4,7 @@ import { extname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { gzipSync } from "node:zlib";
 
-import { transform } from "esbuild";
+import { build as bundle } from "esbuild";
 import { JSDOM } from "jsdom";
 
 const frontend = fileURLToPath(new URL("../", import.meta.url));
@@ -109,16 +109,29 @@ for (const image of document.querySelectorAll("img")) {
   }
 }
 
-const source = await readFile(join(frontend, "src/static/reference-client.ts"), "utf8");
-const client = await transform(source, {
-  loader: "ts",
+const consent = document.querySelector("[aria-label='Website analytics preferences']");
+if (consent) {
+  consent.hidden = true;
+  const status = document.createElement("p");
+  status.dataset.pageCountStatus = "";
+  status.setAttribute("role", "status");
+  status.textContent = "Your browser could not save this choice.";
+  status.hidden = true;
+  consent.firstElementChild?.append(status);
+}
+
+const client = await bundle({
+  absWorkingDir: frontend,
+  entryPoints: ["src/static/reference-client.ts"],
+  bundle: true,
+  write: false,
   minify: true,
   format: "iife",
   target: "es2022",
 });
 const script = document.createElement("script");
 script.defer = true;
-script.src = await publish(client.code, ".js");
+script.src = await publish(client.outputFiles[0].contents, ".js");
 document.head.append(script);
 
 const html = "<!doctype html>\n" + document.documentElement.outerHTML;
