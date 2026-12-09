@@ -13,3 +13,5 @@ params:
   - { name: salesforce_connection_id, type: varchar, nullable: true }
   - { name: secret_ref, type: varchar, nullable: true }
 returns: none
+
+scope: {org: org_id}

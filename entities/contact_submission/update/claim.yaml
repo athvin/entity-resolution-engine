@@ -4,3 +4,6 @@ mode: partial
 description: "Lease one due send and return its attempt number to fence the result."
 params: []
 returns: entity
+
+scope: internal
+scope_reason: "Global control-plane operation; this relation has no tenant scope columns."

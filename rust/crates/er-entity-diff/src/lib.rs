@@ -10,6 +10,7 @@ mod lake;
 mod migrate;
 mod postgres;
 mod reconcile;
+mod revision;
 
 pub use lake::{attach_lake, read_lake_columns};
 pub use migrate::{MigrationPlan, Planned, plan_migration};
@@ -17,6 +18,7 @@ pub use postgres::read_postgres_columns;
 pub use reconcile::{
     ReconcileError, Reconciled, lake_relations, ledger_kind, reconcile_lake, reconcile_postgres,
 };
+pub use revision::{RevisionDiff, diff_catalogs};
 
 use er_entity_spec::{Catalog, Column, Entity, SpecError, Store};
 use sha2::{Digest, Sha256};

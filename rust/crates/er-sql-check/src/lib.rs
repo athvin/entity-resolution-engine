@@ -10,6 +10,7 @@
 mod analyze;
 mod catalog;
 mod emit;
+mod manifest;
 mod plan;
 mod rewrite;
 mod stage;
@@ -17,7 +18,11 @@ mod statement;
 
 pub use analyze::{Diagnostic, analyze_catalog, analyze_statement};
 pub use catalog::build_store_catalog;
-pub use emit::emit_query_modules;
+pub use emit::{emit_query_modules, normalized_sql};
+pub use manifest::{
+    ManifestParam, ManifestReturnColumn, ManifestStatement, StatementManifest,
+    emit_statement_manifest, statement_manifest,
+};
 pub use plan::parse_and_plan;
 pub use rewrite::{
     Rewritten, rewrite_dictionary_lambdas, rewrite_json_casts, rewrite_lake, rewrite_map_subscript,
@@ -25,6 +30,6 @@ pub use rewrite::{
 };
 pub use stage::build_lake_stage_catalog;
 pub use statement::{
-    LoadedStatement, Mode, Operation, Pin, ReturnColumn, Returns, StatementParam, StmtError,
+    LoadedStatement, Mode, Operation, Pin, ReturnColumn, Returns, Scope, StatementParam, StmtError,
     load_statements, operation_for_folder,
 };

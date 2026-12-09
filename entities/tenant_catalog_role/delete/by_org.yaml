@@ -5,3 +5,5 @@ description: "Forget a purged tenant's catalog role: the org purge drops the rol
 params:
   - { name: org_id, type: varchar }
 returns: none
+
+scope: {org: org_id}

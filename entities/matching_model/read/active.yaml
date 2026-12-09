@@ -5,3 +5,5 @@ description: "The tenant's active model version — what a run scores against. O
 params:
   - { name: dataset_id, type: varchar }
 returns: entity
+
+scope: {dataset: dataset_id}

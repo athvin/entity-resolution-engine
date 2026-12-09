@@ -5,3 +5,6 @@ description: "Retrieve a submission by its receipt for idempotency and operator 
 params:
   - { name: id, type: varchar }
 returns: entity
+
+scope: internal
+scope_reason: "Global control-plane operation; this relation has no tenant scope columns."

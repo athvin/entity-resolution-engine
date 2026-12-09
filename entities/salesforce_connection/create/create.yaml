@@ -12,3 +12,5 @@ params:
   - { name: client_secret, type: varchar }
   - { name: api_version, type: varchar }
 returns: none
+
+scope: {org: org_id}

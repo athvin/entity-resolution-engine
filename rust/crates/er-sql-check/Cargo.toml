@@ -43,6 +43,7 @@ regex = { workspace = true }
 serde = { workspace = true }
 serde_norway = { workspace = true }
 thiserror = { workspace = true }
+serde_json.workspace = true
 
 [dev-dependencies]
 # The oracle proves the type map against a real DuckDB: it builds a table from the

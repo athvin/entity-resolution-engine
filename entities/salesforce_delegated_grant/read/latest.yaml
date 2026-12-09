@@ -16,3 +16,5 @@ returns:
   - { name: revoked_reason, type: varchar }
   - { name: revoked_at, type: timestamp }
   - { name: created_at, type: timestamp, nullable: false }
+
+scope: {org: org_id}

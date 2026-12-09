@@ -5,3 +5,5 @@ description: "Every API key an org has ever issued, newest first, revoked ones i
 params:
   - { name: org_id, type: varchar }
 returns: entity
+
+scope: {org: org_id}

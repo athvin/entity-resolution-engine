@@ -10,3 +10,5 @@ params:
   - { name: events, type: json }
   - { name: secret, type: varchar }
 returns: none
+
+scope: {org: org_id}

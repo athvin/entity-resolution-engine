@@ -6,3 +6,6 @@ params:
   - { name: default_cap, type: bigint }
 reads: [org, remote_attempt, config_job_order]
 returns: entity
+
+scope: internal
+scope_reason: "Internal dispatcher operation; the queue claim and job context establish authorization."

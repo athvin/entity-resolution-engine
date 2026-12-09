@@ -5,3 +5,6 @@ description: "A period's rates, per class."
 params:
   - { name: billing_period, type: varchar }
 returns: entity
+
+scope: internal
+scope_reason: "Global control-plane operation; this relation has no tenant scope columns."

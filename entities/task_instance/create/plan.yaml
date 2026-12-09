@@ -20,3 +20,5 @@ params:
   - { name: image_digest, type: varchar, nullable: true }
   - { name: trace_context, type: varchar, nullable: true }
 returns: entity
+
+scope: {org: org_id}

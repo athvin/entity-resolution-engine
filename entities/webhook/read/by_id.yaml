@@ -4,3 +4,6 @@ description: "One active subscription by id, for the outbox drainer to resolve i
 params:
   - { name: webhook_id, type: varchar }
 returns: entity
+
+scope: internal
+scope_reason: "Internal lookup or mutation; the caller establishes tenant authorization before using this operation."

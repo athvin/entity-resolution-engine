@@ -117,6 +117,33 @@ pub enum Pin {
     Live,
 }
 
+/// The control-plane isolation boundary a statement enforces. Lake statements
+/// use catalog separation instead and leave this unset.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Scope {
+    /// An internal operation whose caller has already established authorization.
+    Internal,
+    /// A statement bound to one `org_id` parameter.
+    Org { org: String },
+    /// A statement bound to one org and one dataset within it.
+    Dataset {
+        org: Option<String>,
+        dataset: String,
+    },
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum ScopeRaw {
+    Named(String),
+    Columns {
+        #[serde(default)]
+        org: Option<String>,
+        #[serde(default)]
+        dataset: Option<String>,
+    },
+}
+
 /// One declared parameter: a name, a type from the entity vocabulary, and whether
 /// it is nullable.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -152,6 +179,10 @@ struct StatementSpec {
     pin: Pin,
     #[serde(default)]
     pin_reason: String,
+    #[serde(default)]
+    scope: Option<ScopeRaw>,
+    #[serde(default)]
+    scope_reason: String,
 }
 
 /// A loaded statement: its parsed yaml plus the owning entity, the folder it came
@@ -176,6 +207,11 @@ pub struct LoadedStatement {
     pub pin: Pin,
     /// Why a `pin: live` read may skip the snapshot pin (empty otherwise).
     pub pin_reason: String,
+    /// The control-plane scope, or `None` for a lake statement. Postgres
+    /// statements must declare this (E016).
+    pub scope: Option<Scope>,
+    /// Why an internal statement does not bind a tenant scope itself.
+    pub scope_reason: String,
     /// The SQL body.
     pub sql: String,
     /// The `.sql` path, repo-relative-ish, for diagnostics.
@@ -368,6 +404,63 @@ fn build_statement(
         }
         _ => {}
     }
+    let scope = match spec.scope {
+        Some(ScopeRaw::Named(name)) if name == "internal" => {
+            if spec.scope_reason.trim().is_empty() {
+                return Err(invalid(
+                    yaml_path,
+                    "`scope: internal` requires a scope_reason explaining where authorization is established",
+                ));
+            }
+            Some(Scope::Internal)
+        }
+        Some(ScopeRaw::Named(name)) => {
+            return Err(invalid(
+                yaml_path,
+                format!(
+                    "scope must be `internal` or a mapping with `org` and optional `dataset`, got {name:?}"
+                ),
+            ));
+        }
+        Some(ScopeRaw::Columns { org, dataset }) => {
+            if org.as_ref().is_none_or(|v| v.trim().is_empty())
+                && dataset.as_ref().is_none_or(|v| v.trim().is_empty())
+            {
+                return Err(invalid(
+                    yaml_path,
+                    "scope must name at least one non-empty org or dataset parameter",
+                ));
+            }
+            if org.as_ref().is_some_and(|v| v.trim().is_empty())
+                || dataset.as_ref().is_some_and(|v| v.trim().is_empty())
+            {
+                return Err(invalid(
+                    yaml_path,
+                    "scope parameter names must not be empty",
+                ));
+            }
+            if !spec.scope_reason.trim().is_empty() {
+                return Err(invalid(
+                    yaml_path,
+                    "scope_reason is only for `scope: internal`; a scoped statement proves its predicate",
+                ));
+            }
+            Some(match (org, dataset) {
+                (org, Some(dataset)) => Scope::Dataset { org, dataset },
+                (Some(org), None) => Scope::Org { org },
+                (None, None) => unreachable!("empty scope was rejected above"),
+            })
+        }
+        None => {
+            if !spec.scope_reason.trim().is_empty() {
+                return Err(invalid(
+                    yaml_path,
+                    "scope_reason requires `scope: internal`",
+                ));
+            }
+            None
+        }
+    };
     Ok(LoadedStatement {
         entity: entity.to_string(),
         operation: spec.operation,
@@ -378,6 +471,8 @@ fn build_statement(
         reads: spec.reads,
         pin: spec.pin,
         pin_reason: spec.pin_reason,
+        scope,
+        scope_reason: spec.scope_reason,
         sql,
         path: sql_path,
     })
@@ -538,5 +633,41 @@ mod tests {
         .expect("valid live read");
         assert_eq!(stmt.pin, Pin::Live);
         assert_eq!(stmt.pin_reason, "the writer's own in-transaction read");
+    }
+
+    #[test]
+    fn dataset_scope_loads_with_its_parameter_names() {
+        let stmt = build(
+            "kind: statement\noperation: read\ndescription: d\nreturns: entity\nscope: {org: org_id, dataset: dataset_id}\n",
+            Operation::Read,
+        )
+        .expect("valid dataset scope");
+        assert_eq!(
+            stmt.scope,
+            Some(Scope::Dataset {
+                org: Some("org_id".to_string()),
+                dataset: "dataset_id".to_string(),
+            })
+        );
+    }
+
+    #[test]
+    fn internal_scope_requires_a_reason() {
+        let err = build(
+            "kind: statement\noperation: read\ndescription: d\nreturns: entity\nscope: internal\n",
+            Operation::Read,
+        )
+        .expect_err("internal scope needs justification");
+        assert!(message(err).contains("requires a scope_reason"));
+    }
+
+    #[test]
+    fn scoped_statements_reject_an_internal_reason() {
+        let err = build(
+            "kind: statement\noperation: read\ndescription: d\nreturns: entity\nscope: {org: org_id}\nscope_reason: unnecessary\n",
+            Operation::Read,
+        )
+        .expect_err("a scoped statement needs no internal waiver");
+        assert!(message(err).contains("only for `scope: internal`"));
     }
 }

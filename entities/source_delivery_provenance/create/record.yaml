@@ -15,3 +15,5 @@ params:
   - { name: delivery_sha256, type: varchar }
   - { name: source_sha256, type: varchar }
 returns: none
+
+scope: {org: org_id, dataset: dataset_id}

@@ -13,3 +13,5 @@ params:
   - { name: schedule_id, type: varchar }
   - { name: trace_context, type: varchar, nullable: true }
 returns: entity
+
+scope: {org: org_id}

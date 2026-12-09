@@ -5,3 +5,6 @@ description: "Give every Salesforce connection that has no connection row one, u
 reads: [salesforce_connection]
 params: []
 returns: none
+
+scope: internal
+scope_reason: "Internal lookup or mutation; the caller establishes tenant authorization before using this operation."

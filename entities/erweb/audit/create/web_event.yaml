@@ -13,3 +13,6 @@ params:
   - { name: trace_id, type: varchar, nullable: true }
   - { name: session_id, type: varchar, nullable: true }
 returns: none
+
+scope: internal
+scope_reason: "Web authentication or membership operation; the session, invitation, or application authorization boundary establishes access."

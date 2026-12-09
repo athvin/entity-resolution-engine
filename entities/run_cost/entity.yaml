@@ -20,6 +20,7 @@ columns:
     description: "The tenant the attempt ran for."
   - name: dataset_id
     type: varchar
+    references: { relation: datasets, column: id }
     description: "The dataset, when the job named one."
   - name: job_id
     type: varchar
@@ -84,3 +85,5 @@ indexes:
     unique: true
   - name: run_costs_org_period
     columns: [org_id, billing_period, dataset_id]
+  - name: run_costs_dataset_period
+    columns: [dataset_id, billing_period]

@@ -9,3 +9,5 @@ params:
   - { name: job_id, type: varchar }
 returns:
   - { name: yaml, type: varchar, nullable: false }
+
+scope: {org: org_id, dataset: dataset_id}

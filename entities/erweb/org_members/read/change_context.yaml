@@ -10,3 +10,6 @@ returns:
   - { name: actor_role, type: varchar }
   - { name: target_role, type: varchar }
   - { name: has_other_admin, type: boolean, nullable: false }
+
+scope: internal
+scope_reason: "Web authentication or membership operation; the session, invitation, or application authorization boundary establishes access."

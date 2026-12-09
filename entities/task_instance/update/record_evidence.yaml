@@ -9,3 +9,6 @@ params:
   - { name: pod_uid, type: varchar }
   - { name: k8s_job_name, type: varchar }
 returns: entity
+
+scope: internal
+scope_reason: "Internal dispatcher operation; the queue claim and job context establish authorization."

@@ -5,3 +5,6 @@ description: "Lock the job row for a pass that treats its task rows as a set (re
 params:
   - { name: job_id, type: varchar }
 returns: entity
+
+scope: internal
+scope_reason: "Internal dispatcher operation; the queue claim and job context establish authorization."

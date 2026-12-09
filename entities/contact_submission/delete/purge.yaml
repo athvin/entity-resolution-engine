@@ -4,3 +4,6 @@ mode: partial
 description: "Delete settled inquiries after their recovery period."
 params: []
 returns: entity
+
+scope: internal
+scope_reason: "Global control-plane operation; this relation has no tenant scope columns."

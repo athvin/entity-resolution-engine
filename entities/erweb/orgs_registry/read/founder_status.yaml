@@ -9,3 +9,6 @@ returns:
   - { name: display_name, type: varchar, nullable: false }
   - { name: provision_state, type: varchar, nullable: true }
   - { name: founded_entity_type, type: varchar, nullable: true }
+
+scope: internal
+scope_reason: "Web authentication or membership operation; the session, invitation, or application authorization boundary establishes access."

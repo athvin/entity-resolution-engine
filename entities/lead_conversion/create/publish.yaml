@@ -20,3 +20,5 @@ params:
   - { name: lead_writeback_policy_id, type: varchar }
   - { name: contact_writeback_policy_id, type: varchar }
 returns: entity
+
+scope: {org: org_id, dataset: dataset_id}

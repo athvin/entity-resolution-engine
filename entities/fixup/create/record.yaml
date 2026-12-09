@@ -7,3 +7,6 @@ params:
   - { name: name, type: varchar }
   - { name: applied_by, type: varchar }
 returns: none
+
+scope: internal
+scope_reason: "Global control-plane operation; this relation has no tenant scope columns."

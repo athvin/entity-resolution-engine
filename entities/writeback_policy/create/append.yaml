@@ -13,3 +13,5 @@ params:
   - { name: field_mapping, type: json }
   - { name: created_by, type: varchar }
 returns: entity
+
+scope: {org: org_id, dataset: dataset_id}

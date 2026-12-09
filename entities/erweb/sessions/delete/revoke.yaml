@@ -5,3 +5,6 @@ description: "Revoke the caller's opaque session token, including when the accou
 params:
   - { name: token_hash, type: varchar }
 returns: none
+
+scope: internal
+scope_reason: "Web authentication or membership operation; the session, invitation, or application authorization boundary establishes access."

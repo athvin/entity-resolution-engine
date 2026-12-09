@@ -6,3 +6,5 @@ params:
   - { name: org_id, type: varchar }
   - { name: salesforce_connection_id, type: varchar }
 returns: entity
+
+scope: {org: org_id}

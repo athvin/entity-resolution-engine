@@ -10,3 +10,5 @@ params:
   - { name: job_id, type: varchar }
   - { name: task_ids, type: json }
 returns: entity
+
+scope: {org: org_id}

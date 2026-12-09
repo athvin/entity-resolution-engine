@@ -63,3 +63,5 @@ columns:
 indexes:
   - name: merge_auto_approvals_scope
     columns: [org_id, dataset_id, salesforce_connection_id, object]
+  - name: merge_auto_approvals_dataset
+    columns: [dataset_id, salesforce_connection_id, object]

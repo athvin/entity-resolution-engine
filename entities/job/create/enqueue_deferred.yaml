@@ -14,3 +14,5 @@ params:
   - { name: trace_context, type: varchar, nullable: true }
   - { name: delay_seconds, type: bigint }
 returns: entity
+
+scope: {org: org_id}

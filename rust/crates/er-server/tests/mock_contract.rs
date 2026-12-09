@@ -13,9 +13,9 @@
 //! at all. It was green in every tier and 405d in the cluster. This test is the
 //! gate that would have caught it, so the class cannot come back.
 //!
-//! Direction matters: the mock must not serve what the router lacks. The
-//! converse is fine and expected — most routes are not exercised by frontend
-//! tests.
+//! Fixture guards must not serve what the router lacks. A generated OpenAPI
+//! fallback covers the remaining operations with schema-valid responses, so
+//! coverage is bidirectional without hand-writing a fixture for every route.
 //!
 //! Runs under plain `make check` (no Postgres, no network): both inputs are
 //! source text compiled in.
@@ -34,6 +34,7 @@ const ROUTER_SRC: &str = concat!(
 
 /// The frontend's stand-in for this server.
 const MOCK_SRC: &str = include_str!("../../../../frontend/tests/mock-erserver/server.mjs");
+const OPENAPI: &str = include_str!("../../../../frontend/src/lib/api/openapi.json");
 
 /// Path shape -> methods served at it. `{param}` names are erased so the two
 /// sources' different spellings (`{org}` vs a regex capture) compare equal.
@@ -262,6 +263,52 @@ fn the_mock_serves_no_route_the_router_lacks() {
          frontend/tests/mock-erserver/server.mjs.",
         violations.len(),
         violations.join("\n  ")
+    );
+}
+
+/// The generated fallback covers every operation through the same OpenAPI
+/// document the TypeScript client consumes. Fixture handlers may override it,
+/// but no router operation can fall through to an undocumented 404.
+#[test]
+fn the_generated_mock_fallback_covers_every_router_operation() {
+    assert!(
+        MOCK_SRC.contains("generatedResponse(req.method, path)"),
+        "server.mjs must call the OpenAPI fallback before its final 404"
+    );
+    let document: serde_json::Value = serde_json::from_str(OPENAPI).expect("OpenAPI parses");
+    let paths = document["paths"].as_object().expect("paths is an object");
+    let documented: Routes = paths
+        .iter()
+        .map(|(path, operations)| {
+            let methods = operations
+                .as_object()
+                .expect("path operations are an object")
+                .keys()
+                .filter(|method| {
+                    matches!(method.as_str(), "get" | "post" | "put" | "patch" | "delete")
+                })
+                .map(|method| method.to_uppercase())
+                .collect();
+            (erase_params(path), methods)
+        })
+        .collect();
+    let router = router_routes(ROUTER_SRC);
+    let missing: Vec<String> = router
+        .iter()
+        .flat_map(|(shape, methods)| {
+            methods.iter().map(move |method| (shape, method))
+        })
+        .filter(|(shape, method)| {
+            documented
+                .get(*shape)
+                .is_none_or(|served| !served.contains(*method))
+        })
+        .map(|(shape, method)| format!("{method} {shape}"))
+        .collect();
+    assert!(
+        missing.is_empty(),
+        "router operation(s) the OpenAPI-generated mock cannot answer:\n  {}",
+        missing.join("\n  ")
     );
 }
 

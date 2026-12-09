@@ -10,3 +10,5 @@ params:
   - { name: predecessor_job_id, type: varchar, nullable: true }
   - { name: require_success, type: boolean }
 returns: none
+
+scope: {org: org_id, dataset: dataset_id}

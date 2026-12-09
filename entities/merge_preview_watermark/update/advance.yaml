@@ -12,3 +12,5 @@ params:
   - { name: expected_snapshot_end, type: bigint }
   - { name: expected_run_id, type: varchar }
 returns: entity
+
+scope: {org: org_id, dataset: dataset_id}

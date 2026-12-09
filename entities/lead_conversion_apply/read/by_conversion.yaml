@@ -7,3 +7,5 @@ params:
   - { name: dataset_id, type: varchar }
   - { name: lead_conversion_id, type: varchar }
 returns: entity
+
+scope: {org: org_id, dataset: dataset_id}

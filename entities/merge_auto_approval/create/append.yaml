@@ -13,3 +13,5 @@ params:
   - { name: max_members, type: bigint }
   - { name: created_by, type: varchar }
 returns: entity
+
+scope: {org: org_id, dataset: dataset_id}

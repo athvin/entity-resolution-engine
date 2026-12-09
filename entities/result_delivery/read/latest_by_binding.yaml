@@ -12,3 +12,5 @@ returns:
   - { name: state, type: varchar, nullable: false }
   - { name: error_class, type: varchar }
   - { name: updated_at, type: timestamp, nullable: false }
+
+scope: {dataset: dataset_id}

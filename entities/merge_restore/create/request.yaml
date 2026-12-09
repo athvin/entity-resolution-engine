@@ -10,3 +10,5 @@ params:
   - { name: merge_preview_id, type: varchar }
   - { name: requested_by, type: varchar }
 returns: none
+
+scope: {org: org_id, dataset: dataset_id}

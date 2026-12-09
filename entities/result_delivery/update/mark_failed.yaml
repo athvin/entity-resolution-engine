@@ -8,3 +8,5 @@ params:
   - { name: delivery_id, type: varchar }
   - { name: job_id, type: varchar }
 returns: none
+
+scope: {dataset: dataset_id}

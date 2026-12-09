@@ -12,3 +12,5 @@ params:
   - { name: approved_status, type: varchar }
 reads: [merge_preview]
 returns: none
+
+scope: {org: org_id, dataset: dataset_id}

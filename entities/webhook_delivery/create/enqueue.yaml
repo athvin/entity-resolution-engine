@@ -11,3 +11,5 @@ params:
   - { name: payload, type: json }
   - { name: max_attempts, type: bigint }
 returns: entity
+
+scope: {org: org_id}

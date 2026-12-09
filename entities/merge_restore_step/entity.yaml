@@ -70,3 +70,5 @@ indexes:
     unique: true
   - name: merge_restore_steps_org
     columns: [org_id, dataset_id]
+  - name: merge_restore_steps_dataset
+    columns: [dataset_id, merge_restore_id]

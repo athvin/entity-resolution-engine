@@ -19,12 +19,6 @@ fn entities_dir() -> PathBuf {
     PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../entities"))
 }
 
-/// Every `org_id` table that has not yet earned a plain leading-`org_id` index
-/// (V15, a warning). Listed exactly rather than counted so that adding a
-/// tenant-scoped table without an index fails here, and so that fixing one
-/// requires deleting a line — which is the only way this list ever shrinks.
-const V15_KNOWN: &[&str] = &["api_key", "config_version", "job", "schedule", "webhook"];
-
 #[test]
 fn the_committed_tree_has_no_lint_errors() {
     let dir = entities_dir();
@@ -41,23 +35,5 @@ fn the_committed_tree_has_no_lint_errors() {
             .map(ToString::to_string)
             .collect::<Vec<_>>()
             .join("\n")
-    );
-}
-
-#[test]
-fn the_committed_trees_warnings_are_exactly_the_known_debt() {
-    let dir = entities_dir();
-    let catalog = Catalog::load_dir(&dir).expect("the entities tree loads");
-    let warned: Vec<String> = lint_catalog(&catalog, &dir)
-        .into_iter()
-        .filter(|d| d.severity == Severity::Warning && d.code.0 == "V15")
-        .map(|d| d.entity)
-        .collect();
-    let mut expected: Vec<String> = V15_KNOWN.iter().map(ToString::to_string).collect();
-    expected.sort();
-    assert_eq!(
-        warned, expected,
-        "V15's findings moved. If a table gained an org_id index, delete it from \
-         V15_KNOWN; if a new tenant-scoped table landed without one, give it an index."
     );
 }

@@ -68,3 +68,5 @@ indexes:
     unique: true
   - name: merge_restores_dataset
     columns: [org_id, dataset_id, status]
+  - name: merge_restores_by_dataset
+    columns: [dataset_id, status]

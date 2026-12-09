@@ -71,3 +71,5 @@ indexes:
     unique: true
   - name: lead_conversion_applies_dataset
     columns: [org_id, dataset_id, status]
+  - name: lead_conversion_applies_by_dataset
+    columns: [dataset_id, status]

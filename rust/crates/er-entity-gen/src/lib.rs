@@ -588,6 +588,36 @@ mod tests {
     }
 
     #[test]
+    fn accepted_values_reach_rust_typescript_and_openapi_constraints() {
+        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../entities");
+        let catalog = er_entity_spec::Catalog::load_dir(dir).expect("entities load");
+        let dataset = catalog.by_name("dataset").expect("dataset entity");
+        let rust = emit_rust_module(dataset).expect("Rust emits");
+        assert!(rust.contains("#[schema(enum_values = (\"person\", \"account\"))]"));
+        assert!(rust.contains("deserialize_dataset_entity_type"));
+        assert!(rust.contains("\"person\" | \"account\" => Ok(value)"));
+
+        let typescript = emit_ts_binding(dataset);
+        assert!(typescript.contains(
+            "export type DatasetEntityType = (typeof DATASET_ENTITY_TYPE_VALUES)[number]"
+        ));
+        assert!(typescript.contains("entity_type: DatasetEntityType;"));
+        assert!(typescript.contains("export function parseDataset(value: unknown): Dataset"));
+        assert!(!typescript.contains("as Dataset"));
+    }
+
+    #[test]
+    fn arrow_readers_enforce_required_values_and_parse_json() {
+        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../entities");
+        let catalog = er_entity_spec::Catalog::load_dir(dir).expect("entities load");
+        let golden = catalog.by_name("golden_record").expect("golden entity");
+        let reader = emit_ts_reader(golden);
+        assert!(reader.contains("id: required value is null"));
+        assert!(reader.contains("metadata: ((v) => (v == null ? null : readJson(v)))"));
+        assert!(!reader.contains("as GoldenRecord"));
+    }
+
+    #[test]
     fn postgres_baseline_is_fk_ordered_and_covers_every_control_table() {
         let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../entities");
         let catalog = er_entity_spec::Catalog::load_dir(dir).expect("entities load");

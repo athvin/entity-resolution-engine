@@ -9,3 +9,5 @@ params:
   - { name: after, type: varchar }
   - { name: limit, type: bigint }
 returns: entity
+
+scope: {org: org_id, dataset: dataset_id}

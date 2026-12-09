@@ -15,3 +15,5 @@ params:
   - { name: score_at_label, type: double, nullable: true }
   - { name: note, type: varchar, nullable: true }
 returns: entity
+
+scope: {org: org_id}

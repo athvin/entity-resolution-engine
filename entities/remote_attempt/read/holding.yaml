@@ -6,3 +6,6 @@ params:
   - { name: task_instance_id, type: varchar }
 reads: [task_instance]
 returns: entity
+
+scope: internal
+scope_reason: "Internal dispatcher operation; the queue claim and job context establish authorization."

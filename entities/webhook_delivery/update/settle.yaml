@@ -9,3 +9,6 @@ params:
   - { name: error, type: varchar, nullable: true }
   - { name: delivery_id, type: varchar }
 returns: entity
+
+scope: internal
+scope_reason: "Internal lookup or mutation; the caller establishes tenant authorization before using this operation."

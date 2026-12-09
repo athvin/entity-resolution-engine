@@ -4,3 +4,6 @@ mode: full
 description: "Every org, name-ordered (the operator org listing)."
 params: []
 returns: entity
+
+scope: internal
+scope_reason: "Global control-plane operation; this relation has no tenant scope columns."

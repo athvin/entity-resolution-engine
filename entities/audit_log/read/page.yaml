@@ -11,3 +11,6 @@ params:
   - { name: before_id, type: bigint, nullable: true }
   - { name: limit, type: bigint }
 returns: entity
+
+scope: internal
+scope_reason: "Global control-plane operation; this relation has no tenant scope columns."

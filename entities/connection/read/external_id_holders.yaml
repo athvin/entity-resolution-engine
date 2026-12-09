@@ -6,3 +6,6 @@ params:
   - { name: external_id, type: varchar }
 returns:
   - { name: holders, type: bigint }
+
+scope: internal
+scope_reason: "Internal lookup or mutation; the caller establishes tenant authorization before using this operation."

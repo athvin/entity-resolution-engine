@@ -25,3 +25,5 @@ params:
   - { name: action_id, type: varchar, nullable: true }
   - { name: decided_by, type: varchar, nullable: true }
 returns: entity
+
+scope: {org: org_id, dataset: dataset_id}

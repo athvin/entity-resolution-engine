@@ -5,3 +5,5 @@ description: "An org's pending steward actions, oldest first (the dispatcher dra
 params:
   - { name: dataset_id, type: varchar }
 returns: entity
+
+scope: {dataset: dataset_id}

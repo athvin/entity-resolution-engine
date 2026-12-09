@@ -7,3 +7,5 @@ params:
   - { name: subject_type, type: varchar }
   - { name: subject_id, type: varchar }
 returns: none
+
+scope: {dataset: dataset_id}

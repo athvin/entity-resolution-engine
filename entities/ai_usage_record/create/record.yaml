@@ -14,3 +14,5 @@ params:
   - { name: input_tokens, type: bigint }
   - { name: output_tokens, type: bigint }
 returns: entity
+
+scope: {org: org_id, dataset: dataset_id}

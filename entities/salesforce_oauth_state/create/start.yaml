@@ -13,3 +13,5 @@ params:
   - { name: requested_by, type: varchar }
   - { name: expires_at, type: timestamp }
 returns: none
+
+scope: {org: org_id}

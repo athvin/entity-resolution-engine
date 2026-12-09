@@ -6,3 +6,5 @@ params:
   - { name: dataset_id, type: varchar }
   - { name: fingerprint, type: varchar }
 returns: entity
+
+scope: {dataset: dataset_id}

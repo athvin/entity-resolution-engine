@@ -19,13 +19,13 @@ use ff_analysis::{FeatherFlowProvider, FunctionRegistry};
 use crate::catalog::build_store_catalog;
 use crate::rewrite::rewrite_lake;
 use crate::statement::{
-    LoadedStatement, Mode, Operation, Pin, Returns, StmtError, load_statements,
+    LoadedStatement, Mode, Operation, Pin, Returns, Scope, StmtError, load_statements,
 };
 
 /// One analysis finding: a stable `E0xx` code, the offending statement, and why.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Diagnostic {
-    /// The rule code (`E001`..`E015`).
+    /// The rule code (`E001`..`E016`).
     pub code: &'static str,
     /// The `.sql` path the finding is about.
     pub path: PathBuf,
@@ -123,13 +123,14 @@ pub fn analyze_statement(
         ));
     }
 
+    diags.extend(scope_static_checks(stmt, entity, store));
+
     // Partial mode: the visible exception DataFusion's PLANNER cannot take (a
     // MERGE, a write with ON CONFLICT ... WHERE, FOR UPDATE SKIP LOCKED, a
-    // DuckDB-only read). The parser usually still can — so a partial statement
-    // gets the full AST passes (E004/E005/E010/E011/E012) whenever it parses,
-    // and only falls back to the text heuristics when it does not. Parameters
-    // are covered by text (E002; no plan, no inference), and the oracle supplies
-    // the output schema.
+    // DuckDB-only read). Partial statements still must parse: the full AST
+    // passes (E004/E005/E010/E011/E012/E016) run, while parameters are covered
+    // by text (E002; no plan, no inference) and the oracle supplies the output
+    // schema. A parser failure is E001, never a silent heuristic-only pass.
     if stmt.mode == Mode::Partial {
         let declared: std::collections::BTreeSet<&str> =
             stmt.params.iter().map(|p| p.name.as_str()).collect();
@@ -156,22 +157,12 @@ pub fn analyze_statement(
             Ok(stmts) if !stmts.is_empty() => {
                 diags.extend(ast_checks(stmt, entity, catalog, store, &stmts[0]));
             }
-            _ => {
-                // Truly unparseable: the text heuristics hold the line.
-                if let Some(code) = leading_verb_mismatch_text(&stmt.sql, stmt.operation) {
-                    diags.push(Diagnostic::new("E012", &stmt.path, code));
-                }
-                if regex::Regex::new(r"(?i)SELECT\s+\*")
-                    .unwrap()
-                    .is_match(&stmt.sql)
-                {
-                    diags.push(Diagnostic::new(
-                        "E011",
-                        &stmt.path,
-                        "SELECT * is forbidden; name every column",
-                    ));
-                }
-            }
+            Ok(_) => diags.push(Diagnostic::new("E001", &stmt.path, "no statement parsed")),
+            Err(error) => diags.push(Diagnostic::new(
+                "E001",
+                &stmt.path,
+                format!("partial statement must parse for the AST rules: {error}"),
+            )),
         }
         return diags;
     }
@@ -417,7 +408,7 @@ fn ast_checks(
     store: Store,
     parsed: &Statement,
 ) -> Vec<Diagnostic> {
-    let mut diags = Vec::new();
+    let mut diags = scope_ast_checks(stmt, parsed);
     if statement_has_wildcard(parsed) {
         diags.push(Diagnostic::new(
             "E011",
@@ -956,6 +947,181 @@ fn accepted_values_comparisons(
     diags
 }
 
+/// E016's store- and declaration-level checks. The AST half proves that the
+/// declared parameters actually constrain the statement.
+fn scope_static_checks(stmt: &LoadedStatement, entity: &Entity, store: Store) -> Vec<Diagnostic> {
+    let mut diags = Vec::new();
+    let Some(scope) = &stmt.scope else {
+        if store == Store::Postgres {
+            diags.push(Diagnostic::new(
+                "E016",
+                &stmt.path,
+                "a control-plane statement must declare `scope: internal` with a scope_reason, \
+                 or `scope: {org: <param>, dataset: <param>}`",
+            ));
+        }
+        return diags;
+    };
+    if store != Store::Postgres {
+        diags.push(Diagnostic::new(
+            "E016",
+            &stmt.path,
+            "lake statements use catalog isolation and must not declare a control-plane scope",
+        ));
+        return diags;
+    }
+    let mut bindings: Vec<(&str, &str)> = Vec::new();
+    match scope {
+        Scope::Internal => {}
+        Scope::Org { org } => bindings.push(("org_id", org)),
+        Scope::Dataset { org, dataset } => {
+            if let Some(org) = org {
+                bindings.push(("org_id", org));
+            }
+            bindings.push(("dataset_id", dataset));
+        }
+    }
+    for (column, param) in bindings {
+        if entity.column(column).is_none() {
+            diags.push(Diagnostic::new(
+                "E016",
+                &stmt.path,
+                format!(
+                    "scope names {column}, which entity {} does not declare",
+                    entity.name
+                ),
+            ));
+        }
+        match stmt.params.iter().find(|p| p.name == *param) {
+            None => diags.push(Diagnostic::new(
+                "E016",
+                &stmt.path,
+                format!("scope parameter ${param} is not declared under params"),
+            )),
+            Some(p) if p.param_type != ColumnType::Varchar || p.nullable => {
+                diags.push(Diagnostic::new(
+                    "E016",
+                    &stmt.path,
+                    format!("scope parameter ${param} must be a non-nullable varchar"),
+                ))
+            }
+            Some(_) => {}
+        }
+    }
+    diags
+}
+
+/// E016 — scoped control-plane statements bind their declared org/dataset
+/// parameters to equality predicates, or to the corresponding INSERT columns.
+fn scope_ast_checks(stmt: &LoadedStatement, parsed: &Statement) -> Vec<Diagnostic> {
+    let mut diags = Vec::new();
+    let mut bindings: Vec<(&str, &str)> = Vec::new();
+    match &stmt.scope {
+        Some(Scope::Org { org }) => bindings.push(("org_id", org)),
+        Some(Scope::Dataset { org, dataset }) => {
+            if let Some(org) = org {
+                bindings.push(("org_id", org));
+            }
+            bindings.push(("dataset_id", dataset));
+        }
+        _ => {}
+    }
+    for (column, param) in bindings {
+        let bound = if stmt.operation == Operation::Create {
+            create_binds_scope(parsed, column, param)
+        } else {
+            predicate_binds_scope(parsed, column, param)
+        };
+        if !bound {
+            let requirement = if stmt.operation == Operation::Create {
+                "an INSERT column bound to"
+            } else {
+                "an equality predicate binding"
+            };
+            diags.push(Diagnostic::new(
+                "E016",
+                &stmt.path,
+                format!("declared scope requires {requirement} {column} = ${param}"),
+            ));
+        }
+    }
+    diags
+}
+
+fn placeholder(expr: &Expr) -> Option<String> {
+    match expr {
+        Expr::Value(value) => match &value.value {
+            Value::Placeholder(name) => Some(name.trim_start_matches('$').to_string()),
+            _ => None,
+        },
+        Expr::Nested(inner) | Expr::Cast { expr: inner, .. } => placeholder(inner),
+        _ => None,
+    }
+}
+
+fn predicate_binds_scope(parsed: &Statement, column: &str, param: &str) -> bool {
+    use std::ops::ControlFlow;
+    let mut bound = false;
+    let _ = ff_analysis::sqlparser::ast::visit_expressions(parsed, |expr: &Expr| {
+        if let Expr::BinaryOp { left, op, right } = expr
+            && *op == ff_analysis::sqlparser::ast::BinaryOperator::Eq
+        {
+            let matches = (column_name(left).as_deref() == Some(column)
+                && placeholder(right).as_deref() == Some(param))
+                || (column_name(right).as_deref() == Some(column)
+                    && placeholder(left).as_deref() == Some(param));
+            if matches {
+                bound = true;
+            }
+        }
+        ControlFlow::<()>::Continue(())
+    });
+    bound
+}
+
+fn create_binds_scope(parsed: &Statement, column: &str, param: &str) -> bool {
+    use std::ops::ControlFlow;
+    match parsed {
+        Statement::Insert(insert) => {
+            let Some(index) = insert
+                .columns
+                .iter()
+                .position(|name| name.value.eq_ignore_ascii_case(column))
+            else {
+                return false;
+            };
+            let Some(source) = &insert.source else {
+                return false;
+            };
+            let SetExpr::Values(values) = source.body.as_ref() else {
+                return false;
+            };
+            values
+                .rows
+                .iter()
+                .any(|row| row.get(index).and_then(placeholder).as_deref() == Some(param))
+        }
+        Statement::Merge { clauses, .. } => {
+            let target_has_column = clauses.iter().any(|clause| {
+                matches!(&clause.action, MergeAction::Insert(insert)
+                    if insert.columns.iter().any(|name| name.value.eq_ignore_ascii_case(column)))
+            });
+            if !target_has_column {
+                return false;
+            }
+            let mut uses_param = false;
+            let _ = ff_analysis::sqlparser::ast::visit_expressions(parsed, |expr: &Expr| {
+                if placeholder(expr).as_deref() == Some(param) {
+                    uses_param = true;
+                }
+                ControlFlow::<()>::Continue(())
+            });
+            uses_param
+        }
+        _ => false,
+    }
+}
+
 /// Walk a query's WHERE/HAVING (top level, set-op arms and CTEs) for
 /// column-vs-literal equality comparisons.
 fn comparisons_in_query(query: &Query, check: &mut dyn FnMut(&str, &str)) {
@@ -1032,30 +1198,6 @@ fn string_literal(expr: &Expr) -> Option<String> {
             _ => None,
         },
         _ => None,
-    }
-}
-
-/// Text-based leading-verb check for partial statements (which do not parse): the
-/// first SQL keyword must match the folder. Returns a message on mismatch.
-fn leading_verb_mismatch_text(sql: &str, op: Operation) -> Option<String> {
-    let first = sql
-        .split_whitespace()
-        .next()
-        .unwrap_or("")
-        .to_ascii_uppercase();
-    let ok = match op {
-        Operation::Read => first == "SELECT" || first == "WITH" || first == "COPY",
-        Operation::Create => first == "INSERT" || first == "COPY" || first == "MERGE",
-        Operation::Update => first == "UPDATE" || first == "MERGE",
-        Operation::Delete => first == "DELETE",
-    };
-    if ok {
-        None
-    } else {
-        Some(format!(
-            "statement verb {first:?} does not match its {:?} folder",
-            op.folder()
-        ))
     }
 }
 
@@ -1182,6 +1324,18 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_partial_statement_that_cannot_parse_is_an_error() {
+        let stmt = partial_write(Operation::Update, "UPDATE lake.main.golden_records SET =>");
+        let diags = golden_diags(&stmt);
+        assert!(
+            diags.iter().any(|d| {
+                d.code == "E001" && d.message.contains("partial statement must parse")
+            }),
+            "an unparseable partial statement escaped AST enforcement: {diags:#?}"
+        );
+    }
+
     /// A statement skeleton for the hand-built rule tests: a pinned, full-mode
     /// golden_record read with no params, to be bent per test.
     fn read_stmt(sql: &str) -> LoadedStatement {
@@ -1195,6 +1349,8 @@ mod tests {
             reads: vec![],
             pin: Pin::Snapshot,
             pin_reason: String::new(),
+            scope: None,
+            scope_reason: String::new(),
             sql: sql.to_string(),
             path: PathBuf::from("entities/golden_record/read/test.sql"),
         }
@@ -1225,6 +1381,8 @@ mod tests {
             reads: vec![],
             pin: Pin::Snapshot,
             pin_reason: String::new(),
+            scope: None,
+            scope_reason: String::new(),
             sql: sql.to_string(),
             path: PathBuf::from("entities/golden_record/update/test.sql"),
         }
@@ -1645,6 +1803,8 @@ mod tests {
             reads: vec![],
             pin: Pin::Snapshot,
             pin_reason: String::new(),
+            scope: Some(crate::Scope::Internal),
+            scope_reason: "test internal read".to_string(),
             sql: "SELECT name FROM public.orgs".to_string(),
             path: PathBuf::from("entities/org/read/test.sql"),
         };
@@ -1687,6 +1847,8 @@ mod tests {
             reads: vec![],
             pin: Pin::Live,
             pin_reason: "misplaced".to_string(),
+            scope: Some(crate::Scope::Internal),
+            scope_reason: "test internal read".to_string(),
             sql: "SELECT 1 FROM public.orgs".to_string(),
             path: PathBuf::from("entities/org/read/test.sql"),
         };
@@ -1697,6 +1859,75 @@ mod tests {
                 .any(|d| d.code == "E006" && d.message.contains("lake-read concept")),
             "expected the misplaced-pin E006, got {diags:#?}"
         );
+    }
+
+    #[test]
+    fn e016_requires_a_scope_and_real_scope_parameters() {
+        let cat = catalog();
+        let entity = cat.by_name("dataset").unwrap();
+        let stmt = LoadedStatement {
+            entity: "dataset".to_string(),
+            scope: Some(Scope::Dataset {
+                org: Some("missing_org".to_string()),
+                dataset: "dataset_id".to_string(),
+            }),
+            ..read_stmt("")
+        };
+        let diags = scope_static_checks(&stmt, entity, Store::Postgres);
+        assert!(
+            diags.iter().any(|d| d.message.contains("$missing_org")),
+            "missing scope parameter escaped E016: {diags:#?}"
+        );
+        assert!(
+            diags.iter().any(|d| d.message.contains("$dataset_id")),
+            "declared SQL params are still required for every scope binding: {diags:#?}"
+        );
+
+        let unscoped = LoadedStatement {
+            scope: None,
+            ..read_stmt("")
+        };
+        assert_eq!(
+            codes(&scope_static_checks(&unscoped, entity, Store::Postgres)),
+            vec!["E016"]
+        );
+        assert_eq!(
+            codes(&scope_static_checks(&unscoped, entity, Store::Duckdb)),
+            Vec::<&str>::new()
+        );
+    }
+
+    #[test]
+    fn e016_checks_dataset_predicates_and_insert_bindings() {
+        let mut stmt = LoadedStatement {
+            entity: "dataset".to_string(),
+            operation: Operation::Update,
+            scope: Some(Scope::Dataset {
+                org: Some("org".to_string()),
+                dataset: "ds".to_string(),
+            }),
+            ..read_stmt("")
+        };
+        let good = parse_one(
+            "UPDATE public.datasets SET display_name = $name \
+             WHERE org_id = $org AND dataset_id = $ds",
+        );
+        assert!(scope_ast_checks(&stmt, &good).is_empty());
+
+        let missing_dataset =
+            parse_one("UPDATE public.datasets SET display_name = $name WHERE org_id = $org");
+        assert_eq!(
+            codes(&scope_ast_checks(&stmt, &missing_dataset)),
+            vec!["E016"]
+        );
+
+        stmt.operation = Operation::Create;
+        let insert =
+            parse_one("INSERT INTO public.datasets (org_id, dataset_id) VALUES ($org, $ds)");
+        assert!(scope_ast_checks(&stmt, &insert).is_empty());
+        let wrong_param =
+            parse_one("INSERT INTO public.datasets (org_id, dataset_id) VALUES ($org, $other)");
+        assert_eq!(codes(&scope_ast_checks(&stmt, &wrong_param)), vec!["E016"]);
     }
 
     // ── the identity-convention rules (E014 / E015 / the E005 extension) ────

@@ -6,3 +6,5 @@ params:
 returns:
   - { name: dataset_id, type: varchar }
   - { name: params, type: json, nullable: false }
+
+scope: {org: org_id}

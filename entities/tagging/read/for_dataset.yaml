@@ -6,3 +6,5 @@ params:
   - { name: subject_type, type: varchar }
   - { name: limit, type: bigint }
 returns: entity
+
+scope: {dataset: dataset_id}

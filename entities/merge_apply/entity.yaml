@@ -67,3 +67,5 @@ indexes:
     unique: true
   - name: merge_applies_dataset
     columns: [org_id, dataset_id, status]
+  - name: merge_applies_by_dataset
+    columns: [dataset_id, status]

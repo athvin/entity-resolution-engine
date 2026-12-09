@@ -10,3 +10,6 @@ returns:
   - { name: email_at_link, type: varchar, nullable: false }
   - { name: created_at, type: timestamp, nullable: false }
   - { name: last_login_at, type: timestamp }
+
+scope: internal
+scope_reason: "Web authentication or membership operation; the session, invitation, or application authorization boundary establishes access."

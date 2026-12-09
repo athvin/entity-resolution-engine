@@ -5,3 +5,5 @@ description: "EVERY active model version for the tenant, one per name — the en
 params:
   - { name: dataset_id, type: varchar }
 returns: entity
+
+scope: {dataset: dataset_id}

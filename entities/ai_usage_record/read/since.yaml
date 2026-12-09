@@ -9,3 +9,5 @@ returns:
   - { name: calls, type: bigint }
   - { name: abstentions, type: bigint }
   - { name: tokens, type: bigint }
+
+scope: {org: org_id}

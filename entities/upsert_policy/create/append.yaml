@@ -14,3 +14,5 @@ params:
   - { name: sources, type: json }
   - { name: created_by, type: varchar }
 returns: entity
+
+scope: {org: org_id, dataset: dataset_id}

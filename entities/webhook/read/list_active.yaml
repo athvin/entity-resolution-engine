@@ -5,3 +5,5 @@ description: "An org's active webhooks, oldest first (the listing projection dro
 params:
   - { name: org_id, type: varchar }
 returns: entity
+
+scope: {org: org_id}

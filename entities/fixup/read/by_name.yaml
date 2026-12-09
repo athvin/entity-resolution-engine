@@ -5,3 +5,6 @@ description: "Whether a named fixup has already run (the semantics-once check)."
 params:
   - { name: name, type: varchar }
 returns: entity
+
+scope: internal
+scope_reason: "Global control-plane operation; this relation has no tenant scope columns."

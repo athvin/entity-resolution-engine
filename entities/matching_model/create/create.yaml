@@ -15,3 +15,5 @@ params:
   - { name: provenance, type: json }
   - { name: created_by, type: varchar }
 returns: entity
+
+scope: {org: org_id}

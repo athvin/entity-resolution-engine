@@ -10,3 +10,5 @@ params:
   - { name: seq, type: bigint }
   - { name: org_id, type: varchar }
 returns: entity
+
+scope: {org: org_id}

@@ -3,7 +3,7 @@
 //! constant, `columns()`, and `arrow_schema()` built from the one type map. It
 //! emits source text; it links neither `arrow` nor `serde`.
 
-use er_entity_spec::{ColumnType, Entity, Store, Visibility, Wire};
+use er_entity_spec::{Column, ColumnType, Entity, Store, Visibility, Wire};
 
 use crate::ConvertError;
 use crate::casing::to_pascal_case;
@@ -21,6 +21,72 @@ fn rust_field_type(col_type: ColumnType, nullable: bool) -> String {
         format!("Option<{base}>")
     } else {
         base.to_string()
+    }
+}
+
+fn accepted_deserializer(entity: &Entity, column: &Column) -> String {
+    format!("deserialize_{}_{}", entity.name, column.name)
+}
+
+fn emit_serde_constraint(out: &mut String, entity: &Entity, column: &Column) {
+    if column.accepted_values.is_some() {
+        out.push_str(&format!(
+            "    #[serde(deserialize_with = \"{}\")]\n",
+            accepted_deserializer(entity, column)
+        ));
+    }
+}
+
+fn emit_schema_constraint(out: &mut String, column: &Column) {
+    if let Some(values) = &column.accepted_values {
+        let values = values
+            .iter()
+            .map(|value| format!("{value:?}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let trailing = if values.contains(',') { "" } else { "," };
+        out.push_str(&format!(
+            "    #[schema(enum_values = ({values}{trailing}))]\n"
+        ));
+    }
+}
+
+fn emit_accepted_deserializers(out: &mut String, entity: &Entity) {
+    for column in entity
+        .columns
+        .iter()
+        .filter(|column| column.accepted_values.is_some())
+    {
+        let name = accepted_deserializer(entity, column);
+        let values = column
+            .accepted_values
+            .as_ref()
+            .expect("filtered to accepted values")
+            .iter()
+            .map(|value| format!("{value:?}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        out.push_str(&format!(
+            "fn {name}<'de, D>(deserializer: D) -> Result<{}, D::Error>\nwhere\n    D: ::serde::Deserializer<'de>,\n{{\n",
+            rust_field_type(column.col_type, column.nullable)
+        ));
+        if column.nullable {
+            let patterns = column
+                .accepted_values
+                .as_ref()
+                .expect("filtered to accepted values")
+                .iter()
+                .map(|value| format!("Some({value:?})"))
+                .collect::<Vec<_>>()
+                .join(" | ");
+            out.push_str(&format!(
+                "    let value = Option::<String>::deserialize(deserializer)?;\n    match value.as_deref() {{\n        None | {patterns} => Ok(value),\n        Some(_) => Err(::serde::de::Error::custom(concat!(\"expected one of: {values}\"))),\n    }}\n}}\n\n"
+            ));
+        } else {
+            out.push_str(&format!(
+                "    let value = String::deserialize(deserializer)?;\n    match value.as_str() {{\n        {values} => Ok(value),\n        _ => Err(::serde::de::Error::custom(concat!(\"expected one of: {values}\"))),\n    }}\n}}\n\n"
+            ));
+        }
     }
 }
 
@@ -61,6 +127,7 @@ pub fn emit_module(entity: &Entity) -> Result<String, ConvertError> {
     out.push_str(&format!("pub struct {struct_name} {{\n"));
     for column in &entity.columns {
         out.push_str(&doc_line("    ", &column.description));
+        emit_serde_constraint(&mut out, entity, column);
         out.push_str(&format!(
             "    pub {}: {},\n",
             column.name,
@@ -72,6 +139,7 @@ pub fn emit_module(entity: &Entity) -> Result<String, ConvertError> {
     if entity.has_wire(Wire::Json) {
         emit_wire(&mut out, entity, &struct_name);
     }
+    emit_accepted_deserializers(&mut out, entity);
 
     // The impl: constants + columns() + arrow_schema().
     out.push_str(&format!("impl {struct_name} {{\n"));
@@ -136,7 +204,9 @@ pub fn emit_module(entity: &Entity) -> Result<String, ConvertError> {
 /// Emit the public JSON projection; schema naming remains stable as rows evolve.
 fn emit_wire(out: &mut String, entity: &Entity, struct_name: &str) {
     out.push_str(&doc_line("", &entity.description));
-    out.push_str("#[derive(Debug, Clone, PartialEq, Serialize, ::utoipa::ToSchema)]\n");
+    out.push_str(
+        "#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ::utoipa::ToSchema)]\n",
+    );
     out.push_str(&format!(
         "#[schema(as = {struct_name})]\npub struct {struct_name}Wire {{\n"
     ));
@@ -146,6 +216,8 @@ fn emit_wire(out: &mut String, entity: &Entity, struct_name: &str) {
         .filter(|c| c.visibility == Visibility::Public)
     {
         out.push_str(&doc_line("    ", &column.description));
+        emit_serde_constraint(out, entity, column);
+        emit_schema_constraint(out, column);
         out.push_str(&format!(
             "    pub {}: {},\n",
             column.name,

@@ -7,3 +7,6 @@ params:
 returns:
   - { name: ciphertext, type: varchar }
   - { name: nonce, type: varchar }
+
+scope: internal
+scope_reason: "Web authentication or membership operation; the session, invitation, or application authorization boundary establishes access."

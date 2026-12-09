@@ -17,3 +17,5 @@ params:
   - { name: delivery_trigger, type: varchar, nullable: true }
   - { name: path_template, type: varchar, nullable: true }
 returns: none
+
+scope: {org: org_id, dataset: dataset_id}

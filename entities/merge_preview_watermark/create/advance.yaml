@@ -12,3 +12,6 @@ params:
   - { name: job_id, type: varchar }
   - { name: expected_run_id, type: varchar }
 returns: entity
+
+scope: internal
+scope_reason: "Internal lookup or mutation; the caller establishes tenant authorization before using this operation."

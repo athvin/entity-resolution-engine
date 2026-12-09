@@ -5,3 +5,5 @@ description: "Every dataset of one org, name-ordered (the dataset list and the p
 params:
   - { name: org_id, type: varchar }
 returns: entity
+
+scope: {org: org_id}

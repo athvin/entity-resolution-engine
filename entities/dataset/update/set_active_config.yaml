@@ -6,3 +6,6 @@ params:
   - { name: version, type: bigint }
   - { name: dataset_id, type: varchar }
 returns: none
+
+scope: internal
+scope_reason: "Internal lookup or mutation; the caller establishes tenant authorization before using this operation."

@@ -8,3 +8,5 @@ params:
   - { name: role_name, type: varchar }
   - { name: password, type: varchar }
 returns: none
+
+scope: {org: org_id}

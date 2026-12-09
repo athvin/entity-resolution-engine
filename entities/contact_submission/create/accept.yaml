@@ -9,3 +9,6 @@ params:
   - { name: reply_email, type: varchar }
   - { name: message, type: varchar }
 returns: entity
+
+scope: internal
+scope_reason: "Global control-plane operation; this relation has no tenant scope columns."

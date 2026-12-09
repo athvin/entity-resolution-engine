@@ -5,3 +5,5 @@ params:
   - { name: org_id, type: varchar }
   - { name: idempotency_key, type: varchar }
 returns: entity
+
+scope: {org: org_id}

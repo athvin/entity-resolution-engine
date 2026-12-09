@@ -12,3 +12,5 @@ params:
   - { name: delivery_id, type: varchar }
   - { name: rows_extracted, type: bigint }
 returns: entity
+
+scope: {org: org_id, dataset: dataset_id}

@@ -10,3 +10,5 @@ params:
   - { name: before_id, type: varchar, nullable: true }
   - { name: limit, type: bigint }
 returns: entity
+
+scope: {org: org_id, dataset: dataset_id}

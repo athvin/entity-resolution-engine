@@ -17,3 +17,5 @@ params:
   - { name: sample_job_id, type: varchar }
   - { name: created_by, type: varchar }
 returns: none
+
+scope: {org: org_id, dataset: dataset_id}

@@ -8,3 +8,6 @@ returns:
   - { name: org, type: varchar, nullable: false }
   - { name: email, type: varchar, nullable: false }
   - { name: expires_at, type: timestamp, nullable: false }
+
+scope: internal
+scope_reason: "Web authentication or membership operation; the session, invitation, or application authorization boundary establishes access."

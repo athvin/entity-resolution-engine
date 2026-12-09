@@ -11,3 +11,6 @@ params:
   - { name: s3_ingest_bucket, type: varchar, nullable: true }
   - { name: s3_ingest_prefix, type: varchar, nullable: true }
 returns: none
+
+scope: internal
+scope_reason: "Global control-plane operation; this relation has no tenant scope columns."

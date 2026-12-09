@@ -10,3 +10,6 @@ returns:
   - { name: email, type: varchar, nullable: false }
   - { name: role, type: varchar, nullable: false }
   - { name: needs_account, type: boolean, nullable: false }
+
+scope: internal
+scope_reason: "Web authentication or membership operation; the session, invitation, or application authorization boundary establishes access."

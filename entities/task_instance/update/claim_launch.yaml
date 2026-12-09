@@ -9,3 +9,6 @@ params:
   - { name: in_flight_cap, type: bigint }
 reads: [job]
 returns: entity
+
+scope: internal
+scope_reason: "Internal dispatcher operation; the queue claim and job context establish authorization."

@@ -22,3 +22,5 @@ params:
   - { name: related_counts, type: json, nullable: true }
   - { name: related_counts_state, type: varchar }
 returns: entity
+
+scope: {org: org_id, dataset: dataset_id}
