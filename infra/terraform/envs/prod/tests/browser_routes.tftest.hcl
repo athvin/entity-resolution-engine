@@ -135,4 +135,13 @@ run "workspace_browser_routes" {
     ]))
     error_message = "Page URLs, customer API paths and the dataset list stay outside the Sources rules."
   }
+
+  assert {
+    condition = aws_lb_listener_rule.browser_api["pricing"].priority == 25 && toset(flatten([
+      for c in aws_lb_listener_rule.browser_api["pricing"].condition : [
+        for p in c.path_pattern : tolist(p.regex_values)
+      ]
+    ])) == toset(["^/api/pricing/estimate$"])
+    error_message = "Only the exact public pricing estimate path is forwarded by this rule."
+  }
 }
