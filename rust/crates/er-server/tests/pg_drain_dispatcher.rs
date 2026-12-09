@@ -281,6 +281,7 @@ async fn drain_and_correct_applies_through_dispatcher() {
 
     // The resolution survived the run_correct that followed the drain.
     let resp = app
+        .clone()
         .oneshot(op(
             "GET",
             &format!("/v1/orgs/acme/datasets/default/reviews/{review_id}"),
@@ -401,5 +402,212 @@ async fn drain_and_correct_applies_through_dispatcher() {
         "emit records, the drain delivers — the outbox property O3b established"
     );
 
+    verify_browser_merge(
+        &app,
+        &client,
+        &mut harness,
+        &org_id,
+        &ds,
+        &catalog,
+        &data_path,
+    )
+    .await;
+
     let _ = std::fs::remove_dir_all(&tmp);
+}
+
+async fn browser_merge(
+    app: &axum::Router,
+    org: &str,
+    principal: &str,
+    entity: &str,
+    phase: &str,
+    body: serde_json::Value,
+) -> (StatusCode, serde_json::Value) {
+    let request = Request::post(format!(
+        "/internal/web/orgs/{org}/datasets/default/entities/{entity}/merge/{phase}"
+    ))
+    .header(header::AUTHORIZATION, format!("Session {principal}"))
+    .header(header::CONTENT_TYPE, "application/json")
+    .body(Body::from(body.to_string()))
+    .unwrap();
+    let response = app.clone().oneshot(request).await.unwrap();
+    (response.status(), json_body(response).await)
+}
+
+fn current_groups(catalog: &str, data_path: &str) -> std::collections::BTreeMap<String, String> {
+    let session = er_cli::open_lake(catalog, data_path).unwrap();
+    let mut statement = session
+        .connection()
+        .prepare("SELECT record_key, entity_id FROM lake.main.entity_membership")
+        .unwrap();
+    statement
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap()
+}
+
+async fn verify_browser_merge(
+    app: &axum::Router,
+    client: &tokio_postgres::Client,
+    harness: &mut executor_harness::Harness,
+    org_id: &str,
+    dataset_id: &str,
+    catalog: &str,
+    data_path: &str,
+) {
+    use serde_json::json;
+
+    common::migrate_web_schema(client).await;
+    for (user, role) in [("merge-steward", "steward"), ("merge-viewer", "viewer")] {
+        client.execute(
+            "INSERT INTO erweb.users (id,email,display_name,is_super_admin) VALUES ($1,$1,$1,false)",
+            &[&user],
+        ).await.unwrap();
+        client.execute(
+            "INSERT INTO erweb.sessions (id,user_id,token_hash,expires_at) VALUES ($1,$1,$2,now()+interval '1 hour')",
+            &[&user, &pg::hash_secret(user)],
+        ).await.unwrap();
+        client
+            .execute(
+                "INSERT INTO erweb.org_members (user_id,org,role) VALUES ($1,'acme',$2)",
+                &[&user, &role],
+            )
+            .await
+            .unwrap();
+    }
+
+    let before = current_groups(catalog, data_path);
+    let mut seen = std::collections::BTreeSet::new();
+    let candidates: Vec<_> = before
+        .iter()
+        .filter(|(_, id)| seen.insert(id.as_str()))
+        .take(3)
+        .collect();
+    let [
+        (source_key, source),
+        (target_key, target),
+        (blocked_key, blocked),
+    ] = candidates.as_slice()
+    else {
+        panic!("fixture needs three resolved entities");
+    };
+    let selection = json!({ "target_id": target });
+    for (org, token, expected) in [
+        ("acme", "invalid", StatusCode::UNAUTHORIZED),
+        ("acme", "merge-viewer", StatusCode::FORBIDDEN),
+        ("other-workspace", "merge-steward", StatusCode::NOT_FOUND),
+    ] {
+        let (status, _) =
+            browser_merge(app, org, token, source, "preview", selection.clone()).await;
+        assert_eq!(status, expected);
+    }
+    let (status, plan) =
+        browser_merge(app, "acme", "merge-steward", source, "preview", selection).await;
+    assert_eq!(status, StatusCode::OK, "{plan}");
+    assert_eq!(plan["source"]["id"], source.as_str());
+    assert_eq!(plan["target"]["id"], target.as_str());
+    let (status, _) = browser_merge(
+        app,
+        "acme",
+        "merge-steward",
+        source,
+        "confirm",
+        json!({ "target_id": target, "version": "0".repeat(64) }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(pg::pending_count(client, dataset_id).await.unwrap(), 0);
+
+    let never = json!({ "kind": "never", "a": source_key, "b": blocked_key });
+    let response = app
+        .clone()
+        .oneshot(op(
+            "POST",
+            "/v1/orgs/acme/datasets/default/assertions",
+            Body::from(never.to_string()),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let (status, _) = browser_merge(
+        app,
+        "acme",
+        "merge-steward",
+        source,
+        "preview",
+        json!({ "target_id": blocked }),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::CONFLICT,
+        "a queued never-rule prevents the merge"
+    );
+
+    let confirm = json!({ "target_id": target, "version": plan["version"] });
+    let (first, repeat) = tokio::join!(
+        browser_merge(
+            app,
+            "acme",
+            "merge-steward",
+            source,
+            "confirm",
+            confirm.clone()
+        ),
+        browser_merge(
+            app,
+            "acme",
+            "merge-steward",
+            source,
+            "confirm",
+            confirm.clone()
+        ),
+    );
+    assert_eq!(first.0, StatusCode::CREATED, "{}", first.1);
+    assert_eq!(
+        first, repeat,
+        "a repeated confirmation recovers the first receipt"
+    );
+    let accepted = first.1;
+    let actions = pg::pending_actions(client, dataset_id).await.unwrap();
+    assert_eq!(actions.len(), 2, "one never-rule and one approved merge");
+    let action_id = accepted["action_id"].as_str().unwrap();
+    let assertion = actions
+        .iter()
+        .find(|action| action.id == action_id)
+        .unwrap();
+    assert_eq!(assertion.action["kind"], "always");
+    assert!(assertion.created_by.contains("merge-steward"));
+    let audit_count: i64 = client.query_one(
+        "SELECT count(*) FROM public.audit_log WHERE action = 'steward.add_assertion' AND detail->>'action_id' = $1",
+        &[&action_id],
+    ).await.unwrap().get(0);
+    assert_eq!(audit_count, 1);
+
+    let job = accepted["apply_job"].as_str().unwrap();
+    assert_eq!(
+        harness.run_to_settlement(client, org_id, job).await,
+        "succeeded"
+    );
+    let after = current_groups(catalog, data_path);
+    let source_after = after
+        .get(source_key.as_str())
+        .expect("source still resolved");
+    assert_eq!(
+        source_after,
+        after
+            .get(target_key.as_str())
+            .expect("target still resolved")
+    );
+    assert_ne!(
+        source_after,
+        after
+            .get(blocked_key.as_str())
+            .expect("blocked record still resolved")
+    );
+    assert_eq!(pg::pending_count(client, dataset_id).await.unwrap(), 0);
+    let retry = browser_merge(app, "acme", "merge-steward", source, "confirm", confirm).await;
+    assert_eq!(retry, (StatusCode::CREATED, accepted));
 }
