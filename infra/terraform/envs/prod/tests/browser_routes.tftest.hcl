@@ -55,6 +55,7 @@ run "workspace_browser_routes" {
         public_contact   = ["GET", "POST"]
         logout           = ["POST"]
         pricing          = ["POST"]
+        site_analytics   = ["POST"]
         source_writes    = ["POST"]
       }[key])
     ])
@@ -102,6 +103,15 @@ run "workspace_browser_routes" {
       ]
     ])) == toset(["^/api/contact$"])
     error_message = "Only the public contact path reaches this rule."
+  }
+
+  assert {
+    condition = aws_lb_listener_rule.browser_api["site_analytics"].priority == 28 && toset(flatten([
+      for c in aws_lb_listener_rule.browser_api["site_analytics"].condition : [
+        for p in c.path_pattern : tolist(p.regex_values)
+      ]
+    ])) == toset(["^/api/site-analytics$"])
+    error_message = "Only the exact public page count POST reaches this rule."
   }
 
   assert {
