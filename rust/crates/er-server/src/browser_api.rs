@@ -4,6 +4,7 @@
 mod crawl;
 mod public_contact;
 mod public_counts;
+mod segment_export;
 mod sign_in;
 mod sources;
 
@@ -88,6 +89,7 @@ pub fn app(state: AppState, dir: &FilePath, config: BrowserConfig) -> std::io::R
         .route("/{org}/{ds}/sources", get(source_page))
         .route("/{org}/{ds}/sources/new", get(source_page))
         .merge(sign_in::routes(dir))
+        .merge(segment_export::routes())
         .route("/app-api/auth/session", get(session))
         .route("/app-api/auth/logout", post(logout))
         .route("/app-api/orgs/{org}/browser-context", get(context))
