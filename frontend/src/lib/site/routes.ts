@@ -13,8 +13,6 @@
  * glob. `tests/unit/site-routes.test.ts` keeps this file at full coverage.
  */
 
-import marketingPaths from "./marketing-paths.json";
-
 /**
  * Where the marketing site lives on the public internet.
  *
@@ -48,7 +46,42 @@ export const CANONICAL_ORIGIN = "https://dupezero.com";
  * components/marketing). Adding a public path here makes it reachable and
  * indexed; add its navigation link explicitly as well.
  */
-export const MARKETING_PATHS: readonly string[] = marketingPaths;
+export const MARKETING_PATHS: readonly string[] = [
+  "/",
+  "/product",
+  "/features/data-prep",
+  "/features/matching",
+  "/features/review",
+  "/features/golden-records",
+  "/solutions",
+  "/solutions/roles/salesforce-admins",
+  "/solutions/roles/revenue-operations",
+  "/solutions/roles/marketing",
+  "/solutions/roles/it-and-security",
+  "/solutions/industries/technology",
+  "/solutions/industries/nonprofit",
+  "/solutions/industries/financial-services",
+  "/solutions/industries/healthcare-and-life-sciences",
+  "/solutions/industries/education",
+  "/solutions/industries/real-estate",
+  "/solutions/industries/manufacturing",
+  "/integrations",
+  "/security",
+  "/pricing",
+  "/faq",
+  "/resources",
+  "/resources/causes-of-salesforce-duplicates",
+  "/resources/preparing-for-a-bulk-merge",
+  "/resources/matching-rules-explained",
+  "/blog",
+  "/blog/estimating-what-duplicates-cost",
+  "/blog/leads-contacts-and-the-person-in-between",
+  "/blog/every-match-should-come-with-its-reasons",
+  "/about",
+  "/contact",
+  "/docs",
+  "/docs/api",
+];
 
 /**
  * Public but unlisted: reachable without a session, kept out of the sitemap,

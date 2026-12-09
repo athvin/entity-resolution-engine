@@ -90,6 +90,7 @@ be grouped, filtered by target, or joined to a trace.
 - `er-obs/src/propagate.rs`
 - `er-server/src/ai_review.rs`
 - `er-server/src/bedrock.rs`
+- `er-server/src/browser_api/public_counts.rs`
 - `er-server/src/contact.rs`
 - `er-server/src/cost_roll.rs`
 - `er-server/src/dags/control/ai_review.rs`
