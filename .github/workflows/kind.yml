@@ -87,6 +87,8 @@ jobs:
         # all three of its consumers; the pinned-download-over-action argument
         # is stated there.
         run: bash scripts/ci/install-kind-tools.sh
+      - name: Install PyYAML
+        run: python3 -m pip install --quiet 'pyyaml==6.0.2'
       - name: kind up (cluster + image + chart)
         run: bash scripts/kind_env.sh up
       - name: the probe
