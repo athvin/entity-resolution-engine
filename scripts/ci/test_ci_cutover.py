@@ -18,10 +18,19 @@ class CutoverTests(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.env = dict(CI_NAMESPACE='app', LIVE='blue', TARGET='green', DEPLOY_ENV='prod',
                         TARGET_GROUP_ARN='arn:test', PUBLIC_HEALTH_URL='https://test.invalid/api/healthz',
-                        NEW_API='sha256:newapi', NEW_WEB='sha256:newweb', LIVE_API='sha256:oldapi',
-                        LIVE_WEB='sha256:oldweb', FS='fs-test', AP='fsap-test', BROWSER_AP='fsap-web',
+                        NEW_API='sha256:newapi', NEW_WEB='sha256:newweb',
+                        FS='fs-test', AP='fsap-test', BROWSER_AP='fsap-web',
                         GITHUB_STEP_SUMMARY=str(Path(self.tmp.name) / 'summary'))
-        self.gate = cutover.Cutover(self.env)
+        self.manifests = {'blue': 'old deployment\n', 'green': 'candidate deployment\n'}
+        capture = patch.object(cutover, 'capture_deployments', return_value=self.manifests)
+        self.capture = capture.start()
+        self.addCleanup(capture.stop)
+        self.gate = self.prepared_gate(self.env)
+
+    def prepared_gate(self, env):
+        gate = cutover.Cutover(env)
+        gate.frozen_deployments = self.manifests
+        return gate
 
     def test_unrelated_healthy_target_does_not_admit_replacement(self):
         with patch.object(self.gate, 'targets', return_value={'old': 'healthy'}), \
@@ -106,20 +115,40 @@ class CutoverTests(unittest.TestCase):
         self.assertEqual(events, [('public', {'new'}), ('drained', {'old'})])
         self.assertIn('can now be retired', Path(self.env['GITHUB_STEP_SUMMARY']).read_text())
 
-    def test_selector_upgrade_keeps_both_digests_and_skips_repeat_hooks(self):
-        with patch.object(cutover, 'command', return_value='upgraded') as run:
+    def test_selector_upgrades_keep_both_manifests_and_skip_repeat_hooks(self):
+        def verify_manifests(args):
+            snapshots = {
+                key.split('.')[1]: Path(path).read_text()
+                for flag, argument in zip(args, args[1:]) if flag == '--set-file'
+                for key, path in (argument.split('=', 1),)
+            }
+            self.assertEqual(snapshots, self.manifests)
+            self.assertIn('--no-hooks', args)
+            return 'upgraded'
+
+        with patch.object(cutover, 'command', side_effect=verify_manifests) as run:
             self.gate.upgrade('blue', overlap=True)
-        args = run.call_args.args[0]
-        for required in ['--no-hooks', 'edge.overlap=true', 'color.active=blue',
-                         'color.blue.api.digest=sha256:oldapi', 'color.green.api.digest=sha256:newapi',
-                         'color.blue.replicas=1', 'color.green.replicas=1']:
-            self.assertIn(required, args)
+            self.gate.upgrade('green')
+            self.gate.upgrade('blue')
+        overlap, flip, rollback = (call.args[0] for call in run.call_args_list)
+        self.assertIn('edge.overlap=true', overlap)
+        self.assertIn('color.active=green', flip)
+        self.assertIn('color.active=blue', rollback)
+
+    def test_missing_staged_manifest_prevents_any_selector_upgrade(self):
+        self.capture.side_effect = ValueError('missing staged Deployment')
+        gate = self.dev_gate()
+        with patch.object(gate, 'upgrade') as upgrade:
+            with self.assertRaisesRegex(ValueError, 'missing staged Deployment'):
+                gate.execute()
+        self.capture.assert_called_once_with('app', ('blue', 'green'))
+        upgrade.assert_not_called()
 
     def test_the_cutover_keeps_what_the_colour_deploy_enabled(self):
         # The cutover is a full `--set` upgrade, not --reuse-values: a value the
         # colour deploy set and this omits is reset to the chart default.
         with patch.object(cutover, 'command', return_value='upgraded') as run:
-            cutover.Cutover({**self.env, 'COST_ROLL': 'true'}).upgrade('green')
+            self.prepared_gate({**self.env, 'COST_ROLL': 'true'}).upgrade('green')
         self.assertIn('costRoll.enabled=true', run.call_args.args[0])
         with patch.object(cutover, 'command', return_value='upgraded') as run:
             self.gate.upgrade('green')
@@ -127,7 +156,7 @@ class CutoverTests(unittest.TestCase):
 
     def dev_gate(self, **extra):
         env = {k: v for k, v in self.env.items() if k not in ('TARGET_GROUP_ARN', 'PUBLIC_HEALTH_URL', 'DEPLOY_ENV')}
-        return cutover.Cutover({**env, **extra})
+        return self.prepared_gate({**env, **extra})
 
     def test_the_flip_is_marked_on_the_deploy_probe_just_before_the_selector_moves(self):
         # #1578: the probe places each failure in its phase by these marks, so
@@ -161,9 +190,9 @@ class CutoverTests(unittest.TestCase):
         upgrade.assert_called_once_with('green')
 
     def customer_gate(self, **extra):
-        return cutover.Cutover({**self.env, 'CUSTOMER_TARGET_GROUP_ARN': 'arn:customer',
-                               'PUBLIC_CUSTOMER_PROBE_URL': 'https://api.test.invalid/v1/orgs/probe/usage',
-                               **extra})
+        return self.prepared_gate({**self.env, 'CUSTOMER_TARGET_GROUP_ARN': 'arn:customer',
+                                   'PUBLIC_CUSTOMER_PROBE_URL': 'https://api.test.invalid/v1/orgs/probe/usage',
+                                   **extra})
 
     def test_dev_listener_survives_the_flip_without_an_edge_target_group(self):
         gate = self.dev_gate(LIVE_CUSTOMER='true', LIVE_BROWSER='true')

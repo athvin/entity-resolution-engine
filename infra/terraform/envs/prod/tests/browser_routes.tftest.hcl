@@ -48,11 +48,18 @@ run "workspace_browser_routes" {
     condition = alltrue([
       for key, rule in aws_lb_listener_rule.browser_api :
       toset(flatten([for c in rule.condition : [for h in c.host_header : tolist(h.values)]])) == toset([var.edge_domain]) &&
-      toset(flatten([for c in rule.condition : [for m in c.http_request_method : tolist(m.values)]])) == (
-        contains(["reads", "source_reads"], key) ? toset(["GET", "HEAD"]) : toset(["POST"])
-      )
+      toset(flatten([for c in rule.condition : [for m in c.http_request_method : tolist(m.values)]])) == toset({
+        reads            = ["GET", "HEAD"]
+        source_reads     = ["GET", "HEAD"]
+        public_reference = ["GET", "HEAD"]
+        public_contact   = ["GET", "POST"]
+        logout           = ["POST"]
+        pricing          = ["POST"]
+        site_analytics   = ["POST"]
+        source_writes    = ["POST"]
+      }[key])
     ])
-    error_message = "Browser reads require GET or HEAD on the website hostname. Logout and source submissions require POST."
+    error_message = "Only the declared methods on the website hostname can reach the browser listener."
   }
 
   assert {
@@ -78,6 +85,33 @@ run "workspace_browser_routes" {
       ]) == accepted
     ])
     error_message = "The Rust read paths must match the published browser adapter's exact resource list."
+  }
+
+  assert {
+    condition = aws_lb_listener_rule.browser_api["public_reference"].priority == 26 && toset(flatten([
+      for c in aws_lb_listener_rule.browser_api["public_reference"].condition : [
+        for p in c.path_pattern : tolist(p.regex_values)
+      ]
+    ])) == toset(["^/docs/api$", "^/api/openapi$"])
+    error_message = "Only the public reference and its OpenAPI document reach this rule."
+  }
+
+  assert {
+    condition = aws_lb_listener_rule.browser_api["public_contact"].priority == 27 && toset(flatten([
+      for c in aws_lb_listener_rule.browser_api["public_contact"].condition : [
+        for p in c.path_pattern : tolist(p.regex_values)
+      ]
+    ])) == toset(["^/api/contact$"])
+    error_message = "Only the public contact path reaches this rule."
+  }
+
+  assert {
+    condition = aws_lb_listener_rule.browser_api["site_analytics"].priority == 28 && toset(flatten([
+      for c in aws_lb_listener_rule.browser_api["site_analytics"].condition : [
+        for p in c.path_pattern : tolist(p.regex_values)
+      ]
+    ])) == toset(["^/api/site-analytics$"])
+    error_message = "Only the exact public page count POST reaches this rule."
   }
 
   assert {
@@ -134,5 +168,14 @@ run "workspace_browser_routes" {
       ]
     ]))
     error_message = "Page URLs, customer API paths and the dataset list stay outside the Sources rules."
+  }
+
+  assert {
+    condition = aws_lb_listener_rule.browser_api["pricing"].priority == 25 && toset(flatten([
+      for c in aws_lb_listener_rule.browser_api["pricing"].condition : [
+        for p in c.path_pattern : tolist(p.regex_values)
+      ]
+    ])) == toset(["^/api/pricing/estimate$"])
+    error_message = "Only the exact public pricing estimate path is forwarded by this rule."
   }
 }

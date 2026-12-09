@@ -46,21 +46,6 @@ COPY --from=builder --chown=node:node /app/.next/static ./.next/static
 COPY --from=builder --chown=node:node /app/public ./public
 # The workspace bundle is copied into the browser listener's read-only asset mount.
 COPY --from=builder --chown=node:node /app/out/workspace ./workspace
-# The drizzle migrations and their runner, so the Helm pre-upgrade hook Job can
-# run `node scripts/db-migrate.mjs` from this image (infrastructure.md S12).
-# The standalone tree cannot serve the runner: output tracing is file-granular
-# and carries only what the APP imported, which excludes the migrator module.
-# The runner gets its own complete packages from the builder's real install,
-# under scripts/node_modules where only it resolves them -- the server's traced
-# tree is untouched.
-COPY --from=builder --chown=node:node /app/drizzle ./drizzle
-COPY --from=builder --chown=node:node /app/scripts/db-migrate.mjs ./scripts/db-migrate.mjs
-COPY --from=builder --chown=node:node /app/node_modules/.pnpm/drizzle-orm@*/node_modules/drizzle-orm ./scripts/node_modules/drizzle-orm
-COPY --from=builder --chown=node:node /app/node_modules/.pnpm/postgres@*/node_modules/postgres ./scripts/node_modules/postgres
-# Prove the entrypoint's imports resolve: reaching the script's own "required"
-# refusal means every import succeeded, while a missing module dies with
-# ERR_MODULE_NOT_FOUND and fails this build instead of the first Helm upgrade.
-RUN node scripts/db-migrate.mjs 2>&1 | grep -q "ERWEB_DATABASE_URL is required"
 USER node
 # Exercise OpenSSL startup and bundle traversal as the deployed non-root user.
 RUN node -e "require('node:fs').readFileSync('/etc/ssl/rds/global-bundle.pem')"

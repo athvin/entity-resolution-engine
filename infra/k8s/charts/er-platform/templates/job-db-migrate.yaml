@@ -1,14 +1,12 @@
-# §12 step 3: the drizzle migrations as a pre-install/pre-upgrade hook, running
-# `node scripts/db-migrate.mjs` from the er-web image (frontend/Dockerfile
-# carries the runner and its own module tree for exactly this Job).
-# ensure_schema is NOT here — it rides the API's boot, as it does locally.
+# §12 step 3: apply the web schema before starting either serving colour.
+# The Rust image carries the existing Drizzle journal and SQL.
 #
 # Ordering on a first install: the ExternalSecrets run at hook weight -10 and
 # this Job at 0, but helm only waits for Job hooks — so the pod may briefly
 # sit in CreateContainerConfigError until ESO's first sync lands the
 # er-erweb-env Secret. The kubelet retries container-config resolution without
 # consuming backoffLimit; the deadline below bounds the wait.
-{{- if .Values.web.enabled }}
+{{- if .Values.webSchema.enabled }}
 apiVersion: batch/v1
 kind: Job
 metadata:
@@ -36,19 +34,16 @@ spec:
       # Naming no ServiceAccount is correct for a pre-install hook — see the
       # long note in job-schema-migrate.yaml, which got this wrong and broke
       # every fresh install. The one thing missing was the token: the DEFAULT
-      # account automounts unless told not to, unlike the three in
-      # serviceaccounts.yaml which all set it explicitly. This pod runs drizzle
-      # against Postgres and never calls the Kubernetes API, so it should hold
+      # account automounts unless told not to. The migrator only calls
+      # Postgres, so it should hold
       # no API credential either.
       automountServiceAccountToken: false
       securityContext:
         {{- include "er-platform.podSecurityContext" . | nindent 8 }}
-        runAsUser: 1000
-        runAsGroup: 1000
       containers:
         - name: db-migrate
-          image: {{ include "er-platform.image" (dict "root" . "image" .Values.images.web) }}
-          command: ["node", "scripts/db-migrate.mjs"]
+          image: {{ include "er-platform.image" (dict "root" . "image" .Values.images.api) }}
+          command: ["er-server", "migrate-web"]
           securityContext:
             {{- include "er-platform.containerSecurityContext" . | nindent 12 }}
           env:

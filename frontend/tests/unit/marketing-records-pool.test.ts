@@ -5,8 +5,9 @@ import {
   POOL_TOTAL,
   rulerPosition,
 } from "@/components/marketing/pricing/records-pool";
-import { tierFor } from "@/lib/pricing/calculator";
+import type { Calculation } from "@/lib/pricing/calculator";
 import { PRICING_CONFIG } from "@/lib/pricing/config";
+import reference from "@/lib/pricing/reference.json";
 
 /*
  * /pricing's records-to-one-total figure (#1262) shows the records-only rule:
@@ -21,9 +22,10 @@ describe("the records-to-one-total figure", () => {
   });
 
   it("lands on the tier the calculator would price", () => {
-    const tier = tierFor(POOL_TOTAL);
-    expect(tier).not.toBeNull();
-    const index = PRICING_CONFIG.tiers.findIndex((each) => each.id === tier?.id);
+    const quote = reference.defaultQuote as Calculation;
+    expect(quote.records).toBe(POOL_TOTAL);
+    if (quote.status !== "priced") throw new Error("expected a quoted tier");
+    const index = PRICING_CONFIG.tiers.findIndex((tier) => tier.id === quote.tier.id);
     const position = rulerPosition(POOL_TOTAL);
     // Inside that tier's equal-width share of the ruler.
     expect(position).toBeGreaterThan(index / PRICING_CONFIG.tiers.length);

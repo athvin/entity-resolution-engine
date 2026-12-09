@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { DocumentLink } from "@/components/document-link";
 
 import { Breadcrumbs, LastUpdated, PAGE_UPDATED, SHARE_IMAGE } from "@/components/marketing/seo";
 import { ApiStoryboard } from "@/components/marketing/docs/api-storyboard";
@@ -132,10 +133,11 @@ function DocsPageContent() {
             <strong>
               The API is at <code>https://api.dupezero.com</code>.
             </strong>{" "}
-            The contract is published, in full, at <Link href="/docs/api">/docs/api</Link>, and an
-            organization admin creates keys under <em>Settings → API keys</em>. The examples below
-            read the origin, the organization, the dataset and the key from environment variables.
-            For integration help, <Link href={SUPPORT_CONTACT_PATH}>contact support</Link>.
+            The contract is published, in full, at{" "}
+            <DocumentLink href="/docs/api">/docs/api</DocumentLink>, and an organization admin
+            creates keys under <em>Settings → API keys</em>. The examples below read the origin, the
+            organization, the dataset and the key from environment variables. For integration help,{" "}
+            <Link href={SUPPORT_CONTACT_PATH}>contact support</Link>.
           </p>
           <CodeExample label="Client environment">{`# The API origin, without a trailing slash.
 export ER_API_ORIGIN='https://api.dupezero.com'

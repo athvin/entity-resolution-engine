@@ -2,6 +2,7 @@ import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
 
 import { DEMO_DATASETS, SOURCE_NAMES } from "../../src/components/marketing/demo/story-model";
+import { mockPricing } from "./mock-pricing";
 
 /**
  * The #dedupe set piece spreads the trail over several screens (one beat
@@ -21,6 +22,7 @@ async function showFirstDedupeWire(page: Page) {
 }
 
 test.describe("interactive marketing", () => {
+  test.beforeEach(async ({ page }) => mockPricing(page));
   test("the quiet entrance becomes the next-chapter button and leads into the audit", async ({
     page,
   }) => {

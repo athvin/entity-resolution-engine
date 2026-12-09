@@ -88,6 +88,7 @@ export function proxy(request: NextRequest) {
   // The unauthenticated contact handler accepts only validated inquiries to fixed inboxes.
   if (
     pathname === "/api/contact" ||
+    pathname === "/api/pricing/estimate" ||
     PUBLIC_PATHS.some((path) => pathname === path || pathname.startsWith(`${path}/`))
   ) {
     return traced();

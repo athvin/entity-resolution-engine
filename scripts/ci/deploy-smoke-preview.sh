@@ -41,9 +41,18 @@ workspace_assets() {
                     exit 1
                 fi
             done
+            if [ "$1" = required ] || [ -s /workspace/reference/api.html ]; then
+                sha256sum reference-*
+            fi
         ' sh "$2"
 }
 target_assets="$(workspace_assets "$TARGET" required)"
+target_reference="$(kubectl -n "$CI_NAMESPACE" exec "deployment/web-api-$TARGET" -c er-server -- \
+    sh -ec '
+        test -s /workspace/marketing-paths.json
+        cd /workspace/reference
+        sha256sum api.html openapi.json
+    ')"
 live_assets=""
 if [[ "${LIVE_BROWSER:-false}" == true ]]; then
     live_assets="$(workspace_assets "${LIVE:?live colour is required}" optional)"
@@ -57,7 +66,7 @@ kubectl -n "$CI_NAMESPACE" run "smoke-${GITHUB_RUN_ID:-local}" --rm -i --restart
 	    checksum=$2
 	    name=${checksum#*  }
 	    digest=${checksum%% *}
-	    case "$name" in command-palette-*.js|sources-*.js) ;; *) exit 1 ;; esac
+	    case "$name" in command-palette-*.js|sources-*.js|reference-*) ;; *) exit 1 ;; esac
 	    curl -fsS --compressed --max-time 15 --output /tmp/asset "http://$service:8002/app-assets/assets/$name"
 	    echo "$digest  /tmp/asset" | sha256sum -c -
 	    echo "$service served the original bytes of $name"
@@ -72,6 +81,17 @@ kubectl -n "$CI_NAMESPACE" run "smoke-${GITHUB_RUN_ID:-local}" --rm -i --restart
 	    check_assets er-browser-preview "$2"
 	    check_assets er-browser "$1"
 	  fi
+	  printf "%s\n" "$3" | while IFS= read -r checksum; do
+	    case "${checksum#*  }" in
+	      api.html) path=/docs/api ;;
+	      openapi.json) path=/api/openapi ;;
+	      *) exit 1 ;;
+	    esac
+	    digest=${checksum%% *}
+	    curl -fsS --compressed --max-time 15 --output /tmp/reference "http://er-browser-preview:8002$path"
+	    echo "$digest  /tmp/reference" | sha256sum -c -
+	    echo "er-browser-preview served the original bytes of $path"
+	  done
 	  code=$(curl -sS -o /dev/null -w "%{http_code}" --max-time 10 http://er-browser-preview:8002/readyz)
 	  echo "er-browser-preview /readyz -> $code"
 	  [ "$code" = "200" ] || exit 1
@@ -89,6 +109,34 @@ kubectl -n "$CI_NAMESPACE" run "smoke-${GITHUB_RUN_ID:-local}" --rm -i --restart
 	  for path in /preview/default/sources /preview/default/sources/new; do
 	    check_sources 307 GET "$path"
 	  done
+	  for endpoint in er-browser-preview:8002 er-web-preview:3000; do
+	    curl -fsS --max-time 10 "http://$endpoint/api/contact" > "/tmp/contact-$endpoint"
+	  done
+	  cmp /tmp/contact-er-browser-preview:8002 /tmp/contact-er-web-preview:3000
+	  case "$(cat /tmp/contact-er-browser-preview:8002)" in
+	    "{\"enabled\":true}") contact_status=403 ;;
+	    "{\"enabled\":false}") contact_status=503 ;;
+	    *) exit 1 ;;
+	  esac
+	  # A request without an Origin header cannot queue a submission.
+	  for endpoint in er-browser-preview:8002 er-web-preview:3000; do
+	    code=$(curl -sS -o /dev/null -w "%{http_code}" --max-time 10 \
+	      -H "Content-Type: application/json" --data "{}" "http://$endpoint/api/contact")
+	    echo "$endpoint /api/contact (no origin) -> $code"
+	    [ "$code" = "$contact_status" ] || exit 1
+	  done
+	  # Neither request records a page count in the deployed environment.
+	  for endpoint in er-browser-preview:8002 er-web-preview:3000; do
+	    code=$(curl -sS -o /dev/null -w "%{http_code}" --max-time 10 \
+	      -X POST -H "Sec-Fetch-Site: same-origin" -H "X-DupeZero-Page: /docs/api" \
+	      "http://$endpoint/api/site-analytics")
+	    [ "$code" = "403" ] || exit 1
+	    code=$(curl -sS -o /dev/null -w "%{http_code}" --max-time 10 \
+	      -X POST -H "Sec-Fetch-Site: same-origin" -H "X-DupeZero-Page: /legal/terms" \
+	      -H "Cookie: er_privacy_v1=essential+pages" "http://$endpoint/api/site-analytics")
+	    [ "$code" = "400" ] || exit 1
+	    echo "$endpoint refused page counts without consent or outside the public sitemap"
+	  done
 	  source_api=/app-api/orgs/preview/datasets/default
 	  for path in "" /sources /sources/activations/01234567-1234-1234-1234-0123456789ab /s3-ingest /imports/receipts; do
 	    check_sources 401 GET "$source_api$path"
@@ -105,6 +153,22 @@ kubectl -n "$CI_NAMESPACE" run "smoke-${GITHUB_RUN_ID:-local}" --rm -i --restart
 	  code=$(curl -sS -o /dev/null -w "%{http_code}" --max-time 10 http://er-web-preview:3000/api/healthz)
 	  echo "er-web-preview /api/healthz -> $code"
 	  [ "$code" = "200" ] || exit 1
+	  # Release the calculator after both the website relay and direct Rust
+	  # listener serve the same result. The public edge moves separately.
+	  check_pricing() {
+	    records=$1
+	    state=$2
+	    payload=$(printf "{\"quote\":{\"records\":%s,\"term\":\"monthly\",\"support\":false}}" "$records")
+	    for endpoint in er-browser-preview:8002 er-web-preview:3000; do
+	      curl -fsS --max-time 10 -H "Content-Type: application/json" --data "$payload" \
+	        "http://$endpoint/api/pricing/estimate" > "/tmp/estimate-$endpoint"
+	    done
+	    cmp /tmp/estimate-er-browser-preview:8002 /tmp/estimate-er-web-preview:3000
+	    grep -F "\"status\":\"$state\"" /tmp/estimate-er-browser-preview:8002 >/dev/null
+	    echo "both preview services returned the same $state estimate for $records records"
+	  }
+	  check_pricing 150 free
+	  check_pricing 25000 priced
 	  # An absent cookie would short-circuit in the web adapter. An unissued
 	  # cookie exercises the Rust session lookup and its PostgreSQL schema.
 	  code=$(curl -sS -o /dev/null -w "%{http_code}" --max-time 10 \
@@ -124,5 +188,5 @@ kubectl -n "$CI_NAMESPACE" run "smoke-${GITHUB_RUN_ID:-local}" --rm -i --restart
 	    -H "Content-Type: application/json" --data "{}" http://er-web-preview:3000/api/auth/login)
 	  echo "er-web-preview /api/auth/login (empty credentials) -> $code"
 	  [ "$code" = "422" ] || exit 1
-	' sh "$target_assets" "$live_assets"
+	' sh "$target_assets" "$live_assets" "$target_reference"
 echo "the $TARGET colour serves through its own Services"

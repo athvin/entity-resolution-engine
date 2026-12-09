@@ -24,7 +24,11 @@ use std::collections::{BTreeMap, BTreeSet};
 
 /// This server's router, as source. The route table is the authority the mock is
 /// checked against.
-const ROUTER_SRC: &str = include_str!("../src/lib.rs");
+const ROUTER_SRC: &str = concat!(
+    include_str!("../src/lib.rs"),
+    "\n",
+    include_str!("../src/web_unmerge.rs"),
+);
 
 /// The frontend's stand-in for this server.
 const MOCK_SRC: &str = include_str!("../../../../frontend/tests/mock-erserver/server.mjs");

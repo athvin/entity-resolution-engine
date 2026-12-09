@@ -88,7 +88,7 @@ DETECT_EXEMPT='^(\.claude/|\.agents/|\.devcontainer/|CLAUDE\.md$|AGENTS\.md$|inf
 DETECT_EXEMPT="$DETECT_EXEMPT|^frontend/"
 
 # A generated artifact `er-entity verify` re-renders and byte-compares.
-DETECT_ERD='^(frontend/src/lib/entities/|frontend/drizzle/meta/)|^\.claude/skills/entity-framework/references/erd\.md$'
+DETECT_ERD='^(frontend/src/lib/entities/|frontend/drizzle/)|^\.claude/skills/entity-framework/references/erd\.md$'
 
 # Inputs to, and targets of, skills-check's generated references. A change here
 # can make a committed generated block wrong, and the drift check that catches
@@ -98,8 +98,8 @@ DETECT_DRIFT='^(\.claude/skills/entity-framework/references/entity-framework-des
 # The union: exempt by prefix, but still read by some gate, so the
 # content-addressed pass key must keep hashing them or a change to one could
 # ride a stale pass marker.
-DETECT_CONTRACT='^frontend/(public/samples/meridian-sample-(person|account)\.csv$|src/lib/api/(openapi(\.public)?\.json|schema\.d\.ts|envelopes\.json)$|tests/mock-erserver/)'
-DETECT_COUPLED='^(frontend/src/lib/entities/|frontend/drizzle/meta/)|^(\.claude/skills/entity-framework/references/erd\.md|\.claude/skills/entity-framework/references/entity-framework-design\.md|\.claude/skills/skill-writer/references/agent-skills\.md|CLAUDE\.md)$'
+DETECT_CONTRACT='^frontend/(public/samples/meridian-sample-(person|account)\.csv$|src/lib/api/(openapi(\.public)?\.json|schema\.d\.ts|envelopes\.json)$|src/lib/pricing/reference\.json$|tests/mock-erserver/)'
+DETECT_COUPLED='^(frontend/src/lib/entities/|frontend/drizzle/)|^(\.claude/skills/entity-framework/references/erd\.md|\.claude/skills/entity-framework/references/entity-framework-design\.md|\.claude/skills/skill-writer/references/agent-skills\.md|CLAUDE\.md)$'
 
 DETECT_COUPLED="$DETECT_COUPLED|$DETECT_CONTRACT"
 

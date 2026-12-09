@@ -1,9 +1,11 @@
 //! `er-server` binary: bind and serve the control-plane router (P3), or run one
-//! of three deploy-time subcommands and exit:
+//! of the deployment commands and exit:
 //!
 //! - `migrate` — ensure the control-plane schema (baseline + reconciler) and
 //!   install the DDL-ledger event triggers; the web-api pod's init container,
 //!   and the one-off master-DSN run the ledger install needs.
+//! - `migrate-web` — upgrade the web schema using `ERWEB_DATABASE_URL` and
+//!   its existing Drizzle journal.
 //! - `migrate-tenants [--timeout-secs N]` — enqueue one `lake_migrate` job per
 //!   active org, wait for the dispatcher to run them, print the per-tenant
 //!   report, exit non-zero if any tenant is breaking, errored or timed out;
@@ -94,6 +96,24 @@ async fn async_main(args: Vec<String>) -> Result<(), Box<dyn std::error::Error>>
     }
     match args.get(1).map(String::as_str) {
         Some("migrate") => return migrate(&args[2..]).await,
+        Some("migrate-web") => {
+            if args.len() != 2 {
+                return Err("migrate-web takes no arguments".into());
+            }
+            let dsn = std::env::var("ERWEB_DATABASE_URL")
+                .map_err(|_| "ERWEB_DATABASE_URL is required for migrate-web")?;
+            let mut client = er_server::pg::connect(&dsn).await?;
+            let applied = er_server::web_migrate::migrate(&mut client).await?;
+            tracing::info!(applied, "erweb migrations applied");
+            return Ok(());
+        }
+        Some("public-pricing") => {
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&er_server::pricing::published_reference())?
+            );
+            return Ok(());
+        }
         Some("contact") => return er_server::contact::operator_command(&args[2..]).await,
         Some("migrate-tenants") => return migrate_tenants(&args[2..]).await,
         Some("cost-roll") => {
@@ -172,6 +192,7 @@ async fn async_main(args: Vec<String>) -> Result<(), Box<dyn std::error::Error>>
             insecure_cookies: std::env::var("ERWEB_INSECURE_COOKIES").as_deref() == Ok("1"),
             tours: enabled == "1" || enabled.trim().eq_ignore_ascii_case("true"),
             fixture_tours: std::env::var("ERWEB_TEST_FIXTURES").as_deref() == Ok("1"),
+            contact_intake: std::env::var("ERWEB_CONTACT_INTAKE_ENABLED").as_deref() == Ok("1"),
         };
         let app = er_server::browser_api::app(state.clone(), std::path::Path::new(&dir), config)?;
         let browser = tokio::net::TcpListener::bind(&addr).await?;

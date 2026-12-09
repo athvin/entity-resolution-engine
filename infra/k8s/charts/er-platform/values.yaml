@@ -171,23 +171,22 @@ costRoll:
 # `web-api-blue`, so the first upgrade after this lands deletes the old object
 # and creates the new one. Every upgrade after that can be a cutover.
 #
-# PER-COLOUR DIGESTS are the point of the nested `api`/`web` blocks: a deploy
-# pins the NEW image into the inactive colour while the live colour keeps the
-# digest it is already serving. One shared `images.api` would re-render both
-# Deployments on every upgrade and restart the colour taking traffic, which is
-# the outage this exists to remove. Empty falls back to `images.*`, which is
-# what keeps the single-colour default working.
+# CI stages the inactive colour from this chart and freezes the live colour
+# from the installed release. During cutover both manifests are frozen while
+# selectors change. Local installs render both colours from these values.
 color:
   active: blue
   # Enable the customer listener separately on each colour so staging it
   # does not restart the pod serving the previous release.
   blue:
+    frozenManifest: ""
     customerApi: false
     browserApp: false
     replicas: 1
     api: { tag: "", digest: "" }
     web: { tag: "", digest: "" }
   green:
+    frozenManifest: ""
     customerApi: false
     browserApp: false
     replicas: 0
@@ -346,12 +345,14 @@ tenantMigrate:
     enabled: true
     schedule: "17 4 * * *"
 
+webSchema:
+  # The Rust browser service and Next.js share this schema during cutover.
+  enabled: true
+
 web:
   demoInviteRoleArn: ""
   contactIntakeEnabled: false
-  # `enabled: false` (the kind profile) drops the er-web container, its
-  # Service and the drizzle hook: the kind probe exercises the orchestration
-  # stack, and building the web image for a throwaway cluster buys nothing.
+  # `enabled: false` drops the er-web container and its Service.
   enabled: true
   replicas: 1
   # ERWEB_PUBLIC_BASE_URL — the app's absolute origin, no trailing slash (#1397).

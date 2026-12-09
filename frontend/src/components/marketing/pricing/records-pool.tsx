@@ -1,7 +1,8 @@
 import type { CSSProperties } from "react";
 
-import { formatRecords, tierFor } from "@/lib/pricing/calculator";
+import { formatRecords, type Calculation } from "@/lib/pricing/calculator";
 import { PRICING_CONFIG as CONFIG } from "@/lib/pricing/config";
+import reference from "@/lib/pricing/reference.json";
 
 import { ScenePlayback } from "../scene/scene-playback";
 import { rulerPosition } from "./ruler";
@@ -33,7 +34,8 @@ export { rulerPosition };
  * with the calculator.
  */
 export function RecordsPool() {
-  const tier = tierFor(POOL_TOTAL);
+  const quote = reference.defaultQuote as Calculation;
+  const tier = quote.status === "priced" ? quote.tier : null;
   let offset = 0;
   return (
     <figure className="pool" data-testid="records-pool">

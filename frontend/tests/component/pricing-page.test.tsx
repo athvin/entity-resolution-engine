@@ -1,21 +1,63 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, within } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
 
 import PricingPage from "@/app/(marketing)/pricing/page";
 import { MarketingNav } from "@/components/marketing/marketing-nav";
+import reference from "@/lib/pricing/reference.json";
+import { pricingFixture } from "../pricing-estimate-fixture";
 
 vi.mock("next/navigation", () => ({
   usePathname: () => "/pricing",
   useRouter: () => ({ prefetch: () => undefined }),
 }));
 
-/**
- * The /pricing route renders, and the main navigation leads to it.
- *
- * The figures themselves are pinned in tests/unit/pricing.test.ts against the
- * pure module; this file checks only that the page wires them up: one input
- * drives the result, validation shows inline, and the locked support state.
- */
+const savingsExamples: Record<string, object> = {
+  "750000/monthly/25": {
+    ...reference.defaultSavings,
+    netCents: 7_460_000,
+    paybackTenths: 9,
+    roiPct: 1381,
+  },
+  "750000/monthly/50": {
+    ...reference.defaultSavings,
+    duplicateCostCents: 20_000_000,
+    hoursRecovered: 3328,
+    netCents: 15_460_000,
+    paybackTenths: 5,
+    recoveredCents: 16_000_000,
+    roiPct: 2863,
+    timeLostCents: 50_000_000,
+  },
+  "4000000/yearly/25": {
+    ...reference.defaultSavings,
+    duplicateRecords: 400_000,
+    netCents: null,
+    paybackTenths: null,
+    resolvedRecords: 320_000,
+    roiPct: null,
+  },
+};
+
+beforeEach(() => {
+  vi.spyOn(globalThis, "fetch").mockImplementation((_url, options) => {
+    if (typeof options?.body !== "string") throw new Error("expected pricing request JSON");
+    const request: unknown = JSON.parse(options.body);
+    const { quote, savings } = request as {
+      quote?: { records: number; term: string };
+      savings?: { users: number };
+    };
+    const key =
+      quote && savings ? `${String(quote.records)}/${quote.term}/${String(savings.users)}` : "";
+    return Promise.resolve(
+      Response.json({ ...pricingFixture(request), savings: savingsExamples[key] ?? null }),
+    );
+  });
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
 describe("the /pricing page", () => {
   it("renders the heading and the calculator, defaulting to Professional yearly", () => {
     render(<PricingPage />);
@@ -46,32 +88,34 @@ describe("the /pricing page", () => {
     ).toBeTruthy();
   });
 
-  it("prices a count at or under 200 records as Free, and 201 as Standard", () => {
+  it("prices a count at or under 200 records as Free, and 201 as Standard", async () => {
     render(<PricingPage />);
     const input = screen.getByTestId("pricing-records");
     fireEvent.change(input, { target: { value: "150" } });
-    expect(screen.getByTestId("pricing-free")).toHaveTextContent("Up to 200 records at no cost");
+    expect(await screen.findByTestId("pricing-free")).toHaveTextContent(
+      "Up to 200 records at no cost",
+    );
     expect(within(screen.getByTestId("pricing-free")).getByRole("link")).toHaveAttribute(
       "href",
       "/login?intent=signup",
     );
     fireEvent.change(input, { target: { value: "201" } });
     expect(screen.queryByTestId("pricing-free")).toBeNull();
-    expect(screen.getByTestId("pricing-tier")).toHaveTextContent("Standard");
+    expect(await screen.findByTestId("pricing-tier")).toHaveTextContent("Standard");
   });
 
-  it("re-prices as the record count changes, and flags bad input inline", () => {
+  it("re-prices as the record count changes, and flags bad input inline", async () => {
     render(<PricingPage />);
     const input = screen.getByTestId("pricing-records");
     fireEvent.change(input, { target: { value: "250,000" } });
-    expect(screen.getByTestId("pricing-tier")).toHaveTextContent("Standard");
+    expect(await screen.findByTestId("pricing-tier")).toHaveTextContent("Standard");
 
     fireEvent.change(input, { target: { value: "-3" } });
     expect(input).toHaveAttribute("aria-invalid", "true");
     expect(screen.getByTestId("pricing-records-error")).toHaveTextContent("negative");
 
     fireEvent.change(input, { target: { value: "30,000,000" } });
-    expect(screen.getByTestId("pricing-contact")).toHaveTextContent("Contact sales");
+    expect(await screen.findByTestId("pricing-contact")).toHaveTextContent("Contact sales");
   });
 
   it("locks support as included on multi-year terms", () => {
@@ -92,20 +136,20 @@ describe("the /pricing page", () => {
 });
 
 describe("the savings calculator", () => {
-  it("nets the value recovered against the price selected above", () => {
+  it("nets the value recovered against the price selected above", async () => {
     render(<PricingPage />);
     const savings = screen.getByTestId("savings-calculator");
     expect(within(savings).getByTestId("savings-recovered")).toHaveTextContent("$80,000");
     expect(within(savings).getByTestId("savings-net")).toHaveTextContent("$75,500");
 
     fireEvent.click(screen.getByRole("radio", { name: "Monthly" }));
-    expect(within(savings).getByTestId("savings-net")).not.toHaveTextContent("$75,500");
+    expect(await within(savings).findByTestId("savings-net")).toHaveTextContent("$74,600");
 
     fireEvent.change(within(savings).getByTestId("savings-users"), { target: { value: "50" } });
-    expect(within(savings).getByTestId("savings-recovered")).toHaveTextContent("$160,000");
+    expect(await within(savings).findByTestId("savings-recovered")).toHaveTextContent("$160,000");
   });
 
-  it("flags a bad entry inline and drops the net when the price is a quote", () => {
+  it("flags a bad entry inline and drops the net when the price is a quote", async () => {
     render(<PricingPage />);
     const savings = screen.getByTestId("savings-calculator");
     const users = within(savings).getByTestId("savings-users");
@@ -115,7 +159,7 @@ describe("the savings calculator", () => {
     fireEvent.change(users, { target: { value: "25" } });
 
     fireEvent.change(screen.getByTestId("pricing-records"), { target: { value: "4,000,000" } });
-    expect(within(savings).getByTestId("savings-net")).toHaveTextContent("—");
+    expect(await within(savings).findByTestId("savings-net")).toHaveTextContent("—");
     expect(within(savings).getByTestId("savings-recovered")).toHaveTextContent("$80,000");
   });
 });

@@ -10,11 +10,11 @@
 # nothing to cut over FROM and the deploy takes the simple path.
 #
 # Inputs (env): CI_NAMESPACE.
-# Outputs ($GITHUB_OUTPUT): first, live, target, live_api, live_web.
+# Outputs ($GITHUB_OUTPUT): first, live, target, live_manifest, live_customer, live_browser.
 set -euo pipefail
 
-live="$(kubectl -n "$CI_NAMESPACE" get svc er-web \
-	-o jsonpath='{.spec.selector.er\.dupezero\.com/color}' 2>/dev/null || true)"
+live="$(kubectl -n "$CI_NAMESPACE" get svc er-web --ignore-not-found \
+	-o jsonpath='{.spec.selector.er\.dupezero\.com/color}')"
 if [ -z "$live" ]; then
 	echo "no live colour (first install) — deploying blue directly"
 	echo "first=true" >> "$GITHUB_OUTPUT"
@@ -30,13 +30,13 @@ green) target=blue ;;
 	exit 1
 	;;
 esac
-# The digests the LIVE colour is already serving, so the upgrade that deploys
-# the target does not re-render the live Deployment and restart the pod taking
-# traffic. `image: reg/repo@sha256:…` -> the digest only.
-live_api="$(kubectl -n "$CI_NAMESPACE" get deploy "web-api-$live" \
-	-o jsonpath='{.spec.template.spec.containers[?(@.name=="er-server")].image}' | sed 's/.*@//')"
-live_web="$(kubectl -n "$CI_NAMESPACE" get deploy "web-api-$live" \
-	-o jsonpath='{.spec.template.spec.containers[?(@.name=="er-web")].image}' | sed 's/.*@//')"
+# Helm compares the new render with its stored manifest. Reuse the whole
+# Deployment so candidate env, resource and pod-template changes stay inactive.
+live_manifest="$(mktemp "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/er-live-colour.XXXXXXXX")"
+if ! python3 scripts/ci/deploy_freeze.py "$CI_NAMESPACE" "$live" "$live_manifest"; then
+	rm -f "$live_manifest"
+	exit 1
+fi
 # Staging the listener changes the inactive colour only. Preserve the live
 # pod's current spec until that colour receives the new release in turn.
 live_customer_port="$(kubectl -n "$CI_NAMESPACE" get deploy "web-api-$live" \
@@ -48,13 +48,11 @@ live_browser_port="$(kubectl -n "$CI_NAMESPACE" get deploy "web-api-$live" \
 live_browser=false
 if [ "$live_browser_port" = 8002 ]; then live_browser=true; fi
 echo "live=$live target=$target"
-echo "live api=$live_api web=$live_web"
 {
 	echo "first=false"
 	echo "live=$live"
 	echo "target=$target"
-	echo "live_api=$live_api"
-	echo "live_web=$live_web"
+	echo "live_manifest=$live_manifest"
 	echo "live_customer=$live_customer"
 	echo "live_browser=$live_browser"
 } >> "$GITHUB_OUTPUT"
