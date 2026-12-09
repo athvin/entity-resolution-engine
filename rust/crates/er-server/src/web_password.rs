@@ -126,7 +126,7 @@ async fn hash_password(password: String) -> Result<String, Refusal> {
 
 // Serialize credential checks that can issue or invalidate a session for this
 // account. Hashing runs before the transaction takes this lock.
-async fn lock_account(tx: &Transaction<'_>, user_id: &str) -> Result<(), Refusal> {
+pub(super) async fn lock_account(tx: &Transaction<'_>, user_id: &str) -> Result<(), Refusal> {
     tx.query_one(
         "SELECT pg_advisory_xact_lock(hashtext('erweb.password'), hashtext($1))",
         &[&user_id],

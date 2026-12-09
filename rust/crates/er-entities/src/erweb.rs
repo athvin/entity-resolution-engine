@@ -52,6 +52,84 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
         }
     }
 }
+pub mod identities {
+
+    pub mod delete {
+        //! @generated query functions for this entity + operation.
+        /// Remove the selected method after checking the account under its credential lock.
+        pub async fn remove(
+            client: &impl ::tokio_postgres::GenericClient,
+            user_id: &str,
+            identity_id: &str,
+        ) -> ::std::result::Result<u64, ::tokio_postgres::Error> {
+            const SQL: &str = "DELETE FROM erweb.identities WHERE user_id = $1 AND id = $2
+";
+            let __span = ::er_span::sql_span(
+                ::er_span::Store::Control,
+                "identities",
+                "delete",
+                "remove",
+                "identities",
+                SQL,
+            );
+            let __result =
+                ::er_span::instrument(&__span, client.execute(SQL, &[&user_id, &identity_id]))
+                    .await;
+            let __entered = __span.enter();
+            let __n = ::er_span::check(&__span, __result)?;
+            ::er_span::rows(&__span, __n);
+            Ok(__n)
+        }
+    }
+
+    pub mod read {
+        //! @generated query functions for this entity + operation.
+        /// List an account's linked methods in the order they were added.
+        #[derive(Debug, Clone, PartialEq, ::serde::Serialize)]
+        pub struct ForUserRow {
+            pub id: String,
+            pub provider: String,
+            pub email_at_link: String,
+            pub created_at: ::chrono::DateTime<::chrono::Utc>,
+            pub last_login_at: Option<::chrono::DateTime<::chrono::Utc>>,
+        }
+
+        pub async fn for_user(
+            client: &impl ::tokio_postgres::GenericClient,
+            user_id: &str,
+        ) -> ::std::result::Result<Vec<ForUserRow>, ::tokio_postgres::Error> {
+            const SQL: &str = "SELECT id, provider, email_at_link, created_at, last_login_at
+FROM erweb.identities WHERE user_id = $1
+ORDER BY created_at, id
+";
+            let __span = ::er_span::sql_span(
+                ::er_span::Store::Control,
+                "identities",
+                "read",
+                "for_user",
+                "identities",
+                SQL,
+            );
+            let __result = ::er_span::instrument(&__span, client.query(SQL, &[&user_id])).await;
+            let __entered = __span.enter();
+            let rows = ::er_span::check(&__span, __result)?;
+            ::er_span::rows(&__span, rows.len() as u64);
+            let decoded = rows
+                .iter()
+                .map(|row| {
+                    Ok(ForUserRow {
+                        id: row.try_get("id")?,
+                        provider: row.try_get("provider")?,
+                        email_at_link: row.try_get("email_at_link")?,
+                        created_at: row.try_get("created_at")?,
+                        last_login_at: row.try_get("last_login_at")?,
+                    })
+                })
+                .collect();
+            ::er_span::check(&__span, decoded)
+        }
+    }
+}
 pub mod org_ai_settings {
 
     pub mod read {
@@ -478,6 +556,7 @@ VALUES ($1, $2, $3, clock_timestamp() + interval '720 hours', clock_timestamp(),
             pub user_id: String,
             pub email: String,
             pub display_name: String,
+            pub has_password: bool,
             pub super_admin_source: Option<String>,
             pub super_admin: bool,
             pub acting_org: Option<String>,
@@ -490,7 +569,7 @@ VALUES ($1, $2, $3, clock_timestamp() + interval '720 hours', clock_timestamp(),
             token_hash: &str,
         ) -> ::std::result::Result<Vec<IdentityRow>, ::tokio_postgres::Error> {
             const SQL: &str = "WITH locked AS MATERIALIZED (
-    SELECT s.id, s.user_id, u.email, u.display_name,
+    SELECT s.id, s.user_id, u.email, u.display_name, u.password_hash IS NOT NULL AS has_password,
            CAST(u.super_admin_source AS text) AS super_admin_source,
            u.is_super_admin AND (u.super_admin_source IS DISTINCT FROM 'google_domain' OR s.absolute_expiry) AS super_admin,
            s.impersonating_org, CAST(s.impersonated_role AS text) AS impersonated_role,
@@ -500,7 +579,7 @@ VALUES ($1, $2, $3, clock_timestamp() + interval '720 hours', clock_timestamp(),
     WHERE s.token_hash = $1 AND u.disabled_at IS NULL
     FOR SHARE OF s, u
 )
-SELECT id AS session_id, user_id, email, display_name, super_admin_source, super_admin,
+SELECT id AS session_id, user_id, email, display_name, has_password, super_admin_source, super_admin,
        CASE WHEN impersonation_expires_at > clock_timestamp() THEN impersonating_org END AS acting_org,
        CASE WHEN impersonation_expires_at > clock_timestamp() THEN impersonated_role END AS acting_role,
        impersonation_expires_at AS acting_expires_at
@@ -526,6 +605,7 @@ FROM locked WHERE expires_at > clock_timestamp()
                         user_id: row.try_get("user_id")?,
                         email: row.try_get("email")?,
                         display_name: row.try_get("display_name")?,
+                        has_password: row.try_get("has_password")?,
                         super_admin_source: row.try_get("super_admin_source")?,
                         super_admin: row.try_get("super_admin")?,
                         acting_org: row.try_get("acting_org")?,

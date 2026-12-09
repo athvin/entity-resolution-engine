@@ -1,0 +1,8 @@
+kind: statement
+operation: delete
+mode: full
+description: "Remove the selected method after checking the account under its credential lock."
+params:
+  - { name: user_id, type: varchar }
+  - { name: identity_id, type: varchar }
+returns: none

@@ -1,0 +1,33 @@
+kind: entity
+version: 1
+name: identities
+relation: identities
+description: "Existing web table for sign-in methods linked to an account."
+key: [id]
+generate:
+  stores: [postgres]
+  languages: [rust]
+columns:
+  - name: id
+    type: varchar
+    nullable: false
+    description: "Identifier used when the account removes a linked sign-in method."
+  - name: user_id
+    type: varchar
+    nullable: false
+    description: "Account that owns this sign-in method."
+  - name: provider
+    type: varchar
+    nullable: false
+    description: "Registered sign-in provider."
+  - name: email_at_link
+    type: varchar
+    nullable: false
+    description: "Address displayed for this method when it was linked."
+  - name: created_at
+    type: timestamp
+    nullable: false
+    description: "When the user linked the provider."
+  - name: last_login_at
+    type: timestamp
+    description: "Most recent sign-in through this identity."

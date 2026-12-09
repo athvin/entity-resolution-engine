@@ -1,10 +1,13 @@
 import "server-only";
 import { and, eq, isNotNull, sql } from "drizzle-orm";
+import { NextResponse } from "next/server";
+import { z } from "zod";
 
 import { passwordWrite } from "@/lib/auth/password-write";
 import type { Identity } from "@/lib/auth/session";
 import { writeAudit } from "@/lib/bff/audit";
-import { BffFailure } from "@/lib/bff/proxy";
+import { ssoEnabled } from "@/lib/auth/sso-config";
+import { BffFailure, requireIdentity } from "@/lib/bff/proxy";
 import { db, schema } from "@/lib/db";
 
 /**
@@ -92,3 +95,18 @@ export async function unlinkIdentity(identity: Identity, identityId: string): Pr
     );
   });
 }
+
+/** The embedded fixture database has no Rust process connected to it. */
+export async function fixtureMethods(request: Request): Promise<NextResponse> {
+  const identity = await requireIdentity();
+  if (request.method === "GET") {
+    const methods = await listIdentities(identity.user.id);
+    return NextResponse.json({ ...methods, google_available: ssoEnabled("google") });
+  }
+  const parsed = unlinkSchema.safeParse(await request.json().catch(() => null));
+  if (!parsed.success) throw new BffFailure(422, "validation", "id is required");
+  await unlinkIdentity(identity, parsed.data.id);
+  return NextResponse.json({ unlinked: true });
+}
+
+const unlinkSchema = z.object({ id: z.string().min(1).max(64) });
