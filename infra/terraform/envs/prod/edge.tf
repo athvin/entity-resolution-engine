@@ -566,6 +566,11 @@ resource "aws_lb_listener_rule" "browser_api" {
       methods  = ["GET", "POST"]
       paths    = ["^/api/contact$"]
     }
+    site_analytics = {
+      priority = 28
+      methods  = ["POST"]
+      paths    = ["^/api/site-analytics$"]
+    }
     reads = {
       priority = 21
       methods  = ["GET", "HEAD"]
