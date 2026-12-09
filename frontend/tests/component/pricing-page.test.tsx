@@ -22,6 +22,8 @@ describe("the /pricing page", () => {
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(
       "Pricing that follows your records.",
     );
+    expect(screen.getByText(/online payments are not yet available/i)).toBeVisible();
+    expect(screen.getByTestId("pricing-selected")).toHaveTextContent("Estimated first payment");
     expect(screen.getByTestId("pricing-tier")).toHaveTextContent("Professional");
     expect(screen.getByTestId("pricing-selected")).toHaveTextContent("$4,500");
   });

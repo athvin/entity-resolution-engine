@@ -6,6 +6,8 @@ import { JoinCard } from "@/components/auth/join-card";
 import { joinableInvites } from "@/lib/auth/join";
 import { PENDING_IDENTITY_COOKIE, readPendingIdentity } from "@/lib/auth/pending-identity";
 import { selfServeSignupEnabled } from "@/lib/auth/signup-flags";
+import { invitationScreen } from "@/lib/bff/invitations";
+import { env } from "@/lib/env";
 
 export const metadata = {
   title: "Join a workspace",
@@ -23,6 +25,18 @@ export const metadata = {
  */
 export default async function JoinPage() {
   await connection();
+  if (!env().ERWEB_DATABASE_URL.startsWith("pglite:")) {
+    const state = await invitationScreen(false);
+    if ("redirect" in state) redirect(state.redirect);
+    return (
+      <JoinCard
+        email={state.email}
+        live={state.live}
+        expired={state.expired}
+        canFound={state.can_found}
+      />
+    );
+  }
   const identity = readPendingIdentity((await cookies()).get(PENDING_IDENTITY_COOKIE)?.value);
   if (!identity) redirect("/login?error=sso_state");
   const { live, expired } = await joinableInvites(identity);

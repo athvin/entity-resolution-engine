@@ -3,7 +3,10 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { bffFetch } from "@/lib/api/client";
+import type { components } from "@/lib/api/schema";
+import { workspaceApiPrefix } from "@/lib/api/workspace-prefix";
 import { parseConfig, type Thresholds } from "@/lib/domain/config";
+import { useDatasets } from "./datasets";
 import { queryKeys } from "./keys";
 
 export interface ConfigVersionRow {
@@ -46,7 +49,8 @@ export const configKey = (org: string, ds: string) => ["org", org, "ds", ds, "co
 export function useActiveConfig(org: string, ds: string) {
   return useQuery({
     queryKey: [...configKey(org, ds), "active"],
-    queryFn: () => bffFetch<ConfigVersionDetail>(`/api/orgs/${org}/datasets/${ds}/config`),
+    queryFn: () =>
+      bffFetch<ConfigVersionDetail>(`${workspaceApiPrefix}/orgs/${org}/datasets/${ds}/config`),
   });
 }
 
@@ -66,19 +70,10 @@ export function useActiveThresholds(org: string, ds: string): Thresholds | null 
   }
 }
 
-/**
- * The org's entity type, read from its active config. "person" until the config
- * loads, if it omits `entity_type`, or on a parse error — so person tenants and
- * the loading state render exactly as before.
- */
+/** The workspace switcher already has the entity type for each dataset. */
 export function useOrgEntityType(org: string, ds: string): "person" | "account" {
-  const { data } = useActiveConfig(org, ds);
-  if (!data?.yaml) return "person";
-  try {
-    return parseConfig(data.yaml).entityType;
-  } catch {
-    return "person";
-  }
+  const { data } = useDatasets(org);
+  return data?.find((dataset) => dataset.name === ds)?.entity_type ?? "person";
 }
 
 export function useConfigVersions(org: string, ds: string) {
@@ -112,6 +107,39 @@ export function useCreateDraft(org: string, ds: string) {
   });
 }
 
+export function useSaveSourceDraft(org: string, ds: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (source: components["schemas"]["SourceDraftIn"]) =>
+      bffFetch<components["schemas"]["ConfigDraftCreated"]>(
+        `${workspaceApiPrefix}/orgs/${org}/datasets/${ds}/sources/drafts`,
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(source),
+        },
+      ),
+    onSettled: () => void queryClient.invalidateQueries({ queryKey: configKey(org, ds) }),
+  });
+}
+
+export function useActivateSource(org: string, ds: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ key, body }: { key: string; body: FormData }) =>
+      bffFetch<components["schemas"]["SourceActivationReceipt"]>(
+        `${workspaceApiPrefix}/orgs/${org}/datasets/${ds}/sources/activations`,
+        { method: "POST", headers: { "idempotency-key": key }, body },
+      ),
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey: configKey(org, ds) });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.dataset(org, ds) });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.jobs(org, ds) });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.sources(org, ds) });
+    },
+  });
+}
+
 export function usePublish(org: string, ds: string) {
   const queryClient = useQueryClient();
   return useMutation({
@@ -124,6 +152,7 @@ export function usePublish(org: string, ds: string) {
       ),
     onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: configKey(org, ds) });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.dataset(org, ds) });
       void queryClient.invalidateQueries({ queryKey: queryKeys.jobs(org, ds) });
       void queryClient.invalidateQueries({ queryKey: queryKeys.sources(org, ds) });
     },

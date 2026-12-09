@@ -1,0 +1,7 @@
+kind: statement
+operation: delete
+mode: full
+description: "Revoke the caller's opaque session token, including when the account is disabled."
+params:
+  - { name: token_hash, type: varchar }
+returns: none

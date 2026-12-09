@@ -1,0 +1,33 @@
+kind: entity
+version: 1
+name: password_resets
+relation: password_resets
+description: "Existing web password recovery requests and their single-use credentials."
+key: [id]
+generate:
+  stores: [postgres]
+  languages: [rust]
+columns:
+  - name: id
+    type: varchar
+    nullable: false
+    description: "Stable recovery request identifier."
+  - name: user_id
+    type: varchar
+    nullable: false
+    description: "Account that requested a password reset."
+  - name: token_hash
+    type: varchar
+    nullable: false
+    description: "Hex SHA-256 digest of the random link credential."
+  - name: created_at
+    type: timestamp
+    nullable: false
+    description: "Instant the request was recorded."
+  - name: expires_at
+    type: timestamp
+    nullable: false
+    description: "Instant after which the credential is invalid."
+  - name: used_at
+    type: timestamp
+    description: "Instant the credential was consumed."

@@ -5,7 +5,7 @@ import { ulid } from "ulidx";
 import { db, schema, type Db } from "@/lib/db";
 import { currentRequestContext } from "@/lib/telemetry/context";
 import { traceIdOf } from "@/lib/telemetry/traceparent";
-import type { GoogleClaims } from "./google-sso";
+import type { ProviderClaims } from "./sso-providers";
 
 /**
  * The staff rule (#1401): a dupezero.com Google Workspace account is a super
@@ -18,7 +18,13 @@ import type { GoogleClaims } from "./google-sso";
  *   `hd`) or a consumer Google account registered on an @dupezero.com address
  *   can never pass;
  * - the email's domain is the staff domain too, exactly — not a subdomain;
- * - the email is verified.
+ * - the email is verified;
+ * - and the sign-in is Google's (#1843). `hd` is Google's claim, and no other
+ *   registry entry can grant staff however its mapper fills the claims — the
+ *   protocol layer sets `provider` from the route's entry, never the mapper.
+ *   So a `google_domain` super admin who signs in through another provider
+ *   does not pass, and the re-check below revokes the grant as it would for
+ *   a leaver; the next Google sign-in restores it.
  *
  * And because Google does not tell us when someone leaves:
  *
@@ -34,11 +40,15 @@ import type { GoogleClaims } from "./google-sso";
 /** A staff session's whole life, from creation; it never slides. */
 export const STAFF_SESSION_MS = 12 * 60 * 60 * 1000;
 
-/** What the staff test reads from a Google sign-in. */
-export type StaffClaims = Pick<GoogleClaims, "email" | "hd" | "emailVerified">;
+/** The one provider whose accounts can be staff. */
+export const STAFF_PROVIDER = "google";
 
-/** The staff test: `hd`, the email's domain, and `email_verified` — all three. */
+/** What the staff test reads from a sign-in. */
+export type StaffClaims = Pick<ProviderClaims, "provider" | "email" | "hd" | "emailVerified">;
+
+/** The staff test: Google, `hd`, the email's domain, and `email_verified` — all four. */
 export function isStaffAccount(claims: StaffClaims, staffDomain: string): boolean {
+  if (claims.provider !== STAFF_PROVIDER) return false;
   if (!claims.emailVerified || staffDomain === "") return false;
   const at = claims.email.lastIndexOf("@");
   // No "@", or nothing before it, is not an address — and certainly not staff.
@@ -70,7 +80,7 @@ async function auditStaff(
  * one transaction. Returns the new user's id, or null when an account already
  * has the address — which is never attached to (the account-takeover vector).
  */
-export async function createStaffUser(claims: GoogleClaims): Promise<string | null> {
+export async function createStaffUser(claims: ProviderClaims): Promise<string | null> {
   const database = await db();
   return database.transaction(async (tx) => {
     const existing = await tx
@@ -91,8 +101,8 @@ export async function createStaffUser(claims: GoogleClaims): Promise<string | nu
     await tx.insert(schema.identities).values({
       id: ulid().toLowerCase(),
       userId,
-      provider: "google",
-      subject: claims.sub,
+      provider: claims.provider,
+      subject: claims.subject,
       emailAtLink: claims.email,
       hdAtLink: claims.hd,
       lastLoginAt: new Date(),
@@ -110,7 +120,7 @@ export interface StaffStanding {
 }
 
 /**
- * Re-run the staff test for a returning Google sign-in (#1401 step 3), before
+ * Re-run the staff test for a returning sign-in (#1401 step 3), before
  * the session is created, and apply what it says:
  *
  * - a `google_domain` grant that no longer passes is revoked, and every
@@ -127,7 +137,7 @@ export async function recheckStaff(
     readonly superAdminSource: "manual" | "google_domain" | null;
     readonly passwordHash: string | null;
   },
-  claims: GoogleClaims,
+  claims: StaffClaims,
   staffDomain: string,
 ): Promise<StaffStanding> {
   const passes = isStaffAccount(claims, staffDomain);

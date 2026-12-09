@@ -1,0 +1,15 @@
+kind: statement
+operation: create
+mode: partial  # The PostgreSQL INSERT binds named parameters in VALUES.
+description: "Record the verified session and actor in the transaction changing web account state."
+params:
+  - { name: id, type: varchar }
+  - { name: user_id, type: varchar }
+  - { name: acting_org, type: varchar, nullable: true }
+  - { name: acting_role, type: varchar }
+  - { name: impersonating, type: boolean }
+  - { name: action, type: varchar }
+  - { name: detail, type: json }
+  - { name: trace_id, type: varchar, nullable: true }
+  - { name: session_id, type: varchar, nullable: true }
+returns: none

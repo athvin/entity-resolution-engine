@@ -128,9 +128,10 @@ async fn a_tenant_admin_configures_its_own_dataset() {
         account_env_extra: serde_json::Map::new(),
         engine_seed_dir: None,
     };
-    let router =
-        app(AppState::with_pg("op-secret".to_string(), dsn.clone())
-            .with_provision(Ok(Some(profile))));
+    let state =
+        AppState::with_pg("op-secret".to_string(), dsn.clone()).with_provision(Ok(Some(profile)));
+    let customer = er_server::customer_api::app(state.clone());
+    let router = app(state);
 
     // --- Setup: a BYO org (active at once) and its keys ---------------------
     let default_path = root.join("default.yaml");
@@ -139,7 +140,7 @@ async fn a_tenant_admin_configures_its_own_dataset() {
         "POST",
         "/v1/orgs",
         "op-secret",
-        Some(json!({ "name": "acme", "config_path": default_path.to_string_lossy() })),
+        Some(json!({ "name": "acme", "config_path": default_path.to_string_lossy(), "drop_root": root.join("drop") })),
     )
     .await;
     assert_eq!(status, StatusCode::CREATED, "{created}");
@@ -658,5 +659,436 @@ async fn a_tenant_admin_configures_its_own_dataset() {
         "an inactive draft stays a draft: {v2}"
     );
 
+    check_source_drafts(&router, &customer, &client, &admin, &viewer).await;
     let _ = std::fs::remove_dir_all(&root);
+}
+
+async fn check_source_drafts(
+    router: &axum::Router,
+    customer: &axum::Router,
+    db: &tokio_postgres::Client,
+    admin: &str,
+    viewer: &str,
+) {
+    let base = "/v1/orgs/acme/datasets/default";
+    let path = format!("{base}/source-drafts");
+    let config = format!("{base}/config");
+    let (status, active) = call(router, "GET", &config, admin, None).await;
+    assert_eq!(status, StatusCode::OK, "{active}");
+    let (status, sources) = call(customer, "GET", &format!("{base}/sources"), viewer, None).await;
+    assert_eq!(status, StatusCode::OK, "{sources}");
+    assert_eq!(sources["config_version"], active["version"]);
+    let yaml: serde_norway::Value =
+        serde_norway::from_str(active["yaml"].as_str().unwrap()).unwrap();
+    let declared = yaml["sources"].as_mapping().unwrap();
+    let expected: Vec<_> = declared
+        .iter()
+        .map(|(name, spec)| {
+            json!({
+                "name": name.as_str().unwrap(), "priority_rank": spec["priority_rank"].as_i64()
+            })
+        })
+        .collect();
+    assert_eq!(sources["sources"], json!(expected));
+    let first_free = (1..=expected.len() + 1)
+        .find(|rank| expected.iter().all(|s| s["priority_rank"] != *rank))
+        .unwrap();
+    assert_eq!(sources["next_priority_rank"], first_free);
+    assert_eq!(
+        call(
+            customer,
+            "GET",
+            "/v1/orgs/other/datasets/default/sources",
+            viewer,
+            None
+        )
+        .await
+        .0,
+        StatusCode::NOT_FOUND
+    );
+    let mappings: Vec<_> = er_config::canonical_attributes(er_config::EntityType::Person)
+        .iter()
+        .rev()
+        .map(|a| json!({"attribute":a,"column":format!("CSV {a}")}))
+        .collect();
+    let mut edit = json!({"base_version":active["version"],"name":"new_feed","priority_rank":99,
+        "record_id_column":"row_id","updated_at_column":"change_time","date_format":"%Y-%m-%d","mappings":mappings});
+    let count_jobs = || async {
+        db.query_one("SELECT count(*) FROM public.jobs", &[])
+            .await
+            .unwrap()
+            .get::<_, i64>(0)
+    };
+    let jobs = count_jobs().await;
+    assert_eq!(
+        call(customer, "POST", &path, viewer, Some(edit.clone()))
+            .await
+            .0,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        call(
+            customer,
+            "POST",
+            "/v1/orgs/other/datasets/default/source-drafts",
+            admin,
+            Some(edit.clone())
+        )
+        .await
+        .0,
+        StatusCode::NOT_FOUND
+    );
+    let (one, two) = tokio::join!(
+        call(customer, "POST", &path, admin, Some(edit.clone())),
+        call(router, "POST", &path, admin, Some(edit.clone()))
+    );
+    let mut statuses = [one.0.as_u16(), two.0.as_u16()];
+    statuses.sort_unstable();
+    assert_eq!(statuses, [200, 201], "{one:?} {two:?}");
+    assert_eq!(one.1, two.1);
+    let saved = one.1;
+    assert_eq!(saved["state"], "draft");
+    let (status, detail) = call(
+        customer,
+        "GET",
+        &format!("{base}/config/versions/{}", saved["version"]),
+        admin,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{detail}");
+    let parsed = er_config::load_config_str(detail["yaml"].as_str().unwrap()).unwrap();
+    assert!(
+        parsed.sources["new_feed"]
+            .columns
+            .keys()
+            .map(String::as_str)
+            .eq(
+                er_config::canonical_attributes(er_config::EntityType::Person)
+                    .iter()
+                    .rev()
+                    .copied()
+            )
+    );
+    assert_eq!(call(router, "GET", &config, admin, None).await.1, active);
+    assert_eq!(count_jobs().await, jobs);
+    let mut invalid = edit.clone();
+    invalid["mappings"][0] = invalid["mappings"][1].clone();
+    assert_eq!(
+        call(customer, "POST", &path, admin, Some(invalid)).await.0,
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+    let mut collision = edit.clone();
+    collision["priority_rank"] = json!(
+        parsed
+            .sources
+            .values()
+            .map(|s| s.priority_rank)
+            .min()
+            .unwrap()
+    );
+    assert_eq!(
+        call(customer, "POST", &path, admin, Some(collision))
+            .await
+            .0,
+        StatusCode::CONFLICT
+    );
+    let (current, _) = draft_and_publish(router, admin, base, YAML).await;
+    let mut stale = edit.clone();
+    stale["name"] = json!("another_feed");
+    assert_eq!(
+        call(customer, "POST", &path, admin, Some(stale)).await.0,
+        StatusCode::CONFLICT
+    );
+    let retry = call(customer, "POST", &path, admin, Some(edit.clone())).await;
+    assert_eq!(retry, (StatusCode::OK, saved));
+    assert_eq!(
+        call(router, "GET", &config, admin, None).await.1["version"],
+        current
+    );
+    edit["base_version"] = json!(current);
+    check_activation(router, customer, db, admin, viewer, &edit, base).await;
+}
+
+async fn activate(
+    router: &axum::Router,
+    uri: &str,
+    key: &str,
+    retry: &str,
+    review: &Value,
+    csv: &str,
+    file_first: bool,
+) -> (StatusCode, Value) {
+    let file = format!(
+        "--activation\r\nContent-Disposition: form-data; name=\"file\"; filename=\"sample.csv\"\r\n\r\n{csv}\r\n"
+    );
+    let review = format!(
+        "--activation\r\nContent-Disposition: form-data; name=\"review\"\r\n\r\n{review}\r\n"
+    );
+    let body = if file_first {
+        format!("{file}{review}")
+    } else {
+        format!("{review}{file}")
+    };
+    let response = router
+        .clone()
+        .oneshot(
+            Request::post(uri)
+                .header(header::AUTHORIZATION, format!("Bearer {key}"))
+                .header("Idempotency-Key", retry)
+                .header(
+                    header::CONTENT_TYPE,
+                    "multipart/form-data; boundary=activation",
+                )
+                .body(Body::from(format!("{body}--activation--\r\n")))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let status = response.status();
+    let bytes = axum::body::to_bytes(response.into_body(), 1 << 20)
+        .await
+        .unwrap();
+    (
+        status,
+        serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+    )
+}
+
+async fn check_activation(
+    router: &axum::Router,
+    customer: &axum::Router,
+    db: &tokio_postgres::Client,
+    admin: &str,
+    viewer: &str,
+    edit: &Value,
+    base: &str,
+) {
+    let uri = format!("{base}/source-activations");
+    let count = || async {
+        db.query_one("SELECT count(*) FROM public.jobs", &[])
+            .await
+            .unwrap()
+            .get::<_, i64>(0)
+    };
+    let before = count().await;
+    assert_eq!(
+        activate(router, &uri, admin, "test", edit, "bad\n1\n", false)
+            .await
+            .0,
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+    assert_eq!(count().await, before);
+    let map = edit["mappings"].as_array().unwrap();
+    let mut columns = vec!["row_id", "change_time"];
+    columns.extend(map.iter().map(|m| m["column"].as_str().unwrap()));
+    let mut data = vec!["r1", "2026-12-01"];
+    data.extend(map.iter().map(|_| "x"));
+    let csv = format!("{}\n{}\n", columns.join(","), data.join(","));
+    assert_eq!(
+        activate(customer, &uri, viewer, "viewer", edit, &csv, false)
+            .await
+            .0,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        activate(
+            customer,
+            &uri.replace("/acme/", "/other/"),
+            admin,
+            "other",
+            edit,
+            &csv,
+            false
+        )
+        .await
+        .0,
+        StatusCode::NOT_FOUND
+    );
+    pg::set_record_allowance(db, "acme", Some(0), Some("free"))
+        .await
+        .unwrap();
+    assert_eq!(
+        activate(customer, &uri, admin, "test", edit, &csv, false)
+            .await
+            .0,
+        StatusCode::PAYMENT_REQUIRED
+    );
+    pg::set_record_allowance(db, "acme", None, None)
+        .await
+        .unwrap();
+    assert_eq!(count().await, before);
+    for refused in [
+        format!("{csv}{}\n", data.join(",")),
+        csv.replace("r1,", " ,"),
+        format!(
+            "{},unused,unused\n{},a,b\n",
+            columns.join(","),
+            data.join(",")
+        ),
+    ] {
+        assert_eq!(
+            activate(customer, &uri, admin, "test", edit, &refused, false)
+                .await
+                .0,
+            StatusCode::UNPROCESSABLE_ENTITY
+        );
+    }
+    assert_eq!(
+        count().await,
+        before,
+        "rejected reviews must schedule no work"
+    );
+    let (first, retry) = tokio::join!(
+        activate(router, &uri, admin, "test", edit, &csv, true),
+        activate(customer, &uri, admin, "test", edit, &csv, false)
+    );
+    assert_eq!(first.0, StatusCode::ACCEPTED, "{first:?}");
+    assert_eq!(retry, first);
+    assert_eq!(count().await, before + 3);
+    for job in ["train_job_id", "rebuild_job_id", "sample_job_id"] {
+        assert!(first.1[job].is_string(), "{job}");
+    }
+    let (read, receipt) = call(
+        customer,
+        "GET",
+        &format!("{uri}/{}", first.1["id"].as_str().unwrap()),
+        viewer,
+        None,
+    )
+    .await;
+    assert_eq!(read, StatusCode::OK);
+    assert_eq!(receipt, first.1);
+    let (status, sources) = call(customer, "GET", &format!("{base}/sources"), admin, None).await;
+    assert_eq!(status, StatusCode::OK);
+    let listed = sources["sources"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|source| source["name"] == receipt["source"])
+        .unwrap();
+    assert_eq!(listed["last_activation_id"], receipt["id"]);
+    assert_eq!(
+        activate(
+            customer,
+            &uri,
+            admin,
+            "test",
+            edit,
+            &csv.replace("r1,", "r2,"),
+            true
+        )
+        .await
+        .0,
+        StatusCode::CONFLICT
+    );
+    assert_eq!(
+        activate(customer, &uri, admin, "new-key", edit, &csv, true)
+            .await
+            .0,
+        StatusCode::CONFLICT
+    );
+    assert_eq!(count().await, before + 3);
+    let receipt_id = receipt["id"].as_str().unwrap();
+    assert_eq!(
+        call(
+            customer,
+            "GET",
+            &format!("{base}/source-activations/{receipt_id}").replace("/acme/", "/other/"),
+            viewer,
+            None
+        )
+        .await
+        .0,
+        StatusCode::NOT_FOUND
+    );
+    check_activation_order(router, db, admin, base, &receipt).await;
+}
+
+/// A later settings change must wait even when the earlier rebuild is sleeping
+/// on backoff. Every attempt of the earlier sample reads its accepted version.
+async fn check_activation_order(
+    router: &axum::Router,
+    db: &tokio_postgres::Client,
+    admin: &str,
+    base: &str,
+    receipt: &Value,
+) {
+    let earlier = receipt["config_version"].as_i64().unwrap();
+    let active = call(
+        router,
+        "GET",
+        &format!("{base}/config/versions/{earlier}"),
+        admin,
+        None,
+    )
+    .await
+    .1;
+    let yaml = active["yaml"].as_str().unwrap();
+    let replacement = yaml.replace("auto_merge: 0.95", "auto_merge: 0.96");
+    assert_ne!(yaml, replacement);
+    assert_eq!(
+        er_config::load_config_str(yaml).unwrap().sources,
+        er_config::load_config_str(&replacement).unwrap().sources
+    );
+    let (_, later) = draft_and_publish(router, admin, base, &replacement).await;
+    let after = later["jobs_enqueued"]
+        .as_array()
+        .unwrap()
+        .last()
+        .unwrap()
+        .as_str()
+        .unwrap();
+    let train = receipt["train_job_id"].as_str().unwrap();
+    let rebuild = receipt["rebuild_job_id"].as_str().unwrap();
+    let sample = receipt["sample_job_id"].as_str().unwrap();
+    let owner = db
+        .query_one(
+            "SELECT org_id, dataset_id FROM public.jobs WHERE id=$1",
+            &[&sample],
+        )
+        .await
+        .unwrap();
+    let org_id: String = owner.get(0);
+    let ds_id: String = owner.get(1);
+    let snapshot =
+        er_entities::source_activation::read::config_for_job(db, &org_id, &ds_id, sample)
+            .await
+            .unwrap();
+    assert_eq!(snapshot[0].yaml, yaml);
+    // Finish setup work from the preceding phases in this isolated database.
+    let group = vec![
+        train.to_owned(),
+        rebuild.to_owned(),
+        sample.to_owned(),
+        after.to_owned(),
+    ];
+    db.execute(
+        "UPDATE public.jobs SET state='succeeded' WHERE NOT(id=ANY($1))",
+        &[&group],
+    )
+    .await
+    .unwrap();
+    assert_eq!(pg::claim(db, 1).await.unwrap().unwrap().id, train);
+    pg::mark(db, train, "succeeded").await.unwrap();
+    db.execute(
+        "UPDATE public.jobs SET not_before=now() + interval '1 hour' WHERE id=$1",
+        &[&rebuild],
+    )
+    .await
+    .unwrap();
+    assert!(
+        pg::claim(db, 1).await.unwrap().is_none(),
+        "the sample or later publication overtook the delayed rebuild"
+    );
+    db.execute(
+        "UPDATE public.jobs SET not_before=NULL WHERE id=$1",
+        &[&rebuild],
+    )
+    .await
+    .unwrap();
+    for expected in [rebuild, sample, after] {
+        assert_eq!(pg::claim(db, 1).await.unwrap().unwrap().id, expected);
+        pg::mark(db, expected, "succeeded").await.unwrap();
+    }
 }

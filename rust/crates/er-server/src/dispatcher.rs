@@ -56,7 +56,7 @@ const RETENTION_SWEEP_EVERY: Duration = Duration::from_secs(3600);
 /// # Errors
 /// Propagates a Postgres claim/mark/lookup failure.
 pub async fn run_loop(
-    client: &tokio_postgres::Client,
+    client: &mut tokio_postgres::Client,
     http: &reqwest::Client,
     term: &AtomicBool,
     mut executor: Option<crate::executor::Executor>,
@@ -96,6 +96,12 @@ pub async fn run_loop(
         // loop means one place that stops on SIGTERM.
         if tokio::time::Instant::now() >= next_schedule_tick {
             next_schedule_tick = tokio::time::Instant::now() + SCHEDULE_TICK_EVERY;
+            if let Err(error) = crate::source_activation::recover_projections(client).await {
+                tracing::warn!(
+                    sqlstate = error.code().map(tokio_postgres::error::SqlState::code),
+                    "source activation configuration refreshes will retry"
+                );
+            }
             match schedule_tick(client, chrono::Utc::now()).await {
                 Ok(0) => {}
                 Ok(n) => tracing::info!(count = n, "the scheduler enqueued jobs"),
@@ -733,6 +739,20 @@ pub async fn dispatch_once(
     let Some(job) = pg::claim(client, pg::org_job_cap()).await? else {
         return Ok(false);
     };
+    if let Some(failure) = er_entities::config_job_order::read::predecessor_failure(client, &job.id)
+        .await?
+        .into_iter()
+        .next()
+    {
+        crate::taskpg::refuse_plan(
+            client,
+            &job.id,
+            "config",
+            &format!("prerequisite job {} did not succeed", failure.id),
+        )
+        .await?;
+        return Ok(true);
+    }
     if let Some(elapsed) = job
         .started_at
         .and_then(|at| (at - job.created_at).to_std().ok())

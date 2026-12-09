@@ -1,0 +1,8 @@
+kind: statement
+operation: read
+mode: partial  # PostgreSQL row lock before a read and write of the same session.
+description: "Serialize changes to a staff view before resolving the current session and its real actor."
+params:
+  - { name: token_hash, type: varchar }
+returns:
+  - { name: id, type: varchar, nullable: false }

@@ -1,0 +1,22 @@
+kind: entity
+version: 1
+name: orgs_registry
+relation: orgs_registry
+description: "Existing web registry consulted to choose the first workspace for a privileged account."
+key: [org]
+generate:
+  stores: [postgres]
+  languages: [rust]
+columns:
+  - name: org
+    type: varchar
+    nullable: false
+    description: "Registered workspace slug."
+  - name: registered_at
+    type: timestamp
+    nullable: false
+    description: "Instant when the workspace was registered."
+  - name: display_name
+    type: varchar
+    nullable: false
+    description: "Workspace name shown to the invited person."

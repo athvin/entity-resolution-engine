@@ -1,10 +1,9 @@
 //! #1013's launch proof: a new tenant configures, ingests, resolves and reads
 //! back results through tenant-public HTTP alone, with no Salesforce.
 //!
-//! The operator does exactly one thing, `POST /v1/orgs`, which is the
-//! onboarding step that hands the customer its one-time admin key (#866 owns
-//! making that self-serve). From then on every request carries that key, and
-//! nothing here uses SQL, the operator token, a drop directory or the `er` CLI.
+//! The private control plane provisions the fixture tenants and sets their
+//! allowances. Every customer workflow uses the public Rust router with the
+//! tenant’s own key, including retries, reads and cross-tenant refusals.
 //! The dispatcher runs the jobs through the real executor, one pod per task.
 //!
 //! Gated on `ER_TEST_PG_DSN` + `DEDUPE_E2E_DUCKLAKE=1`; one `#[tokio::test]`
@@ -149,13 +148,15 @@ async fn a_tenant_configures_ingests_resolves_and_reads_back_with_its_own_key() 
         account_env_extra: serde_json::Map::new(),
         engine_seed_dir: None,
     };
-    let router = app(AppState::with_pg("op-secret".to_string(), dsn.clone())
-        .with_provision(Ok(Some(profile.clone()))));
+    let state = AppState::with_pg("op-secret".to_string(), dsn.clone())
+        .with_provision(Ok(Some(profile.clone())));
+    let private = app(state.clone());
+    let router = er_server::customer_api::app(state);
     let mut harness = Harness::start_with_profile(&dsn, root.clone(), Ok(Some(profile))).await;
 
     // --- Onboarding: the one operator call -------------------------------
     let (status, created) = json_call(
-        &router,
+        &private,
         "POST",
         "/v1/orgs",
         "op-secret",
@@ -776,15 +777,23 @@ async fn a_tenant_configures_ingests_resolves_and_reads_back_with_its_own_key() 
                 .await
                 .unwrap();
             let status = resp.status();
+            let replayed = resp.headers().get("idempotent-replayed").cloned();
             let bytes = axum::body::to_bytes(resp.into_body(), 1 << 20)
                 .await
                 .unwrap();
-            (status, serde_json::from_slice::<Value>(&bytes).unwrap())
+            (
+                status,
+                replayed,
+                serde_json::from_slice::<Value>(&bytes).unwrap(),
+            )
         }
     };
-    let (status, first) = push("contacts-crm-1").await;
+    let (status, replayed, first) = push("contacts-crm-1").await;
+    assert!(replayed.is_none());
     assert_eq!(status, StatusCode::ACCEPTED, "{first}");
-    let (_, retried) = push("contacts-crm-1").await;
+    let (status, replayed, retried) = push("contacts-crm-1").await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{retried}");
+    assert_eq!(replayed.as_ref().unwrap(), "true");
     assert_eq!(
         retried["job"]["id"], first["job"]["id"],
         "a retry is the same run"
@@ -981,7 +990,7 @@ async fn a_tenant_configures_ingests_resolves_and_reads_back_with_its_own_key() 
     // buffer: over the allowance, still taking deliveries (#1522).
     let held = delivered * 2;
     let (status, set) = json_call(
-        &router,
+        &private,
         "PATCH",
         "/v1/orgs/acme/allowance",
         "op-secret",
@@ -1006,7 +1015,7 @@ async fn a_tenant_configures_ingests_resolves_and_reads_back_with_its_own_key() 
         "the allowance chosen must leave no buffer"
     );
     let (status, set) = json_call(
-        &router,
+        &private,
         "PATCH",
         "/v1/orgs/acme/allowance",
         "op-secret",
@@ -1014,8 +1023,17 @@ async fn a_tenant_configures_ingests_resolves_and_reads_back_with_its_own_key() 
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{set}");
-    let (status, refused) = json_call(
+    let (status, _) = json_call(
         &router,
+        "PATCH",
+        "/v1/orgs/acme/allowance",
+        &key,
+        Some(json!({"record_allowance": null})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, refused) = json_call(
+        &private,
         "PATCH",
         "/v1/orgs/acme/allowance",
         &key,
@@ -1047,7 +1065,7 @@ async fn a_tenant_configures_ingests_resolves_and_reads_back_with_its_own_key() 
     assert_eq!(status, StatusCode::OK, "reads continue at the limit");
     // Raised (here: removed), deliveries are accepted again.
     let (status, _) = json_call(
-        &router,
+        &private,
         "PATCH",
         "/v1/orgs/acme/allowance",
         "op-secret",
@@ -1068,7 +1086,7 @@ async fn a_tenant_configures_ingests_resolves_and_reads_back_with_its_own_key() 
     // The free plan (#1651), the call self-serve provisioning makes (#1402):
     // 200 records held exactly, so its limit IS its allowance, no buffer.
     let (status, set) = json_call(
-        &router,
+        &private,
         "PATCH",
         "/v1/orgs/acme/allowance",
         "op-secret",
@@ -1203,7 +1221,7 @@ async fn a_tenant_configures_ingests_resolves_and_reads_back_with_its_own_key() 
     // An operator lifts it through the same route: an operator allowance
     // takes the org off the free plan, and its buffer applies again.
     let (status, set) = json_call(
-        &router,
+        &private,
         "PATCH",
         "/v1/orgs/acme/allowance",
         "op-secret",
@@ -1216,7 +1234,7 @@ async fn a_tenant_configures_ingests_resolves_and_reads_back_with_its_own_key() 
     assert!(usage["plan"].is_null(), "{usage}");
     assert_eq!(usage["limit"], er_server::refusal_limit(1_000), "{usage}");
     let (status, _) = json_call(
-        &router,
+        &private,
         "PATCH",
         "/v1/orgs/acme/allowance",
         "op-secret",
@@ -1227,7 +1245,7 @@ async fn a_tenant_configures_ingests_resolves_and_reads_back_with_its_own_key() 
 
     // --- 6. Another tenant's key sees nothing of this one --------------------
     let (status, other) = json_call(
-        &router,
+        &private,
         "POST",
         "/v1/orgs",
         "op-secret",

@@ -17,8 +17,7 @@
 # which is the only thing in question here.
 #
 # The inner script is single-quoted and runs in the curl image's `sh`, so it
-# must stay POSIX and must not expand anything from this shell — the two
-# `$code` reads belong to that `sh`, not to this one.
+# must stay POSIX. The response codes belong to the pod's shell.
 #
 # Inputs (env): CI_NAMESPACE, TARGET (the colour, for the closing line),
 # GITHUB_RUN_ID (names the pod so concurrent runs cannot collide).
@@ -28,14 +27,102 @@ set -euo pipefail
 : "${CI_NAMESPACE:?CI_NAMESPACE must be set}"
 : "${TARGET:?TARGET must name the colour under test}"
 
+# Read the digests from the image and check the same lazy chunks over HTTP.
+workspace_assets() {
+    kubectl -n "$CI_NAMESPACE" exec "deployment/web-api-$1" -c er-server -- \
+        sh -ec '
+            cd /workspace/assets
+            sha256sum command-palette-*.js
+            for file in sources-*.js; do
+                if [ -f "$file" ]; then
+                    sha256sum "$file"
+                elif [ "$1" = required ]; then
+                    echo "missing Sources script" >&2
+                    exit 1
+                fi
+            done
+        ' sh "$2"
+}
+target_assets="$(workspace_assets "$TARGET" required)"
+live_assets=""
+if [[ "${LIVE_BROWSER:-false}" == true ]]; then
+    live_assets="$(workspace_assets "${LIVE:?live colour is required}" optional)"
+fi
+
 kubectl -n "$CI_NAMESPACE" run "smoke-${GITHUB_RUN_ID:-local}" --rm -i --restart=Never \
 	--image=curlimages/curl:8.11.1 --quiet -- \
 	sh -ec '
+	  check_asset() {
+	    service=$1
+	    checksum=$2
+	    name=${checksum#*  }
+	    digest=${checksum%% *}
+	    case "$name" in command-palette-*.js|sources-*.js) ;; *) exit 1 ;; esac
+	    curl -fsS --compressed --max-time 15 --output /tmp/asset "http://$service:8002/app-assets/assets/$name"
+	    echo "$digest  /tmp/asset" | sha256sum -c -
+	    echo "$service served the original bytes of $name"
+	  }
+	  check_assets() {
+	    printf "%s\n" "$2" | while IFS= read -r checksum; do
+	      check_asset "$1" "$checksum"
+	    done
+	  }
+	  check_assets er-browser-preview "$1"
+	  if [ -n "$2" ]; then
+	    check_assets er-browser-preview "$2"
+	    check_assets er-browser "$1"
+	  fi
+	  code=$(curl -sS -o /dev/null -w "%{http_code}" --max-time 10 http://er-browser-preview:8002/readyz)
+	  echo "er-browser-preview /readyz -> $code"
+	  [ "$code" = "200" ] || exit 1
+	  code=$(curl -sS -o /dev/null -w "%{http_code}" --max-time 10 http://er-browser-preview:8002/app-api/auth/session)
+	  echo "er-browser-preview /app-api/auth/session without a session -> $code"
+	  [ "$code" = "401" ] || exit 1
+	  code=$(curl -sS -o /dev/null -w "%{http_code}" --max-time 10 http://er-browser-preview:8002/preview/settings/usage)
+	  echo "er-browser-preview workspace without a session -> $code"
+	  [ "$code" = "307" ] || exit 1
+	  check_sources() {
+	    code=$(curl -sS -o /dev/null -w "%{http_code}" --max-time 10 -X "$2" "http://er-browser-preview:8002$3")
+	    echo "er-browser-preview $3 -> $code"
+	    [ "$code" = "$1" ] || exit 1
+	  }
+	  for path in /preview/default/sources /preview/default/sources/new; do
+	    check_sources 307 GET "$path"
+	  done
+	  source_api=/app-api/orgs/preview/datasets/default
+	  for path in "" /sources /sources/activations/01234567-1234-1234-1234-0123456789ab /s3-ingest /imports/receipts; do
+	    check_sources 401 GET "$source_api$path"
+	  done
+	  for path in /sources/mapping /sources/drafts /sources/analysis /sources/activations /imports; do
+	    check_sources 403 POST "$source_api$path"
+	  done
+	  code=$(curl -sS -o /dev/null -w "%{http_code}" --max-time 10 http://er-customer-api-preview:8001/readyz)
+	  echo "er-customer-api-preview /readyz -> $code"
+	  [ "$code" = "200" ] || exit 1
 	  code=$(curl -sS -o /dev/null -w "%{http_code}" --max-time 10 http://er-api-preview:8000/readyz)
 	  echo "er-api-preview /readyz -> $code"
 	  [ "$code" = "200" ] || exit 1
 	  code=$(curl -sS -o /dev/null -w "%{http_code}" --max-time 10 http://er-web-preview:3000/api/healthz)
 	  echo "er-web-preview /api/healthz -> $code"
 	  [ "$code" = "200" ] || exit 1
-	'
+	  # An absent cookie would short-circuit in the web adapter. An unissued
+	  # cookie exercises the Rust session lookup and its PostgreSQL schema.
+	  code=$(curl -sS -o /dev/null -w "%{http_code}" --max-time 10 \
+	    --cookie "er_session=unissued-deployment-readiness-cookie" http://er-web-preview:3000/api/auth/session)
+	  echo "er-web-preview /api/auth/session (unissued cookie) -> $code"
+	  [ "$code" = "401" ] || exit 1
+	  # An unissued session cannot change state. Checking the private route
+	  # here also distinguishes the new Rust handler from the prior image.
+	  code=$(curl -sS -o /dev/null -w "%{http_code}" --max-time 10 \
+	    -X DELETE -H "Authorization: Session unissued-deployment-readiness-cookie" \
+	    http://er-api-preview:8000/internal/web/impersonation)
+	  echo "er-api-preview /internal/web/impersonation (unissued session) -> $code"
+	  [ "$code" = "401" ] || exit 1
+	  # The new browser adapter asks Rust to validate this empty JSON object.
+	  # It cannot create a session, send mail, or touch an existing account.
+	  code=$(curl -sS -o /dev/null -w "%{http_code}" --max-time 10 \
+	    -H "Content-Type: application/json" --data "{}" http://er-web-preview:3000/api/auth/login)
+	  echo "er-web-preview /api/auth/login (empty credentials) -> $code"
+	  [ "$code" = "422" ] || exit 1
+	' sh "$target_assets" "$live_assets"
 echo "the $TARGET colour serves through its own Services"

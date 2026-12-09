@@ -21,6 +21,7 @@ import {
 } from "lucide-react";
 
 import { bffFetch } from "@/lib/api/client";
+import { workspaceApiPrefix } from "@/lib/api/workspace-prefix";
 import type { Membership, SessionUser } from "@/lib/auth/types";
 import { useTourReplay } from "@/components/tour/first-run";
 import { useToast } from "@/components/ui/toaster";
@@ -93,19 +94,6 @@ export function CommandPalette({
   const session = useSession();
   const role = effectiveRole(session.data, org);
   const isSteward = role !== null && ROLE_RANK[role] >= ROLE_RANK.steward;
-
-  useEffect(() => {
-    function onKeyDown(event: KeyboardEvent) {
-      if (event.key === "k" && (event.metaKey || event.ctrlKey)) {
-        event.preventDefault();
-        onOpenChange(!open);
-      }
-    }
-    document.addEventListener("keydown", onKeyDown);
-    return () => {
-      document.removeEventListener("keydown", onKeyDown);
-    };
-  }, [open, onOpenChange]);
 
   const records = useQuery({
     queryKey: ["org", org, "ds", ds, "palette-records", q],
@@ -407,7 +395,7 @@ export function CommandPalette({
           <Command.Item
             onSelect={() => {
               run(() => {
-                void bffFetch("/api/auth/logout", { method: "POST" }).then(() => {
+                void bffFetch(`${workspaceApiPrefix}/auth/logout`, { method: "POST" }).then(() => {
                   router.push("/login");
                   router.refresh();
                 });

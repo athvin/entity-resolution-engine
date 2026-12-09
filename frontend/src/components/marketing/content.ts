@@ -54,7 +54,7 @@ export const PRICING = {
   eyebrow: "Pricing",
   heading: "Pricing that follows your records.",
   intro:
-    "Priced on the total records you connect, across every system. Paid tiers include all product features and unlimited users.",
+    "Use your total record count across connected systems to estimate the cost of a paid plan. Online payments are not yet available.",
   metaDescription:
     "Estimate DupeZero pricing: priced only on the total records you connect across every system. Compare monthly, yearly and multi-year billing.",
   /** The free account (#1632). Its record figure is PRICING_CONFIG.FREE_PLAN_RECORDS. */

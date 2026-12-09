@@ -4,7 +4,9 @@ import { useEffect, useRef, useState, type RefObject } from "react";
 import { FlowPath, useFlowMotion } from "./flow-motion";
 import type { RecordState } from "./record-marks";
 import type { SourceName } from "./source-logo";
-import { roundedTrail } from "./trail-path";
+import { bridgePath } from "./trail-path";
+
+const DELIVERY = '[data-node="delivery"]';
 
 type Bridge = { id: string; d: string; passage: string; kind?: RecordState | undefined };
 
@@ -36,11 +38,10 @@ export function TrailBridges({
     if (!root) return;
     const measure = () => {
       const bounds = root.getBoundingClientRect();
-      const gutter = Math.max(8, (bounds.width - 1280) / 2 - 24);
       // Raw records carry their source into the dataset and dedupe; from
       // reconcile on, the trail carries one golden mark into the golden record.
       const pairs: [string, string, boolean, RecordState?][] = [
-        ['[data-node="delivery"]', "[data-trail-organization]", false, "dirty"],
+        [DELIVERY, "[data-trail-organization]", false, "dirty"],
         ["[data-trail-organization]", '[data-node="standardize"]', false, "dirty"],
         ['[data-node="reconcile"]', '[data-node="golden"]', false, "golden"],
         ['[data-node="output-1"]', "[data-audit-entry]", false],
@@ -51,31 +52,7 @@ export function TrailBridges({
         const a = root.querySelector(from)?.getBoundingClientRect();
         const b = root.querySelector(to)?.getBoundingClientRect();
         if (!a || !b) continue;
-        const x1 = a.x + a.width / 2 - bounds.x;
-        const y1 = a.bottom - bounds.y;
-        const x2 = b.x + b.width / 2 - bounds.x;
-        const y2 = b.top - bounds.y;
-        const rail = right ? bounds.width - gutter : gutter;
-        const edge = right ? a.right - bounds.x + 16 : x1;
-        // An audit exit first moves right to clear its own labels.
-        const lead: [number, number][] = right
-          ? [
-              [x1, y1],
-              [edge, y1],
-              [edge, y1 + 16],
-              [rail, y1 + 16],
-            ]
-          : [
-              [x1, y1],
-              [x1, y1 + 12],
-              [rail, y1 + 12],
-            ];
-        next.push({
-          id: from,
-          kind,
-          d: roundedTrail([...lead, [rail, y2 - 16], [x2, y2 - 16], [x2, y2]]),
-          passage: ` V${String(y2 + Math.max(b.height, 16))}`,
-        });
+        next.push({ id: from, kind, ...bridgePath(a, b, bounds, bounds, right) });
       }
       setBridges((old) => (JSON.stringify(old) === JSON.stringify(next) ? old : next));
     };
@@ -110,7 +87,8 @@ export function TrailBridges({
             key={b.id}
             d={b.d}
             passage={b.passage}
-            count={count}
+            // Source marks already travel this first bridge on their way out of the legend.
+            count={b.id === DELIVERY ? 0 : count}
             duration={10000}
             start={0}
             travel={0.98}

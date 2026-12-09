@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 
 import { bffFetch } from "@/lib/api/client";
+import { workspaceApiPrefix } from "@/lib/api/workspace-prefix";
 import { queryKeys } from "./keys";
 
 /** One dataset's share of the org's connected records. */
@@ -54,11 +55,12 @@ export function onFreePlan(usage: RecordUsage): boolean {
   return usage.plan === "free" && usage.allowance !== null;
 }
 
-export function useRecordUsage(org: string) {
+export function useRecordUsage(org: string, enabled = true) {
   return useQuery({
     queryKey: [...queryKeys.org(org), "record-usage"],
-    queryFn: () => bffFetch<RecordUsage>(`/api/orgs/${org}/record-usage`),
+    queryFn: () => bffFetch<RecordUsage>(`${workspaceApiPrefix}/orgs/${org}/record-usage`),
     // Counted from every dataset's lake: cheap to show, not free to compute.
+    enabled,
     staleTime: 60_000,
   });
 }

@@ -1,4 +1,8 @@
 import { expect, test, type Page } from "@playwright/test";
+import { parse } from "yaml";
+
+import type { components } from "@/lib/api/schema";
+import type { DatasetSummary } from "@/lib/query/datasets";
 
 import { DS, hydratedFill, login, ORG, triageOrg, USERS, wizardOrg } from "./helpers";
 import { countViewTransitions, viewTransitions } from "./motion";
@@ -468,9 +472,8 @@ test.describe("new-source wizard", () => {
     await page.getByTestId("wizard-file").setInputFiles({
       name: "dupes.csv",
       mimeType: "text/csv",
-      // The SAME headers `walkToReview` uses, so the regex maps every canonical
-      // attribute and step 2's own gate is satisfied — the only thing stopping
-      // this file is the repeated record id, which is what the test is about.
+      // The header proposal maps every required attribute. The duplicate id
+      // should be the only thing preventing this file from being accepted.
       buffer: Buffer.from(
         "erp_id,fname,lname,email_address,phone,street_address,city,state,zip,dob,last_modified\n" +
           "1,Ada,Lovelace,ada@example.com,+14155550001,10 Main St,SF,CA,94103,1970-01-01,2026-01-01\n" +
@@ -490,7 +493,7 @@ test.describe("new-source wizard", () => {
 
   /**
    * V8. The file this is for is the one with OPAQUE headers — `fnm`, `eml` —
-   * which is exactly where the regex table gives up and a person is left
+   * which is exactly where a header-only proposal leaves a person
    * guessing. The assertions that matter are the privacy ones: the request
    * body must carry shapes and never a cell value.
    */
@@ -513,8 +516,7 @@ test.describe("new-source wizard", () => {
     });
     await page.getByTestId("wizard-next").click();
 
-    // The regex table got `lnm`/`tel` wrong too, but `given_name` and `email`
-    // are the ones this asserts, because the mock answers exactly those.
+    // These columns have no header suggestion. The mock model proposes both.
     await expect(page.getByTestId("map-given_name")).toHaveValue("");
     await expect(page.getByTestId("map-email")).toHaveValue("");
     await expect(page.getByTestId("wizard-ai-privacy")).toContainText("never");
@@ -565,14 +567,14 @@ test.describe("new-source wizard", () => {
     // to be measured: on a phone the review step is read scrolled down to its
     // button, and the card that replaces it used to render above the viewport
     // (#1550).
-    await page.route("**/imports?**", async (route) => {
+    await page.route("**/sources/activations", async (route) => {
       await new Promise((resolve) => setTimeout(resolve, 1_500));
       await route.continue();
     });
     await page.getByTestId("wizard-activate-run").click();
     await expect(page.getByTestId("wizard-activate")).toBeInViewport();
 
-    // Draft → publish → upload, then straight onto the import job's page.
+    // One accepted command opens the sample job.
     await page.waitForURL(/\/runs\//);
     await expect(page.getByTestId("job-detail")).toContainText("Incremental run");
     // The activation card opens into the run page's header (#1524): exactly
@@ -592,30 +594,104 @@ test.describe("new-source wizard", () => {
   });
 
   test("save draft only leaves the config for an admin to publish", async ({ page }, testInfo) => {
-    const org = wizardOrg(testInfo.project.name);
+    const org = "source-drafts-dev";
     await login(page, USERS.admin);
-    await walkToReview(page, org, `erp_draft_${testInfo.project.name.replaceAll("-", "_")}`);
-
+    // The cached dataset summary can predate the list the person actually reviews.
+    await page.route(`**/api/orgs/${org}/datasets/${DS}`, async (route) => {
+      const response = await route.fetch();
+      const summary = (await response.json()) as DatasetSummary;
+      await route.fulfill({ response, json: { ...summary, active_config_version: 91 } });
+    });
+    // Finish mapping the file while the published source priorities are still in flight.
+    const sourcesPath = `/api/orgs/${org}/datasets/${DS}/sources`;
+    let releaseSources!: () => void;
+    const holdSources = new Promise<void>((resolve) => {
+      releaseSources = resolve;
+    });
+    await page.route(`**${sourcesPath}`, async (route) => {
+      await holdSources;
+      await route.continue();
+    });
+    const configReads: string[] = [];
+    page.on("request", (request) => {
+      if (new URL(request.url()).pathname === `/api/orgs/${org}/datasets/${DS}/config`) {
+        configReads.push(request.url());
+      }
+    });
+    const sourceName = `erp_draft_${testInfo.project.name.replaceAll("-", "_")}`;
+    await Promise.all([
+      walkToReview(page, org, sourceName),
+      (async () => {
+        try {
+          await expect(page.getByTestId("wizard-priority")).toBeVisible();
+          await expect(page.getByTestId("wizard-priority")).toHaveValue("");
+          await expect(page.getByTestId("wizard-next")).toBeDisabled();
+        } finally {
+          releaseSources();
+        }
+      })(),
+    ]);
+    const postedDraft = page.waitForResponse(
+      (response) =>
+        response.request().method() === "POST" &&
+        response.url().endsWith(`/api/orgs/${org}/datasets/${DS}/sources/drafts`),
+    );
     await page.getByTestId("wizard-commit").click();
+    const response = await postedDraft;
+    expect(response.ok()).toBe(true);
+    const command = response.request().postDataJSON() as components["schemas"]["SourceDraftIn"];
+    expect(command).toMatchObject({ name: sourceName, base_version: expect.any(Number) });
+    expect(command).not.toHaveProperty("yaml");
+    const published = await page.request.get(sourcesPath);
+    expect(published.ok()).toBe(true);
+    const sources = (await published.json()) as components["schemas"]["ConfiguredSources"];
+    expect(command.base_version).toBe(sources.config_version);
+    expect(command.priority_rank).toBe(sources.next_priority_rank);
+    const attributes = command.mappings.map((mapping) => mapping.attribute);
+    const { version } = (await response.json()) as components["schemas"]["ConfigDraftCreated"];
+    const saved = await page.request.get(
+      `/api/orgs/${org}/datasets/${DS}/config/versions/${String(version)}`,
+    );
+    expect(saved.ok()).toBe(true);
+    const { yaml } = (await saved.json()) as { yaml: string };
+    const config = parse(yaml) as {
+      sources: Record<string, { columns: Record<string, string> }>;
+    };
+    expect(Object.keys(config.sources[sourceName]?.columns ?? {})).toEqual(attributes);
+    // Ingest hashes the mapped values in their YAML declaration order.
+    expect(attributes).toEqual([
+      "given_name",
+      "family_name",
+      "email",
+      "phone",
+      "address_line",
+      "addr_city",
+      "addr_region",
+      "addr_postal",
+      "birth_date",
+    ]);
     await expect(page.getByTestId("wizard-done")).toContainText("draft saved for review");
     await expect(page.getByTestId("wizard-done")).toContainText("Settings → Config");
+    expect(configReads).toEqual([]);
   });
 
-  test("neither action is offered before the base config lands", async ({
+  test("neither action is offered for a dataset without an active config", async ({
     page,
     isMobile,
   }, testInfo) => {
     test.skip(isMobile, "identical gating; keep the matrix lean");
     const org = wizardOrg(testInfo.project.name);
     await login(page, USERS.admin);
-    // The new source block is *appended* to the active config, so until that
-    // read lands there is nothing to build a draft from. Both buttons used to
-    // be live anyway and `activate()` returned silently, leaving the panel
-    // spinning on "Create draft" with no error and no request ever sent —
-    // which `grow-your-data.spec.ts` only ever saw as a 120s `waitForURL`
-    // timeout, two phases away from the real stall.
-    await page.route(`**/api/orgs/${org}/datasets/${DS}/config`, (route) =>
-      route.fulfill({ status: 500, json: { code: "internal", message: "config read failed" } }),
+    await page.route(`**/api/orgs/${org}/datasets/${DS}`, async (route) => {
+      const response = await route.fetch();
+      const dataset = (await response.json()) as DatasetSummary;
+      await route.fulfill({
+        response,
+        json: { ...dataset, active_config_version: null },
+      });
+    });
+    await page.route(`**/api/orgs/${org}/datasets/${DS}/sources`, (route) =>
+      route.fulfill({ status: 404, json: { code: "not_found", message: "no published config" } }),
     );
     await walkToReview(page, org, `erp_gate_${testInfo.project.name.replaceAll("-", "_")}`);
 
@@ -623,32 +699,45 @@ test.describe("new-source wizard", () => {
     await expect(page.getByTestId("wizard-commit")).toBeDisabled();
     // Disabled silently is the same sin one step earlier, so it says why.
     await expect(page.getByTestId("wizard-blocked-reason")).toContainText(
-      "could not be read, so there is no base to add this source to",
+      "Publish a configuration and select the file again",
     );
   });
 
-  test("a failed sample upload names both recovery paths", async ({ page, isMobile }, testInfo) => {
-    test.skip(isMobile, "identical error surface; keep the matrix lean");
-    const org = wizardOrg(testInfo.project.name);
+  test("retrying a lost activation receipt recovers the accepted sample run", async ({
+    page,
+    isMobile,
+  }, testInfo) => {
+    test.skip(isMobile, "the retry journey runs once");
+    const org = "source-upload-dev";
+    const name = `erp_retry_${String(testInfo.retry)}_${String(testInfo.repeatEachIndex)}`;
     await login(page, USERS.admin);
-    // Draft and publish go through; the upload is the hop that fails.
-    await page.route(`**/api/orgs/${org}/datasets/${DS}/imports*`, (route) =>
-      route.fulfill({
-        status: 422,
-        json: { code: "validation", message: "the drop dir rejected the delivery" },
-      }),
-    );
-    await walkToReview(page, org, `erp_fail_${testInfo.project.name.replaceAll("-", "_")}`);
-
+    const path = `**/api/orgs/${org}/datasets/${DS}/sources/activations`;
+    const keys: string[] = [];
+    const accepted: string[] = [];
+    await page.route(path, async (route) => {
+      keys.push(route.request().headers()["idempotency-key"] ?? "");
+      const response = await route.fetch();
+      expect(response.status()).toBe(202);
+      const receipt = (await response.json()) as { sample_job_id: string };
+      accepted.push(receipt.sample_job_id);
+      if (keys.length === 1) return route.abort("connectionreset");
+      return route.fulfill({ response });
+    });
+    await walkToReview(page, org, name);
     await page.getByTestId("wizard-activate-run").click();
-
-    await expect(page.getByTestId("wizard-activate")).toBeVisible();
-    await expect(page.getByTestId("activation-error")).toContainText(
-      "the drop dir rejected the delivery",
+    await expect(page.getByTestId("activation-error")).toBeVisible();
+    await page.getByTestId("activation-retry").click();
+    await page.waitForURL(/\/runs\//);
+    expect(keys).toEqual([expect.any(String), keys[0]]);
+    expect(keys[0]).toBeTruthy();
+    expect(accepted).toEqual([expect.any(String), accepted[0]]);
+    await page.goto(`/${org}/${DS}/sources`);
+    const card = page.getByTestId(`source-${name}`);
+    await card.getByText("Activation status").click();
+    await expect(card.getByRole("link", { name: "Sample run" })).toHaveAttribute(
+      "href",
+      `/${org}/${DS}/runs/${String(accepted[0])}`,
     );
-    // The source is already live — the panel says so and offers the retry.
-    await expect(page.getByTestId("wizard-activate")).toContainText("only the sample upload");
-    await expect(page.getByTestId("activation-retry")).toContainText("Retry upload");
   });
 });
 

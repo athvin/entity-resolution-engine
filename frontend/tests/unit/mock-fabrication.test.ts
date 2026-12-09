@@ -62,6 +62,12 @@ const ROW_THRESHOLD = 4;
  * real. `key` is `<best-matching entity>.<field>`.
  */
 const EXPLAINED: Record<string, string> = {
+  // The receipt joins the accepted config and jobs in source_activation/read/by_id.sql.
+  "source_activation.config_version": "the accepted config_versions.version",
+  "source_activation.train_state": "jobs.state for the receipt's train_job_id",
+  "source_activation.rebuild_state": "jobs.state for the receipt's rebuild_job_id",
+  "source_activation.sample_state": "jobs.state for the receipt's sample_job_id",
+  "source_activation.run_id": "jobs.run_id for the receipt's sample_job_id",
   // Connections (#1604) and dataset bindings (#1605): the response structs
   // compose and rename. ConnectionItem keeps the pre-#1604 Salesforce fields
   // at the top level, read from the provider-detail table, not the entity.

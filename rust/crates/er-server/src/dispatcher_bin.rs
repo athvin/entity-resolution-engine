@@ -59,7 +59,7 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
         std::sync::Arc::clone(&term),
     ));
     Box::pin(dispatcher::run_loop(
-        &client,
+        &mut client,
         &http,
         &term,
         executor,

@@ -1,0 +1,21 @@
+kind: statement
+operation: read
+mode: full
+description: "Read one persisted activation in its own workspace and dataset."
+reads: [config_version, job]
+params:
+  - { name: org_id, type: varchar }
+  - { name: dataset_id, type: varchar }
+  - { name: id, type: varchar }
+returns:
+  - { name: id, type: varchar, nullable: false }
+  - { name: source, type: varchar, nullable: false }
+  - { name: config_version, type: bigint, nullable: false }
+  - { name: delivery_id, type: varchar, nullable: false }
+  - { name: train_job_id, type: varchar }
+  - { name: train_state, type: varchar }
+  - { name: rebuild_job_id, type: varchar }
+  - { name: rebuild_state, type: varchar }
+  - { name: sample_job_id, type: varchar, nullable: false }
+  - { name: sample_state, type: varchar, nullable: false }
+  - { name: run_id, type: varchar }

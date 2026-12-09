@@ -168,7 +168,7 @@ describe("ordering", () => {
 
 describe("the row-level checks say they are a SAMPLE", () => {
   it("never claims a clean file, only clean sampled rows", () => {
-    // `profileCsv` parses the first 200 rows. Reporting "no duplicate ids"
+    // `parseCsv` parses the first 200 rows. Reporting "no duplicate ids"
     // from that as a guarantee over a million-row file would be exactly the
     // false assurance this panel exists to avoid.
     const findings = checkIntegrity(

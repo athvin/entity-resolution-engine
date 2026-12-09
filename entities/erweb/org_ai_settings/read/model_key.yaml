@@ -1,0 +1,9 @@
+kind: statement
+operation: read
+mode: partial  # PostgreSQL encodes the two bytea columns at the query boundary.
+description: "Read the stored model credential for one authorized workspace."
+params:
+  - { name: org, type: varchar }
+returns:
+  - { name: ciphertext, type: varchar }
+  - { name: nonce, type: varchar }

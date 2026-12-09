@@ -677,23 +677,53 @@ pub(crate) async fn run_control_row(
         // the provisioning plan. Reading a YAML file is not opening a lake, so
         // this does not make a control task a pod task (§3.5 draws that line
         // at the lake, and `control_tasks_no_engine.rs` enforces it).
-        let (lake_env, drop_root, params) = match pg::get_org_by_id(&*client, &row.org_id).await
+        let (mut lake_env, drop_root, params) =
+            match pg::get_org_by_id(&*client, &row.org_id).await {
+                Ok(Some(org)) => {
+                    let pair = pg::lake_env_for_job(&*client, &org, row.dataset_id.as_deref())
+                        .await
+                        .ok()
+                        .flatten()
+                        .unwrap_or((Value::Null, None));
+                    let params = pg::get_job(&*client, &row.org_id, &row.job_id)
+                        .await
+                        .ok()
+                        .flatten()
+                        .map_or(Value::Null, |j| j.params);
+                    (pair.0, pair.1, params)
+                }
+                _ => (Value::Null, None, Value::Null),
+            };
+        if crate::source_activation::bind_configuration(
+            &*client,
+            kind,
+            &row.org_id,
+            row.dataset_id.as_deref(),
+            &row.job_id,
+            drop_root.as_deref(),
+            &mut lake_env,
+        )
+        .await
+        .is_err()
         {
-            Ok(Some(org)) => {
-                let pair = pg::lake_env_for_job(&*client, &org, row.dataset_id.as_deref())
-                    .await
-                    .ok()
-                    .flatten()
-                    .unwrap_or((Value::Null, None));
-                let params = pg::get_job(&*client, &row.org_id, &row.job_id)
-                    .await
-                    .ok()
-                    .flatten()
-                    .map_or(Value::Null, |j| j.params);
-                (pair.0, pair.1, params)
-            }
-            _ => (Value::Null, None, Value::Null),
-        };
+            let _ = taskpg::fail_or_retry_task(
+                client,
+                &row.id,
+                &taskpg::TaskFailure {
+                    terminal_state: "failed",
+                    retryable: true,
+                    escalate: false,
+                    exit_code: None,
+                    termination_reason: Some("transient_io"),
+                    error_class: Some("transient_io"),
+                    error_detail: Some("the accepted configuration is unavailable"),
+                    k8s_job_name: None,
+                    backoff: taskpg::CONTROL_BACKOFF,
+                },
+            )
+            .await;
+            return;
+        }
         // The order a control body reads: the same shape a pod's work order
         // has, built here rather than fetched over HTTP — this half IS the
         // control plane, so there is nothing to fetch from.

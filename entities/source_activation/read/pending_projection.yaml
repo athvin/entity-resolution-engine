@@ -1,0 +1,8 @@
+kind: statement
+operation: read
+mode: full
+description: "Find committed activation receipts whose shared file needs refreshing."
+params: []
+returns:
+  - { name: id, type: varchar, nullable: false }
+  - { name: dataset_id, type: varchar, nullable: false }

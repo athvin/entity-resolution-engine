@@ -1,0 +1,43 @@
+kind: entity
+version: 1
+name: audit
+relation: audit
+description: "Existing web table used for workspace membership operations."
+key: [id]
+generate:
+  stores: [postgres]
+  languages: [rust]
+columns:
+  - name: id
+    type: varchar
+    nullable: false
+    description: "Unique audit event identifier."
+  - name: user_id
+    type: varchar
+    nullable: false
+    description: "Real account that authorized the action."
+  - name: acting_org
+    type: varchar
+    description: "Workspace in which the action was taken."
+  - name: acting_role
+    type: varchar
+    nullable: false
+    description: "Effective identity or impersonated role at the time of the action."
+  - name: impersonating
+    type: boolean
+    nullable: false
+    description: "Whether the operator acted through an impersonation session."
+  - name: action
+    type: varchar
+    nullable: false
+    description: "Audited operation, such as member.remove."
+  - name: detail
+    type: json
+    nullable: false
+    description: "Target and changes recorded for this operation."
+  - name: trace_id
+    type: varchar
+    description: "W3C request trace identifier when available."
+  - name: session_id
+    type: varchar
+    description: "Session verified for this action."

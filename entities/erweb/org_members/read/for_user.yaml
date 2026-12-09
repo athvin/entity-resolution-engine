@@ -1,0 +1,9 @@
+kind: statement
+operation: read
+mode: full
+description: "List the signed-in user's workspace grants in stable workspace order."
+params:
+  - { name: user_id, type: varchar }
+returns:
+  - { name: org, type: varchar, nullable: false }
+  - { name: role, type: varchar, nullable: false }

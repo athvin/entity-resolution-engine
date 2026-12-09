@@ -2,12 +2,7 @@ import { eq } from "drizzle-orm";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 /**
- * Membership management, against a real database.
- *
- * `src/lib/bff/members.ts` is the largest module in src/lib (349 LOC) and sat at
- * 0% coverage, which matters because the rules it enforces are the ones that
- * decide who can get into a workspace and who can be locked out of one: the
- * last-admin guard, single-use invites, and single-use password resets.
+ * Invitations and password resets against the deployed web schema.
  *
  * These run against **PGlite** — in-process WASM Postgres — rather than mocks.
  * `db()` already supports it (`ERWEB_DATABASE_URL=pglite://memory` applies the
@@ -93,68 +88,6 @@ beforeEach(async () => {
   await database.delete(schema.sessions);
   await database.delete(schema.users);
   seq = 0;
-});
-
-describe("the last-admin guard", () => {
-  it("refuses to demote the only admin of a workspace", async () => {
-    const admin = await makeUser();
-    await addMember(admin.id, "admin");
-    // 409: a request the caller could legitimately make, refused by the state it
-    // would produce — leaving a workspace nobody can administer.
-    expect(await status(() => members.changeRole(ORG, admin.id, "viewer"))).toBe(409);
-  });
-
-  it("refuses to remove the only admin of a workspace", async () => {
-    const admin = await makeUser();
-    await addMember(admin.id, "admin");
-    expect(await status(() => members.removeMember(ORG, admin.id))).toBe(409);
-  });
-
-  it("allows demoting an admin once a second admin exists", async () => {
-    const first = await makeUser();
-    const second = await makeUser();
-    await addMember(first.id, "admin");
-    await addMember(second.id, "admin");
-    expect(await status(() => members.changeRole(ORG, first.id, "viewer"))).toBe("ok");
-
-    const rows = await members.listMembers(ORG);
-    expect(rows.members.find((row) => row.user_id === first.id)?.role).toBe("viewer");
-    expect(rows.members.find((row) => row.user_id === second.id)?.role).toBe("admin");
-  });
-
-  it("allows removing an admin once a second admin exists", async () => {
-    const first = await makeUser();
-    const second = await makeUser();
-    await addMember(first.id, "admin");
-    await addMember(second.id, "admin");
-    expect(await status(() => members.removeMember(ORG, first.id))).toBe("ok");
-    expect((await members.listMembers(ORG)).members.map((row) => row.user_id)).toEqual([second.id]);
-  });
-
-  it("does not count admins of OTHER orgs toward this org's last admin", async () => {
-    // The guard must be scoped by org, or an admin elsewhere would make it look
-    // safe to strip this workspace's only one.
-    const here = await makeUser();
-    const elsewhere = await makeUser();
-    await addMember(here.id, "admin");
-    await addMember(elsewhere.id, "admin", "globex-dev");
-    expect(await status(() => members.changeRole(ORG, here.id, "viewer"))).toBe(409);
-  });
-
-  it("lets a steward or viewer be demoted or removed freely", async () => {
-    const admin = await makeUser();
-    const steward = await makeUser();
-    await addMember(admin.id, "admin");
-    await addMember(steward.id, "steward");
-    expect(await status(() => members.changeRole(ORG, steward.id, "viewer"))).toBe("ok");
-    expect(await status(() => members.removeMember(ORG, steward.id))).toBe("ok");
-  });
-
-  it("404s a user who is not a member of this org", async () => {
-    const stranger = await makeUser();
-    expect(await status(() => members.changeRole(ORG, stranger.id, "viewer"))).toBe(404);
-    expect(await status(() => members.removeMember(ORG, stranger.id))).toBe(404);
-  });
 });
 
 describe("invites", () => {

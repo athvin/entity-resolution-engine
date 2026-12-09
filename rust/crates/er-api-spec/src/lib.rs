@@ -20,5 +20,7 @@ pub use manifest::{
     path_params, role_of, struct_fields, summary, tool_name, type_schema,
 };
 pub use operations::errors::{Surface, reason as status_reason};
-pub use operations::{Operation, Parameter, Request, operations};
+pub use operations::{
+    Operation, Parameter, Request, is_public_operation, operations, public_operations,
+};
 pub use routes::{RouteRegistration, get_handler_in, get_routes, routes, verbs_in};

@@ -26,9 +26,17 @@ done
 # Check both mailbox routes with synthetic Directory responses.
 terraform -chdir=infra/terraform/bootstrap/workspace-mail test -no-color
 
+# Exercise the public browser route matrix with mocked providers.
+terraform -chdir=infra/terraform/envs/prod test -no-color
+
 # Mock-provider plans exercise tenant trust/prefix boundaries without AWS.
 terraform -chdir=infra/terraform/modules/tenant-runner init -backend=false -input=false
 terraform -chdir=infra/terraform/modules/tenant-runner test -no-color
+
+# Only the connector identity may assume a customer's role, and only tag-free
+# (#1848, #1858): mock-provider plans of its trust, policies and association.
+terraform -chdir=infra/terraform/modules/connector-identity init -backend=false -input=false
+terraform -chdir=infra/terraform/modules/connector-identity test -no-color
 
 # Operational alarm semantics are exercised against a mock provider as well.
 terraform -chdir=infra/terraform/modules/operational-observability init -backend=false -input=false

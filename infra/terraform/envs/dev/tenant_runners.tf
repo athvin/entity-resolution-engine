@@ -25,10 +25,9 @@ module "tenant_runners" {
   # tenant's export reader (#1240).
   export_reader_principal_arn = aws_iam_role.er_api_pod.arn
 
-  # An enrolled org's runner delivers results to its S3 destination by
-  # assuming the customer's role (#1607), under the one statement
-  # pod_identity.tf gives every role that does (#1662).
-  customer_role_policy = local.assume_customer_roles_policy
+  # No customer-role grant: a tenant pod evaluates tenant SQL. Result
+  # delivery stages files in the tenant's area, and the connector identity
+  # (pod_identity.tf) copies them to the customer (#1848, #1858).
 
   # An enrolled org's `ai_review` calls Claude from its own runner (#1814),
   # under the same document bedrock.tf gives er-api and the shared runner.

@@ -444,20 +444,6 @@ export function changedRanks(
   );
 }
 
-/** Append a new `sources.<name>` block (the wizard's commit step). */
-export function addSourceBlock(
-  yamlText: string,
-  name: string,
-  spec: Record<string, unknown>,
-): string {
-  const doc: Document = parseDocument(yamlText);
-  if (doc.getIn(["sources", name]) !== undefined) {
-    throw new Error(`source ${name} already exists in the config`);
-  }
-  doc.setIn(["sources", name], doc.createNode(spec));
-  return doc.toString();
-}
-
 /** Client-side mirror of the server's tier table — display only, never enforced. */
 export function tierForEdits(edits: StudioEdits): "A" | "B" | "C" | null {
   if (edits.replacementDictionaries || edits.transforms) return "C";

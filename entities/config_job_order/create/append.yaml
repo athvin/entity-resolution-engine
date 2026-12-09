@@ -1,0 +1,12 @@
+kind: statement
+operation: create
+mode: partial
+description: "Append the job to the dataset publication order."
+params:
+  - { name: id, type: varchar }
+  - { name: job_id, type: varchar }
+  - { name: org_id, type: varchar }
+  - { name: dataset_id, type: varchar }
+  - { name: predecessor_job_id, type: varchar, nullable: true }
+  - { name: require_success, type: boolean }
+returns: none

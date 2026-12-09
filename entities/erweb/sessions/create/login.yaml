@@ -1,0 +1,10 @@
+kind: statement
+operation: create
+mode: partial
+description: "Issue an ordinary sliding session or a twelve-hour absolute staff session."
+params:
+  - { name: id, type: varchar }
+  - { name: user_id, type: varchar }
+  - { name: token_hash, type: varchar }
+  - { name: absolute, type: boolean }
+returns: none

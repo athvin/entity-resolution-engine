@@ -120,14 +120,10 @@ resource "aws_acm_certificate_validation" "edge" {
 
 # --- the public API hostname (#1527) ------------------------------------------
 #
-# Owner decision 2026-12-03: customers call `api.<edge_domain>`, and that
-# hostname is served by the SAME web target group as the apex. The web app's
-# `/v1/[...path]` route (frontend/src/lib/bff/public-api.ts) forwards only
-# operations in the public OpenAPI contract, with the caller's own key, to the
-# cluster-internal er-server. So er-server stays on no load balancer (§4.1) —
-# the NetworkPolicy in er-dev-namespace still admits port 3000 only — and the
-# hostname customers code against can move to a direct route later without
-# changing.
+# Customers call api.<edge_domain>/v1. The listener rule below keeps that
+# contract through the migration from the Next.js gateway to the Rust customer
+# listener. A traffic weight of zero stages the Rust group for health checks.
+# The private control plane on port 8000 remains reachable inside the namespace.
 #
 # A SECOND certificate, attached by SNI, rather than a new SAN on `edge`: a
 # SAN change replaces that certificate, and it is the one the live listener
@@ -229,6 +225,43 @@ resource "aws_vpc_security_group_ingress_rule" "nodes_from_alb" {
   referenced_security_group_id = aws_security_group.alb.id
 }
 
+# The public Rust listener shares the pod with the private control plane.
+resource "aws_vpc_security_group_egress_rule" "alb_to_customer_api" {
+  security_group_id = aws_security_group.alb.id
+  description       = "To the Rust customer API listener"
+  ip_protocol       = "tcp"
+  from_port         = 8001
+  to_port           = 8001
+  cidr_ipv4         = module.network.vpc_cidr
+}
+
+resource "aws_vpc_security_group_ingress_rule" "customer_api_from_alb" {
+  security_group_id            = module.eks.cluster_security_group_id
+  description                  = "Customer API traffic from the prod ALB"
+  ip_protocol                  = "tcp"
+  from_port                    = 8001
+  to_port                      = 8001
+  referenced_security_group_id = aws_security_group.alb.id
+}
+
+resource "aws_vpc_security_group_egress_rule" "alb_to_browser" {
+  security_group_id            = aws_security_group.alb.id
+  description                  = "To the Rust browser listener on EKS pods"
+  ip_protocol                  = "tcp"
+  from_port                    = 8002
+  to_port                      = 8002
+  referenced_security_group_id = module.eks.cluster_security_group_id
+}
+
+resource "aws_vpc_security_group_ingress_rule" "browser_from_alb" {
+  security_group_id            = module.eks.cluster_security_group_id
+  description                  = "Rust browser traffic from the prod ALB"
+  ip_protocol                  = "tcp"
+  from_port                    = 8002
+  to_port                      = 8002
+  referenced_security_group_id = aws_security_group.alb.id
+}
+
 resource "aws_lb" "edge" {
   name               = "er-prod-edge"
   load_balancer_type = "application"
@@ -279,6 +312,54 @@ resource "aws_lb_target_group" "web" {
   tags = {
     Name = "er-prod-web"
   }
+}
+
+variable "customer_api_traffic_percent" {
+  description = "Percent of api-host /v1 requests routed to Rust. Increase after the customer workflow and rollback colour pass on the new target group."
+  type        = number
+  default     = 0
+  validation {
+    condition     = var.customer_api_traffic_percent >= 0 && var.customer_api_traffic_percent <= 100 && floor(var.customer_api_traffic_percent) == var.customer_api_traffic_percent
+    error_message = "Supply an integer percentage between 0 and 100."
+  }
+}
+
+resource "aws_lb_target_group" "customer_api" {
+  name                 = "er-prod-customer-api"
+  port                 = 8001
+  protocol             = "HTTP"
+  target_type          = "ip"
+  vpc_id               = module.network.vpc_id
+  deregistration_delay = 30
+
+  health_check {
+    path                = "/readyz"
+    matcher             = "200"
+    interval            = 15
+    timeout             = 5
+    healthy_threshold   = 2
+    unhealthy_threshold = 3
+  }
+  tags = { Name = "er-prod-customer-api" }
+}
+
+resource "aws_lb_target_group" "browser" {
+  name                 = "er-prod-browser"
+  port                 = 8002
+  protocol             = "HTTP"
+  target_type          = "ip"
+  vpc_id               = module.network.vpc_id
+  deregistration_delay = 30
+
+  health_check {
+    path                = "/readyz"
+    matcher             = "200"
+    interval            = 15
+    timeout             = 5
+    healthy_threshold   = 2
+    unhealthy_threshold = 3
+  }
+  tags = { Name = "er-prod-browser" }
 }
 
 resource "aws_lb_listener" "https" {
@@ -353,8 +434,17 @@ resource "aws_lb_listener_rule" "api_v1" {
   priority     = 10
 
   action {
-    type             = "forward"
-    target_group_arn = aws_lb_target_group.web.arn
+    type = "forward"
+    forward {
+      target_group {
+        arn    = aws_lb_target_group.web.arn
+        weight = 100 - var.customer_api_traffic_percent
+      }
+      target_group {
+        arn    = aws_lb_target_group.customer_api.arn
+        weight = var.customer_api_traffic_percent
+      }
+    }
   }
 
   condition {
@@ -417,6 +507,96 @@ resource "aws_lb_listener_rule" "apex_v1" {
   condition {
     path_pattern {
       values = ["/v1/*"]
+    }
+  }
+}
+
+# Keep immutable build assets available to open tabs across releases and page rollbacks.
+resource "aws_lb_listener_rule" "browser_assets" {
+  listener_arn = aws_lb_listener.https.arn
+  priority     = 20
+
+  action {
+    type = "forward"
+    forward {
+      target_group {
+        arn    = aws_lb_target_group.web.arn
+        weight = 0
+      }
+      target_group {
+        arn    = aws_lb_target_group.browser.arn
+        weight = 100
+      }
+    }
+  }
+
+  condition {
+    host_header {
+      values = [var.edge_domain]
+    }
+  }
+  condition {
+    path_pattern {
+      values = ["/app-assets/assets/*"]
+    }
+  }
+  condition {
+    http_request_method {
+      values = ["GET", "HEAD"]
+    }
+  }
+}
+
+# The browser listener serves only these dashboard operations. The pages
+# continue to use the website target until their separate rollouts (#1877, #1912).
+resource "aws_lb_listener_rule" "browser_api" {
+  for_each = {
+    reads = {
+      priority = 21
+      methods  = ["GET", "HEAD"]
+      paths = [
+        "^/app-api/auth/session$",
+        "^/app-api/orgs/[^/]+/(browser-context|record-usage|datasets(/[^/]+/(metrics|config))?)$",
+      ]
+    }
+    logout = {
+      priority = 22
+      methods  = ["POST"]
+      paths    = ["^/app-api/auth/logout$"]
+    }
+    source_reads = {
+      priority = 23
+      methods  = ["GET", "HEAD"]
+      paths    = ["^/app-api/orgs/[^/]+/datasets/[^/]+(/(sources(/activations/[^/]+)?|s3-ingest|imports/receipts))?$"]
+    }
+    source_writes = {
+      priority = 24
+      methods  = ["POST"]
+      paths    = ["^/app-api/orgs/[^/]+/datasets/[^/]+/(sources/(mapping|drafts|analysis|activations)|imports)$"]
+    }
+  }
+
+  listener_arn = aws_lb_listener.https.arn
+  priority     = each.value.priority
+
+  action {
+    type             = "forward"
+    target_group_arn = aws_lb_target_group.browser.arn
+  }
+
+  condition {
+    host_header {
+      values = [var.edge_domain]
+    }
+  }
+  condition {
+    path_pattern {
+      regex_values = each.value.paths
+    }
+  }
+  condition {
+    http_request_method {
+      values = each.value.methods
     }
   }
 }

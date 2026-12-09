@@ -4,6 +4,7 @@ import { useEffect, useRef } from "react";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { arrowFetch, bffFetch } from "@/lib/api/client";
+import { workspaceApiPrefix } from "@/lib/api/workspace-prefix";
 import type { TaskFacts } from "@/lib/domain/task-facts";
 import type { AcctGoldenRecord } from "@/lib/entities/bindings/AcctGoldenRecord";
 import type { GoldenRecord as PersonGoldenRecord } from "@/lib/entities/bindings/GoldenRecord";
@@ -111,7 +112,13 @@ export interface JobRow {
   // (#1345), so it is gone: a new reader is now a compile error.
 }
 
-const ACTIVE_JOB_STATES = new Set(["queued", "dispatching", "running", "retrying", "canceling"]);
+export const ACTIVE_JOB_STATES = new Set([
+  "queued",
+  "dispatching",
+  "running",
+  "retrying",
+  "canceling",
+]);
 
 export interface SessionInfo {
   user: { id: string; email: string; displayName: string; isSuperAdmin: boolean };
@@ -122,7 +129,7 @@ export interface SessionInfo {
 export function useSession() {
   return useQuery({
     queryKey: queryKeys.session(),
-    queryFn: () => bffFetch<SessionInfo>("/api/auth/session"),
+    queryFn: () => bffFetch<SessionInfo>(`${workspaceApiPrefix}/auth/session`),
     staleTime: 60_000,
   });
 }
@@ -144,7 +151,7 @@ export function effectiveRole(
 export function useMetrics(org: string, ds: string) {
   return useQuery({
     queryKey: queryKeys.metrics(org, ds),
-    queryFn: () => bffFetch<Metrics>(`/api/orgs/${org}/datasets/${ds}/metrics`),
+    queryFn: () => bffFetch<Metrics>(`${workspaceApiPrefix}/orgs/${org}/datasets/${ds}/metrics`),
     refetchInterval: 30_000,
   });
 }
