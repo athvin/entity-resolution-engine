@@ -1,0 +1,10 @@
+kind: statement
+operation: read
+mode: full
+description: "Recover a retry by its actor, workspace, dataset and key."
+params:
+  - { name: org_id, type: varchar }
+  - { name: dataset_id, type: varchar }
+  - { name: created_by, type: varchar }
+  - { name: request_key_hash, type: varchar }
+returns: entity

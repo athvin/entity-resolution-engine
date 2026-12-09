@@ -6730,6 +6730,7 @@ export interface operations {
             409: components["responses"]["Error409"];
             500: components["responses"]["Error500"];
             501: components["responses"]["Error501"];
+            503: components["responses"]["Error503"];
             /** @description Successful response. */
             "2XX": {
                 headers: {

@@ -49,7 +49,7 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
     // is nothing left to execute a job with (#645).
     let (executor, watch_frames) = crate::executor::from_env(&dsn).await;
     Box::pin(dispatcher::run_loop(
-        &client,
+        &mut client,
         &http,
         &term,
         executor,

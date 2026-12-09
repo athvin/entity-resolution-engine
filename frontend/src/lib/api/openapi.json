@@ -361,6 +361,9 @@
           "501": {
             "$ref": "#/components/responses/Error501"
           },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          },
           "default": {
             "description": "Application error. Request-extractor or infrastructure rejections may use a different body.",
             "content": {

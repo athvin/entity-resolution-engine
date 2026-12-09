@@ -1,0 +1,103 @@
+kind: entity
+version: 1
+name: source_activation
+relation: source_activations
+description: "A reviewed source activation, its immutable delivery and the jobs accepted together at publication."
+key: [id]
+natural_key: [dataset_id, created_by, request_key_hash]
+generate:
+  stores: [postgres]
+  languages: [rust]
+columns:
+  - name: id
+    type: varchar
+    nullable: false
+    description: "UUIDv7 returned when the reviewed source and its sample are accepted."
+  - name: org_id
+    type: varchar
+    nullable: false
+    references: { relation: orgs, column: id }
+    description: "Workspace that owns the activation."
+  - name: dataset_id
+    type: varchar
+    nullable: false
+    references: { relation: datasets, column: id }
+    description: "Dataset that receives the source and its sample."
+  - name: source
+    type: varchar
+    nullable: false
+    description: "Source name in the reviewed configuration."
+  - name: base_version
+    type: bigint
+    nullable: false
+    description: "Published dataset version the caller reviewed."
+  - name: config_version_id
+    type: varchar
+    nullable: false
+    references: { relation: config_versions, column: id }
+    description: "Immutable configuration version used by every job in this activation."
+  - name: request_key_hash
+    type: varchar
+    nullable: false
+    description: "SHA-256 of the caller retry key. Scoped to the actor and dataset."
+  - name: request_hash
+    type: varchar
+    nullable: false
+    description: "SHA-256 over the reviewed request and the digest of the file bytes, including mapping order."
+  - name: delivery_id
+    type: varchar
+    nullable: false
+    description: "Immutable CSV delivery and manifest on the dataset drop root."
+  - name: train_job_id
+    type: varchar
+    references: { relation: jobs, column: id }
+    description: "Training job owed by a tier C publication."
+  - name: rebuild_job_id
+    type: varchar
+    references: { relation: jobs, column: id }
+    description: "Full rebuild owed by this publication."
+  - name: sample_job_id
+    type: varchar
+    nullable: false
+    references: { relation: jobs, column: id }
+    description: "Incremental job for this exact file and the last job in the activation."
+  - name: created_by
+    type: varchar
+    nullable: false
+    description: "Authenticated actor that accepted the operation."
+  - name: projection_retry_at
+    type: timestamp
+    description: "Earliest retry after a shared configuration file could not be refreshed."
+  - name: projected_at
+    type: timestamp
+    description: "When the dispatcher confirmed that the shared config path reflects the committed active version."
+  - name: created_at
+    type: timestamp
+    nullable: false
+    default: "now()"
+    volatile: true
+    description: "When the activation was accepted."
+  - name: updated_at
+    type: timestamp
+    nullable: false
+    default: "now()"
+    volatile: true
+    description: "Write time of this immutable receipt."
+indexes:
+  - name: source_activations_pending_projection
+    columns: [id]
+    where: "projected_at IS NULL"
+  - name: source_activations_retry
+    columns: [dataset_id, created_by, request_key_hash]
+    unique: true
+  - name: source_activations_org
+    columns: [org_id, dataset_id, id]
+  - name: source_activations_train
+    columns: [train_job_id]
+    where: "train_job_id IS NOT NULL"
+  - name: source_activations_rebuild
+    columns: [rebuild_job_id]
+    where: "rebuild_job_id IS NOT NULL"
+  - name: source_activations_sample
+    columns: [sample_job_id]
+    unique: true
