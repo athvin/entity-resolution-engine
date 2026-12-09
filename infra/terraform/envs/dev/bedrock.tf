@@ -23,8 +23,8 @@
 #                      On Bedrock that pod signs with its own Pod Identity.
 #
 # NOT the dispatcher. `ai_review`'s `prepare` and `settle` run there but only
-# read configuration and write Postgres. It never calls a model, so
-# er-dev-dispatcher-pod keeps its single customer-role statement.
+# read configuration and write Postgres. It never calls a model, so its
+# identity, the connector (er-dev-connector-pod), gets no Bedrock grant.
 #
 # The runner grant replaces an exposure rather than adding one. On the
 # first-party API, er-api hands the deployment's Anthropic key to the same pod

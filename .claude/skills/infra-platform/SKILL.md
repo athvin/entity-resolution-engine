@@ -68,18 +68,31 @@ Only fixed synthetic markers are written. They remain present so a faster probe
 cannot make a foreign object disappear and disguise a read grant as AccessDenied;
 overwritten versions expire through the lake’s noncurrent-version lifecycle. Record the run in the PR ledger.
 
-## Assuming a customer's role is one statement, on three roles
+## One tag-free identity assumes a customer's role: the connector
 
-An S3 connection is read by assuming the customer's role with its external id,
-from er-api (the test), the dispatcher (ingress) and a runner (delivery). Each
-of those roles carries the same inline `assume-customer-roles` policy from
-`envs/<env>/pod_identity.tf`, and nothing else for it: `sts:AssumeRole` on a
-role in another account (`aws:ResourceAccount` excludes this one), only with an
-`sts:ExternalId`. The customer trusts the account root narrowed by
-`aws:PrincipalArn` to `role/er-<env>-*`, which the chart derives and er-api
-serves. So a new process that reads a customer's bucket gets that policy on its
-own role. It must not get a broader grant, and the customer's trust policy
-must not need to change.
+An S3 connection reaches into the customer's account by assuming their role
+with its external id. Exactly one role may do that: `er-<env>-connector-pod`
+(`modules/connector-identity`). It is bound to the dispatcher's ServiceAccount,
+so the dispatcher makes every such call: the connection test, the ingress poll
+and the delivery push. It holds two policies and nothing else:
+- `assume-customer-roles`: `sts:AssumeRole` on a role in another account
+  (`aws:ResourceAccount` excludes this one), only with an `sts:ExternalId`;
+- read-only on staged deliveries (`<lake>/*/exports/delivery-*`).
+
+Its association sets `disable_session_tags = true`. That is load-bearing:
+Pod Identity's session tags are transitive, so a chained AssumeRole from a
+tagged session makes STS also demand `sts:TagSession`, and every customer
+assumption failed that way (#1848).
+
+The customer trusts the connector role's exact ARN, with
+`StringEquals sts:ExternalId`. The module's `prevent_destroy` exists because a
+recreated role would leave every customer's trust holding a dead unique id.
+
+So a new process that needs a customer's bucket goes through the connector
+rather than getting a grant of its own. A tenant runner never gets one: it
+evaluates tenant SQL, and its trust conditions on `aws:RequestTag/*`, so it
+cannot go tag-free either. The `no_cross_account_grant` test in
+`modules/tenant-runner` holds that.
 
 ## EKS Auto Mode — there are no node groups
 

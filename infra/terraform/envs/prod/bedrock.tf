@@ -8,7 +8,8 @@
 #     container, which shares the web-api pod's ServiceAccount.
 #   * er-prod-runner-pod and the enrolled tenant runners (tenant_runners.tf):
 #     the unattended `ai_review` job calls Claude from its `adjudicate` task pod.
-#   * Not er-prod-dispatcher-pod: the dispatcher never calls a model.
+#   * Not the dispatcher's identity (er-prod-connector-pod): it never calls a
+#     model.
 #
 # Unlike dev, nothing new is bound here. Prod's `er-runner` has had its `app`
 # association since pod_identity.tf was written.
