@@ -16,7 +16,7 @@
 # discovers its web, customer and browser target group ARNs by name and passes
 # them to each Helm upgrade so the bindings survive the colour change.
 #
-# Inputs (env): CI_NAMESPACE, LIVE, TARGET, FIRST, LIVE_API, LIVE_WEB,
+# Inputs (env): CI_NAMESPACE, LIVE, TARGET, FIRST, LIVE_MANIFEST,
 # NEW_API, NEW_WEB, FS, AP, BROWSER_AP, MIGRATION_HELM_TIMEOUT_MINUTES.
 set -euo pipefail
 
@@ -67,15 +67,11 @@ if [ -n "${BROWSER_TARGET_GROUP_ARN:-}" ]; then
 	args+=(--set "edge.browserTargetGroupArn=$BROWSER_TARGET_GROUP_ARN")
 fi
 if [ "$FIRST" != "true" ]; then
-	# Pin the live colour to what it is ALREADY serving. Without this the
-	# live Deployment re-renders to the new digest and restarts the pod
-	# taking traffic, which is the outage this exists to remove.
+	# Reuse the installed Deployment while rendering the candidate.
 	args+=(
-		--set "color.$LIVE.replicas=1"
 		--set "color.$LIVE.customerApi=${LIVE_CUSTOMER:-false}"
 		--set "color.$LIVE.browserApp=${LIVE_BROWSER:-false}"
-		--set "color.$LIVE.api.digest=$LIVE_API"
-		--set "color.$LIVE.web.digest=$LIVE_WEB"
+		--set-file "color.$LIVE.frozenManifest=${LIVE_MANIFEST:?set the installed live Deployment}"
 	)
 fi
 helm upgrade --install er-platform infra/k8s/charts/er-platform \
