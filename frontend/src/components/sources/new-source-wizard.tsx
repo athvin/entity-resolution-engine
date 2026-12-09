@@ -11,6 +11,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Input } from "@/components/ui/input";
 import { PageHeader } from "@/components/ui/page-header";
 import { BffRequestError, bffFetch } from "@/lib/api/client";
+import { workspaceApiPrefix } from "@/lib/api/workspace-prefix";
 import type { components } from "@/lib/api/schema";
 import type { JobRow } from "@/lib/query/hooks";
 import { queryKeys } from "@/lib/query/keys";
@@ -28,7 +29,7 @@ import { IntegrityPanel } from "./integrity-panel";
 import { useSourceAnalysis, type SourceAnalysis } from "@/lib/query/source-analysis";
 import { sampleOf } from "@/lib/source-analysis/sample";
 import { AnalysisNotes, AnalysisSource, sure } from "./source-analysis";
-import { useSources } from "@/lib/query/steward";
+import { useSources } from "@/lib/query/sources";
 import { RunMorph, openRun } from "@/components/runs/run-morph";
 import { useTour } from "@/components/tour/tour-provider";
 import { SAMPLE_PATHS, SAMPLE_SOURCE_NAME } from "@/lib/tour/meridian-sample";
@@ -302,12 +303,15 @@ export function NewSourceWizard({ org, ds }: { org: string; ds: string }) {
     }
     let proposal: components["schemas"]["SourceMappingProposal"] | null = null;
     try {
-      proposal = await bffFetch(`/api/orgs/${org}/datasets/${ds}/sources/mapping`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ columns: columns.map((column) => column.name) }),
-        signal: AbortSignal.timeout(5000),
-      });
+      proposal = await bffFetch(
+        `${workspaceApiPrefix}/orgs/${org}/datasets/${ds}/sources/mapping`,
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ columns: columns.map((column) => column.name) }),
+          signal: AbortSignal.timeout(5000),
+        },
+      );
     } catch {
       if (chosen === selection.current)
         setError("Column suggestions are unavailable. You can still map this file by hand.");

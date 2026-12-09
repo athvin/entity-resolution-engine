@@ -3,6 +3,7 @@
 import { useQuery } from "@tanstack/react-query";
 
 import { bffFetch } from "@/lib/api/client";
+import { workspaceApiPrefix } from "@/lib/api/workspace-prefix";
 import { queryKeys } from "./keys";
 
 /** What one source has last read out of the watched prefix. */
@@ -37,7 +38,8 @@ export interface S3IngestState {
 export function useS3Ingest(org: string, ds: string) {
   return useQuery({
     queryKey: [...queryKeys.org(org), "s3-ingest"],
-    queryFn: () => bffFetch<S3IngestState>(`/api/orgs/${org}/datasets/${ds}/s3-ingest`),
+    queryFn: () =>
+      bffFetch<S3IngestState>(`${workspaceApiPrefix}/orgs/${org}/datasets/${ds}/s3-ingest`),
     refetchInterval: 60_000,
   });
 }

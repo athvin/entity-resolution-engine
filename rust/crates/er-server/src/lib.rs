@@ -3013,7 +3013,29 @@ async fn activate_source(
     if let Err(error) = guard(&principal, &org, Role::Admin) {
         return error.into_response();
     }
-    match source_activation::command::submit(principal, state, org, ds, key.0, upload.parts).await {
+    source_activation_response(principal, state, org, ds, key, None, upload).await
+}
+
+async fn source_activation_response(
+    principal: Principal,
+    state: AppState,
+    org: String,
+    ds: String,
+    key: RequiredIdempotencyKey,
+    receipt_owner: Option<String>,
+    upload: ReviewedUpload<SourceDraftIn>,
+) -> axum::response::Response {
+    match source_activation::command::submit(
+        principal,
+        state,
+        org,
+        ds,
+        key.0,
+        receipt_owner,
+        upload.parts,
+    )
+    .await
+    {
         Ok((row, replayed)) => {
             let mut headers = axum::http::HeaderMap::new();
             if replayed {
@@ -15513,26 +15535,37 @@ async fn imports_recent(
     Path((org, ds)): Path<(String, String)>,
     Query(params): Query<ImportsRecentQuery>,
 ) -> impl IntoResponse {
-    if let Err(e) = guard(&principal, &org, Role::Viewer) {
-        return e.into_response();
+    match recent_import_receipts(&principal, &state, &org, &ds, params).await {
+        Ok(items) => Json::<Vec<read::ImportReceipt>>(items).into_response(),
+        Err(response) => *response,
     }
-    let dataset = match dataset_for_lake(&state, &org, &ds).await {
-        Ok(dataset) => dataset,
-        Err(response) => return *response,
-    };
+}
+
+async fn recent_import_receipts(
+    principal: &Principal,
+    state: &AppState,
+    org: &str,
+    ds: &str,
+    params: ImportsRecentQuery,
+) -> Result<Vec<read::ImportReceipt>, Box<axum::response::Response>> {
+    guard(principal, org, Role::Viewer).map_err(|error| Box::new(error.into_response()))?;
+    let dataset = dataset_for_lake(state, org, ds).await?;
     with_dataset_lake(dataset, move |session, _dataset| {
-        let snapshot = match read::latest_snapshot(session) {
-            Ok(s) => s,
-            Err(e) => return detail_err(StatusCode::SERVICE_UNAVAILABLE, format!("lake: {e}")),
-        };
+        let snapshot = read::latest_snapshot(session).map_err(|error| {
+            Box::new(detail_err(
+                StatusCode::SERVICE_UNAVAILABLE,
+                format!("lake: {error}"),
+            ))
+        })?;
         let limit = read::parse_limit(params.limit.as_deref());
-        match read::imports_recent(session, snapshot, params.source.as_deref(), limit) {
-            Ok(items) => Json::<Vec<read::ImportReceipt>>(items).into_response(),
-            Err(e) => detail_err(StatusCode::SERVICE_UNAVAILABLE, format!("lake read: {e}")),
-        }
+        read::imports_recent(session, snapshot, params.source.as_deref(), limit).map_err(|error| {
+            Box::new(detail_err(
+                StatusCode::SERVICE_UNAVAILABLE,
+                format!("lake read: {error}"),
+            ))
+        })
     })
-    .await
-    .unwrap_or_else(|response| *response)
+    .await?
 }
 
 /// Viewer+: this tenant's auto-ingest state

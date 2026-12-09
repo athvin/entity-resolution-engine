@@ -1,0 +1,8 @@
+kind: statement
+operation: read
+mode: full
+description: "Find the legacy activation retry scope without reading the credential."
+params:
+  - { name: org, type: varchar }
+returns:
+  - { name: key_id, type: varchar, nullable: false }

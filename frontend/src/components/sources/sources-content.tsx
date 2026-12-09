@@ -16,7 +16,8 @@ import { ACTIVE_JOB_STATES, effectiveRole, useSession } from "@/lib/query/hooks"
 import type { components } from "@/lib/api/schema";
 import { workspaceApiPrefix } from "@/lib/api/workspace-prefix";
 import { queryKeys } from "@/lib/query/keys";
-import { useImportFile, useSources } from "@/lib/query/steward";
+import { useSources } from "@/lib/query/sources";
+import { useImportFile } from "@/lib/query/steward";
 import { cn } from "@/lib/utils";
 import { useDatasetSlug } from "@/lib/use-dataset-slug";
 import { relativeTime } from "@/lib/format";
@@ -53,7 +54,7 @@ function ReceiptsPanel({ org }: { org: string }) {
     queryKey: [...queryKeys.org(org), "receipts"],
     queryFn: () =>
       bffFetch<{ items: ReceiptRow[] }>(
-        `/api/orgs/${org}/datasets/${ds}/imports/receipts?limit=20`,
+        `${workspaceApiPrefix}/orgs/${org}/datasets/${ds}/imports/receipts?limit=20`,
       ),
     refetchInterval: 30_000,
   });

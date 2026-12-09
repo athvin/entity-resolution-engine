@@ -1,0 +1,22 @@
+kind: entity
+version: 1
+name: org_credentials
+relation: org_credentials
+description: "Existing workspace service credentials. Only their identifiers support activation retries during the browser migration."
+key: [org, role]
+generate:
+  stores: [postgres]
+  languages: [rust]
+columns:
+  - name: org
+    type: varchar
+    nullable: false
+    description: "Workspace that owns the service credential."
+  - name: role
+    type: varchar
+    nullable: false
+    description: "The role of the service credential."
+  - name: key_id
+    type: varchar
+    nullable: false
+    description: "Identifier recorded by legacy browser writes."
