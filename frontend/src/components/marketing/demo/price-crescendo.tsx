@@ -3,8 +3,9 @@
 import Link from "next/link";
 import type { CSSProperties } from "react";
 
-import { calculate, formatRecords, formatUsd } from "@/lib/pricing/calculator";
+import { formatRecords, formatUsd } from "@/lib/pricing/calculator";
 import { PRICING_CONFIG as CONFIG } from "@/lib/pricing/config";
+import { usePricingEstimate } from "@/lib/pricing/estimate";
 
 import { RollingFigure } from "../pricing/rolling-figure";
 import { rulerPosition } from "../pricing/ruler";
@@ -21,7 +22,7 @@ const TOP = CONFIG.tiers.at(-1)?.maxRecords ?? 0;
 /**
  * The end of the home story: the records the visitor chose become a tier and
  * an estimate. Every figure is what /pricing's calculator says for the same
- * count — `calculate` and `formatUsd`, yearly billing, no support add-on —
+ * count, using the Rust estimate for yearly billing without the support add-on,
  * and this component does no arithmetic of its own. Above the largest tier
  * there is no list price, so it says so and offers a conversation instead.
  *
@@ -35,10 +36,13 @@ const TOP = CONFIG.tiers.at(-1)?.maxRecords ?? 0;
  * motion shows the settled picture.
  */
 export function PriceCrescendo({ records, sources }: { records: number; sources: number }) {
-  const result = calculate({ records, term: "yearly", support: false });
-  const priced = result.status === "priced" ? result : null;
+  const { quote, error, preview } = usePricingEstimate({
+    quote: { records, term: "yearly", support: false },
+  });
+  const priced = quote?.status === "priced" ? quote : null;
+  const needsQuote = quote?.status === "contact-us" || quote?.status === "contact-sales";
   return (
-    <figure className="story-price" data-testid="usage-price" data-status={result.status}>
+    <figure className="story-price" data-testid="usage-price" data-status={quote?.status}>
       <div className="story-price-stage" id="usage-price-stage">
         <div className="story-price-ruler" aria-hidden="true">
           <ol>
@@ -61,7 +65,7 @@ export function PriceCrescendo({ records, sources }: { records: number; sources:
           <div>
             <dt>Tier</dt>
             <dd data-testid="usage-tier">
-              {priced ? priced.tier.name : `Above ${formatRecords(TOP)}`}
+              {priced?.tier.name ?? (needsQuote ? `Above ${formatRecords(TOP)}` : "—")}
             </dd>
           </div>
           <div className="story-price-estimate">
@@ -72,8 +76,12 @@ export function PriceCrescendo({ records, sources }: { records: number; sources:
                   <RollingFigure value={formatUsd(priced.options.yearly.perYearCents)} />
                   <small>a year, billed yearly</small>
                 </>
-              ) : (
+              ) : needsQuote ? (
                 "Talk to us"
+              ) : error || preview ? (
+                "Estimate unavailable"
+              ) : (
+                "Calculating…"
               )}
             </dd>
           </div>
@@ -92,7 +100,7 @@ export function PriceCrescendo({ records, sources }: { records: number; sources:
           >
             See full pricing <span aria-hidden="true">→</span>
           </Link>
-          {!priced && (
+          {needsQuote && (
             <a href={CONFIG.SALES_URL} className="story-text-link">
               Talk to us <span aria-hidden="true">→</span>
             </a>

@@ -107,6 +107,13 @@ async fn async_main(args: Vec<String>) -> Result<(), Box<dyn std::error::Error>>
             tracing::info!(applied, "erweb migrations applied");
             return Ok(());
         }
+        Some("public-pricing") => {
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&er_server::pricing::published_reference())?
+            );
+            return Ok(());
+        }
         Some("contact") => return er_server::contact::operator_command(&args[2..]).await,
         Some("migrate-tenants") => return migrate_tenants(&args[2..]).await,
         Some("cost-roll") => {
