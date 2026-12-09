@@ -51,7 +51,7 @@ target_reference="$(kubectl -n "$CI_NAMESPACE" exec "deployment/web-api-$TARGET"
     sh -ec '
         test -s /workspace/marketing-paths.json
         cd /workspace/reference
-        sha256sum api.html openapi.json
+        sha256sum api.html openapi.json legal-privacy.html legal-terms.html legal-refunds.html
     ')"
 live_assets=""
 if [[ "${LIVE_BROWSER:-false}" == true ]]; then
@@ -85,6 +85,9 @@ kubectl -n "$CI_NAMESPACE" run "smoke-${GITHUB_RUN_ID:-local}" --rm -i --restart
 	    case "${checksum#*  }" in
 	      api.html) path=/docs/api ;;
 	      openapi.json) path=/api/openapi ;;
+	      legal-privacy.html) path=/legal/privacy ;;
+	      legal-terms.html) path=/legal/terms ;;
+	      legal-refunds.html) path=/legal/refunds ;;
 	      *) exit 1 ;;
 	    esac
 	    digest=${checksum%% *}

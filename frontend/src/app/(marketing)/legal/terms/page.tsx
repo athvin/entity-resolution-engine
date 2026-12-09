@@ -1,5 +1,6 @@
 import Link from "next/link";
 
+import { DocumentLink } from "@/components/document-link";
 import { INFO_EMAIL } from "@/lib/site/contacts";
 
 import {
@@ -79,9 +80,9 @@ export default function TermsPage() {
             pricing page
           </Link>{" "}
           and read our{" "}
-          <Link href="/legal/refunds" className="story-text-link">
+          <DocumentLink href="/legal/refunds" className="story-text-link">
             refund policy
-          </Link>
+          </DocumentLink>
           . If you sign a separate order, it sets your fees and subscription term.
         </p>
       </Section>

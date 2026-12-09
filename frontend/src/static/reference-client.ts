@@ -102,7 +102,7 @@ let pageCounted = false;
 function refreshPageCounts() {
   const cookie = browserCookies();
   if (consent) consent.hidden = Boolean(savedChoice(cookie));
-  if (!allowsPageCounts(cookie)) {
+  if (!document.documentElement.hasAttribute("data-page-countable") || !allowsPageCounts(cookie)) {
     pageCounted = false;
     return;
   }

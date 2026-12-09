@@ -69,6 +69,18 @@ pub fn app(state: AppState, dir: &FilePath, config: BrowserConfig) -> std::io::R
             "/api/openapi",
             ServeFile::new(dir.join("reference/openapi.json")),
         )
+        .route_service(
+            "/legal/privacy",
+            ServeFile::new(dir.join("reference/legal-privacy.html")).precompressed_gzip(),
+        )
+        .route_service(
+            "/legal/terms",
+            ServeFile::new(dir.join("reference/legal-terms.html")).precompressed_gzip(),
+        )
+        .route_service(
+            "/legal/refunds",
+            ServeFile::new(dir.join("reference/legal-refunds.html")).precompressed_gzip(),
+        )
         .route("/{org}/settings/usage", get(page))
         .route("/{org}/{ds}/sources", get(source_page))
         .route("/{org}/{ds}/sources/new", get(source_page))
@@ -453,6 +465,13 @@ mod public_reference_tests {
         std::fs::write(root.join("index.html"), "<main>Workspace</main>").unwrap();
         std::fs::write(reference.join("api.html"), "<main>API reference</main>").unwrap();
         std::fs::write(reference.join("openapi.json"), r#"{"openapi":"3.1.0"}"#).unwrap();
+        for (file, content) in [
+            ("legal-privacy.html", "<main>Privacy policy</main>"),
+            ("legal-terms.html", "<main>Terms of service</main>"),
+            ("legal-refunds.html", "<main>Refund policy</main>"),
+        ] {
+            std::fs::write(reference.join(file), content).unwrap();
+        }
         let app = super::app(
             crate::AppState::new("fixture-operator".to_owned()),
             root,
@@ -468,6 +487,9 @@ mod public_reference_tests {
         .unwrap();
         for (path, expected, cache) in [
             ("/docs/api", "<main>API reference</main>", "no-store"),
+            ("/legal/privacy", "<main>Privacy policy</main>", "no-store"),
+            ("/legal/terms", "<main>Terms of service</main>", "no-store"),
+            ("/legal/refunds", "<main>Refund policy</main>", "no-store"),
             (
                 "/api/openapi",
                 r#"{"openapi":"3.1.0"}"#,

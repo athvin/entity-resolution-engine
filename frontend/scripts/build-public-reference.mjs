@@ -14,6 +14,9 @@ const assets = join(workspace, "assets");
 const reference = join(workspace, "reference");
 const origin = "https://reference.invalid";
 const assetPrefix = "/app-assets/assets/";
+const staticDocuments = JSON.parse(
+  await readFile(join(frontend, "src/lib/site/static-documents.json"), "utf8"),
+);
 
 const original = await readFile(join(build, "server/app/docs/api.html"), "utf8");
 const spec = await readFile(join(frontend, "src/lib/api/openapi.public.json"));
@@ -78,46 +81,61 @@ async function packageAsset(url) {
   return publish(css, ".css");
 }
 
-// The Next.js build supplies the page markup and styles. Only the reference's
-// disclosures, clipboard and navigation need browser behavior.
-for (const script of document.querySelectorAll("script:not([type='application/ld+json'])")) {
-  script.remove();
-}
-for (const link of document.querySelectorAll(
-  'link[rel="preload"][as="script"], link[rel="modulepreload"]',
-)) {
-  link.remove();
-}
-for (const link of document.querySelectorAll(
-  'link[rel~="stylesheet"], link[rel~="icon"], link[rel="preload"][as="style"], link[rel="preload"][as="image"]',
-)) {
-  const href = link.getAttribute("href");
-  if (href) link.setAttribute("href", await packageAsset(href));
-}
-for (const image of document.querySelectorAll("img")) {
-  const src = image.getAttribute("src");
-  if (src) image.setAttribute("src", await packageAsset(src));
-  const srcset = image.getAttribute("srcset");
-  if (srcset) {
-    const choices = await Promise.all(
-      srcset.split(",").map(async (choice) => {
-        const [url, descriptor] = choice.trim().split(/\s+/, 2);
-        return [await packageAsset(url), descriptor].filter(Boolean).join(" ");
-      }),
-    );
-    image.setAttribute("srcset", choices.join(", "));
+async function packageDocument(document, name, countable, scriptSrc) {
+  // Keep the markup and styles from the same page the website serves.
+  for (const script of document.querySelectorAll("script:not([type='application/ld+json'])")) {
+    script.remove();
   }
-}
+  for (const link of document.querySelectorAll(
+    'link[rel="preload"][as="script"], link[rel="modulepreload"]',
+  )) {
+    link.remove();
+  }
+  for (const link of document.querySelectorAll(
+    'link[rel~="stylesheet"], link[rel~="icon"], link[rel="preload"][as="style"], link[rel="preload"][as="image"]',
+  )) {
+    const href = link.getAttribute("href");
+    if (href) link.setAttribute("href", await packageAsset(href));
+  }
+  for (const image of document.querySelectorAll("img")) {
+    const src = image.getAttribute("src");
+    if (src) image.setAttribute("src", await packageAsset(src));
+    const srcset = image.getAttribute("srcset");
+    if (srcset) {
+      const choices = await Promise.all(
+        srcset.split(",").map(async (choice) => {
+          const [url, descriptor] = choice.trim().split(/\s+/, 2);
+          return [await packageAsset(url), descriptor].filter(Boolean).join(" ");
+        }),
+      );
+      image.setAttribute("srcset", choices.join(", "));
+    }
+  }
 
-const consent = document.querySelector("[aria-label='Website analytics preferences']");
-if (consent) {
-  consent.hidden = true;
-  const status = document.createElement("p");
-  status.dataset.pageCountStatus = "";
-  status.setAttribute("role", "status");
-  status.textContent = "Your browser could not save this choice.";
-  status.hidden = true;
-  consent.firstElementChild?.append(status);
+  const consent = document.querySelector("[aria-label='Website analytics preferences']");
+  if (consent) {
+    consent.hidden = true;
+    const status = document.createElement("p");
+    status.dataset.pageCountStatus = "";
+    status.setAttribute("role", "status");
+    status.textContent = "Your browser could not save this choice.";
+    status.hidden = true;
+    consent.firstElementChild?.append(status);
+  }
+
+  document.documentElement.toggleAttribute("data-page-countable", countable);
+  const script = document.createElement("script");
+  script.defer = true;
+  script.src = scriptSrc;
+  document.head.append(script);
+
+  const html = "<!doctype html>\n" + document.documentElement.outerHTML;
+  const compressed = gzipSync(html);
+  await Promise.all([
+    writeFile(join(reference, name + ".html"), html),
+    writeFile(join(reference, name + ".html.gz"), compressed),
+  ]);
+  return compressed.length;
 }
 
 const client = await bundle({
@@ -129,10 +147,7 @@ const client = await bundle({
   format: "iife",
   target: "es2022",
 });
-const script = document.createElement("script");
-script.defer = true;
-script.src = await publish(client.outputFiles[0].contents, ".js");
-document.head.append(script);
+const scriptSrc = await publish(client.outputFiles[0].contents, ".js");
 
 // A counted path must be present in the public sitemap from this build.
 const sitemap = new JSDOM(await readFile(join(build, "server/app/sitemap.xml.body"), "utf8"), {
@@ -145,14 +160,19 @@ if (!marketingPaths.includes("/docs/api")) {
   throw new Error("The public sitemap is missing the API reference");
 }
 
-const html = "<!doctype html>\n" + document.documentElement.outerHTML;
-const compressed = gzipSync(html);
+for (const [path, name] of Object.entries(staticDocuments)) {
+  const page =
+    path === "/docs/api"
+      ? document
+      : new JSDOM(await readFile(join(build, "server/app", path.slice(1) + ".html"), "utf8")).window
+          .document;
+  const compressed = await packageDocument(page, name, marketingPaths.includes(path), scriptSrc);
+  console.log(`Static document ${path}: ${String(compressed)} gzipped HTML bytes`);
+}
 await Promise.all([
-  writeFile(join(reference, "api.html"), html),
-  writeFile(join(reference, "api.html.gz"), compressed),
   writeFile(join(reference, "openapi.json"), spec),
   writeFile(join(workspace, "marketing-paths.json"), JSON.stringify(marketingPaths)),
 ]);
 console.log(
-  `Public API reference: ${String(operationCount)} operations, ${String(schemaCount)} schemas, ${String(compressed.length)} gzipped HTML bytes`,
+  `Public API reference: ${String(operationCount)} operations, ${String(schemaCount)} schemas`,
 );

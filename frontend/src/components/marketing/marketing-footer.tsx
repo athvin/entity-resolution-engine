@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { DocumentLink } from "@/components/document-link";
+import { DocumentLink, isStaticDocument } from "@/components/document-link";
 
 import { FOOTER } from "@/components/marketing/content";
 import { FOOTER_COLUMNS } from "@/components/marketing/site-links";
@@ -25,7 +25,7 @@ export function MarketingFooter() {
             <h2 className="text-foreground mb-2 text-sm font-semibold">{col.heading}</h2>
             <ul>
               {col.links.map((link) => {
-                const FooterLink = link.href === "/docs/api" ? DocumentLink : Link;
+                const FooterLink = isStaticDocument(link.href) ? DocumentLink : Link;
                 return (
                   <li key={link.href}>
                     <FooterLink
