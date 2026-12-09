@@ -185,6 +185,7 @@ async fn async_main(args: Vec<String>) -> Result<(), Box<dyn std::error::Error>>
             insecure_cookies: std::env::var("ERWEB_INSECURE_COOKIES").as_deref() == Ok("1"),
             tours: enabled == "1" || enabled.trim().eq_ignore_ascii_case("true"),
             fixture_tours: std::env::var("ERWEB_TEST_FIXTURES").as_deref() == Ok("1"),
+            contact_intake: std::env::var("ERWEB_CONTACT_INTAKE_ENABLED").as_deref() == Ok("1"),
         };
         let app = er_server::browser_api::app(state.clone(), std::path::Path::new(&dir), config)?;
         let browser = tokio::net::TcpListener::bind(&addr).await?;

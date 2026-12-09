@@ -1,6 +1,7 @@
 //! Cookie-authenticated application routes. Only the explicitly mounted
 //! operations share the same origin as the static workspace UI.
 
+mod public_contact;
 mod sources;
 
 use std::path::{Path as FilePath, PathBuf};
@@ -30,6 +31,8 @@ pub struct BrowserConfig {
     pub tours: bool,
     /// Include the test-fixture tour in ephemeral environments.
     pub fixture_tours: bool,
+    /// Accept submissions from the public contact form.
+    pub contact_intake: bool,
 }
 
 #[derive(Clone)]
@@ -70,6 +73,7 @@ pub fn app(state: AppState, dir: &FilePath, config: BrowserConfig) -> std::io::R
             get(active_config),
         )
         .merge(sources::routes(state.max_import_bytes))
+        .merge(public_contact::routes())
         .nest_service("/app-assets/assets", assets)
         .layer(Extension(Workspace { index, config }))
         .layer(from_fn(browser_headers))

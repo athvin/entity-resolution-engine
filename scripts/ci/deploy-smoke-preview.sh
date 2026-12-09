@@ -89,6 +89,22 @@ kubectl -n "$CI_NAMESPACE" run "smoke-${GITHUB_RUN_ID:-local}" --rm -i --restart
 	  for path in /preview/default/sources /preview/default/sources/new; do
 	    check_sources 307 GET "$path"
 	  done
+	  for endpoint in er-browser-preview:8002 er-web-preview:3000; do
+	    curl -fsS --max-time 10 "http://$endpoint/api/contact" > "/tmp/contact-$endpoint"
+	  done
+	  cmp /tmp/contact-er-browser-preview:8002 /tmp/contact-er-web-preview:3000
+	  case "$(cat /tmp/contact-er-browser-preview:8002)" in
+	    "{\"enabled\":true}") contact_status=403 ;;
+	    "{\"enabled\":false}") contact_status=503 ;;
+	    *) exit 1 ;;
+	  esac
+	  # A request without an Origin header cannot queue a submission.
+	  for endpoint in er-browser-preview:8002 er-web-preview:3000; do
+	    code=$(curl -sS -o /dev/null -w "%{http_code}" --max-time 10 \
+	      -H "Content-Type: application/json" --data "{}" "http://$endpoint/api/contact")
+	    echo "$endpoint /api/contact (no origin) -> $code"
+	    [ "$code" = "$contact_status" ] || exit 1
+	  done
 	  source_api=/app-api/orgs/preview/datasets/default
 	  for path in "" /sources /sources/activations/01234567-1234-1234-1234-0123456789ab /s3-ingest /imports/receipts; do
 	    check_sources 401 GET "$source_api$path"
