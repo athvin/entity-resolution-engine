@@ -664,13 +664,14 @@ pub async fn check_s3(settings: &S3Settings) -> CheckOutcome {
         )),
         Err(e) => CheckOutcome::failed(failure_detail(
             &format!(
-                "could not list {} as {}",
+                "could not list {} as {} via {}",
                 settings.location(),
                 if settings.host_identity {
                     "this system"
                 } else {
                     settings.role_arn.as_str()
-                }
+                },
+                settings.endpoint(),
             ),
             &aws_sdk_s3::error::DisplayErrorContext(&e).to_string(),
         )),
