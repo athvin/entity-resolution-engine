@@ -1,0 +1,8 @@
+kind: statement
+operation: update
+mode: partial
+description: "Record a successful sign-in on the owned provider identity."
+params:
+  - { name: id, type: varchar }
+  - { name: user_id, type: varchar }
+returns: none

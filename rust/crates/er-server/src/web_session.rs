@@ -5,7 +5,7 @@ use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::{Json, Router, routing::get};
 use deadpool::managed::{Manager, Metrics, Object, Pool, RecycleResult};
-use er_entities::erweb::{org_members, sessions};
+use er_entities::erweb::{org_members, orgs_registry, sessions};
 use serde_json::{Value, json};
 use std::time::Duration;
 use tokio_postgres::{Client, Transaction};
@@ -140,6 +140,23 @@ async fn context(
     let mut context = identity.public_context();
     context["sessionId"] = json!(identity.actor.session_id);
     Ok(([(header::CACHE_CONTROL, "no-store")], Json(context)))
+}
+
+pub(super) async fn landing(
+    tx: &Transaction<'_>,
+    user_id: &str,
+    super_admin: bool,
+) -> Result<String, Refusal> {
+    if let Some(first) = org_members::read::for_user(tx, user_id).await?.first() {
+        return Ok(format!("/{}", first.org));
+    }
+    if super_admin {
+        return Ok(orgs_registry::read::first_registered(tx)
+            .await?
+            .first()
+            .map_or_else(|| "/admin".into(), |r| format!("/{}", r.org)));
+    }
+    Ok("/login?error=no-workspace".into())
 }
 
 pub(super) struct BrowserIdentity {

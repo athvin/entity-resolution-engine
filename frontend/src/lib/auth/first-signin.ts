@@ -5,7 +5,7 @@ import { writeAnonymousAudit } from "@/lib/bff/audit";
 import { hashToken } from "@/lib/bff/members";
 import { db, schema } from "@/lib/db";
 import { env } from "@/lib/env";
-import type { SignInIntent } from "./oidc-sso";
+import type { PendingSso } from "./oidc-sso";
 import { sealPendingIdentity } from "./pending-identity";
 import { createSession } from "./session";
 import type { SignInResult } from "./sso-signin";
@@ -97,7 +97,7 @@ async function routed(
 
 export async function firstSignIn(
   claims: ProviderClaims,
-  pending: SignInIntent,
+  pending: PendingSso,
 ): Promise<RoutedSignIn> {
   const database = await db();
   const now = Date.now();

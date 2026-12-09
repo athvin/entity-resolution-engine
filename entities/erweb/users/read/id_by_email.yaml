@@ -1,0 +1,8 @@
+kind: statement
+operation: read
+mode: full
+description: "Check whether an account already owns a verified sign-in address."
+params:
+  - { name: email, type: varchar }
+returns:
+  - { name: id, type: varchar, nullable: false }

@@ -1,4 +1,5 @@
 //! Provider sign-in for the web account service.
+mod accounts;
 mod cookie;
 mod protocol;
 
@@ -24,6 +25,9 @@ pub(super) struct Google {
     origin: Url,
     protocol: Protocol,
     attempt_key: CookieKey,
+    pending_key: CookieKey,
+    staff_domain: String,
+    self_serve: bool,
 }
 
 fn https_or_loopback(url: &Url) -> bool {
@@ -31,10 +35,13 @@ fn https_or_loopback(url: &Url) -> bool {
         || (url.scheme() == "http" && matches!(url.host_str(), Some("localhost" | "127.0.0.1")))
 }
 
+fn flag_on(value: Option<String>) -> bool {
+    value.is_some_and(|v| v == "1" || v.trim().eq_ignore_ascii_case("true"))
+}
+
 impl Google {
     pub(super) fn from_lookup(get: impl Fn(&str) -> Option<String>) -> Option<Self> {
-        let flag = get("ERWEB_GOOGLE_SSO_ENABLED")?;
-        if flag != "1" && !flag.trim().eq_ignore_ascii_case("true") {
+        if !flag_on(get("ERWEB_GOOGLE_SSO_ENABLED")) {
             return None;
         }
         let required = |key| {
@@ -59,6 +66,12 @@ impl Google {
             .to_string();
         Some(Self {
             origin,
+            staff_domain: get("ERWEB_STAFF_GOOGLE_DOMAIN")
+                .unwrap_or_else(|| "dupezero.com".into())
+                .trim()
+                .to_lowercase(),
+            self_serve: flag_on(get("ERWEB_SELF_SERVE_SIGNUP_ENABLED")),
+            pending_key: CookieKey::new(&secret, "pending-identity"),
             attempt_key: CookieKey::new(&secret, "sso-google"),
             protocol: Protocol::new(
                 required("ERWEB_OIDC_GOOGLE_CLIENT_ID")?,
@@ -76,7 +89,7 @@ pub(super) fn routes() -> Router<AppState> {
     Router::new()
         .route("/internal/web/sso/providers", get(providers))
         .route("/internal/web/sso/google/start", post(start))
-        .route("/internal/web/sso/google/verify", post(verify))
+        .route("/internal/web/sso/google/callback", post(callback))
 }
 
 async fn providers(State(state): State<AppState>) -> Json<Value> {
@@ -135,18 +148,20 @@ fn local_path(value: &str, base: &Url) -> Option<String> {
         return None;
     }
     let url = base.join(value).ok()?;
-    (url.origin() == base.origin() && !url.path().starts_with("//")).then(|| {
-        let mut path = url.path().to_owned();
-        if let Some(query) = url.query() {
-            path.push('?');
-            path.push_str(query);
-        }
-        if let Some(fragment) = url.fragment() {
-            path.push('#');
-            path.push_str(fragment);
-        }
-        path
-    })
+    (url.origin() == base.origin() && !url.path().starts_with("//")).then(|| path_and_query(&url))
+}
+
+fn path_and_query(url: &Url) -> String {
+    let mut path = url.path().to_owned();
+    if let Some(q) = url.query() {
+        path.push('?');
+        path.push_str(q);
+    }
+    if let Some(f) = url.fragment() {
+        path.push('#');
+        path.push_str(f);
+    }
+    path
 }
 
 async fn start(
@@ -225,8 +240,8 @@ enum Failure {
     Unavailable,
 }
 impl Failure {
-    fn response(&self, pending: Option<&Intent>) -> Json<Value> {
-        let (code, reason) = match self {
+    fn reason(&self) -> (&'static str, &'static str) {
+        match self {
             Self::StateMissing => ("sso_state", "state_missing"),
             Self::StateMismatch => ("sso_state", "state_mismatch"),
             Self::ProviderError => ("sso_state", "idp_error"),
@@ -235,8 +250,7 @@ impl Failure {
             Self::ClaimsMissing => ("sso_state", "claims_missing"),
             Self::Unverified => ("sso_unverified", "email_unverified"),
             Self::Unavailable => ("sso_unavailable", "idp_unreachable"),
-        };
-        Json(json!({"ok":false,"code":code,"reason":reason,"pending":pending}))
+        }
     }
 }
 
@@ -254,10 +268,34 @@ struct Parameters {
     iss: Option<String>,
 }
 
-async fn verify(
+async fn verify(google: &Google, query: &str, attempt: &Attempt) -> Result<Verified, Failure> {
+    let params: Parameters =
+        serde_urlencoded::from_str(query).map_err(|_| Failure::StateMismatch)?;
+    if params.state.as_deref() != Some(&attempt.state) {
+        return Err(Failure::StateMismatch);
+    }
+    if params
+        .iss
+        .as_deref()
+        .is_some_and(|issuer| !google.protocol.matches_issuer(issuer))
+    {
+        return Err(Failure::TokenInvalid);
+    }
+    if params.error.is_some() {
+        return Err(Failure::ProviderError);
+    }
+    let code = params
+        .code
+        .filter(|c| !c.is_empty())
+        .ok_or(Failure::CodeRejected)?;
+    google.protocol.redeem(&code, attempt).await
+}
+
+async fn callback(
     State(state): State<AppState>,
+    headers: HeaderMap,
     Json(request): Json<Return>,
-) -> Result<Json<Value>, Refusal> {
+) -> Result<Json<accounts::Decision>, Refusal> {
     let google = configured(&state)?;
     let attempt = request
         .cookie
@@ -268,33 +306,18 @@ async fn verify(
                 .open::<Attempt>(s, Utc::now().timestamp_millis())
         })
         .filter(|a| !a.state.is_empty() && !a.nonce.is_empty() && a.verifier.len() >= 43);
-    let Some(attempt) = attempt else {
-        return Ok(Failure::StateMissing.response(None));
+    let decision = match attempt {
+        Some(attempt) => match verify(google, &request.query, &attempt).await {
+            Ok(claims) => {
+                accounts::finish(&state, google, &headers, &claims, &attempt.intent).await?
+            }
+            Err(failure) => {
+                accounts::failed(&state, &headers, failure, Some(&attempt.intent)).await?
+            }
+        },
+        None => accounts::failed(&state, &headers, Failure::StateMissing, None).await?,
     };
-    let intent = Some(&attempt.intent);
-    let Ok(params) = serde_urlencoded::from_str::<Parameters>(&request.query) else {
-        return Ok(Failure::StateMismatch.response(intent));
-    };
-    if params.state.as_deref() != Some(&attempt.state) {
-        return Ok(Failure::StateMismatch.response(intent));
-    }
-    if params
-        .iss
-        .as_deref()
-        .is_some_and(|issuer| !google.protocol.matches_issuer(issuer))
-    {
-        return Ok(Failure::TokenInvalid.response(intent));
-    }
-    if params.error.is_some() {
-        return Ok(Failure::ProviderError.response(intent));
-    }
-    let Some(code) = params.code.filter(|code| !code.is_empty()) else {
-        return Ok(Failure::CodeRejected.response(intent));
-    };
-    Ok(match google.protocol.redeem(&code, &attempt).await {
-        Ok(claims) => Json(json!({"ok":true,"claims":claims,"pending":attempt.intent})),
-        Err(failure) => failure.response(intent),
-    })
+    Ok(Json(decision))
 }
 
 #[cfg(test)]

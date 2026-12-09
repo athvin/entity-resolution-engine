@@ -36,14 +36,8 @@ import { seal, unseal } from "./sealed-cookie";
  *   `emailVerified`, and nothing email-based runs on a false one.
  */
 
-/** The attempt's cookie path: the SSO routes only. */
-export const SSO_COOKIE_PATH = "/api/auth/sso";
-export const SSO_COOKIE_MAX_AGE = 10 * 60;
-
-/** One attempt cookie per provider and browser: `er_sso_google` for Google. */
-export function attemptCookieName(provider: Pick<SsoProvider, "id">): string {
-  return `er_sso_${provider.id}`;
-}
+export { attemptCookieName, SSO_COOKIE_MAX_AGE, SSO_COOKIE_PATH } from "./sso-response";
+import { SSO_COOKIE_MAX_AGE } from "./sso-response";
 
 /** The seal's purpose, which binds the attempt to its provider. */
 function attemptPurpose(provider: Pick<SsoProvider, "id">): string {
@@ -82,11 +76,9 @@ const pendingShape = z.object({
 /** What the start route wrote and the callback reads back. */
 export type PendingSso = z.infer<typeof pendingShape>;
 
-export type SignInIntent = Pick<PendingSso, "intent" | "next" | "invite" | "linkUserId">;
-
 export type SsoOutcome =
-  | { ok: true; claims: ProviderClaims; pending: SignInIntent }
-  | { ok: false; code: SsoErrorCode; reason: SsoFailureReason; pending: SignInIntent | null };
+  | { ok: true; claims: ProviderClaims; pending: PendingSso }
+  | { ok: false; code: SsoErrorCode; reason: SsoFailureReason; pending: PendingSso | null };
 
 // Discovery is cached per process and provider, keyed on what it was
 // discovered for, and dropped on failure so an outage at boot is not

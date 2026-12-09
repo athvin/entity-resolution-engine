@@ -1,0 +1,13 @@
+kind: statement
+operation: create
+mode: partial
+description: "Attach a verified provider subject once across simultaneous requests."
+params:
+  - { name: id, type: varchar }
+  - { name: user_id, type: varchar }
+  - { name: provider, type: varchar }
+  - { name: subject, type: varchar }
+  - { name: email, type: varchar }
+  - { name: hd, type: varchar, nullable: true }
+  - { name: signed_in, type: boolean }
+returns: none

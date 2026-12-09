@@ -20,6 +20,13 @@ columns:
     type: varchar
     nullable: false
     description: "Registered sign-in provider."
+  - name: subject
+    type: varchar
+    nullable: false
+    description: "Stable account identifier assigned by the provider."
+  - name: hd_at_link
+    type: varchar
+    description: "Verified hosted domain reported when this method was linked."
   - name: email_at_link
     type: varchar
     nullable: false

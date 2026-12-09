@@ -20,6 +20,9 @@ spec:
             - name: ERWEB_OIDC_GOOGLE_ISSUER
               value: http://localhost:8030/oidc
               valueFrom: null
+            - name: ERWEB_SELF_SERVE_SIGNUP_ENABLED
+              value: "1"
+              valueFrom: null
             - name: ERWEB_SESSION_SECRET
               valueFrom:
                 secretKeyRef:

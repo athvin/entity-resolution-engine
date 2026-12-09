@@ -72,10 +72,10 @@ impl Protocol {
         self.issuer == issuer
     }
 
-    async fn client(&self) -> Result<Arc<GoogleClient>, Failure> {
+    async fn client(&self, max_age: Duration) -> Result<Arc<GoogleClient>, Failure> {
         let mut cached = self.cached.lock().await;
         if let Some((since, client)) = cached.as_ref()
-            && since.elapsed() < Duration::from_secs(300)
+            && since.elapsed() < max_age
         {
             return Ok(Arc::clone(client));
         }
@@ -115,7 +115,7 @@ impl Protocol {
     }
 
     pub(super) async fn begin(&self, intent: Intent) -> Result<(Url, Attempt), Failure> {
-        let client = self.client().await?;
+        let client = self.client(Duration::from_secs(300)).await?;
         let state = pg::random_token(32);
         let nonce = pg::random_token(32);
         let (url, pkce) = client.auth_url_with_new_pkce(&Options {
@@ -137,7 +137,7 @@ impl Protocol {
     }
 
     pub(super) async fn redeem(&self, code: &str, attempt: &Attempt) -> Result<Verified, Failure> {
-        let client = self.client().await?;
+        let client = self.client(Duration::from_secs(300)).await?;
         let bearer = client
             .request_token_pkce(code, Some(&attempt.verifier))
             .await
@@ -153,10 +153,22 @@ impl Protocol {
         if header.registered.algorithm != openid::biscuit::jwa::SignatureAlgorithm::RS256 {
             return Err(Failure::TokenInvalid);
         }
-        client
-            .decode_token(id_token)
-            .map_err(|_| Failure::TokenInvalid)?;
-        client
+        // Providers publish new signing keys between cache refreshes. Limit rediscovery to once
+        // per thirty seconds and verify the same signed token using the refreshed key set.
+        let verified_by = match client.decode_token(id_token) {
+            Ok(()) => client,
+            Err(_) => {
+                let fresh = self.client(Duration::from_secs(30)).await?;
+                if Arc::ptr_eq(&client, &fresh) {
+                    return Err(Failure::TokenInvalid);
+                }
+                fresh
+                    .decode_token(id_token)
+                    .map_err(|_| Failure::TokenInvalid)?;
+                fresh
+            }
+        };
+        verified_by
             .validate_token(id_token, attempt.nonce.as_str(), None)
             .map_err(|_| Failure::TokenInvalid)?;
         let claims = id_token.payload().map_err(|_| Failure::TokenInvalid)?;

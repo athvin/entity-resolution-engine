@@ -4,7 +4,6 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 
 import { SESSION_COOKIE } from "@/lib/auth/constants";
-import type { SsoOutcome } from "@/lib/auth/oidc-sso";
 import { enabledSsoChoices } from "@/lib/auth/sso-config";
 import type { SsoProvider } from "@/lib/auth/sso-providers";
 import type { SsoChoice } from "@/lib/domain/sso";
@@ -38,7 +37,7 @@ const begun = z.discriminatedUnion("status", [
 ]);
 
 export async function startWithRust(
-  provider: SsoProvider,
+  provider: Pick<SsoProvider, "id">,
   query: URLSearchParams,
 ): Promise<NextResponse> {
   const token = (await cookies()).get(SESSION_COOKIE)?.value;
@@ -63,23 +62,30 @@ export async function startWithRust(
   return redirectWithinApp("/login?error=sso_unavailable");
 }
 
-/** Only the private account handler sees the verified claims while first-sign-in decisions migrate. */
-export async function verifyWithRust(
-  provider: SsoProvider,
+const callbackDecision = z.object({
+  target: z.string(),
+  sessionToken: z.string().min(1).optional(),
+  sessionMaxAgeSeconds: z.number().int().positive().optional(),
+  pendingIdentity: z.string().min(1).optional(),
+});
+
+export async function finishWithRust(
+  provider: Pick<SsoProvider, "id">,
   query: URLSearchParams,
   cookie: string | undefined,
-): Promise<SsoOutcome | null> {
+): Promise<z.output<typeof callbackDecision> | null> {
+  const token = (await cookies()).get(SESSION_COOKIE)?.value;
   try {
     const response = await upstreamFetch({
-      path: `/internal/web/sso/${provider.id}/verify`,
+      path: `/internal/web/sso/${provider.id}/callback`,
       method: "POST",
-      authorization: null,
+      authorization: token ? `Session ${token}` : null,
       json: { query: query.toString(), cookie: cookie ?? null },
     });
     if (response.status === 404) return null;
-    if (response.ok) return (await response.json()) as SsoOutcome;
+    if (response.ok) return callbackDecision.parse(await response.json());
   } catch {
-    // Never include provider responses or attempts in a diagnostic.
+    // A temporary account-service failure goes back to the login page.
   }
-  return { ok: false, code: "sso_unavailable", reason: "idp_unreachable", pending: null };
+  return { target: "/login?error=sso_unavailable" };
 }
