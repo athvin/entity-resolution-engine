@@ -412,13 +412,13 @@ async fn register(
         .expect("midnight")
         .and_utc();
     let day_end = day_start + Days::new(1);
-    let used = orgs_registry::read::founded_count(&tx, day_start, day_end)
+    let registrations_today = orgs_registry::read::founded_count(&tx, day_start, day_end)
         .await?
         .first()
         .and_then(|row| row.n)
         .unwrap_or_default();
     let cap = state.signup_daily_cap.ok_or_else(unavailable)?;
-    if used >= cap {
+    if registrations_today >= cap {
         audit::create::web_event(
             &tx,
             &id(),
