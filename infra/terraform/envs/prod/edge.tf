@@ -547,8 +547,8 @@ resource "aws_lb_listener_rule" "browser_assets" {
   }
 }
 
-# The browser listener serves only these dashboard operations. The page itself
-# continues to use the website target until its separate rollout (#1877).
+# The browser listener serves only these dashboard operations. The pages
+# continue to use the website target until their separate rollouts (#1877, #1912).
 resource "aws_lb_listener_rule" "browser_api" {
   for_each = {
     reads = {
@@ -563,6 +563,16 @@ resource "aws_lb_listener_rule" "browser_api" {
       priority = 22
       methods  = ["POST"]
       paths    = ["^/app-api/auth/logout$"]
+    }
+    source_reads = {
+      priority = 23
+      methods  = ["GET", "HEAD"]
+      paths    = ["^/app-api/orgs/[^/]+/datasets/[^/]+(/(sources(/activations/[^/]+)?|s3-ingest|imports/receipts))?$"]
+    }
+    source_writes = {
+      priority = 24
+      methods  = ["POST"]
+      paths    = ["^/app-api/orgs/[^/]+/datasets/[^/]+/(sources/(mapping|drafts|analysis|activations)|imports)$"]
     }
   }
 
