@@ -164,6 +164,10 @@ spec:
             {{- end }}
             - name: ER_BROWSER_STATIC_DIR
               value: "/workspace"
+            {{- if $.Values.web.contactIntakeEnabled }}
+            - name: ERWEB_CONTACT_INTAKE_ENABLED
+              value: "1"
+            {{- end }}
             - name: ER_BROWSER_ORIGIN
               value: {{ default "http://er-browser:8002" (include "er-platform.publicBaseUrl" $) | quote }}
             {{- range $key := list "ERWEB_TOURS_ENABLED" "ERWEB_TEST_FIXTURES" "ERWEB_INSECURE_COOKIES" }}

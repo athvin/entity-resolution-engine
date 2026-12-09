@@ -53,6 +53,7 @@ async fn existing_cookie_scopes_static_workspace_reads_and_logout() {
             insecure_cookies: false,
             tours: true,
             fixture_tours: false,
+            contact_intake: false,
         },
     )
     .unwrap();
