@@ -580,6 +580,42 @@ WHERE org = $1
 }
 pub mod org_credentials {
 
+    pub mod create {
+        //! @generated query functions for this entity + operation.
+        /// Store a role-scoped key encrypted for the compatible Next.js release.
+        pub async fn sealed(
+            client: &impl ::tokio_postgres::GenericClient,
+            org: &str,
+            role: &str,
+            key_id: &str,
+            ciphertext: &str,
+            nonce: &str,
+        ) -> ::std::result::Result<u64, ::tokio_postgres::Error> {
+            const SQL: &str =
+                "INSERT INTO erweb.org_credentials (org, role, key_id, ciphertext, nonce)
+VALUES ($1, CAST(CAST($2 AS text) AS erweb.org_role), $3,
+        decode($4, 'hex'), decode($5, 'hex'))
+";
+            let __span = ::er_span::sql_span(
+                ::er_span::Store::Control,
+                "org_credentials",
+                "create",
+                "sealed",
+                "org_credentials",
+                SQL,
+            );
+            let __result = ::er_span::instrument(
+                &__span,
+                client.execute(SQL, &[&org, &role, &key_id, &ciphertext, &nonce]),
+            )
+            .await;
+            let __entered = __span.enter();
+            let __n = ::er_span::check(&__span, __result)?;
+            ::er_span::rows(&__span, __n);
+            Ok(__n)
+        }
+    }
+
     pub mod read {
         //! @generated query functions for this entity + operation.
         /// Count a workspace's registered service credentials without reading any key.
@@ -616,12 +652,75 @@ pub mod org_credentials {
                 .collect();
             ::er_span::check(&__span, decoded)
         }
+
+        /// Find the role credentials already sealed for the previous web release.
+        #[derive(Debug, Clone, PartialEq, ::serde::Serialize)]
+        pub struct RolesRow {
+            pub role: String,
+        }
+
+        pub async fn roles(
+            client: &impl ::tokio_postgres::GenericClient,
+            org: &str,
+        ) -> ::std::result::Result<Vec<RolesRow>, ::tokio_postgres::Error> {
+            const SQL: &str =
+                "SELECT CAST(role AS text) AS role FROM erweb.org_credentials WHERE org = $1
+";
+            let __span = ::er_span::sql_span(
+                ::er_span::Store::Control,
+                "org_credentials",
+                "read",
+                "roles",
+                "org_credentials",
+                SQL,
+            );
+            let __result = ::er_span::instrument(&__span, client.query(SQL, &[&org])).await;
+            let __entered = __span.enter();
+            let rows = ::er_span::check(&__span, __result)?;
+            ::er_span::rows(&__span, rows.len() as u64);
+            let decoded = rows
+                .iter()
+                .map(|row| {
+                    Ok(RolesRow {
+                        role: row.try_get("role")?,
+                    })
+                })
+                .collect();
+            ::er_span::check(&__span, decoded)
+        }
     }
 }
 pub mod org_members {
 
     pub mod create {
         //! @generated query functions for this entity + operation.
+        /// Grant the verified founder the initial administrator membership once.
+        pub async fn founder_admin(
+            client: &impl ::tokio_postgres::GenericClient,
+            user: &str,
+            org: &str,
+            email: &str,
+        ) -> ::std::result::Result<u64, ::tokio_postgres::Error> {
+            const SQL: &str = "INSERT INTO erweb.org_members (user_id, org, role, added_by)
+VALUES ($1, $2, 'admin', $3)
+ON CONFLICT (user_id, org) DO NOTHING
+";
+            let __span = ::er_span::sql_span(
+                ::er_span::Store::Control,
+                "org_members",
+                "create",
+                "founder_admin",
+                "org_members",
+                SQL,
+            );
+            let __result =
+                ::er_span::instrument(&__span, client.execute(SQL, &[&user, &org, &email])).await;
+            let __entered = __span.enter();
+            let __n = ::er_span::check(&__span, __result)?;
+            ::er_span::rows(&__span, __n);
+            Ok(__n)
+        }
+
         /// Grant the offered role once and preserve an existing membership.
         pub async fn from_invitation(
             client: &impl ::tokio_postgres::GenericClient,
@@ -794,8 +893,92 @@ WHERE org = $2 AND user_id = $3
 }
 pub mod orgs_registry {
 
+    pub mod create {
+        //! @generated query functions for this entity + operation.
+        /// Reserve one workspace per verified founder and one founder per workspace.
+        pub async fn founder(
+            client: &impl ::tokio_postgres::GenericClient,
+            org: &str,
+            display_name: &str,
+            user: &str,
+            subject: &str,
+            entity_type: &str,
+            registered_at: ::chrono::DateTime<::chrono::Utc>,
+        ) -> ::std::result::Result<u64, ::tokio_postgres::Error> {
+            const SQL: &str = "INSERT INTO erweb.orgs_registry (
+  org, display_name, provisioned_by_user, founded_by_subject, founded_entity_type, provision_state,
+  registered_at
+)
+VALUES ($1, $2, $3, $4, $5, 'provisioning', $6)
+ON CONFLICT DO NOTHING
+";
+            let __span = ::er_span::sql_span(
+                ::er_span::Store::Control,
+                "orgs_registry",
+                "create",
+                "founder",
+                "orgs_registry",
+                SQL,
+            );
+            let __result = ::er_span::instrument(
+                &__span,
+                client.execute(
+                    SQL,
+                    &[
+                        &org,
+                        &display_name,
+                        &user,
+                        &subject,
+                        &entity_type,
+                        &registered_at,
+                    ],
+                ),
+            )
+            .await;
+            let __entered = __span.enter();
+            let __n = ::er_span::check(&__span, __result)?;
+            ::er_span::rows(&__span, __n);
+            Ok(__n)
+        }
+    }
+
     pub mod read {
         //! @generated query functions for this entity + operation.
+        /// Check whether a workspace address is already reserved in the web registry.
+        #[derive(Debug, Clone, PartialEq, ::serde::Serialize)]
+        pub struct BySlugRow {
+            pub org: Option<String>,
+        }
+
+        pub async fn by_slug(
+            client: &impl ::tokio_postgres::GenericClient,
+            org: &str,
+        ) -> ::std::result::Result<Vec<BySlugRow>, ::tokio_postgres::Error> {
+            const SQL: &str = "SELECT org FROM erweb.orgs_registry WHERE org = $1
+";
+            let __span = ::er_span::sql_span(
+                ::er_span::Store::Control,
+                "orgs_registry",
+                "read",
+                "by_slug",
+                "orgs_registry",
+                SQL,
+            );
+            let __result = ::er_span::instrument(&__span, client.query(SQL, &[&org])).await;
+            let __entered = __span.enter();
+            let rows = ::er_span::check(&__span, __result)?;
+            ::er_span::rows(&__span, rows.len() as u64);
+            let decoded = rows
+                .iter()
+                .map(|row| {
+                    Ok(BySlugRow {
+                        org: row.try_get("org")?,
+                    })
+                })
+                .collect();
+            ::er_span::check(&__span, decoded)
+        }
+
         /// Find the first registered workspace for an administrator without membership.
         #[derive(Debug, Clone, PartialEq, ::serde::Serialize)]
         pub struct FirstRegisteredRow {
@@ -831,10 +1014,87 @@ pub mod orgs_registry {
             ::er_span::check(&__span, decoded)
         }
 
+        /// Count founder registrations in one UTC admission window.
+        #[derive(Debug, Clone, PartialEq, ::serde::Serialize)]
+        pub struct FoundedCountRow {
+            pub n: Option<i64>,
+        }
+
+        pub async fn founded_count(
+            client: &impl ::tokio_postgres::GenericClient,
+            day_start: ::chrono::DateTime<::chrono::Utc>,
+            day_end: ::chrono::DateTime<::chrono::Utc>,
+        ) -> ::std::result::Result<Vec<FoundedCountRow>, ::tokio_postgres::Error> {
+            const SQL: &str = "SELECT count(*) AS n FROM erweb.orgs_registry
+WHERE founded_by_subject IS NOT NULL AND registered_at >= $1 AND registered_at < $2
+";
+            let __span = ::er_span::sql_span(
+                ::er_span::Store::Control,
+                "orgs_registry",
+                "read",
+                "founded_count",
+                "orgs_registry",
+                SQL,
+            );
+            let __result =
+                ::er_span::instrument(&__span, client.query(SQL, &[&day_start, &day_end])).await;
+            let __entered = __span.enter();
+            let rows = ::er_span::check(&__span, __result)?;
+            ::er_span::rows(&__span, rows.len() as u64);
+            let decoded = rows
+                .iter()
+                .map(|row| {
+                    Ok(FoundedCountRow {
+                        n: row.try_get("n")?,
+                    })
+                })
+                .collect();
+            ::er_span::check(&__span, decoded)
+        }
+
+        /// Resolve the workspace reserved by a verified provider subject for repeat submissions.
+        #[derive(Debug, Clone, PartialEq, ::serde::Serialize)]
+        pub struct FoundedWorkspaceRow {
+            pub org: String,
+            pub provisioned_by_user: Option<String>,
+        }
+
+        pub async fn founded_workspace(
+            client: &impl ::tokio_postgres::GenericClient,
+            subject: &str,
+        ) -> ::std::result::Result<Vec<FoundedWorkspaceRow>, ::tokio_postgres::Error> {
+            const SQL: &str = "SELECT org, provisioned_by_user
+FROM erweb.orgs_registry WHERE founded_by_subject = $1
+";
+            let __span = ::er_span::sql_span(
+                ::er_span::Store::Control,
+                "orgs_registry",
+                "read",
+                "founded_workspace",
+                "orgs_registry",
+                SQL,
+            );
+            let __result = ::er_span::instrument(&__span, client.query(SQL, &[&subject])).await;
+            let __entered = __span.enter();
+            let rows = ::er_span::check(&__span, __result)?;
+            ::er_span::rows(&__span, rows.len() as u64);
+            let decoded = rows
+                .iter()
+                .map(|row| {
+                    Ok(FoundedWorkspaceRow {
+                        org: row.try_get("org")?,
+                        provisioned_by_user: row.try_get("provisioned_by_user")?,
+                    })
+                })
+                .collect();
+            ::er_span::check(&__span, decoded)
+        }
+
         /// Read the status of a workspace only for its own founder.
         #[derive(Debug, Clone, PartialEq, ::serde::Serialize)]
         pub struct FounderStatusRow {
             pub provision_state: Option<String>,
+            pub founded_entity_type: Option<String>,
         }
 
         pub async fn founder_status(
@@ -842,7 +1102,7 @@ pub mod orgs_registry {
             org: &str,
             user: &str,
         ) -> ::std::result::Result<Vec<FounderStatusRow>, ::tokio_postgres::Error> {
-            const SQL: &str = "SELECT provision_state
+            const SQL: &str = "SELECT provision_state, founded_entity_type
 FROM erweb.orgs_registry
 WHERE org = $1 AND provisioned_by_user = $2 AND founded_by_subject IS NOT NULL
 ";
@@ -863,10 +1123,39 @@ WHERE org = $1 AND provisioned_by_user = $2 AND founded_by_subject IS NOT NULL
                 .map(|row| {
                     Ok(FounderStatusRow {
                         provision_state: row.try_get("provision_state")?,
+                        founded_entity_type: row.try_get("founded_entity_type")?,
                     })
                 })
                 .collect();
             ::er_span::check(&__span, decoded)
+        }
+    }
+
+    pub mod update {
+        //! @generated query functions for this entity + operation.
+        /// Record the durable provisioning job after all founder setup rows exist.
+        pub async fn provision_ready(
+            client: &impl ::tokio_postgres::GenericClient,
+            org: &str,
+            job: Option<&str>,
+        ) -> ::std::result::Result<u64, ::tokio_postgres::Error> {
+            const SQL: &str = "UPDATE erweb.orgs_registry
+SET provision_state = 'ready', provision_job_id = $2
+WHERE org = $1 AND founded_by_subject IS NOT NULL
+";
+            let __span = ::er_span::sql_span(
+                ::er_span::Store::Control,
+                "orgs_registry",
+                "update",
+                "provision_ready",
+                "orgs_registry",
+                SQL,
+            );
+            let __result = ::er_span::instrument(&__span, client.execute(SQL, &[&org, &job])).await;
+            let __entered = __span.enter();
+            let __n = ::er_span::check(&__span, __result)?;
+            ::er_span::rows(&__span, __n);
+            Ok(__n)
         }
     }
 }
@@ -1243,6 +1532,33 @@ pub mod user_onboarding {
 
     pub mod create {
         //! @generated query functions for this entity + operation.
+        /// Register the first workspace tour for its founder once.
+        pub async fn founder(
+            client: &impl ::tokio_postgres::GenericClient,
+            user: &str,
+            org: &str,
+        ) -> ::std::result::Result<u64, ::tokio_postgres::Error> {
+            const SQL: &str =
+                "INSERT INTO erweb.user_onboarding (user_id, org, tour_kind, tour_version)
+VALUES ($1, $2, 'founder', 1)
+ON CONFLICT (user_id, org, tour_kind) DO NOTHING
+";
+            let __span = ::er_span::sql_span(
+                ::er_span::Store::Control,
+                "user_onboarding",
+                "create",
+                "founder",
+                "user_onboarding",
+                SQL,
+            );
+            let __result =
+                ::er_span::instrument(&__span, client.execute(SQL, &[&user, &org])).await;
+            let __entered = __span.enter();
+            let __n = ::er_span::check(&__span, __result)?;
+            ::er_span::rows(&__span, __n);
+            Ok(__n)
+        }
+
         /// Start the member tour once when an invitation creates a membership.
         pub async fn member(
             client: &impl ::tokio_postgres::GenericClient,
@@ -1277,6 +1593,34 @@ pub mod users {
 
     pub mod create {
         //! @generated query functions for this entity + operation.
+        /// Register a verified founder with the terms accepted without attaching to an existing account.
+        pub async fn founder(
+            client: &impl ::tokio_postgres::GenericClient,
+            id: &str,
+            email: &str,
+            display_name: &str,
+        ) -> ::std::result::Result<u64, ::tokio_postgres::Error> {
+            const SQL: &str = "INSERT INTO erweb.users (id, email, display_name, terms_accepted_at, is_super_admin)
+VALUES ($1, $2, $3, clock_timestamp(), FALSE)
+ON CONFLICT (email) DO NOTHING
+";
+            let __span = ::er_span::sql_span(
+                ::er_span::Store::Control,
+                "users",
+                "create",
+                "founder",
+                "users",
+                SQL,
+            );
+            let __result =
+                ::er_span::instrument(&__span, client.execute(SQL, &[&id, &email, &display_name]))
+                    .await;
+            let __entered = __span.enter();
+            let __n = ::er_span::check(&__span, __result)?;
+            ::er_span::rows(&__span, __n);
+            Ok(__n)
+        }
+
         /// Create a passwordless domain staff account only for an unclaimed address.
         pub async fn google_staff(
             client: &impl ::tokio_postgres::GenericClient,

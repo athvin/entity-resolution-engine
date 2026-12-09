@@ -1,0 +1,9 @@
+kind: statement
+operation: read
+mode: full
+description: "Count founder registrations in one UTC admission window."
+params:
+  - { name: day_start, type: timestamp }
+  - { name: day_end, type: timestamp }
+returns:
+  - { name: n, type: bigint, nullable: true }

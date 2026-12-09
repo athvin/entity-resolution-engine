@@ -7,3 +7,4 @@ params:
   - { name: user, type: varchar }
 returns:
   - { name: provision_state, type: varchar, nullable: true }
+  - { name: founded_entity_type, type: varchar, nullable: true }

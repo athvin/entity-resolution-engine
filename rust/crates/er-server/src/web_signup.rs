@@ -1,21 +1,522 @@
-//! Provisioning status for a self-serve founder.
+//! A verified founder reserves a workspace and its provisioning in one transaction.
+mod slug;
+
 use axum::{
     Json, Router,
-    extract::State,
+    extract::{State, rejection::JsonRejection},
     http::{HeaderMap, StatusCode, header},
-    response::IntoResponse,
+    response::{IntoResponse, Response},
     routing::post,
 };
-use er_entities::erweb::{org_credentials, orgs_registry};
+use chrono::{Days, Utc};
+use er_config::EntityType;
+use er_entities::erweb::{
+    audit, identities, invites, org_credentials, org_members, orgs_registry, sessions,
+    user_onboarding, users,
+};
 use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use tokio_postgres::{GenericClient, Transaction};
 
 use crate::{
-    AppState, pg,
+    AppState, FREE_PLAN, FREE_PLAN_RECORDS, Starter, StarterSetupError, pg, provision,
+    web_password,
     web_session::{self, Refusal},
+    web_sso::{self, PendingIdentity},
 };
 
 pub(super) fn routes() -> Router<AppState> {
-    Router::new().route("/internal/web/signup/status", post(status))
+    Router::new()
+        .route("/internal/web/signup/workspace", post(register))
+        .route("/internal/web/signup/status", post(status))
+        .route("/internal/web/signup/retry", post(retry))
+}
+
+#[derive(Deserialize)]
+struct Register {
+    pending: Option<String>,
+    input: Value,
+}
+
+#[derive(Deserialize)]
+struct WorkspaceInput {
+    display_name: String,
+    entity_type: String,
+    terms_accepted: bool,
+    slug: Option<String>,
+}
+
+impl WorkspaceInput {
+    fn parse(input: Value) -> Result<(Self, EntityType), Refusal> {
+        let invalid = || {
+            validation(
+                "a workspace name of 2–60 characters, people or accounts, and the terms are required",
+            )
+        };
+        let mut input: Self = serde_json::from_value(input).map_err(|_| invalid())?;
+        input.display_name = input.display_name.trim().to_owned();
+        let entity_type = provision::parse_entity_type(&input.entity_type).ok_or_else(invalid)?;
+        if !input.terms_accepted
+            || !(2..=60).contains(&input.display_name.encode_utf16().count())
+            || input
+                .slug
+                .as_ref()
+                .is_some_and(|slug| !(2..=48).contains(&slug.encode_utf16().count()))
+        {
+            return Err(invalid());
+        }
+        Ok((input, entity_type))
+    }
+}
+
+struct SignupFailure(Refusal, Option<Value>);
+
+impl From<Refusal> for SignupFailure {
+    fn from(refusal: Refusal) -> Self {
+        Self(refusal, None)
+    }
+}
+
+impl From<tokio_postgres::Error> for SignupFailure {
+    fn from(error: tokio_postgres::Error) -> Self {
+        Refusal::from(error).into()
+    }
+}
+
+impl IntoResponse for SignupFailure {
+    fn into_response(self) -> Response {
+        let Self(Refusal(status, code, message), detail) = self;
+        match detail {
+            Some(detail) => (
+                status,
+                Json(json!({ "code": code, "message": message, "detail": detail })),
+            )
+                .into_response(),
+            None => Refusal(status, code, message).into_response(),
+        }
+    }
+}
+
+fn id() -> String {
+    use er_ids::{IdFactory, UlidFactory};
+    UlidFactory.new_id().to_ascii_lowercase()
+}
+
+fn validation(message: &str) -> Refusal {
+    Refusal(
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "validation",
+        message.into(),
+    )
+}
+
+fn conflict(message: &str) -> Refusal {
+    Refusal(StatusCode::CONFLICT, "conflict", message.into())
+}
+
+fn account_conflict() -> Refusal {
+    conflict(
+        "this email has a password account — sign in with it, then link Google in Settings → Profile",
+    )
+}
+
+fn unavailable() -> Refusal {
+    Refusal(
+        StatusCode::SERVICE_UNAVAILABLE,
+        "internal",
+        "workspace provisioning is temporarily unavailable".into(),
+    )
+}
+
+async fn slug_taken(db: &impl GenericClient, org: &str) -> Result<bool, tokio_postgres::Error> {
+    Ok(!er_entities::org::read::by_name(db, org).await?.is_empty()
+        || !orgs_registry::read::by_slug(db, org).await?.is_empty())
+}
+
+async fn slug_refusal(
+    db: &impl GenericClient,
+    org: &str,
+    address_is_usable: bool,
+) -> Result<SignupFailure, tokio_postgres::Error> {
+    let mut suggestion = None;
+    if address_is_usable || slug::usable(&format!("{org}-2")) {
+        for candidate in slug::alternatives(org) {
+            if !slug_taken(db, &candidate).await? {
+                suggestion = Some(candidate);
+                break;
+            }
+        }
+    }
+    let refusal = if address_is_usable {
+        conflict(&format!("\"{org}\" is taken"))
+    } else {
+        validation(&format!("\"{org}\" can't be a workspace address"))
+    };
+    Ok(SignupFailure(
+        refusal,
+        Some(json!({ "suggestion": suggestion })),
+    ))
+}
+
+struct WorkspaceSetup<'a> {
+    app: &'a AppState,
+    tx: &'a Transaction<'a>,
+    org: &'a str,
+    actor: String,
+    traceparent: Option<String>,
+}
+
+impl WorkspaceSetup<'_> {
+    fn profile(&self) -> Result<&provision::Profile, Refusal> {
+        self.app.provision.as_ref().ok_or_else(unavailable)
+    }
+
+    async fn reserve(&self, plan: &provision::Plan) -> Result<Option<String>, Refusal> {
+        let org_id = er_ids::new_v7();
+        match pg::reserve_provisioning_org(self.tx, &org_id, plan).await {
+            Ok(true) => Ok(Some(org_id)),
+            Ok(false) => Ok(None),
+            Err(pg::EnvWriteError::Pg(e)) => Err(e.into()),
+            Err(e) => {
+                tracing::error!(error = %e, "workspace provisioning profile refused");
+                Err(unavailable())
+            }
+        }
+    }
+
+    async fn set_actor(&self) -> Result<(), Refusal> {
+        self.tx
+            .execute("SELECT set_config('er.actor', $1, true)", &[&self.actor])
+            .await?;
+        Ok(())
+    }
+
+    fn starter(&self, entity_type: EntityType) -> Result<Starter, Refusal> {
+        crate::starter_for(self.profile()?, entity_type).map_err(|response| {
+            tracing::error!(
+                status = %response.status(),
+                entity_type = provision::entity_type_name(entity_type),
+                "no usable workspace starter"
+            );
+            unavailable()
+        })
+    }
+
+    async fn stage(&self, org_id: &str, starter: &Starter) -> Result<(), Refusal> {
+        let config = crate::stage_starter_version(self.tx, self.org, org_id, starter, &self.actor)
+            .await
+            .map_err(|error| match error {
+                StarterSetupError::Database(e) => Refusal::from(e),
+                _ => unavailable(),
+            })?;
+        if !config.already_published {
+            pg::publish_config_version(
+                self.tx,
+                self.org,
+                &config.dataset_id,
+                config.version,
+                Some("C"),
+                true,
+            )
+            .await?;
+        }
+        Ok(())
+    }
+
+    async fn finish(
+        &self,
+        org_id: &str,
+        user: &str,
+        email: &str,
+        entity_type: EntityType,
+        already_active: bool,
+    ) -> Result<(), Refusal> {
+        let stored = org_credentials::read::roles(self.tx, self.org).await?;
+        let vault = self.app.web_vault.as_ref().ok_or_else(unavailable)?;
+        for role in ["viewer", "steward", "admin"] {
+            if stored.iter().any(|key| key.role == role) {
+                continue;
+            }
+            let (key_id, key) = pg::issue_key(self.tx, org_id, role).await?;
+            let (ciphertext, nonce) = vault
+                .seal_service_key(self.org, role, key)
+                .ok_or_else(unavailable)?;
+            org_credentials::create::sealed(self.tx, self.org, role, &key_id, &ciphertext, &nonce)
+                .await?;
+            pg::audit(
+                self.tx,
+                &self.actor,
+                Some(self.org),
+                None,
+                "key.issue",
+                &json!({ "key_id": key_id, "role": role }),
+            )
+            .await?;
+        }
+        org_members::create::founder_admin(self.tx, user, self.org, email).await?;
+        user_onboarding::create::founder(self.tx, user, self.org).await?;
+        er_entities::org::update::set_record_allowance(
+            self.tx,
+            Some(FREE_PLAN_RECORDS),
+            Some(FREE_PLAN),
+            self.org,
+        )
+        .await?;
+
+        // The shipped worker creates the workspace files and lake. The job
+        // becomes visible only when the founder and the workspace commit.
+        let job = if already_active {
+            crate::latest_provision_job(self.tx, org_id).await?
+        } else {
+            Some(
+                crate::queue_provision(
+                    self.tx,
+                    org_id,
+                    self.org,
+                    pg::Provenance {
+                        created_by: Some(&self.actor),
+                        trace_context: self.traceparent.as_deref(),
+                    },
+                )
+                .await?,
+            )
+        };
+        let job_id = job.as_ref().map(|job| job.id.as_str());
+        orgs_registry::update::provision_ready(self.tx, self.org, job_id).await?;
+        pg::audit(
+            self.tx,
+            &self.actor,
+            Some(self.org),
+            None,
+            "org.provision",
+            &json!({ "job_id": job_id, "entity_type": provision::entity_type_name(entity_type) }),
+        )
+        .await?;
+        Ok(())
+    }
+}
+
+fn trace_id(traceparent: Option<&str>) -> Option<&str> {
+    traceparent.and_then(|header| header.split('-').nth(1))
+}
+
+async fn issue_session(tx: &Transaction<'_>, user: &str) -> Result<(String, String), Refusal> {
+    let session = id();
+    let token = pg::random_token(32);
+    sessions::create::login(tx, &session, user, &pg::hash_secret(&token), false).await?;
+    Ok((session, token))
+}
+
+fn accepted(org: &str, token: &str) -> Response {
+    (
+        StatusCode::CREATED,
+        [(header::CACHE_CONTROL, "no-store")],
+        Json(json!({ "org": org, "state": "provisioning", "session_token": token })),
+    )
+        .into_response()
+}
+
+async fn recover_founder(
+    tx: &Transaction<'_>,
+    identity: &PendingIdentity,
+    registry_owner: Option<&str>,
+) -> Result<String, Refusal> {
+    let refused = || conflict("you already have a workspace — sign in to reach it");
+    let Some(user) = registry_owner else {
+        return Err(refused());
+    };
+    web_password::lock_account(tx, user).await?;
+    let owner = identities::read::owner(tx, &identity.provider, &identity.sub)
+        .await?
+        .into_iter()
+        .next()
+        .filter(|owner| owner.user_id == user)
+        .ok_or_else(refused)?;
+    let account = users::read::signin_account(tx, &owner.user_id)
+        .await?
+        .into_iter()
+        .next()
+        .filter(|account| !account.disabled && !account.is_super_admin)
+        .ok_or_else(refused)?;
+    let (_, token) = issue_session(tx, &account.id).await?;
+    Ok(token)
+}
+
+async fn register(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    body: Result<Json<Register>, JsonRejection>,
+) -> Result<Response, SignupFailure> {
+    let google = state
+        .google_sso
+        .as_ref()
+        .filter(|_| {
+            state
+                .pending_signin
+                .as_ref()
+                .is_some_and(|setting| setting.can_found)
+        })
+        .ok_or_else(|| Refusal(StatusCode::NOT_FOUND, "not_found", "not found".into()))?;
+    let Json(request) = body.map_err(|_| validation("workspace details are required"))?;
+    let identity = PendingIdentity::read(&state, request.pending.as_deref())?;
+    let (input, entity_type) = WorkspaceInput::parse(request.input)?;
+    if google.staff_claims(&identity.email, identity.hd.as_deref()) {
+        return Err(Refusal(
+            StatusCode::FORBIDDEN,
+            "forbidden",
+            "staff accounts do not found workspaces".into(),
+        )
+        .into());
+    }
+    let traceparent = crate::forwarded_traceparent_header(&headers);
+    let mut db = web_session::store(&state).await?;
+    let tx = db.transaction().await?;
+    web_sso::lock_subject(&tx, &identity.sub).await?;
+    if let Some(existing) = orgs_registry::read::founded_workspace(&tx, &identity.sub)
+        .await?
+        .into_iter()
+        .next()
+    {
+        let token =
+            recover_founder(&tx, &identity, existing.provisioned_by_user.as_deref()).await?;
+        tx.commit().await?;
+        return Ok(accepted(&existing.org, &token));
+    }
+    if invites::read::offers(&tx, &identity.email, None)
+        .await?
+        .iter()
+        .any(|offer| offer.expires_at > Utc::now())
+    {
+        return Err(SignupFailure(
+            conflict("an invitation is waiting for you — join your team"),
+            Some(json!({ "redirect": "/join" })),
+        ));
+    }
+    if !users::read::id_by_email(&tx, &identity.email)
+        .await?
+        .is_empty()
+    {
+        return Err(account_conflict().into());
+    }
+    // Serialize the read and reservation across API replicas so simultaneous
+    // founders cannot exceed the cap. Read the clock after taking the lock.
+    tx.query_one(
+        "SELECT pg_advisory_xact_lock(hashtext('erweb.founder.daily_cap'))",
+        &[],
+    )
+    .await?;
+    let now = Utc::now();
+    let day_start = now
+        .date_naive()
+        .and_hms_opt(0, 0, 0)
+        .expect("midnight")
+        .and_utc();
+    let day_end = day_start + Days::new(1);
+    let used = orgs_registry::read::founded_count(&tx, day_start, day_end)
+        .await?
+        .first()
+        .and_then(|row| row.n)
+        .unwrap_or_default();
+    let cap = state.signup_daily_cap.ok_or_else(unavailable)?;
+    if used >= cap {
+        audit::create::web_event(
+            &tx,
+            &id(),
+            "anonymous",
+            None,
+            "anonymous",
+            false,
+            "org.self_serve_capacity",
+            &json!({"cap":cap}),
+            trace_id(traceparent.as_deref()),
+            None,
+        )
+        .await?;
+        tx.commit().await?;
+        return Err(Refusal(
+            StatusCode::TOO_MANY_REQUESTS,
+            "conflict",
+            "we're at capacity for new workspaces today — try tomorrow".into(),
+        )
+        .into());
+    }
+
+    let org = input
+        .slug
+        .unwrap_or_else(|| slug::from_name(&input.display_name));
+    if !slug::usable(&org) {
+        return Err(slug_refusal(&tx, &org, false).await?);
+    }
+    if slug_taken(&tx, &org).await? {
+        return Err(slug_refusal(&tx, &org, true).await?);
+    }
+    let user = id();
+    let name = identity.name.as_deref().unwrap_or(&identity.email);
+    if users::create::founder(&tx, &user, &identity.email, name).await? == 0
+        || identities::create::link(
+            &tx,
+            &id(),
+            &user,
+            &identity.provider,
+            &identity.sub,
+            &identity.email,
+            identity.hd.as_deref(),
+            true,
+        )
+        .await?
+            == 0
+    {
+        return Err(account_conflict().into());
+    }
+    let kind = provision::entity_type_name(entity_type);
+    if orgs_registry::create::founder(
+        &tx,
+        &org,
+        &input.display_name,
+        &user,
+        &identity.sub,
+        kind,
+        now,
+    )
+    .await?
+        == 0
+    {
+        return Err(slug_refusal(&tx, &org, true).await?);
+    }
+
+    let setup = WorkspaceSetup {
+        app: &state,
+        tx: &tx,
+        org: &org,
+        actor: format!("user:{}", identity.email),
+        traceparent,
+    };
+    let plan = setup.profile()?.plan_as(&org, entity_type);
+    let starter = setup.starter(entity_type)?;
+    setup.set_actor().await?;
+    let Some(org_id) = setup.reserve(&plan).await? else {
+        return Err(slug_refusal(&tx, &org, true).await?);
+    };
+    setup.stage(&org_id, &starter).await?;
+    setup
+        .finish(&org_id, &user, &identity.email, entity_type, false)
+        .await?;
+    let (session, token) = issue_session(&tx, &user).await?;
+    audit::create::web_event(
+        &tx,
+        &id(),
+        &user,
+        Some(&org),
+        "user",
+        false,
+        "org.self_serve_provision",
+        &json!({"slug":org,"entity_type":kind,"state":"provisioning"}),
+        trace_id(setup.traceparent.as_deref()),
+        Some(&session),
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(accepted(&org, &token))
 }
 
 #[derive(Deserialize)]
@@ -56,16 +557,7 @@ async fn status(
 ) -> Result<impl IntoResponse, Refusal> {
     let digest = web_session::token_hash(&headers)?;
     let identity = web_session::read_identity(&state, &digest).await?;
-    let org = input.org.filter(|org| !org.is_empty()).ok_or_else(|| {
-        Refusal(
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "validation",
-            "org is required".into(),
-        )
-    })?;
-    if !crate::valid_org_name(&org) {
-        return Err(unknown_workspace());
-    }
+    let org = org_param(input)?;
     let db = web_session::store(&state).await?;
     let registration = orgs_registry::read::founder_status(&*db, &org, &identity.actor.user_id)
         .await?
@@ -92,6 +584,8 @@ async fn current_phase(
     if workspace.state == "failed" {
         return Ok((Phase::Provisioning, true));
     }
+    let failed = failed
+        || (workspace.state == "provisioning" && provision_job_failed(db, &workspace.id).await?);
     if workspace.active_config_version.is_none() {
         return Ok((Phase::Provisioning, failed));
     }
@@ -113,4 +607,127 @@ async fn current_phase(
         return Ok((Phase::Active, false));
     }
     Ok((Phase::KeysReady, failed))
+}
+
+fn org_param(input: StatusRequest) -> Result<String, Refusal> {
+    let org = input
+        .org
+        .filter(|org| !org.is_empty())
+        .ok_or_else(|| validation("org is required"))?;
+    if !crate::valid_org_name(&org) {
+        return Err(unknown_workspace());
+    }
+    Ok(org)
+}
+
+async fn provision_job_failed(
+    db: &impl GenericClient,
+    org_id: &str,
+) -> Result<bool, tokio_postgres::Error> {
+    Ok(crate::latest_provision_job(db, org_id)
+        .await?
+        .is_some_and(|job| matches!(job.state.as_str(), "failed" | "canceled")))
+}
+
+async fn retry(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    body: Result<Json<StatusRequest>, JsonRejection>,
+) -> Result<impl IntoResponse, Refusal> {
+    let digest = web_session::token_hash(&headers)?;
+    let mut db = web_session::store(&state).await?;
+    let tx = db.transaction().await?;
+    let actor = web_session::resolve(&tx, &digest)
+        .await?
+        .ok_or_else(web_session::signed_out)?;
+    let org = org_param(body.map_err(|_| validation("org is required"))?.0)?;
+    tx.query_one(
+        "SELECT pg_advisory_xact_lock(hashtext('erweb.founder.retry'), hashtext($1))",
+        &[&org],
+    )
+    .await?;
+    let registration = orgs_registry::read::founder_status(&tx, &org, &actor.user_id)
+        .await?
+        .into_iter()
+        .next()
+        .ok_or_else(unknown_workspace)?;
+    let current = er_entities::org::read::by_name(&tx, &org)
+        .await?
+        .into_iter()
+        .next();
+    let should_retry = match current.as_ref() {
+        Some(workspace) if workspace.state == "provisioning" => {
+            registration.provision_state.as_deref() == Some("failed")
+                || provision_job_failed(&tx, &workspace.id).await?
+        }
+        Some(workspace) if workspace.state != "active" => false,
+        _ => registration.provision_state.as_deref() == Some("failed"),
+    };
+    if !should_retry {
+        return Err(conflict("that workspace is not waiting for a retry"));
+    }
+    let entity_type = registration
+        .founded_entity_type
+        .as_deref()
+        .and_then(provision::parse_entity_type)
+        .unwrap_or(EntityType::Person);
+    let setup = WorkspaceSetup {
+        app: &state,
+        tx: &tx,
+        org: &org,
+        actor: format!("user:{}", actor.email),
+        traceparent: crate::forwarded_traceparent_header(&headers),
+    };
+    setup.set_actor().await?;
+    let (org_id, already_active) = if let Some(workspace) = current {
+        (workspace.id, workspace.state == "active")
+    } else {
+        let plan = setup.profile()?.plan_as(&org, entity_type);
+        let org_id = setup
+            .reserve(&plan)
+            .await?
+            .ok_or_else(|| conflict("that workspace address is now in use"))?;
+        (org_id, false)
+    };
+    // Registrations from older versions can have failed before publishing the
+    // starter. Keep the published version for any workspace that reached it.
+    let default = er_entities::dataset::read::by_org_and_name(&tx, &org_id, "default").await?;
+    if default
+        .first()
+        .is_none_or(|dataset| dataset.active_config_version.is_none())
+    {
+        let starter = setup.starter(entity_type)?;
+        setup.stage(&org_id, &starter).await?;
+    }
+    setup
+        .finish(
+            &org_id,
+            &actor.user_id,
+            &actor.email,
+            entity_type,
+            already_active,
+        )
+        .await?;
+    audit::create::web_event(
+        &tx,
+        &id(),
+        &actor.user_id,
+        Some(&org),
+        if actor.super_admin {
+            "super_admin"
+        } else {
+            "user"
+        },
+        false,
+        "org.self_serve_retry",
+        &json!({"state":"provisioning"}),
+        trace_id(setup.traceparent.as_deref()),
+        Some(&actor.session_id),
+    )
+    .await?;
+    tx.commit().await?;
+    Ok((
+        [(header::CACHE_CONTROL, "no-store")],
+        Json(json!({"org":org,"state":"provisioning"})),
+    ))
 }
