@@ -5,7 +5,9 @@ import { z } from "zod";
 import { writeAudit } from "@/lib/bff/audit";
 import { provisionSelfServe } from "@/lib/bff/provisioning";
 import { BffFailure, requireIdentity, respond } from "@/lib/bff/proxy";
+import { workspaceProvisioning } from "@/lib/bff/signup";
 import { db, schema } from "@/lib/db";
+import { env } from "@/lib/env";
 
 /**
  * `POST /api/auth/signup/retry` — "Try again" after a failed self-serve
@@ -16,6 +18,10 @@ const retrySchema = z.object({ org: z.string().min(1).max(128) });
 
 export async function POST(request: Request): Promise<NextResponse> {
   return respond(async () => {
+    if (!env().ERWEB_DATABASE_URL.startsWith("pglite:")) {
+      const input: unknown = await request.json().catch(() => null);
+      return workspaceProvisioning("retry", input);
+    }
     const identity = await requireIdentity();
     const parsed = retrySchema.safeParse(await request.json().catch(() => null));
     if (!parsed.success) throw new BffFailure(422, "validation", "org is required");

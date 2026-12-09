@@ -279,14 +279,8 @@ impl AccountFlow<'_, '_> {
     }
 
     fn staff(&self) -> bool {
-        let domain = self.google.staff_domain.as_str();
-        !domain.is_empty()
-            && self.claims.hd.as_deref() == Some(domain)
-            && self
-                .claims
-                .email
-                .rsplit_once('@')
-                .is_some_and(|(user, d)| !user.is_empty() && d == domain)
+        self.google
+            .staff_claims(&self.claims.email, self.claims.hd.as_deref())
     }
 
     async fn login(&self) -> Result<Option<Decision>, Refusal> {

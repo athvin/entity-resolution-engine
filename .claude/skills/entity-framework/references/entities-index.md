@@ -30,7 +30,7 @@ statements is read or written only through the engine's own stage SQL, not
 through a typed query function.
 
 <!-- BEGIN GENERATED: entities-index -->
-**94 entities, 477 declared statements.**
+**94 entities, 490 declared statements.**
 
 | Entity | Relation | Store | Key | Natural key | History |
 |---|---|---|---|---|---|
@@ -158,13 +158,13 @@ Declared statements per entity and operation:
 | `identities` | 1 | 2 | 1 | 1 |
 | `invites` | 0 | 6 | 1 | 0 |
 | `org_ai_settings` | 0 | 1 | 0 | 0 |
-| `org_credentials` | 0 | 1 | 0 | 0 |
-| `org_members` | 1 | 2 | 1 | 1 |
-| `orgs_registry` | 0 | 1 | 0 | 0 |
+| `org_credentials` | 1 | 3 | 0 | 0 |
+| `org_members` | 2 | 2 | 1 | 1 |
+| `orgs_registry` | 1 | 5 | 1 | 0 |
 | `password_resets` | 1 | 1 | 1 | 0 |
 | `sessions` | 1 | 2 | 2 | 2 |
-| `user_onboarding` | 1 | 0 | 0 | 0 |
-| `users` | 2 | 4 | 2 | 0 |
+| `user_onboarding` | 2 | 0 | 0 | 0 |
+| `users` | 3 | 4 | 2 | 0 |
 | `fixup` | 1 | 1 | 0 | 0 |
 | `golden_lineage` | 0 | 1 | 0 | 0 |
 | `golden_override` | 1 | 0 | 0 | 1 |
@@ -188,7 +188,7 @@ Declared statements per entity and operation:
 | `merge_restore_step` | 1 | 1 | 1 | 0 |
 | `metric_snapshot` | 1 | 1 | 0 | 0 |
 | `metric_snapshot_source` | 1 | 1 | 0 | 0 |
-| `org` | 2 | 4 | 4 | 0 |
+| `org` | 3 | 4 | 4 | 0 |
 | `org_ai_setting` | 1 | 1 | 0 | 0 |
 | `pair_label` | 2 | 2 | 0 | 0 |
 | `profile_finding` | 1 | 1 | 0 | 1 |

@@ -1,0 +1,8 @@
+kind: statement
+operation: read
+mode: full
+description: "Find the role credentials already sealed for the previous web release."
+params:
+  - { name: org, type: varchar }
+returns:
+  - { name: role, type: varchar, nullable: false }

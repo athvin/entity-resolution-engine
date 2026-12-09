@@ -122,6 +122,7 @@ be grouped, filtered by target, or joined to a trace.
 - `er-server/src/web_impersonation.rs`
 - `er-server/src/web_members.rs`
 - `er-server/src/web_session.rs`
+- `er-server/src/web_signup.rs`
 - `er-span/src/lib.rs`
 
 The set below is split by `er_obs::init::Role::is_unattended`, because

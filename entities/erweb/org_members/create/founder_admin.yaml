@@ -1,0 +1,9 @@
+kind: statement
+operation: create
+mode: partial
+description: "Grant the verified founder the initial administrator membership once."
+params:
+  - { name: user, type: varchar }
+  - { name: org, type: varchar }
+  - { name: email, type: varchar }
+returns: none

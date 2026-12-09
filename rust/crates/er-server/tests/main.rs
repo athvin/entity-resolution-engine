@@ -164,6 +164,7 @@ mod pg_web_members;
 mod pg_web_migrate;
 mod pg_web_password;
 mod pg_web_session;
+mod pg_web_signup;
 mod pg_webhook_catalog;
 mod pg_webhook_dataset_scope;
 mod pg_webhook_deliver;

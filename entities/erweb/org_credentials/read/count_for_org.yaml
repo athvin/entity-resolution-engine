@@ -1,0 +1,8 @@
+kind: statement
+operation: read
+mode: full
+description: "Count a workspace's registered service credentials without reading any key."
+params:
+  - { name: org, type: varchar }
+returns:
+  - { name: n, type: bigint, nullable: true }

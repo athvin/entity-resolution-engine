@@ -620,7 +620,7 @@ async fn ensure_default_dataset_typed(
 /// the starter it is about to publish and says so. ON CONFLICT DO NOTHING like
 /// every ensure: an existing default dataset keeps the type it was born with.
 pub(crate) async fn ensure_default_dataset_as(
-    client: &Client,
+    client: &impl tokio_postgres::GenericClient,
     name: &str,
     entity_type: &str,
 ) -> Result<(), SchemaError> {

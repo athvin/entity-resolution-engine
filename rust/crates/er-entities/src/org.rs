@@ -152,6 +152,38 @@ ON CONFLICT (name) DO NOTHING
         Ok(__n)
     }
 
+    /// Reserve a new workspace without updating an existing org's paths or configuration.
+    pub async fn for_provision(
+        client: &impl ::tokio_postgres::GenericClient,
+        id: &str,
+        name: &str,
+        config_path: &str,
+        env: &::serde_json::Value,
+        drop_root: &str,
+    ) -> ::std::result::Result<u64, ::tokio_postgres::Error> {
+        const SQL: &str = "INSERT INTO public.orgs (id, name, config_path, env, drop_root, state)
+VALUES ($1, $2, $3, $4, $5, 'provisioning')
+ON CONFLICT (name) DO NOTHING
+";
+        let __span = ::er_span::sql_span(
+            ::er_span::Store::Control,
+            "org",
+            "create",
+            "for_provision",
+            "orgs",
+            SQL,
+        );
+        let __result = ::er_span::instrument(
+            &__span,
+            client.execute(SQL, &[&id, &name, &config_path, &env, &drop_root]),
+        )
+        .await;
+        let __entered = __span.enter();
+        let __n = ::er_span::check(&__span, __result)?;
+        ::er_span::rows(&__span, __n);
+        Ok(__n)
+    }
+
     /// Upsert a bring-your-own-config org: insert active, or on replay refresh config_path/env/drop_root and the auto-ingest prefix while leaving state intact.
     pub async fn upsert_byo(
         client: &impl ::tokio_postgres::GenericClient,
