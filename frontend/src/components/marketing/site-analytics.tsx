@@ -72,6 +72,7 @@ export function SiteAnalytics() {
           <Button
             className="min-h-11"
             variant="outline"
+            data-page-count-choice="allow"
             onClick={() => {
               save(true);
             }}
@@ -81,6 +82,7 @@ export function SiteAnalytics() {
           <Button
             className="min-h-11"
             variant="outline"
+            data-page-count-choice="decline"
             onClick={() => {
               save(false);
             }}
