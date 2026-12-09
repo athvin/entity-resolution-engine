@@ -198,6 +198,8 @@ jobs:
         # consumers (here, infra.yml and kind.yml) and states why this is a
         # pinned tarball rather than a third-party action.
         run: bash scripts/ci/install-helm.sh
+      - name: Install PyYAML
+        run: python3 -m pip install --quiet 'pyyaml==6.0.2'
       - name: kubeconfig
         run: aws eks update-kubeconfig --name "$CLUSTER" --region "$AWS_REGION"
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -305,8 +307,7 @@ jobs:
           LIVE: ${{ steps.colour.outputs.live }}
           TARGET: ${{ steps.colour.outputs.target }}
           FIRST: ${{ steps.colour.outputs.first }}
-          LIVE_API: ${{ steps.colour.outputs.live_api }}
-          LIVE_WEB: ${{ steps.colour.outputs.live_web }}
+          LIVE_MANIFEST: ${{ steps.colour.outputs.live_manifest }}
           LIVE_CUSTOMER: ${{ steps.colour.outputs.live_customer }}
           LIVE_BROWSER: ${{ steps.colour.outputs.live_browser }}
           NEW_API: ${{ steps.digests.outputs.er_api }}
@@ -351,8 +352,6 @@ jobs:
         env:
           LIVE: ${{ steps.colour.outputs.live }}
           TARGET: ${{ steps.colour.outputs.target }}
-          LIVE_API: ${{ steps.colour.outputs.live_api }}
-          LIVE_WEB: ${{ steps.colour.outputs.live_web }}
           LIVE_CUSTOMER: ${{ steps.colour.outputs.live_customer }}
           LIVE_BROWSER: ${{ steps.colour.outputs.live_browser }}
           NEW_API: ${{ steps.digests.outputs.er_api }}
@@ -465,6 +464,8 @@ jobs:
         run: bash scripts/ci/api-launch-gate.sh check
       - name: Install helm
         run: bash scripts/ci/install-helm.sh
+      - name: Install PyYAML
+        run: python3 -m pip install --quiet 'pyyaml==6.0.2'
       - name: kubeconfig
         run: aws eks update-kubeconfig --name "$CLUSTER" --region "$AWS_REGION"
       - name: Discover the prod file system, access point, secrets and target group
@@ -502,8 +503,7 @@ jobs:
           LIVE: ${{ steps.colour.outputs.live }}
           TARGET: ${{ steps.colour.outputs.target }}
           FIRST: ${{ steps.colour.outputs.first }}
-          LIVE_API: ${{ steps.colour.outputs.live_api }}
-          LIVE_WEB: ${{ steps.colour.outputs.live_web }}
+          LIVE_MANIFEST: ${{ steps.colour.outputs.live_manifest }}
           NEW_API: ${{ steps.digests.outputs.er_api }}
           NEW_WEB: ${{ steps.digests.outputs.er_web }}
           FS: ${{ steps.env.outputs.fs }}
@@ -537,8 +537,6 @@ jobs:
         env:
           LIVE: ${{ steps.colour.outputs.live }}
           TARGET: ${{ steps.colour.outputs.target }}
-          LIVE_API: ${{ steps.colour.outputs.live_api }}
-          LIVE_WEB: ${{ steps.colour.outputs.live_web }}
           NEW_API: ${{ steps.digests.outputs.er_api }}
           NEW_WEB: ${{ steps.digests.outputs.er_web }}
           FS: ${{ steps.env.outputs.fs }}

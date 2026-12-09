@@ -10,7 +10,10 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import tempfile
 import time
+
+from deploy_freeze import capture_deployments
 
 
 def command(args):
@@ -29,6 +32,7 @@ class Cutover:
         self.browser_group = env.get('BROWSER_TARGET_GROUP_ARN', '')
         self.live_customer = env.get('LIVE_CUSTOMER') == 'true'
         self.live_browser = env.get('LIVE_BROWSER') == 'true'
+        self.frozen_deployments = {}
         self.customer_probe = env.get('PUBLIC_CUSTOMER_PROBE_URL', '')
         self.url = env.get('PUBLIC_HEALTH_URL', '')
         if self.customer_group and (not self.group or not self.customer_probe.startswith('https://')):
@@ -86,11 +90,6 @@ class Cutover:
             'efs.accessPointId': e['AP'], 'color.active': active,
             f'color.{self.target}.customerApi': 'true',
             f'color.{self.target}.browserApp': 'true',
-            f'color.{self.target}.replicas': '1', f'color.{self.live}.replicas': '1',
-            f'color.{self.target}.api.digest': e['NEW_API'],
-            f'color.{self.target}.web.digest': e['NEW_WEB'],
-            f'color.{self.live}.api.digest': e['LIVE_API'],
-            f'color.{self.live}.web.digest': e['LIVE_WEB'],
             'edge.overlap': str(overlap).lower(),
         }
         args = ['helm', 'upgrade', 'er-platform', 'infra/k8s/charts/er-platform',
@@ -117,7 +116,12 @@ class Cutover:
 
         for key, value in values.items():
             args += ['--set', f'{key}={value}']
-        print(command(args), flush=True)
+        with tempfile.TemporaryDirectory() as directory:
+            for color in (self.live, self.target):
+                path = Path(directory) / color
+                path.write_text(self.frozen_deployments[color], encoding='utf-8')
+                args += ['--set-file', f'color.{color}.frozenManifest={path}']
+            print(command(args), flush=True)
 
     def health_checks(self, ips, previous=frozenset()):
         # A previously deployed pod can predate one listener while serving another.
@@ -197,6 +201,10 @@ class Cutover:
                 raise RuntimeError('old and replacement pod IPs must be distinct')
             self.wait_for_colours(old_ips, set())
             self.public_ready()
+        # Every selector upgrade, including rollback, uses the same two
+        # Deployments from staging. Abort before changing any selector if
+        # the installed release cannot provide both.
+        self.frozen_deployments = capture_deployments(self.namespace, (self.live, self.target))
         try:
             if self.group:
                 self.upgrade(self.live, overlap=True)
