@@ -38,7 +38,7 @@
 #                 DIFFERENT digest, it comes up through an inactive-colour deploy
 #                 that also changes api.resources (as a release does), and the
 #                 flip is --no-hooks (as prod's is). The live pod must survive
-#                 that deploy: KNOWN GAP #1580 until the live manifest is frozen.
+#                 that deploy, and both pods must survive the selector change.
 #   6b. skew     — the dispatcher restarts onto a different structural
 #                 fingerprint while a Job is live; the run must finish.
 #                 KNOWN GAP #1590 until adoption accepts a foreign fingerprint.
@@ -180,7 +180,8 @@ OP_TOKEN="$(kubectl --context "${CTX}" -n "${NS}" get secret er-erserver-env \
     done
 ) &
 PF_PID=$!
-trap 'kill ${PF_PID} 2>/dev/null || true; pkill -f "port-forward svc/er-api ${PORT}:8000" 2>/dev/null || true' EXIT
+FROZEN_DIR="$(mktemp -d)"
+trap 'kill ${PF_PID} 2>/dev/null || true; pkill -f "port-forward svc/er-api ${PORT}:8000" 2>/dev/null || true; rm -f "${FROZEN_DIR}/blue" "${FROZEN_DIR}/green"; rmdir "${FROZEN_DIR}"' EXIT
 # `/readyz`, NOT `/healthz`. `healthz` is a static literal — `Json(json!({
 # "status": "ok" }))` — so it answers 200 while Postgres is unreachable and the
 # process cannot serve a single DB-backed request. `readyz` is the real signal
@@ -721,23 +722,23 @@ API_MEM="$(helm --kube-context "${CTX}" -n "${NS}" get values er-platform --all 
     | python3 -c 'import json,sys; print(json.load(sys.stdin)["api"]["resources"]["requests"]["memory"])')"
 API_MEM_BUMP="513Mi"
 [ "${API_MEM}" != "${API_MEM_BUMP}" ] || API_MEM_BUMP="514Mi"
-helm_colour --set "color.${IDLE_COLOUR}.replicas=1" \
+HELM_KUBECONTEXT="${CTX}" python3 "${ROOT}/scripts/ci/deploy_freeze.py" \
+    "${NS}" "${LIVE_COLOUR}" "${FROZEN_DIR}/${LIVE_COLOUR}"
+helm_colour --set-file "color.${LIVE_COLOUR}.frozenManifest=${FROZEN_DIR}/${LIVE_COLOUR}" \
+    --set "color.${IDLE_COLOUR}.replicas=1" \
     --set "color.${IDLE_COLOUR}.api.digest=${VARIANT_DIGEST}" \
     --set "api.resources.requests.memory=${API_MEM_BUMP}"
 kubectl --context "${CTX}" -n "${NS}" rollout status "deploy/web-api-${IDLE_COLOUR}" --timeout=300s
-IDLE_DIGEST="$(colour_pods "${IDLE_COLOUR}" | awk '{print $2}' | sort -u)"
+IDLE_POD="$(colour_pods "${IDLE_COLOUR}")"
+IDLE_DIGEST="${IDLE_POD##* }"
 [ "${IDLE_DIGEST}" = "${VARIANT_DIGEST}" ] \
     || fail "the idle colour runs '${IDLE_DIGEST}', not the digest it was deployed with (${VARIANT_DIGEST})"
 log "idle colour ${IDLE_COLOUR} is up on ${VARIANT_DIGEST}, not yet serving (live is ${LIVE_DIGEST})"
 
-# S1: the deploy must not have touched the pod taking traffic. Today it does:
-# only the live digest and replica count are pinned, so a change to the spec
-# both colours share re-renders the live Deployment, and `Recreate` restarts
-# it. #1580 freezes the live colour's manifest.
 NOW_LIVE="$(colour_pods "${LIVE_COLOUR}")"
-held=1
-[ "${NOW_LIVE}" = "${LIVE_POD}" ] && held=0
-known_gap 1580 "the live colour's pod survives an inactive-colour deploy that changes api.resources (was ${LIVE_UID}, now ${NOW_LIVE%% *})" "${held}"
+[ "${NOW_LIVE}" = "${LIVE_POD}" ] \
+    || fail "the live pod changed while staging the resource update (was ${LIVE_UID}, now ${NOW_LIVE%% *})"
+log "phase 6: live pod ${LIVE_UID} survived staging the candidate's resource change"
 
 JOB6=""
 for attempt in 1 2 3; do
@@ -753,10 +754,15 @@ done
 # --no-hooks, as prod's cutover is (deploy-cutover.py): the schema hooks ran
 # in the inactive-colour deploy above, and a flip must not re-run them while
 # the task is in flight.
-helm_colour --no-hooks --set "color.active=${IDLE_COLOUR}"
+HELM_KUBECONTEXT="${CTX}" python3 "${ROOT}/scripts/ci/deploy_freeze.py" \
+    "${NS}" "${IDLE_COLOUR}" "${FROZEN_DIR}/${IDLE_COLOUR}"
+helm_colour --no-hooks --set "color.active=${IDLE_COLOUR}" \
+    --set-file "color.${IDLE_COLOUR}.frozenManifest=${FROZEN_DIR}/${IDLE_COLOUR}"
 NOW_COLOUR="$(svc_colour)"
 [ "${NOW_COLOUR}" = "${IDLE_COLOUR}" ] \
     || fail "cutover did not take: svc/er-api selects '${NOW_COLOUR}', wanted '${IDLE_COLOUR}'"
+[ "$(colour_pods "${LIVE_COLOUR}")" = "${LIVE_POD}" ] && \
+    [ "$(colour_pods "${IDLE_COLOUR}")" = "${IDLE_POD}" ] || fail "a pod changed during the selector flip"
 log "traffic moved ${LIVE_COLOUR} -> ${IDLE_COLOUR} with a task in flight"
 
 # The probe's own port-forward is NOT affected and that is not a gap: `kubectl
@@ -846,7 +852,10 @@ EOF
 # matters: flip back FIRST, then retire — the reverse would blackhole the
 # Service for as long as the scale-down took.
 helm_colour --no-hooks --set "color.active=${LIVE_COLOUR}"
+[ "$(colour_pods "${LIVE_COLOUR}")" = "${LIVE_POD}" ] && \
+    [ "$(colour_pods "${IDLE_COLOUR}")" = "${IDLE_POD}" ] || fail "a pod changed during selector rollback"
 helm_colour --set "color.${IDLE_COLOUR}.replicas=0" --set "color.${IDLE_COLOUR}.api.digest=" \
+    --set "color.${LIVE_COLOUR}.frozenManifest=" --set "color.${IDLE_COLOUR}.frozenManifest=" \
     --set "api.resources.requests.memory=${API_MEM}"
 RESTORED="$(svc_colour)"
 [ "${RESTORED}" = "${LIVE_COLOUR}" ] \
