@@ -677,23 +677,23 @@ pub(crate) async fn run_control_row(
         // the provisioning plan. Reading a YAML file is not opening a lake, so
         // this does not make a control task a pod task (§3.5 draws that line
         // at the lake, and `control_tasks_no_engine.rs` enforces it).
-        let (mut lake_env, drop_root, params) =
-            match pg::get_org_by_id(&*client, &row.org_id).await {
-                Ok(Some(org)) => {
-                    let pair = pg::lake_env_for_job(&*client, &org, row.dataset_id.as_deref())
-                        .await
-                        .ok()
-                        .flatten()
-                        .unwrap_or((Value::Null, None));
-                    let params = pg::get_job(&*client, &row.org_id, &row.job_id)
-                        .await
-                        .ok()
-                        .flatten()
-                        .map_or(Value::Null, |j| j.params);
-                    (pair.0, pair.1, params)
-                }
-                _ => (Value::Null, None, Value::Null),
-            };
+        let (mut lake_env, drop_root, params) = match pg::get_org_by_id(&*client, &row.org_id).await
+        {
+            Ok(Some(org)) => {
+                let pair = pg::lake_env_for_job(&*client, &org, row.dataset_id.as_deref())
+                    .await
+                    .ok()
+                    .flatten()
+                    .unwrap_or((Value::Null, None));
+                let params = pg::get_job(&*client, &row.org_id, &row.job_id)
+                    .await
+                    .ok()
+                    .flatten()
+                    .map_or(Value::Null, |j| j.params);
+                (pair.0, pair.1, params)
+            }
+            _ => (Value::Null, None, Value::Null),
+        };
         if crate::source_activation::bind_configuration(
             &*client,
             kind,
@@ -751,15 +751,8 @@ pub(crate) async fn run_control_row(
             order: &order,
             client: &*client,
         };
-        match dags::run_control_task(
-            kind,
-            &row.task_id,
-            &mut ctx,
-            profile,
-            egress,
-            ai_deployment,
-        )
-        .await
+        match dags::run_control_task(kind, &row.task_id, &mut ctx, profile, egress, ai_deployment)
+            .await
         {
             Ok(run) => {
                 let _ = er_entities::task_instance::update::finish_control(

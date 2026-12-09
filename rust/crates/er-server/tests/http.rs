@@ -481,9 +481,7 @@ async fn the_aws_principal_is_configured_or_says_it_is_not() {
     // Configured: the connector's one role (#1848). The deprecated pattern
     // field repeats it, so a policy written the older way names only it too.
     let configured = app(AppState::new("op-secret".to_string()).with_aws_principal(
-        AwsPrincipal::from_env_value(Some(
-            "arn:aws:iam::123456789012:role/er-prod-connector-pod",
-        )),
+        AwsPrincipal::from_env_value(Some("arn:aws:iam::123456789012:role/er-prod-connector-pod")),
     ));
     let resp = configured
         .clone()

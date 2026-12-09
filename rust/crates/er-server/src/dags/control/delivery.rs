@@ -13,8 +13,8 @@ use serde_json::json;
 use super::super::PgClient;
 use crate::result_delivery::{
     DeliverParams, DeliveryPlan, DeliveryReport, DeliverySettled, Failure, FailureClass,
-    ItemOutcome, ItemState, KeyVars, PlannedItem, S3Destination, S3Transport, Stamp, StagedReport,
-    StagedState, Staging,
+    ItemOutcome, ItemState, KeyVars, PlannedItem, S3Destination, S3Transport, StagedReport,
+    StagedState, Staging, Stamp,
 };
 
 fn transient(context: &str, e: &tokio_postgres::Error) -> TaskError {
@@ -239,13 +239,9 @@ impl ControlTask<PgClient> for PrepareDelivery {
             if row.state == "sent" {
                 continue;
             }
-            let staging = Staging::for_delivery(
-                &order.lake_env,
-                &row.id,
-                &format,
-                tenant_prefix.as_deref(),
-            )
-            .map_err(|m| precondition(format!("where to stage {kind}: {m}")))?;
+            let staging =
+                Staging::for_delivery(&order.lake_env, &row.id, &format, tenant_prefix.as_deref())
+                    .map_err(|m| precondition(format!("where to stage {kind}: {m}")))?;
             items.push(PlannedItem {
                 delivery_id: row.id,
                 kind: kind.clone(),
@@ -359,7 +355,14 @@ impl ControlTask<PgClient> for PushDelivery {
                 (Some(StagedState::Staged { .. }), Some(refusal)) => ItemState::Failed {
                     failure: refusal.clone(),
                 },
-                (Some(StagedState::Staged { rows, bytes, sha256 }), None) => {
+                (
+                    Some(StagedState::Staged {
+                        rows,
+                        bytes,
+                        sha256,
+                    }),
+                    None,
+                ) => {
                     let stamp = Stamp {
                         delivery_id: item.delivery_id.clone(),
                         sha256: sha256.clone(),

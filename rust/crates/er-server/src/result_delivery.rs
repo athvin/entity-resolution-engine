@@ -421,7 +421,11 @@ pub struct PlannedItem {
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum StagedState {
     /// The artifact is at the item's staging location.
-    Staged { rows: i64, bytes: i64, sha256: String },
+    Staged {
+        rows: i64,
+        bytes: i64,
+        sha256: String,
+    },
     /// It could not be written; the connector sends nothing for this kind.
     Failed { failure: Failure },
 }
@@ -1081,10 +1085,15 @@ impl Transport for S3Transport {
         let Some(upload_id) = upload.upload_id().map(str::to_string) else {
             return Err(Failure::new(
                 FailureClass::Internal,
-                format!("s3://{}/{key}: the store started an upload with no id", self.bucket),
+                format!(
+                    "s3://{}/{key}: the store started an upload with no id",
+                    self.bucket
+                ),
             ));
         };
-        let sent = self.upload_parts(key, &upload_id, &mut body, buffer, filled).await;
+        let sent = self
+            .upload_parts(key, &upload_id, &mut body, buffer, filled)
+            .await;
         if sent.is_err() {
             // An abandoned upload's parts are billed until aborted.
             let _ = self
@@ -1228,7 +1237,10 @@ pub fn stage_artifact(
     max_rows: usize,
 ) -> Result<Artifact, Failure> {
     let internal = |what: &str, e: &dyn std::fmt::Display| {
-        Failure::new(FailureClass::Internal, format!("staging {}: {what}: {e}", item.kind))
+        Failure::new(
+            FailureClass::Internal,
+            format!("staging {}: {what}: {e}", item.kind),
+        )
     };
     match &item.staging {
         Staging::File { path } => {
@@ -1291,7 +1303,10 @@ pub async fn open_staged(staging: &Staging) -> Result<Source, Failure> {
     let missing = |e: &dyn std::fmt::Display| {
         Failure::new(
             FailureClass::Internal,
-            format!("the staged artifact {} could not be opened: {e}", staging.describe()),
+            format!(
+                "the staged artifact {} could not be opened: {e}",
+                staging.describe()
+            ),
         )
     };
     match staging {
@@ -1940,7 +1955,10 @@ mod tests {
         let mut opened = false;
         let sent = run(deliver(&store, &plan, item, &staged("again"), || {
             opened = true;
-            std::future::ready(Err(Failure::new(FailureClass::Internal, "must not be called")))
+            std::future::ready(Err(Failure::new(
+                FailureClass::Internal,
+                "must not be called",
+            )))
         }))
         .unwrap();
         assert!(
@@ -2053,8 +2071,14 @@ mod tests {
         let store = Memory::default();
         let plan = plan();
         let item = &plan.items[0];
-        let err = run(deliver(&store, &plan, item, &staged("the run's rows"), open("tampered")))
-            .unwrap_err();
+        let err = run(deliver(
+            &store,
+            &plan,
+            item,
+            &staged("the run's rows"),
+            open("tampered"),
+        ))
+        .unwrap_err();
         assert_eq!(err.class, FailureClass::Internal);
         assert!(err.detail.contains("is not what the pod wrote"), "{err:?}");
         assert!(store.keys().is_empty(), "{:?}", store.keys());
@@ -2113,7 +2137,10 @@ mod tests {
         })
         .unwrap();
         assert!(matches!(sent, ItemState::Sent { .. }), "{sent:?}");
-        assert_eq!(store.objects.lock().unwrap()[&plan.items[0].key].0, body.as_bytes());
+        assert_eq!(
+            store.objects.lock().unwrap()[&plan.items[0].key].0,
+            body.as_bytes()
+        );
         assert!(!path.exists(), "discarded once sent");
         let Err(missing) = run(open_staged(&staging)) else {
             panic!("a missing staged file must not open");

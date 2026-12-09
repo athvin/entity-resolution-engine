@@ -57,7 +57,24 @@ async fn call(
     let bytes = axum::body::to_bytes(resp.into_body(), 1 << 20)
         .await
         .unwrap();
-    (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+    (
+        status,
+        serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+    )
+}
+
+async fn connection_health(
+    client: &tokio_postgres::Client,
+    connection_id: &str,
+) -> (Option<bool>, Option<String>) {
+    client
+        .query_one(
+            "SELECT last_check_ok, last_check_detail FROM public.connections WHERE id = $1",
+            &[&connection_id],
+        )
+        .await
+        .map(|r| (r.get::<_, Option<bool>>(0), r.get::<_, Option<String>>(1)))
+        .unwrap()
 }
 
 #[tokio::test]
@@ -116,32 +133,20 @@ async fn only_the_connector_reaches_a_customers_account() {
     let connection_id = body["id"].as_str().unwrap().to_string();
     let org_id = pg::get_org(&client, "acme").await.unwrap().unwrap().id;
     let test_uri = format!("/v1/orgs/acme/connections/{connection_id}/test");
-    let health = |client: &tokio_postgres::Client| {
-        let id = connection_id.clone();
-        let client = client;
-        async move {
-            client
-                .query_one(
-                    "SELECT last_check_ok, last_check_detail FROM public.connections WHERE id = $1",
-                    &[&id],
-                )
-                .await
-                .map(|r| (r.get::<_, Option<bool>>(0), r.get::<_, Option<String>>(1)))
-                .unwrap()
-        }
-    };
-
     // ---- no connector: the API waits, then says so; nothing was tested ----
     let started = std::time::Instant::now();
     let (status, body) = call(&app, "POST", &test_uri, &admin, None).await;
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
     assert!(
-        body["detail"].as_str().unwrap_or_default().contains("connector"),
+        body["detail"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("connector"),
         "{body}"
     );
     assert!(started.elapsed() >= er_server::connector::CHECK_WAIT);
     assert_eq!(
-        health(&client).await,
+        connection_health(&client, &connection_id).await,
         (None, None),
         "the API never tests an S3 connection itself"
     );
@@ -155,14 +160,19 @@ async fn only_the_connector_reaches_a_customers_account() {
         .await
         .unwrap();
     assert_eq!(er_server::connector::check_pass(&client).await.unwrap(), 0);
-    assert_eq!(health(&client).await, (None, None));
+    assert_eq!(
+        connection_health(&client, &connection_id).await,
+        (None, None)
+    );
 
     // ---- with the connector's checks lane running: the round trip ----
     let lane_dsn = dsn.clone();
     let lane = tokio::spawn(async move {
         let lane_client = pg::connect(&lane_dsn).await.unwrap();
         loop {
-            er_server::connector::check_pass(&lane_client).await.unwrap();
+            er_server::connector::check_pass(&lane_client)
+                .await
+                .unwrap();
             tokio::time::sleep(std::time::Duration::from_millis(100)).await;
         }
     });
@@ -176,7 +186,7 @@ async fn only_the_connector_reaches_a_customers_account() {
         "the connector's own outcome, from the endpoint it checked: {detail}"
     );
     assert_eq!(
-        health(&client).await,
+        connection_health(&client, &connection_id).await,
         (Some(false), Some(detail.clone())),
         "the connector recorded the outcome as the connection's health"
     );
@@ -210,7 +220,10 @@ async fn only_the_connector_reaches_a_customers_account() {
     )
     .await
     .unwrap();
-    let job = pg::claim(&client, 1).await.unwrap().expect("the deliver job");
+    let job = pg::claim(&client, 1)
+        .await
+        .unwrap()
+        .expect("the deliver job");
     taskpg::plan(
         &mut client,
         &job,

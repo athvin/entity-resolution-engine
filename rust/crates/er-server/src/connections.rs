@@ -809,17 +809,26 @@ mod tests {
 
     #[test]
     fn the_aws_principal_is_the_connector_role() {
-        let p = AwsPrincipal::parse("arn:aws:iam::123456789012:role/er-prod-connector-pod").unwrap();
-        assert_eq!(p.principal, "arn:aws:iam::123456789012:role/er-prod-connector-pod");
+        let p =
+            AwsPrincipal::parse("arn:aws:iam::123456789012:role/er-prod-connector-pod").unwrap();
+        assert_eq!(
+            p.principal,
+            "arn:aws:iam::123456789012:role/er-prod-connector-pod"
+        );
         let gov = AwsPrincipal::parse("arn:aws-us-gov:iam::123456789012:role/path/er-api").unwrap();
-        assert_eq!(gov.principal, "arn:aws-us-gov:iam::123456789012:role/path/er-api");
+        assert_eq!(
+            gov.principal,
+            "arn:aws-us-gov:iam::123456789012:role/path/er-api"
+        );
         // Unset or blank is "not configured", never a guess.
         assert_eq!(AwsPrincipal::from_env_value(None), Ok(None));
         assert_eq!(AwsPrincipal::from_env_value(Some("  ")), Ok(None));
         assert!(
-            AwsPrincipal::from_env_value(Some(" arn:aws:iam::123456789012:role/er-dev-connector-pod "))
-                .unwrap()
-                .is_some()
+            AwsPrincipal::from_env_value(Some(
+                " arn:aws:iam::123456789012:role/er-dev-connector-pod "
+            ))
+            .unwrap()
+            .is_some()
         );
     }
 
@@ -952,7 +961,10 @@ mod tests {
             ),
             "{detail}"
         );
-        assert!(detail.contains("AccessDenied"), "the error class stays: {detail}");
+        assert!(
+            detail.contains("AccessDenied"),
+            "the error class stays: {detail}"
+        );
         assert!(
             detail.contains("assumed-role/er-dev-api-pod/…"),
             "the caller's role stays and its session name goes: {detail}"
@@ -960,14 +972,24 @@ mod tests {
         assert!(!detail.contains("6f0bb83c"), "{detail}");
         assert!(!detail.contains('\n'));
         // However long the location in front of it, the clause survives whole.
-        let long = failure_detail(&format!("could not write s3://b/{}", "k/".repeat(400)), STS_REFUSAL);
-        assert!(long.chars().count() <= DETAIL_CAP, "{}", long.chars().count());
+        let long = failure_detail(
+            &format!("could not write s3://b/{}", "k/".repeat(400)),
+            STS_REFUSAL,
+        );
+        assert!(
+            long.chars().count() <= DETAIL_CAP,
+            "{}",
+            long.chars().count()
+        );
         assert!(
             long.ends_with("on resource: arn:aws:iam::660360495170:role/er-1602-xacct-test-512317"),
             "{long}"
         );
         // A message with no refusal clause is still one bounded line.
-        let plain = failure_detail("could not list", &format!("timeout {}\nsecond", "x".repeat(900)));
+        let plain = failure_detail(
+            "could not list",
+            &format!("timeout {}\nsecond", "x".repeat(900)),
+        );
         assert!(plain.chars().count() <= DETAIL_CAP && !plain.contains("second"));
     }
 

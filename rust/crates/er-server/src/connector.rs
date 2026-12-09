@@ -74,11 +74,10 @@ const PURGE_BATCH: i64 = 500;
 pub async fn check_pass(client: &Client) -> Result<usize, tokio_postgres::Error> {
     let mut answered = 0;
     loop {
-        let Some(check) =
-            er_entities::connection_check::update::claim(client, CHECK_FRESH_SECS)
-                .await?
-                .into_iter()
-                .next()
+        let Some(check) = er_entities::connection_check::update::claim(client, CHECK_FRESH_SECS)
+            .await?
+            .into_iter()
+            .next()
         else {
             return Ok(answered);
         };
@@ -254,24 +253,24 @@ async fn lane(dsn: String, term: Arc<AtomicBool>, lane: Lane) {
                         }
                     }
                     match epoch {
-                        Some(epoch) => push_pass(
-                            &mut client,
-                            epoch,
-                            crate::urlguard::Egress::Guarded,
-                        )
-                        .await
-                        .map(|pushed| worked || pushed),
+                        Some(epoch) => {
+                            push_pass(&mut client, epoch, crate::urlguard::Egress::Guarded)
+                                .await
+                                .map(|pushed| worked || pushed)
+                        }
                         None => Ok(worked),
                     }
                 }
             };
             match pass {
                 Ok(true) => {}
-                Ok(false) => tokio::time::sleep(match lane {
-                    Lane::Checks => CHECK_POLL,
-                    Lane::Transfers { .. } => TRANSFER_IDLE,
-                })
-                .await,
+                Ok(false) => {
+                    tokio::time::sleep(match lane {
+                        Lane::Checks => CHECK_POLL,
+                        Lane::Transfers { .. } => TRANSFER_IDLE,
+                    })
+                    .await
+                }
                 Err(e) => break Some(e),
             }
         };

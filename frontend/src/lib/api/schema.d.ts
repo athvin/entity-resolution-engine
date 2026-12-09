@@ -2984,19 +2984,21 @@ export interface components {
         /**
          * @description `GET /v1/orgs/{org}/connections/aws-principal`: who an S3 connection's
          *     role must trust. The trust policy allows `sts:AssumeRole` to `principal`
-         *     when `sts:ExternalId` equals the connection's `external_id` and
-         *     `aws:PrincipalArn` is like `principal_arn_like`.
+         *     when `sts:ExternalId` equals the connection's `external_id`.
          */
         AwsPrincipalItem: {
             /**
-             * @description The trust policy's `Principal.AWS`: this deployment's AWS account, as
-             *     `arn:aws:iam::<account>:root`.
+             * @description The trust policy's `Principal.AWS`: the one role this deployment
+             *     assumes a customer's role from, e.g.
+             *     `arn:aws:iam::<account>:role/er-prod-connector-pod`.
              */
             principal: string;
             /**
-             * @description The `aws:PrincipalArn` the trust policy accepts (`ArnLike`): only this
-             *     deployment's own roles in that account, e.g.
-             *     `arn:aws:iam::<account>:role/er-prod-*`.
+             * @deprecated
+             * @description Deprecated: always equal to `principal`. It was the `aws:PrincipalArn`
+             *     pattern a trust policy that trusted the whole account had to narrow
+             *     with; a policy that trusts `principal` directly needs no such
+             *     condition, and one written the older way still names only this role.
              */
             principal_arn_like: string;
         };
@@ -3536,8 +3538,8 @@ export interface components {
         /** @description `POST /v1/orgs/{org}/connections/{connection_id}/test`: what the test found. */
         ConnectionTested: {
             /**
-             * @description What happened, in words: statuses and error classes, never a
-             *     credential or a raw provider response.
+             * @description What happened, in words: statuses, error classes and the action a
+             *     provider refused, never a credential or a raw provider response.
              */
             detail: string;
             id: string;
@@ -7847,6 +7849,7 @@ export interface operations {
             404: components["responses"]["Error404"];
             500: components["responses"]["Error500"];
             501: components["responses"]["Error501"];
+            503: components["responses"]["Error503"];
             /** @description Successful response. */
             "2XX": {
                 headers: {

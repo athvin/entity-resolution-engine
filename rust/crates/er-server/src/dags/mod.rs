@@ -24,14 +24,14 @@ use er_dag::{Dag, DagBuilder, TriggerRule};
 use control::{
     Activate, AdvanceSfCursor, ApplyMerges, ApplyUpserts, ConvertLeads, CreateCatalog,
     DrainActions, EmitWriteBack, PrepareAiReview, PrepareDelivery, PublishPreviews, PurgeDataset,
-    PurgeOrg, PushDelivery, RegisterModel, RestoreMerges, SettleActions, SettleAiReview, SettleDelivery,
-    StageApproved,
+    PurgeOrg, PushDelivery, RegisterModel, RestoreMerges, SettleActions, SettleAiReview,
+    SettleDelivery, StageApproved,
 };
 use tasks::{
     AdjudicatePairs, ApplyStaged, Assemble, CorrectReconcile, CorrectionsInit,
-    CorrectionsReconcile, ExportResults, ExtractPull, Finish, GenerateGolden,
-    Ingest, Init, LakeInit, Maintain, Match, MaterializePreviews, ProfileCorpus, Reconcile,
-    ReconcileSchema, StageDelivery, Standardize, Train, WriteBackScan,
+    CorrectionsReconcile, ExportResults, ExtractPull, Finish, GenerateGolden, Ingest, Init,
+    LakeInit, Maintain, Match, MaterializePreviews, ProfileCorpus, Reconcile, ReconcileSchema,
+    StageDelivery, Standardize, Train, WriteBackScan,
 };
 
 /// The lake session type every pod task body takes; fixed here so `er-dag`
@@ -274,9 +274,12 @@ pub async fn run_control_task(
         // control pass, so only the dispatcher's connector identity runs it.
         (JobKind::Deliver, crate::result_delivery::PUSH_TASK) => {
             let plan = control_pin::<er_dag::Plan<crate::result_delivery::DeliveryPlan>>(ctx, 0)?;
-            let staged =
-                control_pin::<er_dag::Plan<crate::result_delivery::StagedReport>>(ctx, 1)?;
-            completed(control::PushDelivery { egress }.run(ctx, (plan, staged)).await?)
+            let staged = control_pin::<er_dag::Plan<crate::result_delivery::StagedReport>>(ctx, 1)?;
+            completed(
+                control::PushDelivery { egress }
+                    .run(ctx, (plan, staged))
+                    .await?,
+            )
         }
         (JobKind::Deliver, "settle_delivery") => {
             let plan = control_pin::<er_dag::Plan<crate::result_delivery::DeliveryPlan>>(ctx, 0)?;

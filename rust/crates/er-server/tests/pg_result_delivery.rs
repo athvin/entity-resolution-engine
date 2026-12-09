@@ -579,7 +579,10 @@ async fn a_run_is_delivered_once_per_destination_and_a_refusal_is_visible() {
                 .collect()
         })
         .unwrap_or_default();
-    assert!(leftover.is_empty(), "the push discards what it read: {leftover:?}");
+    assert!(
+        leftover.is_empty(),
+        "the push discards what it read: {leftover:?}"
+    );
     let rows = journal(&client, &every_run_id).await;
     assert_eq!(
         rows.iter().map(|r| r.0.as_str()).collect::<Vec<_>>(),
