@@ -40,6 +40,25 @@ fn op(method: &str, uri: &str, body: Body) -> Request<Body> {
         .unwrap()
 }
 
+async fn browser_split(
+    app: &axum::Router,
+    token: &str,
+    org: &str,
+    entity: &str,
+    phase: &str,
+    body: serde_json::Value,
+) -> (StatusCode, serde_json::Value) {
+    let request = Request::post(format!(
+        "/internal/web/orgs/{org}/datasets/default/entities/{entity}/split/{phase}"
+    ))
+    .header(header::AUTHORIZATION, format!("Session {token}"))
+    .header(header::CONTENT_TYPE, "application/json")
+    .body(Body::from(body.to_string()))
+    .unwrap();
+    let response = app.clone().oneshot(request).await.unwrap();
+    (response.status(), json_body(response).await)
+}
+
 async fn json_body(resp: axum::response::Response) -> serde_json::Value {
     let bytes = axum::body::to_bytes(resp.into_body(), 1 << 20)
         .await
@@ -168,6 +187,22 @@ async fn unmerge_splits_and_respects_contradictions() {
 
     let mut client = pg::connect(&dsn).await.unwrap();
     pg::ensure_schema(&mut client).await.unwrap();
+    common::migrate_web_schema(&client).await;
+    for user in ["steward", "viewer"] {
+        client.execute(
+            "INSERT INTO erweb.users (id,email,display_name,is_super_admin) VALUES ($1,$1,$1,false)",
+            &[&user],
+        ).await.unwrap();
+        client.execute(
+            "INSERT INTO erweb.sessions (id,user_id,token_hash,expires_at) VALUES ($1,$1,$2,now()+interval '1 hour')",
+            &[&user, &pg::hash_secret(user)],
+        ).await.unwrap();
+    }
+    client.batch_execute(
+        "INSERT INTO erweb.org_members (user_id,org,role) VALUES
+         ('steward','split','steward'), ('steward','conflict','steward'), ('viewer','split','viewer')",
+    ).await.unwrap();
+
     let app = app(AppState::with_pg("op-secret".to_string(), dsn.clone()));
     let config = er_config::load_config_str(TEST_YAML).unwrap();
 
@@ -187,17 +222,57 @@ async fn unmerge_splits_and_respects_contradictions() {
     )
     .unwrap();
 
-    let resp = app
-        .clone()
-        .oneshot(op(
-            "POST",
-            &format!("/v1/orgs/split/datasets/default/golden-records/{entity_id}/unmerge"),
-            Body::from(serde_json::json!({ "records": [peeled] }).to_string()),
-        ))
+    let selection = serde_json::json!({ "records": [peeled] });
+    for (token, org, expected) in [
+        ("invalid", "split", StatusCode::UNAUTHORIZED),
+        ("viewer", "split", StatusCode::FORBIDDEN),
+        ("viewer", "conflict", StatusCode::NOT_FOUND),
+    ] {
+        let (status, _) =
+            browser_split(&app, token, org, &entity_id, "preview", selection.clone()).await;
+        assert_eq!(status, expected);
+    }
+    let (status, _) = browser_split(
+        &app,
+        "steward",
+        "split",
+        &entity_id,
+        "preview",
+        serde_json::json!({ "records": members }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    let (status, preview) =
+        browser_split(&app, "steward", "split", &entity_id, "preview", selection).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(preview["records"], serde_json::json!([peeled]));
+    assert_eq!(preview["representative"], representative);
+    assert_eq!(preview["remaining"], members.len() - 1);
+
+    let mut outdated = preview.clone();
+    outdated["remaining"] = serde_json::json!(members.len());
+    let (status, _) =
+        browser_split(&app, "steward", "split", &entity_id, "confirm", outdated).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+
+    let dataset_id = common::default_dataset(&client, "split").await;
+    assert_eq!(pg::pending_count(&client, &dataset_id).await.unwrap(), 0);
+    let jobs: i64 = client
+        .query_one(
+            "SELECT count(*) FROM public.jobs WHERE dataset_id = $1 AND kind = 'apply_corrections'",
+            &[&dataset_id],
+        )
         .await
-        .unwrap();
-    assert_eq!(resp.status(), StatusCode::OK);
-    let body = json_body(resp).await;
+        .unwrap()
+        .get(0);
+    assert_eq!(
+        jobs, 0,
+        "preview and refusal leave the corrections queue unchanged"
+    );
+
+    let (status, body) =
+        browser_split(&app, "steward", "split", &entity_id, "confirm", preview).await;
+    assert_eq!(status, StatusCode::OK);
     assert_eq!(body["status"], "applied");
     assert_eq!(body["pairs"], 1);
     assert!(body["apply_job"].as_str().is_some());
@@ -286,6 +361,17 @@ async fn unmerge_splits_and_respects_contradictions() {
         .await
         .unwrap();
     assert_eq!(resp.status(), StatusCode::CONFLICT);
+
+    let (status, _) = browser_split(
+        &app,
+        "steward",
+        "conflict",
+        &entity_id,
+        "preview",
+        serde_json::json!({ "records": [peel] }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT);
     // The refused unmerge staged nothing new.
     assert_eq!(
         pg::pending_count(&client, &common::default_dataset(&client, "conflict").await)

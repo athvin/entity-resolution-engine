@@ -176,7 +176,11 @@ impl BrowserIdentity {
             .filter(|_| self.actor.super_admin)
     }
 
-    fn tenant_principal(&self, org: &str, headers: &HeaderMap) -> Result<Principal, Refusal> {
+    pub(super) fn tenant_principal(
+        &self,
+        org: &str,
+        headers: &HeaderMap,
+    ) -> Result<Principal, Refusal> {
         if !crate::valid_org_name(org) {
             return Err(not_found());
         }

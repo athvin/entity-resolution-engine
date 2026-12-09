@@ -78,6 +78,7 @@ test("unmerge splits a real merged entity through the reconcile pipeline", async
   await snap(page, "real-entity-before-unmerge");
 
   await memberBoxes.first().check();
+  await expect(page.getByTestId("split-preview")).toContainText("1 record will leave this entity");
   await page.getByTestId("unmerge-button").click();
   // A successful unmerge answers with a RECEIPT that follows its apply job
   // (#1347, unmerge-receipt.tsx); `unmerge-status` now carries only a refusal.

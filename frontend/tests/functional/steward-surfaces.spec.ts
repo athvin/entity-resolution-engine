@@ -350,7 +350,7 @@ test.describe("unmerge", () => {
     await expect(page.getByTestId("entity-view")).toContainText("2 source records");
 
     await page.locator("[data-testid^=mark-webforms]").check();
-    // Before anything is sent: what will happen, said once.
+    // Show Rust’s plan before sending the confirmation.
     await expect(page.getByTestId("split-preview")).toContainText(
       "1 record will leave this entity",
     );

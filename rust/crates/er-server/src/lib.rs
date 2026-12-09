@@ -103,6 +103,7 @@ mod web_password;
 mod web_session;
 mod web_signup;
 mod web_sso;
+mod web_unmerge;
 mod web_vault;
 pub mod webhook;
 pub mod writeback;
@@ -20651,11 +20652,8 @@ async fn unmerge_entity(
     if let Err(e) = guard(&principal, &org, Role::Steward) {
         return e.into_response();
     }
-    if body.records.is_empty() || body.records.len() > 100 {
-        return detail_err(
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "records[] must carry 1..=100 member record_keys",
-        );
+    if let Err(response) = validate_unmerge_records(&body.records) {
+        return *response;
     }
     let Some(dsn) = &state.dsn else {
         return detail_err(
@@ -20663,17 +20661,47 @@ async fn unmerge_entity(
             "steward actions require Postgres",
         );
     };
-
-    // Read the entity + active assertions from the lake (read-only) to pick the
-    // kept representative and precheck the proposed never-rules.
-    let dataset = match dataset_for_lake(&state, &org, &ds).await {
-        Ok(dataset) => dataset,
+    let plan = match plan_unmerge(&state, &org, &ds, &entity_id, body.records).await {
+        Ok(plan) => plan,
         Err(response) => return *response,
     };
-    let read_entity_id = entity_id.clone();
-    let records = body.records;
-    let proposed = match with_dataset_lake(dataset, move |session, _dataset| {
-        let entity_id = read_entity_id;
+    apply_unmerge(dsn, &principal, &org, &ds, &entity_id, plan, body.apply_now).await
+}
+
+#[derive(Deserialize, Serialize, PartialEq, Eq)]
+struct UnmergePreview {
+    records: Vec<String>,
+    representative: String,
+    remaining: usize,
+}
+
+struct UnmergePlan {
+    preview: UnmergePreview,
+    pairs: Vec<(String, String)>,
+}
+
+fn validate_unmerge_records(records: &[String]) -> Result<(), Box<axum::response::Response>> {
+    if records.is_empty() || records.len() > 100 {
+        return Err(Box::new(detail_err(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "records[] must carry 1..=100 member record_keys",
+        )));
+    }
+    Ok(())
+}
+
+async fn plan_unmerge(
+    state: &AppState,
+    org: &str,
+    ds: &str,
+    entity_id: &str,
+    records: Vec<String>,
+) -> Result<UnmergePlan, Box<axum::response::Response>> {
+    // Read the entity + active assertions from the lake (read-only) to pick the
+    // kept representative and precheck the proposed never-rules.
+    let dataset = dataset_for_lake(state, org, ds).await?;
+    let entity_id = entity_id.to_owned();
+    with_dataset_lake(dataset, move |session, _dataset| {
         let snapshot = match read::latest_snapshot(session) {
             Ok(s) => s,
             Err(e) => {
@@ -20762,21 +20790,55 @@ async fn unmerge_entity(
             )));
         }
 
-        Ok(proposed)
+        Ok(UnmergePlan {
+            preview: UnmergePreview {
+                remaining: members.len() - marked.len(),
+                representative: representative.clone(),
+                records: marked.into_iter().collect(),
+            },
+            pairs: proposed,
+        })
     })
-    .await
-    {
-        Ok(Ok(proposed)) => proposed,
-        Ok(Err(response)) | Err(response) => return *response,
-    };
+    .await?
+}
 
-    // Stage one never-rule per peeled record (attributed to the steward).
-    let client = match connect_pg(dsn).await {
+async fn apply_unmerge(
+    dsn: &str,
+    principal: &Principal,
+    org: &str,
+    ds: &str,
+    entity_id: &str,
+    plan: UnmergePlan,
+    apply_now: bool,
+) -> axum::response::Response {
+    let mut client = match connect_pg(dsn).await {
         Ok(c) => c,
         Err(r) => return *r,
     };
-    let mut action_ids: Vec<String> = Vec::with_capacity(proposed.len());
-    for (a, b) in &proposed {
+    let org_row = match org_or_404(&client, org).await {
+        Ok(r) => r,
+        Err(r) => return *r,
+    };
+    if org_row.state != "active" {
+        return detail_err(
+            StatusCode::CONFLICT,
+            format!(
+                "org '{org}' is {}; steward actions are accepted only when active",
+                org_row.state
+            ),
+        );
+    }
+    let d = match dataset_or_404(&client, &org_row, ds).await {
+        Ok(row) => row,
+        Err(r) => return *r,
+    };
+    // The worker sees the whole plan, its audit rows and the receipt job at once.
+    let tx = match client.transaction().await {
+        Ok(tx) => tx,
+        Err(e) => return pg_err(e),
+    };
+    let mut action_ids: Vec<String> = Vec::with_capacity(plan.pairs.len());
+    for (a, b) in &plan.pairs {
         let action = json!({
             "type": "add_assertion",
             "kind": "never",
@@ -20785,13 +20847,31 @@ async fn unmerge_entity(
             "created_by": principal.actor,
             "note": format!("unmerge:{entity_id}"),
         });
-        match steward_stage(&client, &principal.actor, &org, &ds, &action).await {
-            Ok(id) => action_ids.push(id),
-            Err(r) => return *r,
+        let id = match pg::stage_action(&tx, &org_row.id, Some(&d.id), &action, &principal.actor)
+            .await
+        {
+            Ok(id) => id,
+            Err(e) => return pg_err(e),
+        };
+        if let Err(e) = pg::audit(
+            &tx,
+            &principal.actor,
+            Some(org),
+            None,
+            "steward.add_assertion",
+            &json!({ "action_id": id, "status": "staged" }),
+        )
+        .await
+        {
+            return pg_err(e);
         }
+        action_ids.push(id);
     }
     let pairs = action_ids.len();
-    if !body.apply_now {
+    if !apply_now {
+        if let Err(e) = tx.commit().await {
+            return pg_err(e);
+        }
         return (
             StatusCode::OK,
             Json(UnmergeStaged {
@@ -20803,20 +20883,10 @@ async fn unmerge_entity(
         )
             .into_response();
     }
-    // apply_now: enqueue the steward drain — apply the staged never-assertions
-    // into the lake, then correct (re-reconcile over the existing scores).
     let idem = format!("unmerge-apply:{}", er_ids::new_v7());
     let params = json!({ "skip_ingest": true });
-    let org_row = match org_or_404(&client, &org).await {
-        Ok(r) => r,
-        Err(r) => return *r,
-    };
-    let d = match dataset_or_404(&client, &org_row, &ds).await {
-        Ok(row) => row,
-        Err(r) => return *r,
-    };
-    match pg::enqueue(
-        &client,
+    let job = match pg::enqueue(
+        &tx,
         &org_row.id,
         Some(d.id.as_str()),
         "apply_corrections",
@@ -20827,18 +20897,22 @@ async fn unmerge_entity(
     )
     .await
     {
-        Ok(job) => (
-            StatusCode::OK,
-            Json(UnmergeApplied {
-                status: "applied",
-                pairs,
-                action_ids,
-                apply_job: job.id,
-            }),
-        )
-            .into_response(),
-        Err(e) => pg_err(e),
+        Ok(job) => job,
+        Err(e) => return pg_err(e),
+    };
+    if let Err(e) = tx.commit().await {
+        return pg_err(e);
     }
+    (
+        StatusCode::OK,
+        Json(UnmergeApplied {
+            status: "applied",
+            pairs,
+            action_ids,
+            apply_job: job.id,
+        }),
+    )
+        .into_response()
 }
 
 #[derive(Deserialize)]
@@ -24736,6 +24810,7 @@ fn build_routes(state: AppState) -> Router {
         .merge(web_impersonation::routes())
         .merge(web_invitations::routes())
         .merge(web_members::routes())
+        .merge(web_unmerge::routes())
         .merge(web_session::routes())
         .merge(web_sso::routes())
         .merge(web_signup::routes())

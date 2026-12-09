@@ -1559,7 +1559,7 @@ pub async fn get_config_version(
 /// # Errors
 /// Propagates the insert error.
 pub async fn stage_action(
-    client: &Client,
+    client: &impl tokio_postgres::GenericClient,
     org_id: &str,
     dataset_id: Option<&str>,
     action: &serde_json::Value,
