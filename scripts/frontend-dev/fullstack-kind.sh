@@ -106,16 +106,29 @@ stack_env() {
 configure_oidc_fixture() (
     source "${SCRIPT_DIR}/env.sh"
     local k=(kubectl --context "${CTX}" --namespace "${NS}")
-    local node_image
+    local node_image fixture_revision
     node_image="$(awk '$1 == "FROM" && $NF == "runtime" {print $2}' "${REPO_ROOT}/frontend/Dockerfile")"
     [[ "${node_image}" == node:*@sha256:* ]] || die "missing pinned frontend Node image"
     "${k[@]}" create configmap fullstack-oidc \
         --from-file="${REPO_ROOT}/frontend/tests/e2e/mock-idp.mjs" \
         --from-file="${REPO_ROOT}/frontend/tests/mock-erserver/oidc.mjs" \
         --dry-run=client -o yaml | "${k[@]}" apply -f - >/dev/null
-    printf '%s' "${ERWEB_SESSION_SECRET}" | "${k[@]}" create secret generic fullstack-oidc-cookie \
-        --from-file=secret=/dev/stdin --dry-run=client -o yaml | "${k[@]}" apply -f - >/dev/null
-    sed "s|__NODE_IMAGE__|${node_image}|" "${REPO_ROOT}/infra/k8s/kind/fullstack-oidc-patch.yaml" |
+    # The Helm release owns the references on er-server. Supply just these
+    # secret keys so a repeat install can keep the same pod environment.
+    printf '%s' "${ERWEB_SESSION_SECRET}" | "${k[@]}" create secret generic er-erweb-env \
+        --from-file=ERWEB_SESSION_SECRET=/dev/stdin \
+        --from-literal=ERWEB_GOOGLE_SSO_ENABLED=1 \
+        --from-literal=ERWEB_SELF_SERVE_SIGNUP_ENABLED=1 \
+        --from-literal=ERWEB_OIDC_GOOGLE_CLIENT_ID=mock-google-client \
+        --from-literal=ERWEB_OIDC_GOOGLE_CLIENT_SECRET=mock-google-secret \
+        --from-literal=ERWEB_OIDC_GOOGLE_ISSUER=http://localhost:8030/oidc \
+        --dry-run=client -o yaml | "${k[@]}" apply --server-side --field-manager=er-fullstack-oidc -f - >/dev/null
+    # A process reads its secret environment and the mock issuer at startup.
+    # Roll the fixture when either object changes, including an existing cluster.
+    fixture_revision=$("${k[@]}" get configmap/fullstack-oidc secret/er-erweb-env \
+        -o jsonpath='{range .items[*]}{.metadata.resourceVersion}{"."}{end}')
+    sed -e "s|__NODE_IMAGE__|${node_image}|" -e "s|__FIXTURE_REVISION__|${fixture_revision}|" \
+        "${REPO_ROOT}/infra/k8s/kind/fullstack-oidc-patch.yaml" |
         "${k[@]}" patch deployment web-api-blue --type=strategic --patch-file=/dev/stdin >/dev/null
     "${k[@]}" rollout status deployment/web-api-blue --timeout=5m
 )

@@ -153,13 +153,13 @@ fn local_path(value: &str, base: &Url) -> Option<String> {
     (url.origin() == base.origin() && !url.path().starts_with("//")).then(|| path_and_query(&url))
 }
 
-fn path_and_query(url: &Url) -> String {
-    let mut path = url.path().to_owned();
-    if let Some(q) = url.query() {
+fn path_and_query(destination: &Url) -> String {
+    let mut path = destination.path().to_owned();
+    if let Some(q) = destination.query() {
         path.push('?');
         path.push_str(q);
     }
-    if let Some(f) = url.fragment() {
+    if let Some(f) = destination.fragment() {
         path.push('#');
         path.push_str(f);
     }

@@ -211,21 +211,22 @@ impl AccountFlow<'_, '_> {
 
     fn link_target(&self, value: &str) -> String {
         let next = self.next().unwrap_or_else(|| "/".into());
-        let mut url = self
+        let mut destination = self
             .google
             .origin
             .join(&next)
             .expect("validated local path");
-        let others: Vec<_> = url
+        let others: Vec<_> = destination
             .query_pairs()
             .filter(|(key, _)| key != self.claims.provider)
             .map(|(key, val)| (key.into_owned(), val.into_owned()))
             .collect();
-        url.query_pairs_mut()
+        destination
+            .query_pairs_mut()
             .clear()
             .extend_pairs(others)
             .append_pair(self.claims.provider, value);
-        super::path_and_query(&url)
+        super::path_and_query(&destination)
     }
 
     async fn link(&self, headers: &HeaderMap) -> Result<Option<Decision>, Refusal> {

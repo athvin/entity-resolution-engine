@@ -2,32 +2,11 @@
 # Playwright forwards the port to this sidecar in the disposable full-stack cluster.
 spec:
   template:
+    metadata:
+      annotations:
+        er.dupezero.com/fullstack-oidc-revision: "__FIXTURE_REVISION__"
     spec:
       containers:
-        - name: er-server
-          env:
-            - name: ERWEB_PUBLIC_BASE_URL
-              value: http://localhost:3200
-            - name: ERWEB_GOOGLE_SSO_ENABLED
-              value: "1"
-              valueFrom: null
-            - name: ERWEB_OIDC_GOOGLE_CLIENT_ID
-              value: mock-google-client
-              valueFrom: null
-            - name: ERWEB_OIDC_GOOGLE_CLIENT_SECRET
-              value: mock-google-secret
-              valueFrom: null
-            - name: ERWEB_OIDC_GOOGLE_ISSUER
-              value: http://localhost:8030/oidc
-              valueFrom: null
-            - name: ERWEB_SELF_SERVE_SIGNUP_ENABLED
-              value: "1"
-              valueFrom: null
-            - name: ERWEB_SESSION_SECRET
-              valueFrom:
-                secretKeyRef:
-                  name: fullstack-oidc-cookie
-                  key: secret
         - name: mock-google
           image: __NODE_IMAGE__
           command: ["node", "/fixture/e2e/mock-idp.mjs"]
