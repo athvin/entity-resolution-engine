@@ -2698,6 +2698,43 @@ function isAccountOrg(org) {
   return /(^|\n)entity_type:\s*account\b/.test(state.configs[org]?.yaml ?? "");
 }
 
+async function answerUnmerge(req, res, org, entity, phase) {
+  const body = await readBody(req);
+  const detail = entityDetail(org, entity);
+  if (!detail) return send(res, 404, { detail: "not found" });
+  const selection = new Set(Array.isArray(body.records) ? body.records : []);
+  const members = detail.members.map((member) => member.record_key).sort();
+  const records = members.filter((key) => selection.has(key));
+  const retained = members.filter((key) => !selection.has(key));
+  if (records.length === 0 || retained.length === 0) {
+    return send(res, 422, { detail: "keep at least one selected and one unselected record" });
+  }
+  const plan = { records, representative: retained[0], remaining: retained.length };
+  if (phase === "preview") return send(res, 200, plan);
+  if (
+    phase === "confirm" &&
+    (body.representative !== plan.representative ||
+      body.remaining !== plan.remaining ||
+      JSON.stringify(body.records) !== JSON.stringify(plan.records))
+  ) {
+    return send(res, 409, { detail: "the entity changed while you reviewed the split" });
+  }
+  // The server's `UnmergeApplied`: one never-rule per record split off (each
+  // against the one member it keeps), the staged actions, and the
+  // `apply_corrections` job that will reconcile them (registerApplyJob:
+  // in a watch org the split lands when that job succeeds).
+  const key = `${org}/${entity}`;
+  const jobId = registerApplyJob(org, (runId) => {
+    applySplit(key, records, runId);
+  });
+  return send(res, 200, {
+    status: "applied",
+    pairs: records.length,
+    action_ids: records.map((_, index) => `${jobId}-action-${String(index)}`),
+    apply_job: jobId,
+  });
+}
+
 function entityDetail(org, entityId) {
   const rows = state.golden[org] ?? [];
   const golden = rows.find((row) => row.id === entityId);
@@ -3165,19 +3202,25 @@ const server = http.createServer((req, res) => {
       return send(res, 200, { settled: jobs.length });
     }
 
-    const privateSplit =
-      /^\/internal\/web\/orgs\/([^/]+)\/datasets\/[^/]+\/entities\/([^/]+)\/split\/(preview|confirm)$/.exec(
-        path,
-      );
-
-    // The private split adapter uses the cookie token that the BFF has resolved.
+    let match;
     const auth = req.headers.authorization ?? "";
-    const scheme = privateSplit ? "Session " : "Bearer ";
-    if (!auth.startsWith(scheme) || auth.length <= scheme.length) {
-      return send(res, 401, { detail: "missing or invalid credentials" });
+    if (
+      (match =
+        /^\/internal\/web\/orgs\/([^/]+)\/datasets\/(?:[^/]+)\/entities\/([^/]+)\/split\/(preview|confirm)$/.exec(
+          path,
+        )) &&
+      req.method === "POST"
+    ) {
+      // The BFF resolves the fixture's real web session and forwards its token.
+      if (!auth.startsWith("Session ") || auth.length <= 8) {
+        return send(res, 401, { detail: "missing or invalid credentials" });
+      }
+      return answerUnmerge(req, res, match[1], match[2], match[3]);
     }
 
-    let match;
+    if (!auth.startsWith("Bearer ") || auth.length <= 7) {
+      return send(res, 401, { detail: "missing or invalid credentials" });
+    }
 
     if (path === "/v1/orgs" && req.method === "GET") {
       return send(res, 200, Object.values(state.orgs));
@@ -7036,45 +7079,13 @@ const server = http.createServer((req, res) => {
         ],
       });
     }
-    const publicUnmerge =
-      /^\/v1\/orgs\/([^/]+)\/datasets\/[^/]+\/golden-records\/([^/:]+):unmerge$/.exec(path);
-    match = privateSplit ?? publicUnmerge;
-    if (match && req.method === "POST") {
-      const body = await readBody(req);
-      const detail = entityDetail(match[1], match[2]);
-      if (!detail) return send(res, 404, { detail: "not found" });
-      const selection = new Set(Array.isArray(body.records) ? body.records : []);
-      const members = detail.members.map((member) => member.record_key).sort();
-      const records = members.filter((key) => selection.has(key));
-      const retained = members.filter((key) => !selection.has(key));
-      if (records.length === 0 || retained.length === 0) {
-        return send(res, 422, { detail: "keep at least one selected and one unselected record" });
-      }
-      const plan = { records, representative: retained[0], remaining: retained.length };
-      if (privateSplit?.[3] === "preview") return send(res, 200, plan);
-      if (
-        privateSplit &&
-        (body.representative !== plan.representative ||
-          body.remaining !== plan.remaining ||
-          JSON.stringify(body.records) !== JSON.stringify(plan.records))
-      ) {
-        return send(res, 409, { detail: "the entity changed while you reviewed the split" });
-      }
-      // The server's `UnmergeApplied`: one never-rule per record split off (each
-      // against the one member it keeps), the staged actions, and the
-      // `apply_corrections` job that will reconcile them (registerApplyJob:
-      // in a watch org the split lands when that job succeeds).
-      const org = match[1];
-      const key = `${org}/${match[2]}`;
-      const jobId = registerApplyJob(org, (runId) => {
-        applySplit(key, records, runId);
-      });
-      return send(res, 200, {
-        status: "applied",
-        pairs: records.length,
-        action_ids: records.map((_, index) => `${jobId}-action-${String(index)}`),
-        apply_job: jobId,
-      });
+    if (
+      (match = /^\/v1\/orgs\/([^/]+)\/datasets\/(?:[^/]+)\/golden-records\/([^/:]+):unmerge$/.exec(
+        path,
+      )) &&
+      req.method === "POST"
+    ) {
+      return answerUnmerge(req, res, match[1], match[2]);
     }
 
     return send(res, 404, { detail: "not found" });

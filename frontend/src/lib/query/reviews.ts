@@ -464,8 +464,12 @@ export function useUnmergePreview(
 ) {
   const [settled, setSettled] = useState(selection);
   useEffect(() => {
-    const timer = setTimeout(() => setSettled(selection), 175);
-    return () => clearTimeout(timer);
+    const timer = setTimeout(() => {
+      setSettled(selection);
+    }, 175);
+    return () => {
+      clearTimeout(timer);
+    };
   }, [selection]);
   // The planner opens the lake, so wait for a burst of checkbox changes to settle.
   const records = canPreview && settled === selection ? [...selection] : [];
