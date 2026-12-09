@@ -84,7 +84,7 @@ export function usePricingEstimate(input: EstimateInput) {
       : null;
   const request =
     !path || staticEstimate || (!input.quote && !input.savings) ? null : JSON.stringify(input);
-  const quoteKey = JSON.stringify(input.quote) ?? "";
+  const quoteKey = input.quote ? JSON.stringify(input.quote) : "";
   const [state, setState] = useState<RequestState | null>(null);
 
   useEffect(() => {

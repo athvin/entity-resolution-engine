@@ -31,10 +31,10 @@ describe("public pricing estimates", () => {
     expect(fetch).not.toHaveBeenCalled();
     await act(async () => vi.advanceTimersByTimeAsync(200));
     expect(fetch).toHaveBeenCalledTimes(1);
-    expect(fetch).toHaveBeenCalledWith(
-      "/app-api/pricing/estimate",
-      expect.objectContaining({ credentials: "omit", body: expect.stringContaining("50000") }),
-    );
+    const [endpoint, request] = fetch.mock.calls[0] ?? [];
+    expect(endpoint).toBe("/app-api/pricing/estimate");
+    expect(request?.credentials).toBe("omit");
+    expect(request?.body).toBe('{"quote":{"records":50000,"term":"yearly","support":false}}');
     expect(result.current.quote?.records).toBe(50_000);
   });
 
@@ -51,9 +51,15 @@ describe("public pricing estimates", () => {
     rerender({ records: 30_000 });
     await act(async () => vi.advanceTimersByTimeAsync(200));
     expect(fetch.mock.calls[0]?.[1]?.signal?.aborted).toBe(true);
-    await act(async () => newer.resolve(response(30_000)));
+    await act(async () => {
+      newer.resolve(response(30_000));
+      await newer.promise;
+    });
     expect(result.current.quote?.records).toBe(30_000);
-    await act(async () => older.resolve(response(20_000)));
+    await act(async () => {
+      older.resolve(response(20_000));
+      await older.promise;
+    });
     expect(result.current.quote?.records).toBe(30_000);
   });
 });

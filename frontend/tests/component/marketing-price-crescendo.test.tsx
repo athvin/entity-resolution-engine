@@ -13,9 +13,10 @@ import { pricingFixture } from "../pricing-estimate-fixture";
  */
 describe("home's price", () => {
   beforeEach(() => {
-    vi.spyOn(globalThis, "fetch").mockImplementation(async (_url, options) =>
-      Response.json(pricingFixture(JSON.parse(String(options?.body)))),
-    );
+    vi.spyOn(globalThis, "fetch").mockImplementation((_url, options) => {
+      if (typeof options?.body !== "string") throw new Error("expected pricing request JSON");
+      return Promise.resolve(Response.json(pricingFixture(JSON.parse(options.body))));
+    });
   });
   afterEach(() => {
     cleanup();
@@ -32,9 +33,9 @@ describe("home's price", () => {
       const yearly = formatUsd(result.options.yearly.perYearCents);
 
       render(<PriceCrescendo records={records} sources={3} />);
-      await waitFor(() =>
-        expect(screen.getByTestId("usage-estimate"), String(records)).toHaveTextContent(yearly),
-      );
+      await waitFor(() => {
+        expect(screen.getByTestId("usage-estimate"), String(records)).toHaveTextContent(yearly);
+      });
       expect(screen.getByTestId("usage-tier"), String(records)).toHaveTextContent(result.tier.name);
       cleanup();
 
@@ -55,16 +56,18 @@ describe("home's price", () => {
   it("says 'Talk to us' above the largest tier", async () => {
     const top = PRICING_CONFIG.tiers.at(-1)?.maxRecords ?? 0;
     render(<PriceCrescendo records={top + 1} sources={2} />);
-    await waitFor(() =>
-      expect(screen.getByTestId("usage-estimate")).toHaveTextContent("Talk to us"),
-    );
+    await waitFor(() => {
+      expect(screen.getByTestId("usage-estimate")).toHaveTextContent("Talk to us");
+    });
     expect(screen.getByTestId("usage-estimate")).not.toHaveTextContent("$");
     expect(screen.getByTestId("usage-price")).toHaveAttribute("data-status", "contact-us");
   });
 
   it("sends only the record count when the source count changes", async () => {
     const { rerender } = render(<PriceCrescendo records={640_000} sources={1} />);
-    await waitFor(() => expect(screen.getByTestId("usage-estimate")).toHaveTextContent("$4,500"));
+    await waitFor(() => {
+      expect(screen.getByTestId("usage-estimate")).toHaveTextContent("$4,500");
+    });
     rerender(<PriceCrescendo records={640_000} sources={8} />);
     expect(screen.getByTestId("usage-estimate")).toHaveTextContent("$4,500");
     expect(globalThis.fetch).toHaveBeenCalledOnce();
