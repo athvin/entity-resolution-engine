@@ -2,6 +2,7 @@
 //! operations share the same origin as the static workspace UI.
 
 mod public_contact;
+mod public_counts;
 mod sources;
 
 use std::path::{Path as FilePath, PathBuf};
@@ -83,6 +84,7 @@ pub fn app(state: AppState, dir: &FilePath, config: BrowserConfig) -> std::io::R
         )
         .merge(sources::routes(state.max_import_bytes))
         .merge(public_contact::routes())
+        .merge(public_counts::routes(dir)?)
         .nest_service("/app-assets/assets", assets)
         .layer(Extension(Workspace { index, config }))
         .layer(from_fn(browser_headers))

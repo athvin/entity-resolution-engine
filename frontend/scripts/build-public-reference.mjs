@@ -134,12 +134,24 @@ script.defer = true;
 script.src = await publish(client.outputFiles[0].contents, ".js");
 document.head.append(script);
 
+// A counted path must be present in the public sitemap from this build.
+const sitemap = new JSDOM(await readFile(join(build, "server/app/sitemap.xml.body"), "utf8"), {
+  contentType: "text/xml",
+}).window.document;
+const marketingPaths = [...sitemap.querySelectorAll("url > loc")].map(
+  (location) => new URL(location.textContent).pathname,
+);
+if (!marketingPaths.includes("/docs/api")) {
+  throw new Error("The public sitemap is missing the API reference");
+}
+
 const html = "<!doctype html>\n" + document.documentElement.outerHTML;
 const compressed = gzipSync(html);
 await Promise.all([
   writeFile(join(reference, "api.html"), html),
   writeFile(join(reference, "api.html.gz"), compressed),
   writeFile(join(reference, "openapi.json"), spec),
+  writeFile(join(workspace, "marketing-paths.json"), JSON.stringify(marketingPaths)),
 ]);
 console.log(
   `Public API reference: ${String(operationCount)} operations, ${String(schemaCount)} schemas, ${String(compressed.length)} gzipped HTML bytes`,

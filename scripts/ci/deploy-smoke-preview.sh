@@ -48,7 +48,11 @@ workspace_assets() {
 }
 target_assets="$(workspace_assets "$TARGET" required)"
 target_reference="$(kubectl -n "$CI_NAMESPACE" exec "deployment/web-api-$TARGET" -c er-server -- \
-    sh -ec 'cd /workspace/reference && sha256sum api.html openapi.json')"
+    sh -ec '
+        test -s /workspace/marketing-paths.json
+        cd /workspace/reference
+        sha256sum api.html openapi.json
+    ')"
 live_assets=""
 if [[ "${LIVE_BROWSER:-false}" == true ]]; then
     live_assets="$(workspace_assets "${LIVE:?live colour is required}" optional)"
@@ -120,6 +124,18 @@ kubectl -n "$CI_NAMESPACE" run "smoke-${GITHUB_RUN_ID:-local}" --rm -i --restart
 	      -H "Content-Type: application/json" --data "{}" "http://$endpoint/api/contact")
 	    echo "$endpoint /api/contact (no origin) -> $code"
 	    [ "$code" = "$contact_status" ] || exit 1
+	  done
+	  # Neither request records a page count in the deployed environment.
+	  for endpoint in er-browser-preview:8002 er-web-preview:3000; do
+	    code=$(curl -sS -o /dev/null -w "%{http_code}" --max-time 10 \
+	      -X POST -H "Sec-Fetch-Site: same-origin" -H "X-DupeZero-Page: /docs/api" \
+	      "http://$endpoint/api/site-analytics")
+	    [ "$code" = "403" ] || exit 1
+	    code=$(curl -sS -o /dev/null -w "%{http_code}" --max-time 10 \
+	      -X POST -H "Sec-Fetch-Site: same-origin" -H "X-DupeZero-Page: /legal/terms" \
+	      -H "Cookie: er_privacy_v1=essential+pages" "http://$endpoint/api/site-analytics")
+	    [ "$code" = "400" ] || exit 1
+	    echo "$endpoint refused page counts without consent or outside the public sitemap"
 	  done
 	  source_api=/app-api/orgs/preview/datasets/default
 	  for path in "" /sources /sources/activations/01234567-1234-1234-1234-0123456789ab /s3-ingest /imports/receipts; do
