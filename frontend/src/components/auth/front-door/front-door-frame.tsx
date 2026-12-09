@@ -1,6 +1,7 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
 
+import { DocumentLink } from "@/components/document-link";
 import "@/components/marketing/story.css";
 import "@/components/marketing/scene/scene.css";
 import "./front-door.css";
@@ -45,8 +46,8 @@ export function FrontDoorFrame({
       <div className="front-door-main">
         {children}
         <nav aria-label="Legal" className="front-door-legal">
-          <Link href="/legal/privacy">Privacy policy</Link>
-          <Link href="/legal/terms">Terms and conditions</Link>
+          <DocumentLink href="/legal/privacy">Privacy policy</DocumentLink>
+          <DocumentLink href="/legal/terms">Terms and conditions</DocumentLink>
           <Link href="/legal/cookies">Cookie choices</Link>
         </nav>
       </div>

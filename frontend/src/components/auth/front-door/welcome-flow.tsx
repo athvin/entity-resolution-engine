@@ -1,8 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
-import Link from "next/link";
 
+import { DocumentLink } from "@/components/document-link";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -407,12 +407,12 @@ export function WelcomeFlow({
                   />
                   <span>
                     I accept the{" "}
-                    <Link
+                    <DocumentLink
                       href="/legal/terms"
                       className="text-brand-ink underline underline-offset-4"
                     >
                       terms
-                    </Link>
+                    </DocumentLink>
                   </span>
                 </label>
                 {error && (

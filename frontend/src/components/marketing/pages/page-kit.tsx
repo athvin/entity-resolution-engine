@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 
+import { DocumentLink, isStaticDocument } from "@/components/document-link";
 import "./pages.css";
 import { MarketingCut, PageMorph } from "../cut";
 import { Breadcrumbs, SHARE_IMAGE } from "../seo";
@@ -244,13 +245,16 @@ export function Related({ links }: { links: readonly Action[] }) {
     <nav className="page-related" aria-label="Related pages">
       <p className="page-note-title">Related</p>
       <ul>
-        {links.map((l) => (
-          <li key={l.href}>
-            <Link href={l.href} className="story-text-link">
-              {l.label}
-            </Link>
-          </li>
-        ))}
+        {links.map((link) => {
+          const RelatedLink = isStaticDocument(link.href) ? DocumentLink : Link;
+          return (
+            <li key={link.href}>
+              <RelatedLink href={link.href} className="story-text-link">
+                {link.label}
+              </RelatedLink>
+            </li>
+          );
+        })}
       </ul>
     </nav>
   );
