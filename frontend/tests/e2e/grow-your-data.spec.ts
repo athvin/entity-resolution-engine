@@ -123,10 +123,9 @@ test("the wizard activates a new source and its file clusters", async ({
   ]);
   expect(accepted.status()).toBe(202);
   const receipt = (await accepted.json()) as components["schemas"]["SourceActivationReceipt"];
-  expect(receipt).toMatchObject({
-    train_job_id: expect.any(String),
-    rebuild_job_id: expect.any(String),
-  });
+  if (!receipt.train_job_id || !receipt.rebuild_job_id) {
+    throw new Error("A new source activation must include its training and rebuild job IDs.");
+  }
   await wizard.close();
   await context.clearCookies();
   const page = await context.newPage();
