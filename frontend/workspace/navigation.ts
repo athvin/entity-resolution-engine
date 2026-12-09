@@ -26,6 +26,9 @@ const router = {
   refresh() {
     if (!navigating) window.location.reload();
   },
+  prefetch() {
+    // Document navigations load their destination when the user follows the link.
+  },
   back() {
     window.history.back();
   },

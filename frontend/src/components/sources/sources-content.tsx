@@ -53,7 +53,7 @@ function ReceiptsPanel({ org }: { org: string }) {
     queryKey: [...queryKeys.org(org), "receipts"],
     queryFn: () =>
       bffFetch<{ items: ReceiptRow[] }>(
-        `/api/orgs/${org}/datasets/${ds}/imports/receipts?limit=20`,
+        `${workspaceApiPrefix}/orgs/${org}/datasets/${ds}/imports/receipts?limit=20`,
       ),
     refetchInterval: 30_000,
   });

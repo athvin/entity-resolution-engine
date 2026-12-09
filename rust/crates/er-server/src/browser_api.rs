@@ -1,9 +1,11 @@
 //! Cookie-authenticated application routes. Only the explicitly mounted
 //! operations share the same origin as the static workspace UI.
 
+mod sources;
+
 use std::path::{Path as FilePath, PathBuf};
 
-use axum::extract::{Extension, Path, Request, State};
+use axum::extract::{Extension, OriginalUri, Path, Request, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::middleware::{Next, from_fn};
 use axum::response::{Html, IntoResponse, Redirect, Response};
@@ -55,6 +57,8 @@ pub fn app(state: AppState, dir: &FilePath, config: BrowserConfig) -> std::io::R
         .route("/healthz", get(crate::healthz))
         .route("/readyz", get(crate::readyz))
         .route("/{org}/settings/usage", get(page))
+        .route("/{org}/{ds}/sources", get(source_page))
+        .route("/{org}/{ds}/sources/new", get(source_page))
         .route("/app-api/auth/session", get(session))
         .route("/app-api/auth/logout", post(logout))
         .route("/app-api/orgs/{org}/browser-context", get(context))
@@ -65,6 +69,7 @@ pub fn app(state: AppState, dir: &FilePath, config: BrowserConfig) -> std::io::R
             "/app-api/orgs/{org}/datasets/{ds}/config",
             get(active_config),
         )
+        .merge(sources::routes(state.max_import_bytes))
         .nest_service("/app-assets/assets", assets)
         .layer(Extension(Workspace { index, config }))
         .layer(from_fn(browser_headers))
@@ -148,7 +153,8 @@ impl BrowserIdentity {
             org: Some(org.to_owned()),
             role,
             trace_context: crate::forwarded_traceparent_header(headers),
-        })
+        }
+        .on_request_span())
     }
 }
 
@@ -159,11 +165,7 @@ async fn session(
     Ok(Json(identity(&state, &headers).await?.public_context()))
 }
 
-async fn logout(
-    State(state): State<AppState>,
-    Extension(web): Extension<Workspace>,
-    headers: HeaderMap,
-) -> Result<Response, Refusal> {
+fn require_same_origin(web: &Workspace, headers: &HeaderMap) -> Result<(), Refusal> {
     if headers.get(header::ORIGIN).and_then(|h| h.to_str().ok()) != Some(web.config.origin.as_str())
     {
         return Err(Refusal(
@@ -172,6 +174,15 @@ async fn logout(
             "a same-origin request is required".into(),
         ));
     }
+    Ok(())
+}
+
+async fn logout(
+    State(state): State<AppState>,
+    Extension(web): Extension<Workspace>,
+    headers: HeaderMap,
+) -> Result<Response, Refusal> {
+    require_same_origin(&web, &headers)?;
     let hash = session_hash(&headers)?;
     web_session::revoke(&state, &hash).await?;
     let cookie = if web.config.insecure_cookies {
@@ -188,20 +199,52 @@ async fn page(
     Path(org): Path<String>,
     headers: HeaderMap,
 ) -> Result<Response, Refusal> {
-    if !crate::valid_org_name(&org) {
+    document(
+        &state,
+        &web,
+        &org,
+        &headers,
+        &format!("/{org}/settings/usage"),
+        &format!("/{org}"),
+    )
+    .await
+}
+
+async fn source_page(
+    State(state): State<AppState>,
+    Extension(web): Extension<Workspace>,
+    Path((org, ds)): Path<(String, String)>,
+    OriginalUri(uri): OriginalUri,
+    headers: HeaderMap,
+) -> Result<Response, Refusal> {
+    if !crate::valid_org_name(&ds) {
         return Err(not_found());
     }
-    let Ok(hash) = session_hash(&headers) else {
-        return Ok(
-            Redirect::temporary(&format!("/login?next=%2F{org}%2Fsettings%2Fusage"))
-                .into_response(),
-        );
+    document(&state, &web, &org, &headers, uri.path(), uri.path()).await
+}
+
+fn login(next: &str) -> Response {
+    let query = serde_urlencoded::to_string([("next", next)]).expect("a path can be encoded");
+    Redirect::temporary(&format!("/login?{query}")).into_response()
+}
+
+async fn document(
+    state: &AppState,
+    web: &Workspace,
+    org: &str,
+    headers: &HeaderMap,
+    next: &str,
+    expired_next: &str,
+) -> Result<Response, Refusal> {
+    if !crate::valid_org_name(org) {
+        return Err(not_found());
+    }
+    let Ok(hash) = session_hash(headers) else {
+        return Ok(login(next));
     };
-    let actor = match web_session::read_identity(&state, &hash).await {
+    let actor = match web_session::read_identity(state, &hash).await {
         Ok(actor) => actor,
-        Err(error) if error.0 == StatusCode::UNAUTHORIZED => {
-            return Ok(Redirect::temporary(&format!("/login?next=%2F{org}")).into_response());
-        }
+        Err(error) if error.0 == StatusCode::UNAUTHORIZED => return Ok(login(expired_next)),
         Err(error) => return Err(error),
     };
     if let Some(acting_org) = actor.acting_org()
@@ -210,8 +253,8 @@ async fn page(
     {
         return Ok(Redirect::temporary(&format!("/{acting_org}")).into_response());
     }
-    actor.tenant_principal(&org, &headers)?;
-    Ok(Html(web.index).into_response())
+    actor.tenant_principal(org, headers)?;
+    Ok(Html(web.index.clone()).into_response())
 }
 
 async fn context(

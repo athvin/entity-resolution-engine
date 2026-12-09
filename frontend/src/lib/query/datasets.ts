@@ -48,7 +48,7 @@ export function useDatasets(org: string) {
 export function useDataset(org: string, ds: string) {
   return useQuery({
     queryKey: queryKeys.dataset(org, ds),
-    queryFn: () => bffFetch<DatasetSummary>(`/api/orgs/${org}/datasets/${ds}`),
+    queryFn: () => bffFetch<DatasetSummary>(`${workspaceApiPrefix}/orgs/${org}/datasets/${ds}`),
     refetchInterval: (query) => (query.state.data?.state === "provisioning" ? 2000 : false),
   });
 }

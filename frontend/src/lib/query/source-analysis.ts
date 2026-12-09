@@ -1,6 +1,7 @@
 import { useMutation } from "@tanstack/react-query";
 
 import { bffFetch } from "@/lib/api/client";
+import { workspaceApiPrefix } from "@/lib/api/workspace-prefix";
 import type { SourceSample } from "@/lib/source-analysis/sample";
 
 /** A column proposed for a role (record key, change time). */
@@ -73,10 +74,13 @@ export type SourceAnalysisInput = { source: string } | { sample: SourceSample };
 export function useSourceAnalysis(org: string, ds: string) {
   return useMutation({
     mutationFn: (input: SourceAnalysisInput) =>
-      bffFetch<SourceAnalysis>(`/api/orgs/${org}/datasets/${ds}/sources/analysis`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify(input),
-      }),
+      bffFetch<SourceAnalysis>(
+        `${workspaceApiPrefix}/orgs/${org}/datasets/${ds}/sources/analysis`,
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(input),
+        },
+      ),
   });
 }

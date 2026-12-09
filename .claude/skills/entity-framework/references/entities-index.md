@@ -30,7 +30,7 @@ statements is read or written only through the engine's own stage SQL, not
 through a typed query function.
 
 <!-- BEGIN GENERATED: entities-index -->
-**92 entities, 468 declared statements.**
+**93 entities, 469 declared statements.**
 
 | Entity | Relation | Store | Key | Natural key | History |
 |---|---|---|---|---|---|
@@ -59,6 +59,7 @@ through a typed query function.
 | `identities` | `erweb.identities` | postgres | `id` | — | — |
 | `invites` | `erweb.invites` | postgres | `id` | — | — |
 | `org_ai_settings` | `erweb.org_ai_settings` | postgres | `org` | — | — |
+| `org_credentials` | `erweb.org_credentials` | postgres | `org, role` | — | — |
 | `org_members` | `erweb.org_members` | postgres | `org, user_id` | — | — |
 | `orgs_registry` | `erweb.orgs_registry` | postgres | `org` | — | — |
 | `password_resets` | `erweb.password_resets` | postgres | `id` | — | — |
@@ -156,6 +157,7 @@ Declared statements per entity and operation:
 | `identities` | 1 | 2 | 1 | 1 |
 | `invites` | 0 | 2 | 0 | 0 |
 | `org_ai_settings` | 0 | 1 | 0 | 0 |
+| `org_credentials` | 0 | 1 | 0 | 0 |
 | `org_members` | 0 | 2 | 1 | 1 |
 | `orgs_registry` | 0 | 1 | 0 | 0 |
 | `password_resets` | 1 | 1 | 1 | 0 |
