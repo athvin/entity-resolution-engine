@@ -79,6 +79,7 @@ kind_env() {
         ER_KIND_DATA_DIR="${DATA_DIR}" \
         ER_KIND_CLUSTER_CONFIG="${CLUSTER_CONFIG:-}" \
         ER_KIND_VALUES="${REPO_ROOT}/infra/k8s/charts/er-platform/values-kind-fullstack.yaml" \
+        ER_KIND_WEB_SCHEMA=1 \
         bash "${REPO_ROOT}/scripts/kind_env.sh" "$@"
 }
 
@@ -188,15 +189,6 @@ up() {
     done
     port_held "${PG_PORT}" || die "er-postgres never answered on :${PG_PORT}"
 
-    # The BFF's own schema, in the same database as the control plane's — the
-    # chart's er-db-migrate hook would do this, but it is guarded by
-    # `web.enabled`, off on kind.
-    (cd "${REPO_ROOT}/frontend" && corepack pnpm install --frozen-lockfile >/dev/null)
-    (
-        stack_env
-        cd "${REPO_ROOT}/frontend"
-        corepack pnpm db:migrate
-    )
     [ "${fresh}" = 0 ] || log "fresh cluster: the seed runs next"
     log "up: er-api http://localhost:${API_PORT} · postgres localhost:${PG_PORT} · data ${DATA_DIR}"
 }
@@ -227,6 +219,7 @@ seed_database() {
 }
 
 seed() {
+    (cd "${REPO_ROOT}/frontend" && corepack pnpm install --frozen-lockfile >/dev/null)
     seed_database
     (
         stack_env

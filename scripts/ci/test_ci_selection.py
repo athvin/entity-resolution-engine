@@ -63,6 +63,7 @@ class Selection(unittest.TestCase):
         self.assertEqual(self.select('frontend/tests/mock-erserver/server.mjs')['packages'], ['er-server'])
         self.assertEqual(self.select('frontend/src/lib/api/envelopes.json')['packages'], ['er-server'])
         self.assertEqual(self.select('frontend/drizzle/meta/0000_snapshot.json')['packages'], [])
+        self.assertEqual(self.select('frontend/drizzle/0010_backfill_super_admin_source.sql')['packages'], [])
 
     def test_empty_matrix_still_parses(self):
         self.assertEqual(self.select()['test_matrix']['include'][0]['packages'], [])
