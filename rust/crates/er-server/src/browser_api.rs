@@ -80,7 +80,7 @@ pub fn app(state: AppState, dir: &FilePath, config: BrowserConfig) -> std::io::R
 
 pub(crate) fn pricing_routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
     Router::new().route(
-        "/app-api/pricing/estimate",
+        "/api/pricing/estimate",
         post(pricing_estimate).layer(DefaultBodyLimit::max(1_024)),
     )
 }
@@ -395,7 +395,7 @@ mod pricing_route_tests {
     async fn pricing_returns_the_same_public_estimate_through_both_routes() {
         let state = crate::AppState::new("fixture-operator".to_owned());
         for app in [super::pricing_routes(), crate::app(state)] {
-            let request = Request::post("/app-api/pricing/estimate")
+            let request = Request::post("/api/pricing/estimate")
                 .header(header::CONTENT_TYPE, "application/json")
                 .body(Body::from(
                     r#"{"quote":{"records":201,"term":"yearly","support":false}}"#,

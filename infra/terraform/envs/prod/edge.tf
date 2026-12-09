@@ -576,7 +576,7 @@ resource "aws_lb_listener_rule" "browser_api" {
     pricing = {
       priority = 25
       methods  = ["POST"]
-      paths    = ["^/app-api/pricing/estimate$"]
+      paths    = ["^/api/pricing/estimate$"]
     }
   }
 

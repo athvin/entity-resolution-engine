@@ -75,7 +75,7 @@ await writeFile(
 );
 const estimateFile = resolve(stage, "src/lib/pricing/estimate.ts");
 const estimateSource = await readFile(estimateFile, "utf8");
-const estimatePath = 'const path: string | null = "/app-api/pricing/estimate";';
+const estimatePath = 'const path: string | null = "/api/pricing/estimate";';
 if (!estimateSource.includes(estimatePath)) {
   throw new Error("The estimate path changed. Update the static preview's pricing configuration.");
 }

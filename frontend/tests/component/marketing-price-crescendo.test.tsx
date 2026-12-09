@@ -72,7 +72,7 @@ describe("home's price", () => {
     expect(screen.getByTestId("usage-estimate")).toHaveTextContent("$4,500");
     expect(globalThis.fetch).toHaveBeenCalledOnce();
     expect(globalThis.fetch).toHaveBeenCalledWith(
-      "/app-api/pricing/estimate",
+      "/api/pricing/estimate",
       expect.objectContaining({
         body: '{"quote":{"records":640000,"term":"yearly","support":false}}',
       }),

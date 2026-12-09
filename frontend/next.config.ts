@@ -76,17 +76,6 @@ const nextConfig: NextConfig = {
       { source: "/how-it-works", destination: "/product#how-it-works", permanent: true },
     ]);
   },
-  // The current website can reach the Rust estimate through its private
-  // control-plane listener while the browser listener rolls out.
-  rewrites() {
-    const upstream = process.env.ERSERVER_BASE_URL ?? "http://127.0.0.1:8000";
-    return Promise.resolve([
-      {
-        source: "/app-api/pricing/estimate",
-        destination: new URL("/app-api/pricing/estimate", upstream).toString(),
-      },
-    ]);
-  },
   // Native/node-API packages the server bundle must require at runtime, not inline.
   // drizzle-orm is external for the standalone image's sake: inlined, it would be
   // absent from the traced node_modules, and scripts/db-migrate.mjs -- the er-web

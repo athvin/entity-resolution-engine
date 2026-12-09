@@ -32,7 +32,7 @@ describe("public pricing estimates", () => {
     await act(async () => vi.advanceTimersByTimeAsync(200));
     expect(fetch).toHaveBeenCalledTimes(1);
     const [endpoint, request] = fetch.mock.calls[0] ?? [];
-    expect(endpoint).toBe("/app-api/pricing/estimate");
+    expect(endpoint).toBe("/api/pricing/estimate");
     expect(request?.credentials).toBe("omit");
     expect(request?.body).toBe('{"quote":{"records":50000,"term":"yearly","support":false}}');
     expect(result.current.quote?.records).toBe(50_000);

@@ -26,7 +26,7 @@ interface Estimate {
   savings: SavingsEstimate | null;
 }
 
-const path: string | null = "/app-api/pricing/estimate";
+const path: string | null = "/api/pricing/estimate";
 const settleMs = 120;
 const initialQuote = { records: reference.defaultRecords, term: "yearly", support: false };
 const defaultQuote = reference.defaultQuote as Calculation;
