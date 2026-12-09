@@ -400,7 +400,7 @@ impl Executor {
                     .await
                     .map(|count| count > 0),
             ),
-            ("control pass", self.control_pass().await),
+            ("control pass", Box::pin(self.control_pass()).await),
             ("launcher", self.launch_pass().await),
             ("zombie sweep", self.zombie_sweep().await),
             ("stuck-pending sweep", self.stuck_pending_sweep().await),

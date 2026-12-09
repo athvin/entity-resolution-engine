@@ -168,7 +168,7 @@ pub async fn push_pass(
             return Ok(worked);
         };
         worked = true;
-        crate::executor::run_control_row(
+        Box::pin(crate::executor::run_control_row(
             client,
             epoch,
             row,
@@ -176,7 +176,7 @@ pub async fn push_pass(
             &Ok(None),
             egress,
             &crate::ai_review::Availability::default(),
-        )
+        ))
         .await;
     }
 }
@@ -253,11 +253,13 @@ async fn lane(dsn: String, term: Arc<AtomicBool>, lane: Lane) {
                         }
                     }
                     match epoch {
-                        Some(epoch) => {
-                            push_pass(&mut client, epoch, crate::urlguard::Egress::Guarded)
-                                .await
-                                .map(|pushed| worked || pushed)
-                        }
+                        Some(epoch) => Box::pin(push_pass(
+                            &mut client,
+                            epoch,
+                            crate::urlguard::Egress::Guarded,
+                        ))
+                        .await
+                        .map(|pushed| worked || pushed),
                         None => Ok(worked),
                     }
                 }
@@ -269,7 +271,7 @@ async fn lane(dsn: String, term: Arc<AtomicBool>, lane: Lane) {
                         Lane::Checks => CHECK_POLL,
                         Lane::Transfers { .. } => TRANSFER_IDLE,
                     })
-                    .await
+                    .await;
                 }
                 Err(e) => break Some(e),
             }
