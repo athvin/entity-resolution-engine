@@ -18,7 +18,7 @@ delete process.env.ERWEB_TEST_FIXTURES;
 
 const { db, schema } = await import("@/lib/db");
 const signin = await import("@/lib/auth/sso-signin");
-const identities = await import("@/lib/auth/identities");
+const identities = await import("@/lib/db/pglite-identities");
 const { firstSignIn } = await import("@/lib/auth/first-signin");
 
 const ORIGIN = "https://dupezero.com";

@@ -52,6 +52,191 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
         }
     }
 }
+pub mod identities {
+
+    pub mod create {
+        //! @generated query functions for this entity + operation.
+        /// Attach a verified provider subject once across simultaneous requests.
+        pub async fn link(
+            client: &impl ::tokio_postgres::GenericClient,
+            id: &str,
+            user_id: &str,
+            provider: &str,
+            subject: &str,
+            email: &str,
+            hd: Option<&str>,
+            signed_in: bool,
+        ) -> ::std::result::Result<u64, ::tokio_postgres::Error> {
+            const SQL: &str = "INSERT INTO erweb.identities (id, user_id, provider, subject, email_at_link, hd_at_link, created_at, last_login_at)
+VALUES ($1, $2, $3, $4, $5, $6, clock_timestamp(), CASE WHEN $7 THEN clock_timestamp() END)
+ON CONFLICT (provider, subject) DO NOTHING
+";
+            let __span = ::er_span::sql_span(
+                ::er_span::Store::Control,
+                "identities",
+                "create",
+                "link",
+                "identities",
+                SQL,
+            );
+            let __result = ::er_span::instrument(
+                &__span,
+                client.execute(
+                    SQL,
+                    &[&id, &user_id, &provider, &subject, &email, &hd, &signed_in],
+                ),
+            )
+            .await;
+            let __entered = __span.enter();
+            let __n = ::er_span::check(&__span, __result)?;
+            ::er_span::rows(&__span, __n);
+            Ok(__n)
+        }
+    }
+
+    pub mod delete {
+        //! @generated query functions for this entity + operation.
+        /// Remove the selected method after checking the account under its credential lock.
+        pub async fn remove(
+            client: &impl ::tokio_postgres::GenericClient,
+            user_id: &str,
+            identity_id: &str,
+        ) -> ::std::result::Result<u64, ::tokio_postgres::Error> {
+            const SQL: &str = "DELETE FROM erweb.identities WHERE user_id = $1 AND id = $2
+";
+            let __span = ::er_span::sql_span(
+                ::er_span::Store::Control,
+                "identities",
+                "delete",
+                "remove",
+                "identities",
+                SQL,
+            );
+            let __result =
+                ::er_span::instrument(&__span, client.execute(SQL, &[&user_id, &identity_id]))
+                    .await;
+            let __entered = __span.enter();
+            let __n = ::er_span::check(&__span, __result)?;
+            ::er_span::rows(&__span, __n);
+            Ok(__n)
+        }
+    }
+
+    pub mod read {
+        //! @generated query functions for this entity + operation.
+        /// List an account's linked methods in the order they were added.
+        #[derive(Debug, Clone, PartialEq, ::serde::Serialize)]
+        pub struct ForUserRow {
+            pub id: String,
+            pub provider: String,
+            pub email_at_link: String,
+            pub created_at: ::chrono::DateTime<::chrono::Utc>,
+            pub last_login_at: Option<::chrono::DateTime<::chrono::Utc>>,
+        }
+
+        pub async fn for_user(
+            client: &impl ::tokio_postgres::GenericClient,
+            user_id: &str,
+        ) -> ::std::result::Result<Vec<ForUserRow>, ::tokio_postgres::Error> {
+            const SQL: &str = "SELECT id, provider, email_at_link, created_at, last_login_at
+FROM erweb.identities WHERE user_id = $1
+ORDER BY created_at, id
+";
+            let __span = ::er_span::sql_span(
+                ::er_span::Store::Control,
+                "identities",
+                "read",
+                "for_user",
+                "identities",
+                SQL,
+            );
+            let __result = ::er_span::instrument(&__span, client.query(SQL, &[&user_id])).await;
+            let __entered = __span.enter();
+            let rows = ::er_span::check(&__span, __result)?;
+            ::er_span::rows(&__span, rows.len() as u64);
+            let decoded = rows
+                .iter()
+                .map(|row| {
+                    Ok(ForUserRow {
+                        id: row.try_get("id")?,
+                        provider: row.try_get("provider")?,
+                        email_at_link: row.try_get("email_at_link")?,
+                        created_at: row.try_get("created_at")?,
+                        last_login_at: row.try_get("last_login_at")?,
+                    })
+                })
+                .collect();
+            ::er_span::check(&__span, decoded)
+        }
+
+        /// Find the account owning a verified provider subject.
+        #[derive(Debug, Clone, PartialEq, ::serde::Serialize)]
+        pub struct OwnerRow {
+            pub id: String,
+            pub user_id: String,
+        }
+
+        pub async fn owner(
+            client: &impl ::tokio_postgres::GenericClient,
+            provider: &str,
+            subject: &str,
+        ) -> ::std::result::Result<Vec<OwnerRow>, ::tokio_postgres::Error> {
+            const SQL: &str =
+                "SELECT id, user_id FROM erweb.identities WHERE provider = $1 AND subject = $2
+";
+            let __span = ::er_span::sql_span(
+                ::er_span::Store::Control,
+                "identities",
+                "read",
+                "owner",
+                "identities",
+                SQL,
+            );
+            let __result =
+                ::er_span::instrument(&__span, client.query(SQL, &[&provider, &subject])).await;
+            let __entered = __span.enter();
+            let rows = ::er_span::check(&__span, __result)?;
+            ::er_span::rows(&__span, rows.len() as u64);
+            let decoded = rows
+                .iter()
+                .map(|row| {
+                    Ok(OwnerRow {
+                        id: row.try_get("id")?,
+                        user_id: row.try_get("user_id")?,
+                    })
+                })
+                .collect();
+            ::er_span::check(&__span, decoded)
+        }
+    }
+
+    pub mod update {
+        //! @generated query functions for this entity + operation.
+        /// Record a successful sign-in on the owned provider identity.
+        pub async fn signed_in(
+            client: &impl ::tokio_postgres::GenericClient,
+            id: &str,
+            user_id: &str,
+        ) -> ::std::result::Result<u64, ::tokio_postgres::Error> {
+            const SQL: &str = "UPDATE erweb.identities SET last_login_at = clock_timestamp() WHERE id = $1 AND user_id = $2
+";
+            let __span = ::er_span::sql_span(
+                ::er_span::Store::Control,
+                "identities",
+                "update",
+                "signed_in",
+                "identities",
+                SQL,
+            );
+            let __result =
+                ::er_span::instrument(&__span, client.execute(SQL, &[&id, &user_id])).await;
+            let __entered = __span.enter();
+            let __n = ::er_span::check(&__span, __result)?;
+            ::er_span::rows(&__span, __n);
+            Ok(__n)
+        }
+    }
+}
 pub mod invites {
 
     pub mod read {
@@ -152,6 +337,7 @@ FOR UPDATE
             pub org_name: Option<String>,
             pub role: String,
             pub invited_by: Option<String>,
+            pub inviter_email: String,
             pub expires_at: ::chrono::DateTime<::chrono::Utc>,
         }
 
@@ -161,11 +347,12 @@ FOR UPDATE
             link_hash: Option<&str>,
         ) -> ::std::result::Result<Vec<OffersRow>, ::tokio_postgres::Error> {
             const SQL: &str = "SELECT i.id, i.org, COALESCE(r.display_name, i.org) AS org_name,
-       CAST(i.role AS text) AS role, COALESCE(u.display_name, i.invited_by) AS invited_by, i.expires_at
+       CAST(i.role AS text) AS role, u.display_name AS invited_by, i.invited_by AS inviter_email,
+       i.expires_at
 FROM erweb.invites i
 LEFT JOIN erweb.orgs_registry r ON r.org = i.org
 LEFT JOIN erweb.users u ON u.email = i.invited_by
-WHERE i.email = $1 AND i.accepted_at IS NULL AND i.expires_at > now()
+WHERE i.email = $1 AND i.accepted_at IS NULL
   AND (CAST($2 AS text) IS NULL OR i.token_hash = $2)
 ORDER BY i.org, i.id
 ";
@@ -191,6 +378,84 @@ ORDER BY i.org, i.id
                         org_name: row.try_get("org_name")?,
                         role: row.try_get("role")?,
                         invited_by: row.try_get("invited_by")?,
+                        inviter_email: row.try_get("inviter_email")?,
+                        expires_at: row.try_get("expires_at")?,
+                    })
+                })
+                .collect();
+            ::er_span::check(&__span, decoded)
+        }
+
+        /// List unaccepted workspace offers for a verified address in workspace order.
+        #[derive(Debug, Clone, PartialEq, ::serde::Serialize)]
+        pub struct PendingEmailRow {
+            pub org: String,
+            pub expires_at: ::chrono::DateTime<::chrono::Utc>,
+        }
+
+        pub async fn pending_email(
+            client: &impl ::tokio_postgres::GenericClient,
+            email: &str,
+        ) -> ::std::result::Result<Vec<PendingEmailRow>, ::tokio_postgres::Error> {
+            const SQL: &str = "SELECT org, expires_at FROM erweb.invites WHERE email = $1 AND accepted_at IS NULL ORDER BY org, id
+";
+            let __span = ::er_span::sql_span(
+                ::er_span::Store::Control,
+                "invites",
+                "read",
+                "pending_email",
+                "invites",
+                SQL,
+            );
+            let __result = ::er_span::instrument(&__span, client.query(SQL, &[&email])).await;
+            let __entered = __span.enter();
+            let rows = ::er_span::check(&__span, __result)?;
+            ::er_span::rows(&__span, rows.len() as u64);
+            let decoded = rows
+                .iter()
+                .map(|row| {
+                    Ok(PendingEmailRow {
+                        org: row.try_get("org")?,
+                        expires_at: row.try_get("expires_at")?,
+                    })
+                })
+                .collect();
+            ::er_span::check(&__span, decoded)
+        }
+
+        /// Find the unaccepted invitation carried by a sign-in attempt.
+        #[derive(Debug, Clone, PartialEq, ::serde::Serialize)]
+        pub struct PendingTokenRow {
+            pub org: String,
+            pub email: String,
+            pub expires_at: ::chrono::DateTime<::chrono::Utc>,
+        }
+
+        pub async fn pending_token(
+            client: &impl ::tokio_postgres::GenericClient,
+            token_hash: &str,
+        ) -> ::std::result::Result<Vec<PendingTokenRow>, ::tokio_postgres::Error> {
+            const SQL: &str = "SELECT org, email, expires_at FROM erweb.invites
+WHERE token_hash = $1 AND accepted_at IS NULL
+";
+            let __span = ::er_span::sql_span(
+                ::er_span::Store::Control,
+                "invites",
+                "read",
+                "pending_token",
+                "invites",
+                SQL,
+            );
+            let __result = ::er_span::instrument(&__span, client.query(SQL, &[&token_hash])).await;
+            let __entered = __span.enter();
+            let rows = ::er_span::check(&__span, __result)?;
+            ::er_span::rows(&__span, rows.len() as u64);
+            let decoded = rows
+                .iter()
+                .map(|row| {
+                    Ok(PendingTokenRow {
+                        org: row.try_get("org")?,
+                        email: row.try_get("email")?,
                         expires_at: row.try_get("expires_at")?,
                     })
                 })
@@ -634,27 +899,32 @@ pub mod sessions {
 
     pub mod create {
         //! @generated query functions for this entity + operation.
-        /// Issue an ordinary browser session for a verified password.
-        pub async fn password_login(
+        /// Issue an ordinary sliding session or a twelve-hour absolute staff session.
+        pub async fn login(
             client: &impl ::tokio_postgres::GenericClient,
             id: &str,
             user_id: &str,
             token_hash: &str,
+            absolute: bool,
         ) -> ::std::result::Result<u64, ::tokio_postgres::Error> {
             const SQL: &str = "INSERT INTO erweb.sessions (id, user_id, token_hash, expires_at, last_seen_at, absolute_expiry)
-VALUES ($1, $2, $3, clock_timestamp() + interval '720 hours', clock_timestamp(), FALSE)
+VALUES ($1, $2, $3, clock_timestamp() +
+       CASE WHEN $4 THEN interval '12 hours' ELSE interval '720 hours' END,
+       clock_timestamp(), $4)
 ";
             let __span = ::er_span::sql_span(
                 ::er_span::Store::Control,
                 "sessions",
                 "create",
-                "password_login",
+                "login",
                 "sessions",
                 SQL,
             );
-            let __result =
-                ::er_span::instrument(&__span, client.execute(SQL, &[&id, &user_id, &token_hash]))
-                    .await;
+            let __result = ::er_span::instrument(
+                &__span,
+                client.execute(SQL, &[&id, &user_id, &token_hash, &absolute]),
+            )
+            .await;
             let __entered = __span.enter();
             let __n = ::er_span::check(&__span, __result)?;
             ::er_span::rows(&__span, __n);
@@ -723,6 +993,7 @@ VALUES ($1, $2, $3, clock_timestamp() + interval '720 hours', clock_timestamp(),
             pub user_id: String,
             pub email: String,
             pub display_name: String,
+            pub has_password: bool,
             pub super_admin_source: Option<String>,
             pub super_admin: bool,
             pub acting_org: Option<String>,
@@ -735,7 +1006,7 @@ VALUES ($1, $2, $3, clock_timestamp() + interval '720 hours', clock_timestamp(),
             token_hash: &str,
         ) -> ::std::result::Result<Vec<IdentityRow>, ::tokio_postgres::Error> {
             const SQL: &str = "WITH locked AS MATERIALIZED (
-    SELECT s.id, s.user_id, u.email, u.display_name,
+    SELECT s.id, s.user_id, u.email, u.display_name, u.password_hash IS NOT NULL AS has_password,
            CAST(u.super_admin_source AS text) AS super_admin_source,
            u.is_super_admin AND (u.super_admin_source IS DISTINCT FROM 'google_domain' OR s.absolute_expiry) AS super_admin,
            s.impersonating_org, CAST(s.impersonated_role AS text) AS impersonated_role,
@@ -745,7 +1016,7 @@ VALUES ($1, $2, $3, clock_timestamp() + interval '720 hours', clock_timestamp(),
     WHERE s.token_hash = $1 AND u.disabled_at IS NULL
     FOR SHARE OF s, u
 )
-SELECT id AS session_id, user_id, email, display_name, super_admin_source, super_admin,
+SELECT id AS session_id, user_id, email, display_name, has_password, super_admin_source, super_admin,
        CASE WHEN impersonation_expires_at > clock_timestamp() THEN impersonating_org END AS acting_org,
        CASE WHEN impersonation_expires_at > clock_timestamp() THEN impersonated_role END AS acting_role,
        impersonation_expires_at AS acting_expires_at
@@ -771,6 +1042,7 @@ FROM locked WHERE expires_at > clock_timestamp()
                         user_id: row.try_get("user_id")?,
                         email: row.try_get("email")?,
                         display_name: row.try_get("display_name")?,
+                        has_password: row.try_get("has_password")?,
                         super_admin_source: row.try_get("super_admin_source")?,
                         super_admin: row.try_get("super_admin")?,
                         acting_org: row.try_get("acting_org")?,
@@ -927,6 +1199,34 @@ pub mod users {
 
     pub mod create {
         //! @generated query functions for this entity + operation.
+        /// Create a passwordless domain staff account only for an unclaimed address.
+        pub async fn google_staff(
+            client: &impl ::tokio_postgres::GenericClient,
+            id: &str,
+            email: &str,
+            display_name: &str,
+        ) -> ::std::result::Result<u64, ::tokio_postgres::Error> {
+            const SQL: &str = "INSERT INTO erweb.users (id, email, display_name, is_super_admin, super_admin_source)
+VALUES ($1, $2, $3, TRUE, 'google_domain')
+ON CONFLICT (email) DO NOTHING
+";
+            let __span = ::er_span::sql_span(
+                ::er_span::Store::Control,
+                "users",
+                "create",
+                "google_staff",
+                "users",
+                SQL,
+            );
+            let __result =
+                ::er_span::instrument(&__span, client.execute(SQL, &[&id, &email, &display_name]))
+                    .await;
+            let __entered = __span.enter();
+            let __n = ::er_span::check(&__span, __result)?;
+            ::er_span::rows(&__span, __n);
+            Ok(__n)
+        }
+
         /// Register a new invited account without replacing an existing identity or password.
         pub async fn invited(
             client: &impl ::tokio_postgres::GenericClient,
@@ -962,6 +1262,41 @@ ON CONFLICT (email) DO NOTHING
 
     pub mod read {
         //! @generated query functions for this entity + operation.
+        /// Check whether an account already owns a verified sign-in address.
+        #[derive(Debug, Clone, PartialEq, ::serde::Serialize)]
+        pub struct IdByEmailRow {
+            pub id: String,
+        }
+
+        pub async fn id_by_email(
+            client: &impl ::tokio_postgres::GenericClient,
+            email: &str,
+        ) -> ::std::result::Result<Vec<IdByEmailRow>, ::tokio_postgres::Error> {
+            const SQL: &str = "SELECT id FROM erweb.users WHERE email = $1
+";
+            let __span = ::er_span::sql_span(
+                ::er_span::Store::Control,
+                "users",
+                "read",
+                "id_by_email",
+                "users",
+                SQL,
+            );
+            let __result = ::er_span::instrument(&__span, client.query(SQL, &[&email])).await;
+            let __entered = __span.enter();
+            let rows = ::er_span::check(&__span, __result)?;
+            ::er_span::rows(&__span, rows.len() as u64);
+            let decoded = rows
+                .iter()
+                .map(|row| {
+                    Ok(IdByEmailRow {
+                        id: row.try_get("id")?,
+                    })
+                })
+                .collect();
+            ::er_span::check(&__span, decoded)
+        }
+
         /// Lock and recheck the current credential before changing account access.
         #[derive(Debug, Clone, PartialEq, ::serde::Serialize)]
         pub struct LockPasswordRow {
@@ -1046,10 +1381,81 @@ FROM erweb.users WHERE email = $1
                 .collect();
             ::er_span::check(&__span, decoded)
         }
+
+        /// Lock and read account standing for a verified provider identity.
+        #[derive(Debug, Clone, PartialEq, ::serde::Serialize)]
+        pub struct SigninAccountRow {
+            pub id: String,
+            pub disabled: bool,
+            pub has_password: bool,
+            pub is_super_admin: bool,
+            pub super_admin_source: Option<String>,
+        }
+
+        pub async fn signin_account(
+            client: &impl ::tokio_postgres::GenericClient,
+            id: &str,
+        ) -> ::std::result::Result<Vec<SigninAccountRow>, ::tokio_postgres::Error> {
+            const SQL: &str = "SELECT id, disabled_at IS NOT NULL AS disabled, password_hash IS NOT NULL AS has_password,
+       is_super_admin, CAST(super_admin_source AS text) AS super_admin_source
+FROM erweb.users WHERE id = $1 FOR UPDATE
+";
+            let __span = ::er_span::sql_span(
+                ::er_span::Store::Control,
+                "users",
+                "read",
+                "signin_account",
+                "users",
+                SQL,
+            );
+            let __result = ::er_span::instrument(&__span, client.query(SQL, &[&id])).await;
+            let __entered = __span.enter();
+            let rows = ::er_span::check(&__span, __result)?;
+            ::er_span::rows(&__span, rows.len() as u64);
+            let decoded = rows
+                .iter()
+                .map(|row| {
+                    Ok(SigninAccountRow {
+                        id: row.try_get("id")?,
+                        disabled: row.try_get("disabled")?,
+                        has_password: row.try_get("has_password")?,
+                        is_super_admin: row.try_get("is_super_admin")?,
+                        super_admin_source: row.try_get("super_admin_source")?,
+                    })
+                })
+                .collect();
+            ::er_span::check(&__span, decoded)
+        }
     }
 
     pub mod update {
         //! @generated query functions for this entity + operation.
+        /// Apply a checked domain grant or revoke it on the locked account.
+        pub async fn domain_grant(
+            client: &impl ::tokio_postgres::GenericClient,
+            enabled: bool,
+            user_id: &str,
+        ) -> ::std::result::Result<u64, ::tokio_postgres::Error> {
+            const SQL: &str = "UPDATE erweb.users SET is_super_admin = $1,
+       super_admin_source = CASE WHEN $1 THEN 'google_domain'::erweb.super_admin_source END
+WHERE id = $2
+";
+            let __span = ::er_span::sql_span(
+                ::er_span::Store::Control,
+                "users",
+                "update",
+                "domain_grant",
+                "users",
+                SQL,
+            );
+            let __result =
+                ::er_span::instrument(&__span, client.execute(SQL, &[&enabled, &user_id])).await;
+            let __entered = __span.enter();
+            let __n = ::er_span::check(&__span, __result)?;
+            ::er_span::rows(&__span, __n);
+            Ok(__n)
+        }
+
         /// Replace the verifier of the locked account.
         pub async fn password(
             client: &impl ::tokio_postgres::GenericClient,

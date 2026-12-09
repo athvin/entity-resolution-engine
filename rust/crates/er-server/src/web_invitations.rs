@@ -1,4 +1,5 @@
 //! Workspace invitations consumed by the browser account service.
+mod provider;
 use axum::{
     Json, Router,
     extract::{State, rejection::JsonRejection},
@@ -21,6 +22,7 @@ pub(super) fn routes() -> Router<AppState> {
     Router::new()
         .route("/internal/web/invitations/preview", post(preview))
         .route("/internal/web/invitations/accept", post(accept))
+        .merge(provider::routes())
 }
 
 fn id() -> String {
@@ -145,10 +147,10 @@ async fn accept(
     let (user, session, token, role, impersonating) = if created {
         let session = id();
         let token = pg::random_token(32);
-        sessions::create::password_login(&tx, &session, &user, &pg::hash_secret(&token)).await?;
+        sessions::create::login(&tx, &session, &user, &pg::hash_secret(&token), false).await?;
         (user, session, Some(token), "user", false)
     } else {
-        let existing = users::read::password_by_email(&tx, &locked.email)
+        let existing = users::read::id_by_email(&tx, &locked.email)
             .await?
             .into_iter()
             .next()
@@ -163,9 +165,6 @@ async fn accept(
                 ),
             )
         };
-        if existing.disabled {
-            return Err(forbidden());
-        }
         web_password::lock_account(&tx, &existing.id).await?;
         let digest = web_session::token_hash(&headers).map_err(|_| forbidden())?;
         let actor = web_session::resolve(&tx, &digest)

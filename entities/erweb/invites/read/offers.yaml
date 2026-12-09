@@ -12,4 +12,5 @@ returns:
   - { name: org_name, type: varchar, nullable: true }
   - { name: role, type: varchar, nullable: false }
   - { name: invited_by, type: varchar, nullable: true }
+  - { name: inviter_email, type: varchar, nullable: false }
   - { name: expires_at, type: timestamp, nullable: false }

@@ -1,0 +1,10 @@
+kind: statement
+operation: read
+mode: full
+description: "Find the account owning a verified provider subject."
+params:
+  - { name: provider, type: varchar }
+  - { name: subject, type: varchar }
+returns:
+  - { name: id, type: varchar, nullable: false }
+  - { name: user_id, type: varchar, nullable: false }

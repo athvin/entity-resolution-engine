@@ -1,7 +1,7 @@
 import { connection } from "next/server";
 
 import { RequestResetForm } from "@/components/auth/request-reset-form";
-import { ssoEnabled } from "@/lib/auth/sso-config";
+import { offeredProviders } from "@/lib/bff/sso";
 
 export const metadata = {
   title: "Request a password reset",
@@ -17,5 +17,9 @@ export const metadata = {
  */
 export default async function RequestResetPage() {
   await connection();
-  return <RequestResetForm google={ssoEnabled("google")} />;
+  return (
+    <RequestResetForm
+      google={(await offeredProviders()).some((provider) => provider.id === "google")}
+    />
+  );
 }

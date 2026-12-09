@@ -1,0 +1,9 @@
+kind: statement
+operation: read
+mode: full
+description: "List unaccepted workspace offers for a verified address in workspace order."
+params:
+  - { name: email, type: varchar }
+returns:
+  - { name: org, type: varchar, nullable: false }
+  - { name: expires_at, type: timestamp, nullable: false }

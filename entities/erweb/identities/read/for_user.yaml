@@ -1,0 +1,12 @@
+kind: statement
+operation: read
+mode: full
+description: "List an account's linked methods in the order they were added."
+params:
+  - { name: user_id, type: varchar }
+returns:
+  - { name: id, type: varchar, nullable: false }
+  - { name: provider, type: varchar, nullable: false }
+  - { name: email_at_link, type: varchar, nullable: false }
+  - { name: created_at, type: timestamp, nullable: false }
+  - { name: last_login_at, type: timestamp }

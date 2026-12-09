@@ -6,6 +6,8 @@ import { WelcomeFlow } from "@/components/auth/front-door/welcome-flow";
 import { joinableInvites } from "@/lib/auth/join";
 import { PENDING_IDENTITY_COOKIE, readPendingIdentity } from "@/lib/auth/pending-identity";
 import { selfServeSignupEnabled } from "@/lib/auth/signup-flags";
+import { invitationScreen } from "@/lib/bff/invitations";
+import { env } from "@/lib/env";
 
 export const metadata = {
   title: "Set up your workspace",
@@ -25,6 +27,11 @@ export const metadata = {
  */
 export default async function WelcomePage() {
   await connection();
+  if (!env().ERWEB_DATABASE_URL.startsWith("pglite:")) {
+    const state = await invitationScreen(true);
+    if ("redirect" in state) redirect(state.redirect);
+    return <WelcomeFlow email={state.email} name={state.name} />;
+  }
   if (!selfServeSignupEnabled()) redirect("/login?error=sso_no_access");
   const identity = readPendingIdentity((await cookies()).get(PENDING_IDENTITY_COOKIE)?.value);
   if (!identity) redirect("/login?error=sso_state");

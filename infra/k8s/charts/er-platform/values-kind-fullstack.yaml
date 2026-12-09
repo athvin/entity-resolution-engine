@@ -15,6 +15,9 @@
 # holds (`next start` over `.next`), and building the er-web image for every
 # spec edit would make the tier a different, slower thing.
 
+web:
+  publicBaseUrl: http://localhost:3200
+
 api:
   service:
     nodePort: 30080
