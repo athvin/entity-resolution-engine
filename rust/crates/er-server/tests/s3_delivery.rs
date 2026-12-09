@@ -123,7 +123,7 @@ fn staged(item: &PlannedItem, body: &[u8]) -> Stamp {
     Stamp {
         delivery_id: item.delivery_id.clone(),
         sha256: hex::encode(sha2::Sha256::digest(body)),
-        rows: i64::try_from(body.iter().filter(|b| **b == b'\n').count()).unwrap(),
+        rows: i64::try_from(body.split(|b| *b == b'\n').count().saturating_sub(1)).unwrap(),
         bytes: i64::try_from(body.len()).unwrap(),
     }
 }

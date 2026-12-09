@@ -171,7 +171,7 @@ pub async fn run_loop(
                     executor_worked = true;
                 }
             }
-            executor_worked |= ex.passes().await;
+            executor_worked |= Box::pin(ex.passes()).await;
         }
 
         if dispatch_once(client, executor.as_mut()).await? || drained > 0 || executor_worked {

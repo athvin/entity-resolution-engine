@@ -334,7 +334,7 @@ impl Executor {
         for (name, result) in [
             ("cancel sweep", self.cancel_sweep().await),
             ("readiness pass", self.readiness_pass().await),
-            ("control pass", self.control_pass().await),
+            ("control pass", Box::pin(self.control_pass()).await),
             ("launcher", self.launch_pass().await),
             ("zombie sweep", self.zombie_sweep().await),
             ("stuck-pending sweep", self.stuck_pending_sweep().await),
@@ -619,14 +619,14 @@ impl Executor {
                 return Ok(worked);
             };
             worked = true;
-            run_control_row(
+            Box::pin(run_control_row(
                 &mut self.client,
                 &self.epoch,
                 row,
                 &self.cfg.profile,
                 self.cfg.egress,
                 &self.cfg.ai_deployment,
-            )
+            ))
             .await;
         }
     }

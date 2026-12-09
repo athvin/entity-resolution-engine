@@ -616,7 +616,7 @@ fn trim_sessions(message: &str) -> String {
         let end = session
             .find(|c: char| c.is_whitespace() || "\"',)}".contains(c))
             .unwrap_or(session.len());
-        out.push_str(&rest[..at + MARK.len() + slash + 1]);
+        out.push_str(&rest[..=(at + MARK.len() + slash)]);
         if end > 0 {
             out.push('…');
         }
