@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 
 import { writeAudit } from "@/lib/bff/audit";
-import { ssoEnabled } from "@/lib/auth/sso-config";
+import { offeredProviders } from "@/lib/bff/sso";
 import { createInvite, inviteLink, listMembers } from "@/lib/bff/members";
 import { relayEmail } from "@/lib/bff/relay";
 import { BffFailure, requireOrgAccess, respond } from "@/lib/bff/proxy";
@@ -69,7 +69,7 @@ export async function POST(
         emailed,
         // Whether the invitee can skip the link and sign in with Google using
         // this email (#1400): the admin is told so only where it is true.
-        google: ssoEnabled("google"),
+        google: (await offeredProviders()).some((provider) => provider.id === "google"),
       },
       { status: 201 },
     );

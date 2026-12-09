@@ -132,6 +132,6 @@ async fn profile_keeps_one_signin_method_and_audits_committed_removals() {
     );
     assert_eq!(
         methods(&router, "session-three", None).await.1,
-        json!({"identities":[],"has_password":true})
+        json!({"identities":[],"has_password":true,"google_available":false})
     );
 }

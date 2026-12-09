@@ -45,7 +45,7 @@ async fn list(
     Ok((
         [(header::CACHE_CONTROL, "no-store")],
         Json(json!({
-            "identities": identities, "has_password": actor.has_password
+            "identities": identities, "has_password": actor.has_password, "google_available":state.google_sso.is_some()
         })),
     ))
 }

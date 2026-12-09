@@ -3,7 +3,6 @@ import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
 
 import { SESSION_COOKIE } from "@/lib/auth/session";
-import { ssoEnabled } from "@/lib/auth/sso-config";
 import { env } from "@/lib/env";
 import { BffFailure } from "./proxy";
 import { upstreamFetch } from "./upstream";
@@ -25,9 +24,5 @@ export async function signInMethodsRequest(request: Request): Promise<NextRespon
         : undefined,
   });
   const headers = { "content-type": "application/json", "cache-control": "no-store" };
-  if (response.ok && request.method === "GET") {
-    const methods = (await response.json()) as Record<string, unknown>;
-    return NextResponse.json({ ...methods, google_available: ssoEnabled("google") }, { headers });
-  }
   return new NextResponse(response.body, { status: response.status, headers });
 }

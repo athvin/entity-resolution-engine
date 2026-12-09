@@ -51,7 +51,9 @@ export default defineConfig({
     // fullstack-kind.sh refuses to start when :8030 is already held, for the
     // same reason it refuses :3200: `reuseExistingServer` would adopt it.
     {
-      command: "node tests/e2e/mock-idp.mjs",
+      command: process.env.ER_FULLSTACK_IDP_CONTEXT
+        ? 'kubectl --context "$ER_FULLSTACK_IDP_CONTEXT" -n "$ER_FULLSTACK_IDP_NAMESPACE" port-forward deployment/web-api-blue 8030:8030'
+        : "node tests/e2e/mock-idp.mjs",
       port: 8030,
       reuseExistingServer: true,
       env: { MOCK_IDP_PORT: "8030" },

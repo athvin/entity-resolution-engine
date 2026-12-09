@@ -82,9 +82,11 @@ const pendingShape = z.object({
 /** What the start route wrote and the callback reads back. */
 export type PendingSso = z.infer<typeof pendingShape>;
 
+export type SignInIntent = Pick<PendingSso, "intent" | "next" | "invite" | "linkUserId">;
+
 export type SsoOutcome =
-  | { ok: true; claims: ProviderClaims; pending: PendingSso }
-  | { ok: false; code: SsoErrorCode; reason: SsoFailureReason; pending: PendingSso | null };
+  | { ok: true; claims: ProviderClaims; pending: SignInIntent }
+  | { ok: false; code: SsoErrorCode; reason: SsoFailureReason; pending: SignInIntent | null };
 
 // Discovery is cached per process and provider, keyed on what it was
 // discovered for, and dropped on failure so an outage at boot is not

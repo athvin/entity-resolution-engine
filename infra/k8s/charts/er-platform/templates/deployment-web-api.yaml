@@ -129,6 +129,14 @@ spec:
             - name: ERWEB_PUBLIC_BASE_URL
               value: {{ . | quote }}
             {{- end }}
+            {{- range $key := list "ERWEB_GOOGLE_SSO_ENABLED" "ERWEB_OIDC_GOOGLE_CLIENT_ID" "ERWEB_OIDC_GOOGLE_CLIENT_SECRET" "ERWEB_OIDC_GOOGLE_ISSUER" "ERWEB_SESSION_SECRET" }}
+            - name: {{ $key }}
+              valueFrom:
+                secretKeyRef:
+                  name: er-erweb-env
+                  key: {{ $key }}
+                  optional: true
+            {{- end }}
             {{- if $spec.customerApi }}
             - name: ER_CUSTOMER_API_ADDR
               value: "0.0.0.0:8001"

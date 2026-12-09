@@ -102,6 +102,24 @@ stack_env() {
     export ERWEB_DATABASE_URL="postgresql://er:er@localhost:${PG_PORT}/er"
 }
 
+# Both sides of the browser redirect use the same signing keys and one-time codes.
+configure_oidc_fixture() (
+    source "${SCRIPT_DIR}/env.sh"
+    local k=(kubectl --context "${CTX}" --namespace "${NS}")
+    local node_image
+    node_image="$(awk '$1 == "FROM" && $NF == "runtime" {print $2}' "${REPO_ROOT}/frontend/Dockerfile")"
+    [[ "${node_image}" == node:*@sha256:* ]] || die "missing pinned frontend Node image"
+    "${k[@]}" create configmap fullstack-oidc \
+        --from-file="${REPO_ROOT}/frontend/tests/e2e/mock-idp.mjs" \
+        --from-file="${REPO_ROOT}/frontend/tests/mock-erserver/oidc.mjs" \
+        --dry-run=client -o yaml | "${k[@]}" apply -f - >/dev/null
+    printf '%s' "${ERWEB_SESSION_SECRET}" | "${k[@]}" create secret generic fullstack-oidc-cookie \
+        --from-file=secret=/dev/stdin --dry-run=client -o yaml | "${k[@]}" apply -f - >/dev/null
+    sed "s|__NODE_IMAGE__|${node_image}|" "${REPO_ROOT}/infra/k8s/kind/fullstack-oidc-patch.yaml" |
+        "${k[@]}" patch deployment web-api-blue --type=strategic --patch-file=/dev/stdin >/dev/null
+    "${k[@]}" rollout status deployment/web-api-blue --timeout=5m
+)
+
 up() {
     local fresh=0
     if ! cluster_exists; then
@@ -137,6 +155,7 @@ up() {
         -e "s|__ER_FULLSTACK_PG_PORT__|${PG_PORT}|" \
         "${REPO_ROOT}/infra/k8s/kind/cluster-fullstack.yaml" >"${CLUSTER_CONFIG}"
     kind_env up
+    configure_oidc_fixture
     rm -f "${CLUSTER_CONFIG}"
 
     kubectl --context "${CTX}" --request-timeout=60s apply -f "${REPO_ROOT}/infra/k8s/kind/postgres-hostport.yaml" >/dev/null
@@ -227,6 +246,7 @@ e2e() {
     fi
     (
         stack_env
+        export ER_FULLSTACK_IDP_CONTEXT="${CTX}" ER_FULLSTACK_IDP_NAMESPACE="${NS}"
         export FRONTEND_E2E=1
         cd "${REPO_ROOT}/frontend"
         corepack pnpm test:e2e:full "$@"

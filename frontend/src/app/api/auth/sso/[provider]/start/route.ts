@@ -1,9 +1,10 @@
+import { startWithRust, usesFixtureProvider } from "@/lib/bff/sso";
 import { NextResponse, type NextRequest } from "next/server";
 
 import { beginSignIn } from "@/lib/auth/oidc-sso";
 import { safeNextPath } from "@/lib/auth/redirect";
 import { identityFromCookies } from "@/lib/auth/session";
-import { enabledSsoProvider, ssoClient } from "@/lib/auth/sso-config";
+import { enabledSsoProvider, ssoClient, ssoProvider } from "@/lib/auth/sso-config";
 import { appOrigin, notFound, redirectWithinApp, setAttemptCookie } from "@/lib/auth/sso-response";
 
 /**
@@ -31,9 +32,12 @@ export async function GET(
   request: NextRequest,
   { params }: { params: Promise<{ provider: string }> },
 ): Promise<NextResponse> {
-  const provider = enabledSsoProvider((await params).provider);
+  const id = (await params).provider;
+  const fixture = usesFixtureProvider();
+  const provider = fixture ? enabledSsoProvider(id) : ssoProvider(id);
   if (!provider) return notFound();
   const query = request.nextUrl.searchParams;
+  if (!fixture) return startWithRust(provider, query);
   const intent = query.get("intent") === "link" ? "link" : "login";
   const next = safeNextPath(query.get("next"), appOrigin(ssoClient(provider)));
   const rawInvite = query.get("invite");

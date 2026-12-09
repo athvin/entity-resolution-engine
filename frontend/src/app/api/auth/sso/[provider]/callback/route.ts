@@ -1,10 +1,12 @@
+import { usesFixtureProvider, verifyWithRust } from "@/lib/bff/sso";
+import { env } from "@/lib/env";
 import type { NextRequest, NextResponse } from "next/server";
 
 import { firstSignIn } from "@/lib/auth/first-signin";
 import { attemptCookieName, completeSignIn } from "@/lib/auth/oidc-sso";
 import { PENDING_IDENTITY_COOKIE, pendingIdentityCookieOptions } from "@/lib/auth/pending-identity";
 import { SESSION_COOKIE, identityFromCookies, sessionCookieOptions } from "@/lib/auth/session";
-import { enabledSsoProvider, ssoClient } from "@/lib/auth/sso-config";
+import { enabledSsoProvider, ssoClient, ssoProvider } from "@/lib/auth/sso-config";
 import {
   appOrigin,
   clearAttemptCookie,
@@ -34,14 +36,18 @@ export async function GET(
   request: NextRequest,
   { params }: { params: Promise<{ provider: string }> },
 ): Promise<NextResponse> {
-  const provider = enabledSsoProvider((await params).provider);
+  const id = (await params).provider;
+  const fixture = usesFixtureProvider();
+  const provider = fixture ? enabledSsoProvider(id) : ssoProvider(id);
   if (!provider) return notFound();
-  const outcome = await completeSignIn(
-    provider,
-    request.nextUrl.searchParams,
-    request.cookies.get(attemptCookieName(provider))?.value,
-  );
-  const origin = appOrigin(ssoClient(provider));
+  const cookie = request.cookies.get(attemptCookieName(provider))?.value;
+  const outcome = fixture
+    ? await completeSignIn(provider, request.nextUrl.searchParams, cookie)
+    : await verifyWithRust(provider, request.nextUrl.searchParams, cookie);
+  if (!outcome) return notFound();
+  const origin = fixture
+    ? appOrigin(ssoClient(provider))
+    : (env().ERWEB_PUBLIC_BASE_URL ?? "http://localhost");
 
   let target: string;
   let sessionToken: string | undefined;

@@ -6,7 +6,7 @@ import { writeAnonymousAudit, writeAudit } from "@/lib/bff/audit";
 import { db, schema } from "@/lib/db";
 import { env } from "@/lib/env";
 import { landingPath } from "./landing";
-import type { PendingSso, SsoFailureReason } from "./oidc-sso";
+import type { SignInIntent, SsoFailureReason } from "./oidc-sso";
 import { safeNextPath } from "./redirect";
 import { createSession, type Identity } from "./session";
 import type { ProviderClaims } from "./sso-providers";
@@ -63,9 +63,9 @@ function identityFor(claims: Pick<ProviderClaims, "provider" | "subject">) {
 /** `intent=login`: a returning user, or the first-sign-in router. */
 export async function signInWithProvider(
   claims: ProviderClaims,
-  pending: PendingSso,
+  pending: SignInIntent,
   origin: string,
-  firstSignIn: (claims: ProviderClaims, pending: PendingSso) => Promise<SignInResult>,
+  firstSignIn: (claims: ProviderClaims, pending: SignInIntent) => Promise<SignInResult>,
 ): Promise<SignInResult> {
   const database = await db();
   const rows = await database
@@ -125,7 +125,7 @@ function withQuery(path: string, name: string, value: string, origin: string): s
  */
 export async function linkProvider(
   claims: ProviderClaims,
-  pending: PendingSso,
+  pending: SignInIntent,
   identity: Identity | null,
   origin: string,
 ): Promise<SignInResult> {

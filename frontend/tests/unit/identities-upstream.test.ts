@@ -5,7 +5,6 @@ import { upstreamFetch } from "@/lib/bff/upstream";
 
 const state = vi.hoisted(() => ({ cookie: undefined as string | undefined }));
 vi.mock("@/lib/env", () => ({ env: () => ({ ERWEB_DATABASE_URL: "postgres://local/test" }) }));
-vi.mock("@/lib/auth/sso-config", () => ({ ssoEnabled: () => true }));
 vi.mock("next/headers", () => ({
   cookies: () => Promise.resolve({ get: () => state.cookie && { value: state.cookie } }),
 }));
@@ -23,7 +22,11 @@ it("loads the signed-in account's methods and enabled Google button for Profile"
   await expect(signInMethodsRequest(new Request(url))).rejects.toMatchObject({ status: 401 });
   expect(send).not.toHaveBeenCalled();
   state.cookie = "existing-session";
-  const saved = { has_password: false, identities: [{ id: "method", provider: "google" }] };
+  const saved = {
+    google_available: true,
+    has_password: false,
+    identities: [{ id: "method", provider: "google" }],
+  };
   send.mockResolvedValue(Response.json(saved));
   const response = await signInMethodsRequest(new Request(url));
   expect(send).toHaveBeenCalledWith({
@@ -32,7 +35,7 @@ it("loads the signed-in account's methods and enabled Google button for Profile"
     method: "GET",
     json: undefined,
   });
-  expect(await response.json()).toEqual({ ...saved, google_available: true });
+  expect(await response.json()).toEqual(saved);
   expect(response.headers.get("cache-control")).toBe("no-store");
 });
 
