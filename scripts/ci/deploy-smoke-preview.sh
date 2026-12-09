@@ -27,16 +27,26 @@ set -euo pipefail
 : "${CI_NAMESPACE:?CI_NAMESPACE must be set}"
 : "${TARGET:?TARGET must name the colour under test}"
 
-# Take the expected digest from the image's own compiled files, then read
-# the same lazily loaded script through the other colour's HTTP listener.
-workspace_palette() {
+# Read the digests from the image and check the same lazy chunks over HTTP.
+workspace_assets() {
     kubectl -n "$CI_NAMESPACE" exec "deployment/web-api-$1" -c er-server -- \
-        sh -ec 'cd /workspace/assets && sha256sum command-palette-*.js'
+        sh -ec '
+            cd /workspace/assets
+            sha256sum command-palette-*.js
+            for file in sources-*.js; do
+                if [ -f "$file" ]; then
+                    sha256sum "$file"
+                elif [ "$1" = required ]; then
+                    echo "missing Sources script" >&2
+                    exit 1
+                fi
+            done
+        ' sh "$2"
 }
-target_palette="$(workspace_palette "$TARGET")"
-live_palette=""
+target_assets="$(workspace_assets "$TARGET" required)"
+live_assets=""
 if [[ "${LIVE_BROWSER:-false}" == true ]]; then
-    live_palette="$(workspace_palette "${LIVE:?live colour is required}")"
+    live_assets="$(workspace_assets "${LIVE:?live colour is required}" optional)"
 fi
 
 kubectl -n "$CI_NAMESPACE" run "smoke-${GITHUB_RUN_ID:-local}" --rm -i --restart=Never \
@@ -47,15 +57,20 @@ kubectl -n "$CI_NAMESPACE" run "smoke-${GITHUB_RUN_ID:-local}" --rm -i --restart
 	    checksum=$2
 	    name=${checksum#*  }
 	    digest=${checksum%% *}
-	    case "$name" in command-palette-*.js) ;; *) exit 1 ;; esac
+	    case "$name" in command-palette-*.js|sources-*.js) ;; *) exit 1 ;; esac
 	    curl -fsS --compressed --max-time 15 --output /tmp/asset "http://$service:8002/app-assets/assets/$name"
 	    echo "$digest  /tmp/asset" | sha256sum -c -
 	    echo "$service served the original bytes of $name"
 	  }
-	  check_asset er-browser-preview "$1"
+	  check_assets() {
+	    printf "%s\n" "$2" | while IFS= read -r checksum; do
+	      check_asset "$1" "$checksum"
+	    done
+	  }
+	  check_assets er-browser-preview "$1"
 	  if [ -n "$2" ]; then
-	    check_asset er-browser-preview "$2"
-	    check_asset er-browser "$1"
+	    check_assets er-browser-preview "$2"
+	    check_assets er-browser "$1"
 	  fi
 	  code=$(curl -sS -o /dev/null -w "%{http_code}" --max-time 10 http://er-browser-preview:8002/readyz)
 	  echo "er-browser-preview /readyz -> $code"
@@ -66,6 +81,21 @@ kubectl -n "$CI_NAMESPACE" run "smoke-${GITHUB_RUN_ID:-local}" --rm -i --restart
 	  code=$(curl -sS -o /dev/null -w "%{http_code}" --max-time 10 http://er-browser-preview:8002/preview/settings/usage)
 	  echo "er-browser-preview workspace without a session -> $code"
 	  [ "$code" = "307" ] || exit 1
+	  check_sources() {
+	    code=$(curl -sS -o /dev/null -w "%{http_code}" --max-time 10 -X "$2" "http://er-browser-preview:8002$3")
+	    echo "er-browser-preview $3 -> $code"
+	    [ "$code" = "$1" ] || exit 1
+	  }
+	  for path in /preview/default/sources /preview/default/sources/new; do
+	    check_sources 307 GET "$path"
+	  done
+	  source_api=/app-api/orgs/preview/datasets/default
+	  for path in "" /sources /sources/activations/01234567-1234-1234-1234-0123456789ab /s3-ingest /imports/receipts; do
+	    check_sources 401 GET "$source_api$path"
+	  done
+	  for path in /sources/mapping /sources/drafts /sources/analysis /sources/activations /imports; do
+	    check_sources 403 POST "$source_api$path"
+	  done
 	  code=$(curl -sS -o /dev/null -w "%{http_code}" --max-time 10 http://er-customer-api-preview:8001/readyz)
 	  echo "er-customer-api-preview /readyz -> $code"
 	  [ "$code" = "200" ] || exit 1
@@ -94,5 +124,5 @@ kubectl -n "$CI_NAMESPACE" run "smoke-${GITHUB_RUN_ID:-local}" --rm -i --restart
 	    -H "Content-Type: application/json" --data "{}" http://er-web-preview:3000/api/auth/login)
 	  echo "er-web-preview /api/auth/login (empty credentials) -> $code"
 	  [ "$code" = "422" ] || exit 1
-	' sh "$target_palette" "$live_palette"
+	' sh "$target_assets" "$live_assets"
 echo "the $TARGET colour serves through its own Services"

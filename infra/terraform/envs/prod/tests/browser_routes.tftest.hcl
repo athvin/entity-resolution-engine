@@ -49,10 +49,10 @@ run "workspace_browser_routes" {
       for key, rule in aws_lb_listener_rule.browser_api :
       toset(flatten([for c in rule.condition : [for h in c.host_header : tolist(h.values)]])) == toset([var.edge_domain]) &&
       toset(flatten([for c in rule.condition : [for m in c.http_request_method : tolist(m.values)]])) == (
-        key == "reads" ? toset(["GET", "HEAD"]) : toset(["POST"])
+        contains(["reads", "source_reads"], key) ? toset(["GET", "HEAD"]) : toset(["POST"])
       )
     ])
-    error_message = "Browser reads require GET or HEAD on the website hostname. Logout requires POST."
+    error_message = "Browser reads require GET or HEAD on the website hostname. Logout and source submissions require POST."
   }
 
   assert {
@@ -85,5 +85,54 @@ run "workspace_browser_routes" {
       for p in c.path_pattern : tolist(p.regex_values)
     ]])) == toset(["^/app-api/auth/logout$"])
     error_message = "The website can forward only the dedicated logout POST to this adapter."
+  }
+
+  assert {
+    condition = alltrue([
+      for suffix, matches in {
+        ""                                                                = ["source_reads"]
+        "/sources"                                                        = ["source_reads"]
+        "/sources/activations"                                            = ["source_writes"]
+        "/sources/activations/01234567-1234-1234-1234-0123456789ab"       = ["source_reads"]
+        "/sources/activations/01234567-1234-1234-1234-0123456789ab/extra" = []
+        "/sources/mapping"                                                = ["source_writes"]
+        "/sources/drafts"                                                 = ["source_writes"]
+        "/sources/analysis"                                               = ["source_writes"]
+        "/sources/analysis/extra"                                         = []
+        "/s3-ingest"                                                      = ["source_reads"]
+        "/imports"                                                        = ["source_writes"]
+        "/imports/receipts"                                               = ["source_reads"]
+        "/imports/recent"                                                 = []
+        "/config"                                                         = []
+        "/jobs"                                                           = []
+        } : toset(matches) == toset([
+          for key in ["source_reads", "source_writes"] : key
+          if anytrue(flatten([for c in aws_lb_listener_rule.browser_api[key].condition : [
+            for p in c.path_pattern : [
+              for pattern in p.regex_values : can(regex(pattern, "/app-api/orgs/acme/datasets/orders${suffix}"))
+            ]
+          ]]))
+      ])
+    ])
+    error_message = "Each Sources path must reach the Rust browser listener only on its supported methods."
+  }
+
+  assert {
+    condition = alltrue(flatten([
+      for key in ["source_reads", "source_writes"] : [
+        for path in [
+          "/acme/orders/sources",
+          "/acme/orders/sources/new",
+          "/api/orgs/acme/datasets/orders/sources",
+          "/v1/orgs/acme/datasets/orders/sources",
+          "/app-api/orgs/acme/datasets",
+          ] : alltrue(flatten([for c in aws_lb_listener_rule.browser_api[key].condition : [
+            for p in c.path_pattern : [
+              for pattern in p.regex_values : !can(regex(pattern, path))
+            ]
+        ]]))
+      ]
+    ]))
+    error_message = "Page URLs, customer API paths and the dataset list stay outside the Sources rules."
   }
 }
