@@ -52,6 +52,7 @@ run "workspace_browser_routes" {
         reads            = ["GET", "HEAD"]
         source_reads     = ["GET", "HEAD"]
         public_reference = ["GET", "HEAD"]
+        public_legal     = ["GET", "HEAD"]
         public_contact   = ["GET", "POST"]
         logout           = ["POST"]
         pricing          = ["POST"]
@@ -103,6 +104,15 @@ run "workspace_browser_routes" {
       ]
     ])) == toset(["^/api/contact$"])
     error_message = "Only the public contact path reaches this rule."
+  }
+
+  assert {
+    condition = aws_lb_listener_rule.browser_api["public_legal"].priority == 29 && toset(flatten([
+      for c in aws_lb_listener_rule.browser_api["public_legal"].condition : [
+        for p in c.path_pattern : tolist(p.regex_values)
+      ]
+    ])) == toset(["^/legal/(privacy|terms|refunds)$"])
+    error_message = "Only privacy, terms and refunds reach the static legal page rule."
   }
 
   assert {
