@@ -272,7 +272,7 @@ pub async fn run_control_task(
         // The one control task that reaches a customer's account. The
         // connector claims it (`claim_connector`), never the job loop's
         // control pass, so only the dispatcher's connector identity runs it.
-        (JobKind::Deliver, crate::result_delivery::PUSH_TASK) => {
+        (JobKind::Deliver, "push_delivery") => {
             let plan = control_pin::<er_dag::Plan<crate::result_delivery::DeliveryPlan>>(ctx, 0)?;
             let staged = control_pin::<er_dag::Plan<crate::result_delivery::StagedReport>>(ctx, 1)?;
             completed(
