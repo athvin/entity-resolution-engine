@@ -844,6 +844,31 @@ impl From<EntityDetailRows> for GoldenDetail {
     }
 }
 
+/// Read just the golden fields used by an entity comparison.
+pub(crate) fn golden_by_id(
+    session: &Session,
+    entity_type: EntityType,
+    snapshot: i64,
+    entity_id: &str,
+) -> Result<Option<GoldenRow>, String> {
+    let conn = session.connection();
+    let err = |e: duckdb::Error| e.to_string();
+    Ok(match entity_type {
+        EntityType::Person => er_entities::golden_record::read::by_id(conn, snapshot, entity_id)
+            .map_err(err)?
+            .into_iter()
+            .next()
+            .map(|row| GoldenRow::Person(row.into())),
+        EntityType::Account => {
+            er_entities::acct_golden_record::read::by_id(conn, snapshot, entity_id)
+                .map_err(err)?
+                .into_iter()
+                .next()
+                .map(|row| GoldenRow::Account(row.into()))
+        }
+    })
+}
+
 /// One resolved entity with its members, lineage, and events
 /// (`readapi.entity_detail`), snapshot-pinned. `None` if the entity is absent
 /// at that snapshot (→ 404).
@@ -858,20 +883,7 @@ pub fn entity_detail(
 ) -> Result<Option<EntityDetailRows>, String> {
     let conn = session.connection();
     let err = |e: duckdb::Error| e.to_string();
-    let golden = match entity_type {
-        EntityType::Person => er_entities::golden_record::read::by_id(conn, snapshot, entity_id)
-            .map_err(err)?
-            .into_iter()
-            .next()
-            .map(|row| GoldenRow::Person(row.into())),
-        EntityType::Account => {
-            er_entities::acct_golden_record::read::by_id(conn, snapshot, entity_id)
-                .map_err(err)?
-                .into_iter()
-                .next()
-                .map(|row| GoldenRow::Account(row.into()))
-        }
-    };
+    let golden = golden_by_id(session, entity_type, snapshot, entity_id)?;
     let Some(golden) = golden else {
         return Ok(None);
     };

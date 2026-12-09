@@ -14,6 +14,7 @@ import {
 import { bffFetch } from "@/lib/api/client";
 import type { EntityType } from "@/lib/domain/attributes";
 import { chunkRecordKeys, namesByKey } from "@/lib/domain/record-names";
+import type { GoldenRecord } from "./hooks";
 import { queryKeys } from "./keys";
 
 export type Resolution = "match" | "no_match" | "dismiss";
@@ -442,6 +443,62 @@ export function useContradictions(org: string, ds: string) {
         `/api/orgs/${org}/datasets/${ds}/assertions/contradictions`,
       ),
     select: (data) => data.contradictions,
+  });
+}
+
+export interface EntityMergePreview {
+  version: string;
+  source: GoldenRecord;
+  target: GoldenRecord;
+  source_members: string[];
+  target_count: number;
+  pair: [string, string];
+}
+
+function entityMergePath(org: string, ds: string, entityId: string) {
+  return `/api/orgs/${org}/datasets/${ds}/golden-records/${encodeURIComponent(entityId)}/merge`;
+}
+
+export function useEntityMergePreview(
+  org: string,
+  ds: string,
+  sourceId: string,
+  targetId: string | null,
+  open: boolean,
+) {
+  return useQuery({
+    queryKey: [...queryKeys.entity(org, ds, sourceId), "merge-preview", targetId],
+    enabled: open && targetId !== null,
+    retry: false,
+    queryFn: ({ signal }) =>
+      bffFetch<EntityMergePreview>(`${entityMergePath(org, ds, sourceId)}/preview`, {
+        method: "POST",
+        signal,
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ target_id: targetId }),
+      }),
+  });
+}
+
+export function useConfirmEntityMerge(org: string, ds: string, sourceId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (body: { target_id: string; version: string }) =>
+      bffFetch<{ status: "staged"; action_id: string; apply_job: string }>(
+        `${entityMergePath(org, ds, sourceId)}/confirm`,
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(body),
+        },
+      ),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: [...queryKeys.org(org), "assertions"] });
+      void queryClient.invalidateQueries({ queryKey: [...queryKeys.org(org), "duplicates"] });
+      void queryClient.invalidateQueries({ queryKey: [...queryKeys.org(org), "staged"] });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.metrics(org, ds) });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.jobs(org, ds) });
+    },
   });
 }
 

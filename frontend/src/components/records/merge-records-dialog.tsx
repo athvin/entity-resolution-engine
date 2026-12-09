@@ -10,24 +10,14 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { goldenAttributes, displayName } from "@/lib/domain/attributes";
 import { useOrgEntityType } from "@/lib/query/config";
 import { diffFields } from "@/lib/domain/field-diff";
-import { useAddAssertion } from "@/lib/query/duplicates";
-import {
-  useEntityDetail,
-  useGoldenRecords,
-  type EntityDetail,
-  type GoldenRecord,
-} from "@/lib/query/hooks";
+import { BffRequestError } from "@/lib/api/client";
+import { useGoldenRecords, type EntityDetail, type GoldenRecord } from "@/lib/query/hooks";
+import { useConfirmEntityMerge, useEntityMergePreview } from "@/lib/query/reviews";
 import { cn } from "@/lib/utils";
 import { useDatasetSlug } from "@/lib/use-dataset-slug";
 import type { MergeRequest } from "./merge-receipt";
 
-/**
- * Ad-hoc "merge these two entities" (design §5.3): search a target, compare
- * the two golden records field by field, and confirm — which writes one
- * durable `always` assertion between a member record of each entity. One edge
- * joins the connected components, so the first member of each side suffices;
- * the reconcile job realizes the merge and survivorship shapes the result.
- */
+/** Search for a target and present Rust's proposed merge for confirmation. */
 export function MergeRecordsDialog({
   org,
   source,
@@ -46,7 +36,7 @@ export function MergeRecordsDialog({
   const [q, setQ] = useState("");
   const [debounced, setDebounced] = useState("");
   const [targetId, setTargetId] = useState<string | null>(null);
-  const assertion = useAddAssertion(org, ds);
+  const confirmation = useConfirmEntityMerge(org, ds, source.golden.id);
 
   useEffect(() => {
     const handle = setTimeout(() => {
@@ -67,7 +57,7 @@ export function MergeRecordsDialog({
 
   const entityType = useOrgEntityType(org, ds);
   const search = useGoldenRecords(org, ds, debounced);
-  const target = useEntityDetail(org, ds, targetId ?? "");
+  const preview = useEntityMergePreview(org, ds, source.golden.id, targetId, open);
   const candidates = useMemo(
     () =>
       (search.data?.pages ?? [])
@@ -77,30 +67,31 @@ export function MergeRecordsDialog({
     [search.data, source.golden.id],
   );
 
-  const comparison =
-    targetId !== null && target.data
-      ? diffFields(goldenAttributes(entityType), source.golden, target.data.golden)
-      : null;
+  const plan = preview.data;
+  const comparison = plan
+    ? diffFields(goldenAttributes(entityType), plan.source, plan.target)
+    : null;
 
   function confirmMerge() {
-    const a = source.members[0]?.record_key;
-    const b = target.data?.members[0]?.record_key;
-    if (!a || !b) return;
-    assertion.mutate(
-      { kind: "always", a, b, note: "ad-hoc merge from records" },
+    if (!plan) return;
+    confirmation.mutate(
+      { target_id: plan.target.id, version: plan.version },
       {
         onSuccess: (result) => {
           onDone({
-            applyJob: result.apply_job ?? null,
+            applyJob: result.apply_job,
             target: {
-              id: target.data?.golden.id ?? "",
-              name:
-                (target.data && displayName(target.data.golden, entityType)) ||
-                (target.data?.golden.id ?? ""),
+              id: plan.target.id,
+              name: displayName(plan.target, entityType) || plan.target.id,
             },
-            before: source.members.map((member) => member.record_key),
+            before: plan.source_members,
           });
           onClose();
+        },
+        onError: (error) => {
+          if (error instanceof BffRequestError && error.status === 409) {
+            void preview.refetch();
+          }
         },
       },
     );
@@ -156,6 +147,7 @@ export function MergeRecordsDialog({
                     <button
                       key={row.id}
                       onClick={() => {
+                        confirmation.reset();
                         setTargetId(row.id);
                       }}
                       className="hover:bg-accent flex w-full items-center gap-2 border-b px-3 py-2 text-left text-sm last:border-0"
@@ -173,7 +165,21 @@ export function MergeRecordsDialog({
               </div>
             )}
           </>
-        ) : target.isPending || !comparison ? (
+        ) : preview.isError ? (
+          <>
+            <p role="alert" className="text-negative text-sm">
+              {preview.error.message}
+            </p>
+            <Button
+              variant="outline"
+              onClick={() => {
+                setTargetId(null);
+              }}
+            >
+              Back
+            </Button>
+          </>
+        ) : !plan || !comparison ? (
           <Skeleton className="h-40 w-full" />
         ) : (
           <>
@@ -181,11 +187,9 @@ export function MergeRecordsDialog({
               <div className="bg-muted/50 grid grid-cols-[8rem_1fr_1fr] gap-2 border-b px-3 py-2 text-xs font-medium">
                 <span>Field</span>
                 <span className="truncate">
-                  {displayName(source.golden, entityType) || "this entity"}
+                  {displayName(plan.source, entityType) || "this entity"}
                 </span>
-                <span className="truncate">
-                  {target.data ? displayName(target.data.golden, entityType) || "target" : "target"}
-                </span>
+                <span className="truncate">{displayName(plan.target, entityType) || "target"}</span>
               </div>
               {/* Not animated. These rows carry `text-muted-foreground`,
                * whose contrast is tuned to exactly the 4.5:1 floor, so any
@@ -211,6 +215,11 @@ export function MergeRecordsDialog({
               Confirming writes a durable always-rule between the two entities&apos; records;
               survivorship decides each golden field. Differing fields are highlighted.
             </p>
+            {confirmation.error && (
+              <p role="alert" className="text-negative text-sm">
+                {confirmation.error.message}
+              </p>
+            )}
             <div className="flex justify-end gap-2">
               <Button
                 variant="outline"
@@ -221,7 +230,7 @@ export function MergeRecordsDialog({
                 Back
               </Button>
               <Button
-                disabled={assertion.isPending}
+                disabled={confirmation.isPending || preview.isFetching}
                 onClick={confirmMerge}
                 data-er-action="records.merge.confirm"
                 data-testid="merge-confirm"
