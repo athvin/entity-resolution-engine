@@ -3,18 +3,13 @@
  * connected system. Never on orgs, systems, connectors, integrations, CRMs or
  * users. See "Pricing rule: records only" in src/lib/pricing/README.md.
  *
- * Two halves. The first proves the calculator cannot price anything but a
- * record count. The second is the drift check: it fails if per-org,
- * per-connector, per-system or per-seat pricing language returns to
- * user-facing copy or the pricing code.
+ * The estimate request contract is checked in Rust. This test checks
+ * user-facing pricing and marketing copy.
  */
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 
 import { describe, expect, it } from "vitest";
-
-import { calculate, TERMS } from "@/lib/pricing/calculator";
-import { PRICING_CONFIG } from "@/lib/pricing/config";
 
 const ROOT = join(__dirname, "..", "..");
 
@@ -55,48 +50,6 @@ function files(path: string): string[] {
   if (statSync(abs).isFile()) return [abs];
   return readdirSync(abs).flatMap((name) => files(join(path, name)));
 }
-
-describe("only the record count changes the price", () => {
-  const priceOf = (records: number) =>
-    TERMS.flatMap((term) =>
-      [false, true].map((support) => JSON.stringify(calculate({ records, term, support }))),
-    );
-
-  it("prices records split across any number of systems the same as their total", () => {
-    // Two orgs, three connectors, five systems: the records add up, nothing else counts.
-    for (const parts of [
-      [750_000],
-      [500_000, 250_000],
-      [300_000, 300_000, 150_000],
-      [1, 2, 3, 4, 749_990],
-    ]) {
-      const total = parts.reduce((a, b) => a + b, 0);
-      expect(priceOf(total)).toEqual(priceOf(750_000));
-    }
-  });
-
-  it("takes no input for orgs, systems, connectors, integrations or users", () => {
-    const keys = Object.keys(PRICING_CONFIG).join(" ");
-    expect(keys).not.toMatch(/org|system|connector|integration|crm|seat|user/i);
-    // Extra keys a caller might pass are ignored: the price is the records' price.
-    const withExtras = (records: number) =>
-      JSON.stringify(
-        calculate({
-          records,
-          term: "yearly",
-          support: false,
-          ...{ orgs: 4, connectors: 9, users: 250 },
-        }),
-      );
-    expect(withExtras(750_000)).toBe(
-      JSON.stringify(calculate({ records: 750_000, term: "yearly", support: false })),
-    );
-  });
-
-  it("does change when the records change", () => {
-    expect(priceOf(250_000)).not.toEqual(priceOf(750_000));
-  });
-});
 
 describe("pricing copy does not drift from records-only", () => {
   it("has no per-org, per-connector, per-system or per-seat pricing language", () => {

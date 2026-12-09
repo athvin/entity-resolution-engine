@@ -1,16 +1,8 @@
 # Pricing calculator
 
-The `/pricing` page (`src/app/(marketing)/pricing/page.tsx`) renders
-`src/components/marketing/pricing/pricing-calculator.tsx`, which does no
-arithmetic. Every rule lives here, and every number lives in one object.
-
-| File                         | Holds                                                                        |
-| ---------------------------- | ---------------------------------------------------------------------------- |
-| `config.ts`                  | `PRICING_CONFIG`: every price, rate, threshold, flag and CTA URL             |
-| `calculator.ts`              | The rules: `calculate`, `referenceGrid`, parsing, slider mapping, formatting |
-| `savings.ts`                 | The savings calculator: value recovered, net benefit, return, payback        |
-| `tests/unit/pricing.test.ts` | The brief's worked cases, every boundary, both flags                         |
-| `tests/unit/savings.test.ts` | The savings defaults worked through, a loss, no price, the input bounds      |
+Rust calculates public prices and savings in `rust/crates/er-server/src/pricing.rs`.
+The pricing page and the home page example display the published reference on
+first render. Their controls request a new estimate from Rust after edits settle.
 
 ## Pricing rule: records only
 
@@ -33,11 +25,10 @@ together). Never on systems, connectors, integrations, CRMs, orgs or users.
   is a separate project quote. It is never in the calculator and appears only
   as "Contact us".
 
-Where things live: tiers, caps and prices in `config.ts`; the rules in
-`calculator.ts`; the calculator's labels and footnotes in
-`src/components/marketing/pricing/pricing-calculator.tsx`; the page intro and
-meta description in `PRICING` in `src/components/marketing/content.ts`; the
-pricing FAQ in `src/components/marketing/pages/faq-content.ts`.
+The calculator labels and footnotes live in
+`src/components/marketing/pricing/pricing-calculator.tsx`. The page intro and
+metadata use `PRICING` in `src/components/marketing/content.ts`. The FAQ content
+lives in `src/components/marketing/pages/faq-content.ts`.
 
 `tests/unit/pricing-rule.test.ts` fails if pricing by org, connector, system
 or seat returns to user-facing copy or the pricing code.
@@ -46,35 +37,20 @@ exception goes, with the reason.
 
 ## The free plan comes first
 
-A record count at or under `FREE_PLAN_RECORDS` is `{ status: "free" }` from
-`calculate`, before any tier is looked up: no price, no card, the way in is
-`SIGNUP_ENTRY_PATH` (an app route, so the static preview links it absolutely). `referenceGrid` lists it as its first row, at $0 on every
-term. It is not one of `tiers`, so the paid tiers, the records ruler and home's
-price crescendo are unchanged by it (#1632).
+A record count at or under `FREE_PLAN_RECORDS` returns `{ status: "free" }`.
+Rust uses the same limit for the public estimate and workspace admission.
+The reference grid lists Free first, at $0 for every term. The signup call to
+action uses `SIGNUP_ENTRY_PATH` from `src/lib/site/routes.ts`.
 
 ## Changing a price
 
-Edit `PRICING_CONFIG` in `config.ts`, then run
-`corepack pnpm exec vitest run tests/unit/pricing.test.ts`. The tests pin the
-current figures, so a deliberate price change also updates the expected values
-there. That is intended: a price change should be a reviewed diff.
+Edit the tier, rate or custom band in `rust/crates/er-server/src/pricing.rs`.
+Run `er-server public-pricing` from the rebuilt server and write its stdout to
+`frontend/src/lib/pricing/reference.json`. The backend test checks the generated
+file and the worked examples. Update the expected figures for deliberate price changes.
 
-- **Money is integer cents**: `$4,500` is `450_000`.
-- **Rates are basis points**: 1% is `100`, so 15% support is `1_500`.
-
-| To change                              | Edit                                                                |
-| -------------------------------------- | ------------------------------------------------------------------- |
-| A tier's price or record cap           | `tiers[].annualCents`, `tiers[].maxRecords`                         |
-| Monthly premium (10% of A per month)   | `MONTHLY_RATE_BP`                                                   |
-| Support add-on (15%)                   | `SUPPORT_RATE_BP`, floor `MIN_SUPPORT_FEE`                          |
-| Onboarding (10% of A, once)            | `ONBOARDING_RATE_BP`, floor `MIN_ONBOARDING_FEE`                    |
-| Multi-year upfront prices (2A, 2.4A)   | `TWO_YEAR_PRICE_BP`, `THREE_YEAR_PRICE_BP`                          |
-| Custom bands above the largest tier    | `customBands`, `CUSTOM_INCREMENT_RECORDS`, `CUSTOM_ROUND_UP_CENTS`  |
-| Where estimates stop ("Contact sales") | `MAX_ESTIMATE_RECORDS`                                              |
-| Footnote figures                       | `SOFT_BUFFER_BP`                                                    |
-| The free plan's records (200)          | `FREE_PLAN_RECORDS`, and er-server's constant of the same name      |
-| The free account's link ("Start free") | `SIGNUP_ENTRY_PATH` in `src/lib/site/routes.ts`                     |
-| Sales link                             | `SALES_URL` (the demo button uses `DEMO_PATH` from `site-links.ts`) |
+- Money is integer cents. $4,500 is `450_000`.
+- Rates are basis points. 1% is `100` and 15% support is `1_500`.
 
 ## Flags
 
@@ -99,10 +75,9 @@ there. That is intended: a price change should be a reviewed diff.
 
 ## Savings calculator
 
-`savings-calculator.tsx` sits under the price and takes the record count and
-the selected option's cost per year from it, so the net figure always matches
-the price on screen. Its starting values are `PRICING_CONFIG.savings.defaults`:
-assumptions for the visitor to replace, which the page says beside the result.
+Rust uses the annual cost of the selected term when it returns the quote and
+savings together. The initial savings assumptions come from the published
+reference and visitors can replace them.
 
 - value recovered = people × yearly cost × time lost × duplicate share × resolved
 - net benefit = value recovered − DupeZero cost per year; payback rounds up
