@@ -8,7 +8,7 @@ export async function POST(request: Request) {
       method: "POST",
       authorization: null,
       contentType: request.headers.get("content-type") ?? undefined,
-      body: request.body,
+      body: request.body ?? undefined,
     });
     const headers = new Headers({ "Cache-Control": "no-store" });
     const contentType = response.headers.get("content-type");
