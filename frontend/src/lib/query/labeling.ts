@@ -124,13 +124,6 @@ export function useLabelingQueue(org: string, ds: string) {
   });
 }
 
-/** Every verdict recorded, newest first. */
-export function useLabels(org: string, ds: string) {
-  return useQuery({
-    queryKey: queryKeys.labels(org, ds),
-    queryFn: () => bffFetch(`/api/orgs/${org}/datasets/${ds}/labels?limit=50`),
-  });
-}
 
 /**
  * Record a verdict.

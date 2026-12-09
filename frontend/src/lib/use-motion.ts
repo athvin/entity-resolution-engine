@@ -21,8 +21,7 @@ import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
  *     a page and look at it. Under this rule a freshly loaded page never
  *     animates, so neither can sample a frame mid-motion.
  *
- * The stagger arithmetic lives in `./motion`; this module holds the stateful
- * half, which needs the client.
+ * This module holds the stateful half, which needs the client.
  */
 
 const REDUCED_MOTION = "(prefers-reduced-motion: reduce)";

@@ -514,8 +514,6 @@ function derived(key: FileKey): Derived {
   return made;
 }
 
-/** The file accounts.csv, kept under its old names for the desk's first moment. */
-export const FILE = { name: FILES.accounts.name, via: FILES.accounts.via } as const;
 export const COLUMNS = ACCOUNT_COLUMNS;
 export const ROWS = ACCOUNT_ROWS;
 export const FILE_TEXT = fileText(FILES.accounts);

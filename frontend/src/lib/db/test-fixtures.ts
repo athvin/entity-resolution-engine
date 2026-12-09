@@ -25,7 +25,6 @@ export const TEST_ORG = "acme-dev";
 /** Orgs reserved for tests that MUTATE state, one per Playwright device project,
  * so parallel projects never race each other and the pixel-compared acme-dev
  * fixtures stay byte-stable. */
-export const TEST_ORG_MUTABLE = "mutable-dev"; // desktop-chromium
 /** The wizard journey publishes config, so it gets its own org per project —
  * a published sources change on a shared triage org would race the config
  * studio's tier assertions. */

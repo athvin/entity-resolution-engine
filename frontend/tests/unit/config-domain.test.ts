@@ -6,7 +6,6 @@ import {
   blockingWarnings,
   changedRanks,
   diffLines,
-  isComparisonLevel,
   moveSourceTrust,
   parseConfig,
   tierForEdits,
@@ -130,16 +129,6 @@ describe("applying studio edits", () => {
     expect(blockingWarnings({ key_type: "k", expr: "mystery_column" })).toContain(
       "expr references no known standardized column",
     );
-  });
-
-  it("accepts every engine level token and refuses strangers", () => {
-    for (const token of ["exact", "username_exact", "variant_match", "dob_same_year_month"]) {
-      expect(isComparisonLevel(token)).toBe(true);
-    }
-    expect(isComparisonLevel("null")).toBe(true);
-    expect(isComparisonLevel("jaro_winkler:0.9")).toBe(true);
-    expect(isComparisonLevel("jaro_winkler:1.5")).toBe(false);
-    expect(isComparisonLevel("phonetic")).toBe(false);
   });
 });
 

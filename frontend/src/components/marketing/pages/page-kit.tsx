@@ -178,24 +178,6 @@ export function CardGrid({ items, morph = false }: { items: readonly Card[]; mor
   );
 }
 
-export function Steps({ items }: { items: readonly { title: string; body: React.ReactNode }[] }) {
-  return (
-    <ol className="page-steps">
-      {items.map((s, i) => (
-        <li key={s.title}>
-          <span className="page-step-number" aria-hidden="true">
-            {String(i + 1).padStart(2, "0")}
-          </span>
-          <div>
-            <h3>{s.title}</h3>
-            <div className="story-muted">{s.body}</div>
-          </div>
-        </li>
-      ))}
-    </ol>
-  );
-}
-
 export function Bullets({ items }: { items: readonly React.ReactNode[] }) {
   return (
     <ul className="page-bullets">

@@ -111,23 +111,6 @@ export function useDatasetLifecycle(org: string) {
   });
 }
 
-/** Rename a dataset's label; `null` clears it back to the routing name. */
-export function useRenameDataset(org: string) {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: ({ ds, displayName }: { ds: string; displayName: string | null }) =>
-      bffFetch(`/api/orgs/${org}/datasets/${ds}`, {
-        method: "PATCH",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ display_name: displayName }),
-      }),
-    onSettled: (_data, _error, variables) => {
-      void queryClient.invalidateQueries({ queryKey: queryKeys.datasets(org) });
-      void queryClient.invalidateQueries({ queryKey: queryKeys.dataset(org, variables.ds) });
-    },
-  });
-}
-
 declare module "@/lib/api/contract" {
   interface BffResponseOverrides {
     r_442e8e690442173d: [`/api/orgs/${string}/datasets`, DatasetSummary[]];

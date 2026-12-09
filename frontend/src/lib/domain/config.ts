@@ -98,13 +98,6 @@ export function survivorshipPhrase(rule: string): string | null {
  * value list, earlier = higher priority). Mirrors `jaro_winkler:<T>`. */
 export const PRIORITIZED_PREFIX = "prioritized:";
 
-/** Whether a token is a valid survivorship rule the editor can render. */
-export function isSurvivorshipRule(token: string): boolean {
-  if ((SURVIVORSHIP_RULES as readonly string[]).includes(token)) return true;
-  if (!token.startsWith(PRIORITIZED_PREFIX)) return false;
-  return token.slice(PRIORITIZED_PREFIX.length).length > 0;
-}
-
 /** The engine's non-parametric comparison level tokens (S4.3.1). */
 export const COMPARISON_LEVELS = [
   "exact",
@@ -118,15 +111,6 @@ export const JARO_PREFIX = "jaro_winkler:";
 
 /** The implicit-null level token; always rendered last, never reordered. */
 export const NULL_LEVEL = "null";
-
-/** Whether one level token is in the engine's S4.3.1 vocabulary. */
-export function isComparisonLevel(token: string): boolean {
-  if (token === NULL_LEVEL) return true;
-  if ((COMPARISON_LEVELS as readonly string[]).includes(token)) return true;
-  if (!token.startsWith(JARO_PREFIX)) return false;
-  const threshold = Number(token.slice(JARO_PREFIX.length));
-  return Number.isFinite(threshold) && threshold > 0 && threshold <= 1;
-}
 
 /** The standardized columns a blocking expr or comparison may reference. */
 export const MATCHING_COLUMNS = [
