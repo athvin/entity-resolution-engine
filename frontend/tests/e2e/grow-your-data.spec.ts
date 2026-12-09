@@ -1,5 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 
+import type { components } from "@/lib/api/schema";
+
 import { DS, openPasswordForm, snap } from "./helpers";
 
 /**
@@ -120,7 +122,11 @@ test("the wizard activates a new source and its file clusters", async ({
     wizard.getByTestId("wizard-activate-run").click(),
   ]);
   expect(accepted.status()).toBe(202);
-  const receipt = (await accepted.json()) as { sample_job_id: string };
+  const receipt = (await accepted.json()) as components["schemas"]["SourceActivationReceipt"];
+  expect(receipt).toMatchObject({
+    train_job_id: expect.any(String),
+    rebuild_job_id: expect.any(String),
+  });
   await wizard.close();
   await context.clearCookies();
   const page = await context.newPage();
@@ -134,17 +140,20 @@ test("the wizard activates a new source and its file clusters", async ({
   await expect(page.getByTestId("job-detail")).toContainText("Incremental run");
   await snap(page, "real-wizard-import-queued");
 
-  await waitForQuietQueue(page, 780_000);
-
-  // The queue ran exactly the promised sequence, newest first, all green.
-  const jobs = (await (
-    await page.request.get(`/api/orgs/${ORG}/datasets/${DS}/jobs?limit=3`)
-  ).json()) as {
-    state: string;
-    kind: string;
-  }[];
-  expect(jobs.map((job) => job.kind)).toEqual(["run_all_incremental", "run_all_full", "train"]);
-  expect(jobs.every((job) => job.state === "succeeded")).toBe(true);
+  // Another publication may add its own work while the browser is closed.
+  // Follow the three jobs Rust actually accepted for this sample.
+  const jobs = [
+    [receipt.train_job_id, "train"],
+    [receipt.rebuild_job_id, "run_all_full"],
+    [receipt.sample_job_id, "run_all_incremental"],
+  ] as const;
+  await expect(async () => {
+    for (const [id, kind] of jobs) {
+      const response = await page.request.get(`/api/orgs/${ORG}/datasets/${DS}/jobs/${id}`);
+      expect(response.ok()).toBe(true);
+      expect(await response.json()).toMatchObject({ id, kind, state: "succeeded" });
+    }
+  }).toPass({ timeout: 780_000, intervals: [3_000] });
 
   // The import job's page now offers the results CTA; follow it to the groups.
   await page.reload();
@@ -168,7 +177,7 @@ test("the wizard activates a new source and its file clusters", async ({
       await page.request.get(`/api/orgs/${ORG}/datasets/${DS}/duplicates?${params.toString()}`)
     ).json()) as { items: { members: string[] }[]; next_cursor: string | null };
     found = groups.items.some((group) =>
-      group.members.some((member) => member.startsWith(`${sourceName}:`)),
+      ["1", "2"].every((id) => group.members.includes(`${sourceName}:${id}`)),
     );
     if (!groups.next_cursor) break;
     cursor = groups.next_cursor;
