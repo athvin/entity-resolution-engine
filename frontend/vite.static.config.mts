@@ -36,6 +36,7 @@ export default defineConfig({
   ],
   resolve: {
     alias: {
+      "@/lib/tour/sample-paths": here("./workspace/sample-paths.ts"),
       "@/lib/api/workspace-prefix": here("./workspace/workspace-prefix.ts"),
       "@": here("./src"),
       "next/link": here("./workspace/link.tsx"),

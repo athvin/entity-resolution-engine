@@ -26,11 +26,7 @@ import { MERIDIAN_SOURCES } from "@/components/marketing/scene/meridian";
 
 export type SampleKind = "person" | "account";
 
-/** Where the tour fetches each variant from (`public/samples/`). */
-export const SAMPLE_PATHS: Readonly<Record<SampleKind, string>> = {
-  account: "/samples/meridian-sample-account.csv",
-  person: "/samples/meridian-sample-person.csv",
-};
+export { SAMPLE_PATHS } from "@/lib/tour/sample-paths";
 
 /** What the tour names the source it adds. */
 export const SAMPLE_SOURCE_NAME = "meridian_sample";

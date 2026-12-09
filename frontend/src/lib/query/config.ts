@@ -112,7 +112,7 @@ export function useSaveSourceDraft(org: string, ds: string) {
   return useMutation({
     mutationFn: (source: components["schemas"]["SourceDraftIn"]) =>
       bffFetch<components["schemas"]["ConfigDraftCreated"]>(
-        `/api/orgs/${org}/datasets/${ds}/sources/drafts`,
+        `${workspaceApiPrefix}/orgs/${org}/datasets/${ds}/sources/drafts`,
         {
           method: "POST",
           headers: { "content-type": "application/json" },
