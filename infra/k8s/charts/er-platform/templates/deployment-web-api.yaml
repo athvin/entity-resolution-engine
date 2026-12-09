@@ -32,6 +32,14 @@
 {{- range $color := list "blue" "green" }}
 {{- $spec := index $.Values.color $color }}
 ---
+{{- if $spec.frozenManifest }}
+{{- $deployment := fromYaml $spec.frozenManifest }}
+{{- $metadata := $deployment.metadata | default dict }}
+{{- if not (and (eq $deployment.apiVersion "apps/v1") (eq $deployment.kind "Deployment") (eq $metadata.name (printf "web-api-%s" $color)) (eq $metadata.namespace $.Release.Namespace)) }}
+{{- fail (printf "color.%s.frozenManifest must be Deployment %s/web-api-%s" $color $.Release.Namespace $color) }}
+{{- end }}
+{{ $spec.frozenManifest | trimSuffix "\n" }}
+{{- else }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -365,4 +373,5 @@ spec:
                     - path: namespace
                       fieldRef:
                         fieldPath: metadata.namespace
+{{- end }}
 {{- end }}

@@ -42,7 +42,10 @@ from __future__ import annotations
 
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
+
+from deploy_freeze import extract_deployments
 
 try:
     import yaml
@@ -64,15 +67,57 @@ NS_CHART = "infra/k8s/charts/er-dev-namespace"
 NAMESPACE = "ci"
 
 
-def render(args: list[str]) -> list[dict]:
-    """`helm template` one chart into a list of manifests."""
+def render_manifest(args: list[str]) -> str:
     done = subprocess.run(
         ["helm", "template", *args], capture_output=True, text=True, check=False
     )
     if done.returncode != 0:
         print(f"charts-check: helm template failed\n{done.stderr}", file=sys.stderr)
         raise SystemExit(1)
-    return [doc for doc in yaml.safe_load_all(done.stdout) if doc]
+    return done.stdout
+
+
+def render(args: list[str]) -> list[dict]:
+    """`helm template` one chart into a list of manifests."""
+    return [doc for doc in yaml.safe_load_all(render_manifest(args)) if doc]
+
+
+def check_frozen_deployments(problems: list[str]) -> None:
+    base = [
+        "er-platform", REPO_CHART, "--namespace", NAMESPACE,
+        "--set", f"developer={NAMESPACE}", "--set", "efs.fileSystemId=fs-0",
+        "--set", "efs.accessPointId=fsap-0", "--set", "color.green.replicas=1",
+    ]
+    colors = ("blue", "green")
+    installed = extract_deployments(render_manifest(base), NAMESPACE, colors)
+    changed = [*base, "--set", "api.resources.requests.memory=600Mi",
+               "--set", "color.green.browserApp=true"]
+    with tempfile.TemporaryDirectory() as directory:
+        blue = Path(directory) / "blue.yaml"
+        blue.write_text(installed["blue"], encoding="utf-8")
+        staging = [*changed, "--set-file", f"color.blue.frozenManifest={blue}"]
+        staged = extract_deployments(render_manifest(staging), NAMESPACE, colors)
+        if staged["blue"] != installed["blue"]:
+            problems.append("staging a candidate with new resources changed the live Deployment")
+        if staged["green"] == installed["green"]:
+            problems.append("staging did not render the candidate's new settings")
+
+        green = Path(directory) / "green.yaml"
+        green.write_text(staged["green"], encoding="utf-8")
+        for active in colors:
+            selected = extract_deployments(render_manifest([
+                *staging, "--set-file", f"color.green.frozenManifest={green}",
+                "--set", f"color.active={active}",
+            ]), NAMESPACE, colors)
+            if selected != staged:
+                problems.append(f"selecting {active} changed a Deployment from staging")
+
+        wrong_color = subprocess.run(
+            ["helm", "template", *base, "--set-file", f"color.green.frozenManifest={blue}"],
+            capture_output=True, text=True, check=False,
+        )
+        if wrong_color.returncode == 0 or "must be Deployment" not in wrong_color.stderr:
+            problems.append("a frozen Deployment was accepted for the wrong colour")
 
 
 def pod_templates(docs: list[dict]) -> list[tuple[str, dict]]:
@@ -529,6 +574,7 @@ def main() -> int:
         else:
             print(f"  ERWEB_PUBLIC_BASE_URL, {label}: {expected!r} on {len(seen)} er-web container(s)")
 
+    check_frozen_deployments(problems)
     if problems:
         print("\ncharts-check FAILED:\n", file=sys.stderr)
         for problem in problems:
@@ -536,7 +582,7 @@ def main() -> int:
         return 1
 
     print("\ncharts-check passed: every selector resolves, the private API port stays internal, "
-          "and no pre-install hook needs a release-managed ServiceAccount.")
+          "pre-install hooks can run, and staging and cutover preserve frozen Deployments.")
     return 0
 
 
