@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { mockPricing } from "./mock-pricing";
 
 /**
  * /pricing says it plainly (#1632): creating an account is free, and the free
@@ -21,6 +22,7 @@ test.describe("the free account on /pricing", () => {
   });
 
   test("a count at or under 200 records prices as Free", async ({ page }) => {
+    await mockPricing(page);
     await page.goto("/pricing?records=150#calculator");
     await expect(page.getByTestId("pricing-free")).toContainText("Up to 200 records at no cost");
     await expect(page.getByTestId("pricing-tier")).toHaveText("Free");

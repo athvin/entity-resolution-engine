@@ -3,6 +3,7 @@ import { expect, test, type Page } from "@playwright/test";
 
 import { CHAPTERS } from "../../src/components/marketing/chapters";
 import { framesSettled, nextControlKey } from "./helpers";
+import { mockPricing } from "./mock-pricing";
 import { recordAnimations, seenAnimations } from "./motion";
 
 test.describe("marketing scenes and cuts", () => {
@@ -1511,6 +1512,7 @@ test.describe("/docs walkthrough", () => {
 });
 
 test.describe("/pricing", () => {
+  test.beforeEach(async ({ page }) => mockPricing(page));
   const share = (page: Page, selector: string) =>
     page
       .locator(selector)

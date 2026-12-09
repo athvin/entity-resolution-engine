@@ -6,14 +6,12 @@ import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
-  calculate,
   formatRecords,
   formatUsd,
   GRID_METRIC_LABELS,
   parseRecords,
   RECORDS_ERROR_MESSAGES,
   recordsToSlider,
-  referenceGrid,
   sliderToRecords,
   TERM_LABELS,
   TERMS,
@@ -24,10 +22,11 @@ import {
 } from "@/lib/pricing/calculator";
 import { DEMO_PATH } from "@/components/marketing/site-links";
 import { PRICING_CONFIG as CONFIG } from "@/lib/pricing/config";
+import { publishedGrid, usePricingEstimate } from "@/lib/pricing/estimate";
 import { SIGNUP_ENTRY_PATH } from "@/lib/site/routes";
 
 import { RollingFigure } from "./rolling-figure";
-import { SavingsCalculator } from "./savings-calculator";
+import { SavingsCalculator, useSavingsFields } from "./savings-calculator";
 
 /**
  * The pricing calculator. Renders what `@/lib/pricing/calculator` returns and
@@ -200,11 +199,39 @@ export function PricingCalculator() {
 
   const parsed = parseRecords(text);
   const error = parsed.ok ? null : RECORDS_ERROR_MESSAGES[parsed.error];
-  const result = useMemo(
-    () => (parsed.ok ? calculate({ records, term, support }) : null),
-    [parsed.ok, records, term, support],
-  );
-  const grid = useMemo(() => referenceGrid({ support, metric }), [support, metric]);
+  const fields = useSavingsFields();
+  const {
+    estimate,
+    quote: result,
+    loading,
+    error: estimateFailed,
+    preview,
+  } = usePricingEstimate({
+    quote: parsed.ok ? { records, term, support } : undefined,
+    savings: fields.assumptions,
+  });
+  const savings = estimate?.savings;
+  const savingsResult = savings
+    ? {
+        ...savings,
+        paybackMonths: savings.paybackTenths === null ? null : savings.paybackTenths / 10,
+      }
+    : null;
+  const grid = useMemo(() => publishedGrid(support, metric), [support, metric]);
+  const quoteStatus = error
+    ? "Enter a record count to see pricing."
+    : estimateFailed
+      ? "The price estimate couldn’t load. Try changing your inputs."
+      : preview
+        ? "Updated estimates are available on the live pricing page."
+        : "Calculating your estimate…";
+  const savingsStatus = fields.assumptions
+    ? estimateFailed
+      ? "The savings estimate couldn’t load. Try changing your inputs."
+      : preview
+        ? "Updated estimates are available on the live pricing page."
+        : "Calculating your savings…"
+    : null;
 
   const supportLocked = term === "twoYear" || term === "threeYear";
   const errorId = `${id}-records-error`;
@@ -307,9 +334,17 @@ export function PricingCalculator() {
 
       <section className="pricing-result" aria-label="Your price" data-testid="pricing-result">
         <p className="sr-only" aria-live="polite" aria-atomic="true">
-          {liveSummary(result)}
+          {result ? liveSummary(result) : quoteStatus}
         </p>
-        {!result && <p className="story-muted">Enter a record count to see pricing.</p>}
+        {!result && (
+          <p className="story-muted" aria-busy={loading}>
+            {preview && !error ? (
+              <a href="https://dupezero.com/pricing">{quoteStatus}</a>
+            ) : (
+              quoteStatus
+            )}
+          </p>
+        )}
         {result?.status === "free" && <FreePanel capRecords={result.capRecords} />}
         {result?.status === "contact-sales" && (
           <ContactPanel
@@ -428,7 +463,9 @@ export function PricingCalculator() {
       </section>
 
       <SavingsCalculator
-        records={parsed.ok ? records : null}
+        fields={fields}
+        status={savingsStatus}
+        result={savingsResult}
         annualCostCents={priced ? priced.options[priced.selected].perYearCents : null}
         costLabel={priced ? `${priced.tier.name}, ${TERM_LABELS[priced.selected]}` : null}
       />
