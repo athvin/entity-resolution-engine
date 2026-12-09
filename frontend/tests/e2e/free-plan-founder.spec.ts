@@ -60,6 +60,8 @@ async function waitForQuietQueue(page: Page, org: string, ds: string): Promise<v
 }
 
 test("a founder on the free plan delivers 200 records, the 201st is refused, and reads keep working", async ({
+  baseURL,
+  browser,
   page,
   isMobile,
 }) => {
@@ -67,9 +69,10 @@ test("a founder on the free plan delivers 200 records, the 201st is refused, and
   test.setTimeout(900_000);
   const stamp = Date.now().toString(36);
   const email = `founder-${stamp}@founders.test`;
+  const account = { sub: `sub-${email}`, email, name: "Free Founder" };
 
   // --- sign in with Google, and found a workspace --------------------------
-  await chooseGoogleAccount(page.context(), { sub: `sub-${email}`, email, name: "Free Founder" });
+  await chooseGoogleAccount(page.context(), account);
   await page.goto("/api/auth/sso/google/start");
   await expect(page).toHaveURL(/\/welcome$/);
   // The front door's beats (#1403): who you are, the workspace's name, what it
@@ -150,4 +153,21 @@ test("a founder on the free plan delivers 200 records, the 201st is refused, and
   await expect(page.getByTestId("record-usage-plan")).toHaveText("Free plan — 200 records");
   await expect(page.getByTestId("record-usage-total")).toContainText("200");
   await snap(page, "founder-usage-at-limit");
+
+  const fresh = await browser.newContext({ baseURL });
+  try {
+    await chooseGoogleAccount(fresh, account);
+    const reopened = await fresh.newPage();
+    await reopened.goto("/api/auth/sso/google/start");
+    await expect(reopened).toHaveURL(new RegExp(`/${org}(/|$)`), { timeout: 60_000 });
+    const signedInUsage = await reopened.request.get(`/api/orgs/${org}/record-usage`);
+    expect(signedInUsage.ok(), await signedInUsage.text()).toBe(true);
+    expect(await signedInUsage.json()).toMatchObject({
+      plan: "free",
+      records: 200,
+      allowance: 200,
+    });
+  } finally {
+    await fresh.close();
+  }
 });
