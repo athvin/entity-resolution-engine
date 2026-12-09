@@ -1,6 +1,9 @@
 import "server-only";
 import { and, eq, isNotNull, sql } from "drizzle-orm";
 
+import { passwordWrite } from "@/lib/auth/password-write";
+import type { Identity } from "@/lib/auth/session";
+import { writeAudit } from "@/lib/bff/audit";
 import { BffFailure } from "@/lib/bff/proxy";
 import { db, schema } from "@/lib/db";
 
@@ -51,45 +54,41 @@ export async function listIdentities(
  * a lockout the user cannot undo. Someone else's identity is a 404, the same as
  * one that does not exist.
  */
-export async function unlinkIdentity(userId: string, identityId: string): Promise<string> {
-  const database = await db();
-  const rows = await database
-    .select({ provider: schema.identities.provider })
-    .from(schema.identities)
-    .where(and(eq(schema.identities.id, identityId), eq(schema.identities.userId, userId)))
-    .limit(1);
-  const target = rows[0];
-  if (!target) throw new BffFailure(404, "not_found", "no such sign-in method on your account");
-
-  const { identities, has_password } = await listIdentities(userId);
-  if (!has_password && identities.length <= 1) {
-    throw new BffFailure(
-      409,
-      "conflict",
-      "this is the only way into your account — it has no password, so it cannot be unlinked",
+export async function unlinkIdentity(identity: Identity, identityId: string): Promise<void> {
+  const userId = identity.user.id;
+  await passwordWrite(await db(), userId, async (tx) => {
+    const owned = and(eq(schema.identities.id, identityId), eq(schema.identities.userId, userId));
+    const [removed] = await tx
+      .delete(schema.identities)
+      .where(
+        and(
+          owned,
+          sql`(
+            exists (select 1 from ${schema.users} where ${schema.users.id} = ${userId} and ${schema.users.passwordHash} is not null)
+            or exists (select 1 from ${schema.identities} where ${schema.identities.userId} = ${userId} and ${schema.identities.id} <> ${identityId})
+          )`,
+        ),
+      )
+      .returning({ provider: schema.identities.provider });
+    if (!removed) {
+      const [remaining] = await tx
+        .select({ id: schema.identities.id })
+        .from(schema.identities)
+        .where(owned);
+      if (!remaining)
+        throw new BffFailure(404, "not_found", "no such sign-in method on your account");
+      throw new BffFailure(
+        409,
+        "conflict",
+        "this is the only way into your account — it has no password, so it cannot be unlinked",
+      );
+    }
+    await writeAudit(
+      identity,
+      "auth.identity.unlink",
+      { provider: removed.provider },
+      undefined,
+      tx,
     );
-  }
-  // Guarded again in the statement: the count must still leave a way in when
-  // the delete runs, so two concurrent unlinks cannot both pass the check above.
-  const deleted = await database
-    .delete(schema.identities)
-    .where(
-      and(
-        eq(schema.identities.id, identityId),
-        eq(schema.identities.userId, userId),
-        sql`(
-          exists (select 1 from ${schema.users} where ${schema.users.id} = ${userId} and ${schema.users.passwordHash} is not null)
-          or (select count(*) from ${schema.identities} where ${schema.identities.userId} = ${userId}) > 1
-        )`,
-      ),
-    )
-    .returning({ id: schema.identities.id });
-  if (deleted.length === 0) {
-    throw new BffFailure(
-      409,
-      "conflict",
-      "this is the only way into your account — it has no password, so it cannot be unlinked",
-    );
-  }
-  return target.provider;
+  });
 }
