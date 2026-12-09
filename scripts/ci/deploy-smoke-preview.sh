@@ -33,11 +33,11 @@ workspace_assets() {
         sh -ec '
             cd /workspace/assets
             sha256sum command-palette-*.js
-            for file in sources-*.js; do
+            for file in sources-*.js login-*.js; do
                 if [ -f "$file" ]; then
                     sha256sum "$file"
                 elif [ "$1" = required ]; then
-                    echo "missing Sources script" >&2
+                    echo "missing workspace script: $file" >&2
                     exit 1
                 fi
             done
@@ -50,8 +50,14 @@ target_assets="$(workspace_assets "$TARGET" required)"
 target_reference="$(kubectl -n "$CI_NAMESPACE" exec "deployment/web-api-$TARGET" -c er-server -- \
     sh -ec '
         test -s /workspace/marketing-paths.json
-        cd /workspace/reference
-        sha256sum api.html openapi.json legal-privacy.html legal-terms.html legal-refunds.html
+        cd /workspace
+        sha256sum login.html reference/api.html reference/openapi.json reference/legal-privacy.html \
+            reference/legal-terms.html reference/legal-refunds.html
+        test -s crawl/origin.txt
+        web_origin=${ER_BROWSER_ORIGIN:-${ERWEB_PUBLIC_BASE_URL:-}}
+        robots=crawl/robots-preview.txt
+        if [ "${web_origin%/}" = "$(cat crawl/origin.txt)" ]; then robots=crawl/robots.txt; fi
+        sha256sum "$robots" crawl/sitemap.xml
     ')"
 live_assets=""
 if [[ "${LIVE_BROWSER:-false}" == true ]]; then
@@ -66,7 +72,7 @@ kubectl -n "$CI_NAMESPACE" run "smoke-${GITHUB_RUN_ID:-local}" --rm -i --restart
 	    checksum=$2
 	    name=${checksum#*  }
 	    digest=${checksum%% *}
-	    case "$name" in command-palette-*.js|sources-*.js|reference-*) ;; *) exit 1 ;; esac
+	    case "$name" in command-palette-*.js|sources-*.js|login-*.js|reference-*) ;; *) exit 1 ;; esac
 	    curl -fsS --compressed --max-time 15 --output /tmp/asset "http://$service:8002/app-assets/assets/$name"
 	    echo "$digest  /tmp/asset" | sha256sum -c -
 	    echo "$service served the original bytes of $name"
@@ -83,11 +89,14 @@ kubectl -n "$CI_NAMESPACE" run "smoke-${GITHUB_RUN_ID:-local}" --rm -i --restart
 	  fi
 	  printf "%s\n" "$3" | while IFS= read -r checksum; do
 	    case "${checksum#*  }" in
-	      api.html) path=/docs/api ;;
-	      openapi.json) path=/api/openapi ;;
-	      legal-privacy.html) path=/legal/privacy ;;
-	      legal-terms.html) path=/legal/terms ;;
-	      legal-refunds.html) path=/legal/refunds ;;
+	      login.html) path=/login ;;
+	      reference/api.html) path=/docs/api ;;
+	      reference/openapi.json) path=/api/openapi ;;
+	      reference/legal-privacy.html) path=/legal/privacy ;;
+	      reference/legal-terms.html) path=/legal/terms ;;
+	      reference/legal-refunds.html) path=/legal/refunds ;;
+	      crawl/robots.txt|crawl/robots-preview.txt) path=/robots.txt ;;
+	      crawl/sitemap.xml) path=/sitemap.xml ;;
 	      *) exit 1 ;;
 	    esac
 	    digest=${checksum%% *}
@@ -101,6 +110,11 @@ kubectl -n "$CI_NAMESPACE" run "smoke-${GITHUB_RUN_ID:-local}" --rm -i --restart
 	  code=$(curl -sS -o /dev/null -w "%{http_code}" --max-time 10 http://er-browser-preview:8002/app-api/auth/session)
 	  echo "er-browser-preview /app-api/auth/session without a session -> $code"
 	  [ "$code" = "401" ] || exit 1
+	  curl -fsS --max-time 10 -o /tmp/sign-in-options http://er-browser-preview:8002/app-api/auth/sign-in-options
+	  grep -E "\"signupEnabled\":(true|false)" /tmp/sign-in-options >/dev/null
+	  code=$(curl -sS -o /dev/null -w "%{http_code}" --max-time 10 --data "{}" http://er-browser-preview:8002/api/auth/login)
+	  echo "er-browser-preview rejected the originless password request -> $code"
+	  [ "$code" = "403" ] || exit 1
 	  code=$(curl -sS -o /dev/null -w "%{http_code}" --max-time 10 http://er-browser-preview:8002/preview/settings/usage)
 	  echo "er-browser-preview workspace without a session -> $code"
 	  [ "$code" = "307" ] || exit 1

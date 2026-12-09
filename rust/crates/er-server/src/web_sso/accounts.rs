@@ -15,14 +15,14 @@ use crate::{AppState, forwarded_traceparent_header, pg, web_password};
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(super) struct Decision {
-    target: String,
+pub(crate) struct Decision {
+    pub(crate) target: String,
     #[serde(skip_serializing_if = "Option::is_none")]
-    session_token: Option<String>,
+    pub(crate) session_token: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    session_max_age_seconds: Option<u32>,
+    pub(crate) session_max_age_seconds: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pending_identity: Option<String>,
+    pub(crate) pending_identity: Option<String>,
 }
 
 impl Decision {

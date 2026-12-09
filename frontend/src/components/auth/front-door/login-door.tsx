@@ -40,9 +40,11 @@ import { SUPPORT_CONTACT_PATH } from "@/lib/site/contacts";
 export function LoginDoorCard({
   signupEnabled,
   providers,
+  serverRedirect = false,
 }: {
   signupEnabled: boolean;
   providers: readonly SsoChoice[];
+  serverRedirect?: boolean;
 }) {
   const searchParams = useSearchParams();
   const sole = soleProviderLabel(providers);
@@ -92,6 +94,7 @@ export function LoginDoorCard({
         <details className="front-door-disclosure" data-testid="login-password">
           <summary data-testid="login-password-toggle">Use email and password</summary>
           <PasswordForm
+            serverRedirect={serverRedirect}
             onSubmitting={() => {
               setParamError(null);
             }}

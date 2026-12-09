@@ -54,6 +54,8 @@ mod pg_approval;
 mod pg_audit;
 mod pg_auth;
 mod pg_boot_multi_dataset;
+mod pg_browser_google;
+mod pg_browser_password;
 mod pg_browser_workspace;
 mod pg_bulk_upload;
 mod pg_clear_endpoint;

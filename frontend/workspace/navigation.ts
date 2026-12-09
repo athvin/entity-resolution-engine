@@ -3,6 +3,10 @@ export function usePathname() {
   return window.location.pathname;
 }
 
+export function useSearchParams() {
+  return new URLSearchParams(window.location.search);
+}
+
 export function useParams() {
   const [, org, section] = window.location.pathname.split("/");
   return { org, ds: section === "settings" ? undefined : section };

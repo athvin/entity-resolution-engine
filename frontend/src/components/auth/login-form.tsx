@@ -100,9 +100,11 @@ export function LoginLogo() {
 export function PasswordForm({
   initialError = null,
   onSubmitting,
+  serverRedirect = false,
 }: {
   initialError?: string | null;
   onSubmitting?: () => void;
+  serverRedirect?: boolean;
 }) {
   const searchParams = useSearchParams();
   const [error, setError] = useState<string | null>(initialError);
@@ -119,16 +121,24 @@ export function PasswordForm({
       controller.abort();
     }, 15_000);
     try {
-      const result = await bffFetch<{ ok: boolean; redirect: string }>("/api/auth/login", {
+      const result = await bffFetch<{
+        ok: boolean;
+        redirect: string;
+        returnPathChecked?: boolean;
+      }>("/api/auth/login", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ email: form.get("email"), password: form.get("password") }),
+        body: JSON.stringify({
+          email: form.get("email"),
+          password: form.get("password"),
+          ...(serverRedirect ? { next: searchParams.get("next") } : {}),
+        }),
         signal: controller.signal,
       });
-      // `next` is attacker-controllable. Anything that is not a same-origin
-      // path falls back to the redirect the BFF chose, which is ours.
-      const target =
-        safeNextPath(searchParams.get("next"), window.location.origin) ?? result.redirect;
+      // A held tab falls back to the website's redirect handling on rollback.
+      const target = result.returnPathChecked
+        ? result.redirect
+        : (safeNextPath(searchParams.get("next"), window.location.origin) ?? result.redirect);
       // A redirect back to /login means the session is live but there is
       // nowhere to land; pushing the same route would leave the spinner on.
       if (target.startsWith("/login")) {
@@ -226,7 +236,7 @@ export function SignupSoonNote() {
  * been. With any provider on, `/login` is the front door instead
  * (`front-door/login-door.tsx`), so production is unchanged until #1408.
  */
-export function LoginForm() {
+export function LoginForm({ serverRedirect = false }: { serverRedirect?: boolean }) {
   const searchParams = useSearchParams();
   const signupRequested = searchParams.get("intent") === "signup";
   return (
@@ -244,7 +254,10 @@ export function LoginForm() {
               <SignupSoonNote />
             </div>
           )}
-          <PasswordForm initialError={errorFromParam(searchParams.get("error"))} />
+          <PasswordForm
+            initialError={errorFromParam(searchParams.get("error"))}
+            serverRedirect={serverRedirect}
+          />
           <p className="text-muted-foreground mt-4 text-center text-sm">
             <Link href={SUPPORT_CONTACT_PATH} className="underline underline-offset-4">
               Contact support

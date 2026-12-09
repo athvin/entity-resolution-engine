@@ -1,55 +1,8 @@
 import type { MetadataRoute } from "next";
 
 import { publicBaseUrl } from "@/lib/env";
+import { canonicalRobots, previewRobots } from "@/lib/site/crawl-policy.mjs";
 import { CANONICAL_ORIGIN, canonicalUrl } from "@/lib/site/routes";
-
-/**
- * AI TRAINING CRAWLERS: the one setting. `true` lets model-training crawlers
- * read the public marketing pages; `false` disallows the whole site to them.
- * Search engines and answer-retrieval bots (which fetch a page to cite it in an
- * answer) are unaffected either way. A business decision, not a technical
- * one: owner chose to allow, 2026-11-20.
- */
-const ALLOW_AI_TRAINING: boolean = true;
-
-/** Behind the session, or there only to bounce someone into it. Never indexed. */
-const PRIVATE = [
-  "/api/",
-  "/admin",
-  "/app",
-  "/login",
-  "/reset",
-  "/invite",
-  "/join",
-  "/welcome",
-  "/widget/",
-  "/v1/",
-];
-
-/** Search engines and answer-retrieval bots: always allowed the public site. */
-const SEARCH_AND_RETRIEVAL = [
-  "Googlebot",
-  "Bingbot",
-  "DuckDuckBot",
-  "Applebot",
-  "OAI-SearchBot",
-  "ChatGPT-User",
-  "PerplexityBot",
-  "Perplexity-User",
-  "Claude-SearchBot",
-  "Claude-User",
-];
-
-/** Crawlers that collect content to train models. */
-const AI_TRAINING = [
-  "GPTBot",
-  "ClaudeBot",
-  "Google-Extended",
-  "CCBot",
-  "Applebot-Extended",
-  "Meta-ExternalAgent",
-  "Bytespider",
-];
 
 /**
  * MUST live at `src/app/`, never inside the `(marketing)` route group.
@@ -81,21 +34,5 @@ export default function robots(): MetadataRoute.Robots {
   // hostname, which must never be indexed.
   const isCanonicalHost = base === undefined || base === CANONICAL_ORIGIN;
 
-  if (!isCanonicalHost) {
-    return { rules: [{ userAgent: "*", disallow: "/" }] };
-  }
-
-  // A crawler obeys only the most specific group naming it, so every named
-  // group repeats the private paths. No Crawl-delay: answer bots fetch in real
-  // time and a delay would make them time out.
-  return {
-    rules: [
-      { userAgent: "*", allow: "/", disallow: PRIVATE },
-      { userAgent: SEARCH_AND_RETRIEVAL, allow: "/", disallow: PRIVATE },
-      ALLOW_AI_TRAINING
-        ? { userAgent: AI_TRAINING, allow: "/", disallow: PRIVATE }
-        : { userAgent: AI_TRAINING, disallow: "/" },
-    ],
-    sitemap: canonicalUrl("/sitemap.xml"),
-  };
+  return isCanonicalHost ? canonicalRobots(canonicalUrl("/sitemap.xml")) : previewRobots();
 }
