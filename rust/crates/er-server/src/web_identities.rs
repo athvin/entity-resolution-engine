@@ -112,7 +112,7 @@ async fn remove(
     let role = actor
         .acting_role
         .as_deref()
-        .filter(|_| actor.super_admin && actor.acting_org.is_some());
+        .filter(|_| actor.acting_org.is_some() && actor.acting_expires_at.is_some());
     let trace = forwarded_traceparent_header(&headers);
     audit::create::web_event(
         &tx,

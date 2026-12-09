@@ -30,7 +30,7 @@ statements is read or written only through the engine's own stage SQL, not
 through a typed query function.
 
 <!-- BEGIN GENERATED: entities-index -->
-**90 entities, 457 declared statements.**
+**91 entities, 459 declared statements.**
 
 | Entity | Relation | Store | Key | Natural key | History |
 |---|---|---|---|---|---|
@@ -56,6 +56,7 @@ through a typed query function.
 | `entity_link` | `entity_links` | postgres | `id` | `dataset_id, parent_entity_id, child_entity_id, kind` | yes |
 | `entity_membership` | `entity_membership` | duckdb | `id` | `source_system, source_record_id` | — |
 | `audit` | `erweb.audit` | postgres | `id` | — | — |
+| `identities` | `erweb.identities` | postgres | `id` | — | — |
 | `org_ai_settings` | `erweb.org_ai_settings` | postgres | `org` | — | — |
 | `org_members` | `erweb.org_members` | postgres | `org, user_id` | — | — |
 | `orgs_registry` | `erweb.orgs_registry` | postgres | `org` | — | — |
@@ -151,6 +152,7 @@ Declared statements per entity and operation:
 | `entity_link` | 1 | 1 | 0 | 1 |
 | `entity_membership` | 0 | 10 | 1 | 1 |
 | `audit` | 1 | 0 | 0 | 0 |
+| `identities` | 0 | 1 | 0 | 1 |
 | `org_ai_settings` | 0 | 1 | 0 | 0 |
 | `org_members` | 0 | 2 | 1 | 1 |
 | `orgs_registry` | 0 | 1 | 0 | 0 |
