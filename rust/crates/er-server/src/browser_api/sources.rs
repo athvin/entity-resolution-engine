@@ -162,7 +162,7 @@ async fn write_response(response: Response) -> Result<Response, Refusal> {
         && let Ok(body) = serde_json::from_slice::<serde_json::Value>(&body)
         && let Some(detail) = body["detail"].as_str()
     {
-        message = detail.to_owned();
+        detail.clone_into(&mut message);
     }
     Err(Refusal(status, code, message))
 }
