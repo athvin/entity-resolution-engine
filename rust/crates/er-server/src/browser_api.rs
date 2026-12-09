@@ -1,6 +1,7 @@
 //! Cookie-authenticated application routes. Only the explicitly mounted
 //! operations share the same origin as the static workspace UI.
 
+mod crawl;
 mod public_contact;
 mod public_counts;
 mod sign_in;
@@ -62,6 +63,7 @@ pub fn app(state: AppState, dir: &FilePath, config: BrowserConfig) -> std::io::R
         .route("/healthz", get(crate::healthz))
         .route("/readyz", get(crate::readyz))
         .merge(pricing_routes())
+        .merge(crawl::routes(dir, &config.origin))
         .route_service(
             "/docs/api",
             ServeFile::new(dir.join("reference/api.html")).precompressed_gzip(),
@@ -129,6 +131,7 @@ async fn pricing_estimate(
 async fn browser_headers(request: Request, next: Next) -> Response {
     let asset = request.uri().path().starts_with("/app-assets/assets/");
     let contract = request.uri().path() == "/api/openapi";
+    let crawl_metadata = matches!(request.uri().path(), "/robots.txt" | "/sitemap.xml");
     let sign_in =
         request.uri().path() == "/login" || request.uri().path().starts_with("/api/auth/sso/");
     let mut response = next.run(request).await;
@@ -138,6 +141,8 @@ async fn browser_headers(request: Request, next: Next) -> Response {
         && (response.status().is_success() || response.status() == StatusCode::NOT_MODIFIED)
     {
         "public, max-age=300"
+    } else if crawl_metadata && response.status().is_success() {
+        "public, max-age=0, must-revalidate"
     } else {
         "no-store"
     };

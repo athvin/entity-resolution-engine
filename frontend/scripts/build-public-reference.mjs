@@ -7,11 +7,14 @@ import { gzipSync } from "node:zlib";
 import { build as bundle } from "esbuild";
 import { JSDOM } from "jsdom";
 
+import { canonicalRobots, previewRobots, serializeRobots } from "../src/lib/site/crawl-policy.mjs";
+
 const frontend = fileURLToPath(new URL("../", import.meta.url));
 const build = join(frontend, ".next");
 const workspace = join(frontend, "out/workspace");
 const assets = join(workspace, "assets");
 const reference = join(workspace, "reference");
+const crawl = join(workspace, "crawl");
 const origin = "https://reference.invalid";
 const assetPrefix = "/app-assets/assets/";
 const staticDocuments = JSON.parse(
@@ -149,13 +152,19 @@ const client = await bundle({
 });
 const scriptSrc = await publish(client.outputFiles[0].contents, ".js");
 
-// A counted path must be present in the public sitemap from this build.
-const sitemap = new JSDOM(await readFile(join(build, "server/app/sitemap.xml.body"), "utf8"), {
+// The deployed sitemap and page-count allowlist come from the same XML.
+const sitemapBytes = await readFile(join(build, "server/app/sitemap.xml.body"));
+const sitemap = new JSDOM(sitemapBytes.toString("utf8"), {
   contentType: "text/xml",
 }).window.document;
-const marketingPaths = [...sitemap.querySelectorAll("url > loc")].map(
-  (location) => new URL(location.textContent).pathname,
+const sitemapUrls = [...sitemap.querySelectorAll("url > loc")].map(
+  (location) => new URL(location.textContent),
 );
+const canonicalOrigin = sitemapUrls[0]?.origin;
+if (!canonicalOrigin || sitemapUrls.some((url) => url.origin !== canonicalOrigin)) {
+  throw new Error("The public sitemap must use one canonical origin");
+}
+const marketingPaths = sitemapUrls.map((url) => url.pathname);
 if (!marketingPaths.includes("/docs/api")) {
   throw new Error("The public sitemap is missing the API reference");
 }
@@ -169,9 +178,17 @@ for (const [path, name] of Object.entries(staticDocuments)) {
   const compressed = await packageDocument(page, name, marketingPaths.includes(path), scriptSrc);
   console.log(`Static document ${path}: ${String(compressed)} gzipped HTML bytes`);
 }
+await mkdir(crawl, { recursive: true });
 await Promise.all([
   writeFile(join(reference, "openapi.json"), spec),
   writeFile(join(workspace, "marketing-paths.json"), JSON.stringify(marketingPaths)),
+  writeFile(join(crawl, "origin.txt"), canonicalOrigin + "\n"),
+  writeFile(join(crawl, "sitemap.xml"), sitemapBytes),
+  writeFile(
+    join(crawl, "robots.txt"),
+    serializeRobots(canonicalRobots(new URL("/sitemap.xml", canonicalOrigin).href)),
+  ),
+  writeFile(join(crawl, "robots-preview.txt"), serializeRobots(previewRobots())),
 ]);
 console.log(
   `Public API reference: ${String(operationCount)} operations, ${String(schemaCount)} schemas`,

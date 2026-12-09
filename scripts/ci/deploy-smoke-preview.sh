@@ -53,6 +53,11 @@ target_reference="$(kubectl -n "$CI_NAMESPACE" exec "deployment/web-api-$TARGET"
         cd /workspace
         sha256sum login.html reference/api.html reference/openapi.json reference/legal-privacy.html \
             reference/legal-terms.html reference/legal-refunds.html
+        test -s crawl/origin.txt
+        web_origin=${ER_BROWSER_ORIGIN:-${ERWEB_PUBLIC_BASE_URL:-}}
+        robots=crawl/robots-preview.txt
+        if [ "${web_origin%/}" = "$(cat crawl/origin.txt)" ]; then robots=crawl/robots.txt; fi
+        sha256sum "$robots" crawl/sitemap.xml
     ')"
 live_assets=""
 if [[ "${LIVE_BROWSER:-false}" == true ]]; then
@@ -90,6 +95,8 @@ kubectl -n "$CI_NAMESPACE" run "smoke-${GITHUB_RUN_ID:-local}" --rm -i --restart
 	      reference/legal-privacy.html) path=/legal/privacy ;;
 	      reference/legal-terms.html) path=/legal/terms ;;
 	      reference/legal-refunds.html) path=/legal/refunds ;;
+	      crawl/robots.txt|crawl/robots-preview.txt) path=/robots.txt ;;
+	      crawl/sitemap.xml) path=/sitemap.xml ;;
 	      *) exit 1 ;;
 	    esac
 	    digest=${checksum%% *}
