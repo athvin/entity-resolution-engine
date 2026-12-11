@@ -3,6 +3,7 @@ use std::time::Duration;
 use er_ai::anthropic::{
     API_VERSION, CallError, Client, Config, Effort, FALLBACK_BETA, JsonRequest, Reply, Usage,
 };
+use er_ai::streaming::ChatRequest;
 use serde_json::json;
 
 use crate::mock::{answered, serve};
@@ -78,6 +79,45 @@ async fn verifying_access_calls_only_the_selected_model() {
             "model": "claude-opus-5-5",
             "max_tokens": 1,
             "messages": [{"role": "user", "content": "ping"}],
+        })
+    );
+}
+
+#[tokio::test]
+async fn streams_the_existing_messages_dialect() {
+    let mock = serve(vec![(
+        200,
+        vec![("content-type", "text/event-stream".into())],
+        "event: message_stop\r\ndata: {\"type\":\"message_stop\"}\r\n\r\n".into(),
+    )])
+    .await;
+    let client = Client::new(config(&mock.base_url, "fixture-model")).unwrap();
+    let mut stream = client
+        .stream(&ChatRequest {
+            system: "fixture prompt",
+            messages: &[json!({"role":"user","content":"hello"})],
+            tools: &[],
+            max_tokens: 1500,
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        stream.next_event().await.unwrap(),
+        Some(json!({"type":"message_stop"}))
+    );
+    assert!(stream.next_event().await.unwrap().is_none());
+    let requests = mock.seen.lock().unwrap();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].header("accept"), Some("text/event-stream"));
+    assert_eq!(
+        requests[0].body,
+        json!({
+            "model": "fixture-model",
+            "stream": true,
+            "system": "fixture prompt",
+            "messages": [{"role":"user","content":"hello"}],
+            "tools": [],
+            "max_tokens": 1500
         })
     );
 }

@@ -30,7 +30,7 @@ statements is read or written only through the engine's own stage SQL, not
 through a typed query function.
 
 <!-- BEGIN GENERATED: entities-index -->
-**94 entities, 498 declared statements.**
+**95 entities, 499 declared statements.**
 
 | Entity | Relation | Store | Key | Natural key | History |
 |---|---|---|---|---|---|
@@ -64,6 +64,7 @@ through a typed query function.
 | `orgs_registry` | `erweb.orgs_registry` | postgres | `org` | — | — |
 | `password_resets` | `erweb.password_resets` | postgres | `id` | — | — |
 | `sessions` | `erweb.sessions` | postgres | `id` | — | — |
+| `usage_events` | `erweb.usage_events` | postgres | `id` | — | — |
 | `user_onboarding` | `erweb.user_onboarding` | postgres | `user_id, org, tour_kind` | — | — |
 | `users` | `erweb.users` | postgres | `id` | — | — |
 | `fixup` | `fixups` | postgres | `id` | `name` | — |
@@ -163,6 +164,7 @@ Declared statements per entity and operation:
 | `orgs_registry` | 2 | 7 | 1 | 0 |
 | `password_resets` | 1 | 1 | 1 | 0 |
 | `sessions` | 1 | 2 | 2 | 2 |
+| `usage_events` | 0 | 1 | 0 | 0 |
 | `user_onboarding` | 2 | 0 | 0 | 0 |
 | `users` | 3 | 4 | 2 | 0 |
 | `fixup` | 1 | 1 | 0 | 0 |

@@ -24,7 +24,10 @@ use aws_sdk_bedrockruntime::config::http::HttpResponse;
 use aws_sdk_bedrockruntime::error::{ProvideErrorMetadata as _, SdkError};
 use aws_sdk_bedrockruntime::operation::invoke_model::InvokeModelError;
 use aws_sdk_bedrockruntime::primitives::Blob;
+use aws_sdk_bedrockruntime::primitives::event_stream::EventReceiver;
+use aws_sdk_bedrockruntime::types::{ResponseStream, error::ResponseStreamError};
 use er_ai::anthropic::{Attempt, Dialect, SendFuture, Transport};
+use er_ai::streaming::{EventReader, NextEvent, StartStream, StreamError, decode_event};
 
 /// The model when `ER_AI_BEDROCK_MODEL` is unset: the US cross-region
 /// inference profile for Claude Opus 5.5. A cross-region profile is the only
@@ -168,6 +171,47 @@ impl Transport for Bedrock {
     fn send<'a>(&'a self, body: &'a [u8], _betas: &'a [&'static str]) -> SendFuture<'a> {
         // A Bedrock body already carries its betas (`anthropic_beta`).
         Box::pin(self.invoke(body))
+    }
+
+    fn start_stream<'a>(&'a self, body: &'a [u8]) -> StartStream<'a> {
+        Box::pin(async move {
+            let response = self
+                .client()
+                .await
+                .invoke_model_with_response_stream()
+                .model_id(&self.model)
+                .content_type("application/json")
+                .accept("application/json")
+                .body(Blob::new(body.to_vec()))
+                .send()
+                .await
+                .map_err(|error| {
+                    if let Some(response) = error.raw_response() {
+                        StreamError::Refused(response.status().as_u16())
+                    } else {
+                        StreamError::transport(error)
+                    }
+                })?;
+            Ok(Box::new(BedrockEvents(response.body)) as Box<dyn EventReader>)
+        })
+    }
+}
+
+struct BedrockEvents(EventReceiver<ResponseStream, ResponseStreamError>);
+
+impl EventReader for BedrockEvents {
+    fn next_event(&mut self) -> NextEvent<'_> {
+        Box::pin(async {
+            while let Some(event) = self.0.recv().await.map_err(StreamError::transport)? {
+                if let ResponseStream::Chunk(chunk) = event {
+                    let bytes = chunk
+                        .bytes
+                        .ok_or(StreamError::Protocol("missing payload"))?;
+                    return decode_event(bytes.as_ref()).map(Some);
+                }
+            }
+            Ok(None)
+        })
     }
 }
 

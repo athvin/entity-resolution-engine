@@ -166,6 +166,7 @@ unicode-normalization = "0.1.26"
 workspace = true
 
 [dev-dependencies]
+aws-smithy-eventstream = { version = "=0.61.6", default-features = false }
 er-entity-gen = { path = "../er-entity-gen" }
 er-entity-spec = { path = "../er-entity-spec" }
 er-obs = { path = "../er-obs", features = ["test-support"] }

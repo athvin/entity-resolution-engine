@@ -1870,6 +1870,56 @@ WHERE s.id = due.id
         }
     }
 }
+pub mod usage_events {
+
+    pub mod read {
+        //! @generated query functions for this entity + operation.
+        /// Read each historical usage total for the authorized workspace and time window.
+        #[derive(Debug, Clone, PartialEq, ::serde::Serialize)]
+        pub struct ForWorkspaceRow {
+            pub kind: String,
+            pub unit: String,
+            pub units: Option<f64>,
+            pub events: Option<i64>,
+        }
+
+        pub async fn for_workspace(
+            client: &impl ::tokio_postgres::GenericClient,
+            org: &str,
+            since: ::chrono::DateTime<::chrono::Utc>,
+        ) -> ::std::result::Result<Vec<ForWorkspaceRow>, ::tokio_postgres::Error> {
+            const SQL: &str = "SELECT kind, unit, sum(units) AS units, count(*) AS events
+FROM erweb.usage_events
+WHERE org = $1 AND at >= $2
+GROUP BY kind, unit
+";
+            let __span = ::er_span::sql_span(
+                ::er_span::Store::Control,
+                "usage_events",
+                "read",
+                "for_workspace",
+                "usage_events",
+                SQL,
+            );
+            let __result = ::er_span::instrument(&__span, client.query(SQL, &[&org, &since])).await;
+            let __entered = __span.enter();
+            let rows = ::er_span::check(&__span, __result)?;
+            ::er_span::rows(&__span, rows.len() as u64);
+            let decoded = rows
+                .iter()
+                .map(|row| {
+                    Ok(ForWorkspaceRow {
+                        kind: row.try_get("kind")?,
+                        unit: row.try_get("unit")?,
+                        units: row.try_get("units")?,
+                        events: row.try_get("events")?,
+                    })
+                })
+                .collect();
+            ::er_span::check(&__span, decoded)
+        }
+    }
+}
 pub mod user_onboarding {
 
     pub mod create {

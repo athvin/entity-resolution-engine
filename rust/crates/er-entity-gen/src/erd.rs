@@ -267,6 +267,7 @@ pub fn validate_erweb_projection(catalog: &Catalog, snapshot: &str) -> Result<()
                 // The web query catalog uses i64 for integral parameters. SQL
                 // casts to the existing int4 column when writing a tour version.
                 "integer" => ColumnType::Bigint,
+                "double precision" => ColumnType::Double,
                 "boolean" => ColumnType::Boolean,
                 "timestamp with time zone" => ColumnType::Timestamp,
                 "jsonb" => ColumnType::Json,

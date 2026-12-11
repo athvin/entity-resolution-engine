@@ -21,7 +21,10 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use aws_sdk_bedrockruntime::config::{Credentials, Region, retry::RetryConfig};
+use aws_sdk_bedrockruntime::primitives::event_stream::{Header, HeaderValue, Message};
+use base64::Engine as _;
 use er_ai::anthropic::{CallError, Client, Config, Effort, JsonRequest, Reply, Usage};
+use er_ai::streaming::{ChatRequest, RoundBuilder, RoundUpdate};
 use er_server::ai_review::{self, Deployment};
 use er_server::bedrock::Bedrock;
 use serde_json::json;
@@ -51,6 +54,7 @@ impl Seen {
 
 /// One canned answer: `(status, the error type header when an error, body)`.
 type Canned = (u16, Option<&'static str>, String);
+type CannedBody = (u16, Option<&'static str>, &'static str, Vec<u8>);
 
 struct Mock {
     base_url: String,
@@ -65,19 +69,29 @@ impl Mock {
 
 /// Serve `responses` in order, one per connection.
 async fn serve(responses: Vec<Canned>) -> Mock {
+    serve_bodies(
+        responses
+            .into_iter()
+            .map(|(status, error, body)| (status, error, "application/json", body.into_bytes()))
+            .collect(),
+    )
+    .await
+}
+
+async fn serve_bodies(responses: Vec<CannedBody>) -> Mock {
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
     let addr = listener.local_addr().expect("addr");
     let seen = Arc::new(Mutex::new(Vec::new()));
     let log = Arc::clone(&seen);
     tokio::spawn(async move {
-        for (status, error_type, body) in responses {
+        for (status, error_type, content_type, body) in responses {
             let Ok((mut socket, _)) = listener.accept().await else {
                 return;
             };
             let request = read_request(&mut socket).await;
             log.lock().expect("lock").push(request);
             let mut head = format!(
-                "HTTP/1.1 {status} X\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n",
+                "HTTP/1.1 {status} X\r\ncontent-type: {content_type}\r\ncontent-length: {}\r\nconnection: close\r\n",
                 body.len()
             );
             if let Some(kind) = error_type {
@@ -88,7 +102,7 @@ async fn serve(responses: Vec<Canned>) -> Mock {
             }
             head.push_str("\r\n");
             let _ = socket.write_all(head.as_bytes()).await;
-            let _ = socket.write_all(body.as_bytes()).await;
+            let _ = socket.write_all(&body).await;
             let _ = socket.shutdown().await;
         }
     });
@@ -300,6 +314,82 @@ async fn verifying_access_uses_the_signed_inference_profile() {
             "messages": [{"role": "user", "content": "ping"}]
         })
     );
+}
+
+#[tokio::test]
+async fn a_signed_bedrock_stream_yields_claude_events() {
+    let mut body = Vec::new();
+    for event in [
+        json!({"type":"message_start","message":{"model":"claude","usage":{"input_tokens":11}}}),
+        json!({"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}),
+        json!({"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"fixture response"}}),
+        json!({"type":"content_block_stop","index":0}),
+        json!({"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":3}}),
+        json!({"type":"message_stop"}),
+    ] {
+        let payload =
+            json!({"bytes":base64::engine::general_purpose::STANDARD.encode(event.to_string())});
+        let message = Message::new(payload.to_string().into_bytes())
+            .add_header(Header::new(
+                ":message-type",
+                HeaderValue::String("event".into()),
+            ))
+            .add_header(Header::new(
+                ":event-type",
+                HeaderValue::String("chunk".into()),
+            ))
+            .add_header(Header::new(
+                ":content-type",
+                HeaderValue::String("application/json".into()),
+            ));
+        aws_smithy_eventstream::frame::write_message_to(&message, &mut body).unwrap();
+    }
+    let mock = serve_bodies(vec![(
+        200,
+        None,
+        "application/vnd.amazon.eventstream",
+        body,
+    )])
+    .await;
+    let client = client(&mock);
+    let mut stream = client
+        .stream(&ChatRequest {
+            system: "fixture prompt",
+            messages: &[json!({"role":"user","content":"hello"})],
+            tools: &[],
+            max_tokens: 1500,
+        })
+        .await
+        .unwrap();
+    let mut round = RoundBuilder::default();
+    let mut response = String::new();
+    while let Some(event) = stream.next_event().await.unwrap() {
+        if let RoundUpdate::Text(text) = round.push(&event).unwrap() {
+            response.push_str(&text);
+        }
+    }
+    assert_eq!(response, "fixture response");
+    assert_eq!(
+        round.finish().unwrap().usage,
+        Usage {
+            input_tokens: 11,
+            output_tokens: 3
+        }
+    );
+    let requests = mock.seen();
+    assert_eq!(
+        requests[0].request_line,
+        format!("POST /model/{PROFILE}/invoke-with-response-stream HTTP/1.1")
+    );
+    assert!(
+        requests[0]
+            .header("authorization")
+            .unwrap()
+            .starts_with("AWS4-HMAC-SHA256 Credential=AKIDFIXTURE/")
+    );
+    assert_eq!(requests[0].body["anthropic_version"], "bedrock-2023-05-31");
+    assert!(requests[0].body.get("model").is_none());
+    assert_eq!(requests[0].header("x-api-key"), None);
 }
 
 #[tokio::test]
