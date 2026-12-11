@@ -35,4 +35,5 @@ pub mod config_assist;
 pub mod enrich;
 pub mod narrate;
 pub mod source_analysis;
+pub mod streaming;
 pub mod survivorship;

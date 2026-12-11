@@ -40,6 +40,8 @@ use std::time::Duration;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use crate::streaming::{ChatRequest, EventReader, MessagesEvents, StartStream, StreamError};
+
 /// The API version every Messages request names.
 pub const API_VERSION: &str = "2026-10-21";
 
@@ -289,6 +291,11 @@ pub trait Transport: Send + Sync + std::fmt::Debug {
     /// Messages transport sends them as `anthropic-beta`; a Bedrock body
     /// already carries them, in `anthropic_beta`.
     fn send<'a>(&'a self, body: &'a [u8], betas: &'a [&'static str]) -> SendFuture<'a>;
+
+    /// Open a streamed conversation turn. The reader yields one complete provider event at a time.
+    fn start_stream<'a>(&'a self, _body: &'a [u8]) -> StartStream<'a> {
+        Box::pin(async { Err(StreamError::Unsupported) })
+    }
 }
 
 #[derive(Deserialize)]
@@ -350,14 +357,17 @@ impl std::fmt::Debug for MessagesTransport {
 impl MessagesTransport {
     const PROVIDER: &'static str = "the Messages API";
 
-    async fn attempt(&self, body: &[u8], betas: &[&'static str]) -> Attempt {
-        let mut builder = self
-            .http
+    fn request(&self, body: Vec<u8>) -> reqwest::RequestBuilder {
+        self.http
             .post(&self.url)
             .header("x-api-key", &self.api_key)
             .header("anthropic-version", API_VERSION)
             .header(reqwest::header::CONTENT_TYPE, "application/json")
-            .body(body.to_vec());
+            .body(body)
+    }
+
+    async fn attempt(&self, body: &[u8], betas: &[&'static str]) -> Attempt {
+        let mut builder = self.request(body.to_vec());
         if !betas.is_empty() {
             builder = builder.header("anthropic-beta", betas.join(","));
         }
@@ -400,6 +410,21 @@ impl Transport for MessagesTransport {
 
     fn send<'a>(&'a self, body: &'a [u8], betas: &'a [&'static str]) -> SendFuture<'a> {
         Box::pin(self.attempt(body, betas))
+    }
+
+    fn start_stream<'a>(&'a self, body: &'a [u8]) -> StartStream<'a> {
+        Box::pin(async move {
+            let response = self
+                .request(body.to_vec())
+                .header(reqwest::header::ACCEPT, "text/event-stream")
+                .send()
+                .await
+                .map_err(StreamError::transport)?;
+            if !response.status().is_success() {
+                return Err(StreamError::Refused(response.status().as_u16()));
+            }
+            Ok(Box::new(MessagesEvents::new(response)) as Box<dyn EventReader>)
+        })
     }
 }
 
@@ -447,6 +472,41 @@ impl Client {
     /// The provider's name, as errors say it.
     pub fn provider(&self) -> &'static str {
         self.transport.provider()
+    }
+
+    /// Open a conversation turn without structured output or provider-side fallback.
+    pub async fn stream(
+        &self,
+        request: &ChatRequest<'_>,
+    ) -> Result<Box<dyn EventReader>, StreamError> {
+        let mut body = json!({
+            "system": request.system,
+            "messages": request.messages,
+            "tools": request.tools,
+            "max_tokens": request.max_tokens,
+        });
+        match self.transport.dialect() {
+            Dialect::Messages => {
+                body["model"] = json!(self.config.model);
+                body["stream"] = json!(true);
+            }
+            Dialect::Bedrock => {
+                body["anthropic_version"] = json!(BEDROCK_VERSION);
+            }
+        }
+        let bytes = serde_json::to_vec(&body).map_err(StreamError::Decode)?;
+        let mut attempt = 0;
+        loop {
+            match self.transport.start_stream(&bytes).await {
+                Err(StreamError::Refused(status))
+                    if retryable(status) && attempt < self.config.max_retries =>
+                {
+                    tokio::time::sleep(self.config.initial_backoff * 2u32.pow(attempt)).await;
+                    attempt += 1;
+                }
+                result => return result,
+            }
+        }
     }
 
     /// The betas the request opts into. None on Bedrock: the one beta this
