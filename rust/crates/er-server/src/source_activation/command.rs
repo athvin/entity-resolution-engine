@@ -10,6 +10,7 @@ use std::path::Path;
 use tokio_postgres::Client;
 
 use super::sample::{Sample, receive};
+use crate::web_mutation_audit::ImpersonatedMutation;
 use crate::{AppState, Principal, delivery, detail_err, pg, pg_err, publication};
 
 fn invalid(message: &str) -> Response {
@@ -53,18 +54,27 @@ pub(crate) async fn inspect(
     status(&client, &org.id, &ds.id, &id).await
 }
 
+pub(crate) struct BrowserRequest<'a> {
+    pub(crate) receipt_owner: Option<String>,
+    pub(crate) audit: Option<&'a ImpersonatedMutation>,
+}
+
 pub(crate) async fn submit(
     principal: Principal,
     state: AppState,
     org: String,
     ds: String,
     key: String,
-    receipt_owner: Option<String>,
+    browser: Option<BrowserRequest<'_>>,
     parts: Multipart,
 ) -> Result<(receipts::read::ByIdRow, bool), Box<Response>> {
     let request = RequestScope {
-        owner: receipt_owner.as_deref().unwrap_or(&principal.actor),
+        owner: browser
+            .as_ref()
+            .and_then(|browser| browser.receipt_owner.as_deref())
+            .unwrap_or(&principal.actor),
         key_hash: pg::hash_secret(&key),
+        audit: browser.as_ref().and_then(|browser| browser.audit),
     };
     let mut client = crate::connect_pg(
         state
@@ -136,6 +146,7 @@ fn check_active(org: &pg::OrgDetail, dataset: &pg::DatasetDetail) -> Result<(), 
 struct RequestScope<'a> {
     owner: &'a str,
     key_hash: String,
+    audit: Option<&'a ImpersonatedMutation>,
 }
 
 async fn accept(
@@ -173,6 +184,10 @@ async fn accept(
             )));
         }
         let response = status(tx.client(), &org.id, &dataset.id, &first.id).await?;
+        if let Some(audit) = request.audit {
+            audit.record(&tx).await.map_err(pg_err)?;
+            tx.commit().await.map_err(pg_err)?;
+        }
         return Ok((response, true));
     }
     check_active(&org, &dataset)?;
@@ -358,6 +373,9 @@ async fn accept(
     .await
     .map_err(pg_err)?;
     let response = status(tx.client(), &org.id, &dataset.id, &id).await?;
+    if let Some(audit) = request.audit {
+        audit.record(&tx).await.map_err(pg_err)?;
+    }
     tx.commit().await.map_err(pg_err)?;
     if let Err(error) = super::project_active(client, &dataset.id, &id).await {
         tracing::warn!(er.dataset_id=%dataset.id,error=%error,"dispatcher will retry the shared configuration refresh");

@@ -8,7 +8,7 @@ use er_config::{SourceSpec, config_hash, load_config_str};
 use thiserror::Error;
 use yaml_edit::{Document, YamlFile};
 
-use super::{AppState, Principal, SourceDraftIn, pg};
+use super::{AppState, Principal, SourceDraftIn, pg, web_mutation_audit::ImpersonatedMutation};
 
 pub(super) enum Rejection {
     Invalid(String),
@@ -88,6 +88,7 @@ pub(super) async fn persist(
     org: &str,
     ds: &str,
     body: &SourceDraftIn,
+    audit: Option<&ImpersonatedMutation>,
 ) -> Result<(StatusCode, i64, String), Rejection> {
     let dsn = state.dsn.as_deref().ok_or(Rejection::RegistryUnavailable)?;
     let mut client = super::connect_pg(dsn).await?;
@@ -96,6 +97,9 @@ pub(super) async fn persist(
     pg::set_actor(&client, &principal.actor).await?;
     let tx = client.transaction().await?;
     let result = persist_in_transaction(&tx, principal, &org_row.id, &dataset.id, body).await?;
+    if let Some(audit) = audit {
+        audit.record(&tx).await?;
+    }
     tx.commit().await?;
     Ok(result)
 }

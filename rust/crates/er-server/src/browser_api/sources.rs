@@ -11,12 +11,16 @@ use axum::{
 };
 use serde_json::json;
 
-use super::{Workspace, browser_read, dataset_principal, identity, not_found, require_same_origin};
+use super::{
+    Workspace, browser_read, dataset_access, dataset_principal, identity, not_found,
+    require_same_origin,
+};
 use crate::{
     AppState, ImportsRecentQuery, RequiredIdempotencyKey, ReviewedUpload, Role, SourceAnalysisIn,
     SourceDraftIn, SourceMappingIn, UploadImportQuery,
     web_session::{self, Refusal},
 };
+use crate::{source_activation::command::BrowserRequest, web_mutation_audit::ImpersonatedMutation};
 
 pub(super) fn routes(max_import_bytes: usize) -> Router<AppState> {
     let capped_upload = post(upload).layer(DefaultBodyLimit::max(max_import_bytes));
@@ -173,62 +177,95 @@ async fn write_response(response: Response) -> Result<Response, Refusal> {
     Err(Refusal(status, code, message))
 }
 
+async fn audited_response(
+    response: Response,
+    audit: Option<&ImpersonatedMutation>,
+) -> Result<Response, Refusal> {
+    let response = write_response(response).await?;
+    if audit.is_some() {
+        ImpersonatedMutation::log_success();
+    }
+    Ok(response)
+}
+
+async fn audited_proposal(
+    state: &AppState,
+    response: Response,
+    audit: Option<&ImpersonatedMutation>,
+) -> Result<Response, Refusal> {
+    if response.status().is_success()
+        && let Some(audit) = audit
+    {
+        let client = web_session::store(state).await?;
+        audit.record(&*client).await?;
+    }
+    audited_response(response, audit).await
+}
+
 async fn mapping(
-    state: State<AppState>,
+    State(state): State<AppState>,
     Extension(web): Extension<Workspace>,
     path: Path<(String, String)>,
     headers: HeaderMap,
     body: Result<Json<SourceMappingIn>, JsonRejection>,
 ) -> Result<Response, Refusal> {
     require_same_origin(&web, &headers)?;
-    let principal = dataset_principal(&state, &path, &headers).await?;
+    let (actor, principal) = dataset_access(&state, &path, &headers).await?;
     let body = json_body(body, "send only the source column names")?;
-    write_response(
-        crate::propose_source_mapping(principal, state, path, body)
-            .await
-            .into_response(),
-    )
-    .await
+    let (org, ds) = &*path;
+    let audit =
+        ImpersonatedMutation::for_dataset_post(&actor.actor, org, ds, "/source-mapping", &headers);
+    let response = crate::propose_source_mapping(principal, State(state.clone()), path, body)
+        .await
+        .into_response();
+    audited_proposal(&state, response, audit.as_ref()).await
 }
 
 async fn draft(
-    state: State<AppState>,
+    State(state): State<AppState>,
     Extension(web): Extension<Workspace>,
     path: Path<(String, String)>,
     headers: HeaderMap,
     body: Result<Json<SourceDraftIn>, JsonRejection>,
 ) -> Result<Response, Refusal> {
     require_same_origin(&web, &headers)?;
-    let principal = dataset_principal(&state, &path, &headers).await?;
-    let body = json_body(body, "send the reviewed source mapping")?;
-    write_response(
-        crate::save_source_draft(principal, state, path, body)
-            .await
-            .into_response(),
-    )
-    .await
+    let (actor, principal) = dataset_access(&state, &path, &headers).await?;
+    let Json(body) = json_body(body, "send the reviewed source mapping")?;
+    let Path((org, ds)) = path;
+    let audit =
+        ImpersonatedMutation::for_dataset_post(&actor.actor, &org, &ds, "/source-drafts", &headers);
+    let response =
+        crate::source_draft_response(principal, state, org, ds, body, audit.as_ref()).await;
+    audited_response(response, audit.as_ref()).await
 }
 
 async fn analysis(
-    state: State<AppState>,
+    State(state): State<AppState>,
     Extension(web): Extension<Workspace>,
     path: Path<(String, String)>,
     headers: HeaderMap,
     body: Result<Json<SourceAnalysisIn>, JsonRejection>,
 ) -> Result<Response, Refusal> {
     require_same_origin(&web, &headers)?;
-    let principal = dataset_principal(&state, &path, &headers).await?;
+    let (actor, principal) = dataset_access(&state, &path, &headers).await?;
     let body = json_body(
         body,
         "send a delivered source or a sample of column statistics",
     )?;
+    let (org, ds) = &*path;
+    let audit =
+        ImpersonatedMutation::for_dataset_post(&actor.actor, org, ds, "/source-analysis", &headers);
     // The model credential comes from the authorized workspace's Rust vault.
-    write_response(
-        crate::analyse_source(principal, state, path, HeaderMap::new(), body)
-            .await
-            .into_response(),
+    let response = crate::analyse_source(
+        principal,
+        State(state.clone()),
+        path,
+        HeaderMap::new(),
+        body,
     )
     .await
+    .into_response();
+    audited_proposal(&state, response, audit.as_ref()).await
 }
 
 async fn upload(
@@ -297,9 +334,19 @@ async fn activate(
             .first()
             .map(|key| crate::compose_actor(&format!("key:{}", key.key_id), user))
     };
-    write_response(
-        crate::source_activation_response(principal, state, org, ds, key, receipt_owner, body)
-            .await,
-    )
-    .await
+    let audit = ImpersonatedMutation::for_dataset_post(
+        &actor.actor,
+        &org,
+        &ds,
+        "/source-activations",
+        &headers,
+    );
+    let browser = BrowserRequest {
+        receipt_owner,
+        audit: audit.as_ref(),
+    };
+    let response =
+        crate::source_activation_response(principal, state, org, ds, key, Some(browser), body)
+            .await;
+    audited_response(response, audit.as_ref()).await
 }

@@ -101,6 +101,7 @@ mod web_invitations;
 mod web_members;
 mod web_merge;
 pub mod web_migrate;
+mod web_mutation_audit;
 mod web_password;
 mod web_session;
 mod web_signup;
@@ -3009,10 +3010,21 @@ async fn save_source_draft(
     Path((org, ds)): Path<(String, String)>,
     Json(body): Json<SourceDraftIn>,
 ) -> impl IntoResponse {
+    source_draft_response(principal, state, org, ds, body, None).await
+}
+
+async fn source_draft_response(
+    principal: Principal,
+    state: AppState,
+    org: String,
+    ds: String,
+    body: SourceDraftIn,
+    audit: Option<&web_mutation_audit::ImpersonatedMutation>,
+) -> axum::response::Response {
     if let Err(e) = guard(&principal, &org, Role::Admin) {
         return e.into_response();
     }
-    match source_draft::persist(&principal, &state, &org, &ds, &body).await {
+    match source_draft::persist(&principal, &state, &org, &ds, &body, audit).await {
         Ok((status, version, config_hash)) => (
             status,
             Json(ConfigDraftCreated {
@@ -3152,7 +3164,7 @@ async fn source_activation_response(
     org: String,
     ds: String,
     key: RequiredIdempotencyKey,
-    receipt_owner: Option<String>,
+    browser: Option<source_activation::command::BrowserRequest<'_>>,
     upload: ReviewedUpload<SourceDraftIn>,
 ) -> axum::response::Response {
     match source_activation::command::submit(
@@ -3161,7 +3173,7 @@ async fn source_activation_response(
         org,
         ds,
         key.0,
-        receipt_owner,
+        browser,
         upload.parts,
     )
     .await
