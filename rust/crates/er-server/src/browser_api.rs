@@ -455,16 +455,25 @@ async fn datasets(
 
 async fn dataset_principal(
     state: &AppState,
-    (org, ds): &(String, String),
+    path: &(String, String),
     headers: &HeaderMap,
 ) -> Result<Principal, Refusal> {
-    let principal = identity(state, headers)
-        .await?
-        .tenant_principal(org, headers)?;
+    dataset_access(state, path, headers)
+        .await
+        .map(|(_, principal)| principal)
+}
+
+async fn dataset_access(
+    state: &AppState,
+    (org, ds): &(String, String),
+    headers: &HeaderMap,
+) -> Result<(BrowserIdentity, Principal), Refusal> {
+    let identity = identity(state, headers).await?;
+    let principal = identity.tenant_principal(org, headers)?;
     if !crate::valid_org_name(ds) {
         return Err(not_found());
     }
-    Ok(principal)
+    Ok((identity, principal))
 }
 
 async fn metrics(
