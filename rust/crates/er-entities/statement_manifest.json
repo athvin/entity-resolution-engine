@@ -8719,10 +8719,15 @@
       "entity": "job",
       "operation": "read",
       "store": "public",
-      "sql": "SELECT\n  id,\n  org_id,\n  dataset_id,\n  kind,\n  params,\n  state,\n  priority,\n  idempotency_key,\n  run_id,\n  attempt,\n  max_attempts,\n  error_class,\n  error_detail,\n  not_before,\n  created_by,\n  schedule_id,\n  resource_class,\n  trace_context,\n  structural_fingerprint,\n  policy_hash,\n  image_digest,\n  clear_number,\n  owner_epoch,\n  created_at,\n  updated_at,\n  started_at,\n  finished_at\nFROM public.jobs\n-- The `::text` casts let Postgres infer the optional-filter params' type (an\n-- `$x IS NULL` use alone is ambiguous to its planner; DuckDB infers it, Postgres\n-- does not). Casts are planned by DataFusion unchanged.\nWHERE ($1::text IS NULL OR org_id = $1)\n  AND ($2::text IS NULL OR state = $2)\nORDER BY id DESC\nLIMIT $3\n",
+      "sql": "SELECT\n  id,\n  org_id,\n  dataset_id,\n  kind,\n  params,\n  state,\n  priority,\n  idempotency_key,\n  run_id,\n  attempt,\n  max_attempts,\n  error_class,\n  error_detail,\n  not_before,\n  created_by,\n  schedule_id,\n  resource_class,\n  trace_context,\n  structural_fingerprint,\n  policy_hash,\n  image_digest,\n  clear_number,\n  owner_epoch,\n  created_at,\n  updated_at,\n  started_at,\n  finished_at\nFROM public.jobs\n-- The `::text` casts let Postgres infer the optional-filter params' type (an\n-- `$x IS NULL` use alone is ambiguous to its planner; DuckDB infers it, Postgres\n-- does not). Casts are planned by DataFusion unchanged.\nWHERE ($1::text IS NULL OR org_id = $1)\n  AND ($2::text IS NULL OR dataset_id = $2)\n  AND ($3::text IS NULL OR state = $3)\nORDER BY id DESC\nLIMIT $4\n",
       "params": [
         {
           "name": "org_id",
+          "type": "varchar",
+          "nullable": true
+        },
+        {
+          "name": "dataset_id",
           "type": "varchar",
           "nullable": true
         },
