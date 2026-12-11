@@ -84,7 +84,7 @@ async fn submit(
     body: Result<Json<BrowserJob>, JsonRejection>,
 ) -> Result<Response, Refusal> {
     require_same_origin(&web, &headers)?;
-    let principal = dataset_principal(&state, &path, &headers).await?;
+    let (actor, principal) = dataset_access(&state, &path, &headers).await?;
     if let Err(error) = crate::guard(&principal, &path.0.0, Role::Steward) {
         return browser_read(error.into_response());
     }
@@ -108,7 +108,8 @@ async fn submit(
         params: body.params,
     };
     let Path((org, ds)) = path;
-    operation_response(
+    let audit = ImpersonatedMutation::for_dataset_post(&actor.actor, &org, &ds, "/jobs", &headers);
+    let response = operation_response(
         crate::create_job_with_key(
             principal,
             state,
@@ -116,10 +117,15 @@ async fn submit(
             ds,
             job,
             Some(format!("ui:{}", body.intent)),
+            audit.as_ref(),
         )
         .await,
     )
-    .await
+    .await?;
+    if audit.is_some() {
+        ImpersonatedMutation::log_success();
+    }
+    Ok(response)
 }
 
 async fn list(
@@ -228,13 +234,30 @@ async fn cancel(
 ) -> Result<Response, Refusal> {
     require_same_origin(&web, &headers)?;
     let dataset = (org, ds);
-    let principal = dataset_principal(&state, &dataset, &headers).await?;
-    operation_response(
-        crate::cancel_job(principal, state, Path((dataset.0, dataset.1, job_id)))
-            .await
-            .into_response(),
+    let (actor, principal) = dataset_access(&state, &dataset, &headers).await?;
+    let audit = ImpersonatedMutation::for_dataset_post(
+        &actor.actor,
+        &dataset.0,
+        &dataset.1,
+        &format!("/jobs/{job_id}/cancel"),
+        &headers,
+    );
+    let response = operation_response(
+        crate::cancel_job_with_audit(
+            principal,
+            state.0,
+            dataset.0,
+            dataset.1,
+            job_id,
+            audit.as_ref(),
+        )
+        .await,
     )
-    .await
+    .await?;
+    if audit.is_some() {
+        ImpersonatedMutation::log_success();
+    }
+    Ok(response)
 }
 
 async fn resume(
@@ -245,13 +268,30 @@ async fn resume(
 ) -> Result<Response, Refusal> {
     require_same_origin(&web, &headers)?;
     let dataset = (org, ds);
-    let principal = dataset_principal(&state, &dataset, &headers).await?;
-    operation_response(
-        crate::resume_job(principal, state, Path((dataset.0, dataset.1, job_id)))
-            .await
-            .into_response(),
+    let (actor, principal) = dataset_access(&state, &dataset, &headers).await?;
+    let audit = ImpersonatedMutation::for_dataset_post(
+        &actor.actor,
+        &dataset.0,
+        &dataset.1,
+        &format!("/jobs/{job_id}/resume"),
+        &headers,
+    );
+    let response = operation_response(
+        crate::resume_job_with_audit(
+            principal,
+            state.0,
+            dataset.0,
+            dataset.1,
+            job_id,
+            audit.as_ref(),
+        )
+        .await,
     )
-    .await
+    .await?;
+    if audit.is_some() {
+        ImpersonatedMutation::log_success();
+    }
+    Ok(response)
 }
 
 async fn history(

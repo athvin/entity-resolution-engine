@@ -1,16 +1,18 @@
 //! Browser entry points for the shared dataset registry and provisioning job.
 
 use axum::extract::{Extension, Path, State, rejection::JsonRejection};
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::{HeaderMap, Method, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::{Json, Router, routing::get, routing::post};
 use serde::{Deserialize, Deserializer};
 
 use super::{
-    Workspace, browser_read, dataset_principal, identity, operation_response, require_same_origin,
+    Workspace, browser_read, dataset_access, dataset_principal, identity, operation_response,
+    require_same_origin,
 };
+use crate::web_mutation_audit::ImpersonatedMutation;
 use crate::web_session::Refusal;
-use crate::{AppState, DatasetIn, DatasetPatch, Principal, Role};
+use crate::{AppState, DatasetIn, DatasetTransition, Principal, Role};
 
 const TOUR_SAMPLE: &str = "meridian-sample";
 
@@ -90,10 +92,8 @@ async fn create(
     body: Result<Json<Create>, JsonRejection>,
 ) -> Result<Response, Refusal> {
     require_same_origin(&web, &headers)?;
-    let principal = identity(&state, &headers)
-        .await?
-        .tenant_principal(&path, &headers)?;
-    let principal = require_admin(principal, &path)?;
+    let actor = identity(&state, &headers).await?;
+    let principal = require_admin(actor.tenant_principal(&path, &headers)?, &path)?;
     let invalid = "a name is required";
     let Json(input) = body.map_err(|_| validation(invalid))?;
     let name = input.name.trim();
@@ -134,8 +134,24 @@ async fn create(
         s3_ingest_prefix: None,
         sample: input.sample,
     };
-    operation_response(
-        crate::create_dataset_with_access(principal, state.0, path.0, shared, sample).await,
+    let audit = ImpersonatedMutation::for_workspace(
+        &actor.actor,
+        &path,
+        Method::POST,
+        format!("/v1/orgs/{}/datasets", path.0),
+        &headers,
+    );
+    audit_response(
+        crate::create_dataset_with_access(
+            principal,
+            state.0,
+            path.0,
+            shared,
+            sample,
+            audit.as_ref(),
+        )
+        .await,
+        audit.as_ref(),
     )
     .await
 }
@@ -153,14 +169,37 @@ async fn detail(
     )
 }
 
-pub(super) async fn dataset_writer(
+pub(super) async fn dataset_write(
     web: &Workspace,
     state: &AppState,
     path: &(String, String),
     headers: &HeaderMap,
-) -> Result<Principal, Refusal> {
+    method: Method,
+    suffix: &str,
+) -> Result<(Principal, Option<ImpersonatedMutation>), Refusal> {
     require_same_origin(web, headers)?;
-    require_admin(dataset_principal(state, path, headers).await?, &path.0)
+    let (actor, principal) = dataset_access(state, path, headers).await?;
+    let (org, ds) = path;
+    let principal = require_admin(principal, org)?;
+    let audit = ImpersonatedMutation::for_workspace(
+        &actor.actor,
+        org,
+        method,
+        format!("/v1/orgs/{org}/datasets/{ds}{suffix}"),
+        headers,
+    );
+    Ok((principal, audit))
+}
+
+async fn audit_response(
+    response: Response,
+    audit: Option<&ImpersonatedMutation>,
+) -> Result<Response, Refusal> {
+    let response = operation_response(response).await?;
+    if audit.is_some() {
+        ImpersonatedMutation::log_success();
+    }
+    Ok(response)
 }
 
 async fn rename(
@@ -170,16 +209,23 @@ async fn rename(
     headers: HeaderMap,
     body: Result<Json<Rename>, JsonRejection>,
 ) -> Result<Response, Refusal> {
-    let principal = dataset_writer(&web, &state, &path, &headers).await?;
+    let (principal, audit) =
+        dataset_write(&web, &state, &path, &headers, Method::PATCH, "").await?;
     let invalid = "display_name must be a label or null to clear it";
     let Json(input) = body.map_err(|_| validation(invalid))?;
-    let changes = DatasetPatch {
-        display_name: display_name(input.display_name, invalid)?,
-    };
-    operation_response(
-        crate::update_dataset(principal, state, path, Json(changes))
-            .await
-            .into_response(),
+    let label = display_name(input.display_name, invalid)?;
+    let Path((org, ds)) = path;
+    audit_response(
+        crate::rename_dataset(
+            &principal,
+            &state,
+            &org,
+            &ds,
+            label.as_deref(),
+            audit.as_ref(),
+        )
+        .await,
+        audit.as_ref(),
     )
     .await
 }
@@ -190,11 +236,20 @@ async fn suspend(
     path: Path<(String, String)>,
     headers: HeaderMap,
 ) -> Result<Response, Refusal> {
-    let principal = dataset_writer(&web, &state, &path, &headers).await?;
-    operation_response(
-        crate::suspend_dataset(principal, state, path)
-            .await
-            .into_response(),
+    let (principal, audit) =
+        dataset_write(&web, &state, &path, &headers, Method::POST, "/suspend").await?;
+    let Path((org, ds)) = path;
+    audit_response(
+        crate::transition_dataset(
+            &principal,
+            &state,
+            &org,
+            &ds,
+            DatasetTransition::Suspend,
+            audit.as_ref(),
+        )
+        .await,
+        audit.as_ref(),
     )
     .await
 }
@@ -205,11 +260,20 @@ async fn resume(
     path: Path<(String, String)>,
     headers: HeaderMap,
 ) -> Result<Response, Refusal> {
-    let principal = dataset_writer(&web, &state, &path, &headers).await?;
-    operation_response(
-        crate::resume_dataset(principal, state, path)
-            .await
-            .into_response(),
+    let (principal, audit) =
+        dataset_write(&web, &state, &path, &headers, Method::POST, "/resume").await?;
+    let Path((org, ds)) = path;
+    audit_response(
+        crate::transition_dataset(
+            &principal,
+            &state,
+            &org,
+            &ds,
+            DatasetTransition::Resume,
+            audit.as_ref(),
+        )
+        .await,
+        audit.as_ref(),
     )
     .await
 }
