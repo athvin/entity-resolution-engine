@@ -5277,10 +5277,12 @@ const server = http.createServer((req, res) => {
           // The group confidence the duplicates view reports for this same
           // group — one number, one projection, whichever surface asks.
           group_confidence: Math.floor((0.87 + (index % 3) * 0.04) * 100),
-          golden_given_name: row.given_name,
-          golden_family_name: row.family_name,
-          golden_email: row.email,
-          golden_phone_e164: row.phone_e164 ?? null,
+          given_name: row.given_name,
+          family_name: row.family_name,
+          email: row.email,
+          phone_e164: row.phone_e164 ?? null,
+          master_record_key: members[0],
+          member_confidences: {},
         };
       });
       if ((url.searchParams.get("format") ?? "json") === "json") {

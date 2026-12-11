@@ -20,6 +20,7 @@ export async function POST(
     const body: unknown = await request.json();
     const link = await forward(access, `/v1/orgs/${org}/datasets/${ds}/entity-links`, {
       method: "POST",
+      role: "steward",
       body,
     });
     return NextResponse.json(link, { status: 201 });

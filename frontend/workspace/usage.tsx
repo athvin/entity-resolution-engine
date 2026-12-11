@@ -5,10 +5,12 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { AppProviders } from "@/app/app-providers";
 import { Providers } from "@/app/providers";
 import { AppShell, type ShellProps } from "@/components/shell/app-shell";
+import { DatasetGuard } from "@/components/shell/dataset-guard";
 import { RecordUsageCard } from "@/components/settings/record-usage-card";
 import { SettingsNav } from "@/components/settings/settings-nav";
 import { bffFetch, BffRequestError } from "@/lib/api/client";
 import { workspaceApiPrefix } from "@/lib/api/workspace-prefix";
+import { memberFilterParam } from "@/lib/domain/group-filters";
 import { useDataset } from "@/lib/query/datasets";
 import { queryKeys } from "@/lib/query/keys";
 import { type SessionInfo } from "@/lib/query/hooks";
@@ -20,17 +22,29 @@ import "@/app/globals.css";
 type Context = SessionInfo & { tours: NonNullable<ShellProps["tours"]> };
 
 const loadSources = () => import("./sources");
+const loadDuplicates = () =>
+  import("@/components/duplicates/duplicates-content").then(({ DuplicatesContent }) => ({
+    default: DuplicatesContent,
+  }));
+const loadRecords = () =>
+  import("@/components/records/records-browser").then(({ RecordsBrowser }) => ({
+    default: RecordsBrowser,
+  }));
+const loadEntity = () =>
+  import("@/components/records/entity-view").then(({ EntityView }) => ({ default: EntityView }));
 const Sources = lazy(loadSources);
+const Duplicates = lazy(loadDuplicates);
+const Records = lazy(loadRecords);
+const Entity = lazy(loadEntity);
 
-function Workspace({
-  org,
-  ds,
-  newSource,
-}: {
-  org: string;
-  ds: string | undefined;
-  newSource: boolean;
-}) {
+type WorkspacePage =
+  | { kind: "usage" }
+  | { kind: "source"; ds: string; newSource: boolean }
+  | { kind: "duplicates"; ds: string; member: string }
+  | { kind: "records"; ds: string }
+  | { kind: "entity"; ds: string; entityId: string };
+
+function Workspace({ org, page }: { org: string; page: WorkspacePage }) {
   const client = useQueryClient();
   const context = useQuery({
     queryKey: [...queryKeys.org(org), "browser-context"],
@@ -43,12 +57,14 @@ function Workspace({
     },
   });
   // Each page consumes the same cache entries as the shell's initial reads.
-  useRecordUsage(org, ds === undefined);
+  useRecordUsage(org, page.kind === "usage");
+  const ds = page.kind === "usage" ? undefined : page.ds;
   const dataset = useDataset(org, ds ?? "", ds !== undefined);
-  useSources(org, ds ?? "", dataset.data?.state === "active");
+  useSources(org, ds ?? "", page.kind === "source" && dataset.data?.state === "active");
   useEffect(() => {
     if (context.error instanceof BffRequestError && context.error.status === 401) {
-      window.location.replace("/login?next=" + encodeURIComponent(window.location.pathname));
+      const { pathname, search } = window.location;
+      window.location.replace("/login?next=" + encodeURIComponent(pathname + search));
     }
   }, [context.error]);
   if (context.isPending) return <p role="status">Loading workspace…</p>;
@@ -68,33 +84,79 @@ function Workspace({
       impersonation={impersonating}
       tours={tours}
     >
-      {ds === undefined ? (
-        <div className="mx-auto flex w-full max-w-4xl min-w-0 flex-col gap-4">
-          <SettingsNav org={org} />
-          <RecordUsageCard org={org} />
-        </div>
-      ) : (
-        <Suspense fallback={<p role="status">Loading sources…</p>}>
-          <Sources org={org} ds={ds} newSource={newSource} />
-        </Suspense>
-      )}
+      <WorkspaceContent org={org} page={page} />
     </AppShell>
   );
 }
 
+function WorkspaceContent({ org, page }: { org: string; page: WorkspacePage }) {
+  if (page.kind === "usage") {
+    return (
+      <div className="mx-auto flex w-full max-w-4xl min-w-0 flex-col gap-4">
+        <SettingsNav org={org} />
+        <RecordUsageCard org={org} />
+      </div>
+    );
+  }
+  if (page.kind === "source") {
+    return (
+      <Suspense fallback={<p role="status">Loading sources…</p>}>
+        <Sources org={org} ds={page.ds} newSource={page.newSource} />
+      </Suspense>
+    );
+  }
+  return (
+    <DatasetGuard org={org} ds={page.ds}>
+      <Suspense fallback={<p role="status">Loading results…</p>}>
+        {page.kind === "duplicates" ? (
+          <Duplicates org={org} member={page.member} />
+        ) : page.kind === "entity" ? (
+          <Entity org={org} entityId={page.entityId} />
+        ) : (
+          <Records org={org} />
+        )}
+      </Suspense>
+    </DatasetGuard>
+  );
+}
+
+function workspacePage(section: string, route?: string, action?: string): WorkspacePage {
+  switch (route) {
+    case "sources": {
+      const newSource = action === "new";
+      document.title = (newSource ? "New source" : "Sources") + " · DupeZero";
+      void loadSources().catch(() => undefined);
+      return { kind: "source", ds: section, newSource };
+    }
+    case "duplicates": {
+      document.title = "Duplicates · DupeZero";
+      void loadDuplicates().catch(() => undefined);
+      const members = new URLSearchParams(window.location.search).getAll("member");
+      const member = memberFilterParam(members.length === 1 ? members[0] : members);
+      return { kind: "duplicates", ds: section, member };
+    }
+    case "records": {
+      if (action) {
+        document.title = "Entity · DupeZero";
+        void loadEntity().catch(() => undefined);
+        return { kind: "entity", ds: section, entityId: decodeURIComponent(action) };
+      }
+      document.title = "Records · DupeZero";
+      void loadRecords().catch(() => undefined);
+      return { kind: "records", ds: section };
+    }
+    default:
+      return { kind: "usage" };
+  }
+}
+
 const container = document.getElementById("app");
 const [, org, section, route, action] = window.location.pathname.split("/");
-const ds = route === "sources" ? section : undefined;
-const newSource = ds !== undefined && action === "new";
-if (ds !== undefined) {
-  document.title = (newSource ? "New source" : "Sources") + " · DupeZero";
-  void loadSources().catch(() => undefined);
-}
-if (container && org) {
+if (container && org && section) {
   createRoot(container).render(
     <Providers>
       <AppProviders>
-        <Workspace org={org} ds={ds} newSource={newSource} />
+        <Workspace org={org} page={workspacePage(section, route, action)} />
       </AppProviders>
     </Providers>,
   );

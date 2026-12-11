@@ -108,6 +108,9 @@ pub fn app(state: AppState, dir: &FilePath, config: BrowserConfig) -> std::io::R
         .route("/{org}/settings/usage", get(page))
         .route("/{org}/{ds}/sources", get(source_page))
         .route("/{org}/{ds}/sources/new", get(source_page))
+        .route("/{org}/{ds}/duplicates", get(result_page))
+        .route("/{org}/{ds}/records", get(result_page))
+        .route("/{org}/{ds}/records/{entity_id}", get(result_page))
         .merge(sign_in::routes(dir))
         .merge(segment_export::routes())
         .merge(staff::routes())
@@ -329,6 +332,28 @@ async fn source_page(
         return Err(not_found());
     }
     document(&state, &web, &org, &headers, uri.path(), uri.path()).await
+}
+
+#[derive(serde::Deserialize)]
+struct ResultPagePath {
+    org: String,
+    ds: String,
+}
+
+async fn result_page(
+    State(state): State<AppState>,
+    Extension(web): Extension<Workspace>,
+    Path(path): Path<ResultPagePath>,
+    OriginalUri(uri): OriginalUri,
+    headers: HeaderMap,
+) -> Result<Response, Refusal> {
+    if path.ds.len() > 64 || !crate::valid_org_name(&path.ds) {
+        return Err(not_found());
+    }
+    let next = uri
+        .path_and_query()
+        .map_or(uri.path(), |path| path.as_str());
+    document(&state, &web, &path.org, &headers, next, next).await
 }
 
 fn login(next: &str) -> Response {

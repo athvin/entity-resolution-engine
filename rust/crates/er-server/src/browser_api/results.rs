@@ -2,27 +2,64 @@
 
 use std::collections::HashMap;
 
-use axum::extract::{Path, Query, RawQuery, State};
-use axum::http::{HeaderMap, StatusCode};
+use axum::extract::{Extension, Path, Query, RawQuery, State, rejection::JsonRejection};
+use axum::http::{HeaderMap, Method, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use axum::{Router, routing::get};
+use axum::{
+    Json, Router,
+    routing::{delete, get, post},
+};
+use serde_json::json;
 
-use super::{browser_read, dataset_principal, operation_response};
+use super::segment_export::csv_field;
+use super::{
+    Workspace, browser_read, dataset_access, dataset_principal, identity, operation_response,
+    require_same_origin,
+};
+use crate::web_mutation_audit::ImpersonatedMutation;
 use crate::web_session::Refusal;
-use crate::{AppState, DuplicatesListQuery, GoldenRecordsListQuery, SnapshotQuery};
+use crate::{
+    AppState, DuplicatesListQuery, EntityLinkIn, GoldenRecordsListQuery, MatchPreviewQuery,
+    MatchScoresListQuery, MergePlansQuery, Role, SnapshotQuery, TagsIndexQuery,
+};
 
 pub(super) fn routes() -> Router<AppState> {
     Router::new()
+        .route("/api/orgs/{org}/tags", get(tags))
         .route("/api/orgs/{org}/datasets/{ds}/golden-records", get(golden))
         .route(
             "/api/orgs/{org}/datasets/{ds}/golden-records/{entity_id}",
             get(golden_detail),
         )
         .route("/api/orgs/{org}/datasets/{ds}/duplicates", get(duplicates))
+        .route(
+            "/api/orgs/{org}/datasets/{ds}/distributions",
+            get(distributions),
+        )
+        .route(
+            "/api/orgs/{org}/datasets/{ds}/match-scores",
+            get(match_scores),
+        )
+        .route(
+            "/api/orgs/{org}/datasets/{ds}/match-preview",
+            get(match_preview),
+        )
+        .route(
+            "/api/orgs/{org}/datasets/{ds}/merge-plans",
+            get(merge_plans),
+        )
         .route("/api/orgs/{org}/datasets/{ds}/records", get(records))
         .route(
             "/api/orgs/{org}/datasets/{ds}/entities/{entity_id}/links",
             get(links),
+        )
+        .route(
+            "/api/orgs/{org}/datasets/{ds}/entity-links",
+            post(create_link),
+        )
+        .route(
+            "/api/orgs/{org}/datasets/{ds}/entity-links/{link_id}",
+            delete(delete_link),
         )
 }
 
@@ -36,6 +73,26 @@ fn first_values(RawQuery(raw): RawQuery) -> HashMap<String, String> {
         result.entry(name).or_insert(value);
     }
     result
+}
+
+async fn tags(
+    State(state): State<AppState>,
+    Path(org): Path<String>,
+    headers: HeaderMap,
+    query: RawQuery,
+) -> Result<Response, Refusal> {
+    let principal = identity(&state, &headers)
+        .await?
+        .tenant_principal(&org, &headers)?;
+    let mut values = first_values(query);
+    let query = TagsIndexQuery {
+        subject_id: values.remove("subject_id"),
+        subject_type: values.remove("subject_type"),
+    };
+    match crate::tag_list(&principal, &state, &org, query).await {
+        Ok(list) => Ok(Json(list.tags).into_response()),
+        Err(response) => operation_response(*response).await,
+    }
 }
 
 async fn golden(
@@ -130,6 +187,155 @@ fn snapshot(query: RawQuery) -> Result<Option<i64>, Refusal> {
         })
 }
 
+async fn distributions(
+    state: State<AppState>,
+    path: Path<(String, String)>,
+    headers: HeaderMap,
+    query: RawQuery,
+) -> Result<Response, Refusal> {
+    let principal = dataset_principal(&state, &path, &headers).await?;
+    let query = SnapshotQuery {
+        snapshot: snapshot(query)?,
+    };
+    browser_read(
+        crate::distributions(principal, state, path, Query(query))
+            .await
+            .into_response(),
+    )
+}
+
+async fn match_scores(
+    state: State<AppState>,
+    path: Path<(String, String)>,
+    headers: HeaderMap,
+    query: RawQuery,
+) -> Result<Response, Refusal> {
+    let principal = dataset_principal(&state, &path, &headers).await?;
+    let mut values = first_values(query);
+    let query = MatchScoresListQuery {
+        band_high: values.remove("band_high"),
+        band_low: values.remove("band_low"),
+        cursor: values.remove("cursor"),
+        limit: values.remove("limit"),
+    };
+    operation_response(
+        crate::match_scores_list(principal, state, path, Query(query))
+            .await
+            .into_response(),
+    )
+    .await
+}
+
+async fn match_preview(
+    state: State<AppState>,
+    path: Path<(String, String)>,
+    headers: HeaderMap,
+    query: RawQuery,
+) -> Result<Response, Refusal> {
+    let principal = dataset_principal(&state, &path, &headers).await?;
+    let query = MatchPreviewQuery {
+        limit: first_values(query).remove("limit"),
+    };
+    operation_response(
+        crate::match_preview(principal, state, path, Query(query))
+            .await
+            .into_response(),
+    )
+    .await
+}
+
+async fn merge_plans(
+    state: State<AppState>,
+    path: Path<(String, String)>,
+    headers: HeaderMap,
+    query: RawQuery,
+) -> Result<Response, Refusal> {
+    let principal = dataset_principal(&state, &path, &headers).await?;
+    let Path((org, ds)) = path;
+    let mut values = first_values(query);
+    let policy = values
+        .remove("policy")
+        .unwrap_or_else(|| er_golden::DEFAULT_MASTER_ELECTION_POLICY.into());
+    if !er_golden::MASTER_ELECTION_POLICIES.contains(&policy.as_str()) {
+        return Err(Refusal(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "validation",
+            format!("unknown master-election policy {policy}").into(),
+        ));
+    }
+    let format = values.remove("format").unwrap_or_else(|| "csv".into());
+    if !matches!(format.as_str(), "csv" | "json") {
+        return Err(Refusal(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "validation",
+            "format must be csv or json".into(),
+        ));
+    }
+    let params = MergePlansQuery {
+        policy: None,
+        format: None,
+        since: values.remove("since").filter(|value| !value.is_empty()),
+        limit: None,
+    };
+    let items = match crate::load_merge_plans(&principal, &state, &org, &ds, &policy, &params).await
+    {
+        Ok(items) => items,
+        Err(response) => return operation_response(*response).await,
+    };
+    if format == "json" {
+        return Ok(Json(json!({ "items": items, "policy": policy })).into_response());
+    }
+    let mut stem = format!("pre-merge-{org}-{policy}");
+    stem.truncate(100);
+    let disposition = format!("attachment; filename=\"{stem}.csv\"");
+    Ok((
+        [
+            (header::CONTENT_TYPE, "text/csv; charset=utf-8".to_owned()),
+            (header::CONTENT_DISPOSITION, disposition),
+        ],
+        pre_merge_csv(&items),
+    )
+        .into_response())
+}
+
+fn pre_merge_csv(items: &[crate::read::MergePlan]) -> String {
+    let mut csv = String::from(
+        "entity_id,master_key,member_count,member_records,golden_given_name,\
+         golden_family_name,golden_email,golden_phone_e164\n",
+    );
+    for item in items {
+        let member_count = item
+            .member_count
+            .map(|count| count.to_string())
+            .unwrap_or_else(|| item.member_records.len().to_string());
+        let member_records = item.member_records.join(";");
+        let master_key = item
+            .master_key
+            .as_deref()
+            .or(item.master_record_key.as_deref())
+            .unwrap_or_default();
+        let fields: [&str; 8] = [
+            &item.entity_id,
+            master_key,
+            &member_count,
+            &member_records,
+            item.given_name.as_deref().unwrap_or_default(),
+            item.family_name.as_deref().unwrap_or_default(),
+            item.email.as_deref().unwrap_or_default(),
+            item.phone_e164.as_deref().unwrap_or_default(),
+        ];
+        csv.push_str(
+            &fields
+                .into_iter()
+                .map(csv_field)
+                .collect::<Vec<_>>()
+                .join(","),
+        );
+        csv.push('\n');
+    }
+    csv
+}
+
 async fn golden_detail(
     state: State<AppState>,
     Path((org, ds, entity_id)): Path<(String, String, String)>,
@@ -179,4 +385,100 @@ async fn links(
             .await
             .into_response(),
     )
+}
+
+async fn create_link(
+    State(state): State<AppState>,
+    Extension(workspace): Extension<Workspace>,
+    Path(dataset): Path<(String, String)>,
+    headers: HeaderMap,
+    body: Result<Json<EntityLinkIn>, JsonRejection>,
+) -> Result<Response, Refusal> {
+    require_same_origin(&workspace, &headers)?;
+    let (actor, principal) = dataset_access(&state, &dataset, &headers).await?;
+    if let Err(error) = crate::guard(&principal, &dataset.0, Role::Steward) {
+        return browser_read(error.into_response());
+    }
+    let Json(body) = body.map_err(|_| {
+        Refusal(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "validation",
+            "parent_entity_id, child_entity_id and kind are required".into(),
+        )
+    })?;
+    let audit = ImpersonatedMutation::for_dataset_post(
+        &actor.actor,
+        &dataset.0,
+        &dataset.1,
+        "/entity-links",
+        &headers,
+    );
+    let response =
+        crate::create_entity_link_with_audit(principal, state, dataset, body, audit.as_ref()).await;
+    link_response(response, audit.as_ref()).await
+}
+
+async fn delete_link(
+    State(state): State<AppState>,
+    Extension(workspace): Extension<Workspace>,
+    Path((org, ds, link_id)): Path<(String, String, String)>,
+    headers: HeaderMap,
+) -> Result<Response, Refusal> {
+    require_same_origin(&workspace, &headers)?;
+    let dataset = (org, ds);
+    let (actor, principal) = dataset_access(&state, &dataset, &headers).await?;
+    let audit = ImpersonatedMutation::for_workspace(
+        &actor.actor,
+        &dataset.0,
+        Method::DELETE,
+        format!(
+            "/v1/orgs/{}/datasets/{}/entity-links/{link_id}",
+            dataset.0, dataset.1
+        ),
+        &headers,
+    );
+    let response =
+        crate::delete_entity_link_with_audit(principal, state, dataset, link_id, audit.as_ref())
+            .await;
+    link_response(response, audit.as_ref()).await
+}
+
+async fn link_response(
+    response: Response,
+    audit: Option<&ImpersonatedMutation>,
+) -> Result<Response, Refusal> {
+    let response = operation_response(response).await?;
+    if audit.is_some() {
+        ImpersonatedMutation::log_success();
+    }
+    Ok(response)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::read::MergePlan;
+
+    #[test]
+    fn pre_merge_csv_keeps_the_browser_columns_and_renders_golden_values() {
+        let plan = MergePlan {
+            entity_id: "entity-1".into(),
+            master_key: None,
+            member_count: None,
+            given_name: Some("Taylor".into()),
+            family_name: Some("Jones, Jr.".into()),
+            email: Some("taylor@example.test".into()),
+            phone_e164: Some("+15555550100".into()),
+            member_records: vec!["crm:12".into(), "web:14".into()],
+            group_confidence: Some(98),
+            master_record_key: Some("crm:12".into()),
+            member_confidences: Default::default(),
+        };
+        let expected = concat!(
+            "entity_id,master_key,member_count,member_records,golden_given_name,",
+            "golden_family_name,golden_email,golden_phone_e164\n",
+            "entity-1,crm:12,2,crm:12;web:14,Taylor,\"Jones, Jr.\",taylor@example.test,+15555550100\n",
+        );
+        assert_eq!(pre_merge_csv(&[plan]), expected);
+    }
 }

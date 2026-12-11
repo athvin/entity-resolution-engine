@@ -129,6 +129,7 @@ test.describe("duplicates", () => {
       "entity_id,master_key,member_count,member_records,golden_given_name,golden_family_name,golden_email,golden_phone_e164",
     );
     expect(byAttributes).toContain("crm:C-5000");
+    expect(byAttributes).toContain(",Ada,Lovelace,ada.lovelace0@example.test,");
 
     await page.getByTestId("master-policy").selectOption("most_recent");
     await expect(page.getByTestId("master-policy-copy")).toContainText("most recently updated");

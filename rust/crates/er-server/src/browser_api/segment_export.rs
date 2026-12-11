@@ -379,7 +379,7 @@ fn finite_number(value: &str) -> bool {
     value.parse::<f64>().is_ok_and(f64::is_finite)
 }
 
-fn csv_field(value: &str) -> String {
+pub(super) fn csv_field(value: &str) -> String {
     if value.starts_with(['=', '+', '-', '@', '\t', '\r']) && !finite_number(value) {
         exports::csv_field(&format!("'{value}"))
     } else {

@@ -197,7 +197,8 @@ kubectl -n "$CI_NAMESPACE" run "smoke-${GITHUB_RUN_ID:-local}" --rm -i --restart
 	  check_browser_status 401 GET /api/orgs/preview/datasets/default/duplicates
 	  check_browser_status 401 GET /api/orgs/preview/datasets/default/records
 	  check_browser_status 401 GET /api/orgs/preview/datasets/default/entities/entity/links
-	  for path in /preview/default/sources /preview/default/sources/new; do
+  for path in /preview/default/sources /preview/default/sources/new \
+    /preview/default/duplicates /preview/default/records /preview/default/records/entity; do
 	    check_browser_status 307 GET "$path"
 	  done
 	  for endpoint in er-browser-preview:8002 er-web-preview:3000; do

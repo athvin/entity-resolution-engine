@@ -16303,61 +16303,68 @@ async fn merge_plans(
     Path((org, ds)): Path<(String, String)>,
     Query(params): Query<MergePlansQuery>,
 ) -> impl IntoResponse {
-    if let Err(e) = guard(&principal, &org, Role::Viewer) {
-        return e.into_response();
-    }
     let policy = params
         .policy
-        .as_ref()
-        .map_or(er_golden::DEFAULT_MASTER_ELECTION_POLICY, String::as_str);
+        .as_deref()
+        .unwrap_or(er_golden::DEFAULT_MASTER_ELECTION_POLICY);
+    let items = match load_merge_plans(&principal, &state, &org, &ds, policy, &params).await {
+        Ok(items) => items,
+        Err(response) => return *response,
+    };
+    if params.format.as_deref() == Some("csv") {
+        let csv = read::merge_plans_csv(&items);
+        (
+            StatusCode::OK,
+            [(axum::http::header::CONTENT_TYPE, "text/csv; charset=utf-8")],
+            csv,
+        )
+            .into_response()
+    } else {
+        Json(MergePlanList { items }).into_response()
+    }
+}
+
+async fn load_merge_plans(
+    principal: &Principal,
+    state: &AppState,
+    org: &str,
+    ds: &str,
+    policy: &str,
+    params: &MergePlansQuery,
+) -> Result<Vec<read::MergePlan>, Box<axum::response::Response>> {
+    guard(principal, org, Role::Viewer).map_err(|error| Box::new(error.into_response()))?;
     if !er_golden::MASTER_ELECTION_POLICIES.contains(&policy) {
-        return detail_err(
+        return Err(Box::new(detail_err(
             StatusCode::UNPROCESSABLE_ENTITY,
             format!("unknown master-election policy '{policy}'"),
-        );
+        )));
     }
     // source_priority is the only policy that needs the config's source ranks.
     let source_ranks = if policy == "source_priority" {
-        match org_source_ranks(&state, &org).await {
-            Ok(r) => Some(r),
-            Err(r) => return *r,
-        }
+        Some(org_source_ranks(state, org).await?)
     } else {
         None
     };
     let policy = policy.to_owned();
-    let dataset = match dataset_for_lake(&state, &org, &ds).await {
-        Ok(dataset) => dataset,
-        Err(response) => return *response,
-    };
+    let dataset = dataset_for_lake(state, org, ds).await?;
+    let limit = read::parse_limit(params.limit.as_deref());
+    let since = params.since.clone();
     with_dataset_lake(dataset, move |session, _dataset| {
-        let limit = read::parse_limit(params.limit.as_deref());
-        let items = match read::merge_plans(
+        read::merge_plans(
             session,
             &policy,
-            params.since.as_deref(),
+            since.as_deref(),
             source_ranks.as_ref(),
             limit,
-        ) {
-            Ok(items) => items,
-            Err(e) => {
-                return detail_err(StatusCode::SERVICE_UNAVAILABLE, format!("lake read: {e}"));
-            }
-        };
-        if params.format.as_deref() == Some("csv") {
-            let csv = read::merge_plans_csv(&items);
-            (
-                StatusCode::OK,
-                [(axum::http::header::CONTENT_TYPE, "text/csv; charset=utf-8")],
-                csv,
-            )
-                .into_response()
-        } else {
-            Json(MergePlanList { items }).into_response()
-        }
+        )
+        .map_err(|error| {
+            Box::new(detail_err(
+                StatusCode::SERVICE_UNAVAILABLE,
+                format!("lake read: {error}"),
+            ))
+        })
     })
-    .await
-    .unwrap_or_else(|response| *response)
+    .await?
 }
 
 /// Job kinds that may be scheduled (`erserver.policy.SCHEDULABLE_KINDS`).
@@ -17241,28 +17248,35 @@ async fn tags_index(
     Path(org): Path<String>,
     Query(params): Query<TagsIndexQuery>,
 ) -> impl IntoResponse {
-    if let Err(e) = guard(&principal, &org, Role::Viewer) {
-        return e.into_response();
+    match tag_list(&principal, &state, &org, params).await {
+        Ok(list) => Json(list).into_response(),
+        Err(response) => *response,
     }
+}
+
+async fn tag_list(
+    principal: &Principal,
+    state: &AppState,
+    org: &str,
+    params: TagsIndexQuery,
+) -> Result<TagList, Box<axum::response::Response>> {
+    guard(principal, org, Role::Viewer).map_err(|error| Box::new(error.into_response()))?;
     let Some(dsn) = &state.dsn else {
-        return detail_err(StatusCode::NOT_IMPLEMENTED, "tags require Postgres");
+        return Err(Box::new(detail_err(
+            StatusCode::NOT_IMPLEMENTED,
+            "tags require Postgres",
+        )));
     };
-    let client = match connect_pg(dsn).await {
-        Ok(c) => c,
-        Err(r) => return *r,
-    };
-    let org_row = match org_or_404(&client, &org).await {
-        Ok(r) => r,
-        Err(r) => return *r,
-    };
+    let client = connect_pg(dsn).await?;
+    let org_row = org_or_404(&client, org).await?;
     let subject = (params.subject_type.as_deref(), params.subject_id.as_deref());
     let found = match subject {
         (Some(kind), Some(id)) => {
             if !pg::is_tag_subject(kind) {
-                return detail_err(
+                return Err(Box::new(detail_err(
                     StatusCode::UNPROCESSABLE_ENTITY,
                     format!("subject_type must be one of {:?}", pg::TAG_SUBJECT_KINDS),
-                );
+                )));
             }
             pg::tags_for_subject(&client, &org_row.id, kind, id).await
         }
@@ -17270,20 +17284,17 @@ async fn tags_index(
         // vocabulary: answering the unfiltered list would look like "this thing
         // has every tag".
         (Some(_), None) | (None, Some(_)) => {
-            return detail_err(
+            return Err(Box::new(detail_err(
                 StatusCode::UNPROCESSABLE_ENTITY,
                 "subject_type and subject_id must be given together",
-            );
+            )));
         }
         (None, None) => pg::list_tags(&client, &org_row.id).await,
     };
-    match found {
-        Ok(tags) => Json(TagList {
-            tags: tags.iter().map(er_entities::tag::TagWire::from).collect(),
-        })
-        .into_response(),
-        Err(e) => pg_err(e),
-    }
+    let tags = found.map_err(|error| Box::new(pg_err(error)))?;
+    Ok(TagList {
+        tags: tags.iter().map(er_entities::tag::TagWire::from).collect(),
+    })
 }
 
 /// Steward+: add a label to the vocabulary (`POST /v1/orgs/{org}/tags`).
@@ -17482,6 +17493,16 @@ async fn create_entity_link(
     Path((org, ds)): Path<(String, String)>,
     Json(body): Json<EntityLinkIn>,
 ) -> impl IntoResponse {
+    create_entity_link_with_audit(principal, state, (org, ds), body, None).await
+}
+
+async fn create_entity_link_with_audit(
+    principal: Principal,
+    state: AppState,
+    (org, ds): (String, String),
+    body: EntityLinkIn,
+    staff_audit: Option<&web_mutation_audit::ImpersonatedMutation>,
+) -> axum::response::Response {
     if let Err(e) = guard(&principal, &org, Role::Steward) {
         return e.into_response();
     }
@@ -17509,7 +17530,7 @@ async fn create_entity_link(
     let Some(dsn) = &state.dsn else {
         return detail_err(StatusCode::NOT_IMPLEMENTED, "entity links require Postgres");
     };
-    let client = match connect_pg(dsn).await {
+    let mut client = match connect_pg(dsn).await {
         Ok(c) => c,
         Err(r) => return *r,
     };
@@ -17522,24 +17543,22 @@ async fn create_entity_link(
         Err(r) => return *r,
     };
     let _ = pg::set_actor(&client, &principal.actor).await;
-    match er_entities::entity_link::create::upsert(
-        &client,
-        &er_ids::new_v7(),
-        &org_row.id,
-        Some(d.id.as_str()),
-        parent,
-        child,
-        &body.kind,
-        // `manual` is the only origin this route mints. A caller-supplied
-        // origin would let a steward's link claim to be a model's suggestion,
-        // or the reverse — and the whole point of the column is that a surface
-        // can tell a judgement from a guess.
-        "manual",
-        body.note.as_deref(),
-        &principal.actor,
-    )
-    .await
-    {
+    let scope = (&*org_row.id, &*d.id);
+    let pair = (parent, child);
+    let result = match staff_audit {
+        Some(audit) => {
+            async {
+                let tx = client.transaction().await?;
+                let rows = store_entity_link(&tx, scope, pair, &body, &principal.actor).await?;
+                audit.record(&tx).await?;
+                tx.commit().await?;
+                Ok::<_, tokio_postgres::Error>(rows)
+            }
+            .await
+        }
+        None => store_entity_link(&client, scope, pair, &body, &principal.actor).await,
+    };
+    match result {
         Ok(rows) => {
             let _ = pg::audit(
                 &client,
@@ -17565,6 +17584,29 @@ async fn create_entity_link(
         }
         Err(e) => pg_err(e),
     }
+}
+
+async fn store_entity_link(
+    client: &impl tokio_postgres::GenericClient,
+    (org, ds): (&str, &str),
+    (parent, child): (&str, &str),
+    body: &EntityLinkIn,
+    actor: &str,
+) -> Result<Vec<er_entities::entity_link::EntityLink>, tokio_postgres::Error> {
+    // The command always records a steward's own judgement as manual.
+    er_entities::entity_link::create::upsert(
+        client,
+        &er_ids::new_v7(),
+        org,
+        Some(ds),
+        parent,
+        child,
+        &body.kind,
+        "manual",
+        body.note.as_deref(),
+        actor,
+    )
+    .await
 }
 
 /// Viewer+: every link touching one entity, from either side
@@ -17615,13 +17657,23 @@ async fn delete_entity_link(
     State(state): State<AppState>,
     Path((org, ds, link_id)): Path<(String, String, String)>,
 ) -> impl IntoResponse {
+    delete_entity_link_with_audit(principal, state, (org, ds), link_id, None).await
+}
+
+async fn delete_entity_link_with_audit(
+    principal: Principal,
+    state: AppState,
+    (org, ds): (String, String),
+    link_id: String,
+    staff_audit: Option<&web_mutation_audit::ImpersonatedMutation>,
+) -> axum::response::Response {
     if let Err(e) = guard(&principal, &org, Role::Steward) {
         return e.into_response();
     }
     let Some(dsn) = &state.dsn else {
         return detail_err(StatusCode::NOT_IMPLEMENTED, "entity links require Postgres");
     };
-    let client = match connect_pg(dsn).await {
+    let mut client = match connect_pg(dsn).await {
         Ok(c) => c,
         Err(r) => return *r,
     };
@@ -17635,7 +17687,22 @@ async fn delete_entity_link(
         Err(r) => return *r,
     };
     let _ = pg::set_actor(&client, &principal.actor).await;
-    match er_entities::entity_link::delete::by_id(&client, &d.id, &link_id).await {
+    let deleted = match staff_audit {
+        Some(audit) => {
+            async {
+                let tx = client.transaction().await?;
+                let deleted = er_entities::entity_link::delete::by_id(&tx, &d.id, &link_id).await?;
+                if deleted > 0 {
+                    audit.record(&tx).await?;
+                    tx.commit().await?;
+                }
+                Ok::<_, tokio_postgres::Error>(deleted)
+            }
+            .await
+        }
+        None => er_entities::entity_link::delete::by_id(&client, &d.id, &link_id).await,
+    };
+    match deleted {
         Ok(0) => detail_err(StatusCode::NOT_FOUND, "no such link"),
         Ok(_) => {
             let _ = pg::audit(

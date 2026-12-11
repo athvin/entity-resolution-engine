@@ -145,6 +145,16 @@ const EXPLAINED: Record<string, string> = {
     "a wire rename: the entity's `id` column is serialized as `assertion_id` (er-server/src/lib.rs:5974)",
   "run.auto_merged_pairs":
     "derived on read from the auto_merge threshold (er-server/src/read.rs:1020), asserted by pg_golden_read.rs",
+  // read::MergePlan is a composed response. Its golden values make the field
+  // overlap heuristic match golden_record, although it is not an entity row.
+  "golden_record.entity_id": "MergePlan names the entity whose members are being considered",
+  "golden_record.master_key": "MergePlan's record elected by the requested master policy",
+  "golden_record.member_count": "MergePlan's count of the entity's source records",
+  "golden_record.member_records": "MergePlan's source-system and record-key pairs",
+  "golden_record.group_confidence": "MergePlan's group score computed from match evidence",
+  "golden_record.master_record_key": "MergePlan's master from the same group scoring projection",
+  "golden_record.member_confidences":
+    "MergePlan's per-member scores from the group scoring projection",
   // `init`'s task output is a `run_plan` document, not a runs row: it shares
   // mode/rebuild_reason/model_version with `run`, so best-match attribution
   // calls it one. The two below are RunPlan's own fields
