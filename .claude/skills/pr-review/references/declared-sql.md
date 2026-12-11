@@ -52,18 +52,18 @@ live store is reconciled to it at boot — additive changes applied, breaking on
 **refused**. So a schema decision in a diff is not "we can change it later" in
 the usual sense, and two cases are worth a finding:
 
-- **A closed-set column with no `accepted_values`.** The rule from the design is
-  that closed sets get `accepted_values` on day one, because a CHECK constraint
-  added later never lands on an existing table — the reconciler will not apply
-  it. The column is then permanently unconstrained in every live store, while
-  the YAML reads as though it has a vocabulary. `V11` forbids `accepted_values`
-  on a *lake* entity (DuckLake enforces NOT NULL and nothing else); nothing
-  requires it on a Postgres one, which is the gap.
-- **A new `NOT NULL` column on a table that is already live.** It is Breaking
-  for the reconciler, so the honest spelling is nullable, or nullable plus a
-  backfill. This one *is* exercised — `er-entity-diff`'s Postgres tests run in
-  the DuckLake e2e tier on every code PR — so raise it only when the diff adds
-  the column and the e2e tier has not reported yet. Otherwise let the gate speak.
+- **A closed-set column with no `accepted_values`.** Baseline replay can restore
+  a declared CHECK, but it cannot infer a vocabulary the YAML never declares.
+  The column is then unconstrained in every live store, while the YAML reads as
+  though it has a vocabulary. `V11` forbids `accepted_values` on a *lake* entity
+  (the lake supports defaults and NOT NULL, not CHECK); nothing requires it on a
+  Postgres one, which is the gap.
+- **A new `NOT NULL` column without a default on a table that is already live.**
+  It is Breaking for the reconciler, so the honest spelling is nullable, or NOT
+  NULL with a default the migration can backfill. This one *is* exercised —
+  `er-entity-diff`'s Postgres tests run in the DuckLake e2e tier on every code
+  PR — so raise it only when the diff adds the column and the e2e tier has not
+  reported yet. Otherwise let the gate speak.
 
 ## The two-statement transaction
 
