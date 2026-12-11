@@ -1,12 +1,15 @@
 //! Staff view changes and audit records share the browser-session transaction.
 use axum::Router;
 use axum::body::{Body, to_bytes};
-use axum::http::{Request, StatusCode};
+use axum::http::{Method, Request, StatusCode};
 use er_server::{AppState, app, pg};
 use serde_json::{Value, json};
 use tower::ServiceExt;
 
-use crate::common;
+use crate::{
+    common,
+    pg_browser_datasets::{browser, call},
+};
 
 async fn request(
     router: &Router,
@@ -67,6 +70,9 @@ async fn staff_views_preserve_session_scope_and_audit_atomically() {
     }
     let state = AppState::with_pg("test-operator".into(), db.dsn().into());
     let private = app(state.clone());
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(root.path().join("index.html"), "<main>Workspace</main>").unwrap();
+    let browser = browser(state.clone(), root.path(), false);
     let customer = er_server::customer_api::app(state);
     let red = || Some(json!({"org":"red","role":"viewer"}));
     let blue = || Some(json!({"org":"blue","role":"steward"}));
@@ -177,4 +183,79 @@ async fn staff_views_preserve_session_scope_and_audit_atomically() {
         assert_eq!(row.get::<_, String>(6), "fixed");
         assert_eq!(row.get::<_, String>(7), "01020304050607080910111213141516");
     }
+    client
+        .batch_execute("UPDATE erweb.users SET is_super_admin=true WHERE id='root'")
+        .await
+        .unwrap();
+    const ORIGIN: &str = "https://example.test";
+    const BROWSER: &str = "/api/impersonation";
+    assert_eq!(
+        call(
+            &browser,
+            Method::POST,
+            BROWSER,
+            Some("fixed"),
+            None,
+            red().unwrap()
+        )
+        .await
+        .0,
+        StatusCode::FORBIDDEN,
+    );
+    assert_eq!(
+        call(
+            &browser,
+            Method::POST,
+            BROWSER,
+            Some("member"),
+            Some(ORIGIN),
+            red().unwrap()
+        )
+        .await
+        .0,
+        StatusCode::NOT_FOUND,
+    );
+    let (status, native) = call(
+        &browser,
+        Method::POST,
+        BROWSER,
+        Some("fixed"),
+        Some(ORIGIN),
+        red().unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        request(&private, "GET", "fixed", None).await.1["impersonating"],
+        json!({"org":"red","role":"viewer","expiresAt":native["expires_at"]}),
+    );
+    assert_eq!(
+        call(
+            &browser,
+            Method::DELETE,
+            BROWSER,
+            Some("fixed"),
+            None,
+            Value::Null
+        )
+        .await
+        .0,
+        StatusCode::FORBIDDEN,
+    );
+    assert_eq!(
+        call(
+            &browser,
+            Method::DELETE,
+            BROWSER,
+            Some("fixed"),
+            Some(ORIGIN),
+            Value::Null
+        )
+        .await,
+        (StatusCode::OK, json!({"ok":true})),
+    );
+    assert_eq!(
+        request(&private, "GET", "fixed", None).await.1["impersonating"],
+        Value::Null
+    );
 }
