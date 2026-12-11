@@ -461,6 +461,63 @@ ORDER BY name
             .collect())
     }
 
+    /// Resolve and lock the workspace before updating an org-scoped dictionary and its rebuild job.
+    pub async fn lock_for_dictionary_edit(
+        client: &impl ::tokio_postgres::GenericClient,
+        name: &str,
+    ) -> ::std::result::Result<Vec<super::Org>, ::tokio_postgres::Error> {
+        const SQL: &str = "SELECT
+  id,
+  name,
+  config_path,
+  env,
+  drop_root,
+  s3_ingest_bucket,
+  s3_ingest_prefix,
+  active_config_version,
+  state,
+  max_concurrent_jobs,
+  record_allowance,
+  plan,
+  created_at,
+  updated_at
+FROM public.orgs
+WHERE name = $1
+FOR UPDATE
+";
+        let __span = ::er_span::sql_span(
+            ::er_span::Store::Control,
+            "org",
+            "read",
+            "lock_for_dictionary_edit",
+            "orgs",
+            SQL,
+        );
+        let __result = ::er_span::instrument(&__span, client.query(SQL, &[&name])).await;
+        let __entered = __span.enter();
+        let rows = ::er_span::check(&__span, __result)?;
+        ::er_span::rows(&__span, rows.len() as u64);
+        Ok(rows
+            .iter()
+            .map(|row| super::Org {
+                id: row.get("id"),
+                name: row.get("name"),
+                config_path: row.get("config_path"),
+                env: row.get("env"),
+                drop_root: row.get("drop_root"),
+                s3_ingest_bucket: row.get("s3_ingest_bucket"),
+                s3_ingest_prefix: row.get("s3_ingest_prefix"),
+                active_config_version: row.get("active_config_version"),
+                state: row.get("state"),
+                max_concurrent_jobs: row.get("max_concurrent_jobs"),
+                record_allowance: row.get("record_allowance"),
+                plan: row.get("plan"),
+                created_at: row.get("created_at"),
+                updated_at: row.get("updated_at"),
+            })
+            .collect())
+    }
+
     /// The tenants the auto-ingest poller should sweep: active, with a bucket configured. Filtered in SQL rather than by listing every org and checking in Rust, because this runs on every dispatcher tick and a deployment's org table is the one table that grows with the business — the poll must cost nothing on a deployment where nobody has turned auto-ingest on, which is all of them until someone does.
     pub async fn with_s3_ingest(
         client: &impl ::tokio_postgres::GenericClient,

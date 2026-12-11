@@ -47,6 +47,7 @@ pub mod cron;
 pub mod customer_api;
 pub mod dags;
 pub mod delivery;
+mod dictionary_edit;
 pub mod dispatcher;
 pub mod dispatcher_bin;
 pub mod duckfleet_artifacts;
@@ -4672,136 +4673,66 @@ async fn put_lexicon(
     Path((org, ds)): Path<(String, String)>,
     Json(body): Json<LexiconPut>,
 ) -> impl IntoResponse {
-    if let Err(e) = guard(&principal, &org, Role::Steward) {
-        return e.into_response();
+    match save_lexicon(principal, state, org, ds, body, None).await {
+        Ok(saved) => Json::<LexiconSaved>(saved).into_response(),
+        Err(response) => *response,
     }
-    let Some(dsn) = &state.dsn else {
-        return config_registry_unavailable();
-    };
-    let client = match connect_pg(dsn).await {
-        Ok(c) => c,
-        Err(r) => return *r,
-    };
-    let org_row = match pg::get_org(&client, &org).await {
-        Ok(Some(o)) if o.state == "active" => o,
-        Ok(Some(o)) => {
-            return detail_err(
-                StatusCode::CONFLICT,
-                format!(
-                    "org '{org}' is {}; lexicon edits are accepted only when active",
-                    o.state
-                ),
-            );
-        }
-        Ok(None) => return detail_err(StatusCode::NOT_FOUND, format!("no org '{org}'")),
-        Err(e) => return pg_err(e),
-    };
-    let d = match dataset_or_404(&client, &org_row, &ds).await {
-        Ok(row) => row,
-        Err(r) => return *r,
-    };
+}
 
+async fn save_lexicon(
+    principal: Principal,
+    state: AppState,
+    org: String,
+    ds: String,
+    body: LexiconPut,
+    audit: Option<&web_mutation_audit::ImpersonatedMutation>,
+) -> Result<LexiconSaved, Box<axum::response::Response>> {
+    if let Err(e) = guard(&principal, &org, Role::Steward) {
+        return Err(Box::new(e.into_response()));
+    }
     // Validate + canonicalise. Commas/control chars would corrupt the CSV or the
     // lexicon_hash separators, so reject them before canonicalising.
     let mut set: std::collections::BTreeSet<(String, String)> = std::collections::BTreeSet::new();
     for p in &body.pairs {
         for v in [&p.variant_a, &p.variant_b] {
             if v.contains(',') || v.chars().any(char::is_control) {
-                return detail_err(
+                return Err(Box::new(detail_err(
                     StatusCode::UNPROCESSABLE_ENTITY,
                     "variant names must not contain commas or control characters",
-                );
+                )));
             }
         }
         match er_std::lexicon::canonical_pair(&p.variant_a, &p.variant_b) {
             Ok(pair) => {
                 set.insert(pair);
             }
-            Err(e) => return detail_err(StatusCode::UNPROCESSABLE_ENTITY, e.to_string()),
-        }
-    }
-
-    // Resolve the per-org lexicon file: the existing ER_LEXICON_PATH, else a
-    // sibling of ER_CONFIG_PATH (persisted into env below).
-    let existing = org_row
-        .env
-        .get("ER_LEXICON_PATH")
-        .and_then(Value::as_str)
-        .map(str::to_string);
-    let path = match &existing {
-        Some(p) => p.clone(),
-        None => match org_row.env.get("ER_CONFIG_PATH").and_then(Value::as_str) {
-            Some(cfg) => sibling_path(cfg, "lexicon.csv"),
-            None => {
-                return detail_err(
-                    StatusCode::CONFLICT,
-                    "org has no ER_LEXICON_PATH, and no ER_CONFIG_PATH to derive one from",
-                );
+            Err(e) => {
+                return Err(Box::new(detail_err(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    e.to_string(),
+                )));
             }
-        },
-    };
-
-    let mut csv = String::from("variant_a,variant_b\n");
-    for (a, b) in &set {
-        csv.push_str(a);
-        csv.push(',');
-        csv.push_str(b);
-        csv.push('\n');
-    }
-    if let Err(e) = write_config_file(&path, &csv) {
-        return detail_err(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            format!("lexicon write: {e}"),
-        );
-    }
-    if existing.is_none() {
-        // Runs read the DATASET env, so the path reaches both stores: the org
-        // row (the template future datasets copy) and every existing dataset.
-        let env_patch = json!({ "ER_LEXICON_PATH": path });
-        if let Err(e) = pg::merge_org_env(&client, &org, &env_patch).await {
-            return env_write_err(e);
-        }
-        if let Err(e) = pg::merge_dataset_envs(&client, &org_row.id, &env_patch).await {
-            return env_write_err(e);
         }
     }
 
-    let idem = format!("lexicon-apply:{}", er_ids::new_v7());
-    let params = json!({ "skip_ingest": true });
-    let apply_job = match pg::enqueue(
-        &client,
-        &org_row.id,
-        Some(d.id.as_str()),
-        "run_all_full",
-        0,
-        Some(&idem),
-        Some(&params),
-        principal.provenance(),
+    let apply_job = match dictionary_edit::apply(
+        &state,
+        &principal,
+        (&org, &ds),
+        dictionary_edit::LEXICON,
+        &set,
+        audit,
     )
     .await
     {
-        Ok(j) => j.id,
-        Err(e) => return pg_err(e),
+        Ok(job) => job,
+        Err(failure) => return Err(Box::new(dictionary_failure(failure))),
     };
-    let _ = pg::audit(
-        &client,
-        &principal.actor,
-        Some(&org),
-        None,
-        "lexicon.update",
-        &json!({ "pairs": set.len() }),
-    )
-    .await;
-
     let pairs: Vec<(String, String)> = set.into_iter().collect();
-    (
-        StatusCode::OK,
-        Json(LexiconSaved {
-            pairs: lexicon_pairs(&pairs),
-            apply_job,
-        }),
-    )
-        .into_response()
+    Ok(LexiconSaved {
+        pairs: lexicon_pairs(&pairs),
+        apply_job,
+    })
 }
 
 // ─── Ignore-words dictionary editing ────────────────────────────────────────
@@ -4913,35 +4844,25 @@ async fn put_ignore_words(
     Path((org, ds)): Path<(String, String)>,
     Json(body): Json<IgnoreWordsPut>,
 ) -> impl IntoResponse {
-    if let Err(e) = guard(&principal, &org, Role::Steward) {
-        return e.into_response();
-    }
-    let Some(dsn) = &state.dsn else {
-        return config_registry_unavailable();
-    };
-    let client = match connect_pg(dsn).await {
-        Ok(c) => c,
-        Err(r) => return *r,
-    };
-    let org_row = match pg::get_org(&client, &org).await {
-        Ok(Some(o)) if o.state == "active" => o,
-        Ok(Some(o)) => {
-            return detail_err(
-                StatusCode::CONFLICT,
-                format!(
-                    "org '{org}' is {}; dictionary edits are accepted only when active",
-                    o.state
-                ),
-            );
+    match save_ignore_words(principal, state, org, ds, body, None).await {
+        Ok((rows, apply_job)) => {
+            Json(json!({ "rows": rows, "apply_job": apply_job })).into_response()
         }
-        Ok(None) => return detail_err(StatusCode::NOT_FOUND, format!("no org '{org}'")),
-        Err(e) => return pg_err(e),
-    };
-    let d = match dataset_or_404(&client, &org_row, &ds).await {
-        Ok(row) => row,
-        Err(r) => return *r,
-    };
+        Err(response) => *response,
+    }
+}
 
+async fn save_ignore_words(
+    principal: Principal,
+    state: AppState,
+    org: String,
+    ds: String,
+    body: IgnoreWordsPut,
+    audit: Option<&web_mutation_audit::ImpersonatedMutation>,
+) -> Result<(Vec<Value>, String), Box<axum::response::Response>> {
+    if let Err(e) = guard(&principal, &org, Role::Steward) {
+        return Err(Box::new(e.into_response()));
+    }
     // Validate + canonicalise. Commas/control chars would corrupt the CSV or
     // the hash separators, and a whitespace-bearing word can never match a
     // whitespace-split token — it is a mistake, said so at write time.
@@ -4949,110 +4870,63 @@ async fn put_ignore_words(
     for r in &body.rows {
         for v in [&r.word, &r.dictionary] {
             if v.contains(',') || v.chars().any(char::is_control) {
-                return detail_err(
+                return Err(Box::new(detail_err(
                     StatusCode::UNPROCESSABLE_ENTITY,
                     "words and dictionary names must not contain commas or control characters",
-                );
+                )));
             }
         }
         if r.word.split_whitespace().count() != 1 {
-            return detail_err(
+            return Err(Box::new(detail_err(
                 StatusCode::UNPROCESSABLE_ENTITY,
                 format!(
                     "{:?} is not a single token; ignore words match whitespace-split tokens",
                     r.word
                 ),
-            );
+            )));
         }
         match er_std::ignore_words::canonical_row(&r.word, &r.dictionary) {
             Ok(row) => {
                 set.insert(row);
             }
-            Err(e) => return detail_err(StatusCode::UNPROCESSABLE_ENTITY, e.to_string()),
-        }
-    }
-
-    // Resolve the per-org file: the existing ER_IGNORE_WORDS_PATH, else a
-    // sibling of ER_CONFIG_PATH — and persist the derivation so runs see it.
-    let existing = d
-        .env
-        .get("ER_IGNORE_WORDS_PATH")
-        .and_then(Value::as_str)
-        .map(str::to_string);
-    let path = match &existing {
-        Some(p) => p.clone(),
-        None => match org_row.env.get("ER_CONFIG_PATH").and_then(Value::as_str) {
-            Some(cfg) => sibling_path(cfg, "ignore_words.csv"),
-            None => {
-                return detail_err(
-                    StatusCode::CONFLICT,
-                    "org has no ER_IGNORE_WORDS_PATH, and no ER_CONFIG_PATH to derive one from",
-                );
+            Err(e) => {
+                return Err(Box::new(detail_err(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    e.to_string(),
+                )));
             }
-        },
-    };
-
-    let mut csv = String::from(
-        "word,dictionary
-",
-    );
-    for (w, d) in &set {
-        csv.push_str(w);
-        csv.push(',');
-        csv.push_str(d);
-        csv.push('\n');
-    }
-    if let Err(e) = write_config_file(&path, &csv) {
-        return detail_err(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            format!("ignore-words write: {e}"),
-        );
-    }
-    if existing.is_none() {
-        // Runs read the DATASET env, so the path reaches both stores: the org
-        // row (the template future datasets copy) and every existing dataset.
-        let env_patch = json!({ "ER_IGNORE_WORDS_PATH": path });
-        if let Err(e) = pg::merge_org_env(&client, &org, &env_patch).await {
-            return env_write_err(e);
-        }
-        if let Err(e) = pg::merge_dataset_envs(&client, &org_row.id, &env_patch).await {
-            return env_write_err(e);
         }
     }
 
-    let idem = format!("ignore-words-apply:{}", er_ids::new_v7());
-    let params = json!({ "skip_ingest": true });
-    let apply_job = match pg::enqueue(
-        &client,
-        &org_row.id,
-        Some(d.id.as_str()),
-        "run_all_full",
-        0,
-        Some(&idem),
-        Some(&params),
-        principal.provenance(),
+    let apply_job = match dictionary_edit::apply(
+        &state,
+        &principal,
+        (&org, &ds),
+        dictionary_edit::IGNORE_WORDS,
+        &set,
+        audit,
     )
     .await
     {
-        Ok(j) => j.id,
-        Err(e) => return pg_err(e),
+        Ok(job) => job,
+        Err(failure) => return Err(Box::new(dictionary_failure(failure))),
     };
-    let _ = pg::audit(
-        &client,
-        &principal.actor,
-        Some(&org),
-        None,
-        "ignore_words.update",
-        &json!({ "rows": set.len() }),
-    )
-    .await;
-
     let rows: Vec<(String, String)> = set.into_iter().collect();
-    (
-        StatusCode::OK,
-        Json(json!({ "rows": ignore_words_rows_json(&rows), "apply_job": apply_job })),
-    )
-        .into_response()
+    Ok((ignore_words_rows_json(&rows), apply_job))
+}
+
+fn dictionary_failure(failure: dictionary_edit::Failure) -> axum::response::Response {
+    use dictionary_edit::Failure;
+
+    match failure {
+        Failure::Unavailable => config_registry_unavailable(),
+        Failure::Connect(response) => *response,
+        Failure::Database(error) => pg_err(error),
+        Failure::Missing(detail) => detail_err(StatusCode::NOT_FOUND, detail),
+        Failure::Conflict(detail) => detail_err(StatusCode::CONFLICT, detail),
+        Failure::Environment(error) => env_write_err(error),
+        Failure::File(detail) => detail_err(StatusCode::INTERNAL_SERVER_ERROR, detail),
+    }
 }
 
 /// Change tiers (`configsvc.py` `classify_tier`), biggest-blast-radius first.
@@ -5152,8 +5026,11 @@ fn tier_for(changed: &[String]) -> Option<&'static str> {
 /// rename), the file the dispatcher reads. Synchronous IO is acceptable here —
 /// publish is rare and not on a hot path.
 fn write_config_file(path: &str, yaml: &str) -> std::io::Result<()> {
+    write_config_bytes(std::path::Path::new(path), yaml.as_bytes())
+}
+
+fn write_config_bytes(path: &std::path::Path, contents: &[u8]) -> std::io::Result<()> {
     use std::io::Write;
-    let path = std::path::Path::new(path);
     let parent = path
         .parent()
         .filter(|dir| !dir.as_os_str().is_empty())
@@ -5162,7 +5039,7 @@ fn write_config_file(path: &str, yaml: &str) -> std::io::Result<()> {
     if let Ok(metadata) = std::fs::metadata(path) {
         temp.as_file().set_permissions(metadata.permissions())?;
     }
-    temp.write_all(yaml.as_bytes())?;
+    temp.write_all(contents)?;
     temp.as_file().sync_all()?;
     temp.persist(path)?;
     std::fs::File::open(parent)?.sync_all()
@@ -23025,18 +22902,44 @@ async fn explain_config_rule(
             Ok(found) => found,
             Err(response) => return *response,
         };
-    let Ok(ai) = ai_review::client_with(
+    match ask_config_explanation(
+        &client,
+        (&org_row.id, &d.id),
+        body.block,
+        request,
         &deployment,
         &model,
+    )
+    .await
+    {
+        Ok(explanation) => Json::<ConfigExplainOut>(explanation).into_response(),
+        Err(response) => *response,
+    }
+}
+
+async fn ask_config_explanation(
+    client: &tokio_postgres::Client,
+    (org_id, dataset_id): (&str, &str),
+    block: String,
+    request: er_ai::anthropic::JsonRequest,
+    deployment: &ai_review::Deployment,
+    model: &str,
+) -> Result<ConfigExplainOut, Box<axum::response::Response>> {
+    let Ok(ai) = ai_review::client_with(
+        deployment,
+        model,
         er_ai::config_assist::effort_for_explanation(),
     ) else {
-        return detail_err(StatusCode::BAD_GATEWAY, "the model could not be reached");
+        return Err(Box::new(detail_err(
+            StatusCode::BAD_GATEWAY,
+            "the model could not be reached",
+        )));
     };
     let outcome = match er_ai::config_assist::ask(&ai, &request).await {
         Ok(outcome) => outcome,
         Err(e) => {
             tracing::warn!(error = %errfmt::chain(&e), "the explanation call failed");
-            return model_call_failed(&e);
+            return Err(Box::new(model_call_failed(&e)));
         }
     };
     let (out, usage, abstained) = match outcome {
@@ -23049,7 +22952,7 @@ async fn explain_config_rule(
             let abstained = explanation.is_none();
             (
                 ConfigExplainOut {
-                    block: body.block.clone(),
+                    block,
                     abstention: abstained.then(|| "unusable".to_string()),
                     explanation,
                     model: answered_by,
@@ -23060,25 +22963,25 @@ async fn explain_config_rule(
         }
         er_ai::config_assist::Outcome::Abstained { why, usage } => (
             ConfigExplainOut {
-                block: body.block.clone(),
+                block,
                 explanation: None,
                 abstention: Some(why.to_string()),
-                model: model.clone(),
+                model: model.to_owned(),
             },
             usage,
             true,
         ),
     };
     source_analysis::meter_request(
-        &client,
-        &org_row.id,
-        &d.id,
+        client,
+        org_id,
+        dataset_id,
         config_assist::PURPOSE_EXPLAIN,
         &out.model,
         (usage.input_tokens, usage.output_tokens, abstained),
     )
     .await;
-    (StatusCode::OK, Json(out)).into_response()
+    Ok(out)
 }
 
 /// The dataset's published config text, or the documented refusal.
@@ -23165,84 +23068,102 @@ async fn draft_config_change(
         Ok(text) => text,
         Err(response) => return *response,
     };
-    let request = er_ai::config_assist::author_request(&current, &instruction);
-    let Ok(ai) = ai_review::client_with(
+    match ask_config_draft(
+        &client,
+        (&org_row.id, &d.id),
+        &current,
+        &instruction,
         &deployment,
         &model,
+    )
+    .await
+    {
+        Ok(proposal) => Json::<ConfigProposalOut>(proposal).into_response(),
+        Err(response) => *response,
+    }
+}
+
+async fn ask_config_draft(
+    client: &tokio_postgres::Client,
+    (org_id, dataset_id): (&str, &str),
+    current: &str,
+    instruction: &str,
+    deployment: &ai_review::Deployment,
+    model: &str,
+) -> Result<ConfigProposalOut, Box<axum::response::Response>> {
+    let request = er_ai::config_assist::author_request(current, instruction);
+    let Ok(ai) = ai_review::client_with(
+        deployment,
+        model,
         er_ai::config_assist::effort_for_authoring(),
     ) else {
-        return detail_err(StatusCode::BAD_GATEWAY, "the model could not be reached");
+        return Err(Box::new(detail_err(
+            StatusCode::BAD_GATEWAY,
+            "the model could not be reached",
+        )));
     };
     let outcome = match er_ai::config_assist::ask(&ai, &request).await {
         Ok(outcome) => outcome,
         Err(e) => {
             tracing::warn!(error = %errfmt::chain(&e), "the drafting call failed");
-            return model_call_failed(&e);
+            return Err(Box::new(model_call_failed(&e)));
         }
     };
     let (json, answered_by, usage) = match outcome {
         er_ai::config_assist::Outcome::Answered { json, model, usage } => (json, model, usage),
         er_ai::config_assist::Outcome::Abstained { why, usage } => {
             source_analysis::meter_request(
-                &client,
-                &org_row.id,
-                &d.id,
+                client,
+                org_id,
+                dataset_id,
                 config_assist::PURPOSE_AUTHOR,
-                &model,
+                model,
                 (usage.input_tokens, usage.output_tokens, true),
             )
             .await;
-            return detail_err(
+            return Err(Box::new(detail_err(
                 StatusCode::BAD_GATEWAY,
                 format!("the model did not return a usable configuration ({why})"),
-            );
+            )));
         }
     };
     let parsed = er_ai::config_assist::parse_yaml_and_summary(&json);
     source_analysis::meter_request(
-        &client,
-        &org_row.id,
-        &d.id,
+        client,
+        org_id,
+        dataset_id,
         config_assist::PURPOSE_AUTHOR,
         &answered_by,
         (usage.input_tokens, usage.output_tokens, parsed.is_none()),
     )
     .await;
     let Some((yaml, summary)) = parsed else {
-        return detail_err(
+        return Err(Box::new(detail_err(
             StatusCode::BAD_GATEWAY,
             "the model did not return a usable configuration: the reply carried no yaml",
-        );
+        )));
     };
-    match config_assist::check_draft(&yaml, &current) {
-        Ok(config_assist::Drafted::Changed) => (
-            StatusCode::OK,
-            Json(ConfigProposalOut {
-                drafted: true,
-                yaml: Some(yaml),
-                summary,
-                model: answered_by,
-            }),
-        )
-            .into_response(),
-        Ok(config_assist::Drafted::Unchanged) => (
-            StatusCode::OK,
-            Json(ConfigProposalOut {
-                drafted: false,
-                yaml: None,
-                summary: if summary.is_empty() {
-                    "the configuration was left unchanged".to_string()
-                } else {
-                    summary
-                },
-                model: answered_by,
-            }),
-        )
-            .into_response(),
-        Err(reason) => detail_err(
+    match config_assist::check_draft(&yaml, current) {
+        Ok(config_assist::Drafted::Changed) => Ok(ConfigProposalOut {
+            drafted: true,
+            yaml: Some(yaml),
+            summary,
+            model: answered_by,
+        }),
+        Ok(config_assist::Drafted::Unchanged) => Ok(ConfigProposalOut {
+            drafted: false,
+            yaml: None,
+            summary: if summary.is_empty() {
+                "the configuration was left unchanged".to_string()
+            } else {
+                summary
+            },
+            model: answered_by,
+        }),
+        Err(reason) => Err(Box::new(detail_err(
             StatusCode::BAD_GATEWAY,
             format!("the model did not return a usable configuration: {reason}"),
-        ),
+        ))),
     }
 }
 

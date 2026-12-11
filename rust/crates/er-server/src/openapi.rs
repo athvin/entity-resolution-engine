@@ -158,6 +158,8 @@ pub struct ApiDoc;
     crate::SurvivorshipPreviewEntity,
     crate::SurvivorshipPreviewField,
     crate::ConfigPublished,
+    crate::ConfigExplainOut,
+    crate::ConfigProposalOut,
     crate::TransformPreview,
     crate::TransformPreviewValue,
     crate::TransformPreviewColumn,

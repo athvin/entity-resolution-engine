@@ -33,7 +33,7 @@ workspace_assets() {
         sh -ec '
             cd /workspace/assets
             sha256sum command-palette-*.js
-            for file in sources-*.js login-*.js duplicates-content-*.js records-browser-*.js entity-view-*.js; do
+            for file in sources-*.js login-*.js duplicates-content-*.js records-browser-*.js entity-view-*.js config-studio-content-*.js; do
                 if [ -f "$file" ]; then
                     sha256sum "$file"
                 elif [ "$1" = required ]; then
@@ -92,7 +92,7 @@ kubectl -n "$CI_NAMESPACE" run "smoke-${GITHUB_RUN_ID:-local}" --rm -i --restart
 	    digest=${checksum%% *}
 	    case "$name" in
 	      command-palette-*.js|sources-*.js|login-*.js|reference-*) ;;
-	      duplicates-content-*.js|records-browser-*.js|entity-view-*.js) ;;
+	      duplicates-content-*.js|records-browser-*.js|entity-view-*.js|config-studio-content-*.js) ;;
 	      *) exit 1 ;;
 	    esac
 	    curl -fsS --compressed --max-time 15 --output /tmp/asset "http://$service:8002/app-assets/assets/$name"
@@ -192,6 +192,10 @@ kubectl -n "$CI_NAMESPACE" run "smoke-${GITHUB_RUN_ID:-local}" --rm -i --restart
 	  check_browser_status 401 GET /api/orgs/preview/datasets/default/config/versions
 	  check_browser_status 403 POST /api/orgs/preview/datasets/default/config/versions
 	  check_browser_status 403 POST /api/orgs/preview/datasets/default/config/starter
+	  check_browser_status 403 POST /api/orgs/preview/datasets/default/config/draft-from-prose
+	  check_browser_status 403 POST /api/orgs/preview/datasets/default/config/promote
+	  check_browser_status 403 PUT /api/orgs/preview/datasets/default/lexicon
+	  check_browser_status 403 PUT /api/orgs/preview/datasets/default/ignore-words
 	  check_browser_status 401 GET /api/orgs/preview/datasets/default/jobs
 	  check_browser_status 403 POST /api/orgs/preview/datasets/default/jobs/submit
 	  check_browser_status 403 POST /api/orgs/preview/datasets/default/jobs/job/tasks/standardize/clear
@@ -204,7 +208,8 @@ kubectl -n "$CI_NAMESPACE" run "smoke-${GITHUB_RUN_ID:-local}" --rm -i --restart
 	  check_browser_status 401 GET /api/orgs/preview/datasets/default/merge-plans
 	  check_browser_status 403 POST /api/orgs/preview/datasets/default/entity-links
 	  for path in /preview/default/sources /preview/default/sources/new \
-	    /preview/default/duplicates /preview/default/records /preview/default/records/entity; do
+	    /preview/default/duplicates /preview/default/records /preview/default/records/entity \
+	    /preview/default/settings/config; do
 	    check_browser_status 307 GET "$path"
 	  done
 	  for endpoint in er-browser-preview:8002 er-web-preview:3000; do

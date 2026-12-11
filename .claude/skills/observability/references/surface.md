@@ -100,6 +100,7 @@ be grouped, filtered by target, or joined to a trace.
 - `er-server/src/dags/control/delivery.rs`
 - `er-server/src/dags/control/mod.rs`
 - `er-server/src/dags/tasks.rs`
+- `er-server/src/dictionary_edit.rs`
 - `er-server/src/dispatcher.rs`
 - `er-server/src/dispatcher_bin.rs`
 - `er-server/src/duckfleet_tasks.rs`

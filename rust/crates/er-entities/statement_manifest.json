@@ -15911,6 +15911,92 @@
       ]
     },
     {
+      "path": "entities/org/read/lock_for_dictionary_edit.sql",
+      "entity": "org",
+      "operation": "read",
+      "store": "public",
+      "sql": "SELECT\n  id,\n  name,\n  config_path,\n  env,\n  drop_root,\n  s3_ingest_bucket,\n  s3_ingest_prefix,\n  active_config_version,\n  state,\n  max_concurrent_jobs,\n  record_allowance,\n  plan,\n  created_at,\n  updated_at\nFROM public.orgs\nWHERE name = $1\nFOR UPDATE\n",
+      "params": [
+        {
+          "name": "name",
+          "type": "varchar",
+          "nullable": false
+        }
+      ],
+      "returns": [
+        {
+          "name": "id",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "name",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "config_path",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "env",
+          "type": "json",
+          "nullable": false
+        },
+        {
+          "name": "drop_root",
+          "type": "varchar",
+          "nullable": true
+        },
+        {
+          "name": "s3_ingest_bucket",
+          "type": "varchar",
+          "nullable": true
+        },
+        {
+          "name": "s3_ingest_prefix",
+          "type": "varchar",
+          "nullable": true
+        },
+        {
+          "name": "active_config_version",
+          "type": "bigint",
+          "nullable": true
+        },
+        {
+          "name": "state",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "max_concurrent_jobs",
+          "type": "bigint",
+          "nullable": true
+        },
+        {
+          "name": "record_allowance",
+          "type": "bigint",
+          "nullable": true
+        },
+        {
+          "name": "plan",
+          "type": "varchar",
+          "nullable": true
+        },
+        {
+          "name": "created_at",
+          "type": "timestamp",
+          "nullable": false
+        },
+        {
+          "name": "updated_at",
+          "type": "timestamp",
+          "nullable": false
+        }
+      ]
+    },
+    {
       "path": "entities/org/read/with_s3_ingest.sql",
       "entity": "org",
       "operation": "read",

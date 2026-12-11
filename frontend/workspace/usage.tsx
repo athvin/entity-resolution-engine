@@ -32,17 +32,25 @@ const loadRecords = () =>
   }));
 const loadEntity = () =>
   import("@/components/records/entity-view").then(({ EntityView }) => ({ default: EntityView }));
+const loadConfigStudio = () => import("@/components/config/config-studio-content");
 const Sources = lazy(loadSources);
 const Duplicates = lazy(loadDuplicates);
 const Records = lazy(loadRecords);
 const Entity = lazy(loadEntity);
+const ConfigStudio = lazy(loadConfigStudio);
 
 type WorkspacePage =
   | { kind: "usage" }
   | { kind: "source"; ds: string; newSource: boolean }
   | { kind: "duplicates"; ds: string; member: string }
   | { kind: "records"; ds: string }
-  | { kind: "entity"; ds: string; entityId: string };
+  | { kind: "entity"; ds: string; entityId: string }
+  | {
+      kind: "config";
+      ds: string;
+      transformSource: string | undefined;
+      transformAttribute: string | undefined;
+    };
 
 function Workspace({ org, page }: { org: string; page: WorkspacePage }) {
   const client = useQueryClient();
@@ -105,6 +113,22 @@ function WorkspaceContent({ org, page }: { org: string; page: WorkspacePage }) {
       </Suspense>
     );
   }
+  if (page.kind === "config") {
+    return (
+      <DatasetGuard org={org} ds={page.ds}>
+        <div className="mx-auto flex w-full max-w-4xl min-w-0 flex-col gap-4">
+          <SettingsNav org={org} />
+          <Suspense fallback={<p role="status">Loading configuration…</p>}>
+            <ConfigStudio
+              org={org}
+              transformSource={page.transformSource}
+              transformAttribute={page.transformAttribute}
+            />
+          </Suspense>
+        </div>
+      </DatasetGuard>
+    );
+  }
   return (
     <DatasetGuard org={org} ds={page.ds}>
       <Suspense fallback={<p role="status">Loading results…</p>}>
@@ -118,6 +142,11 @@ function WorkspaceContent({ org, page }: { org: string; page: WorkspacePage }) {
       </Suspense>
     </DatasetGuard>
   );
+}
+
+function onlyValue(params: URLSearchParams, name: string): string | undefined {
+  const values = params.getAll(name);
+  return values.length === 1 && values[0] ? values[0] : undefined;
 }
 
 function workspacePage(section: string, route?: string, action?: string): WorkspacePage {
@@ -144,6 +173,18 @@ function workspacePage(section: string, route?: string, action?: string): Worksp
       document.title = "Records · DupeZero";
       void loadRecords().catch(() => undefined);
       return { kind: "records", ds: section };
+    }
+    case "settings": {
+      if (action !== "config") return { kind: "usage" };
+      document.title = "Config studio · DupeZero";
+      void loadConfigStudio().catch(() => undefined);
+      const params = new URLSearchParams(window.location.search);
+      return {
+        kind: "config",
+        ds: section,
+        transformSource: onlyValue(params, "transform_source"),
+        transformAttribute: onlyValue(params, "transform_attribute"),
+      };
     }
     default:
       return { kind: "usage" };

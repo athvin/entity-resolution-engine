@@ -18,6 +18,8 @@ const ORIGIN: &str = "https://example.test";
 const WEB_CONFIG: &str = "/api/orgs/alpha/datasets/default/config";
 const WEB_VERSIONS: &str = "/api/orgs/alpha/datasets/default/config/versions";
 const WEB_STARTER: &str = "/api/orgs/alpha/datasets/default/config/starter";
+const WEB_EXPLAIN: &str = "/api/orgs/alpha/datasets/default/config/explain";
+const WEB_AUTHOR: &str = "/api/orgs/alpha/datasets/default/config/draft-from-prose";
 const API_CONFIG: &str = "/v1/orgs/alpha/datasets/default/config";
 const ACCOUNT_CONFIG: &str = "/v1/orgs/alpha/datasets/accounts/config";
 const PERSON_YAML: &str = include_str!("../../er-cli/tests/fixtures/test.yaml");
@@ -38,16 +40,31 @@ async fn model(
     assert_eq!(headers["x-api-key"], "fixture-model-key");
     let call = stub.calls.fetch_add(1, Ordering::SeqCst);
     let prompt = body["system"].to_string();
-    assert!(prompt.contains(if call == 1 { "account" } else { "person" }));
-    assert!(!prompt.contains("storage:"));
-    if call == 2 {
-        stub.waiting.notify_one();
-        stub.answer.notified().await;
-    }
-    let answer = json!({
-        "yaml": "thresholds: {auto_merge: 0.97, review_low: 0.60}",
-        "summary": "Increase the automatic merge threshold."
-    });
+    let answer = if prompt.contains("You explain one configuration rule") {
+        assert!(body["messages"].to_string().contains("auto_merge: 0.95"));
+        assert!(!body["messages"].to_string().contains("sources:"));
+        json!({"explanation":"Pairs above the threshold merge automatically."})
+    } else if prompt.contains("COMPLETE updated YAML document") {
+        let instruction = body["messages"].to_string();
+        let yaml = if instruction.contains("Keep the published rules") {
+            PERSON_YAML.to_owned()
+        } else {
+            assert!(instruction.contains("Raise the automatic merge threshold"));
+            PERSON_YAML.replace("auto_merge: 0.95", "auto_merge: 0.98")
+        };
+        json!({"yaml":yaml,"summary":"Reviewed the automatic merge threshold."})
+    } else {
+        assert!(prompt.contains(if call == 1 { "account" } else { "person" }));
+        assert!(!prompt.contains("storage:"));
+        if call == 2 {
+            stub.waiting.notify_one();
+            stub.answer.notified().await;
+        }
+        json!({
+            "yaml": "thresholds: {auto_merge: 0.97, review_low: 0.60}",
+            "summary": "Increase the automatic merge threshold."
+        })
+    };
     Json(json!({
         "id":"msg_fixture", "type":"message", "role":"assistant",
         "model":"fixture-model", "stop_reason":"end_turn",
@@ -284,7 +301,55 @@ async fn signed_config_history_and_starters_share_the_customer_registry() {
     assert_eq!(stub.calls.load(Ordering::SeqCst), 3);
     verify_staff_config_audit(&web, &client, &config_file).await;
     assert_eq!(stub.calls.load(Ordering::SeqCst), 4);
+    verify_model_drafts(&web, &api, &key, &stub).await;
     model_task.abort();
+}
+
+async fn verify_model_drafts(web: &Router, api: &Router, key: &str, stub: &ModelStub) {
+    let explanation = json!({"block":"thresholds","rule":"auto_merge: 0.95"});
+    let authoring = json!({"instruction":"Raise the automatic merge threshold"});
+    assert_eq!(
+        write(web, WEB_AUTHOR, "viewer", authoring.clone()).await.0,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        call(
+            web,
+            Method::POST,
+            WEB_EXPLAIN,
+            Some("viewer"),
+            None,
+            explanation.clone()
+        )
+        .await
+        .0,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(stub.calls.load(Ordering::SeqCst), 4);
+    let (status, body) = write(web, WEB_EXPLAIN, "viewer", explanation).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        body["explanation"],
+        "Pairs above the threshold merge automatically."
+    );
+    let unchanged = json!({"instruction":"Keep the published rules"});
+    let (status, body) = write(web, WEB_AUTHOR, "admin", unchanged).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["drafted"], false);
+    assert_eq!(body["reason"], "Reviewed the automatic merge threshold.");
+    assert_eq!(
+        read(web, &format!("{WEB_VERSIONS}/6"), "admin").await.0,
+        StatusCode::NOT_FOUND
+    );
+    let (status, body) = write(web, WEB_AUTHOR, "admin", authoring).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    assert_eq!(body["version"]["version"], 6);
+    assert_eq!(body["version"]["state"], "draft");
+    assert_eq!(read(api, API_CONFIG, key).await.1["version"], 4);
+    let (status, body) = read(api, &format!("{API_CONFIG}/versions/6"), key).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body["yaml"].as_str().unwrap().contains("auto_merge: 0.98"));
+    assert_eq!(stub.calls.load(Ordering::SeqCst), 7);
 }
 
 async fn verify_staff_config_audit(

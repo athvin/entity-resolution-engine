@@ -5644,17 +5644,11 @@
         },
         "responses": {
           "2XX": {
-            "description": "Successful response. Payload types are described only at envelope granularity.",
+            "description": "Successful response.",
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "properties": {
-                    "drafted": {},
-                    "model": {},
-                    "summary": {},
-                    "yaml": {}
-                  }
+                  "$ref": "#/components/schemas/ConfigProposalOut"
                 }
               }
             }
@@ -5761,10 +5755,12 @@
         },
         "responses": {
           "2XX": {
-            "description": "Successful response. Payload types are described only at envelope granularity.",
+            "description": "Successful response.",
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/ConfigExplainOut"
+                }
               }
             }
           },
@@ -5847,17 +5843,11 @@
         ],
         "responses": {
           "2XX": {
-            "description": "Successful response. Payload types are described only at envelope granularity.",
+            "description": "Successful response.",
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "properties": {
-                    "drafted": {},
-                    "model": {},
-                    "summary": {},
-                    "yaml": {}
-                  }
+                  "$ref": "#/components/schemas/ConfigProposalOut"
                 }
               }
             }
@@ -21254,6 +21244,64 @@
           "version": {
             "type": "integer",
             "format": "int64"
+          }
+        }
+      },
+      "ConfigExplainOut": {
+        "type": "object",
+        "description": "`POST …/config/explain`: a rule in plain language.",
+        "required": [
+          "block",
+          "model"
+        ],
+        "properties": {
+          "abstention": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Null, or why there is no explanation (`refused`, `truncated`,\n`unusable`)."
+          },
+          "block": {
+            "type": "string"
+          },
+          "explanation": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Two short paragraphs at most; null when the model abstained."
+          },
+          "model": {
+            "type": "string"
+          }
+        }
+      },
+      "ConfigProposalOut": {
+        "type": "object",
+        "description": "`POST …/config/draft` and `POST …/config/starter`: YAML for a person to\nreview and store as a draft version, never published here.",
+        "required": [
+          "drafted",
+          "summary",
+          "model"
+        ],
+        "properties": {
+          "drafted": {
+            "type": "boolean",
+            "description": "Whether there is anything to store. False when the model left the\nconfig unchanged — what it is asked to do with an ambiguous request —\nand `summary` then says why."
+          },
+          "model": {
+            "type": "string"
+          },
+          "summary": {
+            "type": "string"
+          },
+          "yaml": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "For a draft, the whole updated document; for a starter, a fragment\nholding `blocking`, `comparisons` and `thresholds` only. Null when not\ndrafted."
           }
         }
       },
