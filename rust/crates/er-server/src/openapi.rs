@@ -1121,7 +1121,7 @@ mod tests {
         for operation in &source {
             let method = operation.method.to_lowercase();
             let exported = &public["paths"][&operation.path][&method];
-            if operation.role == "operator" || operation.path.starts_with("/v1/internal/") {
+            if !er_api_spec::is_public_operation(&operation.path, &operation.role) {
                 assert!(exported.is_null(), "leaked {method} {}", operation.path);
             } else {
                 assert!(exported.is_object());

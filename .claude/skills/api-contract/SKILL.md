@@ -123,8 +123,9 @@ The operation contract is generated and gated, with deliberate limits:
   HTTP bearer auth documents tenant `erk_` keys and the separate operator token;
   public health operations have no security requirement. Internal attempt routes
   use a separate `attemptAuth` scheme for projected ServiceAccount or per-attempt
-  fallback tokens. The public audience drops operator roles and `/v1/internal/*`
-  from that same derivation; it has no separate route allowlist. TypeScript still
+  fallback tokens. The public audience publishes only `/v1/*` customer routes
+  and health probes, dropping operator roles and `/v1/internal/*` from that same
+  derivation; it has no separate route allowlist. TypeScript still
   uses the complete internal document. OpenAPI 3.1 permits
   role names in a non-OAuth security requirement.
 - **Responses are typed where the handler names a registered type, and
