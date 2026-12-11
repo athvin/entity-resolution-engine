@@ -112,8 +112,8 @@ run "workspace_browser_routes" {
       for c in aws_lb_listener_rule.browser_api["public_legal"].condition : [
         for p in c.path_pattern : tolist(p.regex_values)
       ]
-    ])) == toset(["^/legal/(privacy|terms|refunds)$"])
-    error_message = "Only privacy, terms and refunds reach the static legal page rule."
+    ])) == toset(["^/legal/(privacy|terms|refunds|cookies)$"])
+    error_message = "Only the four packaged legal pages reach the static legal page rule."
   }
 
   assert {
