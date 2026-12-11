@@ -8,6 +8,7 @@ import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { BffRequestError } from "@/lib/api/client";
 import { effectiveRole, useSession } from "@/lib/query/hooks";
+import { workspaceTagSubjectCreate } from "@/lib/api/workspace-prefix";
 import type { Tag } from "@/lib/entities/bindings/Tag";
 import {
   canApplyTags,
@@ -96,15 +97,13 @@ export function TagChips({
       onCreate={() => {
         setFailure(null);
         const name = draft.trim();
-        // Created then applied, sequentially and awaited. A steward naming a tag
-        // here means it for THIS subject, so making them click it again
-        // afterwards is a step with no decision in it. Awaiting rather than
-        // nesting puts both failures in one `catch`.
         void (async () => {
           try {
             const tag = await create.mutateAsync({ name });
             setDraft("");
-            await application.mutateAsync({ tagId: tag.id, apply: true });
+            if (!workspaceTagSubjectCreate) {
+              await application.mutateAsync({ tagId: tag.id, apply: true });
+            }
           } catch (cause) {
             fail(cause);
           }

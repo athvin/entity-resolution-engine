@@ -62,6 +62,7 @@ pub(crate) mod fixups;
 mod lake_reads;
 pub mod lead_convert;
 pub mod mail;
+mod manual_merge_selection;
 pub mod merge_apply;
 pub mod merge_restore;
 pub mod migrate_plan;
@@ -17200,6 +17201,17 @@ async fn create_tag(
     Path(org): Path<String>,
     Json(body): Json<TagIn>,
 ) -> impl IntoResponse {
+    create_tag_action(principal, state, org, body, None, None).await
+}
+
+async fn create_tag_action(
+    principal: Principal,
+    state: AppState,
+    org: String,
+    body: TagIn,
+    for_subject: Option<(&str, TagApplyIn)>,
+    audit: Option<&web_mutation_audit::ImpersonatedMutation>,
+) -> axum::response::Response {
     if let Err(e) = guard(&principal, &org, Role::Steward) {
         return e.into_response();
     }
@@ -17242,7 +17254,7 @@ async fn create_tag(
     let Some(dsn) = &state.dsn else {
         return detail_err(StatusCode::NOT_IMPLEMENTED, "tags require Postgres");
     };
-    let client = match connect_pg(dsn).await {
+    let mut client = match connect_pg(dsn).await {
         Ok(c) => c,
         Err(r) => return *r,
     };
@@ -17250,14 +17262,30 @@ async fn create_tag(
         Ok(r) => r,
         Err(r) => return *r,
     };
+    let subject = if let Some((dataset, subject)) = for_subject {
+        if !pg::is_tag_subject(&subject.subject_type) || subject.subject_id.trim().is_empty() {
+            return detail_err(StatusCode::UNPROCESSABLE_ENTITY, "invalid tag subject");
+        }
+        let dataset = match dataset_or_404(&client, &org_row, dataset).await {
+            Ok(row) => row,
+            Err(response) => return *response,
+        };
+        Some((dataset.id, subject))
+    } else {
+        None
+    };
     let _ = pg::set_actor(&client, &principal.actor).await;
     let description = body
         .description
         .as_deref()
         .map(str::trim)
         .filter(|d| !d.is_empty());
+    let tx = match client.transaction().await {
+        Ok(tx) => tx,
+        Err(error) => return pg_err(error),
+    };
     match pg::create_tag(
-        &client,
+        &tx,
         &org_row.id,
         name,
         description,
@@ -17266,11 +17294,33 @@ async fn create_tag(
     )
     .await
     {
-        Ok(Some(tag)) => (
-            StatusCode::CREATED,
-            Json(er_entities::tag::TagWire::from(&tag)),
-        )
-            .into_response(),
+        Ok(Some(tag)) => {
+            if let Some((dataset_id, subject)) = subject {
+                match pg::apply_tag(
+                    &tx,
+                    &org_row.id,
+                    Some(&dataset_id),
+                    &tag.id,
+                    &subject.subject_type,
+                    &subject.subject_id,
+                    &principal.actor,
+                )
+                .await
+                {
+                    Ok(true) => {}
+                    Ok(false) => return detail_err(StatusCode::CONFLICT, "tag no longer exists"),
+                    Err(error) => return pg_err(error),
+                }
+            }
+            if let Err(error) = finish_tag_action(tx, audit).await {
+                return pg_err(error);
+            }
+            (
+                StatusCode::CREATED,
+                Json(er_entities::tag::TagWire::from(&tag)),
+            )
+                .into_response()
+        }
         // The partial unique index is what rejects a duplicate, so a race
         // between two stewards naming the same tag ends here rather than
         // creating two tags one filter cannot tell apart.
@@ -17293,13 +17343,23 @@ async fn retire_tag(
     State(state): State<AppState>,
     Path((org, tag_id)): Path<(String, String)>,
 ) -> impl IntoResponse {
+    retire_tag_action(principal, state, org, tag_id, None).await
+}
+
+async fn retire_tag_action(
+    principal: Principal,
+    state: AppState,
+    org: String,
+    tag_id: String,
+    audit: Option<&web_mutation_audit::ImpersonatedMutation>,
+) -> axum::response::Response {
     if let Err(e) = guard(&principal, &org, Role::Admin) {
         return e.into_response();
     }
     let Some(dsn) = &state.dsn else {
         return detail_err(StatusCode::NOT_IMPLEMENTED, "tags require Postgres");
     };
-    let client = match connect_pg(dsn).await {
+    let mut client = match connect_pg(dsn).await {
         Ok(c) => c,
         Err(r) => return *r,
     };
@@ -17326,16 +17386,39 @@ async fn retire_tag(
         Ok(None) => return detail_err(StatusCode::NOT_FOUND, "no such tag"),
         Err(e) => return pg_err(e),
     }
-    match pg::retire_tag(&client, &org_row.id, &tag_id).await {
+    let tx = match client.transaction().await {
+        Ok(tx) => tx,
+        Err(error) => return pg_err(error),
+    };
+    match pg::retire_tag(&tx, &org_row.id, &tag_id).await {
         // A JSON body rather than 204, matching `delete_webhook`: the BFF's only
         // forwarding helper parses the response as JSON, so a 204 reaches it as
         // `SyntaxError: Unexpected end of JSON input` — the upstream write
         // succeeds and the UI shows an error. No control-plane mutation here
         // answers 204, and this is why.
-        Ok(true) => Json(TagRetired { retired: true }).into_response(),
+        Ok(true) => {
+            if let Err(error) = finish_tag_action(tx, audit).await {
+                return pg_err(error);
+            }
+            Json(TagRetired { retired: true }).into_response()
+        }
         Ok(false) => detail_err(StatusCode::NOT_FOUND, "no such tag"),
         Err(e) => pg_err(e),
     }
+}
+
+async fn finish_tag_action(
+    tx: tokio_postgres::Transaction<'_>,
+    audit: Option<&web_mutation_audit::ImpersonatedMutation>,
+) -> Result<(), tokio_postgres::Error> {
+    if let Some(audit) = audit {
+        audit.record(&tx).await?;
+    }
+    tx.commit().await?;
+    if audit.is_some() {
+        web_mutation_audit::ImpersonatedMutation::log_success();
+    }
+    Ok(())
 }
 
 /// The link kinds the API accepts, mirroring `entity_link.kind`'s accepted
@@ -17635,7 +17718,7 @@ async fn apply_tag(
     Path((org, ds, tag_id)): Path<(String, String, String)>,
     Json(body): Json<TagApplyIn>,
 ) -> impl IntoResponse {
-    tag_application(principal, state, org, ds, tag_id, body, true).await
+    tag_application(principal, state, (org, ds, tag_id), body, true, None).await
 }
 
 /// Steward+: remove a tag from a subject
@@ -17646,17 +17729,16 @@ async fn unapply_tag(
     Path((org, ds, tag_id)): Path<(String, String, String)>,
     Json(body): Json<TagApplyIn>,
 ) -> impl IntoResponse {
-    tag_application(principal, state, org, ds, tag_id, body, false).await
+    tag_application(principal, state, (org, ds, tag_id), body, false, None).await
 }
 
 async fn tag_application(
     principal: Principal,
     state: AppState,
-    org: String,
-    ds: String,
-    tag_id: String,
+    (org, ds, tag_id): (String, String, String),
     body: TagApplyIn,
     apply: bool,
+    audit: Option<&web_mutation_audit::ImpersonatedMutation>,
 ) -> axum::response::Response {
     if let Err(e) = guard(&principal, &org, Role::Steward) {
         return e.into_response();
@@ -17673,7 +17755,7 @@ async fn tag_application(
     let Some(dsn) = &state.dsn else {
         return detail_err(StatusCode::NOT_IMPLEMENTED, "tags require Postgres");
     };
-    let client = match connect_pg(dsn).await {
+    let mut client = match connect_pg(dsn).await {
         Ok(c) => c,
         Err(r) => return *r,
     };
@@ -17733,9 +17815,13 @@ async fn tag_application(
         Ok(None) => {}
         Err(e) => return pg_err(e),
     }
+    let tx = match client.transaction().await {
+        Ok(tx) => tx,
+        Err(error) => return pg_err(error),
+    };
     let outcome = if apply {
         pg::apply_tag(
-            &client,
+            &tx,
             &org_row.id,
             Some(&d.id),
             &tag_id,
@@ -17745,18 +17831,14 @@ async fn tag_application(
         )
         .await
     } else {
-        pg::unapply_tag(
-            &client,
-            &d.id,
-            &tag_id,
-            &body.subject_type,
-            &body.subject_id,
-        )
-        .await
+        pg::unapply_tag(&tx, &d.id, &tag_id, &body.subject_type, &body.subject_id).await
     };
     match outcome {
         // A JSON body rather than 204, for the reason `retire_tag` records.
         Ok(true) => {
+            if let Err(error) = finish_tag_action(tx, audit).await {
+                return pg_err(error);
+            }
             if apply {
                 Json(TagApplied { applied: true }).into_response()
             } else {
@@ -24428,13 +24510,30 @@ async fn merge_group(
     Path((org, ds)): Path<(String, String)>,
     Json(body): Json<MergeGroupIn>,
 ) -> impl IntoResponse {
+    merge_group_action(
+        principal,
+        state,
+        (org, ds),
+        body,
+        RecordCorrectionOrigin::Api,
+    )
+    .await
+}
+
+async fn merge_group_action(
+    principal: Principal,
+    state: AppState,
+    (org, ds): (String, String),
+    body: MergeGroupIn,
+    origin: RecordCorrectionOrigin<'_>,
+) -> axum::response::Response {
     if let Err(e) = guard(&principal, &org, Role::Steward) {
         return e.into_response();
     }
     let records: Vec<&str> = body.records.iter().map(String::as_str).collect();
     let distinct: std::collections::BTreeSet<&&str> = records.iter().collect();
     if records.len() < 2
-        || records.len() > 50
+        || records.len() > MAX_MERGE_MEMBERS
         || distinct.len() != records.len()
         || records.iter().any(|r| r.is_empty())
     {
@@ -24468,7 +24567,7 @@ async fn merge_group(
             "steward actions require Postgres",
         );
     };
-    let client = match connect_pg(dsn).await {
+    let mut client = match connect_pg(dsn).await {
         Ok(c) => c,
         Err(r) => return *r,
     };
@@ -24502,12 +24601,6 @@ async fn merge_group(
             ),
         );
     }
-    let manual = body.review_id.is_none();
-    let note = if manual {
-        "manual merge (no detected group)"
-    } else {
-        "review merge dialog"
-    };
     // A protected record may not be consumed by a merge as a NON-master
     // member (spec 2.9: a protected record survives a mass merge untouched) —
     // the always-star would force it in and the protect pin would silently
@@ -24530,43 +24623,37 @@ async fn merge_group(
             ),
         );
     }
-    let mut actions: Vec<Value> = Vec::new();
-    for record in &records {
-        if *record == body.master {
-            continue;
-        }
-        actions.push(json!({
-            "type": "add_assertion",
-            "kind": "always",
-            "a": body.master,
-            "b": record,
-            "created_by": principal.actor,
-            "note": note,
-        }));
+    if let RecordCorrectionOrigin::Browser(audit) = origin {
+        let result = stage_browser_merge_group(
+            &mut client,
+            &principal,
+            (&org_row.id, &org, &d.id),
+            &body,
+            audit,
+        )
+        .await;
+        return match result {
+            Ok((action_ids, None)) => (
+                StatusCode::OK,
+                Json(StagedBatch {
+                    status: "staged",
+                    action_ids,
+                }),
+            )
+                .into_response(),
+            Ok((action_ids, Some(apply_job))) => (
+                StatusCode::OK,
+                Json(StagedBatchApplied {
+                    status: "staged",
+                    action_ids,
+                    apply_job,
+                }),
+            )
+                .into_response(),
+            Err(error) => pg_err(error),
+        };
     }
-    actions.push(json!({
-        "type": "protect_record",
-        "record_key": body.master,
-        "created_by": principal.actor,
-    }));
-    for o in &body.overrides {
-        actions.push(json!({
-            "type": "override_field_by_record",
-            "record_key": body.master,
-            "attribute": o.attribute,
-            // `clear: true` and a NULL value mean the same thing to the apply
-            // arm; send value only when setting.
-            "value": if o.clear { None } else { o.value.clone() },
-            "created_by": principal.actor,
-        }));
-    }
-    if let Some(review_id) = &body.review_id {
-        actions.push(json!({
-            "type": "resolve_review",
-            "review_id": review_id,
-            "resolution": "match",
-        }));
-    }
+    let actions = merge_group_actions(&body, &principal.actor);
     let mut action_ids = Vec::with_capacity(actions.len());
     for action in &actions {
         match pg::stage_action(
@@ -24588,13 +24675,7 @@ async fn merge_group(
         Some(&org),
         None,
         "steward.merge_group",
-        &json!({
-            "records": records.len(),
-            "master": body.master,
-            "overrides": body.overrides.len(),
-            "action_ids": action_ids.len(),
-            "origin": if manual { "manual" } else { "review" },
-        }),
+        &merge_group_audit(&body, action_ids.len()),
     )
     .await;
     if !body.apply_now {
@@ -24632,6 +24713,143 @@ async fn merge_group(
             .into_response(),
         Err(e) => pg_err(e),
     }
+}
+
+const MAX_MERGE_MEMBERS: usize = 50;
+
+fn merge_group_actions(body: &MergeGroupIn, actor: &str) -> Vec<Value> {
+    let manual = body.review_id.is_none();
+    let note = if manual {
+        "manual merge (no detected group)"
+    } else {
+        "review merge dialog"
+    };
+    let mut actions: Vec<Value> = Vec::new();
+    for record in &body.records {
+        if record == &body.master {
+            continue;
+        }
+        actions.push(json!({
+            "type": "add_assertion",
+            "kind": "always",
+            "a": body.master,
+            "b": record,
+            "created_by": actor,
+            "note": note,
+        }));
+    }
+    actions.push(json!({
+        "type": "protect_record",
+        "record_key": body.master,
+        "created_by": actor,
+    }));
+    for o in &body.overrides {
+        actions.push(json!({
+            "type": "override_field_by_record",
+            "record_key": body.master,
+            "attribute": o.attribute,
+            // `clear: true` and a NULL value mean the same thing to the apply
+            // arm; send value only when setting.
+            "value": if o.clear { None } else { o.value.clone() },
+            "created_by": actor,
+        }));
+    }
+    if let Some(review_id) = &body.review_id {
+        actions.push(json!({
+            "type": "resolve_review",
+            "review_id": review_id,
+            "resolution": "match",
+        }));
+    }
+    actions
+}
+
+fn merge_group_audit(body: &MergeGroupIn, actions: usize) -> Value {
+    json!({
+        "records": body.records.len(),
+        "master": body.master,
+        "overrides": body.overrides.len(),
+        "action_ids": actions,
+        "origin": if body.review_id.is_none() { "manual" } else { "review" },
+    })
+}
+
+async fn stage_browser_merge_group(
+    client: &mut tokio_postgres::Client,
+    principal: &Principal,
+    (org_id, org, dataset_id): (&str, &str, &str),
+    body: &MergeGroupIn,
+    audit: Option<&web_mutation_audit::ImpersonatedMutation>,
+) -> Result<(Vec<String>, Option<String>), tokio_postgres::Error> {
+    let tx = client.transaction().await?;
+    let actions =
+        insert_merge_group_actions(&tx, principal, (org_id, org, dataset_id), body).await?;
+    let job = if body.apply_now {
+        let key = format!("merge-group-apply:{}", er_ids::new_v7());
+        let params = json!({"skip_ingest":true});
+        Some(
+            pg::enqueue(
+                &tx,
+                org_id,
+                Some(dataset_id),
+                "apply_corrections",
+                0,
+                Some(&key),
+                Some(&params),
+                principal.provenance(),
+            )
+            .await?
+            .id,
+        )
+    } else {
+        None
+    };
+    if let Some(audit) = audit {
+        audit.record(&tx).await?;
+    }
+    tx.commit().await?;
+    if audit.is_some() {
+        web_mutation_audit::ImpersonatedMutation::log_success();
+    }
+    Ok((actions, job))
+}
+
+async fn insert_merge_group_actions(
+    tx: &tokio_postgres::Transaction<'_>,
+    principal: &Principal,
+    (org_id, org, dataset_id): (&str, &str, &str),
+    body: &MergeGroupIn,
+) -> Result<Vec<String>, tokio_postgres::Error> {
+    let actions = merge_group_actions(body, &principal.actor);
+    let mut action_ids = Vec::with_capacity(actions.len());
+    let batch = serde_json::Value::Array(
+        actions
+            .into_iter()
+            .map(|action| {
+                let id = er_ids::new_v7();
+                action_ids.push(id.clone());
+                json!({"id":id,"action":action})
+            })
+            .collect(),
+    );
+    er_entities::staged_steward_action::create::stage_batch(
+        tx,
+        org_id,
+        dataset_id,
+        &batch,
+        &principal.actor,
+    )
+    .await?;
+    pg::audit(
+        tx,
+        &principal.actor,
+        Some(org),
+        None,
+        "steward.merge_group",
+        &merge_group_audit(body, action_ids.len()),
+    )
+    .await?;
+    Ok(action_ids)
 }
 
 /// Whether either entity type has `attribute` as an overridable golden column:

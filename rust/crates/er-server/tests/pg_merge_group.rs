@@ -5,17 +5,19 @@
 //! pinned values — the "lands exactly as shown" criterion at the lake level.
 //! Gated on BOTH `ER_TEST_PG_DSN` and `DEDUPE_E2E_DUCKLAKE=1`.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use arrow::array::{Array, StringArray};
 use arrow::record_batch::RecordBatch;
 use axum::body::Body;
-use axum::http::{Request, StatusCode, header};
+use axum::http::{Method, Request, StatusCode, header};
 use er_server::{AppState, app, pg};
+use serde_json::{Value, json};
 use tower::ServiceExt;
 
 use crate::common;
 use crate::executor_harness;
+use crate::pg_browser_datasets::{browser, call};
 
 /// The org's id for a test org name (child wrappers key on org_id).
 async fn oid(client: &tokio_postgres::Client, name: &str) -> String {
@@ -217,7 +219,8 @@ async fn stages_star_protect_and_record_keyed_pins(dsn: &str) {
 
     let mut client = pg::connect(dsn).await.unwrap();
     pg::ensure_schema(&mut client).await.unwrap();
-    let app = app(AppState::with_pg("op-secret".to_string(), dsn.to_string()));
+    let state = AppState::with_pg("op-secret".to_string(), dsn.to_string());
+    let app = app(state.clone());
     let env = serde_json::json!({
         "ER_LAKE_CATALOG": catalog,
         "ER_LAKE_DATA_PATH": data_path,
@@ -374,6 +377,7 @@ async fn stages_star_protect_and_record_keyed_pins(dsn: &str) {
 
     // The bundle is on the audit ledger.
     let resp = app
+        .clone()
         .oneshot(op("GET", "/v1/orgs/acme/audit", Body::empty()))
         .await
         .unwrap();
@@ -387,6 +391,7 @@ async fn stages_star_protect_and_record_keyed_pins(dsn: &str) {
         "merge_group is on the audit ledger"
     );
 
+    signed_manual_merge(state, &app, &client, &mut harness, &tmp).await;
     let _ = std::fs::remove_dir_all(&tmp);
 }
 
@@ -673,4 +678,106 @@ async fn manual_merge_of_ungrouped_records_equals_detected_merge(dsn: &str) {
     );
 
     let _ = std::fs::remove_dir_all(&tmp);
+}
+
+async fn signed_manual_merge(
+    state: AppState,
+    api: &axum::Router,
+    client: &tokio_postgres::Client,
+    harness: &mut executor_harness::Harness,
+    directory: &Path,
+) {
+    const ORIGIN: &str = "https://example.test";
+    const PREVIEW: &str = "/app-api/orgs/acme/datasets/default/results/manual-merge/preview";
+    const CONFIRM: &str = "/app-api/orgs/acme/datasets/default/results/manual-merge/confirm";
+    common::migrate_web_schema(client).await;
+    client
+        .batch_execute(
+            "INSERT INTO erweb.users (id,email,display_name)
+                VALUES ('merger','merger@example.test','Merger'),('reader','reader@example.test','Reader');
+             INSERT INTO erweb.org_members (user_id,org,role)
+                VALUES ('merger','acme','steward'),('reader','acme','viewer');",
+        )
+        .await
+        .unwrap();
+    for actor in ["merger", "reader"] {
+        client
+            .execute(
+                "INSERT INTO erweb.sessions (id,user_id,token_hash,expires_at)
+                    VALUES ($1,$1,$2,now()+interval '1 hour')",
+                &[&actor, &pg::hash_secret(actor)],
+            )
+            .await
+            .unwrap();
+    }
+    std::fs::write(directory.join("index.html"), "<main>Results</main>").unwrap();
+    let web = browser(state, directory, false);
+
+    let protected = entity_of(api, "acme", "crm:C001").await.unwrap();
+    let incoming = entity_of(api, "acme", "crm:C005").await.unwrap();
+    assert_ne!(protected, incoming);
+    let expected_count =
+        members(api, "acme", &protected).await.len() + members(api, "acme", &incoming).await.len();
+    let search = json!({"entities": [protected, incoming], "survivor": protected});
+    let signed =
+        |path, actor, origin, body| call(&web, Method::POST, path, Some(actor), origin, body);
+    assert_eq!(
+        signed(PREVIEW, "reader", Some(ORIGIN), search.clone())
+            .await
+            .0,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        signed(PREVIEW, "merger", None, search.clone()).await.0,
+        StatusCode::FORBIDDEN
+    );
+    let absorbed = json!({"entities": [protected, incoming], "survivor": incoming});
+    assert_eq!(
+        signed(PREVIEW, "merger", Some(ORIGIN), absorbed).await.0,
+        StatusCode::CONFLICT
+    );
+
+    let (status, preview) = signed(PREVIEW, "merger", Some(ORIGIN), search.clone()).await;
+    assert_eq!(status, StatusCode::OK, "{preview}");
+    assert_eq!(preview["records"], expected_count);
+    assert_eq!(preview["sides"][0]["entity_id"], protected);
+    assert_eq!(preview["sides"][1]["entity_id"], incoming);
+
+    let mut intent = search;
+    intent["version"] = Value::String("0".repeat(64));
+    assert_eq!(
+        signed(CONFIRM, "merger", Some(ORIGIN), intent.clone())
+            .await
+            .0,
+        StatusCode::CONFLICT
+    );
+    intent["version"] = preview["version"].clone();
+    let ((status, receipt), (parallel_status, parallel_receipt)) = tokio::join!(
+        signed(CONFIRM, "merger", Some(ORIGIN), intent.clone()),
+        signed(CONFIRM, "merger", Some(ORIGIN), intent.clone()),
+    );
+    assert_eq!(status, StatusCode::OK, "{receipt}");
+    assert_eq!(parallel_status, status, "{parallel_receipt}");
+    assert_eq!(parallel_receipt, receipt);
+    assert_eq!(
+        receipt["action_ids"].as_array().map(Vec::len),
+        Some(expected_count)
+    );
+
+    let job_id = receipt["apply_job"].as_str().unwrap();
+    assert_eq!(
+        harness
+            .run_queued(client, &oid(client, "acme").await, job_id)
+            .await,
+        "succeeded"
+    );
+    assert_eq!(
+        entity_of(api, "acme", "crm:C001").await,
+        Some(protected.clone())
+    );
+    assert_eq!(entity_of(api, "acme", "crm:C005").await, Some(protected));
+    assert_eq!(
+        signed(CONFIRM, "merger", Some(ORIGIN), intent).await,
+        (StatusCode::OK, receipt)
+    );
 }

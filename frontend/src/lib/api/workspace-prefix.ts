@@ -4,3 +4,7 @@ export const workspaceApiPrefix = "/api";
 export const prefetchedWorkspaceStaleTime = 0;
 
 export const workspaceSearchFieldEdit: boolean = false;
+
+export const workspaceManualMerge: boolean = false;
+
+export const workspaceTagSubjectCreate: boolean = false;

@@ -10,6 +10,7 @@ mod config_versions;
 mod crawl;
 mod dataset_setup;
 mod jobs;
+mod manual_merge;
 mod marketing;
 mod public_contact;
 mod public_counts;
@@ -20,6 +21,7 @@ mod segment_export;
 mod sign_in;
 mod sources;
 mod staff;
+mod tags;
 mod task_facts;
 
 use std::path::{Path as FilePath, PathBuf};
@@ -127,6 +129,8 @@ pub fn app(state: AppState, dir: &FilePath, config: BrowserConfig) -> std::io::R
         .merge(dataset_setup::routes())
         .merge(jobs::routes())
         .merge(results::routes())
+        .merge(tags::routes())
+        .merge(manual_merge::routes())
         .merge(results_commands::routes())
         .merge(record_corrections::routes())
         .merge(bulk_field_edit::routes())

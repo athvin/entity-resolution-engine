@@ -5,3 +5,7 @@ export const workspaceApiPrefix = "/app-api";
 export const prefetchedWorkspaceStaleTime = 5_000;
 
 export const workspaceSearchFieldEdit: boolean = true;
+
+export const workspaceManualMerge: boolean = true;
+
+export const workspaceTagSubjectCreate: boolean = true;

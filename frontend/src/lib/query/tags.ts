@@ -3,6 +3,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { bffFetch } from "@/lib/api/client";
+import { workspaceTagSubjectCreate } from "@/lib/api/workspace-prefix";
 import type { Tag } from "@/lib/entities/bindings/Tag";
 import { queryKeys } from "./keys";
 
@@ -102,12 +103,24 @@ export function useCreateTag(org: string, ds: string, subject?: { type: TagSubje
   return useTagMutation(
     org,
     ds,
-    (body: { name: string; description?: string }) =>
-      bffFetch(`/api/orgs/${org}/tags`, {
+    (body: { name: string; description?: string }) => {
+      if (workspaceTagSubjectCreate && subject) {
+        return bffFetch(`/app-api/orgs/${org}/datasets/${ds}/tags/create-and-apply`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            name: body.name,
+            subject_type: subject.type,
+            subject_id: subject.id,
+          }),
+        });
+      }
+      return bffFetch(`/api/orgs/${org}/tags`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify(body),
-      }),
+      });
+    },
     subject,
   );
 }
@@ -127,7 +140,10 @@ export function useTagApplication(
         {
           method: "POST",
           headers: { "content-type": "application/json" },
-          body: JSON.stringify({ subject_type: subject.type, subject_id: subject.id }),
+          body: JSON.stringify({
+            subject_type: subject.type,
+            subject_id: subject.id,
+          }),
         },
       ),
     subject,
@@ -137,12 +153,18 @@ export function useTagApplication(
 /** Retire a tag. Admin+ — it affects every subject the tag touched. */
 export function useRetireTag(org: string, ds: string) {
   return useTagMutation(org, ds, (tagId: string) =>
-    bffFetch(`/api/orgs/${org}/tags/${encodeURIComponent(tagId)}`, { method: "DELETE" }),
+    bffFetch(`/api/orgs/${org}/tags/${encodeURIComponent(tagId)}`, {
+      method: "DELETE",
+    }),
   );
 }
 
 declare module "@/lib/api/contract" {
   interface BffResponseOverrides {
+    workspace_create_subject_tag: [
+      `post /app-api/orgs/${string}/datasets/${string}/tags/create-and-apply`,
+      Tag,
+    ];
     r_a45210554a55dfcc: [`/api/orgs/${string}/tags`, Tag[]];
     r_1260a0bcd218c6bf: [`post /api/orgs/${string}/tags`, Tag];
   }

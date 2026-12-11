@@ -2685,7 +2685,7 @@ pub const RESERVED_TAG_NAMES: [&str; 5] = ["merge", "manual_merge", "unmatch", "
 /// which is a string a Postgres upgrade is free to change. Same shape as
 /// `create_org`'s handling a few hundred lines up.
 pub async fn create_tag(
-    client: &Client,
+    client: &impl GenericClient,
     org_id: &str,
     name: &str,
     description: Option<&str>,
@@ -2788,7 +2788,11 @@ pub async fn tags_for_subject(
 ///
 /// # Errors
 /// Propagates the update error.
-pub async fn retire_tag(client: &Client, org_id: &str, tag_id: &str) -> Result<bool, PgError> {
+pub async fn retire_tag(
+    client: &impl GenericClient,
+    org_id: &str,
+    tag_id: &str,
+) -> Result<bool, PgError> {
     Ok(er_entities::tag::update::retire(client, org_id, tag_id).await? == 1)
 }
 
@@ -2802,7 +2806,7 @@ pub async fn retire_tag(client: &Client, org_id: &str, tag_id: &str) -> Result<b
 /// # Errors
 /// Propagates the query error.
 pub async fn apply_tag(
-    client: &Client,
+    client: &impl GenericClient,
     org_id: &str,
     dataset_id: Option<&str>,
     tag_id: &str,
@@ -2836,7 +2840,7 @@ pub async fn apply_tag(
 /// # Errors
 /// Propagates the delete error.
 pub async fn unapply_tag(
-    client: &Client,
+    client: &impl GenericClient,
     dataset_id: &str,
     tag_id: &str,
     subject_type: &str,
