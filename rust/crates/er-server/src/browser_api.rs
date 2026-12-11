@@ -12,7 +12,9 @@ mod jobs;
 mod marketing;
 mod public_contact;
 mod public_counts;
+mod record_corrections;
 mod results;
+mod results_commands;
 mod segment_export;
 mod sign_in;
 mod sources;
@@ -124,6 +126,8 @@ pub fn app(state: AppState, dir: &FilePath, config: BrowserConfig) -> std::io::R
         .merge(dataset_setup::routes())
         .merge(jobs::routes())
         .merge(results::routes())
+        .merge(results_commands::routes())
+        .merge(record_corrections::routes())
         .route("/app-api/auth/session", get(session))
         .route("/app-api/auth/logout", post(logout))
         .route("/app-api/orgs/{org}/browser-context", get(context))

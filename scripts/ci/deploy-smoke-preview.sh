@@ -207,6 +207,13 @@ kubectl -n "$CI_NAMESPACE" run "smoke-${GITHUB_RUN_ID:-local}" --rm -i --restart
 	  check_browser_status 401 GET /api/orgs/preview/datasets/default/entities/entity/links
 	  check_browser_status 401 GET /api/orgs/preview/datasets/default/merge-plans
 	  check_browser_status 403 POST /api/orgs/preview/datasets/default/entity-links
+
+	  for phase in merge/preview merge/confirm split/preview split/confirm unmerge; do
+	    check_browser_status 403 POST "/api/orgs/preview/datasets/default/golden-records/entity/$phase"
+	  done
+	  for action in suppress unsuppress protect unprotect verify unverify delete undelete unmatch; do
+	    check_browser_status 403 POST "/api/orgs/preview/datasets/default/records/$action"
+	  done
 	  for path in /preview/default/sources /preview/default/sources/new \
 	    /preview/default/duplicates /preview/default/records /preview/default/records/entity \
 	    /preview/default/settings/config; do

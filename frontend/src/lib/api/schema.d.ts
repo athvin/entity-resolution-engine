@@ -6257,6 +6257,8 @@ export interface components {
             records: string[];
             remaining: number;
             representative: string;
+            /** @description Binds confirmation to the reviewed lake snapshot and member selection. */
+            version?: string | null;
         };
         /** @description An unmerge staged as never-rules, waiting for the next reconcile. */
         UnmergeStaged: {
@@ -6779,13 +6781,13 @@ export interface operations {
             500: components["responses"]["Error500"];
             501: components["responses"]["Error501"];
             503: components["responses"]["Error503"];
-            /** @description Successful response. Payload types are described only at envelope granularity. */
+            /** @description Successful response. */
             "2XX": {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["StagedApplied"];
                 };
             };
             /** @description Application error. Request-extractor or infrastructure rejections may use a different body. */
@@ -6825,13 +6827,13 @@ export interface operations {
             422: components["responses"]["Error422"];
             501: components["responses"]["Error501"];
             503: components["responses"]["Error503"];
-            /** @description Successful response. Payload types are described only at envelope granularity. */
+            /** @description Successful response. */
             "2XX": {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["MergePreview"];
                 };
             };
             /** @description Application error. Request-extractor or infrastructure rejections may use a different body. */
@@ -6864,29 +6866,23 @@ export interface operations {
                     records: string[];
                     remaining: number;
                     representative: string;
+                    version?: string | null;
                 };
             };
         };
         responses: {
+            404: components["responses"]["Error404"];
             409: components["responses"]["Error409"];
+            422: components["responses"]["Error422"];
+            500: components["responses"]["Error500"];
             501: components["responses"]["Error501"];
-            /** @description Successful response. Payload types are described only at envelope granularity. */
+            /** @description Successful response. */
             "2XX": {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        action_ids?: unknown;
-                        pairs?: unknown;
-                        pending_until_next_reconcile?: unknown;
-                        status?: unknown;
-                    } | {
-                        action_ids?: unknown;
-                        apply_job?: unknown;
-                        pairs?: unknown;
-                        status?: unknown;
-                    };
+                    "application/json": components["schemas"]["UnmergeApplied"];
                 };
             };
             /** @description Application error. Request-extractor or infrastructure rejections may use a different body. */
@@ -6921,13 +6917,14 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful response. Payload types are described only at envelope granularity. */
+            501: components["responses"]["Error501"];
+            /** @description Successful response. */
             "2XX": {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["UnmergePreview"];
                 };
             };
             /** @description Application error. Request-extractor or infrastructure rejections may use a different body. */
@@ -12519,7 +12516,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["StagedRecords"] | components["schemas"]["StagedRecordsApplied"];
+                    "application/json": components["schemas"]["StagedRecordsApplied"] | components["schemas"]["StagedRecords"];
                 };
             };
             /** @description Application error. Request-extractor or infrastructure rejections may use a different body. */
@@ -12625,7 +12622,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["StagedRecords"] | components["schemas"]["StagedRecordsApplied"];
+                    "application/json": components["schemas"]["StagedRecordsApplied"] | components["schemas"]["StagedRecords"];
                 };
             };
             /** @description Application error. Request-extractor or infrastructure rejections may use a different body. */
@@ -12674,7 +12671,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["StagedRecords"] | components["schemas"]["StagedRecordsApplied"];
+                    "application/json": components["schemas"]["StagedRecordsApplied"] | components["schemas"]["StagedRecords"];
                 };
             };
             /** @description Application error. Request-extractor or infrastructure rejections may use a different body. */
@@ -12723,7 +12720,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["StagedRecords"] | components["schemas"]["StagedRecordsApplied"];
+                    "application/json": components["schemas"]["StagedRecordsApplied"] | components["schemas"]["StagedRecords"];
                 };
             };
             /** @description Application error. Request-extractor or infrastructure rejections may use a different body. */
@@ -12772,7 +12769,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["UnmatchStaged"] | components["schemas"]["UnmatchApplied"];
+                    "application/json": components["schemas"]["UnmatchApplied"] | components["schemas"]["UnmatchStaged"];
                 };
             };
             /** @description Application error. Request-extractor or infrastructure rejections may use a different body. */
@@ -12821,7 +12818,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["StagedRecords"] | components["schemas"]["StagedRecordsApplied"];
+                    "application/json": components["schemas"]["StagedRecordsApplied"] | components["schemas"]["StagedRecords"];
                 };
             };
             /** @description Application error. Request-extractor or infrastructure rejections may use a different body. */
@@ -12870,7 +12867,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["StagedRecords"] | components["schemas"]["StagedRecordsApplied"];
+                    "application/json": components["schemas"]["StagedRecordsApplied"] | components["schemas"]["StagedRecords"];
                 };
             };
             /** @description Application error. Request-extractor or infrastructure rejections may use a different body. */
@@ -12920,7 +12917,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["StagedRecords"] | components["schemas"]["StagedRecordsApplied"];
+                    "application/json": components["schemas"]["StagedRecordsApplied"] | components["schemas"]["StagedRecords"];
                 };
             };
             /** @description Application error. Request-extractor or infrastructure rejections may use a different body. */
@@ -12970,7 +12967,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["StagedRecords"] | components["schemas"]["StagedRecordsApplied"];
+                    "application/json": components["schemas"]["StagedRecordsApplied"] | components["schemas"]["StagedRecords"];
                 };
             };
             /** @description Application error. Request-extractor or infrastructure rejections may use a different body. */

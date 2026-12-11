@@ -501,6 +501,7 @@ export interface UnmergePreview {
   records: string[];
   representative: string;
   remaining: number;
+  version?: string;
 }
 
 function entitySplitPath(

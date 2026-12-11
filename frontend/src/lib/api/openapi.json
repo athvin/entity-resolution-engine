@@ -104,10 +104,12 @@
         },
         "responses": {
           "2XX": {
-            "description": "Successful response. Payload types are described only at envelope granularity.",
+            "description": "Successful response.",
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/StagedApplied"
+                }
               }
             }
           },
@@ -207,10 +209,12 @@
         },
         "responses": {
           "2XX": {
-            "description": "Successful response. Payload types are described only at envelope granularity.",
+            "description": "Successful response.",
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/MergePreview"
+                }
               }
             }
           },
@@ -309,6 +313,16 @@
                   },
                   "representative": {
                     "type": "string"
+                  },
+                  "version": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
                   }
                 }
               }
@@ -318,36 +332,26 @@
         },
         "responses": {
           "2XX": {
-            "description": "Successful response. Payload types are described only at envelope granularity.",
+            "description": "Successful response.",
             "content": {
               "application/json": {
                 "schema": {
-                  "anyOf": [
-                    {
-                      "type": "object",
-                      "properties": {
-                        "action_ids": {},
-                        "pairs": {},
-                        "pending_until_next_reconcile": {},
-                        "status": {}
-                      }
-                    },
-                    {
-                      "type": "object",
-                      "properties": {
-                        "action_ids": {},
-                        "apply_job": {},
-                        "pairs": {},
-                        "status": {}
-                      }
-                    }
-                  ]
+                  "$ref": "#/components/schemas/UnmergeApplied"
                 }
               }
             }
           },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
           "409": {
             "$ref": "#/components/responses/Error409"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
           },
           "501": {
             "$ref": "#/components/responses/Error501"
@@ -433,12 +437,17 @@
         },
         "responses": {
           "2XX": {
-            "description": "Successful response. Payload types are described only at envelope granularity.",
+            "description": "Successful response.",
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/UnmergePreview"
+                }
               }
             }
+          },
+          "501": {
+            "$ref": "#/components/responses/Error501"
           },
           "default": {
             "description": "Application error. Request-extractor or infrastructure rejections may use a different body.",
@@ -12921,10 +12930,10 @@
                 "schema": {
                   "anyOf": [
                     {
-                      "$ref": "#/components/schemas/StagedRecords"
+                      "$ref": "#/components/schemas/StagedRecordsApplied"
                     },
                     {
-                      "$ref": "#/components/schemas/StagedRecordsApplied"
+                      "$ref": "#/components/schemas/StagedRecords"
                     }
                   ]
                 }
@@ -13187,10 +13196,10 @@
                 "schema": {
                   "anyOf": [
                     {
-                      "$ref": "#/components/schemas/StagedRecords"
+                      "$ref": "#/components/schemas/StagedRecordsApplied"
                     },
                     {
-                      "$ref": "#/components/schemas/StagedRecordsApplied"
+                      "$ref": "#/components/schemas/StagedRecords"
                     }
                   ]
                 }
@@ -13307,10 +13316,10 @@
                 "schema": {
                   "anyOf": [
                     {
-                      "$ref": "#/components/schemas/StagedRecords"
+                      "$ref": "#/components/schemas/StagedRecordsApplied"
                     },
                     {
-                      "$ref": "#/components/schemas/StagedRecordsApplied"
+                      "$ref": "#/components/schemas/StagedRecords"
                     }
                   ]
                 }
@@ -13427,10 +13436,10 @@
                 "schema": {
                   "anyOf": [
                     {
-                      "$ref": "#/components/schemas/StagedRecords"
+                      "$ref": "#/components/schemas/StagedRecordsApplied"
                     },
                     {
-                      "$ref": "#/components/schemas/StagedRecordsApplied"
+                      "$ref": "#/components/schemas/StagedRecords"
                     }
                   ]
                 }
@@ -13537,10 +13546,10 @@
                 "schema": {
                   "anyOf": [
                     {
-                      "$ref": "#/components/schemas/UnmatchStaged"
+                      "$ref": "#/components/schemas/UnmatchApplied"
                     },
                     {
-                      "$ref": "#/components/schemas/UnmatchApplied"
+                      "$ref": "#/components/schemas/UnmatchStaged"
                     }
                   ]
                 }
@@ -13660,10 +13669,10 @@
                 "schema": {
                   "anyOf": [
                     {
-                      "$ref": "#/components/schemas/StagedRecords"
+                      "$ref": "#/components/schemas/StagedRecordsApplied"
                     },
                     {
-                      "$ref": "#/components/schemas/StagedRecordsApplied"
+                      "$ref": "#/components/schemas/StagedRecords"
                     }
                   ]
                 }
@@ -13780,10 +13789,10 @@
                 "schema": {
                   "anyOf": [
                     {
-                      "$ref": "#/components/schemas/StagedRecords"
+                      "$ref": "#/components/schemas/StagedRecordsApplied"
                     },
                     {
-                      "$ref": "#/components/schemas/StagedRecordsApplied"
+                      "$ref": "#/components/schemas/StagedRecords"
                     }
                   ]
                 }
@@ -13910,10 +13919,10 @@
                 "schema": {
                   "anyOf": [
                     {
-                      "$ref": "#/components/schemas/StagedRecords"
+                      "$ref": "#/components/schemas/StagedRecordsApplied"
                     },
                     {
-                      "$ref": "#/components/schemas/StagedRecordsApplied"
+                      "$ref": "#/components/schemas/StagedRecords"
                     }
                   ]
                 }
@@ -14040,10 +14049,10 @@
                 "schema": {
                   "anyOf": [
                     {
-                      "$ref": "#/components/schemas/StagedRecords"
+                      "$ref": "#/components/schemas/StagedRecordsApplied"
                     },
                     {
-                      "$ref": "#/components/schemas/StagedRecordsApplied"
+                      "$ref": "#/components/schemas/StagedRecords"
                     }
                   ]
                 }
@@ -28055,6 +28064,13 @@
           },
           "representative": {
             "type": "string"
+          },
+          "version": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Binds confirmation to the reviewed lake snapshot and member selection."
           }
         }
       },

@@ -13,11 +13,14 @@
 use std::path::PathBuf;
 
 use axum::body::Body;
-use axum::http::{Request, StatusCode, header};
+use axum::http::{Method, Request, StatusCode, header};
 use er_server::{AppState, app, pg};
 use tower::ServiceExt;
 
 use crate::common;
+use crate::pg_browser_datasets::{browser, call};
+
+const ORIGIN: &str = "https://example.test";
 
 const TEST_YAML: &str = include_str!("../../er-cli/tests/fixtures/test.yaml");
 const NICKNAMES: &str = include_str!("../../er-cli/tests/fixtures/nickname_variants.csv");
@@ -203,7 +206,11 @@ async fn unmerge_splits_and_respects_contradictions() {
          ('steward','split','steward'), ('steward','conflict','steward'), ('viewer','split','viewer')",
     ).await.unwrap();
 
-    let app = app(AppState::with_pg("op-secret".to_string(), dsn.clone()));
+    let state = AppState::with_pg("op-secret".to_string(), dsn);
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("index.html"), "<main>Workspace</main>").unwrap();
+    let web = browser(state.clone(), dir.path(), false);
+    let app = app(state);
     let config = er_config::load_config_str(TEST_YAML).unwrap();
 
     // Two independent orgs so the scenarios don't perturb each other's lake.
@@ -270,9 +277,7 @@ async fn unmerge_splits_and_respects_contradictions() {
         "preview and refusal leave the corrections queue unchanged"
     );
 
-    let (status, body) =
-        browser_split(&app, "steward", "split", &entity_id, "confirm", preview).await;
-    assert_eq!(status, StatusCode::OK);
+    let body = confirm_signed_split(&web, &client, &dataset_id, &entity_id, &preview).await;
     assert_eq!(body["status"], "applied");
     assert_eq!(body["pairs"], 1);
     assert!(body["apply_job"].as_str().is_some());
@@ -317,6 +322,15 @@ async fn unmerge_splits_and_respects_contradictions() {
             "the never-rule the unmerge wrote separated {peeled} from {representative}"
         );
     }
+
+    let (status, replayed) =
+        browser_split(&app, "steward", "split", &entity_id, "confirm", preview).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        replayed, body,
+        "the previous site recovers the original receipt after reconcile"
+    );
+    assert_eq!(pg::pending_count(&client, &dataset_id).await.unwrap(), 0);
 
     // --- Scenario B: an always-rule forbids the split (contradiction → 409). ---
     let members = first_duplicate_group(&app, "conflict").await;
@@ -372,6 +386,19 @@ async fn unmerge_splits_and_respects_contradictions() {
     )
     .await;
     assert_eq!(status, StatusCode::CONFLICT);
+    let legacy_path =
+        format!("/api/orgs/conflict/datasets/default/golden-records/{entity_id}/unmerge");
+    let (status, problem) = call(
+        &web,
+        Method::POST,
+        &legacy_path,
+        Some("steward"),
+        Some(ORIGIN),
+        serde_json::json!({ "records": [peel], "apply_now": false }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert!(problem["message"].as_str().unwrap().contains("always-rule"));
     // The refused unmerge staged nothing new.
     assert_eq!(
         pg::pending_count(&client, &common::default_dataset(&client, "conflict").await)
@@ -449,4 +476,128 @@ async fn unmerge_splits_and_respects_contradictions() {
 
     let _ = std::fs::remove_dir_all(&tmp_a);
     let _ = std::fs::remove_dir_all(&tmp_b);
+}
+
+async fn confirm_signed_split(
+    web: &axum::Router,
+    client: &tokio_postgres::Client,
+    dataset_id: &str,
+    entity_id: &str,
+    preview: &serde_json::Value,
+) -> serde_json::Value {
+    let confirm =
+        format!("/api/orgs/split/datasets/default/golden-records/{entity_id}/split/confirm");
+    assert_eq!(preview["version"].as_str().unwrap().len(), 64);
+    assert_eq!(
+        call(
+            web,
+            Method::POST,
+            &confirm,
+            Some("steward"),
+            None,
+            preview.clone()
+        )
+        .await
+        .0,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        call(
+            web,
+            Method::POST,
+            &confirm,
+            Some("viewer"),
+            Some(ORIGIN),
+            preview.clone()
+        )
+        .await
+        .0,
+        StatusCode::FORBIDDEN
+    );
+    let mut wrong_snapshot = preview.clone();
+    wrong_snapshot["version"] = serde_json::Value::String("0".repeat(64));
+    assert_eq!(
+        call(
+            web,
+            Method::POST,
+            &confirm,
+            Some("steward"),
+            Some(ORIGIN),
+            wrong_snapshot
+        )
+        .await
+        .0,
+        StatusCode::CONFLICT
+    );
+    client.batch_execute(
+        "INSERT INTO erweb.users (id,email,display_name,is_super_admin) VALUES ('staff','staff@example.test','Staff',true);
+         CREATE FUNCTION erweb.refuse_split_audit() RETURNS trigger LANGUAGE plpgsql AS $$
+         BEGIN RAISE EXCEPTION 'fixture split audit refusal'; END; $$;
+         CREATE TRIGGER refuse_split_audit BEFORE INSERT ON erweb.audit FOR EACH ROW
+         WHEN (NEW.action='impersonated.mutation') EXECUTE FUNCTION erweb.refuse_split_audit();",
+    ).await.unwrap();
+    client.execute(
+        "INSERT INTO erweb.sessions
+         (id,user_id,token_hash,expires_at,impersonating_org,impersonated_role,impersonation_expires_at)
+         VALUES ('staff-session','staff',$1,now()+interval '1 hour','split','steward',now()+interval '30 minutes');",
+        &[&pg::hash_secret("staff")],
+    ).await.unwrap();
+    let (failed, _) = call(
+        web,
+        Method::POST,
+        &confirm,
+        Some("staff"),
+        Some(ORIGIN),
+        preview.clone(),
+    )
+    .await;
+    assert_eq!(failed, StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(pg::pending_count(client, dataset_id).await.unwrap(), 0);
+    assert!(
+        client
+            .query_opt(
+                "SELECT id FROM public.jobs WHERE dataset_id=$1 AND kind='apply_corrections'",
+                &[&dataset_id]
+            )
+            .await
+            .unwrap()
+            .is_none()
+    );
+    client
+        .batch_execute("DROP TRIGGER refuse_split_audit ON erweb.audit")
+        .await
+        .unwrap();
+
+    let mut legacy = preview.clone();
+    legacy.as_object_mut().unwrap().remove("version");
+    let (status, first) = call(
+        web,
+        Method::POST,
+        &confirm,
+        Some("staff"),
+        Some(ORIGIN),
+        legacy,
+    )
+    .await;
+    let replay = call(
+        web,
+        Method::POST,
+        &confirm,
+        Some("staff"),
+        Some(ORIGIN),
+        preview.clone(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(replay, (StatusCode::OK, first.clone()));
+    let audit = client.query_one(
+        "SELECT session_id, detail FROM erweb.audit WHERE action='impersonated.mutation' AND user_id='staff'",
+        &[],
+    ).await.unwrap();
+    assert_eq!(audit.get::<_, String>(0), "staff-session");
+    assert_eq!(
+        audit.get::<_, serde_json::Value>(1)["path"],
+        format!("/internal/web/orgs/split/datasets/default/entities/{entity_id}/split/confirm")
+    );
+    first
 }

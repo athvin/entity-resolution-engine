@@ -3,17 +3,18 @@ use std::collections::BTreeSet;
 
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
-use axum::response::IntoResponse;
 use axum::{Json, Router, routing::post};
 use er_reconcile::assertions::{Assertion, AssertionKind, check_contradiction_1};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::read::{self, GoldenRow};
-use crate::web_unmerge::{StewardRefusal, steward};
+use crate::web_mutation_audit::ImpersonatedMutation;
+use crate::web_unmerge::{StewardRefusal, pending_assertions, steward};
 use crate::{
-    AppState, StagedApplied, active_to_assertions, canon_pair, connect_pg, dataset_or_404,
-    detail_err, org_or_404, pg, pg_err, refuse_unless_active_dataset, with_dataset_lake,
+    AppState, Principal, StagedApplied, active_to_assertions, canon_pair, connect_pg,
+    dataset_or_404, detail_err, org_or_404, pg, pg_err, refuse_unless_active_dataset,
+    with_dataset_lake,
 };
 
 pub(super) fn routes() -> Router<AppState> {
@@ -29,12 +30,12 @@ pub(super) fn routes() -> Router<AppState> {
 }
 
 #[derive(Deserialize)]
-struct MergeSelection {
-    target_id: String,
+pub(super) struct MergeSelection {
+    pub(super) target_id: String,
 }
 
 #[derive(Deserialize)]
-struct MergeConfirmation {
+pub(super) struct MergeConfirmation {
     target_id: String,
     version: String,
 }
@@ -86,16 +87,26 @@ async fn preview(
     Json(body): Json<MergeSelection>,
 ) -> Result<Json<MergePreview>, StewardRefusal> {
     steward(&state, &headers, &org).await?;
-    entity_pair(&entity_id, &body.target_id)?;
-    let client = connect_pg(pg_dsn(&state)?).await.map_err(StewardRefusal)?;
-    let org_row = org_or_404(&client, &org).await.map_err(StewardRefusal)?;
-    let dataset = dataset_or_404(&client, &org_row, &ds)
+    let preview = preview_entity_merge(&state, &org, &ds, entity_id, body.target_id).await?;
+    Ok(Json::<MergePreview>(preview))
+}
+
+pub(super) async fn preview_entity_merge(
+    state: &AppState,
+    org: &str,
+    ds: &str,
+    entity_id: String,
+    target_id: String,
+) -> Result<MergePreview, StewardRefusal> {
+    entity_pair(&entity_id, &target_id)?;
+    let client = connect_pg(pg_dsn(state)?).await.map_err(StewardRefusal)?;
+    let org_row = org_or_404(&client, org).await.map_err(StewardRefusal)?;
+    let dataset = dataset_or_404(&client, &org_row, ds)
         .await
         .map_err(StewardRefusal)?;
     refuse_unless_active_dataset(&org_row, &dataset, "entity merges").map_err(StewardRefusal)?;
     let pending = pending_assertions(&client, &dataset.id).await?;
-    let preview = plan(dataset, entity_id, body.target_id, None, pending).await?;
-    Ok(Json(preview))
+    plan(dataset, entity_id, target_id, None, pending).await
 }
 
 /// Steward: confirm an entity merge preview.
@@ -104,8 +115,21 @@ async fn confirm(
     Path((org, ds, entity_id)): Path<(String, String, String)>,
     headers: HeaderMap,
     Json(body): Json<MergeConfirmation>,
-) -> Result<impl IntoResponse, StewardRefusal> {
+) -> Result<(StatusCode, Json<StagedApplied>), StewardRefusal> {
     let principal = steward(&state, &headers, &org).await?;
+    let staged =
+        confirm_entity_merge(&state, &principal, (&org, &ds), entity_id, body, None).await?;
+    Ok((StatusCode::CREATED, Json::<StagedApplied>(staged)))
+}
+
+pub(super) async fn confirm_entity_merge(
+    state: &AppState,
+    principal: &Principal,
+    (org, ds): (&str, &str),
+    entity_id: String,
+    body: MergeConfirmation,
+    staff_audit: Option<&ImpersonatedMutation>,
+) -> Result<StagedApplied, StewardRefusal> {
     entity_pair(&entity_id, &body.target_id)?;
     if body.version.len() != 64 || !body.version.bytes().all(|byte| byte.is_ascii_hexdigit()) {
         return Err(refusal(
@@ -113,9 +137,9 @@ async fn confirm(
             "a merge preview is required",
         ));
     }
-    let mut client = connect_pg(pg_dsn(&state)?).await.map_err(StewardRefusal)?;
-    let org_row = org_or_404(&client, &org).await.map_err(StewardRefusal)?;
-    let dataset = dataset_or_404(&client, &org_row, &ds)
+    let mut client = connect_pg(pg_dsn(state)?).await.map_err(StewardRefusal)?;
+    let org_row = org_or_404(&client, org).await.map_err(StewardRefusal)?;
+    let dataset = dataset_or_404(&client, &org_row, ds)
         .await
         .map_err(StewardRefusal)?;
     let tx = client.transaction().await?;
@@ -154,10 +178,7 @@ async fn confirm(
                     "merge receipt is unavailable",
                 )
             })?;
-        return Ok((
-            StatusCode::CREATED,
-            Json(receipt(action_id.to_owned(), job.id)),
-        ));
+        return Ok(receipt(action_id.to_owned(), job.id));
     }
     let dataset_id = dataset.id.clone();
     let pending = pending_assertions(&tx, &dataset_id).await?;
@@ -190,8 +211,8 @@ async fn confirm(
     pg::audit(
         &tx,
         &principal.actor,
-        Some(&org),
-        Some(&ds),
+        Some(org),
+        Some(ds),
         "steward.add_assertion",
         &json!({ "action_id": action_id, "status": "staged", "source_entity": entity_id, "target_entity": target_id }),
     )
@@ -208,8 +229,14 @@ async fn confirm(
         principal.provenance(),
     )
     .await?;
+    if let Some(audit) = staff_audit {
+        audit.record(&tx).await?;
+    }
     tx.commit().await?;
-    Ok((StatusCode::CREATED, Json(receipt(action_id, job.id))))
+    if staff_audit.is_some() {
+        ImpersonatedMutation::log_success();
+    }
+    Ok(receipt(action_id, job.id))
 }
 
 fn receipt(action_id: String, apply_job: String) -> StagedApplied {
@@ -219,27 +246,6 @@ fn receipt(action_id: String, apply_job: String) -> StagedApplied {
         pending_until_next_reconcile: false,
         apply_job,
     }
-}
-
-async fn pending_assertions(
-    client: &impl tokio_postgres::GenericClient,
-    dataset_id: &str,
-) -> Result<Vec<Assertion>, tokio_postgres::Error> {
-    let pending = er_entities::staged_steward_action::read::pending(client, dataset_id).await?;
-    let rows = pending
-        .into_iter()
-        .filter_map(|row| {
-            let action = &row.action;
-            (action.get("type")?.as_str()? == "add_assertion").then_some(())?;
-            Some((
-                row.id,
-                action.get("a")?.as_str()?.to_owned(),
-                action.get("b")?.as_str()?.to_owned(),
-                action.get("kind")?.as_str()?.to_owned(),
-            ))
-        })
-        .collect();
-    Ok(active_to_assertions(rows))
 }
 
 async fn plan(
@@ -370,6 +376,7 @@ fn check_merge(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use axum::response::IntoResponse;
 
     fn rule(id: &str, kind: AssertionKind, a: &str, b: &str) -> Assertion {
         Assertion {

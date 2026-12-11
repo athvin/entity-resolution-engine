@@ -20224,16 +20224,25 @@ async fn steward_stage(
             ),
         )));
     }
+    let d = dataset_or_404(client, &detail, ds).await?;
+    stage_steward_action(client, actor, (&detail.id, org, &d.id), action, false)
+        .await
+        .map_err(|error| Box::new(pg_err(error)))
+}
+
+async fn stage_steward_action(
+    client: &impl tokio_postgres::GenericClient,
+    actor: &str,
+    (org_id, org, dataset_id): (&str, &str, &str),
+    action: &Value,
+    require_audit: bool,
+) -> Result<String, tokio_postgres::Error> {
     let action_type = action
         .get("type")
         .and_then(Value::as_str)
-        .unwrap_or("unknown")
-        .to_string();
-    let d = dataset_or_404(client, &detail, ds).await?;
-    let action_id = pg::stage_action(client, &detail.id, Some(&d.id), action, actor)
-        .await
-        .map_err(|e| Box::new(pg_err(e)))?;
-    let _ = pg::audit(
+        .unwrap_or("unknown");
+    let action_id = pg::stage_action(client, org_id, Some(dataset_id), action, actor).await?;
+    let audit = pg::audit(
         client,
         actor,
         Some(org),
@@ -20242,6 +20251,9 @@ async fn steward_stage(
         &json!({ "action_id": action_id, "status": "staged" }),
     )
     .await;
+    if require_audit {
+        audit?;
+    }
     Ok(action_id)
 }
 
@@ -20531,6 +20543,11 @@ impl SuppressIn {
     }
 }
 
+enum RecordCorrectionOrigin<'a> {
+    Api,
+    Browser(Option<&'a web_mutation_audit::ImpersonatedMutation>),
+}
+
 /// Steward+: stage a record overlay (`overlay` = `"suppress"` or `"protect"`), or
 /// retract one. `retract=false` stages `{overlay}_record`; `retract=true` stages
 /// `retract_record_overlay` (carrying `kind`). A `suppress` overlay drops the
@@ -20543,16 +20560,16 @@ async fn record_overlay_action(
     org: String,
     ds: String,
     body: SuppressIn,
-    overlay: &'static str,
-    retract: bool,
+    (overlay, retract): (&'static str, bool),
+    origin: RecordCorrectionOrigin<'_>,
 ) -> axum::response::Response {
     record_batch_actions(
         principal,
         state,
-        org,
-        ds,
+        (org, ds),
         body.keys(),
         body.apply_now,
+        origin,
         move |record_key, actor| {
             if retract {
                 json!({
@@ -20581,10 +20598,10 @@ async fn record_overlay_action(
 async fn record_batch_actions(
     principal: Principal,
     state: AppState,
-    org: String,
-    ds: String,
+    (org, ds): (String, String),
     keys: Vec<String>,
     apply_now: bool,
+    origin: RecordCorrectionOrigin<'_>,
     build: impl Fn(&str, &str) -> Value,
 ) -> axum::response::Response {
     if let Err(e) = guard(&principal, &org, Role::Steward) {
@@ -20614,7 +20631,7 @@ async fn record_batch_actions(
             "steward actions require Postgres",
         );
     };
-    let client = match connect_pg(dsn).await {
+    let mut client = match connect_pg(dsn).await {
         Ok(c) => c,
         Err(r) => return *r,
     };
@@ -20628,6 +20645,23 @@ async fn record_batch_actions(
     };
     if let Err(response) = refuse_unless_active_dataset(&org_row, &dataset, "steward actions") {
         return *response;
+    }
+    if let RecordCorrectionOrigin::Browser(audit) = origin {
+        return match apply_browser_record_batch(
+            &mut client,
+            &principal,
+            (&org_row.id, &org, &dataset.id),
+            &keys,
+            build,
+            audit,
+        )
+        .await
+        {
+            Ok(receipt) => {
+                (StatusCode::CREATED, Json::<StagedRecordsApplied>(receipt)).into_response()
+            }
+            Err(error) => pg_err(error),
+        };
     }
     let mut action_ids: Vec<String> = Vec::with_capacity(keys.len());
     for record_key in &keys {
@@ -20700,6 +20734,51 @@ async fn record_batch_actions(
     }
 }
 
+async fn apply_browser_record_batch(
+    client: &mut tokio_postgres::Client,
+    principal: &Principal,
+    dataset: (&str, &str, &str),
+    keys: &[String],
+    build: impl Fn(&str, &str) -> Value,
+    audit: Option<&web_mutation_audit::ImpersonatedMutation>,
+) -> Result<StagedRecordsApplied, tokio_postgres::Error> {
+    let tx = client.transaction().await?;
+    let mut action_ids = Vec::with_capacity(keys.len());
+    for record_key in keys {
+        let action = build(record_key, &principal.actor);
+        action_ids.push(stage_steward_action(&tx, &principal.actor, dataset, &action, true).await?);
+    }
+    let (org_id, _, dataset_id) = dataset;
+    let key = format!("records-apply:{}", er_ids::new_v7());
+    let params = json!({ "skip_ingest": true });
+    let job = pg::enqueue(
+        &tx,
+        org_id,
+        Some(dataset_id),
+        "apply_corrections",
+        0,
+        Some(&key),
+        Some(&params),
+        principal.provenance(),
+    )
+    .await?;
+    if let Some(audit) = audit {
+        audit.record(&tx).await?;
+    }
+    tx.commit().await?;
+    if audit.is_some() {
+        web_mutation_audit::ImpersonatedMutation::log_success();
+    }
+    Ok(StagedRecordsApplied {
+        status: "staged",
+        action_id: action_ids.first().cloned(),
+        count: keys.len(),
+        action_ids,
+        pending_until_next_reconcile: false,
+        apply_job: job.id,
+    })
+}
+
 /// Steward+: exclude a record from golden assembly
 /// (`POST /v1/orgs/{org}/datasets/{ds}/records/suppress`).
 async fn suppress_record_route(
@@ -20708,7 +20787,16 @@ async fn suppress_record_route(
     Path((org, ds)): Path<(String, String)>,
     Json(body): Json<SuppressIn>,
 ) -> impl IntoResponse {
-    record_overlay_action(principal, state, org, ds, body, "suppress", false).await
+    record_overlay_action(
+        principal,
+        state,
+        org,
+        ds,
+        body,
+        ("suppress", false),
+        RecordCorrectionOrigin::Api,
+    )
+    .await
 }
 
 /// Steward+: retract a record suppression
@@ -20719,7 +20807,16 @@ async fn unsuppress_record_route(
     Path((org, ds)): Path<(String, String)>,
     Json(body): Json<SuppressIn>,
 ) -> impl IntoResponse {
-    record_overlay_action(principal, state, org, ds, body, "suppress", true).await
+    record_overlay_action(
+        principal,
+        state,
+        org,
+        ds,
+        body,
+        ("suppress", true),
+        RecordCorrectionOrigin::Api,
+    )
+    .await
 }
 
 /// Steward+: pin a record master for its entity
@@ -20730,7 +20827,16 @@ async fn protect_record_route(
     Path((org, ds)): Path<(String, String)>,
     Json(body): Json<SuppressIn>,
 ) -> impl IntoResponse {
-    record_overlay_action(principal, state, org, ds, body, "protect", false).await
+    record_overlay_action(
+        principal,
+        state,
+        org,
+        ds,
+        body,
+        ("protect", false),
+        RecordCorrectionOrigin::Api,
+    )
+    .await
 }
 
 /// Steward+: retract a record protection
@@ -20741,7 +20847,16 @@ async fn unprotect_record_route(
     Path((org, ds)): Path<(String, String)>,
     Json(body): Json<SuppressIn>,
 ) -> impl IntoResponse {
-    record_overlay_action(principal, state, org, ds, body, "protect", true).await
+    record_overlay_action(
+        principal,
+        state,
+        org,
+        ds,
+        body,
+        ("protect", true),
+        RecordCorrectionOrigin::Api,
+    )
+    .await
 }
 
 async fn active_steward_dataset(
@@ -20801,6 +20916,17 @@ async fn delete_record_route(
     Path((org, ds)): Path<(String, String)>,
     Json(body): Json<SuppressIn>,
 ) -> impl IntoResponse {
+    delete_record_action(principal, state, org, ds, body, RecordCorrectionOrigin::Api).await
+}
+
+async fn delete_record_action(
+    principal: Principal,
+    state: AppState,
+    org: String,
+    ds: String,
+    body: SuppressIn,
+    origin: RecordCorrectionOrigin<'_>,
+) -> axum::response::Response {
     if let Err(e) = guard(&principal, &org, Role::Steward) {
         return e.into_response();
     }
@@ -20836,7 +20962,7 @@ async fn delete_record_route(
             ),
         );
     }
-    record_overlay_action(principal, state, org, ds, body, "delete", false).await
+    record_overlay_action(principal, state, org, ds, body, ("delete", false), origin).await
 }
 
 /// Steward+: retract a record deletion
@@ -20847,7 +20973,16 @@ async fn undelete_record_route(
     Path((org, ds)): Path<(String, String)>,
     Json(body): Json<SuppressIn>,
 ) -> impl IntoResponse {
-    record_overlay_action(principal, state, org, ds, body, "delete", true).await
+    record_overlay_action(
+        principal,
+        state,
+        org,
+        ds,
+        body,
+        ("delete", true),
+        RecordCorrectionOrigin::Api,
+    )
+    .await
 }
 
 #[derive(Deserialize)]
@@ -20875,7 +21010,16 @@ async fn verify_record_route(
     Path((org, ds)): Path<(String, String)>,
     Json(body): Json<VerifyIn>,
 ) -> impl IntoResponse {
-    record_verify_action(principal, state, org, ds, body, false).await
+    record_verify_action(
+        principal,
+        state,
+        org,
+        ds,
+        body,
+        false,
+        RecordCorrectionOrigin::Api,
+    )
+    .await
 }
 
 /// Steward+: retract a verification
@@ -20886,7 +21030,16 @@ async fn unverify_record_route(
     Path((org, ds)): Path<(String, String)>,
     Json(body): Json<VerifyIn>,
 ) -> impl IntoResponse {
-    record_verify_action(principal, state, org, ds, body, true).await
+    record_verify_action(
+        principal,
+        state,
+        org,
+        ds,
+        body,
+        true,
+        RecordCorrectionOrigin::Api,
+    )
+    .await
 }
 
 async fn record_verify_action(
@@ -20896,6 +21049,7 @@ async fn record_verify_action(
     ds: String,
     body: VerifyIn,
     retract: bool,
+    origin: RecordCorrectionOrigin<'_>,
 ) -> axum::response::Response {
     if body.attribute.as_ref().is_some_and(|a| a.trim().is_empty()) {
         return detail_err(
@@ -20912,10 +21066,10 @@ async fn record_verify_action(
     record_batch_actions(
         principal,
         state,
-        org,
-        ds,
+        (org, ds),
         records.keys(),
         records.apply_now,
+        origin,
         move |record_key, actor| {
             let mut action = json!({
                 "type": if retract { "unverify_record" } else { "verify_record" },
@@ -21091,6 +21245,17 @@ async fn unmerge_entity(
     Path((org, ds, entity_id)): Path<(String, String, String)>,
     Json(body): Json<UnmergeIn>,
 ) -> impl IntoResponse {
+    unmerge_entity_action(principal, state, (org, ds), entity_id, body, None).await
+}
+
+async fn unmerge_entity_action(
+    principal: Principal,
+    state: AppState,
+    (org, ds): (String, String),
+    entity_id: String,
+    body: UnmergeIn,
+    audit: Option<&web_mutation_audit::ImpersonatedMutation>,
+) -> axum::response::Response {
     if let Err(e) = guard(&principal, &org, Role::Steward) {
         return e.into_response();
     }
@@ -21107,7 +21272,16 @@ async fn unmerge_entity(
         Ok(plan) => plan,
         Err(response) => return *response,
     };
-    apply_unmerge(dsn, &principal, &org, &ds, &entity_id, plan, body.apply_now).await
+    apply_unmerge(
+        dsn,
+        &principal,
+        (&org, &ds),
+        &entity_id,
+        plan,
+        body.apply_now,
+        audit,
+    )
+    .await
 }
 
 #[derive(Deserialize, Serialize, PartialEq, Eq, utoipa::ToSchema)]
@@ -21115,6 +21289,8 @@ struct UnmergePreview {
     records: Vec<String>,
     representative: String,
     remaining: usize,
+    /// Binds confirmation to the reviewed lake snapshot and member selection.
+    version: Option<String>,
 }
 
 struct UnmergePlan {
@@ -21139,11 +21315,18 @@ async fn plan_unmerge(
     entity_id: &str,
     records: Vec<String>,
 ) -> Result<UnmergePlan, Box<axum::response::Response>> {
-    // Read the entity + active assertions from the lake (read-only) to pick the
-    // kept representative and precheck the proposed never-rules.
     let dataset = dataset_for_lake(state, org, ds).await?;
-    let entity_id = entity_id.to_owned();
-    with_dataset_lake(dataset, move |session, _dataset| {
+    plan_unmerge_on_dataset(dataset, entity_id.to_owned(), records, Vec::new()).await
+}
+
+async fn plan_unmerge_on_dataset(
+    dataset: pg::DatasetDetail,
+    entity_id: String,
+    records: Vec<String>,
+    pending: Vec<er_reconcile::assertions::Assertion>,
+) -> Result<UnmergePlan, Box<axum::response::Response>> {
+    // Read the entity and its assertion ledger at the same lake snapshot.
+    with_dataset_lake(dataset, move |session, dataset| {
         let snapshot = match read::latest_snapshot(session) {
             Ok(s) => s,
             Err(e) => {
@@ -21209,6 +21392,7 @@ async fn plan_unmerge(
             }
         };
         let mut assertions = active_to_assertions(active);
+        assertions.extend(pending);
         for (i, (a, b)) in proposed.iter().enumerate() {
             assertions.push(er_reconcile::assertions::Assertion {
                 assertion_id: format!("proposed-{i}"),
@@ -21232,11 +21416,25 @@ async fn plan_unmerge(
             )));
         }
 
+        let remaining = members.len() - marked.len();
+        let records: Vec<_> = marked.into_iter().collect();
+        let version = pg::hash_secret(
+            &json!([
+                dataset.id,
+                entity_id,
+                snapshot,
+                records,
+                representative,
+                remaining
+            ])
+            .to_string(),
+        );
         Ok(UnmergePlan {
             preview: UnmergePreview {
-                remaining: members.len() - marked.len(),
+                remaining,
                 representative: representative.clone(),
-                records: marked.into_iter().collect(),
+                records,
+                version: Some(version),
             },
             pairs: proposed,
         })
@@ -21247,11 +21445,11 @@ async fn plan_unmerge(
 async fn apply_unmerge(
     dsn: &str,
     principal: &Principal,
-    org: &str,
-    ds: &str,
+    (org, ds): (&str, &str),
     entity_id: &str,
     plan: UnmergePlan,
     apply_now: bool,
+    audit: Option<&web_mutation_audit::ImpersonatedMutation>,
 ) -> axum::response::Response {
     let mut client = match connect_pg(dsn).await {
         Ok(c) => c,
@@ -21279,40 +21477,30 @@ async fn apply_unmerge(
         Ok(tx) => tx,
         Err(e) => return pg_err(e),
     };
-    let mut action_ids: Vec<String> = Vec::with_capacity(plan.pairs.len());
-    for (a, b) in &plan.pairs {
-        let action = json!({
-            "type": "add_assertion",
-            "kind": "never",
-            "a": a,
-            "b": b,
-            "created_by": principal.actor,
-            "note": format!("unmerge:{entity_id}"),
-        });
-        let id = match pg::stage_action(&tx, &org_row.id, Some(&d.id), &action, &principal.actor)
-            .await
-        {
-            Ok(id) => id,
-            Err(e) => return pg_err(e),
-        };
-        if let Err(e) = pg::audit(
-            &tx,
-            &principal.actor,
-            Some(org),
-            None,
-            "steward.add_assertion",
-            &json!({ "action_id": id, "status": "staged" }),
-        )
-        .await
-        {
-            return pg_err(e);
-        }
-        action_ids.push(id);
-    }
+    let action_ids = match stage_separation(
+        &tx,
+        principal,
+        (&org_row.id, org, &d.id),
+        &format!("unmerge:{entity_id}"),
+        &plan.pairs,
+    )
+    .await
+    {
+        Ok(ids) => ids,
+        Err(error) => return pg_err(error),
+    };
     let pairs = action_ids.len();
+    if let Some(audit) = audit
+        && let Err(error) = audit.record(&tx).await
+    {
+        return pg_err(error);
+    }
     if !apply_now {
         if let Err(e) = tx.commit().await {
             return pg_err(e);
+        }
+        if audit.is_some() {
+            web_mutation_audit::ImpersonatedMutation::log_success();
         }
         return (
             StatusCode::OK,
@@ -21345,6 +21533,9 @@ async fn apply_unmerge(
     if let Err(e) = tx.commit().await {
         return pg_err(e);
     }
+    if audit.is_some() {
+        web_mutation_audit::ImpersonatedMutation::log_success();
+    }
     (
         StatusCode::OK,
         Json(UnmergeApplied {
@@ -21355,6 +21546,29 @@ async fn apply_unmerge(
         }),
     )
         .into_response()
+}
+
+async fn stage_separation(
+    client: &impl tokio_postgres::GenericClient,
+    principal: &Principal,
+    dataset: (&str, &str, &str),
+    note: &str,
+    pairs: &[(String, String)],
+) -> Result<Vec<String>, tokio_postgres::Error> {
+    let mut action_ids = Vec::with_capacity(pairs.len());
+    for (a, b) in pairs {
+        let action = json!({
+            "type": "add_assertion",
+            "kind": "never",
+            "a": a,
+            "b": b,
+            "created_by": principal.actor,
+            "note": note,
+        });
+        action_ids
+            .push(stage_steward_action(client, &principal.actor, dataset, &action, true).await?);
+    }
+    Ok(action_ids)
 }
 
 #[derive(Deserialize)]
@@ -21383,6 +21597,23 @@ async fn unmatch_record_route(
     Path((org, ds)): Path<(String, String)>,
     Json(body): Json<UnmatchRecordIn>,
 ) -> impl IntoResponse {
+    unmatch_record_action(
+        principal,
+        state,
+        (org, ds),
+        body,
+        RecordCorrectionOrigin::Api,
+    )
+    .await
+}
+
+async fn unmatch_record_action(
+    principal: Principal,
+    state: AppState,
+    (org, ds): (String, String),
+    body: UnmatchRecordIn,
+    origin: RecordCorrectionOrigin<'_>,
+) -> axum::response::Response {
     if let Err(e) = guard(&principal, &org, Role::Steward) {
         return e.into_response();
     }
@@ -21403,6 +21634,8 @@ async fn unmatch_record_route(
         Ok(dataset) => dataset,
         Err(response) => return *response,
     };
+    let dataset_id = dataset.id.clone();
+    let org_id = dataset.org_id.clone();
     let read_record_key = record_key.to_owned();
     let (entity_id, proposed) = match with_dataset_lake(dataset, move |session, _| {
         let record_key = read_record_key.as_str();
@@ -21511,10 +21744,55 @@ async fn unmatch_record_route(
         Ok(Err(response)) | Err(response) => return *response,
     };
 
-    let client = match connect_pg(dsn).await {
+    let mut client = match connect_pg(dsn).await {
         Ok(c) => c,
         Err(r) => return *r,
     };
+    if let RecordCorrectionOrigin::Browser(audit) = origin {
+        let result = async {
+            let tx = client.transaction().await?;
+            let action_ids = stage_separation(
+                &tx,
+                &principal,
+                (&org_id, &org, &dataset_id),
+                &format!("unmatch:{entity_id}"),
+                &proposed,
+            )
+            .await?;
+            let key = format!("unmatch-apply:{}", er_ids::new_v7());
+            let params = json!({ "skip_ingest": true });
+            let job = pg::enqueue(
+                &tx,
+                &org_id,
+                Some(&dataset_id),
+                "apply_corrections",
+                0,
+                Some(&key),
+                Some(&params),
+                principal.provenance(),
+            )
+            .await?;
+            if let Some(audit) = audit {
+                audit.record(&tx).await?;
+            }
+            tx.commit().await?;
+            if audit.is_some() {
+                web_mutation_audit::ImpersonatedMutation::log_success();
+            }
+            Ok::<_, tokio_postgres::Error>(UnmatchApplied {
+                status: "applied",
+                entity_id,
+                pairs: action_ids.len(),
+                action_ids,
+                apply_job: job.id,
+            })
+        }
+        .await;
+        return match result {
+            Ok(receipt) => (StatusCode::OK, Json::<UnmatchApplied>(receipt)).into_response(),
+            Err(error) => pg_err(error),
+        };
+    }
     let mut action_ids: Vec<String> = Vec::with_capacity(proposed.len());
     for (a, b) in &proposed {
         let action = json!({
