@@ -4,6 +4,7 @@
 mod ai_settings;
 mod ai_usage;
 mod assistant;
+mod config_versions;
 mod crawl;
 mod dataset_setup;
 mod public_contact;
@@ -103,6 +104,7 @@ pub fn app(state: AppState, dir: &FilePath, config: BrowserConfig) -> std::io::R
         .merge(ai_settings::routes())
         .merge(ai_usage::routes())
         .merge(assistant::routes())
+        .merge(config_versions::routes())
         .merge(dataset_setup::routes())
         .route("/app-api/auth/session", get(session))
         .route("/app-api/auth/logout", post(logout))

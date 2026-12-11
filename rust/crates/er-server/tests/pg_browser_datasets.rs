@@ -15,7 +15,7 @@ const ORIGIN: &str = "https://example.test";
 const DATASETS: &str = "/api/orgs/alpha/datasets";
 const API_DATASETS: &str = "/v1/orgs/alpha/datasets";
 
-async fn call(
+pub(super) async fn call(
     router: &Router,
     method: Method,
     path: &str,
@@ -47,7 +47,7 @@ async fn call(
     (status, serde_json::from_slice(&body).unwrap())
 }
 
-fn browser(state: AppState, directory: &Path, tours: bool) -> Router {
+pub(super) fn browser(state: AppState, directory: &Path, tours: bool) -> Router {
     browser_api::app(
         state,
         directory,
