@@ -23,11 +23,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - env: dev
-            namespace: ci
-            cluster: er-dev
-            role: arn:aws:iam::797781631727:role/er-ci-deploy-dev
-            bucket: er-dev-lake-797781631727
           - env: prod
             namespace: app
             cluster: er-prod

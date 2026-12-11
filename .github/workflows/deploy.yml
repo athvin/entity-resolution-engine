@@ -1,4 +1,4 @@
-# The dev deploy, in its own workflow so it cannot be starved.
+# The production deploy, in its own workflow so it cannot be starved.
 #
 # ## Why this is not a job inside images.yml any more
 #
@@ -91,18 +91,13 @@ on:
         required: false
         default: ""
       environment:
-        description: >-
-          Which environment a manual deploy targets. `dev` releases a
-          candidate to er-dev alone, so it can be measured there before
-          production. A merge always deploys both, through `images`.
+        description: Which environment to deploy. Only production is active.
         type: choice
-        options: [both, dev, prod]
-        default: both
+        options: [prod]
+        default: prod
 
 concurrency:
-  # One group for BOTH environment jobs: a merge landing while either deploy
-  # is in flight waits its turn. The jobs inside one run still run in parallel
-  # — they target different clusters under different roles.
+  # A merge landing while a deploy is in flight waits its turn.
   group: deploy
   # Never cancel a deploy. See the header: cancelling one is how the previous
   # arrangement silently skipped deploying at all.
@@ -125,10 +120,9 @@ jobs:
     # step had to make by inspecting `needs.*.result` is already encoded in the
     # conclusion — and `cancelled` and `skipped` conclusions fall through to no
     # deploy, which is what they should mean.
-    if: >-
-      (github.event_name == 'workflow_dispatch' && inputs.environment != 'prod') ||
-      (github.event.workflow_run.conclusion == 'success' &&
-       github.event.workflow_run.head_branch == 'main')
+    # Disabled while er-dev is retired. Rebuild the stack and restore the dev
+    # automation before setting ER_DEV_DEPLOY_ENABLED=true.
+    if: ${{ vars.ER_DEV_DEPLOY_ENABLED == 'true' }}
     runs-on: ubuntu-latest
     # Leave time for a full Helm wait and atomic rollback, plus deployment steps.
     timeout-minutes: 90

@@ -312,8 +312,6 @@ jobs:
             dir: infra/terraform/bootstrap/state-backend
           - key: core
             dir: infra/terraform/envs/core
-          - key: dev
-            dir: infra/terraform/envs/dev
           - key: prod
             dir: infra/terraform/envs/prod
     steps:
@@ -504,7 +502,7 @@ jobs:
     # `protected_branches: true` so only `main` can deploy here. The name is
     # also what the apply role's trust policy matches on — a job that references
     # an Environment gets a `…:environment:<name>` subject claim instead of a
-    # ref claim, so these three names are load-bearing, not decoration.
+    # ref claim, so these names are load-bearing, not decoration.
     environment: infra-apply-${{ matrix.key }}
     env:
       # The Pages provider uses an ephemeral variable, omitted from plans/state.
@@ -551,8 +549,6 @@ jobs:
           # `state-backend` is deliberately absent — see the plan matrix.
           - key: core
             dir: infra/terraform/envs/core
-          - key: dev
-            dir: infra/terraform/envs/dev
           - key: prod
             dir: infra/terraform/envs/prod
     steps:
