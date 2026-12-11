@@ -59,5 +59,12 @@ cat > "$SHALLOW/.test-bin/cargo" <<'SH'
 exit 0
 SH
 chmod +x "$SHALLOW/.test-bin/cargo"
-PATH="$SHALLOW/.test-bin:$PATH" ROOT="$SHALLOW" BASE_SHA="$BASE_SHA" bash "$ROOT/scripts/ci/catalog-diff.sh"
+trace="$SHALLOW/.fetch-trace"
+GIT_TRACE2_EVENT="$trace" PATH="$SHALLOW/.test-bin:$PATH" ROOT="$SHALLOW" BASE_SHA="$BASE_SHA" \
+  bash "$ROOT/scripts/ci/catalog-diff.sh"
+test -s "$trace"
+if grep -Eq '"event":"child_start".*"argv":\[[^]]*"maintenance"' "$trace"; then
+  printf 'catalog-diff self-test: fetched in a disposable checkout with automatic maintenance\n' >&2
+  exit 1
+fi
 printf 'catalog-diff self-test: a shallow checkout fetched its missing base\n'

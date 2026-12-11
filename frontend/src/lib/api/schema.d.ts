@@ -3876,6 +3876,24 @@ export interface components {
         };
         /** @description `202` from `POST /v1/email`: queued for delivery. Deliberately empty. */
         EmailAccepted: Record<string, never>;
+        /**
+         * @description `POST …/golden-records/{entity_id}/enrich`: proposed fills and
+         *     normalizations for one golden record. Nothing is applied.
+         */
+        EnrichOut: {
+            model: string;
+            /** @description True when the model declined; `suggestions` is then empty. */
+            refused: boolean;
+            suggestions: components["schemas"]["EnrichSuggestionOut"][];
+        };
+        /** @description One enrichment suggestion. */
+        EnrichSuggestionOut: {
+            /** @description The golden field: one of the fields `override_field` accepts. */
+            field: string;
+            reason: string;
+            /** @description The proposed value; never empty and never the current one. */
+            value: string;
+        };
         /** @description One event in an entity's history. */
         EntityEventItem: {
             details: unknown;
@@ -10202,17 +10220,13 @@ export interface operations {
             501: components["responses"]["Error501"];
             502: components["responses"]["Error502"];
             503: components["responses"]["Error503"];
-            /** @description Successful response. Payload types are described only at envelope granularity. */
+            /** @description Successful response. */
             "2XX": {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        model?: unknown;
-                        refused?: unknown;
-                        suggestions?: unknown;
-                    };
+                    "application/json": components["schemas"]["EnrichOut"];
                 };
             };
             /** @description Application error. Request-extractor or infrastructure rejections may use a different body. */

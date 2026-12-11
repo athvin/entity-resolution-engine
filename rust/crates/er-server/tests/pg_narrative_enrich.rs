@@ -28,6 +28,7 @@ use serde_json::{Value, json};
 use tower::ServiceExt;
 
 use crate::common;
+use crate::pg_browser_datasets::{browser, call as browser_call};
 
 const TEST_YAML: &str = include_str!("../../er-cli/tests/fixtures/test.yaml");
 const NICKNAMES: &str = include_str!("../../er-cli/tests/fixtures/nickname_variants.csv");
@@ -176,14 +177,16 @@ async fn the_narrative_and_enrichment_run_on_er_server_with_their_data_boundarie
     pg::ensure_schema(&mut client).await.unwrap();
     let mock = Arc::new(Mutex::new(Mock::default()));
     let mock_url = start_mock(Arc::clone(&mock)).await;
-    let router = app(
-        AppState::with_pg("op-secret".to_string(), dsn.clone()).with_anthropic(Some(
-            er_server::ai_review::Deployment::Anthropic {
-                api_key: DEPLOYMENT_KEY.to_string(),
-                base_url: mock_url,
-            },
-        )),
-    );
+    let assets = tempfile::tempdir().unwrap();
+    std::fs::write(assets.path().join("index.html"), "<main>Workspace</main>").unwrap();
+    let state = AppState::with_pg("op-secret".to_string(), dsn.clone()).with_anthropic(Some(
+        er_server::ai_review::Deployment::Anthropic {
+            api_key: DEPLOYMENT_KEY.to_string(),
+            base_url: mock_url,
+        },
+    ));
+    let web = browser(state.clone(), assets.path(), false);
+    let router = app(state);
     let (status, out) = call(
         &router,
         req(
@@ -382,6 +385,8 @@ async fn the_narrative_and_enrichment_run_on_er_server_with_their_data_boundarie
     assert_eq!(out["refused"], true);
     assert_eq!(out["suggestions"], json!([]));
 
+    verify_signed_enrichment(&web, &client, &mock, &entity_id).await;
+
     // ── one meter ──────────────────────────────────────────────────────────
     let rows = client
         .query(
@@ -398,7 +403,7 @@ async fn the_narrative_and_enrichment_run_on_er_server_with_their_data_boundarie
     assert_eq!(
         metered,
         vec![
-            ("enrich".to_string(), 2, 1),
+            ("enrich".to_string(), 3, 1),
             ("profile_narrative".to_string(), 1, 0),
         ]
     );
@@ -429,6 +434,84 @@ async fn the_narrative_and_enrichment_run_on_er_server_with_their_data_boundarie
     assert_eq!(status, StatusCode::CONFLICT, "{out}");
     let (status, _) = call(&router, req("POST", &enrich, &steward, &Value::Null)).await;
     assert_eq!(status, StatusCode::CONFLICT);
+    let (status, out) =
+        signed_enrich(&web, "steward", Some("https://example.test"), &entity_id).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{out}");
+    assert_eq!(out["code"], "internal");
     assert_eq!(mock.lock().unwrap().bodies.len(), calls_before);
     let _ = std::fs::remove_dir_all(&tmp);
+}
+
+async fn signed_enrich(
+    web: &axum::Router,
+    actor: &str,
+    origin: Option<&str>,
+    entity_id: &str,
+) -> (StatusCode, Value) {
+    browser_call(
+        web,
+        axum::http::Method::POST,
+        "/api/orgs/acme/datasets/default/enrich",
+        Some(actor),
+        origin,
+        json!({"entity_id":entity_id}),
+    )
+    .await
+}
+
+async fn verify_signed_enrichment(
+    web: &axum::Router,
+    client: &tokio_postgres::Client,
+    mock: &Mutex<Mock>,
+    entity_id: &str,
+) {
+    common::migrate_web_schema(client).await;
+    client
+        .batch_execute(
+            "INSERT INTO erweb.users (id,email,display_name) VALUES
+         ('viewer','viewer@example.test','Viewer'),('steward','steward@example.test','Steward');
+         INSERT INTO erweb.org_members (user_id,org,role) VALUES
+         ('viewer','acme','viewer'),('steward','acme','steward');",
+        )
+        .await
+        .unwrap();
+    for actor in ["viewer", "steward"] {
+        client
+            .execute(
+                "INSERT INTO erweb.sessions (id,user_id,token_hash,expires_at)
+             VALUES ($1,$1,$2,now()+interval '1 hour')",
+                &[&actor, &pg::hash_secret(actor)],
+            )
+            .await
+            .unwrap();
+    }
+    let origin = Some("https://example.test");
+    let calls = mock.lock().unwrap().bodies.len();
+    assert_eq!(
+        signed_enrich(web, "viewer", origin, entity_id).await.0,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        signed_enrich(web, "steward", None, entity_id).await.0,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        signed_enrich(web, "steward", origin, "missing").await.0,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(mock.lock().unwrap().bodies.len(), calls);
+
+    let suggestion =
+        json!({"field":"addr_unit","value":"Suite 410","reason":"Implied by the street."});
+    mock.lock()
+        .unwrap()
+        .answers
+        .push_back(answered(&json!({"suggestions":[suggestion]})));
+    let ds = common::default_dataset(client, "acme").await;
+    let pending = pg::pending_count(client, &ds).await.unwrap();
+    let (status, out) = signed_enrich(web, "steward", origin, entity_id).await;
+    assert_eq!(status, StatusCode::OK, "{out}");
+    assert_eq!(out, json!({"suggestions":[suggestion],"refused":false}));
+    assert_eq!(mock.lock().unwrap().bodies.len(), calls + 1);
+    assert_eq!(pg::pending_count(client, &ds).await.unwrap(), pending);
 }

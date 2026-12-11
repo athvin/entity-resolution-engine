@@ -1,0 +1,12 @@
+kind: statement
+operation: create
+mode: partial
+description: "Stage one batch of corrections with the same workspace, dataset and actor."
+params:
+  - { name: org_id, type: varchar }
+  - { name: dataset_id, type: varchar }
+  - { name: actions, type: json }
+  - { name: created_by, type: varchar }
+returns: none
+
+scope: {org: org_id, dataset: dataset_id}

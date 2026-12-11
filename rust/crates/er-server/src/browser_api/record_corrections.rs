@@ -4,7 +4,7 @@ use axum::body::{Bytes, to_bytes};
 use axum::extract::{Extension, Path, State, rejection::BytesRejection};
 use axum::http::{HeaderMap, Method, StatusCode};
 use axum::response::{IntoResponse, Response};
-use axum::{Router, routing::post};
+use axum::{Json, Router, routing::post};
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::Value;
 
@@ -12,8 +12,9 @@ use super::{Workspace, dataset_access, not_found, require_same_origin};
 use crate::web_mutation_audit::ImpersonatedMutation;
 use crate::web_session::Refusal;
 use crate::{
-    AppState, RecordCorrectionOrigin, Role, SuppressIn, UnmatchRecordIn, VerifyIn,
-    delete_record_action, record_overlay_action, record_verify_action, unmatch_record_action,
+    AppState, EnrichSuggestionOut, MassUpdateIn, RecordCorrectionOrigin, Role, SuppressIn,
+    UnmatchRecordIn, VerifyIn, delete_record_action, enrich_record, mass_update_action,
+    record_overlay_action, record_verify_action, unmatch_record_action,
 };
 
 const ROOT: &str = "/api/orgs/{org}/datasets/{ds}/records";
@@ -53,6 +54,8 @@ pub(super) fn routes() -> Router<AppState> {
             post(verify).layer(Extension("unverify")),
         )
         .route(&format!("{ROOT}/unmatch"), post(unmatch))
+        .route("/api/orgs/{org}/datasets/{ds}/mass-update", post(mass_edit))
+        .route("/api/orgs/{org}/datasets/{ds}/enrich", post(enrich))
 }
 
 #[derive(Deserialize)]
@@ -147,7 +150,7 @@ async fn access(
     web: &Workspace,
     dataset: &(String, String),
     headers: &HeaderMap,
-    action: &str,
+    suffix: &str,
 ) -> Result<(crate::Principal, Option<ImpersonatedMutation>), Refusal> {
     require_same_origin(web, headers)?;
     let (identity, principal) = dataset_access(state, dataset, headers).await?;
@@ -167,7 +170,7 @@ async fn access(
         &identity.actor,
         org,
         Method::POST,
-        format!("/v1/orgs/{org}/datasets/{ds}/records/{action}"),
+        format!("/v1/orgs/{org}/datasets/{ds}{suffix}"),
         headers,
     );
     Ok((principal, audit))
@@ -181,7 +184,14 @@ async fn overlay(
     headers: HeaderMap,
     body: Result<Bytes, BytesRejection>,
 ) -> Result<Response, Refusal> {
-    let (principal, audit) = access(&state, &web, &dataset, &headers, action).await?;
+    let (principal, audit) = access(
+        &state,
+        &web,
+        &dataset,
+        &headers,
+        &format!("/records/{action}"),
+    )
+    .await?;
     let input = if matches!(action, "unsuppress" | "unprotect") {
         SuppressIn {
             record_key: Some(single_key(body)?),
@@ -218,7 +228,14 @@ async fn verify(
     headers: HeaderMap,
     body: Result<Bytes, BytesRejection>,
 ) -> Result<Response, Refusal> {
-    let (principal, audit) = access(&state, &web, &dataset, &headers, action).await?;
+    let (principal, audit) = access(
+        &state,
+        &web,
+        &dataset,
+        &headers,
+        &format!("/records/{action}"),
+    )
+    .await?;
     let input: VerifySelection = parse(body, "record_key or record_keys is required")?;
     if input.attribute.as_ref().is_some_and(String::is_empty) {
         return Err(Refusal(
@@ -255,7 +272,7 @@ async fn unmatch(
     headers: HeaderMap,
     body: Result<Bytes, BytesRejection>,
 ) -> Result<Response, Refusal> {
-    let (principal, audit) = access(&state, &web, &dataset, &headers, "unmatch").await?;
+    let (principal, audit) = access(&state, &web, &dataset, &headers, "/records/unmatch").await?;
     let body = UnmatchRecordIn {
         record_key: single_key(body)?,
         apply_now: true,
@@ -271,12 +288,121 @@ async fn unmatch(
     correction_response(response).await
 }
 
+async fn mass_edit(
+    State(state): State<AppState>,
+    Extension(web): Extension<Workspace>,
+    Path(dataset): Path<(String, String)>,
+    headers: HeaderMap,
+    body: Result<Bytes, BytesRejection>,
+) -> Result<Response, Refusal> {
+    let (principal, audit) = access(&state, &web, &dataset, &headers, "/mass-update").await?;
+    let body = parse::<MassUpdateIn>(
+        body,
+        "items[{entity_id, attribute, value?|clear?}] required",
+    )?;
+    let result = mass_update_action(
+        principal,
+        state,
+        dataset,
+        body,
+        RecordCorrectionOrigin::Browser(audit.as_ref()),
+    )
+    .await;
+    correction_response(result).await
+}
+
+#[derive(Deserialize)]
+struct EnrichIn {
+    entity_id: String,
+}
+
+#[derive(serde::Serialize)]
+struct EnrichResponse {
+    suggestions: Vec<EnrichSuggestionOut>,
+    refused: bool,
+}
+
+async fn enrich(
+    State(state): State<AppState>,
+    Extension(web): Extension<Workspace>,
+    Path(dataset): Path<(String, String)>,
+    headers: HeaderMap,
+    body: Result<Bytes, BytesRejection>,
+) -> Result<Json<EnrichResponse>, Refusal> {
+    require_same_origin(&web, &headers)?;
+    let (identity, principal) = dataset_access(&state, &dataset, &headers).await?;
+    let (org, ds) = &dataset;
+    crate::guard(&principal, org, Role::Steward).map_err(|_| {
+        Refusal(
+            StatusCode::FORBIDDEN,
+            "forbidden",
+            "a steward role is required".into(),
+        )
+    })?;
+    let input = parse::<EnrichIn>(body, "entity_id is required")?;
+    if input.entity_id.is_empty() || matches!(input.entity_id.as_str(), "." | "..") {
+        return Err(Refusal(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "validation",
+            "entity_id is required".into(),
+        ));
+    }
+    let path = format!(
+        "/v1/orgs/{org}/datasets/{ds}/golden-records/{}/enrich",
+        input.entity_id
+    );
+    let audit =
+        ImpersonatedMutation::for_workspace(&identity.actor, org, Method::POST, path, &headers);
+    // The signed request never supplies a provider secret. Resolve the trusted
+    // deployment and the saved workspace settings inside the shared operation.
+    let result = match enrich_record(&state, (org, ds), input.entity_id, &HeaderMap::new()).await {
+        Ok(result) => result,
+        Err(error) if error.status() == StatusCode::CONFLICT => {
+            return Err(Refusal(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "internal",
+                "enrichment is unavailable while workspace AI is off".into(),
+            ));
+        }
+        Err(error) => return Err(correction_refusal(*error).await),
+    };
+    // Enrichment only calls the provider and records usage. Applying one of the
+    // returned suggestions is a separate authorized field edit.
+    if let Some(audit) = audit {
+        let dsn = state.dsn.as_deref().ok_or_else(|| {
+            Refusal(
+                StatusCode::BAD_GATEWAY,
+                "internal",
+                "enrichment audit is unavailable".into(),
+            )
+        })?;
+        let client = crate::connect_pg(dsn).await.map_err(|_| {
+            Refusal(
+                StatusCode::BAD_GATEWAY,
+                "internal",
+                "enrichment audit is unavailable".into(),
+            )
+        })?;
+        audit.record(&client).await?;
+        ImpersonatedMutation::log_success();
+    }
+    Ok(Json(EnrichResponse {
+        suggestions: result.suggestions,
+        refused: result.refused,
+    }))
+}
+
 pub(super) async fn correction_response(mut response: Response) -> Result<Response, Refusal> {
     let status = response.status();
     if status.is_success() {
         *response.status_mut() = StatusCode::OK;
         return Ok(response);
     }
+    Err(correction_refusal(response).await)
+}
+
+async fn correction_refusal(response: Response) -> Refusal {
+    let status = response.status();
     let problem: Option<Value> = match to_bytes(response.into_body(), 8192).await {
         Ok(bytes) => serde_json::from_slice(&bytes).ok(),
         Err(_) => None,
@@ -285,7 +411,7 @@ pub(super) async fn correction_response(mut response: Response) -> Result<Respon
         .as_ref()
         .and_then(|problem| problem["detail"].as_str());
     let (status, code) = match status {
-        StatusCode::NOT_FOUND => return Err(not_found()),
+        StatusCode::NOT_FOUND => return not_found(),
         StatusCode::FORBIDDEN => (status, "forbidden"),
         StatusCode::UNPROCESSABLE_ENTITY => (status, "validation"),
         StatusCode::SERVICE_UNAVAILABLE => (status, "lake_unavailable"),
@@ -297,16 +423,16 @@ pub(super) async fn correction_response(mut response: Response) -> Result<Respon
         }
         StatusCode::CONFLICT => (status, "org_not_active"),
         _ => {
-            return Err(Refusal(
+            return Refusal(
                 StatusCode::BAD_GATEWAY,
                 "internal",
                 "the record correction could not be completed".into(),
-            ));
+            );
         }
     };
-    Err(Refusal(
+    Refusal(
         status,
         code,
         detail.unwrap_or("the record correction was refused").into(),
-    ))
+    )
 }

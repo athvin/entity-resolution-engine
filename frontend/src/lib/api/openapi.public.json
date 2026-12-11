@@ -5969,16 +5969,11 @@
         ],
         "responses": {
           "2XX": {
-            "description": "Successful response. Payload types are described only at envelope granularity.",
+            "description": "Successful response.",
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "properties": {
-                    "model": {},
-                    "refused": {},
-                    "suggestions": {}
-                  }
+                  "$ref": "#/components/schemas/EnrichOut"
                 }
               }
             }
@@ -20359,6 +20354,52 @@
       "EmailAccepted": {
         "type": "object",
         "description": "`202` from `POST /v1/email`: queued for delivery. Deliberately empty."
+      },
+      "EnrichOut": {
+        "type": "object",
+        "description": "`POST …/golden-records/{entity_id}/enrich`: proposed fills and\nnormalizations for one golden record. Nothing is applied.",
+        "required": [
+          "suggestions",
+          "refused",
+          "model"
+        ],
+        "properties": {
+          "model": {
+            "type": "string"
+          },
+          "refused": {
+            "type": "boolean",
+            "description": "True when the model declined; `suggestions` is then empty."
+          },
+          "suggestions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EnrichSuggestionOut"
+            }
+          }
+        }
+      },
+      "EnrichSuggestionOut": {
+        "type": "object",
+        "description": "One enrichment suggestion.",
+        "required": [
+          "field",
+          "value",
+          "reason"
+        ],
+        "properties": {
+          "field": {
+            "type": "string",
+            "description": "The golden field: one of the fields `override_field` accepts."
+          },
+          "reason": {
+            "type": "string"
+          },
+          "value": {
+            "type": "string",
+            "description": "The proposed value; never empty and never the current one."
+          }
+        }
       },
       "EntityEventItem": {
         "type": "object",

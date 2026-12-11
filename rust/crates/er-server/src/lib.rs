@@ -23820,33 +23820,34 @@ async fn enrich_golden_record(
     Path((org, ds, entity_id)): Path<(String, String, String)>,
     headers: axum::http::HeaderMap,
 ) -> impl IntoResponse {
-    if let Err(e) = guard(&principal, &org, Role::Steward) {
-        return e.into_response();
+    if let Err(error) = guard(&principal, &org, Role::Steward) {
+        return error.into_response();
     }
-    let Some(dsn) = &state.dsn else {
-        return detail_err(StatusCode::NOT_IMPLEMENTED, "enrichment requires Postgres");
-    };
-    let client = match connect_pg(dsn).await {
-        Ok(c) => c,
-        Err(r) => return *r,
-    };
-    let org_row = match org_or_404(&client, &org).await {
-        Ok(r) => r,
-        Err(r) => return *r,
-    };
-    let d = match dataset_or_404(&client, &org_row, &ds).await {
-        Ok(row) => row,
-        Err(r) => return *r,
-    };
-    let settings = match pg::ai_settings(&client, &org_row.id).await {
-        Ok(s) => s,
-        Err(e) => return pg_err(e),
-    };
-    let (deployment, model) =
-        match assistant_deployment(&state, &client, &org, &settings, &headers).await {
-            Ok(found) => found,
-            Err(response) => return *response,
-        };
+    match enrich_record(&state, (&org, &ds), entity_id, &headers).await {
+        Ok(result) => (StatusCode::OK, Json::<EnrichOut>(result)).into_response(),
+        Err(response) => *response,
+    }
+}
+
+async fn enrich_record(
+    state: &AppState,
+    (org, ds): (&str, &str),
+    entity_id: String,
+    headers: &axum::http::HeaderMap,
+) -> Result<EnrichOut, Box<axum::response::Response>> {
+    let dsn = state.dsn.as_deref().ok_or_else(|| {
+        Box::new(detail_err(
+            StatusCode::NOT_IMPLEMENTED,
+            "enrichment requires Postgres",
+        ))
+    })?;
+    let client = connect_pg(dsn).await?;
+    let org_row = org_or_404(&client, org).await?;
+    let d = dataset_or_404(&client, &org_row, ds).await?;
+    let settings = pg::ai_settings(&client, &org_row.id)
+        .await
+        .map_err(|error| Box::new(pg_err(error)))?;
+    let (deployment, model) = assistant_deployment(state, &client, org, &settings, headers).await?;
     let wanted = entity_id.clone();
     let read = with_dataset_lake(d.clone(), move |session, dataset| {
         let entity_type = match dataset.entity_type.as_str() {
@@ -23866,21 +23867,30 @@ async fn enrich_golden_record(
     let golden = match read {
         Ok(Ok(Some(golden))) => golden,
         Ok(Ok(None)) => {
-            return detail_err(StatusCode::NOT_FOUND, format!("no entity '{entity_id}'"));
+            return Err(Box::new(detail_err(
+                StatusCode::NOT_FOUND,
+                format!("no entity '{entity_id}'"),
+            )));
         }
         Ok(Err(e)) => {
-            return detail_err(StatusCode::SERVICE_UNAVAILABLE, format!("lake read: {e}"));
+            return Err(Box::new(detail_err(
+                StatusCode::SERVICE_UNAVAILABLE,
+                format!("lake read: {e}"),
+            )));
         }
-        Err(response) => return *response,
+        Err(response) => return Err(response),
     };
     let Ok(ai) = ai_review::client(&deployment, &model) else {
-        return detail_err(StatusCode::BAD_GATEWAY, "the model could not be reached");
+        return Err(Box::new(detail_err(
+            StatusCode::BAD_GATEWAY,
+            "the model could not be reached",
+        )));
     };
     let outcome = match er_ai::ask::ask(&ai, &er_ai::enrich::request(&golden)).await {
         Ok(outcome) => outcome,
         Err(e) => {
             tracing::warn!(error = %errfmt::chain(&e), "the enrichment call failed");
-            return model_call_failed(&e);
+            return Err(Box::new(model_call_failed(&e)));
         }
     };
     // Metered as soon as the call returns, refusals included: a refusal
@@ -23913,28 +23923,24 @@ async fn enrich_golden_record(
         None => Vec::new(),
         Some(Some(found)) => found,
         Some(None) => {
-            return detail_err(
+            return Err(Box::new(detail_err(
                 StatusCode::BAD_GATEWAY,
                 "the enrichment model returned an unreadable response",
-            );
+            )));
         }
     };
-    (
-        StatusCode::OK,
-        Json(EnrichOut {
-            suggestions: suggestions
-                .into_iter()
-                .map(|s| EnrichSuggestionOut {
-                    field: s.field,
-                    value: s.value,
-                    reason: s.reason,
-                })
-                .collect(),
-            refused,
-            model: answered_by,
-        }),
-    )
-        .into_response()
+    Ok(EnrichOut {
+        suggestions: suggestions
+            .into_iter()
+            .map(|s| EnrichSuggestionOut {
+                field: s.field,
+                value: s.value,
+                reason: s.reason,
+            })
+            .collect(),
+        refused,
+        model: answered_by,
+    })
 }
 
 /// The metering purpose of an enrichment.
@@ -24694,6 +24700,23 @@ async fn mass_update(
     Path((org, ds)): Path<(String, String)>,
     Json(body): Json<MassUpdateIn>,
 ) -> impl IntoResponse {
+    mass_update_action(
+        principal,
+        state,
+        (org, ds),
+        body,
+        RecordCorrectionOrigin::Api,
+    )
+    .await
+}
+
+async fn mass_update_action(
+    principal: Principal,
+    state: AppState,
+    (org, ds): (String, String),
+    body: MassUpdateIn,
+    origin: RecordCorrectionOrigin<'_>,
+) -> axum::response::Response {
     if let Err(e) = guard(&principal, &org, Role::Steward) {
         return e.into_response();
     }
@@ -24716,7 +24739,7 @@ async fn mass_update(
             "steward actions require Postgres",
         );
     };
-    let client = match connect_pg(dsn).await {
+    let mut client = match connect_pg(dsn).await {
         Ok(c) => c,
         Err(r) => return *r,
     };
@@ -24751,22 +24774,43 @@ async fn mass_update(
             ),
         );
     }
+    if let RecordCorrectionOrigin::Browser(audit) = origin {
+        let batch = match apply_browser_field_batch(
+            &mut client,
+            &principal,
+            (&org_row.id, &org, &d.id),
+            body,
+            audit,
+        )
+        .await
+        {
+            Ok(batch) => batch,
+            Err(error) => return pg_err(error),
+        };
+        let (action_ids, job) = batch;
+        return match job {
+            None => (
+                StatusCode::OK,
+                Json(StagedBatch {
+                    status: "staged",
+                    action_ids,
+                }),
+            )
+                .into_response(),
+            Some(apply_job) => (
+                StatusCode::OK,
+                Json(StagedBatchApplied {
+                    status: "staged",
+                    action_ids,
+                    apply_job,
+                }),
+            )
+                .into_response(),
+        };
+    }
     let mut action_ids = Vec::new();
     for item in &body.items {
-        let action = if item.clear {
-            json!({
-                "type": "clear_field",
-                "entity_id": item.entity_id,
-                "attribute": item.attribute,
-            })
-        } else {
-            json!({
-                "type": "override_field",
-                "entity_id": item.entity_id,
-                "attribute": item.attribute,
-                "value": item.value,
-            })
-        };
+        let action = field_update_action(item);
         match pg::stage_action(
             &client,
             &org_row.id,
@@ -24824,6 +24868,83 @@ async fn mass_update(
             .into_response(),
         Err(e) => pg_err(e),
     }
+}
+
+fn field_update_action(item: &MassUpdateItem) -> Value {
+    if item.clear {
+        json!({
+            "type": "clear_field",
+            "entity_id": item.entity_id,
+            "attribute": item.attribute,
+        })
+    } else {
+        json!({
+            "type": "override_field",
+            "entity_id": item.entity_id,
+            "attribute": item.attribute,
+            "value": item.value,
+        })
+    }
+}
+
+async fn apply_browser_field_batch(
+    client: &mut tokio_postgres::Client,
+    principal: &Principal,
+    (org_id, org, dataset_id): (&str, &str, &str),
+    body: MassUpdateIn,
+    audit: Option<&web_mutation_audit::ImpersonatedMutation>,
+) -> Result<(Vec<String>, Option<String>), tokio_postgres::Error> {
+    let tx = client.transaction().await?;
+    let mut action_ids = Vec::with_capacity(body.items.len());
+    for item in &body.items {
+        action_ids.push(
+            pg::stage_action(
+                &tx,
+                org_id,
+                Some(dataset_id),
+                &field_update_action(item),
+                &principal.actor,
+            )
+            .await?,
+        );
+    }
+    pg::audit(
+        &tx,
+        &principal.actor,
+        Some(org),
+        None,
+        "steward.mass_update",
+        &json!({ "count": action_ids.len() }),
+    )
+    .await?;
+    let job_id = if body.apply_now {
+        let key = format!("mass-update-apply:{}", er_ids::new_v7());
+        let params = json!({ "skip_ingest": true });
+        Some(
+            pg::enqueue(
+                &tx,
+                org_id,
+                Some(dataset_id),
+                "apply_corrections",
+                0,
+                Some(&key),
+                Some(&params),
+                principal.provenance(),
+            )
+            .await?
+            .id,
+        )
+    } else {
+        None
+    };
+    if let Some(audit) = audit {
+        audit.record(&tx).await?;
+    }
+    tx.commit().await?;
+    if audit.is_some() {
+        web_mutation_audit::ImpersonatedMutation::log_success();
+    }
+    Ok((action_ids, job_id))
 }
 
 #[derive(Deserialize)]

@@ -22337,6 +22337,36 @@
       "returns": []
     },
     {
+      "path": "entities/staged_steward_action/create/stage_batch.sql",
+      "entity": "staged_steward_action",
+      "operation": "create",
+      "store": "public",
+      "sql": "INSERT INTO public.staged_steward_actions (id, org_id, dataset_id, action, created_by)\nSELECT item ->> 'id', $1, $2, item -> 'action', $4\nFROM jsonb_array_elements($3) AS staged(item)\n",
+      "params": [
+        {
+          "name": "org_id",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "dataset_id",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "actions",
+          "type": "json",
+          "nullable": false
+        },
+        {
+          "name": "created_by",
+          "type": "varchar",
+          "nullable": false
+        }
+      ],
+      "returns": []
+    },
+    {
       "path": "entities/staged_steward_action/read/pending.sql",
       "entity": "staged_steward_action",
       "operation": "read",

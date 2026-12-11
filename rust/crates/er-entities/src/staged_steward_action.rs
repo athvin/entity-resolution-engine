@@ -163,6 +163,38 @@ VALUES ($1, $2, $3, $4, $5)
         ::er_span::rows(&__span, __n);
         Ok(__n)
     }
+
+    /// Stage one batch of corrections with the same workspace, dataset and actor.
+    pub async fn stage_batch(
+        client: &impl ::tokio_postgres::GenericClient,
+        org_id: &str,
+        dataset_id: &str,
+        actions: &::serde_json::Value,
+        created_by: &str,
+    ) -> ::std::result::Result<u64, ::tokio_postgres::Error> {
+        const SQL: &str =
+            "INSERT INTO public.staged_steward_actions (id, org_id, dataset_id, action, created_by)
+SELECT item ->> 'id', $1, $2, item -> 'action', $4
+FROM jsonb_array_elements($3) AS staged(item)
+";
+        let __span = ::er_span::sql_span(
+            ::er_span::Store::Control,
+            "staged_steward_action",
+            "create",
+            "stage_batch",
+            "staged_steward_actions",
+            SQL,
+        );
+        let __result = ::er_span::instrument(
+            &__span,
+            client.execute(SQL, &[&org_id, &dataset_id, &actions, &created_by]),
+        )
+        .await;
+        let __entered = __span.enter();
+        let __n = ::er_span::check(&__span, __result)?;
+        ::er_span::rows(&__span, __n);
+        Ok(__n)
+    }
 }
 
 pub mod read {
