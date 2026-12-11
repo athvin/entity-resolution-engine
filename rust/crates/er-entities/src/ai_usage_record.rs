@@ -45,10 +45,11 @@ where
         | "config_explain"
         | "config_author"
         | "profile_narrative"
-        | "enrich" => Ok(value),
+        | "enrich"
+        | "ai_assistant" => Ok(value),
         _ => Err(::serde::de::Error::custom(concat!(
             "expected one of: ",
-            "review_adjudicate, source_analysis, survivorship_suggest, config_explain, config_author, profile_narrative, enrich"
+            "review_adjudicate, source_analysis, survivorship_suggest, config_explain, config_author, profile_narrative, enrich, ai_assistant"
         ))),
     }
 }

@@ -16076,6 +16076,51 @@
       "returns": []
     },
     {
+      "path": "entities/org_ai_setting/create/inherit_web_choice.sql",
+      "entity": "org_ai_setting",
+      "operation": "create",
+      "store": "public",
+      "sql": "INSERT INTO public.org_ai_settings (id, org_id, enabled, model, own_key, updated_by, updated_at)\nVALUES ($1, $2, $3, $4, $5, $6, $7)\nON CONFLICT (org_id) DO NOTHING\n",
+      "params": [
+        {
+          "name": "id",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "org_id",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "enabled",
+          "type": "boolean",
+          "nullable": false
+        },
+        {
+          "name": "model",
+          "type": "varchar",
+          "nullable": true
+        },
+        {
+          "name": "own_key",
+          "type": "boolean",
+          "nullable": false
+        },
+        {
+          "name": "updated_by",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "updated_at",
+          "type": "timestamp",
+          "nullable": false
+        }
+      ],
+      "returns": []
+    },
+    {
       "path": "entities/org_ai_setting/create/upsert.sql",
       "entity": "org_ai_setting",
       "operation": "create",
@@ -33699,6 +33744,107 @@
       "returns": []
     },
     {
+      "path": "entities/erweb/org_ai_settings/create/write_browser.sql",
+      "entity": "org_ai_settings",
+      "operation": "create",
+      "store": "public",
+      "sql": "INSERT INTO erweb.org_ai_settings (org, enabled, model, ciphertext, nonce, key_set_at, updated_by)\nVALUES ($1, $2, $3, decode($4, 'hex'), decode($5, 'hex'), $6, $7)\nON CONFLICT (org) DO UPDATE\nSET enabled = EXCLUDED.enabled, model = EXCLUDED.model, ciphertext = EXCLUDED.ciphertext,\n    nonce = EXCLUDED.nonce, key_set_at = EXCLUDED.key_set_at, updated_by = EXCLUDED.updated_by,\n    updated_at = now()\n",
+      "params": [
+        {
+          "name": "org",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "enabled",
+          "type": "boolean",
+          "nullable": false
+        },
+        {
+          "name": "model",
+          "type": "varchar",
+          "nullable": true
+        },
+        {
+          "name": "ciphertext",
+          "type": "varchar",
+          "nullable": true
+        },
+        {
+          "name": "nonce",
+          "type": "varchar",
+          "nullable": true
+        },
+        {
+          "name": "key_set_at",
+          "type": "timestamp",
+          "nullable": true
+        },
+        {
+          "name": "updated_by",
+          "type": "varchar",
+          "nullable": false
+        }
+      ],
+      "returns": []
+    },
+    {
+      "path": "entities/erweb/org_ai_settings/read/for_browser.sql",
+      "entity": "org_ai_settings",
+      "operation": "read",
+      "store": "public",
+      "sql": "SELECT org, enabled, model, encode(ciphertext, 'hex') AS ciphertext,\n       encode(nonce, 'hex') AS nonce, key_set_at, updated_by, updated_at\nFROM erweb.org_ai_settings\nWHERE org = $1\n",
+      "params": [
+        {
+          "name": "org",
+          "type": "varchar",
+          "nullable": false
+        }
+      ],
+      "returns": [
+        {
+          "name": "org",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "enabled",
+          "type": "boolean",
+          "nullable": false
+        },
+        {
+          "name": "model",
+          "type": "varchar",
+          "nullable": true
+        },
+        {
+          "name": "ciphertext",
+          "type": "varchar",
+          "nullable": true
+        },
+        {
+          "name": "nonce",
+          "type": "varchar",
+          "nullable": true
+        },
+        {
+          "name": "key_set_at",
+          "type": "timestamp",
+          "nullable": true
+        },
+        {
+          "name": "updated_by",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "updated_at",
+          "type": "timestamp",
+          "nullable": false
+        }
+      ]
+    },
+    {
       "path": "entities/erweb/org_ai_settings/read/model_key.sql",
       "entity": "org_ai_settings",
       "operation": "read",
@@ -34511,6 +34657,47 @@
         }
       ],
       "returns": []
+    },
+    {
+      "path": "entities/erweb/usage_events/read/for_workspace.sql",
+      "entity": "usage_events",
+      "operation": "read",
+      "store": "public",
+      "sql": "SELECT kind, unit, sum(units) AS units, count(*) AS events\nFROM erweb.usage_events\nWHERE org = $1 AND at >= $2\nGROUP BY kind, unit\n",
+      "params": [
+        {
+          "name": "org",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "since",
+          "type": "timestamp",
+          "nullable": false
+        }
+      ],
+      "returns": [
+        {
+          "name": "kind",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "unit",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "units",
+          "type": "double",
+          "nullable": true
+        },
+        {
+          "name": "events",
+          "type": "bigint",
+          "nullable": true
+        }
+      ]
     },
     {
       "path": "entities/erweb/user_onboarding/create/founder.sql",
