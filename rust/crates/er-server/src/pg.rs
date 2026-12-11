@@ -1209,7 +1209,11 @@ impl From<er_entities::dataset::Dataset> for DatasetDetail {
 ///
 /// # Errors
 /// Propagates the query error.
-pub async fn mark_sample(client: &Client, id: &str, org_id: &str) -> Result<bool, PgError> {
+pub async fn mark_sample(
+    client: &impl tokio_postgres::GenericClient,
+    id: &str,
+    org_id: &str,
+) -> Result<bool, PgError> {
     Ok(er_entities::dataset::update::mark_sample(client, id, org_id).await? == 1)
 }
 

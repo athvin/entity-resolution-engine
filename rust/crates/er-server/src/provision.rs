@@ -796,9 +796,7 @@ fn kind_of(value: &Value) -> &'static str {
 /// # Errors
 /// Returns the IO failure, named with the path it was trying to create.
 pub fn create_workspace(plan: &Plan, template: &Path) -> Result<(), String> {
-    for dir in [&plan.dir, &plan.drop_root] {
-        std::fs::create_dir_all(dir).map_err(|e| format!("create {}: {e}", dir.display()))?;
-    }
+    prepare_workspace(plan)?;
     let yaml = std::fs::read_to_string(template)
         .map_err(|e| format!("read starter config {}: {e}", template.display()))?;
     // Only write the config when absent, so a retry cannot clobber a config the
@@ -806,6 +804,14 @@ pub fn create_workspace(plan: &Plan, template: &Path) -> Result<(), String> {
     if !plan.config_path.exists() {
         std::fs::write(&plan.config_path, yaml)
             .map_err(|e| format!("write {}: {e}", plan.config_path.display()))?;
+    }
+    Ok(())
+}
+
+/// Prepare the paths and shared engine files for provisioning.
+pub(crate) fn prepare_workspace(plan: &Plan) -> Result<(), String> {
+    for dir in [&plan.dir, &plan.drop_root] {
+        std::fs::create_dir_all(dir).map_err(|e| format!("create {}: {e}", dir.display()))?;
     }
     if let Some(seed) = &plan.engine_seed {
         seed_engine(seed)?;
