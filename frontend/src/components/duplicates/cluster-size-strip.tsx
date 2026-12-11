@@ -20,7 +20,7 @@ function count(value: number): string {
  * low auto-merge threshold shows, because one bad link joins two groups and
  * the size jumps. So the strip keeps the tail visible however small it is.
  * Bars are hand-rolled DOM, scaled from zero by group count, with the number
- * beside each (frontend-data-ui).
+ * beside each.
  */
 export function ClusterSizeBody({ sizes }: { sizes: readonly ClusterSize[] }) {
   const { singletons, bands, largest } = sizeBands(sizes);

@@ -124,8 +124,8 @@ frontmatter_value() {
 }
 
 # Every TOP-LEVEL key in a SKILL.md frontmatter block, one per line. Leading
-# whitespace is what excludes a nested mapping's keys, so `stageshow`'s
-# `metadata:` block contributes `metadata` and not `version`.
+# whitespace is what excludes a nested mapping's keys, so a nested `metadata:`
+# block contributes `metadata` and not `version`.
 frontmatter_keys() {
 	awk 'NR == 1 && $0 != "---" { exit }
 	     NR == 1 { infm = 1; next }
@@ -134,10 +134,10 @@ frontmatter_keys() {
 }
 
 # A ` #` inside an unquoted YAML scalar opens a comment, so the value ENDS
-# there — silently, with no parse error, in every YAML reader. `project-board`
-# carried `user-owned project #2 "Product Roadmap"` and lost 872 of its 989
-# characters: its whole trigger vocabulary and all four routing clauses, in both
-# Claude Code and Codex. `frontmatter_value` reads the raw line, which is why
+# there — silently, with no parse error, in every YAML reader. A description
+# containing `user-owned project #2 "Product Roadmap"` loses everything after
+# the hash, including its trigger vocabulary and routing clauses.
+# `frontmatter_value` reads the raw line, which is why
 # the cap check and the description-budget table both reported the full length
 # while the model was being shown a 117-character stub.
 #

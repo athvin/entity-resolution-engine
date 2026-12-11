@@ -23,9 +23,8 @@ module "eks" {
   }
 
   viewer_principal_arns = {
-    # The PlatformReadOnly permission set's materialized role — the identity
-    # `aws-account-operations` documents as the general introspection profile
-    # (`er-readonly`). Without this entry the cluster 401s its token even
+    # The PlatformReadOnly permission set's materialized role (`er-readonly`).
+    # Without this entry the cluster 401s its token even
     # though the IAM side is healthy; found when a session could not read pods
     # to verify a deploy (#839). AmazonEKSViewPolicy reads no Secret contents,
     # which matches the AWS-side ReadOnlyAccess posture.

@@ -18,7 +18,7 @@ locals {
   }
 
   # Where a paging alarm publishes: er-alerts in prod, nowhere in dev. A dev
-  # alarm keeps its state and history for the console and /health-sweep, and
+  # alarm keeps its state and history for the console and health checks, and
   # emails nobody (#1637).
   page_actions = var.page_topic_arn == null ? [] : [var.page_topic_arn]
   age_widgets = [for index, key in ["queue", "pending"] : {

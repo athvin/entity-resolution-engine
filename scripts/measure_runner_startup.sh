@@ -750,8 +750,7 @@ else
     selection: "Both arms run the SAME image; the only variable is whether ER_DUCKDB_EXTENSION_DIR points at the baked directory. Comparing two images would vary every byte.",
     # Left for the operator to fill from the run: the envelope and the caveats
     # are judgement, not something the script can infer. An empty list here is a
-    # prompt, not a claim that there are none; see the measurement discipline
-    # in the ducklake-performance skill.
+    # prompt, not a claim that there are none.
     resource_envelope: {},
     limitations: [],
     promotion_eligible: null,

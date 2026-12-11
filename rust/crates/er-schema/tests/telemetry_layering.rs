@@ -24,9 +24,7 @@
 //! was never the line. The real rule is **owns an entry point**, and stating it
 //! in prose is how it came to be stated incorrectly (fixed in #772 and #784).
 //!
-//! So the rule is read off the manifests, which cannot describe themselves
-//! wrongly, and the observability skill derives the same split for its roles
-//! table rather than asserting it.
+//! So the rule is read off the manifests rather than asserted.
 //!
 //! ## What this deliberately does not check
 //!
@@ -133,7 +131,7 @@ fn only_a_crate_that_owns_an_entry_point_depends_on_er_obs() {
          every test binary in the workspace.\n\n\
          A library emits through `er-span`, which carries only `tracing`: use \
          `er_span::generator_span` / `sql_span` and let the binary install the \
-         subscriber with `er_obs::init`. See the `observability` skill.",
+         subscriber with `er_obs::init`.",
         offenders.join("\n  ")
     );
 }

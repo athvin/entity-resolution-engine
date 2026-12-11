@@ -145,8 +145,8 @@ export function RunCost({ org }: { org: string }) {
                       </td>
                       <td className="py-2 pr-4" aria-hidden="true">
                         {/* The rule's share of the pairs scored: every bar against the same
-                            total, so they compare (frontend-data-ui: width from a custom
-                            property, no layout animation). */}
+                            total, so they compare. Width comes from a custom
+                            property, with no layout animation. */}
                         <span className="bg-muted relative block h-1.5 rounded-full">
                           <span
                             className="bg-foreground/70 absolute inset-y-0 left-0 w-(--bar-w) rounded-full"

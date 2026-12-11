@@ -1,8 +1,7 @@
 //! Unattended AI review (#1613): a dataset's grey band judged by a model after
 //! a run, inside the dataset's `review.ai` policy and the org's AI switch.
 //!
-//! Where it runs, and why there, is the decision record in the
-//! `er-server-control-plane` skill's `ai-execution.md` (#1611). The job kind is
+//! The job kind is
 //! `ai_review`, three tasks:
 //!
 //! 1. **`prepare`** (control) — the org's switch, the dataset's published

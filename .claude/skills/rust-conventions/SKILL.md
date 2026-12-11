@@ -28,14 +28,11 @@ runs the E0xx statement passes; and they skip `skills-check`, which is the same
 class of gate over `.claude/skills/**`. A change can pass clippy and every test
 and still break either one.
 
-> **Precedence.** Some installed third-party skills — notably
-> `rust-best-practice`, which symposium syncs into `rust/.claude/skills/` —
-> prescribe a generic finish line of `cargo fmt` + `cargo clippy --all
-> --workspace` + `cargo test --all --workspace`, and that skill asks to be
-> activated before any Rust work. In this repo that checklist is **incomplete**.
-> This skill supersedes it on the finish line. Its other guidance (and the
-> error-handling skills it ships alongside) is fine and does not conflict —
-> `library-errors` in particular agrees with the Display rule below.
+> **Precedence.** Some installed third-party Rust skills prescribe a generic
+> finish line of `cargo fmt` + `cargo clippy --all --workspace` + `cargo test
+> --all --workspace`. In this repo that checklist is **incomplete**. This skill
+> supersedes it on the finish line; other non-conflicting guidance still
+> applies.
 
 Its `doc` step is `RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps
 --document-private-items`, so a doc comment linking to a **private** item is a

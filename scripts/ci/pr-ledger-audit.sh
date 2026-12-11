@@ -9,8 +9,8 @@
 #
 # Hand-run, and deliberately NOT a CI gate: nothing a merged pull request
 # reports can block anything, and a scheduled job that files no card is noise.
-# `/land-pr` closes the ledger of the pull request it lands; this is how you
-# find the ones an interrupted session left open.
+# The landing procedure closes the ledger of the pull request it lands; this is
+# how you find the ones an interrupted session left open.
 #
 # Two things count as owed, and they are printed separately because the remedy
 # differs: an `OPEN (k)` ledger has k empty boxes (do the work, or annotate it),

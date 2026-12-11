@@ -6,7 +6,7 @@
 //! the exported spans of a real mint carry no plaintext and no hash, but that
 //! is a runtime proof over the fields the request span DECLARES — and
 //! `span.record("key", plaintext)` on an undeclared field is a silent no-op
-//! (the observability skill's failure 1), so it would pass that test today and
+//! so it would pass that test today and
 //! leak the day someone declared the field. This is the shape gate for it.
 //!
 //! Every tracing macro and every `.record(` call is cut out by paren matching

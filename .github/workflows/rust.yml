@@ -234,7 +234,7 @@ jobs:
   # every required context satisfied and not one line of code proved. This job
   # is the other half: the skip makes it cheap, this makes it honest.
   #
-  # Why that shape exists on purpose: `claim-ticket` opens a draft PR from an
+  # Why that shape exists on purpose: a claimed ticket can open a draft PR from an
   # EMPTY COMMIT so the claim on a ticket is visible on GitHub before any code
   # does. Before the `detect` guard those PRs each ran the full compile matrix
   # — ~10m wall and ~0.6 GB of sccache S3 egress — to prove a tree identical to

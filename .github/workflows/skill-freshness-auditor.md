@@ -36,7 +36,7 @@ concurrency:
 safe-outputs:
   create-pull-request:
     draft: true
-    title-prefix: "[skill-audit] "
+    title-prefix: "[skill-freshness] "
     labels: [documentation, automation]
     max: 2
     # A skill is read by every future session, so a wrong edit mis-steers all of

@@ -25,7 +25,7 @@ the deliverable's other half:
   * Add items to "Specific to this change" as you discover them, rather than
     leaving them in chat.
 
-`/land-pr` owns the procedure and does not exit until the ledger is closed.
+The landing procedure owns the follow-up and does not exit until the ledger is closed.
 
 EVERYTHING ELSE STAYS SHORT. Two or three lines per section. The descriptive
 material — plan, discoveries, measurements — goes in the collapsed Context
@@ -34,7 +34,7 @@ block at the bottom, where a reader opens it only if they want it.
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ -->
 
 > **Post-merge is part of this pull request.** The ledger below records whether
-> the follow-up work actually happened. `/land-pr` closes it.
+> the follow-up work actually happened. The landing procedure closes it.
 
 ## What
 

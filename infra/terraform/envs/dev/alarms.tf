@@ -23,7 +23,7 @@
 # already being said.
 
 # These publish nowhere (#1637). Every dev alarm keeps its state and history
-# for the console and /health-sweep, and none emails the er-alerts inbox: a
+# for the console and health checks, and none emails the er-alerts inbox: a
 # dev runaway is a cost question for whoever looks, and the Budgets in
 # envs/core already email on spend.
 

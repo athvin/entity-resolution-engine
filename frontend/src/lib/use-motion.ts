@@ -10,8 +10,6 @@ import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
  * > because a later read or poll shows it. Nothing moves when data first
  * > arrives, and nothing moves at click time for a lake change.
  *
- * (`frontend-design-system/references/motion.md`, "Seen while watching".)
- *
  * Two consequences make the rule worth having in code rather than in review:
  *
  *   - **Honesty.** A lake mutation is a job. Motion tied to the click would

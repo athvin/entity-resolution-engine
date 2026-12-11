@@ -68,7 +68,7 @@ function Matrix({ m }: { m: ConfusionMetrics }) {
 /**
  * Precision and recall across the threshold range, as a hand-rolled bar pair.
  *
- * No charting library, by decision (`frontend-data-ui`): magnitude is a width
+ * No charting library, by decision: magnitude is a width
  * percentage in a CSS custom property, so the render is pixel-deterministic for
  * the visual baselines and legible to a screen reader. Recall is non-increasing
  * in the threshold, so the shape a reader is looking for is where the two

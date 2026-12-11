@@ -105,7 +105,7 @@
 /* ---------------------------------------------------------------------------
  * Motion
  *
- * Motion here has one job (docs/frontend-design.md §3.3): it explains a state
+ * Motion here has one job: it explains a state
  * change. It is one of the channels a state rides on (a state colour never
  * carries meaning alone), which is why it gets a named scale rather than a
  * number picked fresh at each call site.

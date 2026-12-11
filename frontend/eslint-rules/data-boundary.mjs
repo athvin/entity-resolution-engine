@@ -5,8 +5,8 @@
  *
  * 1. **Nothing in `src/` opens the lake or object storage.** DuckDB, DuckLake,
  *    MotherDuck, Parquet readers and AWS SDK clients are banned outright. A
- *    tenant's lake is isolated by catalog separation that er-server enforces
- *    (see the security skill); a DuckDB-WASM import in a client component would
+ *    tenant's lake is isolated by catalog separation that er-server enforces;
+ *    a DuckDB-WASM import in a client component would
  *    build, run, and go straight past it. The frontend has no lake credential
  *    and must never grow one — if a screen needs lake data, er-server serves it
  *    (the Arrow read surface exists for exactly that).
