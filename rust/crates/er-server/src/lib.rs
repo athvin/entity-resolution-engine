@@ -16279,6 +16279,8 @@ async fn org_source_ranks(
 #[derive(Serialize, utoipa::ToSchema)]
 struct MergePlanList {
     items: Vec<read::MergePlan>,
+    /// The dataset's result type, `person` or `account`.
+    entity_type: &'static str,
 }
 
 /// The query parameters of `merge_plans`.
@@ -16307,12 +16309,13 @@ async fn merge_plans(
         .policy
         .as_deref()
         .unwrap_or(er_golden::DEFAULT_MASTER_ELECTION_POLICY);
-    let items = match load_merge_plans(&principal, &state, &org, &ds, policy, &params).await {
-        Ok(items) => items,
-        Err(response) => return *response,
-    };
+    let (entity_type, items) =
+        match load_merge_plans(&principal, &state, &org, &ds, policy, &params).await {
+            Ok(report) => report,
+            Err(response) => return *response,
+        };
     if params.format.as_deref() == Some("csv") {
-        let csv = read::merge_plans_csv(&items);
+        let csv = read::merge_plans_csv(&items, entity_type);
         (
             StatusCode::OK,
             [(axum::http::header::CONTENT_TYPE, "text/csv; charset=utf-8")],
@@ -16320,7 +16323,14 @@ async fn merge_plans(
         )
             .into_response()
     } else {
-        Json(MergePlanList { items }).into_response()
+        Json(MergePlanList {
+            items,
+            entity_type: match entity_type {
+                er_config::EntityType::Person => "person",
+                er_config::EntityType::Account => "account",
+            },
+        })
+        .into_response()
     }
 }
 
@@ -16331,7 +16341,7 @@ async fn load_merge_plans(
     ds: &str,
     policy: &str,
     params: &MergePlansQuery,
-) -> Result<Vec<read::MergePlan>, Box<axum::response::Response>> {
+) -> Result<(er_config::EntityType, Vec<read::MergePlan>), Box<axum::response::Response>> {
     guard(principal, org, Role::Viewer).map_err(|error| Box::new(error.into_response()))?;
     if !er_golden::MASTER_ELECTION_POLICIES.contains(&policy) {
         return Err(Box::new(detail_err(
@@ -16347,6 +16357,11 @@ async fn load_merge_plans(
     };
     let policy = policy.to_owned();
     let dataset = dataset_for_lake(state, org, ds).await?;
+    let entity_type = if dataset.entity_type == "account" {
+        er_config::EntityType::Account
+    } else {
+        er_config::EntityType::Person
+    };
     let limit = read::parse_limit(params.limit.as_deref());
     let since = params.since.clone();
     with_dataset_lake(dataset, move |session, _dataset| {
@@ -16356,7 +16371,9 @@ async fn load_merge_plans(
             since.as_deref(),
             source_ranks.as_ref(),
             limit,
+            entity_type,
         )
+        .map(|items| (entity_type, items))
         .map_err(|error| {
             Box::new(detail_err(
                 StatusCode::SERVICE_UNAVAILABLE,
@@ -17249,7 +17266,7 @@ async fn tags_index(
     Query(params): Query<TagsIndexQuery>,
 ) -> impl IntoResponse {
     match tag_list(&principal, &state, &org, params).await {
-        Ok(list) => Json(list).into_response(),
+        Ok(list) => Json::<TagList>(list).into_response(),
         Err(response) => *response,
     }
 }

@@ -149,6 +149,8 @@ const EXPLAINED: Record<string, string> = {
   // overlap heuristic match golden_record, although it is not an entity row.
   "golden_record.entity_id": "MergePlan names the entity whose members are being considered",
   "golden_record.master_key": "MergePlan's record elected by the requested master policy",
+  "golden_record.company_name": "the surviving account name on MergePlan",
+  "golden_record.domain": "the surviving account domain on MergePlan",
   "golden_record.member_count": "MergePlan's count of the entity's source records",
   "golden_record.member_records": "MergePlan's source-system and record-key pairs",
   "golden_record.group_confidence": "MergePlan's group score computed from match evidence",

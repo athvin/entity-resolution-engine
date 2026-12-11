@@ -5263,6 +5263,7 @@ const server = http.createServer((req, res) => {
       // Which member wins is what the policy decides, so the mock differs by
       // policy too -- a test that never sees the master change could not tell
       // the parameter was dropped on the way through.
+      const account = isAccountOrg(match[1]);
       const rows = (state.golden[match[1]] ?? []).filter((_, index) => index % 3 === 0);
       const items = rows.map((row, index) => {
         const members = [
@@ -5281,12 +5282,14 @@ const server = http.createServer((req, res) => {
           family_name: row.family_name,
           email: row.email,
           phone_e164: row.phone_e164 ?? null,
+          company_name: row.company_name ?? null,
+          domain: row.domain ?? null,
           master_record_key: members[0],
           member_confidences: {},
         };
       });
       if ((url.searchParams.get("format") ?? "json") === "json") {
-        return send(res, 200, { items });
+        return send(res, 200, { items, entity_type: account ? "account" : "person" });
       }
       res.writeHead(200, { "content-type": "text/csv" });
       return res.end("entity_id,master_key\n");

@@ -33,7 +33,7 @@ workspace_assets() {
         sh -ec '
             cd /workspace/assets
             sha256sum command-palette-*.js
-            for file in sources-*.js login-*.js; do
+            for file in sources-*.js login-*.js duplicates-content-*.js records-browser-*.js entity-view-*.js; do
                 if [ -f "$file" ]; then
                     sha256sum "$file"
                 elif [ "$1" = required ]; then
@@ -90,7 +90,11 @@ kubectl -n "$CI_NAMESPACE" run "smoke-${GITHUB_RUN_ID:-local}" --rm -i --restart
 	    checksum=$2
 	    name=${checksum#*  }
 	    digest=${checksum%% *}
-	    case "$name" in command-palette-*.js|sources-*.js|login-*.js|reference-*) ;; *) exit 1 ;; esac
+	    case "$name" in
+	      command-palette-*.js|sources-*.js|login-*.js|reference-*) ;;
+	      duplicates-content-*.js|records-browser-*.js|entity-view-*.js) ;;
+	      *) exit 1 ;;
+	    esac
 	    curl -fsS --compressed --max-time 15 --output /tmp/asset "http://$service:8002/app-assets/assets/$name"
 	    echo "$digest  /tmp/asset" | sha256sum -c -
 	    echo "$service served the original bytes of $name"
@@ -197,8 +201,10 @@ kubectl -n "$CI_NAMESPACE" run "smoke-${GITHUB_RUN_ID:-local}" --rm -i --restart
 	  check_browser_status 401 GET /api/orgs/preview/datasets/default/duplicates
 	  check_browser_status 401 GET /api/orgs/preview/datasets/default/records
 	  check_browser_status 401 GET /api/orgs/preview/datasets/default/entities/entity/links
-  for path in /preview/default/sources /preview/default/sources/new \
-    /preview/default/duplicates /preview/default/records /preview/default/records/entity; do
+	  check_browser_status 401 GET /api/orgs/preview/datasets/default/merge-plans
+	  check_browser_status 403 POST /api/orgs/preview/datasets/default/entity-links
+	  for path in /preview/default/sources /preview/default/sources/new \
+	    /preview/default/duplicates /preview/default/records /preview/default/records/entity; do
 	    check_browser_status 307 GET "$path"
 	  done
 	  for endpoint in er-browser-preview:8002 er-web-preview:3000; do

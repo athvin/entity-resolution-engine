@@ -9,6 +9,7 @@ use axum::{
     Json, Router,
     routing::{delete, get, post},
 };
+use er_config::EntityType;
 use serde_json::json;
 
 use super::segment_export::csv_field;
@@ -260,7 +261,7 @@ async fn merge_plans(
         return Err(Refusal(
             StatusCode::UNPROCESSABLE_ENTITY,
             "validation",
-            format!("unknown master-election policy {policy}").into(),
+            format!("unknown master-election policy {policy}"),
         ));
     }
     let format = values.remove("format").unwrap_or_else(|| "csv".into());
@@ -277,13 +278,16 @@ async fn merge_plans(
         since: values.remove("since").filter(|value| !value.is_empty()),
         limit: None,
     };
-    let items = match crate::load_merge_plans(&principal, &state, &org, &ds, &policy, &params).await
-    {
-        Ok(items) => items,
-        Err(response) => return operation_response(*response).await,
-    };
+    let (entity_type, items) =
+        match crate::load_merge_plans(&principal, &state, &org, &ds, &policy, &params).await {
+            Ok(report) => report,
+            Err(response) => return operation_response(*response).await,
+        };
     if format == "json" {
-        return Ok(Json(json!({ "items": items, "policy": policy })).into_response());
+        return Ok(
+            Json(json!({ "items": items, "policy": policy, "entity_type": entity_type }))
+                .into_response(),
+        );
     }
     let mut stem = format!("pre-merge-{org}-{policy}");
     stem.truncate(100);
@@ -293,40 +297,36 @@ async fn merge_plans(
             (header::CONTENT_TYPE, "text/csv; charset=utf-8".to_owned()),
             (header::CONTENT_DISPOSITION, disposition),
         ],
-        pre_merge_csv(&items),
+        pre_merge_csv(&items, entity_type),
     )
         .into_response())
 }
 
-fn pre_merge_csv(items: &[crate::read::MergePlan]) -> String {
-    let mut csv = String::from(
-        "entity_id,master_key,member_count,member_records,golden_given_name,\
-         golden_family_name,golden_email,golden_phone_e164\n",
-    );
+fn pre_merge_csv(items: &[crate::read::MergePlan], entity_type: EntityType) -> String {
+    let mut csv = String::from("entity_id,master_key,member_count,member_records,");
+    csv.push_str(crate::read::merge_plan_preview_columns(entity_type));
+    csv.push('\n');
     for item in items {
-        let member_count = item
-            .member_count
-            .map(|count| count.to_string())
-            .unwrap_or_else(|| item.member_records.len().to_string());
+        let member_count = item.member_count.map_or_else(
+            || item.member_records.len().to_string(),
+            |count| count.to_string(),
+        );
         let member_records = item.member_records.join(";");
         let master_key = item
             .master_key
             .as_deref()
             .or(item.master_record_key.as_deref())
             .unwrap_or_default();
-        let fields: [&str; 8] = [
-            &item.entity_id,
+        let fields = [
+            item.entity_id.as_str(),
             master_key,
-            &member_count,
-            &member_records,
-            item.given_name.as_deref().unwrap_or_default(),
-            item.family_name.as_deref().unwrap_or_default(),
-            item.email.as_deref().unwrap_or_default(),
-            item.phone_e164.as_deref().unwrap_or_default(),
+            member_count.as_str(),
+            member_records.as_str(),
         ];
         csv.push_str(
             &fields
                 .into_iter()
+                .chain(item.preview_cells(entity_type))
                 .map(csv_field)
                 .collect::<Vec<_>>()
                 .join(","),
@@ -458,6 +458,7 @@ async fn link_response(
 mod tests {
     use super::*;
     use crate::read::MergePlan;
+    use std::collections::BTreeMap;
 
     #[test]
     fn pre_merge_csv_keeps_the_browser_columns_and_renders_golden_values() {
@@ -469,16 +470,26 @@ mod tests {
             family_name: Some("Jones, Jr.".into()),
             email: Some("taylor@example.test".into()),
             phone_e164: Some("+15555550100".into()),
+            company_name: Some("Example Corporation".into()),
+            domain: Some("example.test".into()),
             member_records: vec!["crm:12".into(), "web:14".into()],
             group_confidence: Some(98),
             master_record_key: Some("crm:12".into()),
-            member_confidences: Default::default(),
+            member_confidences: BTreeMap::new(),
         };
         let expected = concat!(
             "entity_id,master_key,member_count,member_records,golden_given_name,",
             "golden_family_name,golden_email,golden_phone_e164\n",
             "entity-1,crm:12,2,crm:12;web:14,Taylor,\"Jones, Jr.\",taylor@example.test,+15555550100\n",
         );
-        assert_eq!(pre_merge_csv(&[plan]), expected);
+        assert_eq!(
+            pre_merge_csv(std::slice::from_ref(&plan), EntityType::Person),
+            expected
+        );
+        let account = concat!(
+            "entity_id,master_key,member_count,member_records,golden_company_name,golden_domain,golden_phone_e164\n",
+            "entity-1,crm:12,2,crm:12;web:14,Example Corporation,example.test,+15555550100\n",
+        );
+        assert_eq!(pre_merge_csv(&[plan], EntityType::Account), account);
     }
 }
