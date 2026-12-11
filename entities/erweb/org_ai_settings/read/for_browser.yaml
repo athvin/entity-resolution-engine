@@ -13,3 +13,6 @@ returns:
   - { name: key_set_at, type: timestamp }
   - { name: updated_by, type: varchar, nullable: false }
   - { name: updated_at, type: timestamp, nullable: false }
+
+scope: internal
+scope_reason: "Web authentication or membership operation; the session, invitation, or application authorization boundary establishes access."

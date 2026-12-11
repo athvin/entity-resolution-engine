@@ -11,3 +11,6 @@ params:
   - { name: key_set_at, type: timestamp, nullable: true }
   - { name: updated_by, type: varchar }
 returns: none
+
+scope: internal
+scope_reason: "Web authentication or membership operation; the session, invitation, or application authorization boundary establishes access."
