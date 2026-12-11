@@ -21940,6 +21940,50 @@
           }
         }
       },
+      "MergePreview": {
+        "type": "object",
+        "required": [
+          "version",
+          "source",
+          "target",
+          "source_members",
+          "target_count",
+          "pair"
+        ],
+        "properties": {
+          "pair": {
+            "type": "array",
+            "items": false,
+            "prefixItems": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "string"
+              }
+            ]
+          },
+          "source": {
+            "$ref": "#/components/schemas/GoldenRow"
+          },
+          "source_members": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "target": {
+            "$ref": "#/components/schemas/GoldenRow"
+          },
+          "target_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "version": {
+            "type": "string"
+          }
+        }
+      },
       "MergePreviewDetail": {
         "type": "object",
         "description": "A merge preview in full: what approving it would do.",
@@ -25926,6 +25970,29 @@
           "status": {
             "type": "string",
             "description": "Always `applied`."
+          }
+        }
+      },
+      "UnmergePreview": {
+        "type": "object",
+        "required": [
+          "records",
+          "representative",
+          "remaining"
+        ],
+        "properties": {
+          "records": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "remaining": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "representative": {
+            "type": "string"
           }
         }
       },

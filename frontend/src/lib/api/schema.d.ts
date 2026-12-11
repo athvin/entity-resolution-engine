@@ -16,6 +16,74 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/internal/web/orgs/{org}/datasets/{ds}/entities/{entity_id}/merge/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** confirm an entity merge preview */
+        post: operations["post_internal_web_orgs_by_org_datasets_by_ds_entities_by_entity_id_merge_confirm"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/internal/web/orgs/{org}/datasets/{ds}/entities/{entity_id}/merge/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** preview an entity merge */
+        post: operations["post_internal_web_orgs_by_org_datasets_by_ds_entities_by_entity_id_merge_preview"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/internal/web/orgs/{org}/datasets/{ds}/entities/{entity_id}/split/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** confirm an entity split preview */
+        post: operations["post_internal_web_orgs_by_org_datasets_by_ds_entities_by_entity_id_split_confirm"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/internal/web/orgs/{org}/datasets/{ds}/entities/{entity_id}/split/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** preview an entity split */
+        post: operations["post_internal_web_orgs_by_org_datasets_by_ds_entities_by_entity_id_split_preview"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/readyz": {
         parameters: {
             query?: never;
@@ -4423,6 +4491,17 @@ export interface components {
         MergePlanList: {
             items: components["schemas"]["MergePlan"][];
         };
+        MergePreview: {
+            pair: [
+                string,
+                string
+            ];
+            source: components["schemas"]["GoldenRow"];
+            source_members: string[];
+            target: components["schemas"]["GoldenRow"];
+            target_count: number;
+            version: string;
+        };
         /** @description A merge preview in full: what approving it would do. */
         MergePreviewDetail: {
             apply?: components["schemas"]["MergeApplyView"] | null;
@@ -6136,6 +6215,11 @@ export interface components {
             /** @description Always `applied`. */
             status: string;
         };
+        UnmergePreview: {
+            records: string[];
+            remaining: number;
+            representative: string;
+        };
         /** @description An unmerge staged as never-rules, waiting for the next reconcile. */
         UnmergeStaged: {
             action_ids: string[];
@@ -6616,6 +6700,196 @@ export interface operations {
                     "application/json": {
                         status?: unknown;
                     };
+                };
+            };
+            /** @description Application error. Request-extractor or infrastructure rejections may use a different body. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        detail: string;
+                    };
+                };
+            };
+        };
+    };
+    post_internal_web_orgs_by_org_datasets_by_ds_entities_by_entity_id_merge_confirm: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                ds: string;
+                entity_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    target_id: string;
+                    version: string;
+                };
+            };
+        };
+        responses: {
+            404: components["responses"]["Error404"];
+            409: components["responses"]["Error409"];
+            422: components["responses"]["Error422"];
+            500: components["responses"]["Error500"];
+            501: components["responses"]["Error501"];
+            503: components["responses"]["Error503"];
+            /** @description Successful response. Payload types are described only at envelope granularity. */
+            "2XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Application error. Request-extractor or infrastructure rejections may use a different body. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        detail: string;
+                    };
+                };
+            };
+        };
+    };
+    post_internal_web_orgs_by_org_datasets_by_ds_entities_by_entity_id_merge_preview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                ds: string;
+                entity_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    target_id: string;
+                };
+            };
+        };
+        responses: {
+            404: components["responses"]["Error404"];
+            409: components["responses"]["Error409"];
+            422: components["responses"]["Error422"];
+            501: components["responses"]["Error501"];
+            503: components["responses"]["Error503"];
+            /** @description Successful response. Payload types are described only at envelope granularity. */
+            "2XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Application error. Request-extractor or infrastructure rejections may use a different body. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        detail: string;
+                    };
+                };
+            };
+        };
+    };
+    post_internal_web_orgs_by_org_datasets_by_ds_entities_by_entity_id_split_confirm: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                ds: string;
+                entity_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    records: string[];
+                    remaining: number;
+                    representative: string;
+                };
+            };
+        };
+        responses: {
+            409: components["responses"]["Error409"];
+            501: components["responses"]["Error501"];
+            /** @description Successful response. Payload types are described only at envelope granularity. */
+            "2XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        action_ids?: unknown;
+                        pairs?: unknown;
+                        pending_until_next_reconcile?: unknown;
+                        status?: unknown;
+                    } | {
+                        action_ids?: unknown;
+                        apply_job?: unknown;
+                        pairs?: unknown;
+                        status?: unknown;
+                    };
+                };
+            };
+            /** @description Application error. Request-extractor or infrastructure rejections may use a different body. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        detail: string;
+                    };
+                };
+            };
+        };
+    };
+    post_internal_web_orgs_by_org_datasets_by_ds_entities_by_entity_id_split_preview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                ds: string;
+                entity_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    records: string[];
+                };
+            };
+        };
+        responses: {
+            /** @description Successful response. Payload types are described only at envelope granularity. */
+            "2XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
                 };
             };
             /** @description Application error. Request-extractor or infrastructure rejections may use a different body. */

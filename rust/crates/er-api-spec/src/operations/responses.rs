@@ -3,14 +3,23 @@
 
 use super::Source;
 use crate::{Envelope, classify_envelope, object_keys};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use syn::visit::Visit;
 
 pub(super) fn derive(
     source: &Source<'_>,
+    modules: &BTreeMap<&str, Source<'_>>,
     name: &str,
     method: &str,
 ) -> Result<Vec<Envelope>, String> {
+    let source = if source.functions.contains_key(name) {
+        source
+    } else {
+        modules
+            .values()
+            .find(|module| module.functions.contains_key(name))
+            .ok_or_else(|| format!("missing response helper {name}"))?
+    };
     let function = source
         .functions
         .get(name)
@@ -20,6 +29,7 @@ pub(super) fn derive(
     }
     let mut collector = Responses {
         source,
+        modules,
         seen: BTreeSet::new(),
         envelopes: Vec::new(),
         error: None,
@@ -36,6 +46,7 @@ pub(super) fn derive(
 
 struct Responses<'a, 's> {
     source: &'a Source<'s>,
+    modules: &'a BTreeMap<&'s str, Source<'s>>,
     seen: BTreeSet<String>,
     envelopes: Vec<Envelope>,
     error: Option<String>,
@@ -48,6 +59,25 @@ impl Responses<'_, '_> {
         }
         if let Some(function) = self.source.functions.get(name) {
             self.block(&function.block);
+        } else if let Some(source) = self
+            .modules
+            .values()
+            .find(|module| module.functions.contains_key(name))
+        {
+            self.seen.remove(name);
+            let mut nested = Responses {
+                source,
+                modules: self.modules,
+                seen: self.seen.clone(),
+                envelopes: Vec::new(),
+                error: None,
+            };
+            nested.function(name);
+            self.seen.extend(nested.seen);
+            self.envelopes.extend(nested.envelopes);
+            if self.error.is_none() {
+                self.error = nested.error;
+            }
         }
     }
     fn push(&mut self, envelope: Envelope) {
@@ -104,7 +134,17 @@ impl Responses<'_, '_> {
                     self.response(value);
                 }
             }
-            Expr::Call(call) => self.call(call),
+            Expr::Call(call) => {
+                if matches!(call.func.as_ref(), Expr::Path(path) if path.path.is_ident("Ok") || path.path.is_ident("Some"))
+                {
+                    for argument in &call.args {
+                        self.response(argument);
+                    }
+                } else {
+                    self.call(call);
+                }
+            }
+            Expr::Try(expr) => self.response(&expr.expr),
             _ => {}
         }
     }
@@ -131,8 +171,21 @@ impl Responses<'_, '_> {
             }
             return;
         }
-        if let Some(function) = self.source.functions.get(&name) {
-            let output = self.source.snippet(&function.sig.output);
+        if let Some((owner, function)) = self
+            .source
+            .functions
+            .get(&name)
+            .map(|function| (self.source, function))
+            .or_else(|| {
+                self.modules.values().find_map(|module| {
+                    module
+                        .functions
+                        .get(&name)
+                        .map(|function| (module, function))
+                })
+            })
+        {
+            let output = owner.snippet(&function.sig.output);
             if output.contains("Response") && !output.contains("Result<") {
                 self.function(&name);
             }

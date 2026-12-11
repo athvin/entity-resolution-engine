@@ -99,6 +99,8 @@ pub struct ApiDoc;
     crate::UnmergeApplied,
     crate::read::GoldenDetail,
     crate::read::GoldenRow,
+    crate::web_merge::MergePreview,
+    crate::UnmergePreview,
     crate::read::PersonGolden,
     crate::read::AccountGolden,
     crate::read::LineageItem,
@@ -298,6 +300,8 @@ fn add_operations(doc: &mut utoipa::openapi::OpenApi, audience: Audience) {
         &[
             ("mail", include_str!("mail.rs")),
             ("remote_attempts", include_str!("remote_attempts.rs")),
+            ("web_merge", include_str!("web_merge.rs")),
+            ("web_unmerge", include_str!("web_unmerge.rs")),
         ],
         &schemas,
     )
@@ -782,6 +786,8 @@ mod tests {
             &[
                 ("mail", include_str!("mail.rs")),
                 ("remote_attempts", include_str!("remote_attempts.rs")),
+                ("web_merge", include_str!("web_merge.rs")),
+                ("web_unmerge", include_str!("web_unmerge.rs")),
             ],
             &document_schemas(),
         )
@@ -1106,6 +1112,8 @@ mod tests {
             &[
                 ("mail", include_str!("mail.rs")),
                 ("remote_attempts", include_str!("remote_attempts.rs")),
+                ("web_merge", include_str!("web_merge.rs")),
+                ("web_unmerge", include_str!("web_unmerge.rs")),
             ],
             &document_schemas(),
         )

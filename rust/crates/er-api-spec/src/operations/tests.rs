@@ -425,3 +425,53 @@ async fn list(Query(params): Query<HashMap<String, String>>) { Json(json!({"item
     let error = operations(src, &[], &BTreeSet::new()).err().unwrap();
     assert!(error.contains("untyped Query<HashMap"), "{error}");
 }
+
+#[test]
+fn handler_modules_contribute_routes_and_response_schemas() {
+    let root = r#"
+async fn apply() -> axum::response::Response {
+    (StatusCode::OK, Json(Reply { ok: true })).into_response()
+}
+struct Reply {
+    ok: bool,
+}
+"#;
+    let module = r#"
+pub fn routes() { Router::new().route("/things", post(write)).route("/things/confirm", post(confirm)); }
+/// Steward: write a thing (`POST /things`).
+async fn write() { Ok(Json(Reply { ok: true })) }
+/// Steward: confirm a thing (`POST /things/confirm`).
+async fn confirm() { Ok(apply().await) }
+"#;
+    let ops = operations(
+        root,
+        &[("web", module)],
+        &BTreeSet::from(["Reply".to_string()]),
+    )
+    .unwrap();
+    assert_eq!(ops.len(), 2);
+    assert_eq!(ops[0].path, "/things");
+    assert_eq!(
+        ops[0].response_schemas,
+        [json!({"$ref": "#/components/schemas/Reply"})]
+    );
+    assert_eq!(ops[1].path, "/things/confirm");
+    assert!(!ops[1].responses.is_empty());
+}
+
+#[test]
+fn handler_modules_read_crate_root_response_helpers() {
+    let root = r#"
+async fn finish() -> Response {
+    (StatusCode::OK, Json(json!({"status": "applied"}))).into_response()
+}
+"#;
+    let module = r#"
+pub fn routes() { Router::new().route("/things", post(confirm)); }
+/// Steward: confirm a thing (`POST /things`).
+async fn confirm() -> Response { finish().await }
+"#;
+    let ops = operations(root, &[("web", module)], &BTreeSet::new()).unwrap();
+    assert_eq!(ops.len(), 1);
+    assert!(!ops[0].responses.is_empty());
+}

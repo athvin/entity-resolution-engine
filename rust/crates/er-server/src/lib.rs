@@ -20957,7 +20957,7 @@ async fn unmerge_entity(
     apply_unmerge(dsn, &principal, &org, &ds, &entity_id, plan, body.apply_now).await
 }
 
-#[derive(Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Deserialize, Serialize, PartialEq, Eq, utoipa::ToSchema)]
 struct UnmergePreview {
     records: Vec<String>,
     representative: String,

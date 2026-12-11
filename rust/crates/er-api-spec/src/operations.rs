@@ -52,6 +52,7 @@ pub struct Parameter {
     pub description: Option<String>,
 }
 
+#[derive(Clone)]
 struct Source<'a> {
     text: &'a str,
     functions: BTreeMap<String, ItemFn>,
@@ -94,46 +95,59 @@ pub fn operations(
     wire_schemas: &BTreeSet<String>,
 ) -> Result<Vec<Operation>, String> {
     let parsed = Source::parse(source)?;
-    let modules: BTreeMap<_, _> = modules
+    let mut modules: BTreeMap<_, _> = modules
         .iter()
         .map(|(name, text)| Source::parse(text).map(|source| (*name, source)))
         .collect::<Result<_, _>>()?;
+    modules.insert("crate", parsed.clone());
+    let sources = std::iter::once(&parsed).chain(
+        modules
+            .iter()
+            .filter(|(name, _)| **name != "crate")
+            .map(|(_, source)| source),
+    );
+    let mut seen = BTreeSet::new();
     let mut result = Vec::new();
-    for Registration {
-        method,
-        path,
-        handler,
-        function,
-        role,
-        docs,
-    } in registrations(&parsed)?
-    {
-        let summary = if role == "attempt" {
-            docs.split(" (`").next().unwrap_or("").trim().to_string()
-        } else {
-            summary(&docs)
-        };
-        if summary.is_empty() {
-            return Err(format!("missing summary on {handler}"));
-        }
-        let request = requests::derive(&parsed, &modules, wire_schemas, function)
-            .map_err(|e| format!("{method} {path} request: {e}"))?;
-        let responses = responses::derive(&parsed, &handler, &method)
-            .map_err(|e| format!("{method} {path} response: {e}"))?;
-        let response_schemas = responses::typed(&parsed, &handler, wire_schemas)
-            .map_err(|e| format!("{method} {path} response: {e}"))?;
-        result.push(Operation {
-            name: tool_name(&method, path),
+    for source in sources {
+        for Registration {
             method,
-            path: path.to_string(),
-            role: role.to_string(),
-            summary,
-            params: requests::parameters(&parsed, function, &path_params(path))?,
-            request,
-            responses,
-            response_schemas,
-            surface: errors::derive(&parsed, &handler),
-        });
+            path,
+            handler,
+            function,
+            role,
+            docs,
+        } in registrations(source)?
+        {
+            if !seen.insert((path, method.clone())) {
+                return Err(format!("duplicate {method} {path}"));
+            }
+            let summary = if role == "attempt" {
+                docs.split(" (`").next().unwrap_or("").trim().to_string()
+            } else {
+                summary(&docs)
+            };
+            if summary.is_empty() {
+                return Err(format!("missing summary on {handler}"));
+            }
+            let request = requests::derive(source, &modules, wire_schemas, function)
+                .map_err(|e| format!("{method} {path} request: {e}"))?;
+            let responses = responses::derive(source, &modules, &handler, &method)
+                .map_err(|e| format!("{method} {path} response: {e}"))?;
+            let response_schemas = responses::typed(source, &handler, wire_schemas)
+                .map_err(|e| format!("{method} {path} response: {e}"))?;
+            result.push(Operation {
+                name: tool_name(&method, path),
+                method,
+                path: path.to_string(),
+                role: role.to_string(),
+                summary,
+                params: requests::parameters(source, function, &path_params(path))?,
+                request,
+                responses,
+                response_schemas,
+                surface: errors::derive(source, &handler),
+            });
+        }
     }
     result.sort_by(|a, b| (&a.path, &a.method).cmp(&(&b.path, &b.method)));
     Ok(result)
