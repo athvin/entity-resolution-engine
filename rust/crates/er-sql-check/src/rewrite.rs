@@ -9,6 +9,104 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
+fn mask_range(bytes: &mut [u8], start: usize, end: usize) {
+    for byte in &mut bytes[start..end] {
+        if *byte != b'\n' && *byte != b'\r' {
+            *byte = b' ';
+        }
+    }
+}
+
+fn dollar_quote_end(bytes: &[u8], start: usize) -> Option<usize> {
+    let mut end = start + 1;
+    if bytes.get(end) == Some(&b'$') {
+        return Some(end + 1);
+    }
+    if !bytes
+        .get(end)
+        .is_some_and(|byte| byte.is_ascii_alphabetic() || *byte == b'_')
+    {
+        return None;
+    }
+    end += 1;
+    while bytes
+        .get(end)
+        .is_some_and(|byte| byte.is_ascii_alphanumeric() || *byte == b'_')
+    {
+        end += 1;
+    }
+    (bytes.get(end) == Some(&b'$')).then_some(end + 1)
+}
+
+/// Replace literals, quoted identifiers, and comments with same-width spaces so
+/// regex-based structural rewrites can match SQL code without touching SQL data.
+pub(crate) fn sql_code_mask(sql: &str) -> String {
+    let bytes = sql.as_bytes();
+    let mut masked = bytes.to_vec();
+    let mut index = 0;
+    while index < bytes.len() {
+        let start = index;
+        match bytes[index] {
+            quote @ (b'\'' | b'"') => {
+                index += 1;
+                while index < bytes.len() {
+                    if quote == b'\'' && bytes[index] == b'\\' && index + 1 < bytes.len() {
+                        index += 2;
+                    } else if bytes[index] == quote {
+                        if bytes.get(index + 1) == Some(&quote) {
+                            index += 2;
+                        } else {
+                            index += 1;
+                            break;
+                        }
+                    } else {
+                        index += 1;
+                    }
+                }
+                mask_range(&mut masked, start, index);
+            }
+            b'-' if bytes.get(index + 1) == Some(&b'-') => {
+                index += 2;
+                while index < bytes.len() && bytes[index] != b'\n' {
+                    index += 1;
+                }
+                mask_range(&mut masked, start, index);
+            }
+            b'/' if bytes.get(index + 1) == Some(&b'*') => {
+                index += 2;
+                let mut depth = 1;
+                while index < bytes.len() && depth > 0 {
+                    if bytes[index..].starts_with(b"/*") {
+                        depth += 1;
+                        index += 2;
+                    } else if bytes[index..].starts_with(b"*/") {
+                        depth -= 1;
+                        index += 2;
+                    } else {
+                        index += 1;
+                    }
+                }
+                mask_range(&mut masked, start, index);
+            }
+            b'$' => {
+                if let Some(delimiter_end) = dollar_quote_end(bytes, index) {
+                    let delimiter = &sql[index..delimiter_end];
+                    index = sql[delimiter_end..]
+                        .find(delimiter)
+                        .map_or(bytes.len(), |relative| {
+                            delimiter_end + relative + delimiter.len()
+                        });
+                    mask_range(&mut masked, start, index);
+                } else {
+                    index += 1;
+                }
+            }
+            _ => index += 1,
+        }
+    }
+    String::from_utf8(masked).expect("masking preserves UTF-8 boundaries")
+}
+
 /// `AT (VERSION => $snapshot)` or `AT (VERSION => 42)`, tolerant of whitespace.
 static SNAPSHOT_PIN: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)\s+AT\s*\(\s*VERSION\s*=>\s*(\$?\w+)\s*\)").unwrap());
@@ -156,6 +254,9 @@ pub struct Rewritten {
     /// The snapshot parameter a lake read pinned (`$snapshot` -> `snapshot`), or
     /// `None` if the statement carried no `AT (VERSION => ..)` clause.
     pub snapshot_param: Option<String>,
+    /// Whether pins name different snapshots, which would make one read span
+    /// incompatible versions rather than one reproducible snapshot.
+    pub snapshot_conflict: bool,
 }
 
 /// Remove DuckLake `AT (VERSION => ..)` clauses before planning, recording the
@@ -170,27 +271,38 @@ pub struct Rewritten {
 /// pointed at valid SQL. The emit side was already correct: it templates from
 /// the original text, so both clauses receive the spliced snapshot.
 ///
-/// Only the first parameter NAME is recorded, which is right rather than
-/// convenient: a snapshot-pinned read is pinned to one snapshot, so two pins
-/// naming different parameters would not be a shape to support — it would be a
-/// statement asking to read two relations at two different versions, and E006
-/// exists to make a read reproducible, not to offer that.
+/// The first parameter name is retained for analysis and emission. A different
+/// name on any later pin is recorded as a conflict for E006 to reject.
 #[must_use]
 pub fn rewrite_lake(sql: &str) -> Rewritten {
-    if let Some(caps) = SNAPSHOT_PIN.captures(sql) {
-        let snapshot_param = caps
+    let masked = sql_code_mask(sql);
+    let mut rewritten = String::with_capacity(sql.len());
+    let mut copied = 0;
+    let mut snapshot_param = None;
+    let mut snapshot_names = std::collections::BTreeSet::new();
+    for caps in SNAPSHOT_PIN.captures_iter(&masked) {
+        let whole = caps.get(0).expect("a capture has a whole match");
+        rewritten.push_str(&sql[copied..whole.start()]);
+        copied = whole.end();
+        let name = caps
             .get(1)
-            .map(|m| m.as_str().trim_start_matches('$').to_string());
-        let sql = SNAPSHOT_PIN.replace_all(sql, "").to_string();
-        Rewritten {
-            sql,
-            snapshot_param,
-        }
-    } else {
-        Rewritten {
+            .map(|m| m.as_str().trim_start_matches('$').to_string())
+            .expect("the snapshot regex captures its parameter");
+        snapshot_param.get_or_insert_with(|| name.clone());
+        snapshot_names.insert(name);
+    }
+    if snapshot_param.is_none() {
+        return Rewritten {
             sql: sql.to_string(),
             snapshot_param: None,
-        }
+            snapshot_conflict: false,
+        };
+    }
+    rewritten.push_str(&sql[copied..]);
+    Rewritten {
+        sql: rewritten,
+        snapshot_param,
+        snapshot_conflict: snapshot_names.len() > 1,
     }
 }
 
@@ -292,6 +404,9 @@ mod tests {
             "SELECT id FROM lake.main.golden_records /* AT (VERSION => $snapshot) */",
             "SELECT $$AT (VERSION => $snapshot)$$ FROM lake.main.golden_records",
             "SELECT $tag$AT (VERSION => $snapshot)$tag$ FROM lake.main.golden_records",
+            r"SELECT E'it\'s AT (VERSION => $snapshot)' FROM lake.main.golden_records",
+            "SELECT id FROM lake.main.golden_records /* outer /* AT (VERSION => $snapshot) */ still data */",
+            "SELECT $tag9$AT (VERSION => $snapshot)$tag9$ FROM lake.main.golden_records",
         ] {
             let rewritten = rewrite_lake(sql);
             assert_eq!(rewritten.snapshot_param, None, "false pin in {sql}");

@@ -20,16 +20,18 @@ fn manifest() -> StatementManifest {
 }
 
 fn substitute_params(stmt: &ManifestStatement, value: &dyn Fn(&ManifestParam) -> String) -> String {
-    // DESCRIBE cannot type DuckLake's splice marker. Turn it back into a named
-    // parameter, then apply the same lake-pin removal as the analyser.
-    let sql = stmt.sql.replace("{snapshot}", "$snapshot");
+    // DESCRIBE cannot type DuckLake's splice marker. Turn the manifest's exact
+    // marker back into its named parameter, then apply the same pin removal.
+    let sql = match (&stmt.snapshot_marker, &stmt.snapshot_param) {
+        (Some(marker), Some(param)) => stmt.sql.replace(marker, &format!("${param}")),
+        _ => stmt.sql.clone(),
+    };
     let rewritten = rewrite_lake(&sql);
     let mut out = rewritten.sql;
-    let has_snapshot = stmt.sql.contains("{snapshot}");
     for (index, param) in stmt
         .params
         .iter()
-        .filter(|param| !(has_snapshot && param.name == "snapshot"))
+        .filter(|param| Some(&param.name) != stmt.snapshot_param.as_ref())
         .enumerate()
     {
         let re = Regex::new(&format!(r"\${}\b", index + 1)).unwrap();
@@ -170,4 +172,35 @@ fn oracle_lake_writes_execute_and_roll_back() {
         executed += 1;
     }
     assert!(executed >= 5, "only {executed} lake writes executed");
+}
+
+#[test]
+fn snapshot_substitution_uses_the_manifest_marker_and_parameter_name() {
+    let stmt = ManifestStatement {
+        path: PathBuf::from("entities/golden_record/read/test.sql"),
+        entity: "golden_record".to_string(),
+        operation: "read".to_string(),
+        store: "lake".to_string(),
+        sql: "SELECT $1 AS id, '{snapshot}' AS note FROM lake.main.golden_records AT (VERSION => {snapshot_})".to_string(),
+        snapshot_param: Some("snap".to_string()),
+        snapshot_marker: Some("{snapshot_}".to_string()),
+        params: vec![
+            ManifestParam {
+                name: "snap".to_string(),
+                param_type: ColumnType::Bigint,
+                nullable: false,
+            },
+            ManifestParam {
+                name: "after".to_string(),
+                param_type: ColumnType::Varchar,
+                nullable: false,
+            },
+        ],
+        returns: vec![],
+    };
+    let sql = substitute_params(&stmt, &null_literal);
+    assert!(sql.contains("NULL::VARCHAR AS id"), "{sql}");
+    assert!(sql.contains("'{snapshot}' AS note"), "{sql}");
+    assert!(!sql.contains("{snapshot_}"), "{sql}");
+    assert!(!sql.contains("VERSION"), "{sql}");
 }
