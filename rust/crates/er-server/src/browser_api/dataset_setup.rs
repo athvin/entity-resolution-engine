@@ -133,12 +133,9 @@ async fn create(
         s3_ingest_bucket: None,
         s3_ingest_prefix: None,
         sample: input.sample,
-        allow_tour_sample: sample,
     };
     write_response(
-        crate::create_dataset(principal, state, path, Json(shared))
-            .await
-            .into_response(),
+        crate::create_dataset_with_access(principal, state.0, path.0, shared, sample).await,
     )
     .await
 }

@@ -2234,10 +2234,6 @@ struct DatasetIn {
     /// only, and only here: no route sets or clears it afterwards.
     #[serde(default)]
     sample: Option<bool>,
-    /// The browser sets this only after checking the signed session, tour flag
-    /// and fixed sample name. A public API request cannot set it.
-    #[serde(skip)]
-    allow_tour_sample: bool,
 }
 
 /// Admin+ (operator for a bring-your-own `config_path`): create a dataset
@@ -2256,12 +2252,24 @@ async fn create_dataset(
     Path(org): Path<String>,
     Json(body): Json<DatasetIn>,
 ) -> impl IntoResponse {
+    create_dataset_with_access(principal, state, org, body, false).await
+}
+
+/// Both listeners provision through the same operation. Only the browser can
+/// allow the fixed tour sample after verifying the session and tour flag.
+async fn create_dataset_with_access(
+    principal: Principal,
+    state: AppState,
+    org: String,
+    body: DatasetIn,
+    allow_tour_sample: bool,
+) -> axum::response::Response {
     // BYO (an explicit config_path + lake env) stays operator-only: it can
     // point a dataset at arbitrary paths, which is operator power. The
     // auto-provisioning path derives everything, so a tenant admin may use it
     // — it is the create-dataset wizard's whole mechanism.
     let sample = body.sample == Some(true);
-    if body.config_path.is_some() || (sample && !body.allow_tour_sample) {
+    if body.config_path.is_some() || (sample && !allow_tour_sample) {
         if let Err(e) = operator_only(&principal) {
             return e.into_response();
         }
