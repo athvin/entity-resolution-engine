@@ -1121,11 +1121,11 @@ mod tests {
         for operation in &source {
             let method = operation.method.to_lowercase();
             let exported = &public["paths"][&operation.path][&method];
-            if !er_api_spec::is_public_operation(&operation.path, &operation.role) {
-                assert!(exported.is_null(), "leaked {method} {}", operation.path);
-            } else {
+            if er_api_spec::is_public_operation(&operation.path, &operation.role) {
                 assert!(exported.is_object());
                 assert_eq!(exported, &internal["paths"][&operation.path][&method]);
+            } else {
+                assert!(exported.is_null(), "leaked {method} {}", operation.path);
             }
         }
         for (path, item) in public["paths"].as_object().unwrap() {
