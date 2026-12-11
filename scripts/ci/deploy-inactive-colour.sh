@@ -17,7 +17,7 @@
 # them to each Helm upgrade so the bindings survive the colour change.
 #
 # Inputs (env): CI_NAMESPACE, LIVE, TARGET, FIRST, LIVE_MANIFEST,
-# NEW_API, NEW_WEB, FS, AP, BROWSER_AP, MIGRATION_HELM_TIMEOUT_MINUTES.
+# NEW_API, NEW_WEB, NEW_WORKSPACE_ASSETS, FS, AP, BROWSER_AP, MIGRATION_HELM_TIMEOUT_MINUTES.
 set -euo pipefail
 
 # §3.5's refusal, at the boundary where it cannot be bypassed: a deploy passes
@@ -25,7 +25,7 @@ set -euo pipefail
 # stops the release here rather than pulling something mutable. The resolve
 # step only ever emits digests, so a failure here means the inputs were
 # hand-fed or the resolver was bypassed, both of which must fail loudly.
-for digest in "$NEW_API" "$NEW_WEB"; do
+for digest in "$NEW_API" "$NEW_WEB" "$NEW_WORKSPACE_ASSETS"; do
 	case "$digest" in
 	sha256:*) ;;
 	*)
@@ -48,6 +48,7 @@ args=(
 	--set "color.$TARGET.browserApp=true"
 	--set "color.$TARGET.api.digest=$NEW_API"
 	--set "color.$TARGET.web.digest=$NEW_WEB"
+	--set "color.$TARGET.workspaceAssets.digest=$NEW_WORKSPACE_ASSETS"
 )
 if [ -n "${PLATFORM_VALUES:-}" ]; then
 	args+=(-f "$PLATFORM_VALUES")
@@ -77,3 +78,11 @@ fi
 helm upgrade --install er-platform infra/k8s/charts/er-platform \
 	"${args[@]}" --atomic --wait --timeout "${MIGRATION_HELM_TIMEOUT_MINUTES:?set the migration Helm timeout}m"
 kubectl -n "$CI_NAMESPACE" rollout status "deploy/web-api-$TARGET" --timeout=5m
+
+asset_image="$(kubectl -n "$CI_NAMESPACE" get "deploy/web-api-$TARGET" \
+	-o 'jsonpath={.spec.template.spec.initContainers[?(@.name=="workspace-assets")].image}')"
+if [[ "$asset_image" != */er-workspace-assets@"$NEW_WORKSPACE_ASSETS" ]]; then
+	echo "::error::the candidate is missing the selected workspace asset image digest"
+	exit 1
+fi
+echo "The candidate workspace assets use $asset_image"

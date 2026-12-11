@@ -85,8 +85,15 @@ spec:
       # the shared archive before either application container can start.
       {{- if $spec.browserApp }}
       initContainers:
+        {{- $assetImage := "web" }}
+        {{- if $spec.workspaceAssets.digest }}
+          {{- if not (regexMatch "^sha256:[0-9a-f]{64}$" $spec.workspaceAssets.digest) }}
+            {{- fail (printf "color.%s.workspaceAssets.digest must be one sha256 digest" $color) }}
+          {{- end }}
+          {{- $assetImage = "workspaceAssets" }}
+        {{- end }}
         - name: workspace-assets
-          image: {{ include "er-platform.colorImage" (dict "root" $ "spec" $spec "half" "web") }}
+          image: {{ include "er-platform.colorImage" (dict "root" $ "spec" $spec "half" $assetImage) }}
           command: ["/bin/cp", "-R", "/app/workspace/.", "/workspace"]
           securityContext:
             {{- include "er-platform.containerSecurityContext" $ | nindent 12 }}

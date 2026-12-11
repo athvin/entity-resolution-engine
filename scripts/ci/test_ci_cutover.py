@@ -19,6 +19,7 @@ class CutoverTests(unittest.TestCase):
         self.env = dict(CI_NAMESPACE='app', LIVE='blue', TARGET='green', DEPLOY_ENV='prod',
                         TARGET_GROUP_ARN='arn:test', PUBLIC_HEALTH_URL='https://test.invalid/api/healthz',
                         NEW_API='sha256:newapi', NEW_WEB='sha256:newweb',
+                        NEW_WORKSPACE_ASSETS='sha256:newassets',
                         FS='fs-test', AP='fsap-test', BROWSER_AP='fsap-web',
                         GITHUB_STEP_SUMMARY=str(Path(self.tmp.name) / 'summary'))
         self.manifests = {'blue': 'old deployment\n', 'green': 'candidate deployment\n'}
@@ -124,6 +125,7 @@ class CutoverTests(unittest.TestCase):
             }
             self.assertEqual(snapshots, self.manifests)
             self.assertIn('--no-hooks', args)
+            self.assertIn('color.green.workspaceAssets.digest=sha256:newassets', args)
             return 'upgraded'
 
         with patch.object(cutover, 'command', side_effect=verify_manifests) as run:

@@ -492,6 +492,22 @@ def main() -> int:
         stager = next((c for c in pod.get("initContainers", []) if c["name"] == "workspace-assets"), {})
         if stager.get("image") != web["image"] or stager.get("command", [])[:1] != ["/bin/cp"]:
             problems.append("workspace assets must come from the target colour's compiled web build")
+        digest = "sha256:" + "a" * 64
+        independently_packaged = render([
+            *args, "--set", f"color.{inactive}.browserApp=true",
+            "--set", "efs.browserAssetsAccessPointId=fsap-browser-test",
+            "--set", f"color.{inactive}.workspaceAssets.digest={digest}",
+        ])
+        with_assets = {d["metadata"]["name"]: d["spec"] for d in independently_packaged
+                       if d["kind"] == "Deployment"}
+        if with_assets[f"web-api-{active}"] != normal_deploys[f"web-api-{active}"]:
+            problems.append("staging an asset-only image must preserve the live Deployment")
+        asset_pod = with_assets[f"web-api-{inactive}"]["template"]["spec"]
+        asset_init = next(c for c in asset_pod["initContainers"] if c["name"] == "workspace-assets")
+        if not asset_init.get("image", "").endswith(f"/er-workspace-assets@{digest}"):
+            problems.append("an asset-only image must use the inactive colour's exact digest")
+        if asset_pod["containers"] != pod["containers"]:
+            problems.append("the workspace asset digest must leave runtime containers untouched")
         if not any(m.get("name") == "workspace-assets" and m.get("readOnly") for m in api["volumeMounts"]):
             problems.append("the Rust workspace listener must have a read-only asset mount")
         browser_env = [v["name"] for v in api["env"]]

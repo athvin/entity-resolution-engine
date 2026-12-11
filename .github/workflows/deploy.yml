@@ -306,6 +306,7 @@ jobs:
           LIVE_BROWSER: ${{ steps.colour.outputs.live_browser }}
           NEW_API: ${{ steps.digests.outputs.er_api }}
           NEW_WEB: ${{ steps.digests.outputs.er_web }}
+          NEW_WORKSPACE_ASSETS: ${{ steps.digests.outputs.er_workspace_assets }}
           FS: ${{ steps.env.outputs.fs }}
           AP: ${{ steps.env.outputs.ap }}
           BROWSER_AP: ${{ steps.env.outputs.browser_ap }}
@@ -350,6 +351,7 @@ jobs:
           LIVE_BROWSER: ${{ steps.colour.outputs.live_browser }}
           NEW_API: ${{ steps.digests.outputs.er_api }}
           NEW_WEB: ${{ steps.digests.outputs.er_web }}
+          NEW_WORKSPACE_ASSETS: ${{ steps.digests.outputs.er_workspace_assets }}
           FS: ${{ steps.env.outputs.fs }}
           AP: ${{ steps.env.outputs.ap }}
           BROWSER_AP: ${{ steps.env.outputs.browser_ap }}
@@ -500,6 +502,7 @@ jobs:
           LIVE_MANIFEST: ${{ steps.colour.outputs.live_manifest }}
           NEW_API: ${{ steps.digests.outputs.er_api }}
           NEW_WEB: ${{ steps.digests.outputs.er_web }}
+          NEW_WORKSPACE_ASSETS: ${{ steps.digests.outputs.er_workspace_assets }}
           FS: ${{ steps.env.outputs.fs }}
           AP: ${{ steps.env.outputs.ap }}
           BROWSER_AP: ${{ steps.env.outputs.browser_ap }}
@@ -533,6 +536,7 @@ jobs:
           TARGET: ${{ steps.colour.outputs.target }}
           NEW_API: ${{ steps.digests.outputs.er_api }}
           NEW_WEB: ${{ steps.digests.outputs.er_web }}
+          NEW_WORKSPACE_ASSETS: ${{ steps.digests.outputs.er_workspace_assets }}
           FS: ${{ steps.env.outputs.fs }}
           AP: ${{ steps.env.outputs.ap }}
           BROWSER_AP: ${{ steps.env.outputs.browser_ap }}

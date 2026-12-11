@@ -28,6 +28,10 @@ images:
     repository: er-web
     tag: ""
     digest: ""
+  workspaceAssets:
+    repository: er-workspace-assets
+    tag: ""
+    digest: ""
   # There is no separate runner image (batch-orchestration-design §6.2): the
   # task pod runs the SAME er-api multicall image as `er-server exec-task`,
   # rendered into the task template by configmap-task-template.yaml. The
@@ -185,6 +189,8 @@ color:
     replicas: 1
     api: { tag: "", digest: "" }
     web: { tag: "", digest: "" }
+    # A digest selects the independently packaged workspace for this colour.
+    workspaceAssets: { digest: "" }
   green:
     frozenManifest: ""
     customerApi: false
@@ -192,6 +198,8 @@ color:
     replicas: 0
     api: { tag: "", digest: "" }
     web: { tag: "", digest: "" }
+    # A digest selects the independently packaged workspace for this colour.
+    workspaceAssets: { digest: "" }
 
 api:
   replicas: 1

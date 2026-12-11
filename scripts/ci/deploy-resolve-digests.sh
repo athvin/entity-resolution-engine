@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Resolve the er-api / er-web image DIGESTS for a deploy (deploy.yml).
+# Resolve the server, web and workspace asset image digests for deploy.yml.
 #
 # §14.2: a deploy passes a DIGEST, never a tag, and gates on that digest being
 # present in the registry first. Promotion-by-digest is only a property if the
@@ -14,10 +14,10 @@
 # Inputs (env): DEPLOY_SHA. Must run from a checkout with full history —
 # the staleness guard diffs `<built-from sha>..<DEPLOY_SHA>`, and a depth-1
 # clone would make it abstain on every deploy.
-# Outputs ($GITHUB_OUTPUT): er_api, er_web, reused_er_api, reused_er_web.
+# Outputs use the repository names with underscores, plus matching reused outputs.
 set -euo pipefail
 
-for repo in er-api er-web; do
+for repo in er-api er-web er-workspace-assets; do
 	d="$(aws ecr describe-images --repository-name "$repo" \
 		--image-ids "imageTag=$DEPLOY_SHA" \
 		--query 'imageDetails[0].imageDigest' --output text 2>/dev/null || true)"
@@ -104,7 +104,7 @@ for repo in er-api er-web; do
 			--query 'imageDetails[0].imageTags[0]' --output text 2>/dev/null || true)"
 		case "$repo" in
 		er-api) watched="rust Dockerfile entities" ;;
-		er-web) watched="frontend" ;;
+		er-web|er-workspace-assets) watched="frontend" ;;
 		*) watched="" ;;
 		esac
 		if [ -n "$built_from" ] && [ "$built_from" != "None" ] && [ -n "$watched" ]; then

@@ -122,7 +122,7 @@ job instead — `terraform plan` is the worked example.
 |---|---|---|---|
 | `detect` | detect changes | 5 | `always` |
 | `er-api` | er-api | 90 | `github.event_name != 'pull_request' && needs.detect.outputs.rust == 'true'` |
-| `er-web` | er-web | 30 | `github.event_name != 'pull_request' && needs.detect.outputs.frontend == 'true'` |
+| `frontend-images` | ${{ matrix.image }} | 30 | `github.event_name != 'pull_request' && needs.detect.outputs.frontend == 'true'` |
 | `verify` | image builds (${{ matrix.image }}, no push) | 90 | `github.event_name == 'pull_request'` |
 
 ### `infra.yml`

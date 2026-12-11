@@ -90,6 +90,7 @@ class Cutover:
             'efs.accessPointId': e['AP'], 'color.active': active,
             f'color.{self.target}.customerApi': 'true',
             f'color.{self.target}.browserApp': 'true',
+            f'color.{self.target}.workspaceAssets.digest': e['NEW_WORKSPACE_ASSETS'],
             'edge.overlap': str(overlap).lower(),
         }
         args = ['helm', 'upgrade', 'er-platform', 'infra/k8s/charts/er-platform',
