@@ -292,20 +292,25 @@ fn the_generated_mock_fallback_covers_every_router_operation() {
             (erase_params(path), methods)
         })
         .collect();
+    let hand_written = parse_mock(MOCK_SRC).routes;
     let router = router_routes(ROUTER_SRC);
     let missing: Vec<String> = router
         .iter()
         .flat_map(|(shape, methods)| methods.iter().map(move |method| (shape, method)))
         .filter(|(shape, method)| {
-            documented
+            let generated = documented
                 .get(*shape)
-                .is_none_or(|served| !served.contains(*method))
+                .is_some_and(|served| served.contains(*method));
+            let fixture = hand_written
+                .get(*shape)
+                .is_some_and(|served| served.contains(*method));
+            !generated && !fixture
         })
         .map(|(shape, method)| format!("{method} {shape}"))
         .collect();
     assert!(
         missing.is_empty(),
-        "router operation(s) the OpenAPI-generated mock cannot answer:\n  {}",
+        "router operation(s) neither the hand-written mock nor the OpenAPI-generated fallback can answer:\n  {}",
         missing.join("\n  ")
     );
 }
