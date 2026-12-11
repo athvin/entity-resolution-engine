@@ -66,9 +66,9 @@ Distinct `resource "aws_*"` blocks across `infra/terraform/`, by count:
   10  aws_s3_bucket_public_access_block
    8  aws_iam_role_policy_attachment
    8  aws_s3_bucket_server_side_encryption_configuration
+   7  aws_lb_listener_rule
    7  aws_secretsmanager_secret
    7  aws_secretsmanager_secret_version
-   6  aws_lb_listener_rule
    6  aws_s3_bucket_lifecycle_configuration
    6  aws_s3_bucket_policy
    5  aws_vpc_security_group_ingress_rule
