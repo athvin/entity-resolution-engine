@@ -3,7 +3,7 @@
 import { useEffect, useRef } from "react";
 
 import { Button } from "@/components/ui/button";
-import { mountPrivacySettings } from "@/static/privacy-settings";
+import { mountPrivacySettings } from "./privacy-settings";
 
 export function CookieSettings({ siteCounts = true }: { siteCounts?: boolean }) {
   const settings = useRef<HTMLFieldSetElement>(null);

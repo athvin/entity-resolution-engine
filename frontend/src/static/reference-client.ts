@@ -1,3 +1,4 @@
+import { mountPrivacySettings } from "@/components/marketing/pages/privacy-settings";
 import { ANALYTICS_HEADER } from "@/lib/site/analytics";
 import {
   allowsAnalytics,
@@ -8,7 +9,6 @@ import {
   savedChoice,
   savePrivacyChoices,
 } from "@/lib/site/privacy-choices";
-import { mountPrivacySettings } from "./privacy-settings";
 
 function revealFragment() {
   let fragment: string;
