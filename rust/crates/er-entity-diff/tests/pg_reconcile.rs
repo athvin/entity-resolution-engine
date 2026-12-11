@@ -326,7 +326,7 @@ async fn the_control_database_converges_and_the_ledger_records_it() {
         .await
         .unwrap();
 
-    // ---- phase 10: reversed physical column order is refused ----------------
+    // ---- phase 10: reversed order is ahead for named-column statements ------
     client
         .batch_execute("ALTER TABLE public.jobs RENAME TO jobs_original")
         .await
@@ -342,27 +342,45 @@ async fn the_control_database_converges_and_the_ledger_records_it() {
         )
         .await
         .unwrap();
+    client
+        .batch_execute(
+            "ALTER TABLE public.jobs \
+             ALTER COLUMN id SET NOT NULL, ALTER COLUMN org_id SET NOT NULL, \
+             ALTER COLUMN kind SET NOT NULL, ALTER COLUMN params SET NOT NULL, \
+             ALTER COLUMN state SET NOT NULL, ALTER COLUMN priority SET NOT NULL, \
+             ALTER COLUMN attempt SET NOT NULL, ALTER COLUMN max_attempts SET NOT NULL, \
+             ALTER COLUMN created_at SET NOT NULL, ALTER COLUMN updated_at SET NOT NULL, \
+             ALTER COLUMN params SET DEFAULT '{}'::jsonb, \
+             ALTER COLUMN state SET DEFAULT 'queued', ALTER COLUMN priority SET DEFAULT 0, \
+             ALTER COLUMN attempt SET DEFAULT 0, ALTER COLUMN max_attempts SET DEFAULT 3, \
+             ALTER COLUMN created_at SET DEFAULT now(), ALTER COLUMN updated_at SET DEFAULT now()",
+        )
+        .await
+        .unwrap();
     let before: i64 = client
         .query_one("SELECT count(*) FROM public.schema_migrations", &[])
         .await
         .unwrap()
         .get(0);
-    let err = reconcile_postgres(&mut client, &catalog, "pg_reconcile-test")
+    let tenth = reconcile_postgres(&mut client, &catalog, "pg_reconcile-test")
         .await
-        .unwrap_err();
-    match &err {
-        ReconcileError::Breaking(items) => assert!(
-            items
-                .iter()
-                .any(|diff| diff.message.contains("column order")),
-            "{items:?}"
-        ),
-        other => panic!("expected an order refusal, got {other}"),
-    }
+        .unwrap();
+    assert!(tenth.applied.is_empty(), "{:?}", tenth.applied);
+    assert!(
+        tenth
+            .ahead
+            .iter()
+            .any(|diff| diff.message.contains("column order")),
+        "{:?}",
+        tenth.ahead
+    );
     let after: i64 = client
         .query_one("SELECT count(*) FROM public.schema_migrations", &[])
         .await
         .unwrap()
         .get(0);
-    assert_eq!(before, after, "an order refusal writes no ledger row");
+    assert_eq!(
+        before, after,
+        "named-column order drift writes no migration"
+    );
 }

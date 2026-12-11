@@ -343,13 +343,15 @@ There are no migration files. The catalog compiled into the binary is the desire
 | relation absent | `CREATE TABLE IF NOT EXISTS lake.main.x` | `CREATE TABLE IF NOT EXISTS public.x` (+ indexes, companion) | safe |
 | nullable column absent | `ALTER TABLE ADD COLUMN` | same, with the declared default | safe |
 | `NOT NULL` column absent | add, backfill, set default, then set NOT NULL | refused without a default | safe with a default; otherwise breaking |
-| physical column order differs, including the order after a planned ADD | refused | refused | breaking |
+| physical column order differs, including the order after a planned ADD | reported when statements name columns; positional append is refused | same | ahead for named-column statements; breaking for positional append |
 | default absent | `ALTER COLUMN SET DEFAULT` | same | safe |
 | default changed or removed | refused; default changes are never auto-applied | same | breaking |
 | history companion absent or trigger missing | n/a | create companion and/or trigger | safe |
 | history column missing, retyped, reordered, or default changed | n/a | refused | breaking |
 | column retyped, made nullable, or dropped from the catalog; key loosened | `ERR_SCHEMA_BREAKING: relation.column: live -> declared` | same | breaking |
 | column in the store that the catalog does not declare | reported, left alone; refused when NOT NULL has no default | same | ahead when old-code inserts can satisfy it; otherwise breaking |
+
+**Order is classified by consumer, not by aesthetics.** Named-column statements can read and write an additive mid-order column correctly, so that physical drift is `Ahead` and converges on a second run. An entity with `generate.append` uses positional VALUES arity, so reordered or extra columns are `Breaking` before mutation.
 
 **Constraints converge too (#914).** An added column carries its `REFERENCES` and `CHECK (… IN …)` in the `ADD COLUMN` itself, as the fresh DDL gives them inline. Every boot's baseline replay also adds any CHECK or FK a store is missing: it checks by constraint kind and the single column it covers, then adds it `NOT VALID`. That enforces new writes without validating historical rows; the post-retire contract phase owns `VALIDATE` (#1596). Postgres auto-names it exactly as the inline form does. `pg_constraint_parity` proves the enforcement definitions match and that restored constraints remain unvalidated.
 

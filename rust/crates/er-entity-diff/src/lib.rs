@@ -547,12 +547,19 @@ fn diff_entity(
         .filter(|column| !live_by_name.contains_key(column.name.as_str()))
         .map(|column| column.name.as_str());
     let final_order = shared_order.chain(missing_order).collect::<Vec<_>>();
-    if final_order != declared_order
-        || (store == Store::Duckdb && live_cols.len() > entity.columns.len())
-    {
+    let has_undeclared = live_cols
+        .iter()
+        .any(|live| !entity.columns.iter().any(|column| column.name == live.name));
+    let order_differs = final_order != declared_order || (entity.generate.append && has_undeclared);
+    if order_differs {
+        let severity = if entity.generate.append {
+            Severity::Breaking
+        } else {
+            Severity::Ahead
+        };
         diffs.push(DiffItem {
             relation: qualify(&entity.relation),
-            severity: Severity::Breaking,
+            severity,
             message: format!(
                 "column order differs from the declared positional contract: {final_order:?} -> {declared_order:?}"
             ),
@@ -724,13 +731,50 @@ mod tests {
     }
 
     #[test]
-    fn reordered_columns_are_breaking_before_mutation() {
+    fn reordered_columns_are_ahead_when_statements_name_columns() {
         let mut cols = live_job();
         cols.swap(0, 1);
         let live = BTreeMap::from([("jobs".to_string(), cols)]);
 
         let plan = plan_migration(&catalog(), Store::Postgres, &live);
-        assert!(plan.statements.is_empty(), "{plan:?}");
+        assert!(plan.is_empty(), "{plan:?}");
+        assert!(plan.breaking.is_empty(), "{:?}", plan.breaking);
+        assert!(
+            plan.ahead
+                .iter()
+                .any(|diff| diff.message.contains("column order")),
+            "{:?}",
+            plan.ahead
+        );
+    }
+
+    #[test]
+    fn a_positional_append_rejects_an_extra_column() {
+        let entity: Entity = serde_norway::from_str(include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../entities/raw_record/entity.yaml"
+        )))
+        .unwrap();
+        let mut columns = entity
+            .columns
+            .iter()
+            .map(|column| LiveColumn {
+                name: column.name.clone(),
+                type_name: column.col_type.ducklake_type().to_string(),
+                nullable: column.nullable,
+                default: column.default.clone(),
+            })
+            .collect::<Vec<_>>();
+        columns.push(LiveColumn {
+            name: "future_note".to_string(),
+            type_name: "VARCHAR".to_string(),
+            nullable: true,
+            default: None,
+        });
+        let catalog = Catalog::from_entities(vec![entity]).unwrap();
+        let live = BTreeMap::from([("raw_records".to_string(), columns)]);
+
+        let plan = plan_migration(&catalog, Store::Duckdb, &live);
         assert!(
             plan.breaking
                 .iter()
@@ -741,7 +785,7 @@ mod tests {
     }
 
     #[test]
-    fn an_added_column_must_land_in_catalog_order() {
+    fn an_added_column_may_land_mid_order_when_statements_name_columns() {
         let cols = live_job()
             .into_iter()
             .filter(|column| column.name != "run_id")
@@ -749,12 +793,12 @@ mod tests {
         let live = BTreeMap::from([("jobs".to_string(), cols)]);
 
         let plan = plan_migration(&catalog(), Store::Postgres, &live);
+        assert!(plan.breaking.is_empty(), "{:?}", plan.breaking);
         assert!(
-            plan.breaking
+            plan.statements
                 .iter()
-                .any(|diff| diff.message.contains("column order")),
-            "{:?}",
-            plan.breaking
+                .any(|statement| statement.sql.contains("ADD COLUMN run_id")),
+            "{plan:?}"
         );
     }
 
