@@ -41,3 +41,20 @@ fi
 
 ALLOW_BREAKING=public.zz_incompatible BASE_DIR_OVERRIDE="$BASE_DIR" bash "$ROOT/scripts/ci/catalog-diff.sh"
 printf 'catalog-diff self-test: unapproved removal failed and exact approval passed\n'
+
+SHALLOW=$(mktemp -d)
+trap 'rm -rf "$BASE_DIR" "$SHALLOW"' EXIT
+git clone --quiet --depth=1 "file://$ROOT" "$SHALLOW"
+BASE_SHA=$(git -C "$ROOT" rev-parse HEAD^)
+if git -C "$SHALLOW" cat-file -e "$BASE_SHA^{commit}" 2>/dev/null; then
+  printf 'catalog-diff self-test: shallow clone unexpectedly contains the base\n' >&2
+  exit 1
+fi
+mkdir -p "$SHALLOW/.test-bin"
+cat > "$SHALLOW/.test-bin/cargo" <<'SH'
+#!/bin/sh
+exit 0
+SH
+chmod +x "$SHALLOW/.test-bin/cargo"
+PATH="$SHALLOW/.test-bin:$PATH" ROOT="$SHALLOW" BASE_SHA="$BASE_SHA" bash "$ROOT/scripts/ci/catalog-diff.sh"
+printf 'catalog-diff self-test: a shallow checkout fetched its missing base\n'

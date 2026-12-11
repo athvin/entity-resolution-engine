@@ -99,12 +99,14 @@ verified by the next boot. Bump an entity's `version` only on a breaking
 change (type change, rename, drop); an added nullable column is not one.
 
 **Pull requests also compare base and head catalogs.** `make catalog-diff-check`
-runs `scripts/ci/catalog-diff.sh`, which archives `origin/main`'s `entities/`
-and compares both stores with `er-entity catalog-diff`. Additions the live
-reconciler can apply are safe; removals, type/nullability/key changes and
-in-place constraint changes are breaking. A breaking entity needs a version
-bump and an exact relation `--allow-breaking public.<name>` approval. The
-self-test proves an unapproved removal fails and the exact approval passes.
+runs `scripts/ci/catalog-diff.sh`, which fetches the exact base revision when a
+shallow checkout lacks it, archives that revision's `entities/`, and compares
+both stores with `er-entity catalog-diff`. Additions the live reconciler can
+apply are safe; removals, type/nullability/key changes and in-place constraint
+changes are breaking. A breaking entity needs a version bump and an exact
+relation `--allow-breaking public.<name>` approval. The self-test proves an
+unapproved removal fails, the exact approval passes, and a shallow checkout
+fetches its missing base.
 
 ## Common workflows
 
