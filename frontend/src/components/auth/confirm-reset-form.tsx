@@ -5,13 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 
 import { Button } from "@/components/ui/button";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { AuthFrame } from "@/components/shell/auth-frame";
 import { Label } from "@/components/ui/label";
@@ -30,9 +24,7 @@ export function ConfirmResetForm({ token }: { token: string }) {
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  async function onSubmit(
-    event: React.SyntheticEvent<HTMLFormElement, SubmitEvent>,
-  ) {
+  async function onSubmit(event: React.SyntheticEvent<HTMLFormElement, SubmitEvent>) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
     const password = form.get("password");
@@ -52,9 +44,7 @@ export function ConfirmResetForm({ token }: { token: string }) {
       setDone(true);
     } catch (cause) {
       setError(
-        cause instanceof BffRequestError
-          ? cause.message
-          : "something went wrong — try again",
+        cause instanceof BffRequestError ? cause.message : "something went wrong — try again",
       );
       setPending(false);
     }
@@ -66,17 +56,14 @@ export function ConfirmResetForm({ token }: { token: string }) {
         <CardHeader className="space-y-2 text-center">
           <CardTitle className="text-2xl">Choose a new password</CardTitle>
           <CardDescription>
-            {done
-              ? "Your password has been reset."
-              : "Enter a new password for your account."}
+            {done ? "Your password has been reset." : "Enter a new password for your account."}
           </CardDescription>
         </CardHeader>
         <CardContent>
           {done ? (
             <div className="grid gap-4" data-testid="reset-done">
               <p className="text-muted-foreground text-sm">
-                All other sessions were signed out. Sign in with your new
-                password.
+                All other sessions were signed out. Sign in with your new password.
               </p>
               <Button
                 className="w-full"
@@ -88,11 +75,7 @@ export function ConfirmResetForm({ token }: { token: string }) {
               </Button>
             </div>
           ) : (
-            <form
-              method="post"
-              onSubmit={(event) => void onSubmit(event)}
-              className="grid gap-4"
-            >
+            <form method="post" onSubmit={(event) => void onSubmit(event)} className="grid gap-4">
               <div className="grid gap-2">
                 <Label htmlFor="password">New password</Label>
                 <Input
@@ -104,9 +87,7 @@ export function ConfirmResetForm({ token }: { token: string }) {
                   autoComplete="new-password"
                   data-testid="reset-password"
                 />
-                <p className="text-muted-foreground text-xs">
-                  At least 12 characters.
-                </p>
+                <p className="text-muted-foreground text-xs">At least 12 characters.</p>
               </div>
               <div className="grid gap-2">
                 <Label htmlFor="confirm">Confirm new password</Label>
@@ -121,11 +102,7 @@ export function ConfirmResetForm({ token }: { token: string }) {
                 />
               </div>
               {error && (
-                <p
-                  className="text-negative text-sm"
-                  role="alert"
-                  data-testid="reset-error"
-                >
+                <p className="text-negative text-sm" role="alert" data-testid="reset-error">
                   {error}
                 </p>
               )}
@@ -138,20 +115,14 @@ export function ConfirmResetForm({ token }: { token: string }) {
                 {pending ? "Saving…" : "Set new password"}
               </Button>
               <p className="text-muted-foreground text-center text-sm">
-                <Link
-                  href="/login"
-                  className="text-brand-ink underline underline-offset-4"
-                >
+                <Link href="/login" className="text-brand-ink underline underline-offset-4">
                   Back to sign in
                 </Link>
               </p>
             </form>
           )}
           <p className="text-muted-foreground mt-4 text-center text-sm">
-            <Link
-              href={SUPPORT_CONTACT_PATH}
-              className="underline underline-offset-4"
-            >
+            <Link href={SUPPORT_CONTACT_PATH} className="underline underline-offset-4">
               Contact support
             </Link>
           </p>

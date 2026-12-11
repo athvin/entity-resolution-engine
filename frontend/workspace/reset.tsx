@@ -4,10 +4,11 @@ import { Providers } from "@/app/providers";
 import { ConfirmResetForm } from "@/components/auth/confirm-reset-form";
 import { RequestResetForm } from "@/components/auth/request-reset-form";
 import { bffFetch } from "@/lib/api/client";
+import { linkToken } from "./link-token";
 import "@/app/globals.css";
 
 async function renderReset(container: HTMLElement) {
-  const token = window.location.pathname.split("/")[2];
+  const token = linkToken();
   const google =
     token === undefined &&
     (await bffFetch("/app-api/auth/sign-in-options", {
@@ -15,11 +16,7 @@ async function renderReset(container: HTMLElement) {
     })
       .then(({ providers }) => providers.some(({ id }) => id === "google"))
       .catch(() => false));
-  const form = token ? (
-    <ConfirmResetForm token={token} />
-  ) : (
-    <RequestResetForm google={google} />
-  );
+  const form = token ? <ConfirmResetForm token={token} /> : <RequestResetForm google={google} />;
   createRoot(container).render(<Providers>{form}</Providers>);
 }
 
