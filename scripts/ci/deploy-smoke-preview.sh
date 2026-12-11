@@ -68,7 +68,7 @@ target_reference="$(kubectl -n "$CI_NAMESPACE" exec "deployment/web-api-$TARGET"
     sh -ec '
         test -s /workspace/marketing-paths.json
         cd /workspace
-        sha256sum login.html reference/api.html reference/openapi.json reference/legal-privacy.html reference/legal-cookies.html \
+        sha256sum login.html reset.html invite.html reference/api.html reference/openapi.json reference/legal-privacy.html reference/legal-cookies.html \
             reference/legal-terms.html reference/legal-refunds.html
         test -s crawl/origin.txt
         web_origin=${ER_BROWSER_ORIGIN:-${ERWEB_PUBLIC_BASE_URL:-}}
@@ -112,6 +112,8 @@ kubectl -n "$CI_NAMESPACE" run "smoke-${GITHUB_RUN_ID:-local}" --rm -i --restart
 	  printf "%s\n" "$3" | while IFS= read -r checksum; do
 	    case "${checksum#*  }" in
 	      login.html) path=/login ;;
+	      reset.html) path=/reset ;;
+	      invite.html) path=/invite/fixture-invitation-link ;;
 	      reference/api.html) path=/docs/api ;;
 	      reference/openapi.json) path=/api/openapi ;;
 	      reference/legal-privacy.html) path=/legal/privacy ;;
@@ -220,6 +222,15 @@ kubectl -n "$CI_NAMESPACE" run "smoke-${GITHUB_RUN_ID:-local}" --rm -i --restart
 	  check_browser_status 403 POST /api/orgs/preview/datasets/default/merges
 	  check_browser_status 403 POST /app-api/orgs/preview/datasets/default/results/manual-merge/preview
 	  check_browser_status 403 POST /app-api/orgs/preview/datasets/default/results/manual-merge/confirm
+
+	  check_browser_status 200 GET /reset
+	  check_browser_status 200 GET /reset/fixture-reset-link
+	  check_browser_status 200 GET /invite/fixture-invitation-link
+	  check_browser_status 401 GET /api/auth/identities
+	  check_browser_status 403 DELETE /api/auth/identities
+	  check_browser_status 403 POST /api/auth/password
+	  check_browser_status 403 POST /api/auth/password-reset
+	  check_browser_status 403 POST /api/invites/fixture-invitation-link
 
 	  for phase in merge/preview merge/confirm split/preview split/confirm unmerge; do
 	    check_browser_status 403 POST "/api/orgs/preview/datasets/default/golden-records/entity/$phase"

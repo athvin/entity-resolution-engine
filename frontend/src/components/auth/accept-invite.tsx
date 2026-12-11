@@ -40,7 +40,7 @@ export function AcceptInvite({
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    bffFetch(`/api/invites/${token}`)
+    bffFetch(`/api/invites/${encodeURIComponent(token)}`)
       .then(setPreview)
       .catch(() => {
         setInvalid(true);
@@ -53,7 +53,7 @@ export function AcceptInvite({
     setPending(true);
     setError(null);
     try {
-      const result = await bffFetch(`/api/invites/${token}`, {
+      const result = await bffFetch(`/api/invites/${encodeURIComponent(token)}`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({

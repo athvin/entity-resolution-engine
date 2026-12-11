@@ -1,6 +1,7 @@
 //! Cookie-authenticated application routes. Only the explicitly mounted
 //! operations share the same origin as the static workspace UI.
 
+mod account;
 mod ai_settings;
 mod ai_usage;
 mod assistant;
@@ -9,6 +10,7 @@ mod config_support;
 mod config_versions;
 mod crawl;
 mod dataset_setup;
+mod invitations;
 mod jobs;
 mod manual_merge;
 mod marketing;
@@ -119,6 +121,10 @@ pub fn app(state: AppState, dir: &FilePath, config: BrowserConfig) -> std::io::R
         .route("/{org}/{ds}/records/{entity_id}", get(result_page))
         .route("/{org}/{ds}/settings/config", get(result_page))
         .merge(sign_in::routes(dir))
+        .merge(account::routes())
+        .merge(invitations::routes(dir))
+        .route_service("/reset", ServeFile::new(dir.join("reset.html")))
+        .route_service("/reset/{token}", ServeFile::new(dir.join("reset.html")))
         .merge(segment_export::routes())
         .merge(staff::routes())
         .merge(ai_settings::routes())
@@ -180,8 +186,11 @@ async fn browser_headers(request: Request, next: Next) -> Response {
         path.starts_with("/app-assets/assets/") || path.starts_with("/app-assets/marketing/");
     let contract = request.uri().path() == "/api/openapi";
     let crawl_metadata = matches!(request.uri().path(), "/robots.txt" | "/sitemap.xml");
-    let sign_in =
-        request.uri().path() == "/login" || request.uri().path().starts_with("/api/auth/sso/");
+    let private_referrer = matches!(path, "/login" | "/reset")
+        || path.starts_with("/api/auth/sso/")
+        || path.starts_with("/reset/")
+        || path.starts_with("/invite/")
+        || path.starts_with("/api/invites/");
     let mut response = next.run(request).await;
     let cache = if asset && response.status().is_success() {
         "public, max-age=31536000, immutable"
@@ -208,7 +217,7 @@ async fn browser_headers(request: Request, next: Next) -> Response {
         ),
         (
             "referrer-policy",
-            if sign_in {
+            if private_referrer {
                 "no-referrer"
             } else {
                 "strict-origin-when-cross-origin"

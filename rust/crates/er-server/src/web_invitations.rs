@@ -10,7 +10,7 @@ use axum::{
 use er_entities::erweb::{audit, invites, org_members, sessions, user_onboarding, users};
 use er_ids::{IdFactory, UlidFactory};
 use serde::{Deserialize, Deserializer};
-use serde_json::json;
+use serde_json::{Value, json};
 use tokio_postgres::Transaction;
 
 use crate::{
@@ -54,18 +54,20 @@ async fn preview(
     State(state): State<AppState>,
     Json(link): Json<Link>,
 ) -> Result<impl IntoResponse, Refusal> {
-    let db = web_session::store(&state).await?;
-    let offer = invites::read::preview(&*db, &pg::hash_secret(&link.token))
+    let preview = preview_invitation(&state, &link.token).await?;
+    Ok(([(header::CACHE_CONTROL, "no-store")], Json(preview)))
+}
+
+pub(super) async fn preview_invitation(state: &AppState, token: &str) -> Result<Value, Refusal> {
+    let db = web_session::store(state).await?;
+    let offer = invites::read::preview(&*db, &pg::hash_secret(token))
         .await?
         .into_iter()
         .next()
         .ok_or_else(invalid_link)?;
-    Ok((
-        [(header::CACHE_CONTROL, "no-store")],
-        Json(json!({
-            "org":offer.org, "email":offer.email, "role":offer.role, "needs_account":offer.needs_account
-        })),
-    ))
+    Ok(json!({
+        "org":offer.org, "email":offer.email, "role":offer.role, "needs_account":offer.needs_account
+    }))
 }
 
 #[derive(Deserialize)]
@@ -75,7 +77,7 @@ struct AcceptLink {
 }
 
 #[derive(Deserialize)]
-struct Registration {
+pub(super) struct Registration {
     #[serde(default, deserialize_with = "optional_string")]
     password: Option<String>,
     #[serde(default, deserialize_with = "optional_string")]
@@ -102,7 +104,23 @@ async fn accept(
     body: Result<Json<AcceptLink>, JsonRejection>,
 ) -> Result<impl IntoResponse, Refusal> {
     let Json(link) = body.map_err(|_| validation("password must be at least 12 characters"))?;
-    let input = link.input;
+    let session = web_session::token_hash(&headers).ok();
+    let (mut accepted, token) =
+        accept_invitation(&state, &link.token, session.as_deref(), link.input).await?;
+    accepted["session_token"] = json!(token);
+    Ok((
+        StatusCode::CREATED,
+        [(header::CACHE_CONTROL, "no-store")],
+        Json(accepted),
+    ))
+}
+
+pub(super) async fn accept_invitation(
+    state: &AppState,
+    invitation: &str,
+    session_hash: Option<&str>,
+    input: Registration,
+) -> Result<(Value, Option<String>), Refusal> {
     if input
         .password
         .as_ref()
@@ -114,8 +132,8 @@ async fn accept(
     {
         return Err(validation("password must be at least 12 characters"));
     }
-    let digest = pg::hash_secret(&link.token);
-    let mut db = web_session::store(&state).await?;
+    let digest = pg::hash_secret(invitation);
+    let mut db = web_session::store(state).await?;
     let offer = invites::read::preview(&*db, &digest)
         .await?
         .into_iter()
@@ -166,8 +184,8 @@ async fn accept(
             )
         };
         web_password::lock_account(&tx, &existing.id).await?;
-        let digest = web_session::token_hash(&headers).map_err(|_| forbidden())?;
-        let actor = web_session::resolve(&tx, &digest)
+        let digest = session_hash.ok_or_else(forbidden)?;
+        let actor = web_session::resolve(&tx, digest)
             .await?
             .filter(|s| s.user_id == existing.id)
             .ok_or_else(forbidden)?;
@@ -195,10 +213,7 @@ async fn accept(
     .await?;
     tx.commit().await?;
     Ok((
-        StatusCode::CREATED,
-        [(header::CACHE_CONTROL, "no-store")],
-        Json(json!({
-            "user_id":user,"org":locked.org,"created_account":created,"session_token":token
-        })),
+        json!({"user_id":user,"org":locked.org,"created_account":created}),
+        token,
     ))
 }

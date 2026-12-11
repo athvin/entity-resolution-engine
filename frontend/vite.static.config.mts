@@ -27,7 +27,9 @@ export default defineConfig({
             writeFile(file + ".gz", gzipSync(content)),
             writeFile(
               file + ".br",
-              brotliCompressSync(content, { params: { [constants.BROTLI_PARAM_QUALITY]: 8 } }),
+              brotliCompressSync(content, {
+                params: { [constants.BROTLI_PARAM_QUALITY]: 8 },
+              }),
             ),
           ]);
         }
@@ -48,7 +50,12 @@ export default defineConfig({
     outDir: here("./out/workspace"),
     emptyOutDir: true,
     rolldownOptions: {
-      input: [here("./workspace/index.html"), here("./workspace/login.html")],
+      input: [
+        here("./workspace/index.html"),
+        here("./workspace/login.html"),
+        here("./workspace/reset.html"),
+        here("./workspace/invite.html"),
+      ],
     },
   },
 });

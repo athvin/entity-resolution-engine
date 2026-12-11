@@ -112,6 +112,15 @@ pub fn is_probe(route: &str) -> bool {
     matches!(route, "/healthz" | "/readyz")
 }
 
+fn loggable_path(path: &str) -> &str {
+    match path {
+        path if path.starts_with("/reset/") => "/reset/{token}",
+        path if path.starts_with("/invite/") => "/invite/{token}",
+        path if path.starts_with("/api/invites/") => "/api/invites/{token}",
+        _ => path,
+    }
+}
+
 /// Build the span for one request. [`Span::none`] for a probe — see [`is_probe`].
 ///
 /// The returned span is a **child of the caller's trace** when the request
@@ -146,17 +155,15 @@ pub fn make_span(req: &Request<Body>) -> Span {
         .filter(|v| acceptable_action(v))
         .unwrap_or("");
 
-    // `url.path` is recorded; `url.query` is NOT, and that is the §10.4 rule
-    // rather than an oversight. `GET /v1/orgs/{org}/golden-records` takes `q`,
-    // a contains-search over record values, so the query string is payload in
-    // the one sense this engine must never log. The path carries identifiers.
+    // Record identifiers without query values or opaque sign-in link tokens.
+    let path = loggable_path(req.uri().path());
     let span = tracing::info_span!(
         "http.server",
         otel.name = %format_args!("{} {}", req.method(), route),
         otel.kind = "server",
         http.request.method = %req.method(),
         http.route = %route,
-        url.path = %req.uri().path(),
+        url.path = %path,
         er.request_id = %request_id,
         // Span-only, never a metric dimension: the vocabulary grows with the
         // UI, and a per-action metric series is the cardinality mistake §10
@@ -263,7 +270,7 @@ pub fn on_failure(
 
 #[cfg(test)]
 mod tests {
-    use super::{ACTION_MAX, acceptable_action, is_probe, make_span};
+    use super::{ACTION_MAX, acceptable_action, is_probe, loggable_path, make_span};
     use axum::body::Body;
 
     #[test]
@@ -283,6 +290,25 @@ mod tests {
             "<no route>",
         ] {
             assert!(!is_probe(real), "{real} must be traced");
+        }
+    }
+
+    #[test]
+    fn paths_keep_identifiers_and_redact_sign_in_link_tokens() {
+        for (path, expected) in [
+            ("/reset", "/reset"),
+            ("/reset/opaque-password-code", "/reset/{token}"),
+            ("/invite/opaque-invitation-code", "/invite/{token}"),
+            (
+                "/api/invites/opaque-invitation-code",
+                "/api/invites/{token}",
+            ),
+            (
+                "/v1/orgs/acme/datasets/default",
+                "/v1/orgs/acme/datasets/default",
+            ),
+        ] {
+            assert_eq!(loggable_path(path), expected);
         }
     }
 
