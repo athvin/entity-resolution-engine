@@ -22,7 +22,7 @@ use tokio::sync::mpsc;
 use super::ai_settings::{AssistantAccess, assistant_access};
 use super::{Workspace, require_same_origin};
 use crate::web_session::{self, Refusal};
-use crate::{AppState, ai_review};
+use crate::{AppState, Role, ai_review};
 
 const MAX_ROUNDS: usize = 8;
 pub(super) const USAGE_PURPOSE: &str = "ai_assistant";
@@ -77,7 +77,15 @@ async fn chat(
     body: Result<Json<ChatInput>, JsonRejection>,
 ) -> Result<Response, Refusal> {
     require_same_origin(&web, &headers)?;
-    let access = assistant_access(&state, &org, &dataset, &headers).await?;
+    let access = assistant_access(
+        &state,
+        &org,
+        &dataset,
+        &headers,
+        Role::Viewer,
+        "the assistant is unavailable",
+    )
+    .await?;
     let history = history(body)?;
     let client = ai_review::client(&access.provider, &access.model).map_err(|_| {
         Refusal(

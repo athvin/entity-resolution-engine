@@ -125,6 +125,17 @@ pub fn check_starter(fragment: &str, attributes: &[String]) -> Result<(), String
     Ok(())
 }
 
+/// Replace the proposed blocks while keeping the rest of the published YAML.
+pub(crate) fn overlay_starter(
+    current: &str,
+    fragment: &str,
+) -> Result<String, serde_norway::Error> {
+    let mut base: serde_norway::Mapping = serde_norway::from_str(current)?;
+    let proposed: serde_norway::Mapping = serde_norway::from_str(fragment)?;
+    base.extend(proposed);
+    serde_norway::to_string(&base)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

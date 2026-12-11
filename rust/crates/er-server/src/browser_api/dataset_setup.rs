@@ -153,7 +153,7 @@ async fn detail(
     )
 }
 
-async fn dataset_writer(
+pub(super) async fn dataset_writer(
     web: &Workspace,
     state: &AppState,
     path: &(String, String),

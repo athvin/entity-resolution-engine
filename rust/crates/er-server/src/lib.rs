@@ -22859,81 +22859,108 @@ async fn propose_starter_config(
         Ok(text) => text,
         Err(response) => return *response,
     };
-    let attributes = match load_config_str(&current) {
+    let proposal = match ask_config_starter(&client, &d, &current, &deployment, &model).await {
+        Ok(proposal) => proposal,
+        Err(response) => return *response,
+    };
+    (
+        StatusCode::OK,
+        Json(ConfigProposalOut {
+            drafted: true,
+            yaml: Some(proposal.yaml),
+            summary: proposal.summary,
+            model: proposal.model,
+        }),
+    )
+        .into_response()
+}
+
+struct StarterProposal {
+    yaml: String,
+    summary: String,
+    model: String,
+}
+
+async fn ask_config_starter(
+    client: &tokio_postgres::Client,
+    dataset: &pg::DatasetDetail,
+    current: &str,
+    deployment: &ai_review::Deployment,
+    model: &str,
+) -> Result<StarterProposal, Box<axum::response::Response>> {
+    let attributes = match load_config_str(current) {
         Ok(config) => config_assist::mapped_attributes(&config),
         Err(_) => Vec::new(),
     };
     if attributes.is_empty() {
-        return detail_err(
+        return Err(Box::new(detail_err(
             StatusCode::UNPROCESSABLE_ENTITY,
             "this dataset's sources map no attributes yet — add a source first",
-        );
+        )));
     }
-    let request = er_ai::config_assist::starter_request(&d.entity_type, &attributes);
+    let request = er_ai::config_assist::starter_request(&dataset.entity_type, &attributes);
     let Ok(ai) = ai_review::client_with(
-        &deployment,
-        &model,
+        deployment,
+        model,
         er_ai::config_assist::effort_for_authoring(),
     ) else {
-        return detail_err(StatusCode::BAD_GATEWAY, "the model could not be reached");
+        return Err(Box::new(detail_err(
+            StatusCode::BAD_GATEWAY,
+            "the model could not be reached",
+        )));
     };
     let outcome = match er_ai::config_assist::ask(&ai, &request).await {
         Ok(outcome) => outcome,
         Err(e) => {
             tracing::warn!(error = %errfmt::chain(&e), "the starter call failed");
-            return model_call_failed(&e);
+            return Err(Box::new(model_call_failed(&e)));
         }
     };
     let (json, answered_by, usage) = match outcome {
         er_ai::config_assist::Outcome::Answered { json, model, usage } => (json, model, usage),
         er_ai::config_assist::Outcome::Abstained { why, usage } => {
             source_analysis::meter_request(
-                &client,
-                &org_row.id,
-                &d.id,
+                client,
+                &dataset.org_id,
+                &dataset.id,
                 config_assist::PURPOSE_AUTHOR,
-                &model,
+                model,
                 (usage.input_tokens, usage.output_tokens, true),
             )
             .await;
-            return detail_err(
+            return Err(Box::new(detail_err(
                 StatusCode::BAD_GATEWAY,
                 format!("the model did not return a usable starter ({why})"),
-            );
+            )));
         }
     };
     let parsed = er_ai::config_assist::parse_yaml_and_summary(&json);
     source_analysis::meter_request(
-        &client,
-        &org_row.id,
-        &d.id,
+        client,
+        &dataset.org_id,
+        &dataset.id,
         config_assist::PURPOSE_AUTHOR,
         &answered_by,
         (usage.input_tokens, usage.output_tokens, parsed.is_none()),
     )
     .await;
     let Some((yaml, summary)) = parsed else {
-        return detail_err(
+        return Err(Box::new(detail_err(
             StatusCode::BAD_GATEWAY,
             "the model did not return a usable starter: the reply carried no yaml",
-        );
+        )));
     };
-    match config_assist::check_starter(&yaml, &attributes) {
-        Ok(()) => (
-            StatusCode::OK,
-            Json(ConfigProposalOut {
-                drafted: true,
-                yaml: Some(yaml),
-                summary,
-                model: answered_by,
-            }),
-        )
-            .into_response(),
-        Err(reason) => detail_err(
+    config_assist::check_starter(&yaml, &attributes).map_err(|reason| {
+        Box::new(detail_err(
             StatusCode::BAD_GATEWAY,
             format!("the model did not return a usable starter: {reason}"),
-        ),
-    }
+        ))
+    })?;
+    Ok(StarterProposal {
+        yaml,
+        summary,
+        model: answered_by,
+    })
 }
 
 /// `POST …/profile/explain`'s body: which profile to narrate.

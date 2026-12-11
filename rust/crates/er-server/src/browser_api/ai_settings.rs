@@ -206,11 +206,13 @@ pub(super) async fn assistant_access(
     org: &str,
     dataset: &str,
     headers: &HeaderMap,
+    minimum: Role,
+    unavailable: &str,
 ) -> Result<AssistantAccess, Refusal> {
     let session = session_hash(headers)?;
     let mut client = web_session::store(state).await?;
     let tx = client.transaction().await?;
-    let access = scope(&tx, &session, org, headers, Role::Viewer).await?;
+    let access = scope(&tx, &session, org, headers, minimum).await?;
     if !crate::valid_org_name(dataset) {
         return Err(not_found());
     }
@@ -237,7 +239,7 @@ pub(super) async fn assistant_access(
             Refusal(
                 StatusCode::SERVICE_UNAVAILABLE,
                 "internal",
-                format!("the assistant is unavailable: {why}"),
+                format!("{unavailable}: {why}"),
             )
         })?;
     Ok(AssistantAccess {
