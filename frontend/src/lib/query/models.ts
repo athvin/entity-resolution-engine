@@ -77,7 +77,7 @@ export interface ModelVersionDetail extends ModelVersionRow {
 export function useModels(org: string, ds: string) {
   return useQuery({
     queryKey: queryKeys.models(org, ds),
-    queryFn: () => bffFetch<ModelIndex>(`/api/orgs/${org}/datasets/${ds}/models`),
+    queryFn: () => bffFetch(`/api/orgs/${org}/datasets/${ds}/models`),
   });
 }
 
@@ -85,7 +85,7 @@ export function useModelVersion(org: string, ds: string, name: string, version: 
   return useQuery({
     queryKey: queryKeys.modelVersion(org, ds, name, version ?? 0),
     queryFn: () =>
-      bffFetch<ModelVersionDetail>(
+      bffFetch(
         `/api/orgs/${org}/datasets/${ds}/models/${encodeURIComponent(name)}/versions/${String(version)}`,
       ),
     enabled: version !== null && name !== "",
@@ -143,7 +143,7 @@ export function useModelEvaluation(org: string, ds: string, name: string, versio
   return useQuery({
     queryKey: queryKeys.modelEvaluation(org, ds, name, version ?? 0),
     queryFn: () =>
-      bffFetch<ModelEvaluation>(
+      bffFetch(
         `/api/orgs/${org}/datasets/${ds}/models/${encodeURIComponent(name)}/versions/${String(
           version,
         )}/evaluation`,
@@ -167,7 +167,7 @@ export function useActivateModel(org: string, ds: string) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: ({ name, version }: { name: string; version: number }) =>
-      bffFetch<unknown>(
+      bffFetch(
         `/api/orgs/${org}/datasets/${ds}/models/${encodeURIComponent(name)}/versions/${String(version)}/activate`,
         { method: "POST" },
       ),
@@ -180,7 +180,7 @@ export function useActivateModel(org: string, ds: string) {
 /** Compile a draft from the org's active published config. No body. */
 export function useCompileModel(org: string, ds: string) {
   return useRegistryMutation(org, ds, () =>
-    bffFetch<ModelVersionRow>(`/api/orgs/${org}/datasets/${ds}/models/compile`, { method: "POST" }),
+    bffFetch(`/api/orgs/${org}/datasets/${ds}/models/compile`, { method: "POST" }),
   );
 }
 
@@ -195,7 +195,7 @@ export function useUploadModel(org: string, ds: string) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (body: ModelUpload) =>
-      bffFetch<ModelVersionRow>(`/api/orgs/${org}/datasets/${ds}/models/versions`, {
+      bffFetch(`/api/orgs/${org}/datasets/${ds}/models/versions`, {
         method: "POST",
         body: JSON.stringify(body),
       }),
@@ -203,4 +203,26 @@ export function useUploadModel(org: string, ds: string) {
       void queryClient.invalidateQueries({ queryKey: queryKeys.models(org, ds) });
     },
   });
+}
+
+declare module "@/lib/api/contract" {
+  interface BffResponseOverrides {
+    r_243948d9eb414aa8: [`/api/orgs/${string}/datasets/${string}/models`, ModelIndex];
+    r_7247eeff219b4e75: [
+      `/api/orgs/${string}/datasets/${string}/models/${string}/versions/${string}`,
+      ModelVersionDetail,
+    ];
+    r_763f050ffbe685e4: [
+      `/api/orgs/${string}/datasets/${string}/models/${string}/versions/${string}/evaluation`,
+      ModelEvaluation,
+    ];
+    r_ca709fb0b7d34017: [
+      `post /api/orgs/${string}/datasets/${string}/models/compile`,
+      ModelVersionRow,
+    ];
+    r_75146ccf0a97ff5d: [
+      `post /api/orgs/${string}/datasets/${string}/models/versions`,
+      ModelVersionRow,
+    ];
+  }
 }

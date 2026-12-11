@@ -14,7 +14,13 @@ import { queryKeys } from "./keys";
 export function useDistributions(org: string, ds: string) {
   return useQuery({
     queryKey: queryKeys.distributions(org, ds),
-    queryFn: () => bffFetch<Distributions>(`/api/orgs/${org}/datasets/${ds}/distributions`),
+    queryFn: () => bffFetch(`/api/orgs/${org}/datasets/${ds}/distributions`),
     staleTime: 60_000,
   });
+}
+
+declare module "@/lib/api/contract" {
+  interface BffResponseOverrides {
+    r_50fe08050e42fb42: [`/api/orgs/${string}/datasets/${string}/distributions`, Distributions];
+  }
 }

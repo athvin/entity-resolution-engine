@@ -58,9 +58,15 @@ export function onFreePlan(usage: RecordUsage): boolean {
 export function useRecordUsage(org: string, enabled = true) {
   return useQuery({
     queryKey: [...queryKeys.org(org), "record-usage"],
-    queryFn: () => bffFetch<RecordUsage>(`${workspaceApiPrefix}/orgs/${org}/record-usage`),
+    queryFn: () => bffFetch(`${workspaceApiPrefix}/orgs/${org}/record-usage`),
     // Counted from every dataset's lake: cheap to show, not free to compute.
     enabled,
     staleTime: 60_000,
   });
+}
+
+declare module "@/lib/api/contract" {
+  interface BffResponseOverrides {
+    r_4957adc6734e6e46: [`/api/orgs/${string}/record-usage`, RecordUsage];
+  }
 }

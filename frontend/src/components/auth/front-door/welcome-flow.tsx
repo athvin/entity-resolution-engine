@@ -148,7 +148,7 @@ export function WelcomeFlow({
     let cancelled = false;
     const timer = window.setTimeout(
       () => {
-        bffFetch<Status>(`/api/auth/signup/status?org=${encodeURIComponent(org)}`)
+        bffFetch(`/api/auth/signup/status?org=${encodeURIComponent(org)}`)
           .then((status) => {
             if (cancelled) return;
             dispatchStatus({
@@ -180,19 +180,16 @@ export function WelcomeFlow({
     setError(null);
     setSuggestion(null);
     try {
-      const result = await bffFetch<{ org: string; state: "provisioning" | "failed" }>(
-        "/api/auth/signup/workspace",
-        {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({
-            display_name: state.name,
-            entity_type: state.kind,
-            terms_accepted: state.terms,
-            ...(withSlug ? { slug: withSlug } : {}),
-          }),
-        },
-      );
+      const result = await bffFetch("/api/auth/signup/workspace", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          display_name: state.name,
+          entity_type: state.kind,
+          terms_accepted: state.terms,
+          ...(withSlug ? { slug: withSlug } : {}),
+        }),
+      });
       const url = new URL(window.location.href);
       url.searchParams.set("org", result.org);
       window.history.replaceState(window.history.state, "", url);
@@ -220,7 +217,7 @@ export function WelcomeFlow({
     setError(null);
     started.current = Date.now();
     try {
-      const result = await bffFetch<{ org: string; state: string }>("/api/auth/signup/retry", {
+      const result = await bffFetch("/api/auth/signup/retry", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ org: state.org }),
@@ -519,4 +516,24 @@ export function WelcomeFlow({
       </Card>
     </FrontDoorFrame>
   );
+}
+
+declare module "@/lib/api/contract" {
+  interface BffResponseOverrides {
+    r_7c9c945323a8cbd9: [`/api/auth/signup/status`, Status];
+    r_f33a05bf9b853f40: [
+      `post /api/auth/signup/workspace`,
+      { org: string; state: "provisioning" | "failed" },
+    ];
+    r_3ffe7366304fe559: [`post /api/auth/signup/retry`, { org: string; state: string }];
+  }
+}
+
+declare module "@/lib/api/contract" {
+  interface BffResponseOverrides {
+    signup_workspace: [
+      "post /api/auth/signup/workspace",
+      { org: string; state: "provisioning" | "failed" },
+    ];
+  }
 }

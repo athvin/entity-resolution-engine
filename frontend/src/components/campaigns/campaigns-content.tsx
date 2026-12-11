@@ -29,7 +29,7 @@ function useSegments(org: string) {
   const ds = useDatasetSlug();
   return useQuery({
     queryKey: [...queryKeys.org(org), "segments"],
-    queryFn: () => bffFetch<SegmentRow[]>(`/api/orgs/${org}/datasets/${ds}/segments`),
+    queryFn: () => bffFetch(`/api/orgs/${org}/datasets/${ds}/segments`),
   });
 }
 
@@ -86,7 +86,7 @@ export function CampaignsContent({ org }: { org: string }) {
 
   const create = useMutation({
     mutationFn: () =>
-      bffFetch<SegmentRow>(`/api/orgs/${org}/datasets/${ds}/segments`, {
+      bffFetch(`/api/orgs/${org}/datasets/${ds}/segments`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ name, definition: { q, limit: 1000 } }),
@@ -103,7 +103,7 @@ export function CampaignsContent({ org }: { org: string }) {
 
   const remove = useMutation({
     mutationFn: (segmentId: string) =>
-      bffFetch<unknown>(`/api/orgs/${org}/datasets/${ds}/segments/${segmentId}`, {
+      bffFetch(`/api/orgs/${org}/datasets/${ds}/segments/${segmentId}`, {
         method: "DELETE",
       }),
     onSettled: () =>
@@ -270,4 +270,11 @@ export function CampaignsContent({ org }: { org: string }) {
       )}
     </div>
   );
+}
+
+declare module "@/lib/api/contract" {
+  interface BffResponseOverrides {
+    r_8c77f9f5a9e4b354: [`/api/orgs/${string}/datasets/${string}/segments`, SegmentRow[]];
+    r_0552bbd24126b3da: [`post /api/orgs/${string}/datasets/${string}/segments`, SegmentRow];
+  }
 }

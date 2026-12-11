@@ -41,7 +41,7 @@ pub struct IngestBatch {
 }
 
 /// One delivery receipt (S4.1): per-source landing counts for a batch, including tombstones and resurrections.
-#[derive(Debug, Clone, PartialEq, Serialize, ::utoipa::ToSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ::utoipa::ToSchema)]
 #[schema(as = IngestBatch)]
 pub struct IngestBatchWire {
     /// The delivery batch's unique id (caller-supplied per delivery).

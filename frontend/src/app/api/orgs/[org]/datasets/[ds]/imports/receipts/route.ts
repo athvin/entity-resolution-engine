@@ -30,13 +30,9 @@ export async function GET(
     // is constructed here rather than asserted about the upstream body — the
     // W0.5b lesson, where `forward<unknown[]>` on `{jobs: […]}` crashed the
     // dashboard.
-    const receipts = await forward<unknown[]>(
-      access,
-      `/v1/orgs/${org}/datasets/${ds}/imports/recent`,
-      {
-        searchParams,
-      },
-    );
+    const receipts = await forward(access, `/v1/orgs/${org}/datasets/${ds}/imports/recent`, {
+      searchParams,
+    });
     return NextResponse.json({ items: receipts });
   });
 }

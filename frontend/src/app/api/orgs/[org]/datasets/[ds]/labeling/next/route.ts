@@ -29,7 +29,7 @@ export async function GET(
       const value = incoming.get(key);
       if (value !== null) searchParams.set(key, value);
     }
-    const queue = await forward<unknown>(access, `/v1/orgs/${org}/datasets/${ds}/labeling/next`, {
+    const queue = await forward(access, `/v1/orgs/${org}/datasets/${ds}/labeling/next`, {
       searchParams,
     });
     return NextResponse.json(queue);

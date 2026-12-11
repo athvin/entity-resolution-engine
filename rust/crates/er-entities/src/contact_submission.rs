@@ -9,6 +9,7 @@ pub struct ContactSubmission {
     /// Client submission UUID, also used as the receipt and idempotency key.
     pub id: String,
     /// Chooses a fixed DupeZero inbox.
+    #[serde(deserialize_with = "deserialize_contact_submission_topic")]
     pub topic: String,
     /// Visitor name.
     pub name: String,
@@ -17,6 +18,7 @@ pub struct ContactSubmission {
     /// Plain text submitted by the visitor.
     pub message: String,
     /// Progress from acceptance through confirmed delivery or operator recovery.
+    #[serde(deserialize_with = "deserialize_contact_submission_state")]
     pub state: String,
     /// Total send attempts claimed. Also fences late mail events.
     pub attempt: i64,
@@ -30,6 +32,43 @@ pub struct ContactSubmission {
     pub created_at: ::chrono::DateTime<::chrono::Utc>,
     /// When the state last changed.
     pub updated_at: ::chrono::DateTime<::chrono::Utc>,
+}
+
+fn deserialize_contact_submission_topic<'de, D>(deserializer: D) -> Result<String, D::Error>
+where
+    D: ::serde::Deserializer<'de>,
+{
+    let value = String::deserialize(deserializer)?;
+    match value.as_str() {
+        "general" | "support" => Ok(value),
+        _ => Err(::serde::de::Error::custom(concat!(
+            "expected one of: ",
+            "general",
+            "support"
+        ))),
+    }
+}
+
+fn deserialize_contact_submission_state<'de, D>(deserializer: D) -> Result<String, D::Error>
+where
+    D: ::serde::Deserializer<'de>,
+{
+    let value = String::deserialize(deserializer)?;
+    match value.as_str() {
+        "pending" | "sending" | "submitted" | "delivered" | "failed" | "uncertain" | "resolved" => {
+            Ok(value)
+        }
+        _ => Err(::serde::de::Error::custom(concat!(
+            "expected one of: ",
+            "pending",
+            "sending",
+            "submitted",
+            "delivered",
+            "failed",
+            "uncertain",
+            "resolved"
+        ))),
+    }
 }
 
 impl ContactSubmission {

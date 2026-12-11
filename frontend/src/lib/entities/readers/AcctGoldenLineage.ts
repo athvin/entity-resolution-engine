@@ -7,6 +7,9 @@ import type { AcctGoldenLineage } from "../bindings/AcctGoldenLineage";
 function readUtf8(v: unknown): string {
   return String(v);
 }
+function readJson(v: unknown): unknown {
+  return JSON.parse(String(v)) as unknown;
+}
 function readInt64(v: unknown): number {
   const n = typeof v === "bigint" ? Number(v) : Number(v);
   if (!Number.isSafeInteger(n)) {
@@ -56,17 +59,47 @@ export function readAcctGoldenLineage(table: Table): AcctGoldenLineage[] {
   const rows: AcctGoldenLineage[] = [];
   for (let i = 0; i < table.numRows; i++) {
     rows.push({
-      id: ((v) => (v == null ? null : readUtf8(v)))(table.getChild("id")?.get(i)),
-      entity_id: ((v) => (v == null ? null : readUtf8(v)))(table.getChild("entity_id")?.get(i)),
-      attribute: ((v) => (v == null ? null : readUtf8(v)))(table.getChild("attribute")?.get(i)),
-      record_key: ((v) => (v == null ? null : readUtf8(v)))(table.getChild("record_key")?.get(i)),
-      source_system: ((v) => (v == null ? null : readUtf8(v)))(table.getChild("source_system")?.get(i)),
-      source_record_id: ((v) => (v == null ? null : readUtf8(v)))(table.getChild("source_record_id")?.get(i)),
-      rule: ((v) => (v == null ? null : readUtf8(v)))(table.getChild("rule")?.get(i)),
-      survivorship_version: ((v) => (v == null ? null : readUtf8(v)))(table.getChild("survivorship_version")?.get(i)),
-      created_at: ((v) => (v == null ? null : readTimestamp(v)))(table.getChild("created_at")?.get(i)),
-      updated_at: ((v) => (v == null ? null : readTimestamp(v)))(table.getChild("updated_at")?.get(i)),
-    } as AcctGoldenLineage);
+      id: ((v) => {
+        if (v == null) throw new Error("id: required value is null");
+        return readUtf8(v);
+      })(table.getChild("id")?.get(i)),
+      entity_id: ((v) => {
+        if (v == null) throw new Error("entity_id: required value is null");
+        return readUtf8(v);
+      })(table.getChild("entity_id")?.get(i)),
+      attribute: ((v) => {
+        if (v == null) throw new Error("attribute: required value is null");
+        return readUtf8(v);
+      })(table.getChild("attribute")?.get(i)),
+      record_key: ((v) => {
+        if (v == null) throw new Error("record_key: required value is null");
+        return readUtf8(v);
+      })(table.getChild("record_key")?.get(i)),
+      source_system: ((v) => {
+        if (v == null) throw new Error("source_system: required value is null");
+        return readUtf8(v);
+      })(table.getChild("source_system")?.get(i)),
+      source_record_id: ((v) => {
+        if (v == null) throw new Error("source_record_id: required value is null");
+        return readUtf8(v);
+      })(table.getChild("source_record_id")?.get(i)),
+      rule: ((v) => {
+        if (v == null) throw new Error("rule: required value is null");
+        return readUtf8(v);
+      })(table.getChild("rule")?.get(i)),
+      survivorship_version: ((v) => {
+        if (v == null) throw new Error("survivorship_version: required value is null");
+        return readUtf8(v);
+      })(table.getChild("survivorship_version")?.get(i)),
+      created_at: ((v) => {
+        if (v == null) throw new Error("created_at: required value is null");
+        return readTimestamp(v);
+      })(table.getChild("created_at")?.get(i)),
+      updated_at: ((v) => {
+        if (v == null) throw new Error("updated_at: required value is null");
+        return readTimestamp(v);
+      })(table.getChild("updated_at")?.get(i)),
+    });
   }
   return rows;
 }

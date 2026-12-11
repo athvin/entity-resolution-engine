@@ -15,6 +15,7 @@ pub struct UpsertPolicy {
     /// The connection written through.
     pub salesforce_connection_id: String,
     /// The sObject upserted.
+    #[serde(deserialize_with = "deserialize_upsert_policy_object")]
     pub object: String,
     /// The Salesforce External ID field the upsert is keyed by (e.g. DupeZero_Id__c); it carries the entity id, so a retry can only ever address the same record.
     pub external_id_field: String,
@@ -30,6 +31,22 @@ pub struct UpsertPolicy {
     pub created_at: ::chrono::DateTime<::chrono::Utc>,
     /// When the row last changed.
     pub updated_at: ::chrono::DateTime<::chrono::Utc>,
+}
+
+fn deserialize_upsert_policy_object<'de, D>(deserializer: D) -> Result<String, D::Error>
+where
+    D: ::serde::Deserializer<'de>,
+{
+    let value = String::deserialize(deserializer)?;
+    match value.as_str() {
+        "Lead" | "Contact" | "Account" => Ok(value),
+        _ => Err(::serde::de::Error::custom(concat!(
+            "expected one of: ",
+            "Lead",
+            "Contact",
+            "Account"
+        ))),
+    }
 }
 
 impl UpsertPolicy {

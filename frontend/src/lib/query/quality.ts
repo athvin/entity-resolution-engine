@@ -68,8 +68,13 @@ export function isScored(quality: RecordQuality | undefined): quality is RecordQ
 export function useRecordQuality(org: string, ds: string, limit = 20) {
   return useQuery({
     queryKey: queryKeys.recordQuality(org, ds, limit),
-    queryFn: () =>
-      bffFetch<RecordQuality>(`/api/orgs/${org}/datasets/${ds}/quality?limit=${String(limit)}`),
+    queryFn: () => bffFetch(`/api/orgs/${org}/datasets/${ds}/quality?limit=${String(limit)}`),
     retry: false,
   });
+}
+
+declare module "@/lib/api/contract" {
+  interface BffResponseOverrides {
+    r_311da40cd9bfb420: [`/api/orgs/${string}/datasets/${string}/quality`, RecordQuality];
+  }
 }

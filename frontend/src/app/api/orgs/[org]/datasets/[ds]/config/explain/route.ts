@@ -58,16 +58,12 @@ export async function POST(
       throw new BffFailure(503, "internal", `rule explanation is unavailable: ${ai.reason}`);
     }
 
-    const answer = await forward<ServerExplanation>(
-      access,
-      `/v1/orgs/${org}/datasets/${ds}/config/explain`,
-      {
-        method: "POST",
-        role: "viewer",
-        body: parsed.data,
-        aiKey: ai.keySource === "org" ? ai.apiKey : undefined,
-      },
-    );
+    const answer = await forward(access, `/v1/orgs/${org}/datasets/${ds}/config/explain`, {
+      method: "POST",
+      role: "viewer",
+      body: parsed.data,
+      aiKey: ai.keySource === "org" ? ai.apiKey : undefined,
+    });
     if (answer.explanation === null) {
       // The safety-refusal case lands here too, and reads as "no explanation"
       // rather than as an outage.
@@ -75,4 +71,13 @@ export async function POST(
     }
     return NextResponse.json({ block: parsed.data.block, explanation: answer.explanation });
   });
+}
+
+declare module "@/lib/api/contract" {
+  interface BffResponseOverrides {
+    config_explanation: [
+      `post /v1/orgs/${string}/datasets/${string}/config/explain`,
+      ServerExplanation,
+    ];
+  }
 }

@@ -11,9 +11,14 @@ type SourcesPayload = components["schemas"]["ConfiguredSources"];
 export function useSources(org: string, ds: string, enabled = true) {
   return useQuery({
     queryKey: queryKeys.sources(org, ds),
-    queryFn: () =>
-      bffFetch<SourcesPayload>(`${workspaceApiPrefix}/orgs/${org}/datasets/${ds}/sources`),
+    queryFn: () => bffFetch(`${workspaceApiPrefix}/orgs/${org}/datasets/${ds}/sources`),
     enabled,
     staleTime: prefetchedWorkspaceStaleTime,
   });
+}
+
+declare module "@/lib/api/contract" {
+  interface BffResponseOverrides {
+    r_e758eb07d580ffb9: [`/api/orgs/${string}/datasets/${string}/sources`, SourcesPayload];
+  }
 }

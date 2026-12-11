@@ -476,6 +476,7 @@ $er$;"#,
   updated_at timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY (id)
 );
+CREATE INDEX IF NOT EXISTS api_keys_org ON public.api_keys (org_id);
 DO $er$
 DECLARE added name;
 BEGIN
@@ -615,6 +616,7 @@ $er$;"#,
   finished_at timestamptz,
   PRIMARY KEY (id)
 );
+CREATE INDEX IF NOT EXISTS jobs_org ON public.jobs (org_id, state);
 CREATE UNIQUE INDEX IF NOT EXISTS jobs_idempotency ON public.jobs (org_id, idempotency_key) WHERE idempotency_key IS NOT NULL;
 CREATE UNIQUE INDEX IF NOT EXISTS jobs_one_active_per_dataset ON public.jobs (dataset_id) WHERE state IN ('dispatching','running','canceling');
 CREATE UNIQUE INDEX IF NOT EXISTS jobs_one_active_org_level ON public.jobs (org_id) WHERE state IN ('dispatching','running','canceling') AND dataset_id IS NULL;
@@ -786,6 +788,7 @@ $er$;"#,
   PRIMARY KEY (id),
   UNIQUE (dataset_id, version)
 );
+CREATE INDEX IF NOT EXISTS config_versions_org ON public.config_versions (org_id, dataset_id);
 CREATE INDEX IF NOT EXISTS config_versions_dataset ON public.config_versions (dataset_id, version);
 CREATE UNIQUE INDEX IF NOT EXISTS config_versions_source_draft_fingerprint ON public.config_versions (dataset_id, source_draft_fingerprint) WHERE source_draft_fingerprint IS NOT NULL;
 DO $er$
@@ -1045,6 +1048,7 @@ $er$;"#,
   updated_at timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY (id)
 );
+CREATE INDEX IF NOT EXISTS schedules_org ON public.schedules (org_id, dataset_id);
 CREATE UNIQUE INDEX IF NOT EXISTS schedules_one_correction_per_dataset ON public.schedules (dataset_id) WHERE source = 'config:correction_pass';
 CREATE UNIQUE INDEX IF NOT EXISTS schedules_one_maintenance_per_org ON public.schedules (org_id) WHERE source = 'system:lake_maintain';
 CREATE INDEX IF NOT EXISTS schedules_dataset ON public.schedules (dataset_id, source);
@@ -1687,6 +1691,7 @@ $er$;"#,
 );
 CREATE UNIQUE INDEX IF NOT EXISTS lead_conversion_applies_proposal ON public.lead_conversion_applies (lead_conversion_id);
 CREATE INDEX IF NOT EXISTS lead_conversion_applies_dataset ON public.lead_conversion_applies (org_id, dataset_id, status);
+CREATE INDEX IF NOT EXISTS lead_conversion_applies_by_dataset ON public.lead_conversion_applies (dataset_id, status);
 DO $er$
 DECLARE added name;
 BEGIN
@@ -2126,6 +2131,7 @@ $er$;"#,
 );
 CREATE UNIQUE INDEX IF NOT EXISTS merge_applies_preview ON public.merge_applies (merge_preview_id);
 CREATE INDEX IF NOT EXISTS merge_applies_dataset ON public.merge_applies (org_id, dataset_id, status);
+CREATE INDEX IF NOT EXISTS merge_applies_by_dataset ON public.merge_applies (dataset_id, status);
 DO $er$
 DECLARE added name;
 BEGIN
@@ -2230,6 +2236,7 @@ $er$;"#,
 );
 CREATE UNIQUE INDEX IF NOT EXISTS merge_apply_operations_seq ON public.merge_apply_operations (merge_apply_id, seq);
 CREATE INDEX IF NOT EXISTS merge_apply_operations_org ON public.merge_apply_operations (org_id, dataset_id);
+CREATE INDEX IF NOT EXISTS merge_apply_operations_dataset ON public.merge_apply_operations (dataset_id, merge_apply_id);
 DO $er$
 DECLARE added name;
 BEGIN
@@ -2355,6 +2362,7 @@ $er$;"#,
   PRIMARY KEY (id)
 );
 CREATE INDEX IF NOT EXISTS merge_auto_approvals_scope ON public.merge_auto_approvals (org_id, dataset_id, salesforce_connection_id, object);
+CREATE INDEX IF NOT EXISTS merge_auto_approvals_dataset ON public.merge_auto_approvals (dataset_id, salesforce_connection_id, object);
 DO $er$
 DECLARE added name;
 BEGIN
@@ -2599,6 +2607,7 @@ $er$;"#,
 );
 CREATE UNIQUE INDEX IF NOT EXISTS merge_restores_apply ON public.merge_restores (merge_apply_id);
 CREATE INDEX IF NOT EXISTS merge_restores_dataset ON public.merge_restores (org_id, dataset_id, status);
+CREATE INDEX IF NOT EXISTS merge_restores_by_dataset ON public.merge_restores (dataset_id, status);
 DO $er$
 DECLARE added name;
 BEGIN
@@ -2726,6 +2735,7 @@ $er$;"#,
 );
 CREATE UNIQUE INDEX IF NOT EXISTS merge_restore_steps_seq ON public.merge_restore_steps (merge_restore_id, seq);
 CREATE INDEX IF NOT EXISTS merge_restore_steps_org ON public.merge_restore_steps (org_id, dataset_id);
+CREATE INDEX IF NOT EXISTS merge_restore_steps_dataset ON public.merge_restore_steps (dataset_id, merge_restore_id);
 DO $er$
 DECLARE added name;
 BEGIN
@@ -3666,7 +3676,7 @@ $er$;"#,
     r#"CREATE TABLE IF NOT EXISTS public.run_costs (
   id text NOT NULL,
   org_id text NOT NULL REFERENCES orgs(id),
-  dataset_id text,
+  dataset_id text REFERENCES datasets(id),
   job_id text NOT NULL,
   task_instance_id text NOT NULL,
   task_id text NOT NULL,
@@ -3686,6 +3696,7 @@ $er$;"#,
 );
 CREATE UNIQUE INDEX IF NOT EXISTS run_costs_attempt ON public.run_costs (task_instance_id);
 CREATE INDEX IF NOT EXISTS run_costs_org_period ON public.run_costs (org_id, billing_period, dataset_id);
+CREATE INDEX IF NOT EXISTS run_costs_dataset_period ON public.run_costs (dataset_id, billing_period);
 DO $er$
 DECLARE added name;
 BEGIN
@@ -3700,6 +3711,28 @@ BEGIN
     JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1]
     WHERE c.conrelid = 'public.run_costs'::regclass AND c.contype = 'f'
       AND cardinality(c.conkey) = 1 AND a.attname = 'org_id';
+    BEGIN
+      EXECUTE format('ALTER TABLE public.%I VALIDATE CONSTRAINT %I', 'run_costs', added);
+    EXCEPTION WHEN check_violation OR foreign_key_violation THEN
+      RAISE WARNING 'constraint % on public.run_costs enforces new writes only: existing rows violate it', added;
+    END;
+  END IF;
+END
+$er$;
+DO $er$
+DECLARE added name;
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint c
+    JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1]
+    WHERE c.conrelid = 'public.run_costs'::regclass AND c.contype = 'f'
+      AND cardinality(c.conkey) = 1 AND a.attname = 'dataset_id'
+  ) THEN
+    ALTER TABLE public.run_costs ADD FOREIGN KEY (dataset_id) REFERENCES datasets(id) NOT VALID;
+    SELECT c.conname INTO added FROM pg_constraint c
+    JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1]
+    WHERE c.conrelid = 'public.run_costs'::regclass AND c.contype = 'f'
+      AND cardinality(c.conkey) = 1 AND a.attname = 'dataset_id';
     BEGIN
       EXECUTE format('ALTER TABLE public.%I VALIDATE CONSTRAINT %I', 'run_costs', added);
     EXCEPTION WHEN check_violation OR foreign_key_violation THEN
@@ -4705,6 +4738,7 @@ $er$;"#,
   PRIMARY KEY (id)
 );
 CREATE INDEX IF NOT EXISTS upsert_policies_scope ON public.upsert_policies (org_id, dataset_id, salesforce_connection_id, object);
+CREATE INDEX IF NOT EXISTS upsert_policies_dataset ON public.upsert_policies (dataset_id, salesforce_connection_id, object);
 DO $er$
 DECLARE added name;
 BEGIN
@@ -4969,6 +5003,7 @@ $er$;"#,
 );
 CREATE UNIQUE INDEX IF NOT EXISTS upsert_applies_preview ON public.upsert_applies (upsert_preview_id);
 CREATE INDEX IF NOT EXISTS upsert_applies_dataset ON public.upsert_applies (org_id, dataset_id, status);
+CREATE INDEX IF NOT EXISTS upsert_applies_by_dataset ON public.upsert_applies (dataset_id, status);
 DO $er$
 DECLARE added name;
 BEGIN
@@ -5091,6 +5126,7 @@ $er$;"#,
   updated_at timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY (id)
 );
+CREATE INDEX IF NOT EXISTS webhooks_org ON public.webhooks (org_id);
 CREATE INDEX IF NOT EXISTS webhooks_dataset ON public.webhooks (dataset_id);
 DO $er$
 DECLARE added name;

@@ -507,7 +507,7 @@ erDiagram
     run_costs {
         varchar id PK
         varchar org_id FK
-        varchar dataset_id
+        varchar dataset_id FK
         varchar job_id
         varchar task_instance_id UK
         varchar task_id
@@ -913,6 +913,7 @@ erDiagram
     result_deliveries }o--|| dataset_bindings : "dataset_binding_id → id"
     result_deliveries }o--|| connections : "connection_id → id"
     run_costs }o--|| orgs : "org_id → id"
+    run_costs }o..|| datasets : "dataset_id → id"
     s3_ingest_cursors }o--|| orgs : "org_id → id"
     s3_ingest_cursors }o--|| datasets : "dataset_id → id"
     s3_ingest_cursors }o..|| dataset_bindings : "dataset_binding_id → id"

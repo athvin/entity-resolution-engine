@@ -74,13 +74,19 @@ export type SourceAnalysisInput = { source: string } | { sample: SourceSample };
 export function useSourceAnalysis(org: string, ds: string) {
   return useMutation({
     mutationFn: (input: SourceAnalysisInput) =>
-      bffFetch<SourceAnalysis>(
-        `${workspaceApiPrefix}/orgs/${org}/datasets/${ds}/sources/analysis`,
-        {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify(input),
-        },
-      ),
+      bffFetch(`${workspaceApiPrefix}/orgs/${org}/datasets/${ds}/sources/analysis`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(input),
+      }),
   });
+}
+
+declare module "@/lib/api/contract" {
+  interface BffResponseOverrides {
+    r_9f5b608e61dcbf75: [
+      `post /api/orgs/${string}/datasets/${string}/sources/analysis`,
+      SourceAnalysis,
+    ];
+  }
 }

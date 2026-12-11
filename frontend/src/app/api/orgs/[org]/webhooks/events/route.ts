@@ -19,7 +19,7 @@ export async function GET(
   return respond(async () => {
     const { org } = await params;
     const access = await requireOrgAccess(org, "viewer");
-    const page = await forward<unknown>(access, `/v1/orgs/${org}/webhooks/events`);
+    const page = await forward(access, `/v1/orgs/${org}/webhooks/events`);
     return NextResponse.json(listFrom(page, "events"));
   });
 }

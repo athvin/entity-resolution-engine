@@ -8,7 +8,7 @@ export async function GET(_request: Request, { params }: Params): Promise<NextRe
   return respond(async () => {
     const { org, ds, previewId } = await params;
     const access = await requireDatasetAccess(org, ds, "viewer");
-    const view = await forward<unknown>(
+    const view = await forward(
       access,
       `/v1/orgs/${org}/datasets/${ds}/merge-previews/${encodeURIComponent(previewId)}/restore`,
     );
@@ -20,7 +20,7 @@ export async function POST(_request: Request, { params }: Params): Promise<NextR
   return respond(async () => {
     const { org, ds, previewId } = await params;
     const access = await requireDatasetAccess(org, ds, "admin");
-    const view = await forward<unknown>(
+    const view = await forward(
       access,
       `/v1/orgs/${org}/datasets/${ds}/merge-previews/${encodeURIComponent(previewId)}/restore`,
       { method: "POST", role: "admin" },

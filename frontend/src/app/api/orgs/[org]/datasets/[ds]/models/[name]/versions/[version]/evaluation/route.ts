@@ -34,7 +34,7 @@ export async function GET(
       const value = incoming.get(key);
       if (value !== null) searchParams.set(key, value);
     }
-    const evaluation = await forward<unknown>(
+    const evaluation = await forward(
       access,
       `/v1/orgs/${org}/datasets/${ds}/models/${encodeURIComponent(name)}/versions/${encodeURIComponent(
         version,

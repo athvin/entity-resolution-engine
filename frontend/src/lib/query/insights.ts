@@ -41,7 +41,7 @@ export interface InsightRow {
 export function useInsights(org: string, ds: string) {
   return useQuery({
     queryKey: queryKeys.insights(org, ds),
-    queryFn: () => bffFetch<InsightRow[]>(`/api/orgs/${org}/datasets/${ds}/insights`),
+    queryFn: () => bffFetch(`/api/orgs/${org}/datasets/${ds}/insights`),
   });
 }
 
@@ -76,7 +76,16 @@ export interface SourceAttributionPage {
 export function useSourceAttribution(org: string, ds: string) {
   return useQuery({
     queryKey: queryKeys.insightSources(org, ds),
-    queryFn: () =>
-      bffFetch<SourceAttributionPage>(`/api/orgs/${org}/datasets/${ds}/insights/sources`),
+    queryFn: () => bffFetch(`/api/orgs/${org}/datasets/${ds}/insights/sources`),
   });
+}
+
+declare module "@/lib/api/contract" {
+  interface BffResponseOverrides {
+    r_4791f685f00f4be9: [`/api/orgs/${string}/datasets/${string}/insights`, InsightRow[]];
+    r_cb6fbe594d68fd60: [
+      `/api/orgs/${string}/datasets/${string}/insights/sources`,
+      SourceAttributionPage,
+    ];
+  }
 }

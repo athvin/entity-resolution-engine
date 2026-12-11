@@ -23,7 +23,7 @@ export async function POST(
     // value goes through rather than the raw text.
     const raw = await request.text();
     const body: unknown = raw ? JSON.parse(raw) : undefined;
-    const result = await forward<unknown>(
+    const result = await forward(
       access,
       `/v1/orgs/${org}/datasets/${ds}/jobs/${encodeURIComponent(jobId)}/tasks/${encodeURIComponent(taskId)}/clear`,
       {

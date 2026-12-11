@@ -121,11 +121,7 @@ export function PasswordForm({
       controller.abort();
     }, 15_000);
     try {
-      const result = await bffFetch<{
-        ok: boolean;
-        redirect: string;
-        returnPathChecked?: boolean;
-      }>("/api/auth/login", {
+      const result = await bffFetch("/api/auth/login", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
@@ -267,4 +263,13 @@ export function LoginForm({ serverRedirect = false }: { serverRedirect?: boolean
       </Card>
     </AuthFrame>
   );
+}
+
+declare module "@/lib/api/contract" {
+  interface BffResponseOverrides {
+    r_174ed3adcc3a00c6: [
+      `post /api/auth/login`,
+      { ok: boolean; redirect: string; returnPathChecked?: boolean },
+    ];
+  }
 }

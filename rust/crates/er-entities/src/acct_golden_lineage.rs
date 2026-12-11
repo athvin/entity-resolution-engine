@@ -29,7 +29,7 @@ pub struct AcctGoldenLineage {
 }
 
 /// Per-attribute survivorship provenance for a resolved account: which record each surviving value came from.
-#[derive(Debug, Clone, PartialEq, Serialize, ::utoipa::ToSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ::utoipa::ToSchema)]
 #[schema(as = AcctGoldenLineage)]
 pub struct AcctGoldenLineageWire {
     /// Content-derived row id: sha256('acct_golden_lineage:' || entity_id || ':' || attribute).

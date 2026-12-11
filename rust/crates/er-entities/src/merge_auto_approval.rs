@@ -15,6 +15,7 @@ pub struct MergeAutoApproval {
     /// The connection the rule covers.
     pub salesforce_connection_id: String,
     /// The sObject the rule covers.
+    #[serde(deserialize_with = "deserialize_merge_auto_approval_object")]
     pub object: String,
     /// false is how a rule is turned off: a newer revision that approves nothing.
     pub enabled: bool,
@@ -28,6 +29,22 @@ pub struct MergeAutoApproval {
     pub created_at: ::chrono::DateTime<::chrono::Utc>,
     /// When the row last changed.
     pub updated_at: ::chrono::DateTime<::chrono::Utc>,
+}
+
+fn deserialize_merge_auto_approval_object<'de, D>(deserializer: D) -> Result<String, D::Error>
+where
+    D: ::serde::Deserializer<'de>,
+{
+    let value = String::deserialize(deserializer)?;
+    match value.as_str() {
+        "Lead" | "Contact" | "Account" => Ok(value),
+        _ => Err(::serde::de::Error::custom(concat!(
+            "expected one of: ",
+            "Lead",
+            "Contact",
+            "Account"
+        ))),
+    }
 }
 
 impl MergeAutoApproval {

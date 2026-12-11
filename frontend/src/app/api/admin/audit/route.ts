@@ -17,7 +17,7 @@ export async function GET(request: Request): Promise<NextResponse> {
     const searchParams = new URLSearchParams({ limit: incoming.get("limit") ?? "100" });
     const org = incoming.get("org");
     if (org) searchParams.set("org", org);
-    const controlPlane = await operatorFetch<unknown[]>(identity, "/v1/audit", { searchParams });
+    const controlPlane = await operatorFetch(identity, "/v1/audit", { searchParams });
 
     const database = await db();
     const app = await database

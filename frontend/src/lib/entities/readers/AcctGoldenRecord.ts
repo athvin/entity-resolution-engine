@@ -7,6 +7,9 @@ import type { AcctGoldenRecord } from "../bindings/AcctGoldenRecord";
 function readUtf8(v: unknown): string {
   return String(v);
 }
+function readJson(v: unknown): unknown {
+  return JSON.parse(String(v)) as unknown;
+}
 function readInt64(v: unknown): number {
   const n = typeof v === "bigint" ? Number(v) : Number(v);
   if (!Number.isSafeInteger(n)) {
@@ -56,7 +59,10 @@ export function readAcctGoldenRecord(table: Table): AcctGoldenRecord[] {
   const rows: AcctGoldenRecord[] = [];
   for (let i = 0; i < table.numRows; i++) {
     rows.push({
-      id: ((v) => (v == null ? null : readUtf8(v)))(table.getChild("id")?.get(i)),
+      id: ((v) => {
+        if (v == null) throw new Error("id: required value is null");
+        return readUtf8(v);
+      })(table.getChild("id")?.get(i)),
       company_name: ((v) => (v == null ? null : readUtf8(v)))(table.getChild("company_name")?.get(i)),
       domain: ((v) => (v == null ? null : readUtf8(v)))(table.getChild("domain")?.get(i)),
       phone_e164: ((v) => (v == null ? null : readUtf8(v)))(table.getChild("phone_e164")?.get(i)),
@@ -64,12 +70,24 @@ export function readAcctGoldenRecord(table: Table): AcctGoldenRecord[] {
       addr_city: ((v) => (v == null ? null : readUtf8(v)))(table.getChild("addr_city")?.get(i)),
       addr_region: ((v) => (v == null ? null : readUtf8(v)))(table.getChild("addr_region")?.get(i)),
       addr_postal: ((v) => (v == null ? null : readUtf8(v)))(table.getChild("addr_postal")?.get(i)),
-      metadata: ((v) => (v == null ? null : readUtf8(v)))(table.getChild("metadata")?.get(i)),
-      survivorship_version: ((v) => (v == null ? null : readUtf8(v)))(table.getChild("survivorship_version")?.get(i)),
-      assembled_at: ((v) => (v == null ? null : readTimestamp(v)))(table.getChild("assembled_at")?.get(i)),
-      created_at: ((v) => (v == null ? null : readTimestamp(v)))(table.getChild("created_at")?.get(i)),
-      updated_at: ((v) => (v == null ? null : readTimestamp(v)))(table.getChild("updated_at")?.get(i)),
-    } as AcctGoldenRecord);
+      metadata: ((v) => (v == null ? null : readJson(v)))(table.getChild("metadata")?.get(i)),
+      survivorship_version: ((v) => {
+        if (v == null) throw new Error("survivorship_version: required value is null");
+        return readUtf8(v);
+      })(table.getChild("survivorship_version")?.get(i)),
+      assembled_at: ((v) => {
+        if (v == null) throw new Error("assembled_at: required value is null");
+        return readTimestamp(v);
+      })(table.getChild("assembled_at")?.get(i)),
+      created_at: ((v) => {
+        if (v == null) throw new Error("created_at: required value is null");
+        return readTimestamp(v);
+      })(table.getChild("created_at")?.get(i)),
+      updated_at: ((v) => {
+        if (v == null) throw new Error("updated_at: required value is null");
+        return readTimestamp(v);
+      })(table.getChild("updated_at")?.get(i)),
+    });
   }
   return rows;
 }

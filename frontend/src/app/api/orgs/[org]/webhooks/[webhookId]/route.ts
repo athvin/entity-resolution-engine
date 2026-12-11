@@ -9,7 +9,7 @@ export async function DELETE(
   return respond(async () => {
     const { org, webhookId } = await params;
     const access = await requireOrgAccess(org, "admin");
-    const result = await forward<unknown>(
+    const result = await forward(
       access,
       `/v1/orgs/${org}/webhooks/${encodeURIComponent(webhookId)}`,
       { method: "DELETE", role: "admin" },

@@ -16,6 +16,7 @@ CREATE TABLE IF NOT EXISTS public.upsert_applies (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS upsert_applies_preview ON public.upsert_applies (upsert_preview_id);
 CREATE INDEX IF NOT EXISTS upsert_applies_dataset ON public.upsert_applies (org_id, dataset_id, status);
+CREATE INDEX IF NOT EXISTS upsert_applies_by_dataset ON public.upsert_applies (dataset_id, status);
 DO $er$
 DECLARE added name;
 BEGIN

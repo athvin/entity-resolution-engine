@@ -1,6 +1,5 @@
 import { NextResponse } from "next/server";
 
-import type { components } from "@/lib/api/schema";
 import { BffFailure, datasetPath, forward, requireDatasetAccess, respond } from "@/lib/bff/proxy";
 
 export async function POST(
@@ -16,16 +15,12 @@ export async function POST(
     if (!contentType || !/^multipart\/form-data\s*;/i.test(contentType) || !request.body) {
       throw new BffFailure(422, "validation", "Send the reviewed mapping and file together.");
     }
-    const receipt = await forward<components["schemas"]["SourceActivationReceipt"]>(
-      access,
-      datasetPath(access, "/source-activations"),
-      {
-        method: "POST",
-        role: "admin",
-        idempotencyKey: key,
-        streamBody: { body: request.body, contentType },
-      },
-    );
+    const receipt = await forward(access, datasetPath(access, "/source-activations"), {
+      method: "POST",
+      role: "admin",
+      idempotencyKey: key,
+      streamBody: { body: request.body, contentType },
+    });
     return NextResponse.json(receipt, { status: 202 });
   });
 }

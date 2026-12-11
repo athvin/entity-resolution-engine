@@ -17,7 +17,7 @@ export async function POST(
   return respond(async () => {
     const { org, ds, reviewId } = await params;
     const access = await requireDatasetAccess(org, ds, "steward");
-    const result = await forward<unknown>(
+    const result = await forward(
       access,
       `/v1/orgs/${org}/datasets/${ds}/reviews/${encodeURIComponent(reviewId)}/undo-ai`,
       { method: "POST", role: "steward" },

@@ -14,7 +14,7 @@ export async function GET(
     const incoming = new URL(request.url).searchParams;
     const searchParams = new URLSearchParams();
     for (const value of incoming.getAll("key")) searchParams.append("key", value);
-    const page = await forward<unknown>(access, `/v1/orgs/${org}/datasets/${ds}/records`, {
+    const page = await forward(access, `/v1/orgs/${org}/datasets/${ds}/records`, {
       searchParams,
     });
     return NextResponse.json(page);

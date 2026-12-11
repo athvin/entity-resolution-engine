@@ -15,6 +15,7 @@ pub struct WritebackPolicy {
     /// The connection the policy writes through.
     pub salesforce_connection_id: String,
     /// The sObject the policy covers.
+    #[serde(deserialize_with = "deserialize_writeback_policy_object")]
     pub object: String,
     /// One of er_golden's master election policies, used for this object's groups.
     pub election_policy: String,
@@ -28,6 +29,22 @@ pub struct WritebackPolicy {
     pub created_at: ::chrono::DateTime<::chrono::Utc>,
     /// When the row last changed.
     pub updated_at: ::chrono::DateTime<::chrono::Utc>,
+}
+
+fn deserialize_writeback_policy_object<'de, D>(deserializer: D) -> Result<String, D::Error>
+where
+    D: ::serde::Deserializer<'de>,
+{
+    let value = String::deserialize(deserializer)?;
+    match value.as_str() {
+        "Lead" | "Contact" | "Account" => Ok(value),
+        _ => Err(::serde::de::Error::custom(concat!(
+            "expected one of: ",
+            "Lead",
+            "Contact",
+            "Account"
+        ))),
+    }
 }
 
 impl WritebackPolicy {

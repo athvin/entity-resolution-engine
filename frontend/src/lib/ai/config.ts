@@ -46,19 +46,19 @@ interface ServerAiSettings {
   updated_at: string | null;
 }
 
-function settingsPath(access: EffectiveOrgAccess): string {
-  return `/v1/orgs/${access.org}/ai-settings`;
+function settingsPath(access: EffectiveOrgAccess) {
+  return `/v1/orgs/${access.org}/ai-settings` as const;
 }
 
 async function readServer(access: EffectiveOrgAccess): Promise<ServerAiSettings> {
-  return forward<ServerAiSettings>(access, settingsPath(access));
+  return forward(access, settingsPath(access));
 }
 
 async function writeServer(
   access: EffectiveOrgAccess,
   body: { enabled: boolean; model: string | null; own_key: boolean },
 ): Promise<ServerAiSettings> {
-  return forward<ServerAiSettings>(access, settingsPath(access), {
+  return forward(access, settingsPath(access), {
     method: "PUT",
     role: "admin",
     body,
@@ -315,4 +315,11 @@ export async function writeAiSettings(
   // The key first, then the switch: a failure here surfaces as a failed save
   // the admin retries, and the key write above is idempotent.
   await writeServer(access, { enabled: write.enabled, model, own_key: ciphertext !== null });
+}
+
+declare module "@/lib/api/contract" {
+  interface BffResponseOverrides {
+    ai_settings_read: [`/v1/orgs/${string}/ai-settings`, ServerAiSettings];
+    ai_settings_write: [`put /v1/orgs/${string}/ai-settings`, ServerAiSettings];
+  }
 }

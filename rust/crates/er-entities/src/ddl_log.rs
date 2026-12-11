@@ -15,6 +15,7 @@ pub struct DdlLog {
     /// current_setting('er.actor') when the writer declared itself, else the session user.
     pub actor: String,
     /// Which event-trigger phase captured the row (sql_drop owns drops; ddl_command_end owns everything else).
+    #[serde(deserialize_with = "deserialize_ddl_log_phase")]
     pub phase: String,
     /// The command tag (CREATE TABLE, ALTER TABLE, DROP INDEX, ...).
     pub ddl_tag: String,
@@ -24,6 +25,21 @@ pub struct DdlLog {
     pub object_identity: Option<String>,
     /// Best-effort current_query(): the client's statement text, which may contain more than the one command.
     pub command_text: Option<String>,
+}
+
+fn deserialize_ddl_log_phase<'de, D>(deserializer: D) -> Result<String, D::Error>
+where
+    D: ::serde::Deserializer<'de>,
+{
+    let value = String::deserialize(deserializer)?;
+    match value.as_str() {
+        "ddl_command_end" | "sql_drop" => Ok(value),
+        _ => Err(::serde::de::Error::custom(concat!(
+            "expected one of: ",
+            "ddl_command_end",
+            "sql_drop"
+        ))),
+    }
 }
 
 impl DdlLog {

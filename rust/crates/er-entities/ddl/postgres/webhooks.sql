@@ -10,6 +10,7 @@ CREATE TABLE IF NOT EXISTS public.webhooks (
   updated_at timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY (id)
 );
+CREATE INDEX IF NOT EXISTS webhooks_org ON public.webhooks (org_id);
 CREATE INDEX IF NOT EXISTS webhooks_dataset ON public.webhooks (dataset_id);
 DO $er$
 DECLARE added name;

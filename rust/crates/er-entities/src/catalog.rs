@@ -463,6 +463,9 @@ columns:
     default: "now()"
     volatile: true
     description: "Wall-clock last-write time (database default; advanced by mutations once the entity migrates)."
+indexes:
+  - name: api_keys_org
+    columns: [org_id]
 "#,
     ),
     (
@@ -984,6 +987,8 @@ columns:
     volatile: true
     description: "Wall-clock last-write time (database default; advanced by mutations once the entity migrates)."
 indexes:
+  - name: config_versions_org
+    columns: [org_id, dataset_id]
   # V17: the dataset-scoped read path.
   - name: config_versions_dataset
     columns: [dataset_id, version]
@@ -2146,6 +2151,8 @@ columns:
     volatile: true
     description: "When the job finished."
 indexes:
+  - name: jobs_org
+    columns: [org_id, state]
   - name: jobs_idempotency
     columns: [org_id, idempotency_key]
     unique: true
@@ -2410,6 +2417,8 @@ indexes:
     unique: true
   - name: lead_conversion_applies_dataset
     columns: [org_id, dataset_id, status]
+  - name: lead_conversion_applies_by_dataset
+    columns: [dataset_id, status]
 "#,
     ),
     (
@@ -2677,6 +2686,8 @@ indexes:
     unique: true
   - name: merge_applies_dataset
     columns: [org_id, dataset_id, status]
+  - name: merge_applies_by_dataset
+    columns: [dataset_id, status]
 "#,
     ),
     (
@@ -2750,6 +2761,8 @@ indexes:
     unique: true
   - name: merge_apply_operations_org
     columns: [org_id, dataset_id]
+  - name: merge_apply_operations_dataset
+    columns: [dataset_id, merge_apply_id]
 "#,
     ),
     (
@@ -2819,6 +2832,8 @@ columns:
 indexes:
   - name: merge_auto_approvals_scope
     columns: [org_id, dataset_id, salesforce_connection_id, object]
+  - name: merge_auto_approvals_dataset
+    columns: [dataset_id, salesforce_connection_id, object]
 "#,
     ),
     (
@@ -3149,6 +3164,8 @@ indexes:
     unique: true
   - name: merge_restores_dataset
     columns: [org_id, dataset_id, status]
+  - name: merge_restores_by_dataset
+    columns: [dataset_id, status]
 "#,
     ),
     (
@@ -3225,6 +3242,8 @@ indexes:
     unique: true
   - name: merge_restore_steps_org
     columns: [org_id, dataset_id]
+  - name: merge_restore_steps_dataset
+    columns: [dataset_id, merge_restore_id]
 "#,
     ),
     (
@@ -4361,6 +4380,7 @@ columns:
     description: "The tenant the attempt ran for."
   - name: dataset_id
     type: varchar
+    references: { relation: datasets, column: id }
     description: "The dataset, when the job named one."
   - name: job_id
     type: varchar
@@ -4425,6 +4445,8 @@ indexes:
     unique: true
   - name: run_costs_org_period
     columns: [org_id, billing_period, dataset_id]
+  - name: run_costs_dataset_period
+    columns: [dataset_id, billing_period]
 "#,
     ),
     (
@@ -4905,6 +4927,8 @@ columns:
     volatile: true
     description: "Wall-clock last-write time (database default; advanced by mutations once the entity migrates)."
 indexes:
+  - name: schedules_org
+    columns: [org_id, dataset_id]
   # One correction schedule per DATASET: each dataset publishes its own config,
   # and its `correction_pass.cadence` is that dataset's. It was per org until
   # #1010, so a second dataset's first publish failed on this index; fixup
@@ -6020,6 +6044,8 @@ indexes:
     unique: true
   - name: upsert_applies_dataset
     columns: [org_id, dataset_id, status]
+  - name: upsert_applies_by_dataset
+    columns: [dataset_id, status]
 "#,
     ),
     (
@@ -6093,6 +6119,8 @@ columns:
 indexes:
   - name: upsert_policies_scope
     columns: [org_id, dataset_id, salesforce_connection_id, object]
+  - name: upsert_policies_dataset
+    columns: [dataset_id, salesforce_connection_id, object]
 "#,
     ),
     (
@@ -6264,6 +6292,8 @@ columns:
     volatile: true
     description: "Wall-clock last-write time (database default; advanced by mutations once the entity migrates)."
 indexes:
+  - name: webhooks_org
+    columns: [org_id]
   # V17: the dataset-scoped read path.
   - name: webhooks_dataset
     columns: [dataset_id]

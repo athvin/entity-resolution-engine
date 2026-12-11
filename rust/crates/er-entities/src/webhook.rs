@@ -27,7 +27,7 @@ pub struct Webhook {
 }
 
 /// A tenant webhook endpoint: its URL, subscribed events and signing secret.
-#[derive(Debug, Clone, PartialEq, Serialize, ::utoipa::ToSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ::utoipa::ToSchema)]
 #[schema(as = Webhook)]
 pub struct WebhookWire {
     /// The webhook's unique id.

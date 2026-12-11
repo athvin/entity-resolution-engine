@@ -19,19 +19,29 @@ fn manifest() -> StatementManifest {
         .expect("the generated statement manifest parses")
 }
 
-fn substitute_params(
-    sql: &str,
-    stmt: &ManifestStatement,
-    value: &dyn Fn(&ManifestParam) -> String,
-) -> String {
+fn substitute_params(stmt: &ManifestStatement, value: &dyn Fn(&ManifestParam) -> String) -> String {
     // DESCRIBE cannot type DuckLake's splice marker. Turn it back into a named
     // parameter, then apply the same lake-pin removal as the analyser.
     let sql = stmt.sql.replace("{snapshot}", "$snapshot");
     let rewritten = rewrite_lake(&sql);
     let mut out = rewritten.sql;
-    for param in &stmt.params {
-        let re = Regex::new(&format!(r"\${}\b", regex::escape(&param.name))).unwrap();
-        out = re.replace_all(&out, NoExpand(&value(param))).to_string();
+    let has_snapshot = stmt.sql.contains("{snapshot}");
+    for (index, param) in stmt
+        .params
+        .iter()
+        .filter(|param| !(has_snapshot && param.name == "snapshot"))
+        .enumerate()
+    {
+        let re = Regex::new(&format!(r"\${}\b", index + 1)).unwrap();
+        let mut literal = value(param);
+        if param.param_type == ColumnType::Varchar
+            && Regex::new(&format!(r"(?i)\${}\s*::jsonb?", index + 1))
+                .unwrap()
+                .is_match(&out)
+        {
+            literal = "'{}'".to_string();
+        }
+        out = re.replace_all(&out, NoExpand(&literal)).to_string();
     }
     out
 }
@@ -42,7 +52,7 @@ fn null_literal(param: &ManifestParam) -> String {
 
 fn sample_literal(param: &ManifestParam) -> String {
     match param.param_type {
-        ColumnType::Varchar => "'er_oracle'".to_string(),
+        ColumnType::Varchar => "'2024-01-01 00:00:00'".to_string(),
         ColumnType::Bigint => "1".to_string(),
         ColumnType::Double => "1.0".to_string(),
         ColumnType::Boolean => "TRUE".to_string(),
@@ -65,6 +75,27 @@ fn lake_connection(catalog: &Catalog) -> duckdb::Connection {
         conn.execute_batch(&ddl)
             .unwrap_or_else(|error| panic!("create {}: {error}", entity.relation));
     }
+    conn.execute_batch(
+        "CREATE TEMP TABLE __candidate_key_src AS SELECT *, created_at AS captured_at FROM lake.main.candidate_keys WHERE false;
+         CREATE TEMP TABLE __profile_run_src AS SELECT * FROM lake.main.profile_runs WHERE false;
+         CREATE TEMP TABLE __column_profile_src AS SELECT *, created_at AS captured_at FROM lake.main.column_profiles WHERE false;
+         CREATE TEMP TABLE __metric_src AS SELECT * FROM lake.main.metric_snapshots WHERE false;
+         CREATE TEMP TABLE __metric_source_src AS SELECT * FROM lake.main.metric_snapshot_sources WHERE false;
+         CREATE TEMP TABLE __profile_finding_src AS SELECT *, created_at AS captured_at FROM lake.main.profile_findings WHERE false;
+         CREATE TEMP TABLE __quality_src AS SELECT * FROM lake.main.record_qualities WHERE false;
+         CREATE TEMP TABLE __mem_src AS SELECT * FROM lake.main.entity_membership WHERE false;
+         CREATE TEMP TABLE __membership_live AS SELECT * FROM lake.main.entity_membership WHERE false;
+         CREATE TEMP TABLE __scored_src AS SELECT * FROM lake.main.scored_records WHERE false;
+         CREATE TEMP TABLE __scored_live AS SELECT * FROM lake.main.scored_records WHERE false;
+         CREATE TEMP TABLE __match_src AS SELECT * FROM lake.main.match_scores WHERE false;
+         CREATE TEMP TABLE __event_src AS SELECT * FROM lake.main.entity_events WHERE false;
+         CREATE TEMP TABLE __raw_src AS SELECT id, source_system, source_record_id, payload, content_hash, ingest_batch_id, 0::BIGINT AS seq FROM lake.main.raw_records WHERE false;
+         CREATE TEMP TABLE __ent_src AS SELECT id AS entity_id, status, merged_into FROM lake.main.entities WHERE false;
+         CREATE TEMP TABLE __live_models AS SELECT model_version, tf_snapshot_id FROM lake.main.match_scores WHERE false;
+         CREATE TEMP TABLE __match_stale AS SELECT rec_a_key AS record_key, model_version, tf_snapshot_id, invalidated_at, invalidated_run_id AS run_id FROM lake.main.match_scores WHERE false;
+         CREATE TEMP TABLE __retire_stamp AS SELECT invalidated_at, invalidated_run_id AS run_id FROM lake.main.match_scores WHERE false;",
+    )
+    .expect("create lake write sources");
     conn
 }
 
@@ -78,7 +109,7 @@ fn oracle_lake_reads_match_their_declared_shape() {
     for stmt in manifest
         .statements
         .iter()
-        .filter(|stmt| stmt.store == "lake" && stmt.operation == "read")
+        .filter(|stmt| stmt.store == Store::Duckdb.qualifier() && stmt.operation == "read")
     {
         let expected: Vec<(String, String)> = stmt
             .returns
@@ -90,7 +121,7 @@ fn oracle_lake_reads_match_their_declared_shape() {
                 )
             })
             .collect();
-        let described_sql = substitute_params(&stmt.sql, stmt, &null_literal);
+        let described_sql = substitute_params(stmt, &null_literal);
         let mut prepared = conn
             .prepare(&format!("DESCRIBE {described_sql}"))
             .unwrap_or_else(|error| panic!("DESCRIBE failed for {:?}: {error}", stmt.path));
@@ -126,9 +157,9 @@ fn oracle_lake_writes_execute_and_roll_back() {
     for stmt in manifest
         .statements
         .iter()
-        .filter(|stmt| stmt.store == "lake" && stmt.operation != "read")
+        .filter(|stmt| stmt.store == Store::Duckdb.qualifier() && stmt.operation != "read")
     {
-        let sql = substitute_params(&stmt.sql, stmt, &sample_literal);
+        let sql = substitute_params(stmt, &sample_literal);
         conn.execute_batch("BEGIN;").expect("begin oracle write");
         let result = conn.execute(&sql, []);
         let rollback = conn.execute_batch("ROLLBACK;");

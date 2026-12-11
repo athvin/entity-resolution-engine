@@ -26,7 +26,7 @@ export function useDraftFromProse(org: string, ds: string) {
   const client = useQueryClient();
   return useMutation({
     mutationFn: (instruction: string) =>
-      bffFetch<DraftFromProseResult>(`/api/orgs/${org}/datasets/${ds}/config/draft-from-prose`, {
+      bffFetch(`/api/orgs/${org}/datasets/${ds}/config/draft-from-prose`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ instruction }),
@@ -47,7 +47,7 @@ export interface ExplanationResult {
 export function useExplainRule(org: string, ds: string) {
   return useMutation({
     mutationFn: (input: { block: string; rule: string }) =>
-      bffFetch<ExplanationResult>(`/api/orgs/${org}/datasets/${ds}/config/explain`, {
+      bffFetch(`/api/orgs/${org}/datasets/${ds}/config/explain`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify(input),
@@ -70,9 +70,26 @@ export function useStarterConfig(org: string, ds: string) {
   const client = useQueryClient();
   return useMutation({
     mutationFn: () =>
-      bffFetch<StarterResult>(`/api/orgs/${org}/datasets/${ds}/config/starter`, { method: "POST" }),
+      bffFetch(`/api/orgs/${org}/datasets/${ds}/config/starter`, { method: "POST" }),
     onSuccess: () => {
       void client.invalidateQueries({ queryKey: configKey(org, ds) });
     },
   });
+}
+
+declare module "@/lib/api/contract" {
+  interface BffResponseOverrides {
+    r_6d02ac46008836a4: [
+      `post /api/orgs/${string}/datasets/${string}/config/draft-from-prose`,
+      DraftFromProseResult,
+    ];
+    r_1f73242132f126ef: [
+      `post /api/orgs/${string}/datasets/${string}/config/explain`,
+      ExplanationResult,
+    ];
+    r_4b0be10cf6879ce6: [
+      `post /api/orgs/${string}/datasets/${string}/config/starter`,
+      StarterResult,
+    ];
+  }
 }

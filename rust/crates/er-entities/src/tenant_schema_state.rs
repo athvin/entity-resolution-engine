@@ -15,6 +15,7 @@ pub struct TenantSchemaState {
     /// The catalog version the lake was reconciled toward on the last attempt.
     pub catalog_hash: String,
     /// `current`: nothing was pending; `migrated`: safe statements were applied; `breaking`: the lake differs in a way the reconciler refuses to auto-apply (a rebuild is needed); `error`: the lake could not be opened or the apply failed.
+    #[serde(deserialize_with = "deserialize_tenant_schema_state_status")]
     pub status: String,
     /// What was applied, what is breaking, or the error text — the per-tenant line of the deploy report.
     pub detail: Option<String>,
@@ -24,6 +25,23 @@ pub struct TenantSchemaState {
     pub created_at: ::chrono::DateTime<::chrono::Utc>,
     /// Wall-clock last-write time.
     pub updated_at: ::chrono::DateTime<::chrono::Utc>,
+}
+
+fn deserialize_tenant_schema_state_status<'de, D>(deserializer: D) -> Result<String, D::Error>
+where
+    D: ::serde::Deserializer<'de>,
+{
+    let value = String::deserialize(deserializer)?;
+    match value.as_str() {
+        "current" | "migrated" | "breaking" | "error" => Ok(value),
+        _ => Err(::serde::de::Error::custom(concat!(
+            "expected one of: ",
+            "current",
+            "migrated",
+            "breaking",
+            "error"
+        ))),
+    }
 }
 
 impl TenantSchemaState {

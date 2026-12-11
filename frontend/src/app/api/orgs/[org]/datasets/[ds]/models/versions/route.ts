@@ -31,15 +31,11 @@ export async function POST(
     if (!parsed.success) {
       throw new BffFailure(422, "validation", "model_json and model_version_label are required");
     }
-    const created = await forward<unknown>(
-      access,
-      `/v1/orgs/${org}/datasets/${ds}/models/versions`,
-      {
-        method: "POST",
-        role: "admin",
-        body: parsed.data,
-      },
-    );
+    const created = await forward(access, `/v1/orgs/${org}/datasets/${ds}/models/versions`, {
+      method: "POST",
+      role: "admin",
+      body: parsed.data,
+    });
     return NextResponse.json(created, { status: 201 });
   });
 }

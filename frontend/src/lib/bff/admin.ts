@@ -4,6 +4,7 @@ import type { Identity } from "@/lib/auth/session";
 import { db, schema } from "@/lib/db";
 import { seal } from "@/lib/db/crypto";
 import { env } from "@/lib/env";
+import type { HttpMethod, UpstreamResponse } from "@/lib/api/contract";
 import { BffFailure, requireIdentity } from "./proxy";
 import { upstreamFetch } from "./upstream";
 
@@ -28,11 +29,15 @@ export interface OperatorActor {
 
 /** Call erserver with the operator token (console reads/writes, and self-serve
  * provisioning's server-side steps). */
-export async function operatorFetch<T>(
+export async function operatorFetch<P extends string, M extends HttpMethod = "get">(
   identity: OperatorActor,
-  path: string,
-  options: { method?: string; body?: unknown; searchParams?: URLSearchParams } = {},
-): Promise<T> {
+  path: P,
+  options: {
+    method?: M;
+    body?: unknown;
+    searchParams?: URLSearchParams;
+  } = {},
+): Promise<UpstreamResponse<P, Lowercase<M>>> {
   let response: Response;
   try {
     response = await upstreamFetch({
@@ -63,7 +68,7 @@ export async function operatorFetch<T>(
       detail || `control plane returned ${String(response.status)}`,
     );
   }
-  return (await response.json()) as T;
+  return (await response.json()) as UpstreamResponse<P, Lowercase<M>>;
 }
 
 /**
@@ -74,11 +79,10 @@ export async function mintServiceKeys(identity: OperatorActor, org: string): Pro
   const database = await db();
   const key = Buffer.from(env().ERWEB_CREDENTIAL_KEY, "base64");
   for (const role of ["viewer", "steward", "admin"] as const) {
-    const issued = await operatorFetch<{ id: string; key: string }>(
-      identity,
-      `/v1/orgs/${org}/api-keys`,
-      { method: "POST", body: { role } },
-    );
+    const issued = await operatorFetch(identity, `/v1/orgs/${org}/api-keys`, {
+      method: "POST",
+      body: { role },
+    });
     const sealed = seal(key, org, role, issued.key);
     await database
       .insert(schema.orgCredentials)

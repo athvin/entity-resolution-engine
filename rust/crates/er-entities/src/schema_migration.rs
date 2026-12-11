@@ -15,6 +15,7 @@ pub struct SchemaMigration {
     /// The sha256 of the entity catalog's Postgres DDL that the reconciler was reconciling toward — the schema version.
     pub catalog_hash: String,
     /// `applied`: this row's statement ran; `verified`: nothing was pending under a catalog version the ledger had not seen.
+    #[serde(deserialize_with = "deserialize_schema_migration_kind")]
     pub kind: String,
     /// The store-qualified relation the statement touched (public.jobs); NULL for a verification.
     pub relation: Option<String>,
@@ -22,6 +23,21 @@ pub struct SchemaMigration {
     pub statement: Option<String>,
     /// The reconciler that wrote the row: the binary name and its code version.
     pub applied_by: String,
+}
+
+fn deserialize_schema_migration_kind<'de, D>(deserializer: D) -> Result<String, D::Error>
+where
+    D: ::serde::Deserializer<'de>,
+{
+    let value = String::deserialize(deserializer)?;
+    match value.as_str() {
+        "applied" | "verified" => Ok(value),
+        _ => Err(::serde::de::Error::custom(concat!(
+            "expected one of: ",
+            "applied",
+            "verified"
+        ))),
+    }
 }
 
 impl SchemaMigration {

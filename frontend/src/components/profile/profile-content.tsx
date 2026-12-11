@@ -90,10 +90,7 @@ export function ProfileContent({ org }: { org: string }) {
    */
   const receipts = useQuery({
     queryKey: queryKeys.profileSources(org, ds),
-    queryFn: () =>
-      bffFetch<{ items: ReceiptRow[] }>(
-        `/api/orgs/${org}/datasets/${ds}/imports/receipts?limit=50`,
-      ),
+    queryFn: () => bffFetch(`/api/orgs/${org}/datasets/${ds}/imports/receipts?limit=50`),
     enabled: subject === "raw",
   });
   const sources = [...new Set((receipts.data?.items ?? []).map((r) => r.source_system))].sort();
@@ -402,4 +399,13 @@ function Fact({ label, value }: { label: string; value: string }) {
       <span className="tabular-nums">{value}</span>
     </div>
   );
+}
+
+declare module "@/lib/api/contract" {
+  interface BffResponseOverrides {
+    r_69510f517f346adc: [
+      `/api/orgs/${string}/datasets/${string}/imports/receipts`,
+      { items: ReceiptRow[] },
+    ];
+  }
 }

@@ -3,12 +3,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { bffFetch } from "@/lib/api/client";
-import type {
-  AwsPrincipal,
-  Connection,
-  ConnectionBody,
-  ConnectionTested,
-} from "@/lib/domain/connections";
+import type { AwsPrincipal, Connection, ConnectionBody } from "@/lib/domain/connections";
 import { queryKeys } from "./keys";
 
 /** One connection as er-server lists it, every provider: never its credentials. */
@@ -18,7 +13,7 @@ export type ConnectionRow = Connection;
 export function useConnections(org: string, enabled = true) {
   return useQuery({
     queryKey: queryKeys.connections(org),
-    queryFn: () => bffFetch<ConnectionRow[]>(`/api/orgs/${org}/connections`),
+    queryFn: () => bffFetch(`/api/orgs/${org}/connections`),
     enabled,
   });
 }
@@ -32,7 +27,7 @@ export function useConnections(org: string, enabled = true) {
 export function useAwsPrincipal(org: string, enabled = true) {
   return useQuery({
     queryKey: queryKeys.awsPrincipal(org),
-    queryFn: () => bffFetch<AwsPrincipal>(`/api/orgs/${org}/connections/aws-principal`),
+    queryFn: () => bffFetch(`/api/orgs/${org}/connections/aws-principal`),
     enabled,
     staleTime: Infinity,
     retry: false,
@@ -47,7 +42,7 @@ export function useCreateConnection(org: string) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (body: ConnectionBody) =>
-      bffFetch<ConnectionRow>(`/api/orgs/${org}/connections`, {
+      bffFetch(`/api/orgs/${org}/connections`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify(body),
@@ -65,7 +60,7 @@ export function useTestConnection(org: string) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (connectionId: string) =>
-      bffFetch<ConnectionTested>(`${path(org, connectionId)}/test`, { method: "POST" }),
+      bffFetch(`${path(org, connectionId)}/test`, { method: "POST" }),
     onSettled: () => void queryClient.invalidateQueries({ queryKey: queryKeys.connections(org) }),
   });
 }
@@ -73,8 +68,15 @@ export function useTestConnection(org: string) {
 export function useDeleteConnection(org: string) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (connectionId: string) =>
-      bffFetch<{ deleted: boolean }>(path(org, connectionId), { method: "DELETE" }),
+    mutationFn: (connectionId: string) => bffFetch(path(org, connectionId), { method: "DELETE" }),
     onSettled: () => void queryClient.invalidateQueries({ queryKey: queryKeys.connections(org) }),
   });
+}
+
+declare module "@/lib/api/contract" {
+  interface BffResponseOverrides {
+    r_7bc2140088aa7cc2: [`/api/orgs/${string}/connections`, ConnectionRow[]];
+    r_f4e83c1239d7b412: [`/api/orgs/${string}/connections/aws-principal`, AwsPrincipal];
+    r_bb046b364402adb0: [`post /api/orgs/${string}/connections`, ConnectionRow];
+  }
 }

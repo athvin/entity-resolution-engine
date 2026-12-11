@@ -12,7 +12,7 @@ interface SignInOptions {
 }
 
 async function renderLogin(container: HTMLElement) {
-  const options = await bffFetch<SignInOptions>("/app-api/auth/sign-in-options", {
+  const options = await bffFetch("/app-api/auth/sign-in-options", {
     signal: AbortSignal.timeout(5_000),
   }).catch(() => null);
   const frontDoor = options?.providers.length
@@ -25,3 +25,9 @@ async function renderLogin(container: HTMLElement) {
 
 const container = document.getElementById("app");
 if (container) void renderLogin(container);
+
+declare module "@/lib/api/contract" {
+  interface BffResponseOverrides {
+    sign_in_options: ["get /app-api/auth/sign-in-options", SignInOptions];
+  }
+}

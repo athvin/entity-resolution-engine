@@ -46,9 +46,7 @@ export function useDuplicates(org: string, ds: string, filters: GroupFilters) {
     queryFn: ({ pageParam }) => {
       const params = new URLSearchParams({ limit: "50", ...groupFiltersParams(filters) });
       if (pageParam) params.set("cursor", pageParam);
-      return bffFetch<DuplicatesPage>(
-        `/api/orgs/${org}/datasets/${ds}/duplicates?${params.toString()}`,
-      );
+      return bffFetch(`/api/orgs/${org}/datasets/${ds}/duplicates?${params.toString()}`);
     },
     initialPageParam: "",
     getNextPageParam: (last) => last.next_cursor ?? undefined,
@@ -79,9 +77,7 @@ export function useMatchScores(org: string, ds: string, band: { low: number; hig
         band_low: String(band.low),
         band_high: String(band.high),
       });
-      return bffFetch<{ items: MatchScoreRow[]; snapshot: number }>(
-        `/api/orgs/${org}/datasets/${ds}/match-scores?${params.toString()}`,
-      );
+      return bffFetch(`/api/orgs/${org}/datasets/${ds}/match-scores?${params.toString()}`);
     },
     staleTime: 30_000,
   });
@@ -112,8 +108,7 @@ export interface MatchPreviewResult {
 export function useMatchPreview(org: string, ds: string, enabled: boolean) {
   return useQuery({
     queryKey: [...queryKeys.org(org), "match-preview"],
-    queryFn: () =>
-      bffFetch<MatchPreviewResult>(`/api/orgs/${org}/datasets/${ds}/match-preview?limit=50`),
+    queryFn: () => bffFetch(`/api/orgs/${org}/datasets/${ds}/match-preview?limit=50`),
     enabled,
     staleTime: 30_000,
   });
@@ -139,7 +134,7 @@ export function useAddAssertion(org: string, ds: string) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (body: { kind: "always" | "never"; a: string; b: string; note?: string }) =>
-      bffFetch<AssertionWrite>(`/api/orgs/${org}/datasets/${ds}/assertions`, {
+      bffFetch(`/api/orgs/${org}/datasets/${ds}/assertions`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ ...body, apply_now: true }),
@@ -152,4 +147,19 @@ export function useAddAssertion(org: string, ds: string) {
       void queryClient.invalidateQueries({ queryKey: queryKeys.jobs(org, ds) });
     },
   });
+}
+
+declare module "@/lib/api/contract" {
+  interface BffResponseOverrides {
+    r_18dad37bd2ddcf89: [`/api/orgs/${string}/datasets/${string}/duplicates`, DuplicatesPage];
+    r_9c862c2128783ac4: [
+      `/api/orgs/${string}/datasets/${string}/match-scores`,
+      { items: MatchScoreRow[]; snapshot: number },
+    ];
+    r_35fa47459542d933: [
+      `/api/orgs/${string}/datasets/${string}/match-preview`,
+      MatchPreviewResult,
+    ];
+    r_80017599629da91b: [`post /api/orgs/${string}/datasets/${string}/assertions`, AssertionWrite];
+  }
 }

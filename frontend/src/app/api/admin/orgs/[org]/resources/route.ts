@@ -16,11 +16,6 @@ const resourcesSchema = z
     error: "provide duckdb_threads and/or duckdb_memory_limit",
   });
 
-interface Resources {
-  duckdb_threads: number | null;
-  duckdb_memory_limit: string | null;
-}
-
 export async function PATCH(
   request: Request,
   { params }: { params: Promise<{ org: string }> },
@@ -35,7 +30,7 @@ export async function PATCH(
     if (!parsed.success) {
       throw new BffFailure(422, "validation", parsed.error.issues[0]?.message ?? "invalid body");
     }
-    const result = await operatorFetch<Resources>(identity, `/v1/orgs/${org}/resources`, {
+    const result = await operatorFetch(identity, `/v1/orgs/${org}/resources`, {
       method: "PATCH",
       body: parsed.data,
     });

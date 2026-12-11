@@ -31,7 +31,7 @@ pub struct Schedule {
 }
 
 /// A recurring job schedule for a tenant: its kind, cron and source.
-#[derive(Debug, Clone, PartialEq, Serialize, ::utoipa::ToSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ::utoipa::ToSchema)]
 #[schema(as = Schedule)]
 pub struct ScheduleWire {
     /// The schedule's unique id.

@@ -160,6 +160,9 @@ function stringField(row: Record<string, unknown>, name: string, nullable: boole
   if (typeof value !== "string") throw new TypeError(`${name}: expected a string`);
   return value;
 }
+function integerField(row: Record<string, unknown>, name: string, nullable: false): number;
+function integerField(row: Record<string, unknown>, name: string, nullable: true): number | null;
+function integerField(row: Record<string, unknown>, name: string, nullable: boolean): number | null;
 function integerField(row: Record<string, unknown>, name: string, nullable: boolean): number | null {
   const value = numberField(row, name, nullable);
   if (value !== null && !Number.isSafeInteger(value)) {

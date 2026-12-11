@@ -80,7 +80,7 @@ export function useMassUpdate(org: string, ds: string) {
       let last: MassUpdateResult | null = null;
       for (let start = 0; start < items.length; start += MASS_UPDATE_CHUNK) {
         const chunk = items.slice(start, start + MASS_UPDATE_CHUNK);
-        last = await bffFetch<MassUpdateResult>(`/api/orgs/${org}/datasets/${ds}/mass-update`, {
+        last = await bffFetch(`/api/orgs/${org}/datasets/${ds}/mass-update`, {
           method: "POST",
           headers: { "content-type": "application/json" },
           body: JSON.stringify({ items: chunk, apply_now: true }),
@@ -94,4 +94,13 @@ export function useMassUpdate(org: string, ds: string) {
       void queryClient.invalidateQueries({ queryKey: queryKeys.jobs(org, ds) });
     },
   });
+}
+
+declare module "@/lib/api/contract" {
+  interface BffResponseOverrides {
+    r_75b1b90a3c2bf39e: [
+      `post /api/orgs/${string}/datasets/${string}/mass-update`,
+      MassUpdateResult,
+    ];
+  }
 }

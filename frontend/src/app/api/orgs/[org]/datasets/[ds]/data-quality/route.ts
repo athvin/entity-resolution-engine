@@ -13,7 +13,7 @@ export async function GET(
     const path = staleDays
       ? `/v1/orgs/${org}/datasets/${ds}/data-quality?stale_days=${encodeURIComponent(staleDays)}`
       : `/v1/orgs/${org}/datasets/${ds}/data-quality`;
-    const dq = await forward<Record<string, unknown>>(access, path);
+    const dq = await forward(access, path);
     return NextResponse.json(dq);
   });
 }

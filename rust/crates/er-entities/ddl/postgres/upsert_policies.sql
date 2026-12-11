@@ -14,6 +14,7 @@ CREATE TABLE IF NOT EXISTS public.upsert_policies (
   PRIMARY KEY (id)
 );
 CREATE INDEX IF NOT EXISTS upsert_policies_scope ON public.upsert_policies (org_id, dataset_id, salesforce_connection_id, object);
+CREATE INDEX IF NOT EXISTS upsert_policies_dataset ON public.upsert_policies (dataset_id, salesforce_connection_id, object);
 DO $er$
 DECLARE added name;
 BEGIN

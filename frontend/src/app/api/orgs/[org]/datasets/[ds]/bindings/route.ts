@@ -15,7 +15,7 @@ export async function GET(
   return respond(async () => {
     const { org, ds } = await params;
     const access = await requireDatasetAccess(org, ds, "viewer");
-    const bindings = await forward<unknown[]>(access, `/v1/orgs/${org}/datasets/${ds}/bindings`);
+    const bindings = await forward(access, `/v1/orgs/${org}/datasets/${ds}/bindings`);
     return NextResponse.json(bindings);
   });
 }
@@ -65,7 +65,7 @@ export async function POST(
         "a source needs a connection, a source and a cadence; a destination needs a connection, result kinds, a format and a trigger",
       );
     }
-    const created = await forward<unknown>(access, `/v1/orgs/${org}/datasets/${ds}/bindings`, {
+    const created = await forward(access, `/v1/orgs/${org}/datasets/${ds}/bindings`, {
       method: "POST",
       role: "admin",
       body: parsed.data,

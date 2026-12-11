@@ -17,10 +17,12 @@ pub struct MergeApplyOperation {
     /// Order within the apply: 0 is the master update, then one per merge batch.
     pub seq: i64,
     /// What the operation does.
+    #[serde(deserialize_with = "deserialize_merge_apply_operation_kind")]
     pub kind: String,
     /// JSON: the field values written, or the victim ids merged. Provider ids and approved values only.
     pub payload: String,
     /// Whether the call is known to have landed.
+    #[serde(deserialize_with = "deserialize_merge_apply_operation_status")]
     pub status: String,
     /// How it settled: ok, verified (an in-flight call proven landed by a re-read), or the provider error code.
     pub outcome: Option<String>,
@@ -28,6 +30,37 @@ pub struct MergeApplyOperation {
     pub created_at: ::chrono::DateTime<::chrono::Utc>,
     /// When the row last changed.
     pub updated_at: ::chrono::DateTime<::chrono::Utc>,
+}
+
+fn deserialize_merge_apply_operation_kind<'de, D>(deserializer: D) -> Result<String, D::Error>
+where
+    D: ::serde::Deserializer<'de>,
+{
+    let value = String::deserialize(deserializer)?;
+    match value.as_str() {
+        "update_master" | "merge" => Ok(value),
+        _ => Err(::serde::de::Error::custom(concat!(
+            "expected one of: ",
+            "update_master",
+            "merge"
+        ))),
+    }
+}
+
+fn deserialize_merge_apply_operation_status<'de, D>(deserializer: D) -> Result<String, D::Error>
+where
+    D: ::serde::Deserializer<'de>,
+{
+    let value = String::deserialize(deserializer)?;
+    match value.as_str() {
+        "in_flight" | "done" | "failed" => Ok(value),
+        _ => Err(::serde::de::Error::custom(concat!(
+            "expected one of: ",
+            "in_flight",
+            "done",
+            "failed"
+        ))),
+    }
 }
 
 impl MergeApplyOperation {

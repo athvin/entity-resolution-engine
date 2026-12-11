@@ -10,7 +10,7 @@ export async function DELETE(
   return respond(async () => {
     const { org, ds, linkId } = await params;
     const access = await requireDatasetAccess(org, ds, "steward");
-    const result = await forward<unknown>(
+    const result = await forward(
       access,
       `/v1/orgs/${org}/datasets/${ds}/entity-links/${encodeURIComponent(linkId)}`,
       { method: "DELETE" },

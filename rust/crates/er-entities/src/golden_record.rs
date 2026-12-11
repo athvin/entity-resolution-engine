@@ -43,7 +43,7 @@ pub struct GoldenRecord {
 }
 
 /// One resolved person: the surviving value per attribute, at a snapshot.
-#[derive(Debug, Clone, PartialEq, Serialize, ::utoipa::ToSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ::utoipa::ToSchema)]
 #[schema(as = GoldenRecord)]
 pub struct GoldenRecordWire {
     /// Persistent entity id (deterministic UUIDv7, minted by reconcile); the survivorship key.

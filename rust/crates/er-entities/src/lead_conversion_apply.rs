@@ -19,8 +19,10 @@ pub struct LeadConversionApply {
     /// The approved fingerprint.
     pub fingerprint: String,
     /// The apply state.
+    #[serde(deserialize_with = "deserialize_lead_conversion_apply_status")]
     pub status: String,
     /// in_flight from just before the convertLead call until its outcome is recorded.
+    #[serde(deserialize_with = "deserialize_lead_conversion_apply_call_state")]
     pub call_state: String,
     /// The Contact's Account the Lead converted into.
     pub account_id: Option<String>,
@@ -30,6 +32,39 @@ pub struct LeadConversionApply {
     pub created_at: ::chrono::DateTime<::chrono::Utc>,
     /// When the row last changed.
     pub updated_at: ::chrono::DateTime<::chrono::Utc>,
+}
+
+fn deserialize_lead_conversion_apply_status<'de, D>(deserializer: D) -> Result<String, D::Error>
+where
+    D: ::serde::Deserializer<'de>,
+{
+    let value = String::deserialize(deserializer)?;
+    match value.as_str() {
+        "applying" | "converted" | "converted_externally" | "failed" | "skipped_stale" => Ok(value),
+        _ => Err(::serde::de::Error::custom(concat!(
+            "expected one of: ",
+            "applying",
+            "converted",
+            "converted_externally",
+            "failed",
+            "skipped_stale"
+        ))),
+    }
+}
+
+fn deserialize_lead_conversion_apply_call_state<'de, D>(deserializer: D) -> Result<String, D::Error>
+where
+    D: ::serde::Deserializer<'de>,
+{
+    let value = String::deserialize(deserializer)?;
+    match value.as_str() {
+        "none" | "in_flight" => Ok(value),
+        _ => Err(::serde::de::Error::custom(concat!(
+            "expected one of: ",
+            "none",
+            "in_flight"
+        ))),
+    }
 }
 
 impl LeadConversionApply {

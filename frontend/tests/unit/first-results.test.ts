@@ -11,7 +11,13 @@ const METRICS = {
   open_reviews: 18,
 };
 
-const run = (status: string): RunRow => ({ id: `run-${status}`, mode: "full", status });
+const run = (status: string): RunRow => ({
+  id: `run-${status}`,
+  mode: "full",
+  status,
+  config_hash: "config-1",
+  started_at: "2026-01-01T00:00:00Z",
+});
 
 describe("firstResultsFigures", () => {
   it("tells the run in the order it happened, each against the records that went in", () => {

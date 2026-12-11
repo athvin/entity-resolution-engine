@@ -44,7 +44,7 @@ export async function GET(
     if (eventType !== null && EVENT_TYPES.has(eventType)) {
       searchParams.set("event_type", eventType);
     }
-    const page = await forward<unknown>(
+    const page = await forward(
       access,
       `/v1/orgs/${org}/datasets/${ds}/runs/${encodeURIComponent(runId)}/entity-events`,
       { role: "viewer", searchParams },

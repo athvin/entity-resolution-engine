@@ -19,8 +19,7 @@ export interface SavedView {
 export function useSavedViews(org: string, ds: string, surface: ViewSurface) {
   return useQuery({
     queryKey: queryKeys.savedViews(org, ds, surface),
-    queryFn: () =>
-      bffFetch<SavedView[]>(`/api/orgs/${org}/datasets/${ds}/views?surface=${surface}`),
+    queryFn: () => bffFetch(`/api/orgs/${org}/datasets/${ds}/views?surface=${surface}`),
   });
 }
 
@@ -28,7 +27,7 @@ export function useSaveView(org: string, ds: string, surface: ViewSurface) {
   const client = useQueryClient();
   return useMutation({
     mutationFn: (input: { name: string; definition: ViewDefinition }) =>
-      bffFetch<SavedView>(`/api/orgs/${org}/datasets/${ds}/views`, {
+      bffFetch(`/api/orgs/${org}/datasets/${ds}/views`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ surface, ...input }),
@@ -43,14 +42,22 @@ export function useDeleteView(org: string, ds: string, surface: ViewSurface) {
   const client = useQueryClient();
   return useMutation({
     mutationFn: (viewId: string) =>
-      bffFetch<{ deleted: string }>(
-        `/api/orgs/${org}/datasets/${ds}/views/${encodeURIComponent(viewId)}`,
-        {
-          method: "DELETE",
-        },
-      ),
+      bffFetch(`/api/orgs/${org}/datasets/${ds}/views/${encodeURIComponent(viewId)}`, {
+        method: "DELETE",
+      }),
     onSuccess: () => {
       void client.invalidateQueries({ queryKey: queryKeys.savedViews(org, ds, surface) });
     },
   });
+}
+
+declare module "@/lib/api/contract" {
+  interface BffResponseOverrides {
+    r_6d7bb5dd3a0e2f7c: [`/api/orgs/${string}/datasets/${string}/views`, SavedView[]];
+    r_5563b2daf8589229: [`post /api/orgs/${string}/datasets/${string}/views`, SavedView];
+    r_a7d635633104ac98: [
+      `delete /api/orgs/${string}/datasets/${string}/views/${string}`,
+      { deleted: string },
+    ];
+  }
 }

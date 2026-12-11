@@ -76,11 +76,12 @@ export async function POST(
     }
     const ai = await resolveAiConfig(access, "enrich");
     const aiKey = ai.ok && ai.keySource === "org" ? ai.apiKey : undefined;
-    const analysis = await forward<unknown>(
-      access,
-      `/v1/orgs/${org}/datasets/${ds}/source-analysis`,
-      { method: "POST", role: "steward", body: parsed.data, aiKey },
-    );
+    const analysis = await forward(access, `/v1/orgs/${org}/datasets/${ds}/source-analysis`, {
+      method: "POST",
+      role: "steward",
+      body: parsed.data,
+      aiKey,
+    });
     return NextResponse.json(analysis);
   });
 }

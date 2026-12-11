@@ -4,6 +4,7 @@ import { count, eq } from "drizzle-orm";
 import { operatorFetch } from "@/lib/bff/admin";
 import { BffFailure } from "@/lib/bff/proxy";
 import { db, schema } from "@/lib/db";
+import type { components } from "@/lib/api/schema";
 
 /**
  * Where a self-serve workspace's provisioning really is (#1402 step 3).
@@ -30,10 +31,7 @@ export interface SignupStatus {
   failed: boolean;
 }
 
-interface OrgRow {
-  state: string;
-  active_config_version: number | null;
-}
+type OrgRow = components["schemas"]["OrgView"];
 
 export async function signupStatus(org: string, userId: string): Promise<SignupStatus> {
   const database = await db();
@@ -53,19 +51,15 @@ export async function signupStatus(org: string, userId: string): Promise<SignupS
 
   let upstream: OrgRow | null = null;
   try {
-    upstream = await operatorFetch<OrgRow>(actor, `/v1/orgs/${org}`);
+    upstream = await operatorFetch(actor, `/v1/orgs/${org}`);
   } catch (error) {
     if (!(error instanceof BffFailure && error.status === 404)) throw error;
   }
   if (!upstream) return { org, phase: "registered", failed };
   if (upstream.state === "failed") return { org, phase: "provisioning", failed: true };
-  if (upstream.active_config_version === null) return { org, phase: "provisioning", failed };
+  if (upstream.active_config_version == null) return { org, phase: "provisioning", failed };
 
-  const datasets = await operatorFetch<{ name: string }[] | { datasets: { name: string }[] }>(
-    actor,
-    `/v1/orgs/${org}/datasets`,
-  ).catch(() => []);
-  const list = Array.isArray(datasets) ? datasets : datasets.datasets;
+  const list = await operatorFetch(actor, `/v1/orgs/${org}/datasets`).catch(() => []);
   if (!list.some((dataset) => dataset.name === "default")) {
     return { org, phase: "config_ready", failed };
   }

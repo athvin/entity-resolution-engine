@@ -27,14 +27,17 @@ pub struct AiAdjudication {
     /// When the queue raised the review (the lake row's run-logical created_at). With review_id it is the order pairs are judged in, and the newest row is where the next run resumes.
     pub review_created_at: ::chrono::DateTime<::chrono::Utc>,
     /// `decided`: the policy acted and a resolution was staged under the model's name. `left`: the model answered but the pair stays for a person (mode recommend, a `skip`, a confidence below the policy's, or AI switched off before it could act). `abstained`: a refusal, a truncated answer or an unusable one — never a verdict.
+    #[serde(deserialize_with = "deserialize_ai_adjudication_outcome")]
     pub outcome: String,
     /// What the model answered; null when it abstained.
+    #[serde(deserialize_with = "deserialize_ai_adjudication_verdict")]
     pub verdict: Option<String>,
     /// The model's own confidence (0–1); null when it abstained.
     pub confidence: Option<f64>,
     /// The model's one- or two-sentence reason, kept with the decision so a person can judge it; null when it abstained.
     pub reasoning: Option<String>,
     /// Why there is no verdict, when there is none. `no_record` means a record of the pair has left the corpus, so nothing was asked and nothing was spent.
+    #[serde(deserialize_with = "deserialize_ai_adjudication_abstention")]
     pub abstention: Option<String>,
     /// The model that answered (after a server-side fallback, the fallback), else the one asked.
     pub model: String,
@@ -43,6 +46,7 @@ pub struct AiAdjudication {
     /// Output tokens the call consumed; an abstention still costs them.
     pub output_tokens: i64,
     /// The resolution staged, when the outcome is `decided`.
+    #[serde(deserialize_with = "deserialize_ai_adjudication_resolution")]
     pub resolution: Option<String>,
     /// The staged steward action that carries the resolution, when one was staged — the same id the lake's derived assertion takes.
     pub action_id: Option<String>,
@@ -56,6 +60,76 @@ pub struct AiAdjudication {
     pub created_at: ::chrono::DateTime<::chrono::Utc>,
     /// When the row last changed.
     pub updated_at: ::chrono::DateTime<::chrono::Utc>,
+}
+
+fn deserialize_ai_adjudication_outcome<'de, D>(deserializer: D) -> Result<String, D::Error>
+where
+    D: ::serde::Deserializer<'de>,
+{
+    let value = String::deserialize(deserializer)?;
+    match value.as_str() {
+        "decided" | "left" | "abstained" => Ok(value),
+        _ => Err(::serde::de::Error::custom(concat!(
+            "expected one of: ",
+            "decided",
+            "left",
+            "abstained"
+        ))),
+    }
+}
+
+fn deserialize_ai_adjudication_verdict<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
+where
+    D: ::serde::Deserializer<'de>,
+{
+    let value = Option::<String>::deserialize(deserializer)?;
+    match value.as_deref() {
+        None | Some("match") | Some("no_match") | Some("skip") => Ok(value),
+        Some(_) => Err(::serde::de::Error::custom(concat!(
+            "expected one of: ",
+            "match",
+            "no_match",
+            "skip"
+        ))),
+    }
+}
+
+fn deserialize_ai_adjudication_abstention<'de, D>(
+    deserializer: D,
+) -> Result<Option<String>, D::Error>
+where
+    D: ::serde::Deserializer<'de>,
+{
+    let value = Option::<String>::deserialize(deserializer)?;
+    match value.as_deref() {
+        None | Some("refused") | Some("truncated") | Some("unusable") | Some("no_record") => {
+            Ok(value)
+        }
+        Some(_) => Err(::serde::de::Error::custom(concat!(
+            "expected one of: ",
+            "refused",
+            "truncated",
+            "unusable",
+            "no_record"
+        ))),
+    }
+}
+
+fn deserialize_ai_adjudication_resolution<'de, D>(
+    deserializer: D,
+) -> Result<Option<String>, D::Error>
+where
+    D: ::serde::Deserializer<'de>,
+{
+    let value = Option::<String>::deserialize(deserializer)?;
+    match value.as_deref() {
+        None | Some("match") | Some("no_match") => Ok(value),
+        Some(_) => Err(::serde::de::Error::custom(concat!(
+            "expected one of: ",
+            "match",
+            "no_match"
+        ))),
+    }
 }
 
 impl AiAdjudication {

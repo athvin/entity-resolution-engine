@@ -35,7 +35,7 @@ pub struct MetricSnapshot {
 }
 
 /// One run's resolution metrics, kept so the dashboard can show a TREND rather than only a current value. The dashboard has always computed its numbers live from the lake, which means it can say what is true now and nothing about whether that is better or worse than last week — which is the question an operator actually has.
-#[derive(Debug, Clone, PartialEq, Serialize, ::utoipa::ToSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ::utoipa::ToSchema)]
 #[schema(as = MetricSnapshot)]
 pub struct MetricSnapshotWire {
     /// Content-derived row id: sha256('metric_snapshots:' || run_id).

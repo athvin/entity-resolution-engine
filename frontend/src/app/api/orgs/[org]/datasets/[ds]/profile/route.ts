@@ -57,7 +57,7 @@ export async function GET(
       const value = incoming.get(key);
       if (value !== null) searchParams.set(key, value);
     }
-    const profile = await forward<unknown>(access, `/v1/orgs/${org}/datasets/${ds}/profile`, {
+    const profile = await forward(access, `/v1/orgs/${org}/datasets/${ds}/profile`, {
       searchParams,
     });
     return NextResponse.json(profile);
@@ -87,7 +87,7 @@ export async function POST(
         parsed.error.issues[0]?.message ?? "subject and tier are required",
       );
     }
-    const queued = await forward<unknown>(access, `/v1/orgs/${org}/datasets/${ds}/profile`, {
+    const queued = await forward(access, `/v1/orgs/${org}/datasets/${ds}/profile`, {
       method: "POST",
       role: "steward",
       body: parsed.data,

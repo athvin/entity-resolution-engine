@@ -1,7 +1,6 @@
 import { bffFetch } from "@/lib/api/client";
 import { TOUR_VERSIONS } from "@/lib/domain/onboarding";
-import type { JobRow, Metrics } from "@/lib/query/hooks";
-import type { ReviewPage } from "@/lib/query/reviews";
+import type { JobRow } from "@/lib/query/hooks";
 import type { TourContext, TourDefinition } from "../types";
 import { SAMPLE_DATASET } from "@/lib/domain/sample-dataset";
 
@@ -27,7 +26,8 @@ export function tourDataset(context: TourContext): string {
   return context.ds === "default" ? SAMPLE_DATASET : context.ds;
 }
 
-const base = (context: TourContext) => `/api/orgs/${context.org}/datasets/${tourDataset(context)}`;
+const base = (context: TourContext) =>
+  `/api/orgs/${context.org}/datasets/${tourDataset(context)}` as const;
 
 /**
  * Whether a review decision is saved in the tour's dataset. A decision is
@@ -37,10 +37,10 @@ const base = (context: TourContext) => `/api/orgs/${context.org}/datasets/${tour
  * `dismissed`).
  */
 async function decisionSaved(context: TourContext, signal: AbortSignal): Promise<boolean> {
-  const staged = await bffFetch<{ pending_count: number }>(`${base(context)}/staged`, { signal });
+  const staged = await bffFetch(`${base(context)}/staged`, { signal });
   if (staged.pending_count > 0) return true;
   for (const status of ["resolved_match", "resolved_no_match", "dismissed"]) {
-    const page = await bffFetch<ReviewPage>(`${base(context)}/reviews?status=${status}&limit=1`, {
+    const page = await bffFetch(`${base(context)}/reviews?status=${status}&limit=1`, {
       signal,
     });
     if (page.items.length > 0) return true;
@@ -50,7 +50,7 @@ async function decisionSaved(context: TourContext, signal: AbortSignal): Promise
 
 /** The sample's run: the newest delivery run in the tour's dataset. */
 async function sampleRun(context: TourContext, signal?: AbortSignal): Promise<JobRow | null> {
-  const jobs = await bffFetch<JobRow[]>(`${base(context)}/jobs?limit=20`, signal ? { signal } : {});
+  const jobs = await bffFetch(`${base(context)}/jobs?limit=20`, signal ? { signal } : {});
   return jobs.find((job) => job.kind === "run_all_incremental") ?? null;
 }
 
@@ -125,8 +125,7 @@ export const FOUNDER_TOUR: TourDefinition = {
       waiting: "Decide this pair to carry on.",
       // A run with no close calls has nothing to decide.
       skipIf: async (context) =>
-        (await bffFetch<ReviewPage>(`${base(context)}/reviews?status=open&limit=1`)).items
-          .length === 0,
+        (await bffFetch(`${base(context)}/reviews?status=open&limit=1`)).items.length === 0,
     },
     {
       id: "golden-record",
@@ -140,8 +139,7 @@ export const FOUNDER_TOUR: TourDefinition = {
         below: true,
       },
       waiting: "Open a record to carry on.",
-      skipIf: async (context) =>
-        (await bffFetch<Metrics>(`${base(context)}/metrics`)).entities === 0,
+      skipIf: async (context) => (await bffFetch(`${base(context)}/metrics`)).entities === 0,
     },
     {
       id: "api",

@@ -4,9 +4,9 @@ set -euo pipefail
 ROOT=${ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}
 BASE_SHA=${BASE_SHA:-origin/main}
 BASE_DIR=${BASE_DIR_OVERRIDE:-$(mktemp -d)}
-trap 'rm -rf "$BASE_DIR"' EXIT
 
 if [[ -z ${BASE_DIR_OVERRIDE:-} ]]; then
+  trap 'rm -rf "$BASE_DIR"' EXIT
   git -C "$ROOT" archive "$BASE_SHA" entities | tar -x -C "$BASE_DIR"
 fi
 approved=()

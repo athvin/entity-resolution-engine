@@ -39,7 +39,7 @@ export function offeredTags(vocabulary: readonly Tag[], applied: readonly Tag[])
 export function useTags(org: string) {
   return useQuery({
     queryKey: queryKeys.tags(org),
-    queryFn: () => bffFetch<Tag[]>(`/api/orgs/${org}/tags`),
+    queryFn: () => bffFetch(`/api/orgs/${org}/tags`),
   });
 }
 
@@ -59,7 +59,7 @@ export function useSubjectTags(
   return useQuery({
     queryKey: queryKeys.subjectTags(org, ds, subjectType, subjectId),
     queryFn: () =>
-      bffFetch<Tag[]>(
+      bffFetch(
         `/api/orgs/${org}/tags?subject_type=${subjectType}&subject_id=${encodeURIComponent(
           subjectId,
         )}`,
@@ -103,7 +103,7 @@ export function useCreateTag(org: string, ds: string, subject?: { type: TagSubje
     org,
     ds,
     (body: { name: string; description?: string }) =>
-      bffFetch<Tag>(`/api/orgs/${org}/tags`, {
+      bffFetch(`/api/orgs/${org}/tags`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify(body),
@@ -122,7 +122,7 @@ export function useTagApplication(
     org,
     ds,
     ({ tagId, apply }: { tagId: string; apply: boolean }) =>
-      bffFetch<unknown>(
+      bffFetch(
         `/api/orgs/${org}/datasets/${ds}/tags/${encodeURIComponent(tagId)}/${apply ? "apply" : "unapply"}`,
         {
           method: "POST",
@@ -137,6 +137,13 @@ export function useTagApplication(
 /** Retire a tag. Admin+ — it affects every subject the tag touched. */
 export function useRetireTag(org: string, ds: string) {
   return useTagMutation(org, ds, (tagId: string) =>
-    bffFetch<unknown>(`/api/orgs/${org}/tags/${encodeURIComponent(tagId)}`, { method: "DELETE" }),
+    bffFetch(`/api/orgs/${org}/tags/${encodeURIComponent(tagId)}`, { method: "DELETE" }),
   );
+}
+
+declare module "@/lib/api/contract" {
+  interface BffResponseOverrides {
+    r_a45210554a55dfcc: [`/api/orgs/${string}/tags`, Tag[]];
+    r_1260a0bcd218c6bf: [`post /api/orgs/${string}/tags`, Tag];
+  }
 }

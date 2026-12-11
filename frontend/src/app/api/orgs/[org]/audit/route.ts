@@ -37,7 +37,7 @@ export async function GET(
       const value = incoming.get(key);
       if (value !== null) searchParams.set(key, value);
     }
-    const rows = await forward<Record<string, unknown>[]>(access, `/v1/orgs/${org}/audit`, {
+    const rows = await forward(access, `/v1/orgs/${org}/audit`, {
       role: "admin",
       searchParams,
     });

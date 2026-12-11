@@ -28,11 +28,7 @@ export async function GET(
     // re-enveloped. Stated because the neighbouring receipts route does the
     // opposite, and the difference is that `/imports/recent` answers a bare
     // array while this one answers an object.
-    const state = await forward<{
-      bucket: string | null;
-      prefix: string | null;
-      sources: unknown[];
-    }>(access, `/v1/orgs/${org}/datasets/${ds}/s3-ingest`);
+    const state = await forward(access, `/v1/orgs/${org}/datasets/${ds}/s3-ingest`);
     return NextResponse.json(state);
   });
 }

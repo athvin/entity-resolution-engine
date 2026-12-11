@@ -593,7 +593,8 @@ mod tests {
         let catalog = er_entity_spec::Catalog::load_dir(dir).expect("entities load");
         let dataset = catalog.by_name("dataset").expect("dataset entity");
         let rust = emit_rust_module(dataset).expect("Rust emits");
-        assert!(rust.contains("#[schema(enum_values = (\"person\", \"account\"))]"));
+        assert!(rust.contains("#[schema(schema_with = dataset_entity_type_schema)]"));
+        assert!(rust.contains("fn dataset_entity_type_schema()"));
         assert!(rust.contains("deserialize_dataset_entity_type"));
         assert!(rust.contains("\"person\" | \"account\" => Ok(value)"));
 

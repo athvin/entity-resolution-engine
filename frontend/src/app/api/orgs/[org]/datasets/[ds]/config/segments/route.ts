@@ -19,7 +19,7 @@ export async function GET(
   return respond(async () => {
     const { org, ds } = await params;
     const access = await requireDatasetAccess(org, ds, "viewer");
-    const catalog = await forward<unknown>(access, `/v1/orgs/${org}/datasets/${ds}/segments`);
+    const catalog = await forward(access, `/v1/orgs/${org}/datasets/${ds}/segments`);
     return NextResponse.json(catalog);
   });
 }

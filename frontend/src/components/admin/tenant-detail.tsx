@@ -39,7 +39,7 @@ export function TenantDetail({ org }: { org: string }) {
   const queryClient = useQueryClient();
   const lifecycle = useMutation({
     mutationFn: (action: "suspend" | "resume") =>
-      bffFetch<{ state: string }>(`/api/admin/orgs/${org}/lifecycle`, {
+      bffFetch(`/api/admin/orgs/${org}/lifecycle`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ action }),
@@ -286,4 +286,10 @@ function ResourcesCard({ org, resources }: { org: string; resources: OrgResource
       </CardContent>
     </Card>
   );
+}
+
+declare module "@/lib/api/contract" {
+  interface BffResponseOverrides {
+    r_729cd3f6de48e4bd: [`post /api/admin/orgs/${string}/lifecycle`, { state: string }];
+  }
 }

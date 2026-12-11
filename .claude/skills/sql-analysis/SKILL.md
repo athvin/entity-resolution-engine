@@ -56,10 +56,10 @@ MERGE is always partial, so if `partial` skipped the AST passes those two rules
 could never fire at all. Read the "still runs" column as the whole AST pass set
 rather than a list, because the set grows.
 
-One real narrowing, and it is the only one: a partial statement that will not
-parse *even after the rewrite* falls back to text heuristics — a `SELECT *`
-regex and a leading-verb check, nothing else. That is the weakest check in the
-system and the actual cost of exotic SQL.
+A partial statement that will not parse *even after the rewrite* is an E001
+failure. There is no heuristic-only fallback. PostgreSQL conflict-target
+predicates and locking clauses DataFusion cannot read are reduced to their
+parseable structural cores for AST analysis only; the executed SQL is unchanged.
 
 ## The rewrite step
 
@@ -85,9 +85,12 @@ whether a rewrite belongs here rather than whether the statement needs
 ## The oracle: a real database has the final word
 
 `tests/oracle.rs` builds each table from the **generated** lake DDL in a real
-DuckDB and compares DuckDB's `DESCRIBE` against the entity declaration. The
-analyser works in its own type space; the oracle compares type-name strings
-against the engine that will actually run the query.
+DuckDB and reads the generated `statement_manifest.json`. It compares every
+manifested lake read's `DESCRIBE` against its declaration and executes every
+lake write with representative values before rolling it back, including partial
+statements and their staging-table dependencies. The analyser works in its own
+type space; the oracle compares type-name strings against the engine that will
+actually run the query.
 
 Two consequences worth internalising:
 
@@ -102,10 +105,11 @@ Two consequences worth internalising:
 gate.** The analyser cannot know what type Postgres *infers* for a parameter, so
 a declared `bigint` inside `make_interval(secs => $x)` (inferred `float8`) plans
 cleanly and fails every call with `WrongType`. That shipped twice (#1383).
-`er-server/tests/pg_param_types.rs` prepares every control-plane statement on
-the reconciled schema and checks the emitter's Rust type for each declared type
-`accepts` what Postgres inferred. The fix it names is a cast in the SQL
-(`$x::bigint`), never a different declared type.
+`er-server/tests/pg_param_types.rs` prepares every control-plane statement from
+the manifest on the reconciled schema and checks the emitter's Rust type for
+each declared type `accepts` what Postgres inferred. It also compares prepared
+result-column types with declared read projections. The fix it names is a cast
+in the SQL (`$x::bigint`), never a different declared type.
 
 Result columns **default to nullable**, unlike params. Neither database reports
 result nullability on its own, so non-null is an opt-in assertion the analyser

@@ -111,14 +111,7 @@ async fn every_control_plane_statement_binds_and_returns_its_declared_types() {
             }
         };
         let inferred = prepared.params();
-        if inferred.len() != stmt.params.len() {
-            failures.push(format!(
-                "{}: declares {} parameter(s), Postgres sees {}",
-                stmt.path.display(),
-                stmt.params.len(),
-                inferred.len()
-            ));
-        } else {
+        if inferred.len() == stmt.params.len() {
             for (declared, ty) in stmt.params.iter().zip(inferred) {
                 let name = &declared.name;
                 checked += 1;
@@ -130,6 +123,13 @@ async fn every_control_plane_statement_binds_and_returns_its_declared_types() {
                     ));
                 }
             }
+        } else {
+            failures.push(format!(
+                "{}: declares {} parameter(s), Postgres sees {}",
+                stmt.path.display(),
+                stmt.params.len(),
+                inferred.len()
+            ));
         }
         let actual = prepared.columns();
         if actual.len() != stmt.returns.len() {

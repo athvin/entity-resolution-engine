@@ -17,8 +17,10 @@ pub struct EntityLink {
     /// The entity on the member side — the person in the household, the subsidiary.
     pub child_entity_id: String,
     /// What the relationship is. A closed set rather than free text because the whole value of a link is that something downstream can act on it, and an export or a rule cannot act on a spelling. `related` is the deliberate escape hatch for a real relationship that is neither of the other two — it says 'these are connected, do not merge them' without claiming to know how.
+    #[serde(deserialize_with = "deserialize_entity_link_kind")]
     pub kind: String,
     /// Where the link came from. Kept apart for the reason `pair_labels.origin` is: a steward's judgement and a model's suggestion are different evidence, and a surface that cannot tell them apart will present a guess as a decision. `llm` has no producer until an adjudicator can propose a link; it is declared here because the column's accepted values are the contract that producer will be written against.
+    #[serde(deserialize_with = "deserialize_entity_link_origin")]
     pub origin: String,
     /// Optional free text — why this link exists, in the words of whoever made it.
     pub note: Option<String>,
@@ -31,7 +33,7 @@ pub struct EntityLink {
 }
 
 /// A relationship between two resolved entities that is NOT a merge: a household, a corporate hierarchy, a 'these are related but distinct' note. The product has one answer to 'these two records belong together' — merge them — and that answer is wrong for a husband and wife at one address, or a subsidiary and its parent. Merging them loses the distinction and no later run can recover it; refusing to record anything loses the relationship. A link records it without collapsing either side.
-#[derive(Debug, Clone, PartialEq, Serialize, ::utoipa::ToSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ::utoipa::ToSchema)]
 #[schema(as = EntityLink)]
 pub struct EntityLinkWire {
     /// The link's unique id (UUIDv7, minted by the application).
@@ -45,8 +47,12 @@ pub struct EntityLinkWire {
     /// The entity on the member side — the person in the household, the subsidiary.
     pub child_entity_id: String,
     /// What the relationship is. A closed set rather than free text because the whole value of a link is that something downstream can act on it, and an export or a rule cannot act on a spelling. `related` is the deliberate escape hatch for a real relationship that is neither of the other two — it says 'these are connected, do not merge them' without claiming to know how.
+    #[serde(deserialize_with = "deserialize_entity_link_kind")]
+    #[schema(schema_with = entity_link_kind_schema)]
     pub kind: String,
     /// Where the link came from. Kept apart for the reason `pair_labels.origin` is: a steward's judgement and a model's suggestion are different evidence, and a surface that cannot tell them apart will present a guess as a decision. `llm` has no producer until an adjudicator can propose a link; it is declared here because the column's accepted values are the contract that producer will be written against.
+    #[serde(deserialize_with = "deserialize_entity_link_origin")]
+    #[schema(schema_with = entity_link_origin_schema)]
     pub origin: String,
     /// Optional free text — why this link exists, in the words of whoever made it.
     pub note: Option<String>,
@@ -74,6 +80,60 @@ impl From<&EntityLink> for EntityLinkWire {
             updated_at: row.updated_at,
         }
     }
+}
+
+fn deserialize_entity_link_kind<'de, D>(deserializer: D) -> Result<String, D::Error>
+where
+    D: ::serde::Deserializer<'de>,
+{
+    let value = String::deserialize(deserializer)?;
+    match value.as_str() {
+        "household" | "company" | "related" => Ok(value),
+        _ => Err(::serde::de::Error::custom(concat!(
+            "expected one of: ",
+            "household",
+            "company",
+            "related"
+        ))),
+    }
+}
+
+fn entity_link_kind_schema() -> ::utoipa::openapi::schema::Object {
+    ::utoipa::openapi::schema::ObjectBuilder::new()
+        .schema_type(::utoipa::openapi::schema::Type::String)
+        .enum_values(Some(vec![
+            ::serde_json::Value::String("household".to_string()),
+            ::serde_json::Value::String("company".to_string()),
+            ::serde_json::Value::String("related".to_string()),
+        ]))
+        .build()
+}
+
+fn deserialize_entity_link_origin<'de, D>(deserializer: D) -> Result<String, D::Error>
+where
+    D: ::serde::Deserializer<'de>,
+{
+    let value = String::deserialize(deserializer)?;
+    match value.as_str() {
+        "manual" | "rule" | "llm" => Ok(value),
+        _ => Err(::serde::de::Error::custom(concat!(
+            "expected one of: ",
+            "manual",
+            "rule",
+            "llm"
+        ))),
+    }
+}
+
+fn entity_link_origin_schema() -> ::utoipa::openapi::schema::Object {
+    ::utoipa::openapi::schema::ObjectBuilder::new()
+        .schema_type(::utoipa::openapi::schema::Type::String)
+        .enum_values(Some(vec![
+            ::serde_json::Value::String("manual".to_string()),
+            ::serde_json::Value::String("rule".to_string()),
+            ::serde_json::Value::String("llm".to_string()),
+        ]))
+        .build()
 }
 
 impl EntityLink {

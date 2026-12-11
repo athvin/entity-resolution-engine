@@ -27,7 +27,7 @@ pub struct ProfileFinding {
 }
 
 /// One coded observation a profile made about a corpus — a column mostly null, a blocking key dominated by one value, a record id that is not unique. Stored rather than derived at read time because the thresholds that produced a finding belong to the run that applied them: re-deriving later against changed thresholds would silently rewrite history, and a finding is the part of a profile a user is most likely to act on.
-#[derive(Debug, Clone, PartialEq, Serialize, ::utoipa::ToSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ::utoipa::ToSchema)]
 #[schema(as = ProfileFinding)]
 pub struct ProfileFindingWire {
     /// Content-derived row id: sha256('profile_findings:' || profile_run_id || ':' || code || ':' || column_name).

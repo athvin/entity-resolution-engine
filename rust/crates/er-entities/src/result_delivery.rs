@@ -19,16 +19,20 @@ pub struct ResultDelivery {
     /// The run whose results these are (its job id).
     pub run_id: String,
     /// The result kind.
+    #[serde(deserialize_with = "deserialize_result_delivery_kind")]
     pub kind: String,
     /// The file format written.
+    #[serde(deserialize_with = "deserialize_result_delivery_format")]
     pub format: String,
     /// The lake snapshot holding the run's results; every row delivered is as of it.
     pub snapshot: i64,
     /// The dataset's published config version when the delivery was queued; null when it had none.
     pub config_version: Option<i64>,
     /// What first queued it: the run settling, the binding's cron, or a person through the API.
+    #[serde(deserialize_with = "deserialize_result_delivery_delivery_trigger")]
     pub delivery_trigger: String,
     /// `queued`: a delivery job will write it. `sent`: the object and its manifest are at their keys — terminal. `failed`: the last attempt failed; `error_class` says why, and a retry re-queues it.
+    #[serde(deserialize_with = "deserialize_result_delivery_state")]
     pub state: String,
     /// Settled attempts, sent or failed.
     pub attempts: i64,
@@ -45,6 +49,7 @@ pub struct ResultDelivery {
     /// Hex SHA-256 of the object's bytes, once sent; the manifest carries the same value.
     pub sha256: Option<String>,
     /// Why the last attempt failed. `access`: the destination refused this system (the role could not be assumed, or the bucket refused the write) — also recorded on the connection's health. `transient`: a network or service failure worth retrying. `conflict`: another delivery's object holds the key, and it is never overwritten. `precondition`: the run's results cannot be delivered as configured. `internal`: anything else.
+    #[serde(deserialize_with = "deserialize_result_delivery_error_class")]
     pub error_class: Option<String>,
     /// One bounded line saying what failed: a status and an error code, never row data or a credential.
     pub error_detail: Option<String>,
@@ -54,6 +59,92 @@ pub struct ResultDelivery {
     pub created_at: ::chrono::DateTime<::chrono::Utc>,
     /// Wall-clock last-write time.
     pub updated_at: ::chrono::DateTime<::chrono::Utc>,
+}
+
+fn deserialize_result_delivery_kind<'de, D>(deserializer: D) -> Result<String, D::Error>
+where
+    D: ::serde::Deserializer<'de>,
+{
+    let value = String::deserialize(deserializer)?;
+    match value.as_str() {
+        "golden" | "duplicates" | "lineage" | "entity_events" => Ok(value),
+        _ => Err(::serde::de::Error::custom(concat!(
+            "expected one of: ",
+            "golden",
+            "duplicates",
+            "lineage",
+            "entity_events"
+        ))),
+    }
+}
+
+fn deserialize_result_delivery_format<'de, D>(deserializer: D) -> Result<String, D::Error>
+where
+    D: ::serde::Deserializer<'de>,
+{
+    let value = String::deserialize(deserializer)?;
+    match value.as_str() {
+        "csv" | "jsonl" | "parquet" => Ok(value),
+        _ => Err(::serde::de::Error::custom(concat!(
+            "expected one of: ",
+            "csv",
+            "jsonl",
+            "parquet"
+        ))),
+    }
+}
+
+fn deserialize_result_delivery_delivery_trigger<'de, D>(deserializer: D) -> Result<String, D::Error>
+where
+    D: ::serde::Deserializer<'de>,
+{
+    let value = String::deserialize(deserializer)?;
+    match value.as_str() {
+        "after_run" | "schedule" | "manual" => Ok(value),
+        _ => Err(::serde::de::Error::custom(concat!(
+            "expected one of: ",
+            "after_run",
+            "schedule",
+            "manual"
+        ))),
+    }
+}
+
+fn deserialize_result_delivery_state<'de, D>(deserializer: D) -> Result<String, D::Error>
+where
+    D: ::serde::Deserializer<'de>,
+{
+    let value = String::deserialize(deserializer)?;
+    match value.as_str() {
+        "queued" | "sent" | "failed" => Ok(value),
+        _ => Err(::serde::de::Error::custom(concat!(
+            "expected one of: ",
+            "queued",
+            "sent",
+            "failed"
+        ))),
+    }
+}
+
+fn deserialize_result_delivery_error_class<'de, D>(
+    deserializer: D,
+) -> Result<Option<String>, D::Error>
+where
+    D: ::serde::Deserializer<'de>,
+{
+    let value = Option::<String>::deserialize(deserializer)?;
+    match value.as_deref() {
+        None | Some("access") | Some("transient") | Some("conflict") | Some("precondition")
+        | Some("internal") => Ok(value),
+        Some(_) => Err(::serde::de::Error::custom(concat!(
+            "expected one of: ",
+            "access",
+            "transient",
+            "conflict",
+            "precondition",
+            "internal"
+        ))),
+    }
 }
 
 impl ResultDelivery {

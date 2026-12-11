@@ -17,8 +17,10 @@ pub struct PairLabel {
     /// The pair's higher record key, canonical order.
     pub rec_b_key: String,
     /// Whether these two records are the same entity. Deliberately binary: a labeller who is unsure should skip rather than guess, because a guessed label trains the model on noise and is indistinguishable afterwards from a confident one.
+    #[serde(deserialize_with = "deserialize_pair_label_verdict")]
     pub verdict: String,
     /// Where the verdict came from. `human` is an explicit labelling session; `reviewer` is implicit feedback from resolving a review item; `llm` is a model's suggestion. Kept apart so training can weight or exclude a source, and so an accuracy number can say whose labels it was measured against.
+    #[serde(deserialize_with = "deserialize_pair_label_origin")]
     pub origin: String,
     /// The actor that recorded the verdict.
     pub labeled_by: String,
@@ -35,7 +37,7 @@ pub struct PairLabel {
 }
 
 /// A human (or model) verdict on one candidate pair — the training signal the engine has always been able to learn from and never had. One row per (dataset, pair) — record keys are lake-local — and a re-label corrects the previous verdict rather than stacking another.
-#[derive(Debug, Clone, PartialEq, Serialize, ::utoipa::ToSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ::utoipa::ToSchema)]
 #[schema(as = PairLabel)]
 pub struct PairLabelWire {
     /// UUIDv7, minted by the application.
@@ -49,8 +51,12 @@ pub struct PairLabelWire {
     /// The pair's higher record key, canonical order.
     pub rec_b_key: String,
     /// Whether these two records are the same entity. Deliberately binary: a labeller who is unsure should skip rather than guess, because a guessed label trains the model on noise and is indistinguishable afterwards from a confident one.
+    #[serde(deserialize_with = "deserialize_pair_label_verdict")]
+    #[schema(schema_with = pair_label_verdict_schema)]
     pub verdict: String,
     /// Where the verdict came from. `human` is an explicit labelling session; `reviewer` is implicit feedback from resolving a review item; `llm` is a model's suggestion. Kept apart so training can weight or exclude a source, and so an accuracy number can say whose labels it was measured against.
+    #[serde(deserialize_with = "deserialize_pair_label_origin")]
+    #[schema(schema_with = pair_label_origin_schema)]
     pub origin: String,
     /// The actor that recorded the verdict.
     pub labeled_by: String,
@@ -84,6 +90,58 @@ impl From<&PairLabel> for PairLabelWire {
             updated_at: row.updated_at,
         }
     }
+}
+
+fn deserialize_pair_label_verdict<'de, D>(deserializer: D) -> Result<String, D::Error>
+where
+    D: ::serde::Deserializer<'de>,
+{
+    let value = String::deserialize(deserializer)?;
+    match value.as_str() {
+        "match" | "no_match" => Ok(value),
+        _ => Err(::serde::de::Error::custom(concat!(
+            "expected one of: ",
+            "match",
+            "no_match"
+        ))),
+    }
+}
+
+fn pair_label_verdict_schema() -> ::utoipa::openapi::schema::Object {
+    ::utoipa::openapi::schema::ObjectBuilder::new()
+        .schema_type(::utoipa::openapi::schema::Type::String)
+        .enum_values(Some(vec![
+            ::serde_json::Value::String("match".to_string()),
+            ::serde_json::Value::String("no_match".to_string()),
+        ]))
+        .build()
+}
+
+fn deserialize_pair_label_origin<'de, D>(deserializer: D) -> Result<String, D::Error>
+where
+    D: ::serde::Deserializer<'de>,
+{
+    let value = String::deserialize(deserializer)?;
+    match value.as_str() {
+        "human" | "reviewer" | "llm" => Ok(value),
+        _ => Err(::serde::de::Error::custom(concat!(
+            "expected one of: ",
+            "human",
+            "reviewer",
+            "llm"
+        ))),
+    }
+}
+
+fn pair_label_origin_schema() -> ::utoipa::openapi::schema::Object {
+    ::utoipa::openapi::schema::ObjectBuilder::new()
+        .schema_type(::utoipa::openapi::schema::Type::String)
+        .enum_values(Some(vec![
+            ::serde_json::Value::String("human".to_string()),
+            ::serde_json::Value::String("reviewer".to_string()),
+            ::serde_json::Value::String("llm".to_string()),
+        ]))
+        .build()
 }
 
 impl PairLabel {

@@ -15,7 +15,7 @@ export async function GET(
     // Raw-interpolated into the upstream path with the operator token
     // attached; these routes do not pass through requireOrgAccess.
     requireOrgSlug(org);
-    const detail = await operatorFetch<Record<string, unknown>>(identity, `/v1/orgs/${org}`);
+    const detail = await operatorFetch(identity, `/v1/orgs/${org}`);
     const database = await db();
     const credentials = await database
       .select({ role: schema.orgCredentials.role })

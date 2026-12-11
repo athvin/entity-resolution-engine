@@ -28,8 +28,7 @@ const membersKey = (org: string) => [...queryKeys.org(org), "members"] as const;
 export function useMembers(org: string) {
   return useQuery({
     queryKey: membersKey(org),
-    queryFn: () =>
-      bffFetch<{ members: MemberRow[]; invites: PendingInvite[] }>(`/api/orgs/${org}/members`),
+    queryFn: () => bffFetch(`/api/orgs/${org}/members`),
   });
 }
 
@@ -47,7 +46,7 @@ export function useInviteMember(org: string) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (body: { email: string; role: OrgRole }) =>
-      bffFetch<InviteResult>(`/api/orgs/${org}/members`, {
+      bffFetch(`/api/orgs/${org}/members`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify(body),
@@ -62,7 +61,7 @@ export function useChangeMemberRole(org: string) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: ({ userId, role }: { userId: string; role: OrgRole }) =>
-      bffFetch<{ user_id: string; role: OrgRole }>(`/api/orgs/${org}/members/${userId}`, {
+      bffFetch(`/api/orgs/${org}/members/${userId}`, {
         method: "PATCH",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ role }),
@@ -77,7 +76,7 @@ export function useRemoveMember(org: string) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (userId: string) =>
-      bffFetch<{ removed: boolean }>(`/api/orgs/${org}/members/${userId}`, { method: "DELETE" }),
+      bffFetch(`/api/orgs/${org}/members/${userId}`, { method: "DELETE" }),
     onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: membersKey(org) });
     },
@@ -87,7 +86,7 @@ export function useRemoveMember(org: string) {
 export function useChangePassword() {
   return useMutation({
     mutationFn: (body: { current_password: string; new_password: string }) =>
-      bffFetch<{ changed: boolean }>("/api/auth/password", {
+      bffFetch("/api/auth/password", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify(body),
@@ -113,7 +112,7 @@ export interface SignInMethods {
 export function useSignInMethods() {
   return useQuery({
     queryKey: queryKeys.identities(),
-    queryFn: () => bffFetch<SignInMethods>("/api/auth/identities"),
+    queryFn: () => bffFetch("/api/auth/identities"),
   });
 }
 
@@ -121,11 +120,29 @@ export function useUnlinkIdentity() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (id: string) =>
-      bffFetch<{ unlinked: boolean }>("/api/auth/identities", {
+      bffFetch("/api/auth/identities", {
         method: "DELETE",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ id }),
       }),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.identities() }),
   });
+}
+
+declare module "@/lib/api/contract" {
+  interface BffResponseOverrides {
+    r_3f6ea8f7c8e30f70: [
+      `/api/orgs/${string}/members`,
+      { members: MemberRow[]; invites: PendingInvite[] },
+    ];
+    r_bdd471d09bd150c7: [`post /api/orgs/${string}/members`, InviteResult];
+    r_403d93aae2d1800d: [
+      `patch /api/orgs/${string}/members/${string}`,
+      { user_id: string; role: OrgRole },
+    ];
+    r_88ac9341495b95b6: [`delete /api/orgs/${string}/members/${string}`, { removed: boolean }];
+    r_75585c08b00c28ed: [`post /api/auth/password`, { changed: boolean }];
+    r_e3d6226807ad8439: [`/api/auth/identities`, SignInMethods];
+    r_66b2a22c6b159c15: [`delete /api/auth/identities`, { unlinked: boolean }];
+  }
 }

@@ -64,3 +64,126 @@ export interface ColumnProfile {
   /** Run-logical last-write time. */
   updated_at: string;
 }
+
+function objectRow(value: unknown): Record<string, unknown> {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw new TypeError("expected a JSON object");
+  }
+  return value as Record<string, unknown>;
+}
+function field(row: Record<string, unknown>, name: string, nullable: boolean): unknown {
+  if (!(name in row)) throw new TypeError(`${name}: field is missing`);
+  const value = row[name];
+  if (value == null) {
+    if (nullable) return null;
+    throw new TypeError(`${name}: field is null`);
+  }
+  return value;
+}
+function stringField(row: Record<string, unknown>, name: string, nullable: false): string;
+function stringField(row: Record<string, unknown>, name: string, nullable: true): string | null;
+function stringField(row: Record<string, unknown>, name: string, nullable: boolean): string | null;
+function stringField(row: Record<string, unknown>, name: string, nullable: boolean): string | null {
+  const value = field(row, name, nullable);
+  if (value === null) return null;
+  if (typeof value !== "string") throw new TypeError(`${name}: expected a string`);
+  return value;
+}
+function integerField(row: Record<string, unknown>, name: string, nullable: false): number;
+function integerField(row: Record<string, unknown>, name: string, nullable: true): number | null;
+function integerField(row: Record<string, unknown>, name: string, nullable: boolean): number | null;
+function integerField(row: Record<string, unknown>, name: string, nullable: boolean): number | null {
+  const value = numberField(row, name, nullable);
+  if (value !== null && !Number.isSafeInteger(value)) {
+    throw new TypeError(`${name}: expected a safe integer`);
+  }
+  return value;
+}
+function numberField(row: Record<string, unknown>, name: string, nullable: false): number;
+function numberField(row: Record<string, unknown>, name: string, nullable: true): number | null;
+function numberField(row: Record<string, unknown>, name: string, nullable: boolean): number | null;
+function numberField(row: Record<string, unknown>, name: string, nullable: boolean): number | null {
+  const value = field(row, name, nullable);
+  if (value === null) return null;
+  if (typeof value !== "number" || !Number.isFinite(value)) {
+    throw new TypeError(`${name}: expected a finite number`);
+  }
+  return value;
+}
+function booleanField(row: Record<string, unknown>, name: string, nullable: false): boolean;
+function booleanField(row: Record<string, unknown>, name: string, nullable: true): boolean | null;
+function booleanField(row: Record<string, unknown>, name: string, nullable: boolean): boolean | null;
+function booleanField(row: Record<string, unknown>, name: string, nullable: boolean): boolean | null {
+  const value = field(row, name, nullable);
+  if (value === null) return null;
+  if (typeof value !== "boolean") throw new TypeError(`${name}: expected a boolean`);
+  return value;
+}
+function jsonField(row: Record<string, unknown>, name: string, nullable: boolean): unknown {
+  return field(row, name, nullable);
+}
+function stringListField(row: Record<string, unknown>, name: string, nullable: false): string[];
+function stringListField(row: Record<string, unknown>, name: string, nullable: true): string[] | null;
+function stringListField(row: Record<string, unknown>, name: string, nullable: boolean): string[] | null;
+function stringListField(row: Record<string, unknown>, name: string, nullable: boolean): string[] | null {
+  const value = field(row, name, nullable);
+  if (value === null) return null;
+  if (!Array.isArray(value) || !value.every((item) => typeof item === "string")) {
+    throw new TypeError(`${name}: expected an array of strings`);
+  }
+  return value;
+}
+function acceptedField<const T extends string>(
+  row: Record<string, unknown>, name: string, nullable: false, values: readonly T[],
+): T;
+function acceptedField<const T extends string>(
+  row: Record<string, unknown>, name: string, nullable: true, values: readonly T[],
+): T | null;
+function acceptedField<const T extends string>(
+  row: Record<string, unknown>, name: string, nullable: boolean, values: readonly T[],
+): T | null;
+function acceptedField<const T extends string>(
+  row: Record<string, unknown>, name: string, nullable: boolean, values: readonly T[],
+): T | null {
+  const value = stringField(row, name, nullable);
+  if (value === null) return null;
+  if (!values.includes(value as T)) throw new TypeError(`${name}: value is outside the declared set`);
+  return value as T;
+}
+
+/** Decode and validate one ColumnProfile JSON value. */
+export function parseColumnProfile(value: unknown): ColumnProfile {
+  const row = objectRow(value);
+  return {
+    id: stringField(row, "id", false),
+    profile_run_id: stringField(row, "profile_run_id", false),
+    column_name: stringField(row, "column_name", false),
+    row_count: integerField(row, "row_count", false),
+    total_row_count: integerField(row, "total_row_count", false),
+    non_null_count: integerField(row, "non_null_count", false),
+    blank_count: integerField(row, "blank_count", false),
+    distinct_approx: integerField(row, "distinct_approx", false),
+    distinct_exact: integerField(row, "distinct_exact", true),
+    distinct_normalized: integerField(row, "distinct_normalized", true),
+    len_min: integerField(row, "len_min", true),
+    len_max: integerField(row, "len_max", true),
+    len_avg: numberField(row, "len_avg", true),
+    len_p50: integerField(row, "len_p50", true),
+    len_p95: integerField(row, "len_p95", true),
+    lex_min: stringField(row, "lex_min", true),
+    lex_max: stringField(row, "lex_max", true),
+    num_min: numberField(row, "num_min", true),
+    num_max: numberField(row, "num_max", true),
+    num_avg: numberField(row, "num_avg", true),
+    num_std: numberField(row, "num_std", true),
+    cast_bigint: integerField(row, "cast_bigint", false),
+    cast_double: integerField(row, "cast_double", false),
+    cast_date: integerField(row, "cast_date", false),
+    cast_timestamp: integerField(row, "cast_timestamp", false),
+    cast_boolean: integerField(row, "cast_boolean", false),
+    entropy_bits: numberField(row, "entropy_bits", true),
+    top_values: jsonField(row, "top_values", true),
+    created_at: stringField(row, "created_at", false),
+    updated_at: stringField(row, "updated_at", false),
+  };
+}

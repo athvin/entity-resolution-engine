@@ -3,7 +3,11 @@ import { z } from "zod";
 
 import { BffFailure, forward, requireDatasetAccess, respond } from "@/lib/bff/proxy";
 
-function upstream(org: string, ds: string, bindingId: string): string {
+function upstream(
+  org: string,
+  ds: string,
+  bindingId: string,
+): `/v1/orgs/${string}/datasets/${string}/bindings/${string}/deliveries` {
   return `/v1/orgs/${org}/datasets/${ds}/bindings/${encodeURIComponent(bindingId)}/deliveries`;
 }
 
@@ -23,7 +27,7 @@ export async function GET(
     const searchParams = new URLSearchParams();
     const limit = new URL(request.url).searchParams.get("limit");
     if (limit !== null) searchParams.set("limit", limit);
-    const rows = await forward<unknown[]>(access, upstream(org, ds, bindingId), { searchParams });
+    const rows = await forward(access, upstream(org, ds, bindingId), { searchParams });
     return NextResponse.json(rows);
   });
 }
@@ -50,7 +54,7 @@ export async function POST(
         "a delivery takes nothing, or the run_id of a succeeded run",
       );
     }
-    const queued = await forward<unknown>(access, upstream(org, ds, bindingId), {
+    const queued = await forward(access, upstream(org, ds, bindingId), {
       method: "POST",
       role: "steward",
       body: parsed.data,

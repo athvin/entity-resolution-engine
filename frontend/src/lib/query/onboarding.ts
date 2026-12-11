@@ -21,7 +21,7 @@ export interface OnboardingRead {
 export function useOnboarding(org: string, enabled: boolean) {
   return useQuery({
     queryKey: queryKeys.onboarding(org),
-    queryFn: () => bffFetch<OnboardingRead>(`/api/me/onboarding?org=${encodeURIComponent(org)}`),
+    queryFn: () => bffFetch(`/api/me/onboarding?org=${encodeURIComponent(org)}`),
     enabled,
     staleTime: Infinity,
     refetchOnWindowFocus: false,
@@ -37,7 +37,7 @@ export function useOnboarding(org: string, enabled: boolean) {
  */
 export async function sendOnboarding(patch: OnboardingPatch): Promise<OnboardingState | null> {
   try {
-    const { onboarding } = await bffFetch<{ onboarding: OnboardingState }>("/api/me/onboarding", {
+    const { onboarding } = await bffFetch("/api/me/onboarding", {
       method: "PATCH",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(patch),
@@ -45,5 +45,12 @@ export async function sendOnboarding(patch: OnboardingPatch): Promise<Onboarding
     return onboarding;
   } catch {
     return null;
+  }
+}
+
+declare module "@/lib/api/contract" {
+  interface BffResponseOverrides {
+    r_87a0f877d78ac528: [`/api/me/onboarding`, OnboardingRead];
+    r_9fbb5a3c40757920: [`patch /api/me/onboarding`, { onboarding: OnboardingState }];
   }
 }

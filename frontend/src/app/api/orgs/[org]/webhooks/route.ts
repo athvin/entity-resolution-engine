@@ -15,7 +15,7 @@ export async function GET(
     // against the handler rather than assumed, because the sibling routes in
     // this directory wrap (`{deliveries}`, `{events}`) and guessing wrong here
     // is the exact defect the jobs route carries a comment about.
-    const webhooks = await forward<unknown[]>(access, `/v1/orgs/${org}/webhooks`);
+    const webhooks = await forward(access, `/v1/orgs/${org}/webhooks`);
     return NextResponse.json(webhooks);
   });
 }
@@ -44,7 +44,7 @@ export async function POST(
     // through the outbound-URL guard, which resolves the host and checks every
     // resolved address. Re-implementing a weaker version of that check in the
     // BFF would let a browser learn which internal hosts resolve.
-    const created = await forward<unknown>(access, `/v1/orgs/${org}/webhooks`, {
+    const created = await forward(access, `/v1/orgs/${org}/webhooks`, {
       method: "POST",
       role: "admin",
       body: parsed.data,

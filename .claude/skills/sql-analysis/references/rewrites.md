@@ -41,15 +41,15 @@ enforce the rule the construct stood for. Removal is not forgiveness.
 | `MERGE INTO` | split: source query planned; target assignments checked by name/type against the entity | **E005** (no key assignment), **E014** (`updated_at` assigned), **E015** (ON matches `natural_key`) |
 | `RETURNING` | removed | output schema taken from the entity's columns |
 | `ON CONFLICT DO NOTHING` / `DO UPDATE SET` | removed **after** the assignment list is checked | E005 / E014 on the update arm |
-| `FOR UPDATE`, `SKIP LOCKED`, `NOWAIT` | removed | none — no schema effect |
+| `FOR UPDATE` / `NO KEY UPDATE` / `SHARE` / `KEY SHARE`, including `OF` table lists, `SKIP LOCKED` and `NOWAIT` | removed for control-plane AST analysis only; executed SQL is unchanged | none — no schema effect |
 | named params (`$name`) | rewritten to positional placeholders carrying declared types | **E002** — declared type must match the planner's inferred placeholder type |
 
 `::jsonb` and `::text` casts are kept rather than stripped — they carry type
 information the planner needs.
 
-A statement that still will not parse after all of this falls back to text
-heuristics, which is a much weaker check. That is the real cost of exotic SQL:
-not that it is rejected, but that it is checked less.
+A statement that still will not parse after all of this fails E001. There is no
+heuristic-only fallback: unsupported SQL needs a structural rewrite that keeps
+the references and predicates the AST rules must inspect.
 
 ## Idioms that plan and bind
 

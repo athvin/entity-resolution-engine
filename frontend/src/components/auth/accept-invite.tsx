@@ -40,7 +40,7 @@ export function AcceptInvite({
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    bffFetch<InvitePreview>(`/api/invites/${token}`)
+    bffFetch(`/api/invites/${token}`)
       .then(setPreview)
       .catch(() => {
         setInvalid(true);
@@ -53,7 +53,7 @@ export function AcceptInvite({
     setPending(true);
     setError(null);
     try {
-      const result = await bffFetch<{ org: string }>(`/api/invites/${token}`, {
+      const result = await bffFetch(`/api/invites/${token}`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
@@ -174,4 +174,11 @@ export function AcceptInvite({
       </Card>
     </AuthFrame>
   );
+}
+
+declare module "@/lib/api/contract" {
+  interface BffResponseOverrides {
+    r_f2fb3878253a5721: [`/api/invites/${string}`, InvitePreview];
+    r_e4266acd91f062ed: [`post /api/invites/${string}`, { org: string }];
+  }
 }

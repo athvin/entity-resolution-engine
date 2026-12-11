@@ -35,7 +35,7 @@ export interface AiSettingsUpdate {
 export function useAiSettings(org: string) {
   return useQuery({
     queryKey: queryKeys.aiSettings(org),
-    queryFn: () => bffFetch<AiSettings>(`/api/orgs/${org}/ai-settings`),
+    queryFn: () => bffFetch(`/api/orgs/${org}/ai-settings`),
   });
 }
 
@@ -43,7 +43,7 @@ export function useUpdateAiSettings(org: string) {
   const client = useQueryClient();
   return useMutation({
     mutationFn: (update: AiSettingsUpdate) =>
-      bffFetch<AiSettings>(`/api/orgs/${org}/ai-settings`, {
+      bffFetch(`/api/orgs/${org}/ai-settings`, {
         method: "PUT",
         headers: { "content-type": "application/json" },
         body: JSON.stringify(update),
@@ -55,4 +55,11 @@ export function useUpdateAiSettings(org: string) {
       client.setQueryData(queryKeys.aiSettings(org), settings);
     },
   });
+}
+
+declare module "@/lib/api/contract" {
+  interface BffResponseOverrides {
+    r_75810ca38f2aec11: [`/api/orgs/${string}/ai-settings`, AiSettings];
+    r_ace2363c9f2cf57e: [`put /api/orgs/${string}/ai-settings`, AiSettings];
+  }
 }

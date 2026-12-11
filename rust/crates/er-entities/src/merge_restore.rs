@@ -19,6 +19,7 @@ pub struct MergeRestore {
     /// The principal that asked for the undo.
     pub requested_by: String,
     /// restored: everything undone; partial: undone except the listed conflicts; failed: nothing could be done safely.
+    #[serde(deserialize_with = "deserialize_merge_restore_status")]
     pub status: String,
     /// JSON list of what was refused rather than overwritten — a master field someone changed after the apply, a recreate whose outcome is unknown.
     pub conflicts: String,
@@ -28,6 +29,23 @@ pub struct MergeRestore {
     pub created_at: ::chrono::DateTime<::chrono::Utc>,
     /// When the row last changed.
     pub updated_at: ::chrono::DateTime<::chrono::Utc>,
+}
+
+fn deserialize_merge_restore_status<'de, D>(deserializer: D) -> Result<String, D::Error>
+where
+    D: ::serde::Deserializer<'de>,
+{
+    let value = String::deserialize(deserializer)?;
+    match value.as_str() {
+        "restoring" | "restored" | "partial" | "failed" => Ok(value),
+        _ => Err(::serde::de::Error::custom(concat!(
+            "expected one of: ",
+            "restoring",
+            "restored",
+            "partial",
+            "failed"
+        ))),
+    }
 }
 
 impl MergeRestore {

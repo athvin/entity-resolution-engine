@@ -21,7 +21,7 @@ export interface UsageResult {
 export function useUsage(org: string, days = 30) {
   return useQuery({
     queryKey: queryKeys.usage(org, days),
-    queryFn: () => bffFetch<UsageResult>(`/api/orgs/${org}/usage?days=${String(days)}`),
+    queryFn: () => bffFetch(`/api/orgs/${org}/usage?days=${String(days)}`),
   });
 }
 
@@ -45,4 +45,10 @@ export function usageLabel(kind: string): string {
     ai_profile_narrative: "Profile narratives",
   };
   return named[kind] ?? kind;
+}
+
+declare module "@/lib/api/contract" {
+  interface BffResponseOverrides {
+    r_c75d7334321becfa: [`/api/orgs/${string}/usage`, UsageResult];
+  }
 }

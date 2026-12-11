@@ -69,7 +69,7 @@ pub struct ColumnProfile {
 }
 
 /// One column's shape within one profile run: how full it is, how many distinct values it holds, how long its values are, what types they parse as, and its most frequent values. One row per column rather than per value, because the lake schema language cannot express a partition (there is no partition_by field) and a per-value table would grow with the corpus instead of with the schema.
-#[derive(Debug, Clone, PartialEq, Serialize, ::utoipa::ToSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ::utoipa::ToSchema)]
 #[schema(as = ColumnProfile)]
 pub struct ColumnProfileWire {
     /// Content-derived row id: sha256('column_profiles:' || profile_run_id || ':' || column_name).

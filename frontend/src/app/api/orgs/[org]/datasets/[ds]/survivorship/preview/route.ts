@@ -31,15 +31,11 @@ export async function POST(
     if (!parsed.success) {
       throw new BffFailure(422, "validation", "a draft yaml body is required");
     }
-    const preview = await forward<unknown>(
-      access,
-      `/v1/orgs/${org}/datasets/${ds}/survivorship/preview`,
-      {
-        method: "POST",
-        role: "steward",
-        body: parsed.data,
-      },
-    );
+    const preview = await forward(access, `/v1/orgs/${org}/datasets/${ds}/survivorship/preview`, {
+      method: "POST",
+      role: "steward",
+      body: parsed.data,
+    });
     return NextResponse.json(preview);
   });
 }

@@ -39,7 +39,7 @@ export async function POST(
     }
     const ai = await resolveAiConfig(access, "enrich");
     const aiKey = ai.ok && ai.keySource === "org" ? ai.apiKey : undefined;
-    const suggestion = await forward<unknown>(
+    const suggestion = await forward(
       access,
       `/v1/orgs/${org}/datasets/${ds}/survivorship/suggest`,
       { method: "POST", role: "steward", body: parsed.data, aiKey },

@@ -42,11 +42,11 @@ pub fn diff_catalogs(base: &Catalog, head: &Catalog, store: Store) -> RevisionDi
     let qualifier = store.qualifier();
 
     for (relation, head_entity) in &head_entities {
-        let qualified = format!("{qualifier}.{relation}");
+        let qualified_relation = format!("{qualifier}.{relation}");
         let before = out.changes.len();
         let Some(base_entity) = base_entities.get(relation) else {
             out.changes.push(DiffItem {
-                relation: qualified,
+                relation: qualified_relation,
                 severity: Severity::Safe,
                 message: "relation was added".to_string(),
             });
@@ -56,7 +56,7 @@ pub fn diff_catalogs(base: &Catalog, head: &Catalog, store: Store) -> RevisionDi
             base_entity,
             head_entity,
             store,
-            &qualified,
+            &qualified_relation,
             &mut out.changes,
         );
         let breaking = out.changes[before..]
@@ -205,7 +205,7 @@ fn diff_entity(
                 message: format!("index {name} was added"),
             }),
             Some(base_index) if *base_index != *head_index => {
-                out.push(breaking(relation, format!("index {name} changed in place")))
+                out.push(breaking(relation, format!("index {name} changed in place")));
             }
             Some(_) => {}
         }
@@ -268,8 +268,11 @@ mod tests {
         let diff = diff_catalogs(&catalog(&base), &catalog(&head), Store::Postgres);
         assert_eq!(diff.changes.len(), 1);
         assert_eq!(diff.changes[0].severity, Severity::Safe);
-        assert!(diff.version_errors.is_empty());
-        assert!(diff.unapproved_breaking(&BTreeSet::new()).is_empty());
+        assert_eq!(diff.version_errors, Vec::<String>::new());
+        assert_eq!(
+            diff.unapproved_breaking(&BTreeSet::new()),
+            Vec::<&DiffItem>::new()
+        );
     }
 
     #[test]
@@ -283,10 +286,10 @@ mod tests {
 
         head.version += 1;
         let diff = diff_catalogs(&catalog(&base), &catalog(&head), Store::Postgres);
-        assert!(diff.version_errors.is_empty());
+        assert_eq!(diff.version_errors, Vec::<String>::new());
         assert_eq!(diff.unapproved_breaking(&BTreeSet::new()).len(), 1);
         let allowed = BTreeSet::from(["public.datasets".to_string()]);
-        assert!(diff.unapproved_breaking(&allowed).is_empty());
+        assert_eq!(diff.unapproved_breaking(&allowed), Vec::<&DiffItem>::new());
     }
 
     #[test]
@@ -301,7 +304,7 @@ mod tests {
         });
         let diff = diff_catalogs(&catalog(&base), &catalog(&head), Store::Postgres);
         assert_eq!(diff.changes[0].severity, Severity::Safe);
-        assert!(diff.version_errors.is_empty());
+        assert_eq!(diff.version_errors, Vec::<String>::new());
 
         head.indexes[0].columns.reverse();
         let diff = diff_catalogs(&catalog(&base), &catalog(&head), Store::Postgres);

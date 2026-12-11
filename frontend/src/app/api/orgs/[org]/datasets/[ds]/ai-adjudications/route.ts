@@ -32,7 +32,7 @@ export async function GET(
       const value = incoming.get(key);
       if (value !== null && value !== "") searchParams.set(key, value);
     }
-    const page = await forward<unknown>(access, `/v1/orgs/${org}/datasets/${ds}/ai-adjudications`, {
+    const page = await forward(access, `/v1/orgs/${org}/datasets/${ds}/ai-adjudications`, {
       searchParams,
     });
     return NextResponse.json(page);

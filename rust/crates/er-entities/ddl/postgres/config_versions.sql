@@ -15,6 +15,7 @@ CREATE TABLE IF NOT EXISTS public.config_versions (
   PRIMARY KEY (id),
   UNIQUE (dataset_id, version)
 );
+CREATE INDEX IF NOT EXISTS config_versions_org ON public.config_versions (org_id, dataset_id);
 CREATE INDEX IF NOT EXISTS config_versions_dataset ON public.config_versions (dataset_id, version);
 CREATE UNIQUE INDEX IF NOT EXISTS config_versions_source_draft_fingerprint ON public.config_versions (dataset_id, source_draft_fingerprint) WHERE source_draft_fingerprint IS NOT NULL;
 DO $er$

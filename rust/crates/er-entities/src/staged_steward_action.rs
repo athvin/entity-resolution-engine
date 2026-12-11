@@ -15,6 +15,7 @@ pub struct StagedStewardAction {
     /// The action payload.
     pub action: ::serde_json::Value,
     /// Whether the action is pending, applied or failed.
+    #[serde(deserialize_with = "deserialize_staged_steward_action_state")]
     pub state: String,
     /// The failure reason, if the action failed.
     pub error: Option<String>,
@@ -29,7 +30,7 @@ pub struct StagedStewardAction {
 }
 
 /// A steward action staged for review/apply: its payload, state and outcome.
-#[derive(Debug, Clone, PartialEq, Serialize, ::utoipa::ToSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ::utoipa::ToSchema)]
 #[schema(as = StagedStewardAction)]
 pub struct StagedStewardActionWire {
     /// The staged action's unique id.
@@ -41,6 +42,8 @@ pub struct StagedStewardActionWire {
     /// The action payload.
     pub action: ::serde_json::Value,
     /// Whether the action is pending, applied or failed.
+    #[serde(deserialize_with = "deserialize_staged_steward_action_state")]
+    #[schema(schema_with = staged_steward_action_state_schema)]
     pub state: String,
     /// The failure reason, if the action failed.
     pub error: Option<String>,
@@ -69,6 +72,33 @@ impl From<&StagedStewardAction> for StagedStewardActionWire {
             updated_at: row.updated_at,
         }
     }
+}
+
+fn deserialize_staged_steward_action_state<'de, D>(deserializer: D) -> Result<String, D::Error>
+where
+    D: ::serde::Deserializer<'de>,
+{
+    let value = String::deserialize(deserializer)?;
+    match value.as_str() {
+        "pending" | "applied" | "failed" => Ok(value),
+        _ => Err(::serde::de::Error::custom(concat!(
+            "expected one of: ",
+            "pending",
+            "applied",
+            "failed"
+        ))),
+    }
+}
+
+fn staged_steward_action_state_schema() -> ::utoipa::openapi::schema::Object {
+    ::utoipa::openapi::schema::ObjectBuilder::new()
+        .schema_type(::utoipa::openapi::schema::Type::String)
+        .enum_values(Some(vec![
+            ::serde_json::Value::String("pending".to_string()),
+            ::serde_json::Value::String("applied".to_string()),
+            ::serde_json::Value::String("failed".to_string()),
+        ]))
+        .build()
 }
 
 impl StagedStewardAction {

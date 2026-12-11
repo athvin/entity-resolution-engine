@@ -9,7 +9,7 @@ export async function DELETE(
   return respond(async () => {
     const { org, ds, assertionId } = await params;
     const access = await requireDatasetAccess(org, ds, "steward");
-    const result = await forward<unknown>(
+    const result = await forward(
       access,
       `/v1/orgs/${org}/datasets/${ds}/assertions/${encodeURIComponent(assertionId)}`,
       { method: "DELETE", role: "steward" },

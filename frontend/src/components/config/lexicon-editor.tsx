@@ -36,7 +36,7 @@ export function LexiconEditor({ org }: { org: string }) {
 
   useEffect(() => {
     let live = true;
-    bffFetch<{ pairs: Pair[] }>(`/api/orgs/${org}/datasets/${ds}/lexicon`)
+    bffFetch(`/api/orgs/${org}/datasets/${ds}/lexicon`)
       .then((r) => {
         if (live) setPairs(r.pairs);
       })
@@ -69,14 +69,11 @@ export function LexiconEditor({ org }: { org: string }) {
     setError(null);
     setSaved(false);
     try {
-      const result = await bffFetch<{ pairs: Pair[]; apply_job: string }>(
-        `/api/orgs/${org}/datasets/${ds}/lexicon`,
-        {
-          method: "PUT",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ pairs }),
-        },
-      );
+      const result = await bffFetch(`/api/orgs/${org}/datasets/${ds}/lexicon`, {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ pairs }),
+      });
       setPairs(result.pairs);
       setSaved(true);
     } catch (cause) {
@@ -178,4 +175,14 @@ export function LexiconEditor({ org }: { org: string }) {
       </CardContent>
     </Card>
   );
+}
+
+declare module "@/lib/api/contract" {
+  interface BffResponseOverrides {
+    r_047e2b25088aeb37: [`/api/orgs/${string}/datasets/${string}/lexicon`, { pairs: Pair[] }];
+    r_ea061610495282b3: [
+      `put /api/orgs/${string}/datasets/${string}/lexicon`,
+      { pairs: Pair[]; apply_job: string },
+    ];
+  }
 }

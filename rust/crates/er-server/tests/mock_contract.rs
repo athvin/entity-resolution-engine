@@ -295,9 +295,7 @@ fn the_generated_mock_fallback_covers_every_router_operation() {
     let router = router_routes(ROUTER_SRC);
     let missing: Vec<String> = router
         .iter()
-        .flat_map(|(shape, methods)| {
-            methods.iter().map(move |method| (shape, method))
-        })
+        .flat_map(|(shape, methods)| methods.iter().map(move |method| (shape, method)))
         .filter(|(shape, method)| {
             documented
                 .get(*shape)

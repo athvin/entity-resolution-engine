@@ -19,6 +19,7 @@ pub struct ConfigVersion {
     /// Hash of the canonicalized config.
     pub config_hash: String,
     /// Whether the version is a draft or published.
+    #[serde(deserialize_with = "deserialize_config_version_state")]
     pub state: String,
     /// Optional service tier label.
     pub tier: Option<String>,
@@ -35,7 +36,7 @@ pub struct ConfigVersion {
 }
 
 /// A versioned config document for a tenant: its YAML, hash and publish state.
-#[derive(Debug, Clone, PartialEq, Serialize, ::utoipa::ToSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ::utoipa::ToSchema)]
 #[schema(as = ConfigVersion)]
 pub struct ConfigVersionWire {
     /// The version row's unique id (UUIDv7, minted at draft).
@@ -51,6 +52,8 @@ pub struct ConfigVersionWire {
     /// Hash of the canonicalized config.
     pub config_hash: String,
     /// Whether the version is a draft or published.
+    #[serde(deserialize_with = "deserialize_config_version_state")]
+    #[schema(schema_with = config_version_state_schema)]
     pub state: String,
     /// Optional service tier label.
     pub tier: Option<String>,
@@ -81,6 +84,31 @@ impl From<&ConfigVersion> for ConfigVersionWire {
             updated_at: row.updated_at,
         }
     }
+}
+
+fn deserialize_config_version_state<'de, D>(deserializer: D) -> Result<String, D::Error>
+where
+    D: ::serde::Deserializer<'de>,
+{
+    let value = String::deserialize(deserializer)?;
+    match value.as_str() {
+        "draft" | "published" => Ok(value),
+        _ => Err(::serde::de::Error::custom(concat!(
+            "expected one of: ",
+            "draft",
+            "published"
+        ))),
+    }
+}
+
+fn config_version_state_schema() -> ::utoipa::openapi::schema::Object {
+    ::utoipa::openapi::schema::ObjectBuilder::new()
+        .schema_type(::utoipa::openapi::schema::Type::String)
+        .enum_values(Some(vec![
+            ::serde_json::Value::String("draft".to_string()),
+            ::serde_json::Value::String("published".to_string()),
+        ]))
+        .build()
 }
 
 impl ConfigVersion {

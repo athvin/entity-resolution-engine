@@ -25,6 +25,7 @@ pub struct SalesforceDelegatedGrant {
     /// Whether queued or policy-driven writeback may use this grant without a human present.
     pub allow_automatic: bool,
     /// Whether the grant may be used.
+    #[serde(deserialize_with = "deserialize_salesforce_delegated_grant_status")]
     pub status: String,
     /// The tenant principal that completed the authorization.
     pub authorized_by: String,
@@ -36,6 +37,23 @@ pub struct SalesforceDelegatedGrant {
     pub created_at: ::chrono::DateTime<::chrono::Utc>,
     /// When the row last changed.
     pub updated_at: ::chrono::DateTime<::chrono::Utc>,
+}
+
+fn deserialize_salesforce_delegated_grant_status<'de, D>(
+    deserializer: D,
+) -> Result<String, D::Error>
+where
+    D: ::serde::Deserializer<'de>,
+{
+    let value = String::deserialize(deserializer)?;
+    match value.as_str() {
+        "active" | "revoked" => Ok(value),
+        _ => Err(::serde::de::Error::custom(concat!(
+            "expected one of: ",
+            "active",
+            "revoked"
+        ))),
+    }
 }
 
 impl SalesforceDelegatedGrant {

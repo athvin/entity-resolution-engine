@@ -45,7 +45,7 @@ export async function POST(
         parsed.error.issues[0]?.message ?? "invalid merge bundle",
       );
     }
-    const result = await forward<unknown>(access, `/v1/orgs/${org}/datasets/${ds}/merges`, {
+    const result = await forward(access, `/v1/orgs/${org}/datasets/${ds}/merges`, {
       method: "POST",
       role: "steward",
       body: parsed.data,

@@ -1,7 +1,7 @@
 //! The rewrite step: what DataFusion's parser cannot read is removed before
 //! planning. On the lake that is DuckLake's `AT (VERSION => $snapshot)`
 //! time-travel clause (sqlparser 0.59 cannot parse the `=>`); on the control
-//! store it will also cover `RETURNING` / `ON CONFLICT` / `FOR UPDATE` (Phase 3).
+//! store it also covers conflict-target predicates and PostgreSQL row locks.
 //! Each removal records what it stripped so a later pass can enforce the rule it
 //! stood for (E006, the pinned-snapshot rule).
 
@@ -128,6 +128,25 @@ pub fn rewrite_dictionary_lambdas(sql: &str) -> String {
     result
 }
 
+static CONFLICT_TARGET_WHERE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?is)(ON\s+CONFLICT\s*\([^)]*\))\s+WHERE\s+.*?\b(DO\s+(?:UPDATE|NOTHING))")
+        .unwrap()
+});
+static UNSUPPORTED_LOCKING: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"(?i)\s+FOR\s+(?:NO\s+KEY\s+UPDATE|KEY\s+SHARE|UPDATE|SHARE)(?:\s+OF\s+\w+(?:\s*,\s*\w+)*)?(?:\s+(?:NOWAIT|SKIP\s+LOCKED))?",
+    )
+    .unwrap()
+});
+
+/// Reduce PostgreSQL-only conflict-target predicates and locking strengths to
+/// their parseable structural cores. The executed statement is never rewritten.
+#[must_use]
+pub fn rewrite_control_parser(sql: &str) -> String {
+    let sql = CONFLICT_TARGET_WHERE.replace_all(sql, "$1$2");
+    UNSUPPORTED_LOCKING.replace_all(&sql, "").into_owned()
+}
+
 /// What the rewrite step removed from a statement, so later passes can check the
 /// rules those clauses stood for.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -178,6 +197,40 @@ pub fn rewrite_lake(sql: &str) -> Rewritten {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn control_parser_rewrite_preserves_structure_but_not_unsupported_clauses() {
+        let sql = "INSERT INTO public.jobs (id) VALUES ($id) \
+                   ON CONFLICT (org_id, idempotency_key) WHERE idempotency_key IS NOT NULL \
+                   DO UPDATE SET updated_at = now() RETURNING id";
+        let rewritten = rewrite_control_parser(sql);
+        assert!(!rewritten.contains("WHERE idempotency_key"));
+        assert!(rewritten.contains("DO UPDATE SET updated_at = now() RETURNING id"));
+        assert_eq!(
+            rewrite_control_parser("SELECT id FROM public.jobs FOR UPDATE SKIP LOCKED LIMIT 1"),
+            "SELECT id FROM public.jobs LIMIT 1"
+        );
+        assert_eq!(
+            rewrite_control_parser("SELECT id FROM public.datasets FOR NO KEY UPDATE"),
+            "SELECT id FROM public.datasets"
+        );
+        assert_eq!(
+            rewrite_control_parser(
+                "SELECT id FROM erweb.sessions s JOIN erweb.users u ON u.id = s.user_id FOR SHARE OF s, u"
+            ),
+            "SELECT id FROM erweb.sessions s JOIN erweb.users u ON u.id = s.user_id"
+        );
+        assert_eq!(
+            rewrite_control_parser(
+                "SELECT id FROM erweb.sessions AS s JOIN erweb.users AS u ON u.id = s.user_id FOR SHARE OF s, u LIMIT 1"
+            ),
+            "SELECT id FROM erweb.sessions AS s JOIN erweb.users AS u ON u.id = s.user_id LIMIT 1"
+        );
+        assert_eq!(
+            rewrite_control_parser("SELECT id FROM public.jobs FOR KEY SHARE NOWAIT LIMIT 1"),
+            "SELECT id FROM public.jobs LIMIT 1"
+        );
+    }
 
     #[test]
     fn strips_a_named_snapshot_pin() {

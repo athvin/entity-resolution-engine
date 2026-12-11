@@ -17,7 +17,6 @@ import {
   type DestinationBody,
   type SourceBody,
 } from "@/lib/domain/bindings";
-import type { JobRow } from "./hooks";
 import { queryKeys } from "./keys";
 
 /**
@@ -31,7 +30,7 @@ import { queryKeys } from "./keys";
 export function useBindings(org: string, ds: string) {
   return useQuery({
     queryKey: queryKeys.bindings(org, ds),
-    queryFn: () => bffFetch<Binding[]>(`/api/orgs/${org}/datasets/${ds}/bindings`),
+    queryFn: () => bffFetch(`/api/orgs/${org}/datasets/${ds}/bindings`),
     refetchInterval: (query) => (deliveryInFlight(query.state.data) ? 3_000 : 30_000),
   });
 }
@@ -51,7 +50,7 @@ export function useDeliveries(
   return useQuery({
     queryKey: [...queryKeys.deliveries(org, ds, bindingId), stamp],
     queryFn: () =>
-      bffFetch<DeliveryRow[]>(
+      bffFetch(
         `/api/orgs/${org}/datasets/${ds}/bindings/${encodeURIComponent(bindingId)}/deliveries?limit=20`,
       ),
     enabled,
@@ -79,7 +78,7 @@ export function useDeliver(org: string, ds: string, bindingId: string) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: async (body: { run_id?: string }) => {
-      const queued = await bffFetch<DeliveryQueued>(
+      const queued = await bffFetch(
         `/api/orgs/${org}/datasets/${ds}/bindings/${encodeURIComponent(bindingId)}/deliveries`,
         {
           method: "POST",
@@ -91,7 +90,7 @@ export function useDeliver(org: string, ds: string, bindingId: string) {
       const until = Date.now() + FOLLOW_MS;
       for (;;) {
         await new Promise((resolve) => setTimeout(resolve, 1_500));
-        const job = await bffFetch<JobRow>(
+        const job = await bffFetch(
           `/api/orgs/${org}/datasets/${ds}/jobs/${encodeURIComponent(queued.job_id)}`,
         ).catch(() => null);
         if ((job && SETTLED.has(job.state)) || Date.now() > until) return job;
@@ -115,7 +114,7 @@ export function useCreateBinding(org: string, ds: string) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (body: SourceBody | DestinationBody) =>
-      bffFetch<Binding>(`/api/orgs/${org}/datasets/${ds}/bindings`, {
+      bffFetch(`/api/orgs/${org}/datasets/${ds}/bindings`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify(body),
@@ -130,14 +129,11 @@ export function useUpdateBinding(org: string, ds: string) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: ({ bindingId, patch }: { bindingId: string; patch: Record<string, unknown> }) =>
-      bffFetch<Binding>(
-        `/api/orgs/${org}/datasets/${ds}/bindings/${encodeURIComponent(bindingId)}`,
-        {
-          method: "PATCH",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify(patch),
-        },
-      ),
+      bffFetch(`/api/orgs/${org}/datasets/${ds}/bindings/${encodeURIComponent(bindingId)}`, {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(patch),
+      }),
     onSettled: () => {
       invalidate(queryClient, org, ds);
     },
@@ -148,10 +144,9 @@ export function useDeleteBinding(org: string, ds: string) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (bindingId: string) =>
-      bffFetch<{ deleted: boolean }>(
-        `/api/orgs/${org}/datasets/${ds}/bindings/${encodeURIComponent(bindingId)}`,
-        { method: "DELETE" },
-      ),
+      bffFetch(`/api/orgs/${org}/datasets/${ds}/bindings/${encodeURIComponent(bindingId)}`, {
+        method: "DELETE",
+      }),
     onSettled: () => {
       invalidate(queryClient, org, ds);
     },
@@ -181,7 +176,7 @@ export function useLatestReceipts(org: string, ds: string, sources: readonly str
     queries: sources.map((source) => ({
       queryKey: queryKeys.sourceReceipt(org, ds, source),
       queryFn: async () => {
-        const page = await bffFetch<{ items: LandedReceipt[] }>(
+        const page = await bffFetch(
           `/api/orgs/${org}/datasets/${ds}/imports/receipts?source=${encodeURIComponent(source)}&limit=1`,
         );
         return page.items[0] ?? null;
@@ -189,4 +184,27 @@ export function useLatestReceipts(org: string, ds: string, sources: readonly str
       refetchInterval: 30_000,
     })),
   });
+}
+
+declare module "@/lib/api/contract" {
+  interface BffResponseOverrides {
+    r_02f8b9ef29d493d4: [`/api/orgs/${string}/datasets/${string}/bindings`, Binding[]];
+    r_f25b2504d371f7e9: [
+      `/api/orgs/${string}/datasets/${string}/bindings/${string}/deliveries`,
+      DeliveryRow[],
+    ];
+    r_6a3dbc0deb56a867: [
+      `post /api/orgs/${string}/datasets/${string}/bindings/${string}/deliveries`,
+      DeliveryQueued,
+    ];
+    r_0a940608855e46b5: [`post /api/orgs/${string}/datasets/${string}/bindings`, Binding];
+    r_c37aba4bfabfa801: [
+      `patch /api/orgs/${string}/datasets/${string}/bindings/${string}`,
+      Binding,
+    ];
+    r_e35c44d33b283f45: [
+      `delete /api/orgs/${string}/datasets/${string}/bindings/${string}`,
+      { deleted: boolean },
+    ];
+  }
 }

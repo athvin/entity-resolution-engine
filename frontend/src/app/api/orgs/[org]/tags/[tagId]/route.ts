@@ -17,7 +17,7 @@ export async function DELETE(
   return respond(async () => {
     const { org, tagId } = await params;
     const access = await requireOrgAccess(org, "admin");
-    await forward<unknown>(access, `/v1/orgs/${org}/tags/${encodeURIComponent(tagId)}`, {
+    await forward(access, `/v1/orgs/${org}/tags/${encodeURIComponent(tagId)}`, {
       method: "DELETE",
       role: "admin",
     });

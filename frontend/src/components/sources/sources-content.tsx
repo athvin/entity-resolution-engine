@@ -53,9 +53,7 @@ function ReceiptsPanel({ org }: { org: string }) {
   const receipts = useQuery({
     queryKey: [...queryKeys.org(org), "receipts"],
     queryFn: () =>
-      bffFetch<{ items: ReceiptRow[] }>(
-        `${workspaceApiPrefix}/orgs/${org}/datasets/${ds}/imports/receipts?limit=20`,
-      ),
+      bffFetch(`${workspaceApiPrefix}/orgs/${org}/datasets/${ds}/imports/receipts?limit=20`),
     refetchInterval: 30_000,
   });
   return (
@@ -141,9 +139,7 @@ function ActivationStatus({ org, ds, id }: { org: string; ds: string; id: string
   const activation = useQuery({
     queryKey: [...queryKeys.sources(org, ds), "activation", id],
     queryFn: () =>
-      bffFetch<components["schemas"]["SourceActivationReceipt"]>(
-        `${workspaceApiPrefix}/orgs/${org}/datasets/${ds}/sources/activations/${id}`,
-      ),
+      bffFetch(`${workspaceApiPrefix}/orgs/${org}/datasets/${ds}/sources/activations/${id}`),
     enabled: open,
     refetchInterval: (query) =>
       open && query.state.data && ACTIVE_JOB_STATES.has(query.state.data.sample_state)
@@ -378,4 +374,13 @@ export function SourcesContent({ org }: { org: string }) {
       </Card>
     </div>
   );
+}
+
+declare module "@/lib/api/contract" {
+  interface BffResponseOverrides {
+    r_051eba764d265b71: [
+      `/api/orgs/${string}/datasets/${string}/sources/activations/${string}`,
+      components["schemas"]["SourceActivationReceipt"],
+    ];
+  }
 }

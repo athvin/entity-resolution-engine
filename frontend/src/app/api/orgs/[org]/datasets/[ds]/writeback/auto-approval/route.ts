@@ -17,10 +17,7 @@ export async function GET(_request: Request, { params }: Params): Promise<NextRe
   return respond(async () => {
     const { org, ds } = await params;
     const access = await requireDatasetAccess(org, ds, "viewer");
-    const rules = await forward<unknown>(
-      access,
-      `/v1/orgs/${org}/datasets/${ds}/writeback/auto-approval`,
-    );
+    const rules = await forward(access, `/v1/orgs/${org}/datasets/${ds}/writeback/auto-approval`);
     return NextResponse.json(rules);
   });
 }
@@ -37,11 +34,11 @@ export async function PUT(request: Request, { params }: Params): Promise<NextRes
         "connection_id, object, enabled, min_score (0–1) and max_members (≥2) are required",
       );
     }
-    const rule = await forward<unknown>(
-      access,
-      `/v1/orgs/${org}/datasets/${ds}/writeback/auto-approval`,
-      { method: "PUT", role: "admin", body: parsed.data },
-    );
+    const rule = await forward(access, `/v1/orgs/${org}/datasets/${ds}/writeback/auto-approval`, {
+      method: "PUT",
+      role: "admin",
+      body: parsed.data,
+    });
     return NextResponse.json(rule);
   });
 }

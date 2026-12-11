@@ -9,7 +9,7 @@ export async function POST(
   return respond(async () => {
     const { org, ds, jobId } = await params;
     const access = await requireDatasetAccess(org, ds, "steward");
-    const result = await forward<unknown>(
+    const result = await forward(
       access,
       `/v1/orgs/${org}/datasets/${ds}/jobs/${encodeURIComponent(jobId)}:resume`,
       { method: "POST", role: "steward" },

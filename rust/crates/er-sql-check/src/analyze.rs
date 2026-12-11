@@ -17,7 +17,7 @@ use ff_analysis::sqlparser::parser::Parser;
 use ff_analysis::{FeatherFlowProvider, FunctionRegistry};
 
 use crate::catalog::build_store_catalog;
-use crate::rewrite::rewrite_lake;
+use crate::rewrite::{rewrite_control_parser, rewrite_lake};
 use crate::statement::{
     LoadedStatement, Mode, Operation, Pin, Returns, Scope, StmtError, load_statements,
 };
@@ -146,7 +146,12 @@ pub fn analyze_statement(
             }
         }
         let dialect = dialect_for(store);
-        match Parser::parse_sql(dialect.as_ref(), &rewritten.sql) {
+        let parse_sql = if store == Store::Postgres {
+            rewrite_control_parser(&rewritten.sql)
+        } else {
+            rewritten.sql.clone()
+        };
+        match Parser::parse_sql(dialect.as_ref(), &parse_sql) {
             Ok(stmts) if stmts.len() > 1 => {
                 diags.push(Diagnostic::new(
                     "E001",
@@ -1003,7 +1008,7 @@ fn scope_static_checks(stmt: &LoadedStatement, entity: &Entity, store: Store) ->
                     "E016",
                     &stmt.path,
                     format!("scope parameter ${param} must be a non-nullable varchar"),
-                ))
+                ));
             }
             Some(_) => {}
         }
@@ -1093,13 +1098,26 @@ fn create_binds_scope(parsed: &Statement, column: &str, param: &str) -> bool {
             let Some(source) = &insert.source else {
                 return false;
             };
-            let SetExpr::Values(values) = source.body.as_ref() else {
-                return false;
-            };
-            values
-                .rows
-                .iter()
-                .any(|row| row.get(index).and_then(placeholder).as_deref() == Some(param))
+            match source.body.as_ref() {
+                SetExpr::Values(values) => values
+                    .rows
+                    .iter()
+                    .any(|row| row.get(index).and_then(placeholder).as_deref() == Some(param)),
+                SetExpr::Select(select) => {
+                    select
+                        .projection
+                        .get(index)
+                        .and_then(|item| match item {
+                            SelectItem::UnnamedExpr(expr)
+                            | SelectItem::ExprWithAlias { expr, .. } => column_name(expr),
+                            _ => None,
+                        })
+                        .as_deref()
+                        == Some(column)
+                        && predicate_binds_scope(&Statement::Query(source.clone()), column, param)
+                }
+                _ => false,
+            }
         }
         Statement::Merge { clauses, .. } => {
             let target_has_column = clauses.iter().any(|clause| {
@@ -1912,7 +1930,7 @@ mod tests {
             "UPDATE public.datasets SET display_name = $name \
              WHERE org_id = $org AND dataset_id = $ds",
         );
-        assert!(scope_ast_checks(&stmt, &good).is_empty());
+        assert_eq!(codes(&scope_ast_checks(&stmt, &good)), Vec::<&str>::new());
 
         let missing_dataset =
             parse_one("UPDATE public.datasets SET display_name = $name WHERE org_id = $org");
@@ -1924,7 +1942,7 @@ mod tests {
         stmt.operation = Operation::Create;
         let insert =
             parse_one("INSERT INTO public.datasets (org_id, dataset_id) VALUES ($org, $ds)");
-        assert!(scope_ast_checks(&stmt, &insert).is_empty());
+        assert_eq!(codes(&scope_ast_checks(&stmt, &insert)), Vec::<&str>::new());
         let wrong_param =
             parse_one("INSERT INTO public.datasets (org_id, dataset_id) VALUES ($org, $other)");
         assert_eq!(codes(&scope_ast_checks(&stmt, &wrong_param)), vec!["E016"]);

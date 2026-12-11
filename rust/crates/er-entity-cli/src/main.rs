@@ -625,7 +625,10 @@ fn run_catalog_diff(root: &Path, base: &Path, store: &str, allowed: &[String]) -
     let head_catalog = load_catalog(&root.join("entities"))?;
     let diff = er_entity_diff::diff_catalogs(&base_catalog, &head_catalog, store);
     if !diff.has_changes() {
-        println!("er-entity catalog-diff: no {store} schema changes");
+        println!(
+            "er-entity catalog-diff: no {} schema changes",
+            store.qualifier()
+        );
     }
     for change in &diff.changes {
         println!(

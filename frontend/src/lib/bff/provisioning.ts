@@ -2,6 +2,7 @@ import "server-only";
 import { and, count, eq } from "drizzle-orm";
 
 import { db, schema } from "@/lib/db";
+import type { components } from "@/lib/api/schema";
 import { mintServiceKeys, operatorFetch, type OperatorActor } from "./admin";
 import { recordOnboarding } from "./onboarding";
 import { BffFailure } from "./proxy";
@@ -25,6 +26,28 @@ export interface ProvisionOut {
   admin_key_id?: string;
 }
 
+type ProvisionCreated =
+  | components["schemas"]["OrgAlreadyProvisioned"]
+  | components["schemas"]["OrgProvisioned"]
+  | components["schemas"]["OrgCreated"];
+
+function createdJobId(created: ProvisionCreated): string | null {
+  return "job_id" in created ? (created.job_id ?? null) : null;
+}
+
+function provisionResult(created: ProvisionCreated): ProvisionOut {
+  const jobId = createdJobId(created);
+  return {
+    name: created.name,
+    state: "state" in created ? created.state : "active",
+    ...("tenant" in created && created.tenant ? { tenant: created.tenant } : {}),
+    ...(jobId ? { job_id: jobId } : {}),
+    ...("admin_key" in created
+      ? { admin_key: created.admin_key, admin_key_id: created.admin_key_id }
+      : {}),
+  };
+}
+
 /**
  * er-server `POST /v1/orgs` (auto-provisioning from the deployment's profile),
  * then the BFF's three sealed service keys, then the registry row. The
@@ -34,7 +57,7 @@ export async function provisionOrg(
   actor: OperatorActor,
   input: { org: string; displayName: string; provisionedByUser: string },
 ): Promise<ProvisionOut> {
-  const created = await operatorFetch<ProvisionOut>(actor, "/v1/orgs", {
+  const created = await operatorFetch(actor, "/v1/orgs", {
     method: "POST",
     body: { name: input.org },
   });
@@ -46,13 +69,13 @@ export async function provisionOrg(
       org: input.org,
       displayName: input.displayName,
       provisionedByUser: input.provisionedByUser,
-      provisionJobId: created.job_id ?? null,
+      provisionJobId: createdJobId(created),
     })
     .onConflictDoUpdate({
       target: schema.orgsRegistry.org,
-      set: { provisionJobId: created.job_id ?? null },
+      set: { provisionJobId: createdJobId(created) },
     });
-  return created;
+  return provisionResult(created);
 }
 
 async function orgExists(actor: OperatorActor, org: string): Promise<boolean> {
@@ -108,13 +131,13 @@ export async function provisionSelfServe(
   try {
     if (!(await orgExists(actor, input.org))) {
       const entityType = await foundedEntityType(input.org);
-      const created = await operatorFetch<ProvisionOut>(actor, "/v1/orgs", {
+      const created = await operatorFetch(actor, "/v1/orgs", {
         method: "POST",
         body: entityType ? { name: input.org, entity_type: entityType } : { name: input.org },
       });
       await database
         .update(schema.orgsRegistry)
-        .set({ provisionJobId: created.job_id ?? null })
+        .set({ provisionJobId: createdJobId(created) })
         .where(eq(schema.orgsRegistry.org, input.org));
     }
     const [sealed] = await database

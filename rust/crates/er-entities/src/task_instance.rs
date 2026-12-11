@@ -23,12 +23,16 @@ pub struct TaskInstance {
     /// TRUE on the live try, NULL once archived (NULLs are distinct, so the partial unique index admits one live row per coordinate).
     pub live: Option<bool>,
     /// Why the row stopped being live; NULL while live. retry = archive_try, cleared = a terminal row rotated by clear, restarted = a clear-while-live rotation (complete_restart). Pending rows reset by a clear are not archived (no try was consumed).
+    #[serde(deserialize_with = "deserialize_task_instance_archived_reason")]
     pub archived_reason: Option<String>,
     /// Where the body runs: a Kubernetes Job, or a dispatcher-local body under the control-task contract (§3.6).
+    #[serde(deserialize_with = "deserialize_task_instance_kind")]
     pub kind: String,
     /// Closed state set (§5). restarting and canceling are the write-ahead markers for clear and cancel of a live row.
+    #[serde(deserialize_with = "deserialize_task_instance_state")]
     pub state: String,
     /// Copied from the compiled graph at planning so the UI can explain propagation; the graph is the authority.
+    #[serde(deserialize_with = "deserialize_task_instance_trigger_rule")]
     pub trigger_rule: String,
     /// Upstream task_ids, a UI projection of the compiled edges.
     pub upstream: ::serde_json::Value,
@@ -37,10 +41,13 @@ pub struct TaskInstance {
     /// Fusion segment id resolved at planning; NULL for a task that runs alone.
     pub segment: Option<String>,
     /// Class this try runs at; NULL for a control task. OOM escalation writes a larger class on the next try.
+    #[serde(deserialize_with = "deserialize_task_instance_resource_class")]
     pub resource_class: Option<String>,
     /// Operator override recorded by clear on a restarting row; complete_restart applies it to the successor.
+    #[serde(deserialize_with = "deserialize_task_instance_next_resource_class")]
     pub next_resource_class: Option<String>,
     /// Class of the OOMKilled predecessor try, so a mixed-class run is legible.
+    #[serde(deserialize_with = "deserialize_task_instance_escalated_from")]
     pub escalated_from: Option<String>,
     /// Cumulative try budget (Airflow max_tries): retries at planning; previous_try_number + retries after a clear. Eligible to retry while try_number <= max_tries.
     pub max_tries: i64,
@@ -55,12 +62,14 @@ pub struct TaskInstance {
     /// The serialized DurableOutput (a LakeRef or Plan), written at finish.
     pub output: Option<::serde_json::Value>,
     /// Success flavour; no_op is exit 10.
+    #[serde(deserialize_with = "deserialize_task_instance_outcome")]
     pub outcome: Option<String>,
     /// Container exit code: the pod's own on finish, the watch's observation on record_evidence. Evidence for the row, never a classifier input (§6.5).
     pub exit_code: Option<i64>,
     /// Platform evidence, distinct from error_class, free text: OOMKilled, Evicted, DeadlineExceeded, Unschedulable, no_pod_created, vanished, quota, sigterm, sigkill, fenced, stale_start, structural_mismatch, build_skew, control_plane_unreachable, no_terminal_record, heartbeat_timeout, dispatcher_restart, revoked, and kin.
     pub termination_reason: Option<String>,
     /// er-errors' seven classes plus the executor's four.
+    #[serde(deserialize_with = "deserialize_task_instance_error_class")]
     pub error_class: Option<String>,
     /// Why this try failed, as the API reports it: the chain-flattened error (errfmt::chain), truncated to 2000 chars. Read it from GET …/jobs/{job_id}/tasks; raw pod logs are not served (they can carry record values).
     pub error_detail: Option<String>,
@@ -103,7 +112,7 @@ pub struct TaskInstance {
 }
 
 /// One try of one task of one job (Airflow's task_instance shape): the live try has live = TRUE, archived tries have live NULL and stay in the table as history (batch-orchestration-design §4.2).
-#[derive(Debug, Clone, PartialEq, Serialize, ::utoipa::ToSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ::utoipa::ToSchema)]
 #[schema(as = TaskInstance)]
 pub struct TaskInstanceWire {
     /// er_ids::natural_id('task_instances', [job_id, task_id, try_number]): a pure function of the attempt key, so the Job name is one too.
@@ -123,12 +132,20 @@ pub struct TaskInstanceWire {
     /// TRUE on the live try, NULL once archived (NULLs are distinct, so the partial unique index admits one live row per coordinate).
     pub live: Option<bool>,
     /// Why the row stopped being live; NULL while live. retry = archive_try, cleared = a terminal row rotated by clear, restarted = a clear-while-live rotation (complete_restart). Pending rows reset by a clear are not archived (no try was consumed).
+    #[serde(deserialize_with = "deserialize_task_instance_archived_reason")]
+    #[schema(schema_with = task_instance_archived_reason_schema)]
     pub archived_reason: Option<String>,
     /// Where the body runs: a Kubernetes Job, or a dispatcher-local body under the control-task contract (§3.6).
+    #[serde(deserialize_with = "deserialize_task_instance_kind")]
+    #[schema(schema_with = task_instance_kind_schema)]
     pub kind: String,
     /// Closed state set (§5). restarting and canceling are the write-ahead markers for clear and cancel of a live row.
+    #[serde(deserialize_with = "deserialize_task_instance_state")]
+    #[schema(schema_with = task_instance_state_schema)]
     pub state: String,
     /// Copied from the compiled graph at planning so the UI can explain propagation; the graph is the authority.
+    #[serde(deserialize_with = "deserialize_task_instance_trigger_rule")]
+    #[schema(schema_with = task_instance_trigger_rule_schema)]
     pub trigger_rule: String,
     /// Upstream task_ids, a UI projection of the compiled edges.
     pub upstream: ::serde_json::Value,
@@ -137,10 +154,16 @@ pub struct TaskInstanceWire {
     /// Fusion segment id resolved at planning; NULL for a task that runs alone.
     pub segment: Option<String>,
     /// Class this try runs at; NULL for a control task. OOM escalation writes a larger class on the next try.
+    #[serde(deserialize_with = "deserialize_task_instance_resource_class")]
+    #[schema(schema_with = task_instance_resource_class_schema)]
     pub resource_class: Option<String>,
     /// Operator override recorded by clear on a restarting row; complete_restart applies it to the successor.
+    #[serde(deserialize_with = "deserialize_task_instance_next_resource_class")]
+    #[schema(schema_with = task_instance_next_resource_class_schema)]
     pub next_resource_class: Option<String>,
     /// Class of the OOMKilled predecessor try, so a mixed-class run is legible.
+    #[serde(deserialize_with = "deserialize_task_instance_escalated_from")]
+    #[schema(schema_with = task_instance_escalated_from_schema)]
     pub escalated_from: Option<String>,
     /// Cumulative try budget (Airflow max_tries): retries at planning; previous_try_number + retries after a clear. Eligible to retry while try_number <= max_tries.
     pub max_tries: i64,
@@ -155,12 +178,16 @@ pub struct TaskInstanceWire {
     /// The serialized DurableOutput (a LakeRef or Plan), written at finish.
     pub output: Option<::serde_json::Value>,
     /// Success flavour; no_op is exit 10.
+    #[serde(deserialize_with = "deserialize_task_instance_outcome")]
+    #[schema(schema_with = task_instance_outcome_schema)]
     pub outcome: Option<String>,
     /// Container exit code: the pod's own on finish, the watch's observation on record_evidence. Evidence for the row, never a classifier input (§6.5).
     pub exit_code: Option<i64>,
     /// Platform evidence, distinct from error_class, free text: OOMKilled, Evicted, DeadlineExceeded, Unschedulable, no_pod_created, vanished, quota, sigterm, sigkill, fenced, stale_start, structural_mismatch, build_skew, control_plane_unreachable, no_terminal_record, heartbeat_timeout, dispatcher_restart, revoked, and kin.
     pub termination_reason: Option<String>,
     /// er-errors' seven classes plus the executor's four.
+    #[serde(deserialize_with = "deserialize_task_instance_error_class")]
+    #[schema(schema_with = task_instance_error_class_schema)]
     pub error_class: Option<String>,
     /// Why this try failed, as the API reports it: the chain-flattened error (errfmt::chain), truncated to 2000 chars. Read it from GET …/jobs/{job_id}/tasks; raw pod logs are not served (they can carry record values).
     pub error_detail: Option<String>,
@@ -251,6 +278,304 @@ impl From<&TaskInstance> for TaskInstanceWire {
             updated_at: row.updated_at,
         }
     }
+}
+
+fn deserialize_task_instance_archived_reason<'de, D>(
+    deserializer: D,
+) -> Result<Option<String>, D::Error>
+where
+    D: ::serde::Deserializer<'de>,
+{
+    let value = Option::<String>::deserialize(deserializer)?;
+    match value.as_deref() {
+        None | Some("retry") | Some("cleared") | Some("restarted") => Ok(value),
+        Some(_) => Err(::serde::de::Error::custom(concat!(
+            "expected one of: ",
+            "retry",
+            "cleared",
+            "restarted"
+        ))),
+    }
+}
+
+fn task_instance_archived_reason_schema() -> ::utoipa::openapi::schema::Object {
+    ::utoipa::openapi::schema::ObjectBuilder::new()
+        .schema_type(::utoipa::openapi::schema::Type::String)
+        .enum_values(Some(vec![
+            ::serde_json::Value::String("retry".to_string()),
+            ::serde_json::Value::String("cleared".to_string()),
+            ::serde_json::Value::String("restarted".to_string()),
+        ]))
+        .build()
+}
+
+fn deserialize_task_instance_kind<'de, D>(deserializer: D) -> Result<String, D::Error>
+where
+    D: ::serde::Deserializer<'de>,
+{
+    let value = String::deserialize(deserializer)?;
+    match value.as_str() {
+        "pod" | "control" => Ok(value),
+        _ => Err(::serde::de::Error::custom(concat!(
+            "expected one of: ",
+            "pod",
+            "control"
+        ))),
+    }
+}
+
+fn task_instance_kind_schema() -> ::utoipa::openapi::schema::Object {
+    ::utoipa::openapi::schema::ObjectBuilder::new()
+        .schema_type(::utoipa::openapi::schema::Type::String)
+        .enum_values(Some(vec![
+            ::serde_json::Value::String("pod".to_string()),
+            ::serde_json::Value::String("control".to_string()),
+        ]))
+        .build()
+}
+
+fn deserialize_task_instance_state<'de, D>(deserializer: D) -> Result<String, D::Error>
+where
+    D: ::serde::Deserializer<'de>,
+{
+    let value = String::deserialize(deserializer)?;
+    match value.as_str() {
+        "none" | "scheduled" | "queued" | "running" | "up_for_retry" | "restarting"
+        | "canceling" | "succeeded" | "skipped" | "failed" | "timed_out" | "upstream_failed"
+        | "upstream_skipped" | "canceled" => Ok(value),
+        _ => Err(::serde::de::Error::custom(concat!(
+            "expected one of: ",
+            "none",
+            "scheduled",
+            "queued",
+            "running",
+            "up_for_retry",
+            "restarting",
+            "canceling",
+            "succeeded",
+            "skipped",
+            "failed",
+            "timed_out",
+            "upstream_failed",
+            "upstream_skipped",
+            "canceled"
+        ))),
+    }
+}
+
+fn task_instance_state_schema() -> ::utoipa::openapi::schema::Object {
+    ::utoipa::openapi::schema::ObjectBuilder::new()
+        .schema_type(::utoipa::openapi::schema::Type::String)
+        .enum_values(Some(vec![
+            ::serde_json::Value::String("none".to_string()),
+            ::serde_json::Value::String("scheduled".to_string()),
+            ::serde_json::Value::String("queued".to_string()),
+            ::serde_json::Value::String("running".to_string()),
+            ::serde_json::Value::String("up_for_retry".to_string()),
+            ::serde_json::Value::String("restarting".to_string()),
+            ::serde_json::Value::String("canceling".to_string()),
+            ::serde_json::Value::String("succeeded".to_string()),
+            ::serde_json::Value::String("skipped".to_string()),
+            ::serde_json::Value::String("failed".to_string()),
+            ::serde_json::Value::String("timed_out".to_string()),
+            ::serde_json::Value::String("upstream_failed".to_string()),
+            ::serde_json::Value::String("upstream_skipped".to_string()),
+            ::serde_json::Value::String("canceled".to_string()),
+        ]))
+        .build()
+}
+
+fn deserialize_task_instance_trigger_rule<'de, D>(deserializer: D) -> Result<String, D::Error>
+where
+    D: ::serde::Deserializer<'de>,
+{
+    let value = String::deserialize(deserializer)?;
+    match value.as_str() {
+        "all_succeeded" | "all_terminal" | "any_failed" => Ok(value),
+        _ => Err(::serde::de::Error::custom(concat!(
+            "expected one of: ",
+            "all_succeeded",
+            "all_terminal",
+            "any_failed"
+        ))),
+    }
+}
+
+fn task_instance_trigger_rule_schema() -> ::utoipa::openapi::schema::Object {
+    ::utoipa::openapi::schema::ObjectBuilder::new()
+        .schema_type(::utoipa::openapi::schema::Type::String)
+        .enum_values(Some(vec![
+            ::serde_json::Value::String("all_succeeded".to_string()),
+            ::serde_json::Value::String("all_terminal".to_string()),
+            ::serde_json::Value::String("any_failed".to_string()),
+        ]))
+        .build()
+}
+
+fn deserialize_task_instance_resource_class<'de, D>(
+    deserializer: D,
+) -> Result<Option<String>, D::Error>
+where
+    D: ::serde::Deserializer<'de>,
+{
+    let value = Option::<String>::deserialize(deserializer)?;
+    match value.as_deref() {
+        None | Some("S") | Some("M") | Some("L") => Ok(value),
+        Some(_) => Err(::serde::de::Error::custom(concat!(
+            "expected one of: ",
+            "S",
+            "M",
+            "L"
+        ))),
+    }
+}
+
+fn task_instance_resource_class_schema() -> ::utoipa::openapi::schema::Object {
+    ::utoipa::openapi::schema::ObjectBuilder::new()
+        .schema_type(::utoipa::openapi::schema::Type::String)
+        .enum_values(Some(vec![
+            ::serde_json::Value::String("S".to_string()),
+            ::serde_json::Value::String("M".to_string()),
+            ::serde_json::Value::String("L".to_string()),
+        ]))
+        .build()
+}
+
+fn deserialize_task_instance_next_resource_class<'de, D>(
+    deserializer: D,
+) -> Result<Option<String>, D::Error>
+where
+    D: ::serde::Deserializer<'de>,
+{
+    let value = Option::<String>::deserialize(deserializer)?;
+    match value.as_deref() {
+        None | Some("S") | Some("M") | Some("L") => Ok(value),
+        Some(_) => Err(::serde::de::Error::custom(concat!(
+            "expected one of: ",
+            "S",
+            "M",
+            "L"
+        ))),
+    }
+}
+
+fn task_instance_next_resource_class_schema() -> ::utoipa::openapi::schema::Object {
+    ::utoipa::openapi::schema::ObjectBuilder::new()
+        .schema_type(::utoipa::openapi::schema::Type::String)
+        .enum_values(Some(vec![
+            ::serde_json::Value::String("S".to_string()),
+            ::serde_json::Value::String("M".to_string()),
+            ::serde_json::Value::String("L".to_string()),
+        ]))
+        .build()
+}
+
+fn deserialize_task_instance_escalated_from<'de, D>(
+    deserializer: D,
+) -> Result<Option<String>, D::Error>
+where
+    D: ::serde::Deserializer<'de>,
+{
+    let value = Option::<String>::deserialize(deserializer)?;
+    match value.as_deref() {
+        None | Some("S") | Some("M") => Ok(value),
+        Some(_) => Err(::serde::de::Error::custom(concat!(
+            "expected one of: ",
+            "S",
+            "M"
+        ))),
+    }
+}
+
+fn task_instance_escalated_from_schema() -> ::utoipa::openapi::schema::Object {
+    ::utoipa::openapi::schema::ObjectBuilder::new()
+        .schema_type(::utoipa::openapi::schema::Type::String)
+        .enum_values(Some(vec![
+            ::serde_json::Value::String("S".to_string()),
+            ::serde_json::Value::String("M".to_string()),
+        ]))
+        .build()
+}
+
+fn deserialize_task_instance_outcome<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
+where
+    D: ::serde::Deserializer<'de>,
+{
+    let value = Option::<String>::deserialize(deserializer)?;
+    match value.as_deref() {
+        None | Some("done") | Some("no_op") => Ok(value),
+        Some(_) => Err(::serde::de::Error::custom(concat!(
+            "expected one of: ",
+            "done",
+            "no_op"
+        ))),
+    }
+}
+
+fn task_instance_outcome_schema() -> ::utoipa::openapi::schema::Object {
+    ::utoipa::openapi::schema::ObjectBuilder::new()
+        .schema_type(::utoipa::openapi::schema::Type::String)
+        .enum_values(Some(vec![
+            ::serde_json::Value::String("done".to_string()),
+            ::serde_json::Value::String("no_op".to_string()),
+        ]))
+        .build()
+}
+
+fn deserialize_task_instance_error_class<'de, D>(
+    deserializer: D,
+) -> Result<Option<String>, D::Error>
+where
+    D: ::serde::Deserializer<'de>,
+{
+    let value = Option::<String>::deserialize(deserializer)?;
+    match value.as_deref() {
+        None
+        | Some("transient_io")
+        | Some("lock_conflict")
+        | Some("precondition")
+        | Some("config")
+        | Some("contradiction")
+        | Some("non_convergence")
+        | Some("data")
+        | Some("internal")
+        | Some("infrastructure")
+        | Some("resources")
+        | Some("timeout") => Ok(value),
+        Some(_) => Err(::serde::de::Error::custom(concat!(
+            "expected one of: ",
+            "transient_io",
+            "lock_conflict",
+            "precondition",
+            "config",
+            "contradiction",
+            "non_convergence",
+            "data",
+            "internal",
+            "infrastructure",
+            "resources",
+            "timeout"
+        ))),
+    }
+}
+
+fn task_instance_error_class_schema() -> ::utoipa::openapi::schema::Object {
+    ::utoipa::openapi::schema::ObjectBuilder::new()
+        .schema_type(::utoipa::openapi::schema::Type::String)
+        .enum_values(Some(vec![
+            ::serde_json::Value::String("transient_io".to_string()),
+            ::serde_json::Value::String("lock_conflict".to_string()),
+            ::serde_json::Value::String("precondition".to_string()),
+            ::serde_json::Value::String("config".to_string()),
+            ::serde_json::Value::String("contradiction".to_string()),
+            ::serde_json::Value::String("non_convergence".to_string()),
+            ::serde_json::Value::String("data".to_string()),
+            ::serde_json::Value::String("internal".to_string()),
+            ::serde_json::Value::String("infrastructure".to_string()),
+            ::serde_json::Value::String("resources".to_string()),
+            ::serde_json::Value::String("timeout".to_string()),
+        ]))
+        .build()
 }
 
 impl TaskInstance {

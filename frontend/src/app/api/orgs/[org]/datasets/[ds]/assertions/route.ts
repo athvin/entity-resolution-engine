@@ -17,7 +17,7 @@ export async function GET(
       const value = incoming.get(key);
       if (value !== null) searchParams.set(key, value);
     }
-    const assertions = await forward<unknown>(access, `/v1/orgs/${org}/datasets/${ds}/assertions`, {
+    const assertions = await forward(access, `/v1/orgs/${org}/datasets/${ds}/assertions`, {
       searchParams,
     });
     return NextResponse.json(assertions);
@@ -43,7 +43,7 @@ export async function POST(
     if (!parsed.success) {
       throw new BffFailure(422, "validation", "kind (always|never), a and b are required");
     }
-    const created = await forward<unknown>(access, `/v1/orgs/${org}/datasets/${ds}/assertions`, {
+    const created = await forward(access, `/v1/orgs/${org}/datasets/${ds}/assertions`, {
       method: "POST",
       role: "steward",
       body: parsed.data,

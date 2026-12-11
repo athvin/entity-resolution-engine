@@ -15,14 +15,10 @@ export async function POST(
   return respond(async () => {
     const { org, ds } = await params;
     const access = await requireDatasetAccess(org, ds, "admin");
-    const created = await forward<unknown>(
-      access,
-      `/v1/orgs/${org}/datasets/${ds}/models/compile`,
-      {
-        method: "POST",
-        role: "admin",
-      },
-    );
+    const created = await forward(access, `/v1/orgs/${org}/datasets/${ds}/models/compile`, {
+      method: "POST",
+      role: "admin",
+    });
     return NextResponse.json(created, { status: 201 });
   });
 }

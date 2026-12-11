@@ -7,17 +7,10 @@ import { provisionOrg } from "@/lib/bff/provisioning";
 import { BffFailure, respond } from "@/lib/bff/proxy";
 import { db, schema } from "@/lib/db";
 
-interface OrgRow {
-  name: string;
-  state: string;
-  active_config_version: number | null;
-  created_at: string;
-}
-
 export async function GET(): Promise<NextResponse> {
   return respond(async () => {
     const identity = await requireSuperAdmin();
-    const orgs = await operatorFetch<OrgRow[]>(identity, "/v1/orgs");
+    const orgs = await operatorFetch(identity, "/v1/orgs");
     const database = await db();
     const names = orgs.map((org) => org.name);
     const registry = names.length

@@ -37,21 +37,20 @@ fn emit_serde_constraint(out: &mut String, entity: &Entity, column: &Column) {
     }
 }
 
-fn emit_schema_constraint(out: &mut String, column: &Column) {
-    if let Some(values) = &column.accepted_values {
-        let values = values
-            .iter()
-            .map(|value| format!("{value:?}"))
-            .collect::<Vec<_>>()
-            .join(", ");
-        let trailing = if values.contains(',') { "" } else { "," };
+fn accepted_schema(entity: &Entity, column: &Column) -> String {
+    format!("{}_{}_schema", entity.name, column.name)
+}
+
+fn emit_schema_constraint(out: &mut String, entity: &Entity, column: &Column) {
+    if column.accepted_values.is_some() {
         out.push_str(&format!(
-            "    #[schema(enum_values = ({values}{trailing}))]\n"
+            "    #[schema(schema_with = {})]\n",
+            accepted_schema(entity, column)
         ));
     }
 }
 
-fn emit_accepted_deserializers(out: &mut String, entity: &Entity) {
+fn emit_accepted_constraints(out: &mut String, entity: &Entity) {
     for column in entity
         .columns
         .iter()
@@ -80,11 +79,33 @@ fn emit_accepted_deserializers(out: &mut String, entity: &Entity) {
                 .collect::<Vec<_>>()
                 .join(" | ");
             out.push_str(&format!(
-                "    let value = Option::<String>::deserialize(deserializer)?;\n    match value.as_deref() {{\n        None | {patterns} => Ok(value),\n        Some(_) => Err(::serde::de::Error::custom(concat!(\"expected one of: {values}\"))),\n    }}\n}}\n\n"
+                "    let value = Option::<String>::deserialize(deserializer)?;\n    match value.as_deref() {{\n        None | {patterns} => Ok(value),\n        Some(_) => Err(::serde::de::Error::custom(concat!(\"expected one of: \", {values}))),\n    }}\n}}\n\n"
             ));
         } else {
+            let patterns = column
+                .accepted_values
+                .as_ref()
+                .expect("filtered to accepted values")
+                .iter()
+                .map(|value| format!("{value:?}"))
+                .collect::<Vec<_>>()
+                .join(" | ");
             out.push_str(&format!(
-                "    let value = String::deserialize(deserializer)?;\n    match value.as_str() {{\n        {values} => Ok(value),\n        _ => Err(::serde::de::Error::custom(concat!(\"expected one of: {values}\"))),\n    }}\n}}\n\n"
+                "    let value = String::deserialize(deserializer)?;\n    match value.as_str() {{\n        {patterns} => Ok(value),\n        _ => Err(::serde::de::Error::custom(concat!(\"expected one of: \", {values}))),\n    }}\n}}\n\n"
+            ));
+        }
+        if entity.has_wire(Wire::Json) && column.visibility == Visibility::Public {
+            let schema = accepted_schema(entity, column);
+            let json_values = column
+                .accepted_values
+                .as_ref()
+                .expect("filtered to accepted values")
+                .iter()
+                .map(|value| format!("::serde_json::Value::String({value:?}.to_string())"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            out.push_str(&format!(
+                "fn {schema}() -> ::utoipa::openapi::schema::Object {{\n    ::utoipa::openapi::schema::ObjectBuilder::new()\n        .schema_type(::utoipa::openapi::schema::Type::String)\n        .enum_values(Some(vec![{json_values}]))\n        .build()\n}}\n\n"
             ));
         }
     }
@@ -139,7 +160,7 @@ pub fn emit_module(entity: &Entity) -> Result<String, ConvertError> {
     if entity.has_wire(Wire::Json) {
         emit_wire(&mut out, entity, &struct_name);
     }
-    emit_accepted_deserializers(&mut out, entity);
+    emit_accepted_constraints(&mut out, entity);
 
     // The impl: constants + columns() + arrow_schema().
     out.push_str(&format!("impl {struct_name} {{\n"));
@@ -217,7 +238,7 @@ fn emit_wire(out: &mut String, entity: &Entity, struct_name: &str) {
     {
         out.push_str(&doc_line("    ", &column.description));
         emit_serde_constraint(out, entity, column);
-        emit_schema_constraint(out, column);
+        emit_schema_constraint(out, entity, column);
         out.push_str(&format!(
             "    pub {}: {},\n",
             column.name,

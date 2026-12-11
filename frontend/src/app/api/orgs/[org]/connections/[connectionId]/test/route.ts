@@ -18,7 +18,7 @@ export async function POST(
   return respond(async () => {
     const { org, connectionId } = await params;
     const access = await requireOrgAccess(org, "admin");
-    const tested = await forward<unknown>(
+    const tested = await forward(
       access,
       `/v1/orgs/${org}/connections/${encodeURIComponent(connectionId)}/test`,
       { method: "POST", role: "admin" },

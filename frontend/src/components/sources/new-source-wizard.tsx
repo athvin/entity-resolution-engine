@@ -404,7 +404,7 @@ export function NewSourceWizard({ org, ds }: { org: string; ds: string }) {
       await queryClient
         .query({
           queryKey: queryKeys.job(org, ds, job),
-          queryFn: () => bffFetch<JobRow>(`/api/orgs/${org}/datasets/${ds}/jobs/${job}`),
+          queryFn: () => bffFetch(`/api/orgs/${org}/datasets/${ds}/jobs/${job}`),
         })
         .catch(() => undefined);
       setLanding(job);
@@ -980,4 +980,19 @@ export function NewSourceWizard({ org, ds }: { org: string; ds: string }) {
       </div>
     </div>
   );
+}
+
+declare module "@/lib/api/contract" {
+  interface BffResponseOverrides {
+    r_4dd60663b5599854: [`/api/orgs/${string}/datasets/${string}/jobs/${string}`, JobRow];
+  }
+}
+
+declare module "@/lib/api/contract" {
+  interface BffResponseOverrides {
+    source_mapping_proposal: [
+      `post /api/orgs/${string}/datasets/${string}/sources/mapping`,
+      components["schemas"]["SourceMappingProposal"],
+    ];
+  }
 }

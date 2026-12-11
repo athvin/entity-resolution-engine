@@ -63,7 +63,7 @@ pub struct Job {
 }
 
 /// A unit of work on the dispatcher's queue: its kind, params, lifecycle state and retry bookkeeping.
-#[derive(Debug, Clone, PartialEq, Serialize, ::utoipa::ToSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ::utoipa::ToSchema)]
 #[schema(as = Job)]
 pub struct JobWire {
     /// The job's unique id (UUIDv7, minted at enqueue).

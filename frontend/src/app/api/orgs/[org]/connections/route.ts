@@ -19,7 +19,7 @@ export async function GET(
   return respond(async () => {
     const { org } = await params;
     const access = await requireOrgAccess(org, "viewer");
-    const connections = await forward<unknown[]>(access, `/v1/orgs/${org}/connections`);
+    const connections = await forward(access, `/v1/orgs/${org}/connections`);
     return NextResponse.json(connections);
   });
 }
@@ -83,7 +83,7 @@ export async function POST(
         "a connection needs a provider (s3 or salesforce), a name, at least one direction and that provider's settings",
       );
     }
-    const created = await forward<unknown>(access, `/v1/orgs/${org}/connections`, {
+    const created = await forward(access, `/v1/orgs/${org}/connections`, {
       method: "POST",
       role: "admin",
       body: parsed.data,

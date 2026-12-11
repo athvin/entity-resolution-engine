@@ -4,6 +4,7 @@ import { NextResponse } from "next/server";
 import { identityFromCookies, type Identity, type Membership } from "@/lib/auth/session";
 import { ROLE_RANK } from "@/lib/domain/roles";
 import { allowsAnalytics } from "@/lib/site/privacy-choices";
+import type { HttpMethod, UpstreamResponse } from "@/lib/api/contract";
 import type { BffError, BffErrorCode } from "./errors";
 import { upstreamFetch } from "./upstream";
 
@@ -173,7 +174,10 @@ export async function requireDatasetAccess(
 /** The one audited place a dataset-scoped upstream path is built:
  * `/v1/orgs/<org>/datasets/<ds><suffix>`. Both segments were slug-checked when
  * the access value was minted, so the interpolation cannot traverse. */
-export function datasetPath(access: EffectiveDatasetAccess, suffix: string): string {
+export function datasetPath<S extends string>(
+  access: EffectiveDatasetAccess,
+  suffix: S,
+): `/v1/orgs/${string}/datasets/${string}${S}` {
   return `/v1/orgs/${access.org}/datasets/${access.dataset}${suffix}`;
 }
 
@@ -204,8 +208,8 @@ function mapUpstreamError(status: number, detail: string): BffFailure {
   return new BffFailure(ours, code, detail || `upstream returned ${String(status)}`);
 }
 
-export interface ForwardOptions {
-  method?: string;
+export interface ForwardOptions<M extends HttpMethod = HttpMethod> {
+  method?: M;
   /** Minimum erserver role the call needs; also selects the stored key. */
   role?: Membership["role"];
   searchParams?: URLSearchParams;
@@ -274,13 +278,13 @@ async function rawFetch(
 }
 
 /** Call erserver as the effective identity; returns the parsed JSON body. */
-export async function forward<T>(
+export async function forward<P extends string, M extends HttpMethod = "get">(
   access: EffectiveOrgAccess,
-  path: string,
-  options: ForwardOptions = {},
-): Promise<T> {
+  path: P,
+  options: ForwardOptions<M> = {},
+): Promise<UpstreamResponse<P, Lowercase<M>>> {
   const response = await rawFetch(access, path, options);
-  return (await response.json()) as T;
+  return (await response.json()) as UpstreamResponse<P, Lowercase<M>>;
 }
 
 /** `forward`, except that an upstream **501** — er-server booted without the
@@ -292,13 +296,13 @@ export async function forward<T>(
  * stays loud everywhere it matters. Every other status maps exactly as
  * `forward` maps it.
  */
-export async function forwardUnlessNotImplemented<T>(
+export async function forwardUnlessNotImplemented<P extends string, M extends HttpMethod = "get">(
   access: EffectiveOrgAccess,
-  path: string,
-  options: ForwardOptions = {},
-): Promise<T | null> {
+  path: P,
+  options: ForwardOptions<M> = {},
+): Promise<UpstreamResponse<P, Lowercase<M>> | null> {
   try {
-    return await forward<T>(access, path, options);
+    return await forward(access, path, options);
   } catch (error) {
     if (error instanceof BffFailure && error.upstream === 501) return null;
     throw error;

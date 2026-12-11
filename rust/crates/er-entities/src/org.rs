@@ -23,12 +23,14 @@ pub struct Org {
     /// The currently published config version, if any.
     pub active_config_version: Option<i64>,
     /// Tenant lifecycle state.
+    #[serde(deserialize_with = "deserialize_org_state")]
     pub state: String,
     /// How many of this org's jobs may be active at once, across its datasets (the noisy-neighbor cap). NULL inherits the server default (ER_ORG_JOB_CAP, which ships as 1 — the pre-dataset single-writer profile). The per-DATASET writer lock is separate and absolute.
     pub max_concurrent_jobs: Option<i64>,
     /// The org's record allowance: the most connected records (standardized source records, summed over its datasets) it may hold before new deliveries are refused with 402. NULL is unlimited. The commercial unit is connected records (#518); the operator sets it per pilot.
     pub record_allowance: Option<i64>,
     /// The org's plan. `free` is the free plan (#1619): an allowance of 200 connected records held exactly, with no soft buffer above it. NULL is no plan: an operator-set allowance, which keeps the buffer, or none. Set with the allowance in one statement, so an operator setting an allowance takes the org off the free plan.
+    #[serde(deserialize_with = "deserialize_org_plan")]
     pub plan: Option<String>,
     /// When the tenant was created.
     pub created_at: ::chrono::DateTime<::chrono::Utc>,
@@ -37,7 +39,7 @@ pub struct Org {
 }
 
 /// A tenant: its config pointer, lake env, lifecycle state and active config version.
-#[derive(Debug, Clone, PartialEq, Serialize, ::utoipa::ToSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ::utoipa::ToSchema)]
 #[schema(as = Org)]
 pub struct OrgWire {
     /// The tenant's unique id (UUIDv7, minted at creation).
@@ -57,12 +59,16 @@ pub struct OrgWire {
     /// The currently published config version, if any.
     pub active_config_version: Option<i64>,
     /// Tenant lifecycle state.
+    #[serde(deserialize_with = "deserialize_org_state")]
+    #[schema(schema_with = org_state_schema)]
     pub state: String,
     /// How many of this org's jobs may be active at once, across its datasets (the noisy-neighbor cap). NULL inherits the server default (ER_ORG_JOB_CAP, which ships as 1 — the pre-dataset single-writer profile). The per-DATASET writer lock is separate and absolute.
     pub max_concurrent_jobs: Option<i64>,
     /// The org's record allowance: the most connected records (standardized source records, summed over its datasets) it may hold before new deliveries are refused with 402. NULL is unlimited. The commercial unit is connected records (#518); the operator sets it per pilot.
     pub record_allowance: Option<i64>,
     /// The org's plan. `free` is the free plan (#1619): an allowance of 200 connected records held exactly, with no soft buffer above it. NULL is no plan: an operator-set allowance, which keeps the buffer, or none. Set with the allowance in one statement, so an operator setting an allowance takes the org off the free plan.
+    #[serde(deserialize_with = "deserialize_org_plan")]
+    #[schema(schema_with = org_plan_schema)]
     pub plan: Option<String>,
     /// When the tenant was created.
     pub created_at: ::chrono::DateTime<::chrono::Utc>,
@@ -89,6 +95,56 @@ impl From<&Org> for OrgWire {
             updated_at: row.updated_at,
         }
     }
+}
+
+fn deserialize_org_state<'de, D>(deserializer: D) -> Result<String, D::Error>
+where
+    D: ::serde::Deserializer<'de>,
+{
+    let value = String::deserialize(deserializer)?;
+    match value.as_str() {
+        "provisioning" | "active" | "suspended" | "purging" => Ok(value),
+        _ => Err(::serde::de::Error::custom(concat!(
+            "expected one of: ",
+            "provisioning",
+            "active",
+            "suspended",
+            "purging"
+        ))),
+    }
+}
+
+fn org_state_schema() -> ::utoipa::openapi::schema::Object {
+    ::utoipa::openapi::schema::ObjectBuilder::new()
+        .schema_type(::utoipa::openapi::schema::Type::String)
+        .enum_values(Some(vec![
+            ::serde_json::Value::String("provisioning".to_string()),
+            ::serde_json::Value::String("active".to_string()),
+            ::serde_json::Value::String("suspended".to_string()),
+            ::serde_json::Value::String("purging".to_string()),
+        ]))
+        .build()
+}
+
+fn deserialize_org_plan<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
+where
+    D: ::serde::Deserializer<'de>,
+{
+    let value = Option::<String>::deserialize(deserializer)?;
+    match value.as_deref() {
+        None | Some("free") => Ok(value),
+        Some(_) => Err(::serde::de::Error::custom(concat!(
+            "expected one of: ",
+            "free"
+        ))),
+    }
+}
+
+fn org_plan_schema() -> ::utoipa::openapi::schema::Object {
+    ::utoipa::openapi::schema::ObjectBuilder::new()
+        .schema_type(::utoipa::openapi::schema::Type::String)
+        .enum_values(Some(vec![::serde_json::Value::String("free".to_string())]))
+        .build()
 }
 
 impl Org {

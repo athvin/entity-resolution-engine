@@ -30,6 +30,7 @@ separate family from the entity-level `V` rules in `er-entity-lint`.
 - `E012` — the statement's kind matches its folder, per the table in Statements and functions on disk
 - `E014` — a mutation that rewrites a row assigns `updated_at`
 - `E015` — the ON clause's target-side column set equals the declared `natural_key` (or `[id]` when none is declared) — the upsert identity lives in the entity file, not ad hoc per statement
+- `E016` — every statement declares org, dataset or justified internal scope; org/dataset parameters are non-null varchars bound by equality predicates or corresponding INSERT columns, and lake statements …
 
 **Documented but NOT implemented** — do not rely on these firing:
 

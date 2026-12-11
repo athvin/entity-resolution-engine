@@ -10,10 +10,7 @@ export async function GET(
   return respond(async () => {
     const { org, ds } = await params;
     const access = await requireDatasetAccess(org, ds, "viewer");
-    const versions = await forward<unknown[]>(
-      access,
-      `/v1/orgs/${org}/datasets/${ds}/config/versions`,
-    );
+    const versions = await forward(access, `/v1/orgs/${org}/datasets/${ds}/config/versions`);
     return NextResponse.json(versions);
   });
 }
@@ -36,15 +33,11 @@ export async function POST(
     if (!parsed.success) {
       throw new BffFailure(422, "validation", "a yaml body is required");
     }
-    const created = await forward<unknown>(
-      access,
-      `/v1/orgs/${org}/datasets/${ds}/config/versions`,
-      {
-        method: "POST",
-        role: "admin",
-        body: parsed.data,
-      },
-    );
+    const created = await forward(access, `/v1/orgs/${org}/datasets/${ds}/config/versions`, {
+      method: "POST",
+      role: "admin",
+      body: parsed.data,
+    });
     return NextResponse.json(created, { status: 201 });
   });
 }

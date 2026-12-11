@@ -5,6 +5,7 @@ import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tansta
 
 import { arrowFetch, bffFetch } from "@/lib/api/client";
 import { workspaceApiPrefix } from "@/lib/api/workspace-prefix";
+import type { components } from "@/lib/api/schema";
 import type { TaskFacts } from "@/lib/domain/task-facts";
 import type { AcctGoldenRecord } from "@/lib/entities/bindings/AcctGoldenRecord";
 import type { GoldenRecord as PersonGoldenRecord } from "@/lib/entities/bindings/GoldenRecord";
@@ -32,19 +33,7 @@ export interface DataQuality {
   snapshot?: number;
 }
 
-export interface RunRow {
-  id: string;
-  mode?: string;
-  status?: string;
-  started_at?: string;
-  ended_at?: string;
-  config_hash?: string;
-  model_version?: string;
-  rebuild_reason?: string;
-  /** PR 1.5b: pairs this run scored at or above the auto-merge threshold. */
-  auto_merged_pairs?: number;
-  [key: string]: unknown;
-}
+export type RunRow = components["schemas"]["RunItem"] & { [key: string]: unknown };
 
 /**
  * One golden record as the read API serves it — a superset over both entity
@@ -129,7 +118,7 @@ export interface SessionInfo {
 export function useSession() {
   return useQuery({
     queryKey: queryKeys.session(),
-    queryFn: () => bffFetch<SessionInfo>(`${workspaceApiPrefix}/auth/session`),
+    queryFn: () => bffFetch(`${workspaceApiPrefix}/auth/session`),
     staleTime: 60_000,
   });
 }
@@ -151,7 +140,7 @@ export function effectiveRole(
 export function useMetrics(org: string, ds: string) {
   return useQuery({
     queryKey: queryKeys.metrics(org, ds),
-    queryFn: () => bffFetch<Metrics>(`${workspaceApiPrefix}/orgs/${org}/datasets/${ds}/metrics`),
+    queryFn: () => bffFetch(`${workspaceApiPrefix}/orgs/${org}/datasets/${ds}/metrics`),
     refetchInterval: 30_000,
   });
 }
@@ -159,7 +148,7 @@ export function useMetrics(org: string, ds: string) {
 export function useDataQuality(org: string, ds: string) {
   return useQuery({
     queryKey: ["data-quality", org],
-    queryFn: () => bffFetch<DataQuality>(`/api/orgs/${org}/datasets/${ds}/data-quality`),
+    queryFn: () => bffFetch(`/api/orgs/${org}/datasets/${ds}/data-quality`),
     refetchInterval: 30_000,
   });
 }
@@ -167,7 +156,7 @@ export function useDataQuality(org: string, ds: string) {
 export function useRuns(org: string, ds: string) {
   return useQuery({
     queryKey: queryKeys.runs(org, ds),
-    queryFn: () => bffFetch<RunRow[]>(`/api/orgs/${org}/datasets/${ds}/runs`),
+    queryFn: () => bffFetch(`/api/orgs/${org}/datasets/${ds}/runs`),
     refetchInterval: 30_000,
   });
 }
@@ -175,7 +164,7 @@ export function useRuns(org: string, ds: string) {
 export function useJobs(org: string, ds: string) {
   return useQuery({
     queryKey: queryKeys.jobs(org, ds),
-    queryFn: () => bffFetch<JobRow[]>(`/api/orgs/${org}/datasets/${ds}/jobs?limit=20`),
+    queryFn: () => bffFetch(`/api/orgs/${org}/datasets/${ds}/jobs?limit=20`),
     // Poll fast while anything is in flight; settle down when quiet.
     refetchInterval: (query) =>
       (query.state.data ?? []).some((job) => ACTIVE_JOB_STATES.has(job.state)) ? 1_500 : 30_000,
@@ -215,8 +204,7 @@ export function useGoldenRecords(org: string, ds: string, q: string) {
 export function useEntityDetail(org: string, ds: string, entityId: string, enabled = true) {
   return useQuery({
     queryKey: queryKeys.entity(org, ds, entityId),
-    queryFn: () =>
-      bffFetch<EntityDetail>(`/api/orgs/${org}/datasets/${ds}/golden-records/${entityId}`),
+    queryFn: () => bffFetch(`/api/orgs/${org}/datasets/${ds}/golden-records/${entityId}`),
     enabled: enabled && entityId !== "",
   });
 }
@@ -225,7 +213,7 @@ export function useJob(org: string, ds: string, jobId: string) {
   const queryClient = useQueryClient();
   return useQuery({
     queryKey: queryKeys.job(org, ds, jobId),
-    queryFn: () => bffFetch<JobRow>(`/api/orgs/${org}/datasets/${ds}/jobs/${jobId}`),
+    queryFn: () => bffFetch(`/api/orgs/${org}/datasets/${ds}/jobs/${jobId}`),
     // The same row the runs page and the dashboard already hold. Seeded from
     // their list, the run page renders its header in the navigation's first
     // commit instead of a skeleton, which is what lets a "watch" link's card
@@ -293,9 +281,7 @@ export function useJobTasks(org: string, ds: string, jobId: string, jobActive: b
   const query = useQuery({
     queryKey: queryKeys.jobTasks(org, ds, jobId),
     queryFn: () =>
-      bffFetch<{ tasks: TaskRow[] }>(`/api/orgs/${org}/datasets/${ds}/jobs/${jobId}/tasks`).then(
-        (r) => r.tasks,
-      ),
+      bffFetch(`/api/orgs/${org}/datasets/${ds}/jobs/${jobId}/tasks`).then((r) => r.tasks),
     // Poll for as long as the JOB can move, empty ledger included. This used to
     // stop when no task was active, and a queued job has no tasks at all (the
     // server writes the ledger when it plans the job at dispatch), so a page
@@ -325,7 +311,7 @@ export function useClearTask(org: string, ds: string, jobId: string) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (taskId: string) =>
-      bffFetch<{ cleared: string[] }>(
+      bffFetch(
         `/api/orgs/${org}/datasets/${ds}/jobs/${jobId}/tasks/${encodeURIComponent(taskId)}/clear`,
         { method: "POST" },
       ),
@@ -341,7 +327,7 @@ export function useJobAction(org: string, ds: string, jobId: string, action: "ca
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: () =>
-      bffFetch<unknown>(`/api/orgs/${org}/datasets/${ds}/jobs/${jobId}/${action}`, {
+      bffFetch(`/api/orgs/${org}/datasets/${ds}/jobs/${jobId}/${action}`, {
         method: "POST",
       }),
     onSettled: () => {
@@ -349,4 +335,22 @@ export function useJobAction(org: string, ds: string, jobId: string, action: "ca
       void queryClient.invalidateQueries({ queryKey: queryKeys.jobs(org, ds) });
     },
   });
+}
+
+declare module "@/lib/api/contract" {
+  interface BffResponseOverrides {
+    r_692b6b2cf9e8dd47: [`/api/auth/session`, SessionInfo];
+    r_1af1569495d581de: [`/api/orgs/${string}/datasets/${string}/metrics`, Metrics];
+    r_c44f2f16dd59b9f4: [`/api/orgs/${string}/datasets/${string}/data-quality`, DataQuality];
+    r_077c8a5ec413e0cf: [`/api/orgs/${string}/datasets/${string}/runs`, RunRow[]];
+    r_cec258a7e93bd7fd: [`/api/orgs/${string}/datasets/${string}/jobs`, JobRow[]];
+    r_7c2252816a06c16a: [
+      `/api/orgs/${string}/datasets/${string}/jobs/${string}/tasks`,
+      { tasks: TaskRow[] },
+    ];
+    r_77957ed40b5cc1eb: [
+      `post /api/orgs/${string}/datasets/${string}/jobs/${string}/tasks/${string}/clear`,
+      { cleared: string[] },
+    ];
+  }
 }

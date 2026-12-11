@@ -47,7 +47,7 @@ export async function POST(
         "items[{entity_id, attribute, value?|clear?}] required",
       );
     }
-    const result = await forward<unknown>(access, `/v1/orgs/${org}/datasets/${ds}/mass-update`, {
+    const result = await forward(access, `/v1/orgs/${org}/datasets/${ds}/mass-update`, {
       method: "POST",
       role: "steward",
       body: parsed.data,

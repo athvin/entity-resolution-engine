@@ -10,7 +10,7 @@ export async function GET(
   return respond(async () => {
     const { org, ds } = await params;
     const access = await requireDatasetAccess(org, ds, "viewer");
-    const schedules = await forward<unknown[]>(access, `/v1/orgs/${org}/datasets/${ds}/schedules`);
+    const schedules = await forward(access, `/v1/orgs/${org}/datasets/${ds}/schedules`);
     return NextResponse.json(schedules);
   });
 }
@@ -32,7 +32,7 @@ export async function POST(
     if (!parsed.success) {
       throw new BffFailure(422, "validation", "kind and cron are required");
     }
-    const created = await forward<unknown>(access, `/v1/orgs/${org}/datasets/${ds}/schedules`, {
+    const created = await forward(access, `/v1/orgs/${org}/datasets/${ds}/schedules`, {
       method: "POST",
       role: "admin",
       body: parsed.data,

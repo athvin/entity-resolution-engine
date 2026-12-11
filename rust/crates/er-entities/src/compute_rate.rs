@@ -9,6 +9,7 @@ pub struct ComputeRate {
     /// UUIDv7, minted by the application.
     pub id: String,
     /// The runner class.
+    #[serde(deserialize_with = "deserialize_compute_rate_resource_class")]
     pub resource_class: String,
     /// YYYY-MM.
     pub billing_period: String,
@@ -24,6 +25,22 @@ pub struct ComputeRate {
     pub created_at: ::chrono::DateTime<::chrono::Utc>,
     /// When the row last changed.
     pub updated_at: ::chrono::DateTime<::chrono::Utc>,
+}
+
+fn deserialize_compute_rate_resource_class<'de, D>(deserializer: D) -> Result<String, D::Error>
+where
+    D: ::serde::Deserializer<'de>,
+{
+    let value = String::deserialize(deserializer)?;
+    match value.as_str() {
+        "S" | "M" | "L" => Ok(value),
+        _ => Err(::serde::de::Error::custom(concat!(
+            "expected one of: ",
+            "S",
+            "M",
+            "L"
+        ))),
+    }
 }
 
 impl ComputeRate {
