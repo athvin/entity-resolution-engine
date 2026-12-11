@@ -1938,7 +1938,9 @@ async fn list_orgs(principal: Principal, State(state): State<AppState>) -> impl 
         Err(r) => return *r,
     };
     match pg::list_orgs(&client).await {
-        Ok(orgs) => Json(orgs.into_iter().map(OrgItem::from).collect::<Vec<_>>()).into_response(),
+        Ok(orgs) => {
+            Json::<Vec<OrgItem>>(orgs.into_iter().map(OrgItem::from).collect()).into_response()
+        }
         Err(e) => pg_err(e),
     }
 }
@@ -1988,7 +1990,15 @@ async fn get_org(
         Err(r) => return *r,
     };
     match pg::get_org(&client, &org).await {
-        Ok(Some(o)) => Json(OrgView::from(o)).into_response(),
+        Ok(Some(o)) => Json(OrgView {
+            resources: resources_of(&o.env),
+            id: o.id,
+            name: o.name,
+            state: o.state,
+            active_config_version: o.active_config_version,
+            drop_root: o.drop_root,
+        })
+        .into_response(),
         Ok(None) => (
             StatusCode::NOT_FOUND,
             Json(json!({ "detail": format!("no org '{org}'") })),
@@ -7883,6 +7893,7 @@ async fn apply_org_resources(
         .await?
         .into_iter()
         .next()
+        .filter(|org| org.state != "purging")
     else {
         return Ok(None);
     };
@@ -7930,7 +7941,7 @@ async fn update_resources(
     };
     match apply_org_resources(&tx, &org, &patch).await {
         Ok(Some(resources)) => match tx.commit().await {
-            Ok(()) => Json(resources).into_response(),
+            Ok(()) => Json::<OrgResources>(resources).into_response(),
             Err(error) => pg_err(error),
         },
         Ok(None) => detail_err(StatusCode::NOT_FOUND, format!("no org '{org}'")),
