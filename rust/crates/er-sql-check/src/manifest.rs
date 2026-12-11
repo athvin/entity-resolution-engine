@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use er_entity_spec::{Catalog, ColumnType, Store};
 use serde::{Deserialize, Serialize};
 
-use crate::emit::normalized_sql;
+use crate::emit::{normalized_sql, snapshot_substitution};
 use crate::statement::{LoadedStatement, Returns};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -24,6 +24,10 @@ pub struct ManifestStatement {
     pub operation: String,
     pub store: String,
     pub sql: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub snapshot_param: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub snapshot_marker: Option<String>,
     pub params: Vec<ManifestParam>,
     pub returns: Vec<ManifestReturnColumn>,
 }
@@ -84,12 +88,15 @@ pub fn statement_manifest(
                     .collect(),
                 Returns::None => Vec::new(),
             };
+            let substitution = snapshot_substitution(stmt);
             ManifestStatement {
                 path: repo_relative(&stmt.path),
                 entity: stmt.entity.clone(),
                 operation: stmt.operation.folder().to_string(),
                 store: store.qualifier().to_string(),
                 sql: normalized_sql(stmt, store),
+                snapshot_param: substitution.as_ref().map(|s| s.0.clone()),
+                snapshot_marker: substitution.map(|s| s.1),
                 params: stmt
                     .params
                     .iter()
@@ -158,5 +165,12 @@ mod tests {
                 .iter()
                 .any(|stmt| stmt.operation == Operation::Create.folder())
         );
+        let pinned = manifest
+            .statements
+            .iter()
+            .find(|stmt| stmt.snapshot_param.is_some())
+            .expect("a pinned lake read");
+        assert_eq!(pinned.snapshot_marker.as_deref(), Some("{snapshot}"));
+        assert!(pinned.sql.contains("AT (VERSION => {snapshot})"));
     }
 }

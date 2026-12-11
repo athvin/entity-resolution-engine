@@ -6,6 +6,8 @@
       "operation": "read",
       "store": "lake.main",
       "sql": "SELECT attribute, record_key, source_system, source_record_id, rule\nFROM lake.main.acct_golden_lineage AT (VERSION => {snapshot})\nWHERE entity_id = $1\nORDER BY attribute, record_key\n",
+      "snapshot_param": "snapshot",
+      "snapshot_marker": "{snapshot}",
       "params": [
         {
           "name": "snapshot",
@@ -52,6 +54,8 @@
       "operation": "read",
       "store": "lake.main",
       "sql": "SELECT id, company_name, domain, phone_e164,\n       addr_street, addr_city, addr_region, addr_postal,\n       metadata, survivorship_version\nFROM lake.main.acct_golden_records AT (VERSION => {snapshot})\nWHERE id = $1\n",
+      "snapshot_param": "snapshot",
+      "snapshot_marker": "{snapshot}",
       "params": [
         {
           "name": "snapshot",
@@ -123,6 +127,8 @@
       "operation": "read",
       "store": "lake.main",
       "sql": "SELECT id, company_name, domain, phone_e164, addr_street, addr_city, addr_region, addr_postal\nFROM lake.main.acct_golden_records AT (VERSION => {snapshot})\nWHERE id IN (SELECT unnest(string_split($1, chr(31))))\nORDER BY id\n",
+      "snapshot_param": "snapshot",
+      "snapshot_marker": "{snapshot}",
       "params": [
         {
           "name": "snapshot",
@@ -184,6 +190,8 @@
       "operation": "read",
       "store": "lake.main",
       "sql": "SELECT count(*) AS n,\n       count(company_name) AS c_company_name,\n       count(domain) AS c_domain,\n       count(phone_e164) AS c_phone_e164,\n       count(addr_street) AS c_addr_street,\n       count(addr_city) AS c_addr_city,\n       count(addr_region) AS c_addr_region,\n       count(addr_postal) AS c_addr_postal\nFROM lake.main.acct_golden_records AT (VERSION => {snapshot})\n",
+      "snapshot_param": "snapshot",
+      "snapshot_marker": "{snapshot}",
       "params": [
         {
           "name": "snapshot",
@@ -240,6 +248,8 @@
       "operation": "read",
       "store": "lake.main",
       "sql": "SELECT\n  id,\n  company_name,\n  domain,\n  phone_e164,\n  addr_street,\n  addr_city,\n  addr_region,\n  addr_postal,\n  metadata,\n  survivorship_version,\n  assembled_at,\n  created_at,\n  updated_at\nFROM lake.main.acct_golden_records AT (VERSION => {snapshot})\nWHERE ($1 IS NULL OR id > $1)\n  AND (\n    $2 IS NULL\n    OR (coalesce(company_name, '') || ' ' || coalesce(domain, '')) ILIKE $2 ESCAPE '\\'\n  )\nORDER BY id\nLIMIT $3\n",
+      "snapshot_param": "snapshot",
+      "snapshot_marker": "{snapshot}",
       "params": [
         {
           "name": "snapshot",
@@ -336,6 +346,8 @@
       "operation": "read",
       "store": "lake.main",
       "sql": "SELECT id, company_name, domain\nFROM lake.main.acct_golden_records AT (VERSION => {snapshot})\nWHERE id >= $1 AND id <= $2\n",
+      "snapshot_param": "snapshot",
+      "snapshot_marker": "{snapshot}",
       "params": [
         {
           "name": "snapshot",
@@ -392,6 +404,8 @@
       "operation": "read",
       "store": "lake.main",
       "sql": "SELECT record_key, source_system, source_record_id,\n       company_name, company_name_norm, company_variants, domain, domain_norm,\n       phone_e164, phone_valid, addr_street, addr_city, addr_region, addr_postal,\n       metadata, updated_at_source\nFROM lake.main.acct_int_std_records AT (VERSION => {snapshot})\nWHERE record_key IN (SELECT unnest(string_split($1, chr(31))))\nORDER BY record_key\n",
+      "snapshot_param": "snapshot",
+      "snapshot_marker": "{snapshot}",
       "params": [
         {
           "name": "snapshot",
@@ -493,6 +507,8 @@
       "operation": "read",
       "store": "lake.main",
       "sql": "SELECT count(*) AS n\nFROM lake.main.acct_int_std_records AT (VERSION => {snapshot})\n",
+      "snapshot_param": "snapshot",
+      "snapshot_marker": "{snapshot}",
       "params": [
         {
           "name": "snapshot",
@@ -514,6 +530,8 @@
       "operation": "read",
       "store": "lake.main",
       "sql": "SELECT count(*) AS n\nFROM lake.main.acct_int_std_records AT (VERSION => {snapshot})\nWHERE record_key IN (SELECT unnest(string_split($1, chr(31))))\n",
+      "snapshot_param": "snapshot",
+      "snapshot_marker": "{snapshot}",
       "params": [
         {
           "name": "snapshot",
@@ -540,6 +558,8 @@
       "operation": "read",
       "store": "lake.main",
       "sql": "SELECT count(*) AS n,\n       count(*) FILTER (WHERE phone_e164 IS NOT NULL AND phone_valid = false) AS junk,\n       count(*) FILTER (WHERE COALESCE(updated_at_source, ingested_at)\n                              < CAST(now() AS TIMESTAMP) - $1 * INTERVAL '1 day') AS stale\nFROM lake.main.acct_int_std_records AT (VERSION => {snapshot})\n",
+      "snapshot_param": "snapshot",
+      "snapshot_marker": "{snapshot}",
       "params": [
         {
           "name": "snapshot",
@@ -1886,6 +1906,8 @@
       "operation": "read",
       "store": "lake.main",
       "sql": "SELECT id, rec_a_key, rec_b_key, kind\nFROM lake.main.assertions AT (VERSION => {snapshot})\nWHERE active\n",
+      "snapshot_param": "snapshot",
+      "snapshot_marker": "{snapshot}",
       "params": [
         {
           "name": "snapshot",
@@ -1952,6 +1974,8 @@
       "operation": "read",
       "store": "lake.main",
       "sql": "SELECT id, rec_a_key, rec_b_key, kind, active, created_by, created_at,\n       retracted_by, retracted_at, note\nFROM lake.main.assertions AT (VERSION => {snapshot})\nWHERE ($1 OR active) AND ($2 IS NULL OR id > $2)\nORDER BY id\nLIMIT $3\n",
+      "snapshot_param": "snapshot",
+      "snapshot_marker": "{snapshot}",
       "params": [
         {
           "name": "snapshot",
@@ -2033,6 +2057,8 @@
       "operation": "read",
       "store": "lake.main",
       "sql": "WITH members AS (\n  SELECT entity_id, record_key\n  FROM lake.main.entity_membership AT (VERSION => {snapshot})\n  WHERE entity_id >= $1 AND entity_id <= $2\n),\nasserted AS (\n  SELECT rec_a_key, rec_b_key\n  FROM lake.main.assertions AT (VERSION => {snapshot})\n  WHERE kind = 'always' AND active\n)\nSELECT a.entity_id, asserted.rec_a_key, asserted.rec_b_key, CAST(1.0 AS DOUBLE) AS match_probability\nFROM asserted\nJOIN members a ON a.record_key = asserted.rec_a_key\nJOIN members b ON b.record_key = asserted.rec_b_key AND b.entity_id = a.entity_id\nORDER BY entity_id, rec_a_key, rec_b_key\n",
+      "snapshot_param": "snapshot",
+      "snapshot_marker": "{snapshot}",
       "params": [
         {
           "name": "snapshot",
@@ -2264,6 +2290,8 @@
       "operation": "read",
       "store": "lake.main",
       "sql": "SELECT key_columns, row_count, covered_rows, distinct_values,\n       expected_pairs, largest_block_pairs, largest_block_rows,\n       entropy_bits, pair_loss_from_nulls\nFROM lake.main.candidate_keys AT (VERSION => {snapshot})\nWHERE profile_run_id = $1\nORDER BY expected_pairs, key_columns\n",
+      "snapshot_param": "snapshot",
+      "snapshot_marker": "{snapshot}",
       "params": [
         {
           "name": "snapshot",
@@ -2339,6 +2367,8 @@
       "operation": "read",
       "store": "lake.main",
       "sql": "SELECT column_name, row_count, total_row_count, non_null_count, blank_count,\n       distinct_approx, distinct_exact, distinct_normalized,\n       len_min, len_max, len_avg, len_p50, len_p95, lex_min, lex_max,\n       num_min, num_max, num_avg, num_std,\n       cast_bigint, cast_double, cast_date, cast_timestamp, cast_boolean,\n       entropy_bits, top_values\nFROM lake.main.column_profiles AT (VERSION => {snapshot})\nWHERE profile_run_id = $1\nORDER BY column_name\n",
+      "snapshot_param": "snapshot",
+      "snapshot_marker": "{snapshot}",
       "params": [
         {
           "name": "snapshot",
@@ -2490,6 +2520,8 @@
       "operation": "read",
       "store": "lake.main",
       "sql": "WITH latest AS (\n  SELECT id, captured_at\n  FROM lake.main.profile_runs AT (VERSION => {snapshot})\n  WHERE subject = $1\n    AND source_system = $2\n    AND sampled = false\n  ORDER BY captured_at DESC, id DESC\n  LIMIT 1\n),\nshapes AS (\n  SELECT profile_run_id, column_name, row_count, non_null_count, blank_count\n  FROM lake.main.column_profiles AT (VERSION => {snapshot})\n)\nSELECT shapes.column_name, shapes.row_count, shapes.non_null_count,\n       shapes.blank_count, latest.captured_at\nFROM shapes\nJOIN latest ON latest.id = shapes.profile_run_id\nORDER BY shapes.column_name\n",
+      "snapshot_param": "snapshot",
+      "snapshot_marker": "{snapshot}",
       "params": [
         {
           "name": "snapshot",
@@ -5404,6 +5436,8 @@
       "operation": "read",
       "store": "lake.main",
       "sql": "SELECT DISTINCT run_id, entity_id\nFROM lake.main.entity_events AT (VERSION => {snapshot})\nWHERE run_id IN (SELECT unnest(string_split($1, chr(31))))\n  AND event_type IN ('created', 'merged', 'member_added', 'split', 'member_removed', 'retired')\nORDER BY run_id, entity_id\n",
+      "snapshot_param": "snapshot",
+      "snapshot_marker": "{snapshot}",
       "params": [
         {
           "name": "snapshot",
@@ -5435,6 +5469,8 @@
       "operation": "read",
       "store": "lake.main",
       "sql": "SELECT id, seq, run_id, event_type, details, occurred_at\nFROM lake.main.entity_events AT (VERSION => {snapshot})\nWHERE entity_id = $1\nORDER BY occurred_at, seq\n",
+      "snapshot_param": "snapshot",
+      "snapshot_marker": "{snapshot}",
       "params": [
         {
           "name": "snapshot",
@@ -5486,6 +5522,8 @@
       "operation": "read",
       "store": "lake.main",
       "sql": "SELECT id, seq, run_id, entity_id, event_type, details, occurred_at\nFROM lake.main.entity_events AT (VERSION => {snapshot})\nWHERE run_id = $1\n  AND ($2 IS NULL OR event_type = $2)\n  AND ($3 IS NULL OR seq > $3)\nORDER BY seq\nLIMIT $4\n",
+      "snapshot_param": "snapshot",
+      "snapshot_marker": "{snapshot}",
       "params": [
         {
           "name": "snapshot",
@@ -5825,6 +5863,8 @@
       "operation": "read",
       "store": "lake.main",
       "sql": "SELECT source_system, source_record_id, record_key, assigned_at, run_id\nFROM lake.main.entity_membership AT (VERSION => {snapshot})\nWHERE entity_id = $1\nORDER BY record_key\n",
+      "snapshot_param": "snapshot",
+      "snapshot_marker": "{snapshot}",
       "params": [
         {
           "name": "snapshot",
@@ -5871,6 +5911,8 @@
       "operation": "read",
       "store": "lake.main",
       "sql": "SELECT size, count(*) AS entities\nFROM (\n  SELECT entity_id, count(*) AS size\n  FROM lake.main.entity_membership AT (VERSION => {snapshot})\n  GROUP BY entity_id\n) g\nGROUP BY size\nORDER BY size\n",
+      "snapshot_param": "snapshot",
+      "snapshot_marker": "{snapshot}",
       "params": [
         {
           "name": "snapshot",
@@ -5897,6 +5939,8 @@
       "operation": "read",
       "store": "lake.main",
       "sql": "SELECT count(*) AS groups,\n       CAST(coalesce(sum(c), 0) AS BIGINT) AS records_in_groups\nFROM (\n  SELECT entity_id, count(*) AS c\n  FROM lake.main.entity_membership AT (VERSION => {snapshot})\n  GROUP BY entity_id\n  HAVING count(*) >= 2\n) g\n",
+      "snapshot_param": "snapshot",
+      "snapshot_marker": "{snapshot}",
       "params": [
         {
           "name": "snapshot",
@@ -5923,6 +5967,8 @@
       "operation": "read",
       "store": "lake.main",
       "sql": "SELECT entity_id, count(*) AS member_count\nFROM lake.main.entity_membership AT (VERSION => {snapshot})\nWHERE ($1 IS NULL OR entity_id > $1)\n  AND ($4 IS NULL OR entity_id = $4)\nGROUP BY entity_id\nHAVING count(*) >= CASE\n         WHEN coalesce($2, 2) < 2 THEN 2\n         ELSE coalesce($2, 2)\n       END\n   AND ($3 IS NULL OR count(*) <= $3)\nORDER BY entity_id\nLIMIT $5\n",
+      "snapshot_param": "snapshot",
+      "snapshot_marker": "{snapshot}",
       "params": [
         {
           "name": "snapshot",
@@ -5974,6 +6020,8 @@
       "operation": "read",
       "store": "lake.main",
       "sql": "SELECT entity_id\nFROM lake.main.entity_membership AT (VERSION => {snapshot})\nWHERE record_key = $1\n",
+      "snapshot_param": "snapshot",
+      "snapshot_marker": "{snapshot}",
       "params": [
         {
           "name": "snapshot",
@@ -6000,6 +6048,8 @@
       "operation": "read",
       "store": "lake.main",
       "sql": "SELECT record_key, source_system, source_record_id, entity_id\nFROM lake.main.entity_membership AT (VERSION => {snapshot})\nWHERE ($1 IS NULL OR record_key > $1)\nORDER BY record_key\nLIMIT $2\n",
+      "snapshot_param": "snapshot",
+      "snapshot_marker": "{snapshot}",
       "params": [
         {
           "name": "snapshot",
@@ -6046,6 +6096,8 @@
       "operation": "read",
       "store": "lake.main",
       "sql": "SELECT record_key\nFROM lake.main.entity_membership AT (VERSION => {snapshot})\nWHERE entity_id = $1\nORDER BY record_key\n",
+      "snapshot_param": "snapshot",
+      "snapshot_marker": "{snapshot}",
       "params": [
         {
           "name": "snapshot",
@@ -6072,6 +6124,8 @@
       "operation": "read",
       "store": "lake.main",
       "sql": "SELECT entity_id, source_system, source_record_id, record_key\nFROM lake.main.entity_membership AT (VERSION => {snapshot})\nWHERE entity_id >= $1 AND entity_id <= $2\nORDER BY entity_id, record_key\n",
+      "snapshot_param": "snapshot",
+      "snapshot_marker": "{snapshot}",
       "params": [
         {
           "name": "snapshot",
@@ -6118,6 +6172,8 @@
       "operation": "read",
       "store": "lake.main",
       "sql": "SELECT entity_id, record_key, source_system, source_record_id\nFROM lake.main.entity_membership AT (VERSION => {snapshot})\nWHERE entity_id IN (SELECT unnest(string_split($1, chr(31))))\nORDER BY entity_id, record_key\n",
+      "snapshot_param": "snapshot",
+      "snapshot_marker": "{snapshot}",
       "params": [
         {
           "name": "snapshot",
@@ -6254,6 +6310,8 @@
       "operation": "read",
       "store": "lake.main",
       "sql": "SELECT attribute, record_key, source_system, source_record_id, rule\nFROM lake.main.golden_lineage AT (VERSION => {snapshot})\nWHERE entity_id = $1\nORDER BY attribute, record_key\n",
+      "snapshot_param": "snapshot",
+      "snapshot_marker": "{snapshot}",
       "params": [
         {
           "name": "snapshot",
@@ -6360,6 +6418,8 @@
       "operation": "read",
       "store": "lake.main",
       "sql": "SELECT id, given_name, family_name, email, phone_e164,\n       addr_number, addr_street, addr_unit, addr_city, addr_region, addr_postal,\n       birth_date, metadata, survivorship_version\nFROM lake.main.golden_records AT (VERSION => {snapshot})\nWHERE id = $1\n",
+      "snapshot_param": "snapshot",
+      "snapshot_marker": "{snapshot}",
       "params": [
         {
           "name": "snapshot",
@@ -6451,6 +6511,8 @@
       "operation": "read",
       "store": "lake.main",
       "sql": "SELECT id, given_name, family_name, email, phone_e164, addr_number, addr_street, addr_unit,\n       addr_city, addr_region, addr_postal, birth_date\nFROM lake.main.golden_records AT (VERSION => {snapshot})\nWHERE id IN (SELECT unnest(string_split($1, chr(31))))\nORDER BY id\n",
+      "snapshot_param": "snapshot",
+      "snapshot_marker": "{snapshot}",
       "params": [
         {
           "name": "snapshot",
@@ -6532,6 +6594,8 @@
       "operation": "read",
       "store": "lake.main",
       "sql": "SELECT count(*) AS n,\n       count(given_name) AS c_given_name,\n       count(family_name) AS c_family_name,\n       count(email) AS c_email,\n       count(phone_e164) AS c_phone_e164,\n       count(addr_number) AS c_addr_number,\n       count(addr_street) AS c_addr_street,\n       count(addr_unit) AS c_addr_unit,\n       count(addr_city) AS c_addr_city,\n       count(addr_region) AS c_addr_region,\n       count(addr_postal) AS c_addr_postal,\n       count(birth_date) AS c_birth_date\nFROM lake.main.golden_records AT (VERSION => {snapshot})\n",
+      "snapshot_param": "snapshot",
+      "snapshot_marker": "{snapshot}",
       "params": [
         {
           "name": "snapshot",
@@ -6608,6 +6672,8 @@
       "operation": "read",
       "store": "lake.main",
       "sql": "SELECT count(*) AS n\nFROM lake.main.golden_records AT (VERSION => {snapshot})\n",
+      "snapshot_param": "snapshot",
+      "snapshot_marker": "{snapshot}",
       "params": [
         {
           "name": "snapshot",
@@ -6629,6 +6695,8 @@
       "operation": "read",
       "store": "lake.main",
       "sql": "SELECT\n  id,\n  given_name,\n  family_name,\n  email,\n  phone_e164,\n  addr_number,\n  addr_street,\n  addr_unit,\n  addr_city,\n  addr_region,\n  addr_postal,\n  birth_date,\n  metadata,\n  survivorship_version,\n  assembled_at,\n  created_at,\n  updated_at\nFROM lake.main.golden_records AT (VERSION => {snapshot})\nWHERE ($1 IS NULL OR id > $1)\n  AND (\n    $2 IS NULL\n    OR (coalesce(given_name, '') || ' ' || coalesce(family_name, '') || ' ' || coalesce(email, '')) ILIKE $2 ESCAPE '\\'\n  )\nORDER BY id\nLIMIT $3\n",
+      "snapshot_param": "snapshot",
+      "snapshot_marker": "{snapshot}",
       "params": [
         {
           "name": "snapshot",
@@ -6745,6 +6813,8 @@
       "operation": "read",
       "store": "lake.main",
       "sql": "SELECT id, given_name, family_name, email\nFROM lake.main.golden_records AT (VERSION => {snapshot})\nWHERE id >= $1 AND id <= $2\n",
+      "snapshot_param": "snapshot",
+      "snapshot_marker": "{snapshot}",
       "params": [
         {
           "name": "snapshot",
@@ -7246,6 +7316,8 @@
       "operation": "read",
       "store": "lake.main",
       "sql": "SELECT id, run_id, source_system, path, new_count, changed_count,\n       unchanged_count, tombstone_count, resurrected_count, full_refresh_keys,\n       matched_count, review_count, unmatched_count, screened_at,\n       created_at\nFROM lake.main.ingest_batches AT (VERSION => {snapshot})\nWHERE ($1 IS NULL OR source_system = $1)\n  AND ($2 IS NULL OR id > $2)\nORDER BY id\nLIMIT $3\n",
+      "snapshot_param": "snapshot",
+      "snapshot_marker": "{snapshot}",
       "params": [
         {
           "name": "snapshot",
@@ -7352,6 +7424,8 @@
       "operation": "read",
       "store": "lake.main",
       "sql": "SELECT id, run_id, source_system, path, new_count, changed_count,\n       unchanged_count, tombstone_count, resurrected_count, full_refresh_keys,\n       matched_count, review_count, unmatched_count, screened_at,\n       created_at\nFROM lake.main.ingest_batches AT (VERSION => {snapshot})\nWHERE ($1 IS NULL OR source_system = $1)\nORDER BY created_at DESC, id DESC\nLIMIT $2\n",
+      "snapshot_param": "snapshot",
+      "snapshot_marker": "{snapshot}",
       "params": [
         {
           "name": "snapshot",
@@ -7518,6 +7592,8 @@
       "operation": "read",
       "store": "lake.main",
       "sql": "SELECT record_key, source_system, source_record_id,\n       given_name, family_name, name_variants, email, email_valid,\n       phone_e164, phone_valid, addr_number, addr_street, addr_unit,\n       addr_city, addr_region, addr_postal, birth_date, metadata,\n       updated_at_source\nFROM lake.main.int_std_records AT (VERSION => {snapshot})\nWHERE record_key IN (SELECT unnest(string_split($1, chr(31))))\nORDER BY record_key\n",
+      "snapshot_param": "snapshot",
+      "snapshot_marker": "{snapshot}",
       "params": [
         {
           "name": "snapshot",
@@ -7634,6 +7710,8 @@
       "operation": "read",
       "store": "lake.main",
       "sql": "SELECT count(*) AS n\nFROM lake.main.int_std_records AT (VERSION => {snapshot})\n",
+      "snapshot_param": "snapshot",
+      "snapshot_marker": "{snapshot}",
       "params": [
         {
           "name": "snapshot",
@@ -7655,6 +7733,8 @@
       "operation": "read",
       "store": "lake.main",
       "sql": "SELECT count(*) AS n\nFROM lake.main.int_std_records AT (VERSION => {snapshot})\nWHERE record_key IN (SELECT unnest(string_split($1, chr(31))))\n",
+      "snapshot_param": "snapshot",
+      "snapshot_marker": "{snapshot}",
       "params": [
         {
           "name": "snapshot",
@@ -7681,6 +7761,8 @@
       "operation": "read",
       "store": "lake.main",
       "sql": "SELECT count(*) AS n,\n       count(*) FILTER (WHERE (email IS NOT NULL AND email_valid = false)\n                           OR (phone_e164 IS NOT NULL AND phone_valid = false)) AS junk,\n       count(*) FILTER (WHERE COALESCE(updated_at_source, ingested_at)\n                              < CAST(now() AS TIMESTAMP) - $1 * INTERVAL '1 day') AS stale\nFROM lake.main.int_std_records AT (VERSION => {snapshot})\n",
+      "snapshot_param": "snapshot",
+      "snapshot_marker": "{snapshot}",
       "params": [
         {
           "name": "snapshot",
@@ -11776,6 +11858,8 @@
       "operation": "read",
       "store": "lake.main",
       "sql": "SELECT rec_a_key, rec_b_key, match_probability, model_version, evidence, run_id, scored_at\nFROM lake.main.match_scores AT (VERSION => {snapshot})\nWHERE is_active\n  AND ($1 IS NULL OR rec_a_key > $1\n       OR (rec_a_key = $1 AND rec_b_key > $2))\n  AND ($3 IS NULL OR match_probability >= $3)\n  AND ($4 IS NULL OR match_probability <= $4)\nORDER BY rec_a_key, rec_b_key\nLIMIT $5\n",
+      "snapshot_param": "snapshot",
+      "snapshot_marker": "{snapshot}",
       "params": [
         {
           "name": "snapshot",
@@ -11852,6 +11936,8 @@
       "operation": "read",
       "store": "lake.main",
       "sql": "SELECT rec_a_key, rec_b_key, match_probability\nFROM lake.main.match_scores AT (VERSION => {snapshot})\nWHERE is_active\n  AND rec_a_key IN (SELECT unnest(string_split($1, chr(31))))\n  AND rec_b_key IN (SELECT unnest(string_split($1, chr(31))))\nORDER BY rec_a_key, rec_b_key\n",
+      "snapshot_param": "snapshot",
+      "snapshot_marker": "{snapshot}",
       "params": [
         {
           "name": "snapshot",
@@ -11888,6 +11974,8 @@
       "operation": "read",
       "store": "lake.main",
       "sql": "SELECT run_id, count(*) AS n\nFROM lake.main.match_scores AT (VERSION => {snapshot})\nWHERE is_active AND match_probability >= $1\nGROUP BY run_id\n",
+      "snapshot_param": "snapshot",
+      "snapshot_marker": "{snapshot}",
       "params": [
         {
           "name": "snapshot",
@@ -11991,6 +12079,8 @@
       "operation": "read",
       "store": "lake.main",
       "sql": "SELECT CASE WHEN b >= 100 THEN CAST(99 AS BIGINT) ELSE b END AS bucket,\n       count(*) AS pairs\nFROM (\n  SELECT CASE WHEN CAST(x AS BIGINT) > x\n              THEN CAST(x AS BIGINT) - 1\n              ELSE CAST(x AS BIGINT)\n         END AS b\n  FROM (\n    SELECT max(match_probability) * 100 + 0.000000001 AS x\n    FROM lake.main.match_scores AT (VERSION => {snapshot})\n    WHERE is_active\n    GROUP BY rec_a_key, rec_b_key\n  ) s\n) t\nGROUP BY CASE WHEN b >= 100 THEN CAST(99 AS BIGINT) ELSE b END\nORDER BY bucket\n",
+      "snapshot_param": "snapshot",
+      "snapshot_marker": "{snapshot}",
       "params": [
         {
           "name": "snapshot",
@@ -12017,6 +12107,8 @@
       "operation": "read",
       "store": "lake.main",
       "sql": "SELECT rec_a_key, rec_b_key, match_probability, model_version, evidence, run_id, scored_at\nFROM lake.main.match_scores AT (VERSION => {snapshot})\nWHERE is_active\n  AND match_probability >= $2\n  AND match_probability <= $3\n-- Distance from the threshold, written as a CASE rather than abs(): DuckDB has\n-- abs, but the entity analyser's planner does not, and a statement that cannot\n-- be planned cannot be declared.\nORDER BY (CASE WHEN match_probability >= $1\n               THEN match_probability - $1\n               ELSE $1 - match_probability END),\n         rec_a_key, rec_b_key\nLIMIT $4\n",
+      "snapshot_param": "snapshot",
+      "snapshot_marker": "{snapshot}",
       "params": [
         {
           "name": "snapshot",
@@ -12088,6 +12180,8 @@
       "operation": "read",
       "store": "lake.main",
       "sql": "WITH members AS (\n  SELECT entity_id, record_key\n  FROM lake.main.entity_membership AT (VERSION => {snapshot})\n  WHERE entity_id >= $1 AND entity_id <= $2\n),\nscored AS (\n  SELECT rec_a_key, rec_b_key, match_probability, model_version, evidence\n  FROM lake.main.match_scores AT (VERSION => {snapshot})\n  WHERE is_active\n)\nSELECT a.entity_id, scored.rec_a_key, scored.rec_b_key, scored.match_probability,\n       scored.model_version, scored.evidence\nFROM scored\nJOIN members a ON a.record_key = scored.rec_a_key\nJOIN members b ON b.record_key = scored.rec_b_key AND b.entity_id = a.entity_id\nORDER BY entity_id, rec_a_key, rec_b_key\n",
+      "snapshot_param": "snapshot",
+      "snapshot_marker": "{snapshot}",
       "params": [
         {
           "name": "snapshot",
@@ -15413,6 +15507,8 @@
       "operation": "read",
       "store": "lake.main",
       "sql": "SELECT id, run_id, captured_at, records, entities, duplicate_records, duplicate_groups,\n       largest_group, review_backlog, auto_merge_pairs, review_band_pairs,\n       created_at, updated_at\nFROM lake.main.metric_snapshots AT (VERSION => {snapshot})\nORDER BY captured_at DESC, run_id DESC\nLIMIT $1\n",
+      "snapshot_param": "snapshot",
+      "snapshot_marker": "{snapshot}",
       "params": [
         {
           "name": "snapshot",
@@ -15508,6 +15604,8 @@
       "operation": "read",
       "store": "lake.main",
       "sql": "SELECT run_id, source_system, captured_at, records, duplicate_records,\n       contributed_groups\nFROM lake.main.metric_snapshot_sources AT (VERSION => {snapshot})\nWHERE run_id = $1\nORDER BY duplicate_records DESC, source_system\n",
+      "snapshot_param": "snapshot",
+      "snapshot_marker": "{snapshot}",
       "params": [
         {
           "name": "snapshot",
@@ -16802,6 +16900,8 @@
       "operation": "read",
       "store": "lake.main",
       "sql": "SELECT code, severity, column_name, message, detail\nFROM lake.main.profile_findings AT (VERSION => {snapshot})\nWHERE profile_run_id = $1\nORDER BY code, column_name\n",
+      "snapshot_param": "snapshot",
+      "snapshot_marker": "{snapshot}",
       "params": [
         {
           "name": "snapshot",
@@ -16938,6 +17038,8 @@
       "operation": "read",
       "store": "lake.main",
       "sql": "SELECT id, subject, source_system, snapshot, tier, ingest_batch_id, corpus_digest,\n       row_count, column_count, config_hash, model_version, sampled,\n       sample_proportion, sample_seed, duration_ms, captured_at\nFROM lake.main.profile_runs AT (VERSION => {snapshot})\nWHERE subject = $1\n  AND source_system = $2\n  AND tier = $3\nORDER BY captured_at DESC, id DESC\nLIMIT 1\n",
+      "snapshot_param": "snapshot",
+      "snapshot_marker": "{snapshot}",
       "params": [
         {
           "name": "snapshot",
@@ -17125,6 +17227,8 @@
       "operation": "read",
       "store": "lake.main",
       "sql": "SELECT source_system, source_record_id, payload, is_deleted, ingest_batch_id\nFROM (\n  SELECT source_system, source_record_id, payload, is_deleted, ingest_batch_id,\n         row_number() OVER (\n           PARTITION BY source_system, source_record_id\n           ORDER BY ingested_at DESC, ingest_batch_id DESC\n         ) AS rn\n  FROM lake.main.raw_records AT (VERSION => {snapshot})\n  WHERE (source_system || chr(30) || source_record_id)\n        IN (SELECT unnest(string_split($1, chr(31))))\n)\nWHERE rn = 1\nORDER BY source_system, source_record_id\n",
+      "snapshot_param": "snapshot",
+      "snapshot_marker": "{snapshot}",
       "params": [
         {
           "name": "snapshot",
@@ -17247,6 +17351,8 @@
       "operation": "read",
       "store": "lake.main",
       "sql": "SELECT record_key\nFROM lake.main.record_overlays AT (VERSION => {snapshot})\nWHERE kind = $1 AND active\n",
+      "snapshot_param": "snapshot",
+      "snapshot_marker": "{snapshot}",
       "params": [
         {
           "name": "snapshot",
@@ -17363,6 +17469,8 @@
       "operation": "read",
       "store": "lake.main",
       "sql": "SELECT count(*) AS scored,\n       avg(score) AS mean_score,\n       min(score) AS min_score,\n       max(score) AS max_score,\n       count(*) FILTER (WHERE score < 50) AS below_50,\n       count(*) FILTER (WHERE score >= 50 AND score < 80) AS between_50_80,\n       count(*) FILTER (WHERE score >= 80) AS at_least_80,\n       avg(completeness) AS mean_completeness,\n       avg(validity) AS mean_validity,\n       avg(freshness) AS mean_freshness\nFROM lake.main.record_qualities AT (VERSION => {snapshot})\n",
+      "snapshot_param": "snapshot",
+      "snapshot_marker": "{snapshot}",
       "params": [
         {
           "name": "snapshot",
@@ -17429,6 +17537,8 @@
       "operation": "read",
       "store": "lake.main",
       "sql": "SELECT id, record_key, score, completeness, validity, freshness, run_id, scored_at,\n       created_at, updated_at\nFROM lake.main.record_qualities AT (VERSION => {snapshot})\nWHERE score <= $1\nORDER BY score, record_key\nLIMIT $2\n",
+      "snapshot_param": "snapshot",
+      "snapshot_marker": "{snapshot}",
       "params": [
         {
           "name": "snapshot",
@@ -17549,6 +17659,8 @@
       "operation": "read",
       "store": "lake.main",
       "sql": "SELECT record_key, attribute\nFROM lake.main.record_verifications AT (VERSION => {snapshot})\nWHERE active\n",
+      "snapshot_param": "snapshot",
+      "snapshot_marker": "{snapshot}",
       "params": [
         {
           "name": "snapshot",
@@ -18540,6 +18652,8 @@
       "operation": "read",
       "store": "lake.main",
       "sql": "SELECT id, rec_a_key, rec_b_key, match_probability, created_at\nFROM lake.main.review_queue AT (VERSION => {snapshot})\nWHERE status = 'open' AND reason = 'gray_band'\n  AND rec_a_key IS NOT NULL AND rec_b_key IS NOT NULL\n  AND ($1 IS NULL\n       OR created_at > CAST($1 AS TIMESTAMP)\n       OR (created_at = CAST($1 AS TIMESTAMP) AND id > $2))\nORDER BY created_at, id\nLIMIT $3\n",
+      "snapshot_param": "snapshot",
+      "snapshot_marker": "{snapshot}",
       "params": [
         {
           "name": "snapshot",
@@ -18596,6 +18710,8 @@
       "operation": "read",
       "store": "lake.main",
       "sql": "SELECT count(*) AS n\nFROM lake.main.review_queue AT (VERSION => {snapshot})\nWHERE status = 'open' AND reason = 'gray_band'\n  AND rec_a_key IS NOT NULL AND rec_b_key IS NOT NULL\n  AND ($1 IS NULL\n       OR created_at > CAST($1 AS TIMESTAMP)\n       OR (created_at = CAST($1 AS TIMESTAMP) AND id > $2))\n",
+      "snapshot_param": "snapshot",
+      "snapshot_marker": "{snapshot}",
       "params": [
         {
           "name": "snapshot",
@@ -18627,6 +18743,8 @@
       "operation": "read",
       "store": "lake.main",
       "sql": "SELECT id, subject_type, rec_a_key, rec_b_key, entity_id, reason,\n       match_probability, waterfall, status, first_seen_run_id, last_seen_run_id,\n       resolved_by, resolved_at\nFROM lake.main.review_queue AT (VERSION => {snapshot})\nWHERE id = $1\n",
+      "snapshot_param": "snapshot",
+      "snapshot_marker": "{snapshot}",
       "params": [
         {
           "name": "snapshot",
@@ -18713,6 +18831,8 @@
       "operation": "read",
       "store": "lake.main",
       "sql": "SELECT count(*) AS n\nFROM lake.main.review_queue AT (VERSION => {snapshot})\nWHERE status = 'open'\n",
+      "snapshot_param": "snapshot",
+      "snapshot_marker": "{snapshot}",
       "params": [
         {
           "name": "snapshot",
@@ -18734,6 +18854,8 @@
       "operation": "read",
       "store": "lake.main",
       "sql": "SELECT id, subject_type, rec_a_key, rec_b_key, entity_id, reason,\n       match_probability, waterfall, status, first_seen_run_id, last_seen_run_id,\n       resolved_by, resolved_at\nFROM lake.main.review_queue AT (VERSION => {snapshot})\nWHERE ($1 IS NULL OR id > $1)\n  AND ($2 IS NULL OR status = $2)\n  AND ($3 IS NULL OR reason = $3)\n  AND (($4 IS NULL AND $5 IS NULL)\n       OR (match_probability IS NOT NULL\n           AND ($4 IS NULL OR match_probability >= $4)\n           AND ($5 IS NULL OR match_probability <= $5)))\nORDER BY id\nLIMIT $6\n",
+      "snapshot_param": "snapshot",
+      "snapshot_marker": "{snapshot}",
       "params": [
         {
           "name": "snapshot",
@@ -18871,6 +18993,8 @@
       "operation": "read",
       "store": "lake.main",
       "sql": "SELECT count(*) AS n\nFROM lake.main.review_queue AT (VERSION => {snapshot})\nWHERE status = 'open' AND match_probability IS NULL\n",
+      "snapshot_param": "snapshot",
+      "snapshot_marker": "{snapshot}",
       "params": [
         {
           "name": "snapshot",
@@ -19198,6 +19322,8 @@
       "operation": "read",
       "store": "lake.main",
       "sql": "SELECT id, mode, status, started_at, ended_at, config_hash, model_version,\n       tf_snapshot_id, rebuild_reason, snapshot_end\nFROM lake.main.runs AT (VERSION => {snapshot})\nORDER BY started_at DESC\nLIMIT 20\n",
+      "snapshot_param": "snapshot",
+      "snapshot_marker": "{snapshot}",
       "params": [
         {
           "name": "snapshot",
@@ -19264,6 +19390,8 @@
       "operation": "read",
       "store": "lake.main",
       "sql": "SELECT id, snapshot_end\nFROM lake.main.runs AT (VERSION => {snapshot})\nWHERE status = 'succeeded' AND snapshot_end IS NOT NULL\n  AND (snapshot_end > $1 OR (snapshot_end = $1 AND id > $2))\nORDER BY snapshot_end, id\nLIMIT $3\n",
+      "snapshot_param": "snapshot",
+      "snapshot_marker": "{snapshot}",
       "params": [
         {
           "name": "snapshot",
@@ -22295,6 +22423,8 @@
       "operation": "read",
       "store": "lake.main",
       "sql": "SELECT run_id, stage, statement,\n       CAST(sum(duration_ms) AS BIGINT) AS total_ms,\n       count(*) AS executions\nFROM lake.main.statement_executions AT (VERSION => {snapshot})\nWHERE run_id IN (SELECT unnest(string_split($1, chr(31))))\nGROUP BY run_id, stage, statement\nORDER BY run_id, stage, statement\n",
+      "snapshot_param": "snapshot",
+      "snapshot_marker": "{snapshot}",
       "params": [
         {
           "name": "snapshot",

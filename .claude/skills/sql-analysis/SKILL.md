@@ -70,9 +70,9 @@ load-bearing:
 
 | Construct | Rewrite | Rule it preserves |
 |---|---|---|
-| `AT (VERSION => $snapshot)` | stripped, the snapshot param recorded | **E006** — removing the pin is what lets E006 check the pin was there |
-| `MERGE INTO` | split: source query planned, target assignments checked by name and type against the entity | **E005**, **E014**, **E015** |
-| named params | rewritten to positional placeholders carrying their declared types | **E002** |
+| `AT (VERSION => $snapshot)` | stripped by a SQL-aware scan, the snapshot param recorded | **E006** — every pin names one consistent snapshot; quoted pin-shaped data is untouched |
+| `MERGE INTO` | split: source query planned, target assignments checked by name and type against the entity | **E005**, **E014**, **E015** — an unprovable target identity is rejected |
+| named params | rewritten to positional placeholders carrying their declared types; literals, quoted identifiers and comments are masked | **E002** |
 
 [references/rewrites.md](references/rewrites.md) is the canonical list and
 carries the rest — `RETURNING`, `ON CONFLICT`, the locking clauses,

@@ -10,14 +10,14 @@ use datafusion_common::arrow::datatypes::DataType;
 use er_entity_spec::{Catalog, ColumnType, Entity, Store};
 use ff_analysis::sqlparser::ast::{
     Assignment, AssignmentTarget, Expr, Insert, MergeAction, OnConflictAction, OnInsert, Query,
-    Select, SelectItem, SetExpr, Statement, TableFactor, Value,
+    Select, SelectItem, SetExpr, Statement, TableFactor, Value, Visit, Visitor,
 };
 use ff_analysis::sqlparser::dialect::{Dialect, DuckDbDialect, PostgreSqlDialect};
 use ff_analysis::sqlparser::parser::Parser;
 use ff_analysis::{FeatherFlowProvider, FunctionRegistry};
 
 use crate::catalog::build_store_catalog;
-use crate::rewrite::{rewrite_control_parser, rewrite_lake};
+use crate::rewrite::{rewrite_control_parser, rewrite_lake, sql_code_mask};
 use crate::statement::{
     LoadedStatement, Mode, Operation, Pin, Returns, Scope, StmtError, load_statements,
 };
@@ -70,6 +70,13 @@ pub fn analyze_statement(
     // E006 — a lake read must be snapshot-pinned, unless it declares (and
     // justifies) `pin: live`; a live read must then NOT carry a pin, and `pin:
     // live` means nothing anywhere but a lake read.
+    if store == Store::Duckdb && rewritten.snapshot_conflict {
+        diags.push(Diagnostic::new(
+            "E006",
+            &stmt.path,
+            "every AT (VERSION => ..) clause must use one snapshot parameter",
+        ));
+    }
     if store == Store::Duckdb && stmt.operation == Operation::Read {
         match (stmt.pin, rewritten.snapshot_param.is_some()) {
             (Pin::Snapshot, false) => diags.push(Diagnostic::new(
@@ -135,7 +142,8 @@ pub fn analyze_statement(
         let declared: std::collections::BTreeSet<&str> =
             stmt.params.iter().map(|p| p.name.as_str()).collect();
         let placeholder = regex::Regex::new(r"\$([A-Za-z_]\w*)").unwrap();
-        for caps in placeholder.captures_iter(&stmt.sql) {
+        let placeholder_sql = sql_code_mask(&stmt.sql);
+        for caps in placeholder.captures_iter(&placeholder_sql) {
             let name = &caps[1];
             if !declared.contains(name) {
                 diags.push(Diagnostic::new(
@@ -520,8 +528,8 @@ fn updated_at_checks(
 /// E015 — a MERGE matches on exactly the declared natural key (or `[id]` when
 /// no natural key is declared): the ON clause's target-side column set must
 /// equal the declared upsert identity, so "what makes two rows the same thing"
-/// lives in the entity file, not ad hoc in each statement. Skipped when no
-/// target-qualified column is identifiable.
+/// lives in the entity file, not ad hoc in each statement. An ON clause with no
+/// identifiable target-qualified column fails closed.
 fn merge_identity_checks(
     stmt: &LoadedStatement,
     entity: &Entity,
@@ -534,7 +542,11 @@ fn merge_identity_checks(
     };
     // The target's name in the ON clause: its alias, else its bare relation name.
     let TableFactor::Table { name, alias, .. } = table else {
-        return Vec::new();
+        return vec![Diagnostic::new(
+            "E015",
+            &stmt.path,
+            "the MERGE target must be a plain table so its upsert identity can be proven",
+        )];
     };
     let target = alias.as_ref().map_or_else(
         || {
@@ -555,7 +567,11 @@ fn merge_identity_checks(
         ControlFlow::<()>::Continue(())
     });
     if matched.is_empty() {
-        return Vec::new();
+        return vec![Diagnostic::new(
+            "E015",
+            &stmt.path,
+            "the MERGE ON clause must qualify the declared upsert identity with the target table or alias",
+        )];
     }
 
     let expected: std::collections::BTreeSet<String> = if entity.natural_key.is_empty() {
@@ -1245,13 +1261,23 @@ fn verb_mismatch(stmt: &Statement, op: Operation) -> Option<String> {
     }
 }
 
-/// Whether a `SELECT *` (or `t.*`) appears anywhere the walk reaches: the final
-/// projection, set-operation arms, derived (subquery) tables, and CTEs.
+/// Whether a `SELECT *` (or `t.*`) appears in any query reachable from the
+/// statement, including INSERT, MERGE, COPY, CTEs, and expression subqueries.
 fn statement_has_wildcard(stmt: &Statement) -> bool {
-    match stmt {
-        Statement::Query(q) => query_has_wildcard(q),
-        _ => false,
+    struct Wildcard;
+    impl Visitor for Wildcard {
+        type Break = ();
+
+        fn pre_visit_query(&mut self, query: &Query) -> std::ops::ControlFlow<Self::Break> {
+            if query_has_wildcard(query) {
+                std::ops::ControlFlow::Break(())
+            } else {
+                std::ops::ControlFlow::Continue(())
+            }
+        }
     }
+
+    stmt.visit(&mut Wildcard).is_break()
 }
 
 fn query_has_wildcard(query: &Query) -> bool {
@@ -1351,6 +1377,32 @@ mod tests {
                 d.code == "E001" && d.message.contains("partial statement must parse")
             }),
             "an unparseable partial statement escaped AST enforcement: {diags:#?}"
+        );
+    }
+
+    #[test]
+    fn partial_parameter_checks_ignore_sql_data_and_comments() {
+        let mut stmt = partial_write(
+            Operation::Update,
+            "UPDATE lake.main.golden_records SET given_name = '$missing', updated_at = $u \
+             /* $also_missing */ WHERE id = $id -- $still_missing",
+        );
+        stmt.params = vec![
+            crate::StatementParam {
+                name: "u".to_string(),
+                param_type: ColumnType::Timestamp,
+                nullable: false,
+            },
+            crate::StatementParam {
+                name: "id".to_string(),
+                param_type: ColumnType::Varchar,
+                nullable: false,
+            },
+        ];
+        let diags = golden_diags(&stmt);
+        assert!(
+            !diags.iter().any(|d| d.code == "E002"),
+            "parameter-shaped data caused E002: {diags:#?}"
         );
     }
 
@@ -1639,6 +1691,37 @@ mod tests {
         let codes = codes(&diags);
         assert!(codes.contains(&"E006"), "expected E006, got {codes:?}");
         assert!(codes.contains(&"E011"), "expected E011, got {codes:?}");
+    }
+
+    #[test]
+    fn wildcards_are_rejected_in_every_statement_and_subquery_form() {
+        for sql in [
+            "INSERT INTO lake.main.golden_records (id) SELECT * FROM lake.main.golden_records",
+            "MERGE INTO lake.main.golden_records t USING (SELECT * FROM lake.main.golden_records) s ON t.id = s.id WHEN MATCHED THEN UPDATE SET updated_at = $u",
+            "COPY (SELECT * FROM lake.main.golden_records) TO STDOUT",
+            "SELECT id FROM lake.main.golden_records g WHERE EXISTS (SELECT * FROM lake.main.golden_records h WHERE h.id = g.id)",
+            "SELECT g.* FROM lake.main.golden_records g",
+        ] {
+            assert!(
+                statement_has_wildcard(&parse_one(sql)),
+                "wildcard escaped E011: {sql}"
+            );
+        }
+    }
+
+    #[test]
+    fn conflicting_snapshot_parameters_are_rejected() {
+        let stmt = read_stmt(
+            "SELECT g.id FROM lake.main.golden_records g AT (VERSION => $snapshot) \
+             JOIN lake.main.golden_records h AT (VERSION => $other_snapshot) ON g.id = h.id",
+        );
+        let diags = lake_diags(&stmt);
+        assert!(
+            diags
+                .iter()
+                .any(|d| d.code == "E006" && d.message.contains("one snapshot parameter")),
+            "expected a snapshot-consistency E006, got {diags:#?}"
+        );
     }
 
     #[test]
@@ -2029,6 +2112,29 @@ mod tests {
         no_natural.natural_key = Vec::new();
         assert_eq!(
             codes(&merge_identity_checks(&stmt, &no_natural, &right)),
+            vec!["E015"]
+        );
+    }
+
+    #[test]
+    fn e015_rejects_a_merge_whose_target_identity_cannot_be_proven() {
+        let entity = v2_entity();
+        let stmt = partial_write(Operation::Update, "");
+        let unqualified = parse_one(
+            "MERGE INTO lake.main.golden_records t USING (SELECT 1 AS x) s \
+             ON survivorship_version = x WHEN MATCHED THEN UPDATE SET updated_at = $u",
+        );
+        assert_eq!(
+            codes(&merge_identity_checks(&stmt, &entity, &unqualified)),
+            vec!["E015"]
+        );
+
+        let constant = parse_one(
+            "MERGE INTO lake.main.golden_records t USING (SELECT 1 AS x) s \
+             ON 1 = 1 WHEN MATCHED THEN UPDATE SET updated_at = $u",
+        );
+        assert_eq!(
+            codes(&merge_identity_checks(&stmt, &entity, &constant)),
             vec!["E015"]
         );
     }

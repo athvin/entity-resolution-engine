@@ -16,9 +16,9 @@
 use std::collections::BTreeMap;
 
 use er_entity_spec::{ColumnType, Entity, Store};
-use regex::{NoExpand, Regex};
+use regex::Regex;
 
-use crate::rewrite::rewrite_lake;
+use crate::rewrite::{rewrite_lake, sql_code_mask};
 use crate::statement::{LoadedStatement, Operation, ReturnColumn, Returns, StatementParam};
 
 /// The Rust argument type for a declared parameter (references for strings).
@@ -41,27 +41,53 @@ fn param_arg_type(param: &StatementParam) -> String {
     }
 }
 
-/// Rewrite the statement's `$name` placeholders for the generated function: the
-/// snapshot pin `$snapshot` becomes the `{snapshot}` splice marker, every other
-/// parameter becomes a positional `$N` in `bound` order.
+fn snapshot_marker(sql: &str) -> String {
+    let mut marker = "{snapshot}".to_string();
+    while sql.contains(&marker) {
+        marker.insert(marker.len() - 1, '_');
+    }
+    marker
+}
+
+/// Rewrite code `$name` placeholders for the generated function while leaving
+/// parameter-shaped text in literals, quoted identifiers, and comments intact.
 fn build_sql_template(sql: &str, snapshot: Option<&str>, bound: &[&StatementParam]) -> String {
-    let mut out = sql.to_string();
-    if let Some(snap) = snapshot {
-        let re = Regex::new(&format!(r"\${}\b", regex::escape(snap))).unwrap();
-        out = re.replace_all(&out, NoExpand("{snapshot}")).to_string();
+    let mut replacements = BTreeMap::new();
+    if let Some(snapshot) = snapshot {
+        replacements.insert(snapshot, snapshot_marker(sql));
     }
-    for (i, param) in bound.iter().enumerate() {
-        let re = Regex::new(&format!(r"\${}\b", regex::escape(&param.name))).unwrap();
-        out = re
-            .replace_all(&out, NoExpand(&format!("${}", i + 1)))
-            .to_string();
+    for (index, param) in bound.iter().enumerate() {
+        replacements.insert(param.name.as_str(), format!("${}", index + 1));
     }
+
+    let masked = sql_code_mask(sql);
+    let placeholder = Regex::new(r"\$([A-Za-z_]\w*)").unwrap();
+    let mut out = String::with_capacity(sql.len());
+    let mut copied = 0;
+    for caps in placeholder.captures_iter(&masked) {
+        let Some(replacement) = replacements.get(&caps[1]) else {
+            continue;
+        };
+        let whole = caps.get(0).expect("a capture has a whole match");
+        out.push_str(&sql[copied..whole.start()]);
+        out.push_str(replacement);
+        copied = whole.end();
+    }
+    out.push_str(&sql[copied..]);
     out
 }
 
+pub(crate) fn snapshot_substitution(stmt: &LoadedStatement) -> Option<(String, String)> {
+    let param = rewrite_lake(&stmt.sql)
+        .snapshot_param
+        .filter(|name| name.chars().next().is_some_and(char::is_alphabetic))?;
+    let marker = snapshot_marker(&stmt.sql);
+    Some((param, marker))
+}
+
 /// The exact positional SQL template the generated function prepares. Lake
-/// snapshot parameters stay as the `{snapshot}` splice marker; every other
-/// parameter follows declaration order.
+/// snapshot parameters stay as a splice marker; every other parameter follows
+/// declaration order.
 #[must_use]
 pub fn normalized_sql(stmt: &LoadedStatement, store: Store) -> String {
     match store {
@@ -70,15 +96,13 @@ pub fn normalized_sql(stmt: &LoadedStatement, store: Store) -> String {
             build_sql_template(&stmt.sql, None, &bound)
         }
         Store::Duckdb => {
-            let splice = rewrite_lake(&stmt.sql)
-                .snapshot_param
-                .filter(|s| s.chars().next().is_some_and(char::is_alphabetic));
+            let splice = snapshot_substitution(stmt);
             let bound: Vec<&StatementParam> = stmt
                 .params
                 .iter()
-                .filter(|param| Some(&param.name) != splice.as_ref())
+                .filter(|param| Some(&param.name) != splice.as_ref().map(|s| &s.0))
                 .collect();
-            build_sql_template(&stmt.sql, splice.as_deref(), &bound)
+            build_sql_template(&stmt.sql, splice.as_ref().map(|s| s.0.as_str()), &bound)
         }
     }
 }
@@ -130,6 +154,8 @@ struct LakeReadParts {
     escaped: String,
     /// The `$name` of the snapshot pin to splice, when the pin is a parameter.
     splice: Option<String>,
+    /// A marker absent from the source SQL, so runtime splicing cannot alter data.
+    splice_marker: Option<String>,
 }
 
 fn lake_read_parts(stmt: &LoadedStatement) -> LakeReadParts {
@@ -143,13 +169,12 @@ fn lake_read_parts(stmt: &LoadedStatement) -> LakeReadParts {
     // The snapshot parameter (spliced) is identified by the AT-version rewrite;
     // a literal pin (`AT (VERSION => 42)`) is left verbatim in the SQL. Every
     // other declared parameter is bound.
-    let splice = rewrite_lake(&stmt.sql)
-        .snapshot_param
-        .filter(|s| s.chars().next().is_some_and(char::is_alphabetic));
+    let substitution = snapshot_substitution(stmt);
+    let splice = substitution.as_ref().map(|s| s.0.clone());
     let bound: Vec<&StatementParam> = stmt
         .params
         .iter()
-        .filter(|p| Some(&p.name) != splice.as_ref())
+        .filter(|p| Some(&p.name) != substitution.as_ref().map(|s| &s.0))
         .collect();
 
     let template = normalized_sql(stmt, Store::Duckdb);
@@ -167,12 +192,14 @@ fn lake_read_parts(stmt: &LoadedStatement) -> LakeReadParts {
         .collect::<Vec<_>>()
         .join(", ");
 
+    let splice_marker = substitution.map(|s| s.1);
     LakeReadParts {
         fn_name,
         args,
         bind_list,
         escaped,
         splice,
+        splice_marker,
     }
 }
 
@@ -194,9 +221,10 @@ fn push_lake_query_body(
     // snapshot version interpolated into the text would make the attribute
     // unique per call, which is the attribute-cardinality mistake rather than
     // the metric one but just as expensive in a span store.
-    if let Some(name) = &parts.splice {
+    if let (Some(name), Some(marker)) = (&parts.splice, &parts.splice_marker) {
+        let marker = rust_string_escape(marker);
         out.push_str(&format!(
-            "        let sql = SQL.replace(\"{{snapshot}}\", &{name}.to_string());\n"
+            "        let sql = SQL.replace(\"{marker}\", &{name}.to_string());\n"
         ));
         out.push_str("        let mut stmt = ::er_span::check(&__span, conn.prepare(&sql))?;\n");
     } else {
@@ -245,9 +273,10 @@ fn emit_executor_read(entity: &Entity, stmt: &LoadedStatement, parts: &LakeReadP
     ));
     push_statement_span(&mut out, "Lake", stmt, &entity.relation);
     out.push_str("        let __entered = __span.enter();\n");
-    if let Some(name) = &parts.splice {
+    if let (Some(name), Some(marker)) = (&parts.splice, &parts.splice_marker) {
+        let marker = rust_string_escape(marker);
         out.push_str(&format!(
-            "        let sql = SQL.replace(\"{{snapshot}}\", &{name}.to_string());\n"
+            "        let sql = SQL.replace(\"{marker}\", &{name}.to_string());\n"
         ));
     } else {
         out.push_str("        let sql = SQL;\n");
@@ -984,8 +1013,58 @@ mod tests {
         // The snapshot is spliced; after/q/limit are bound $1/$2/$3 in order.
         assert!(module.contains("AT (VERSION => {snapshot})"));
         assert!(module.contains("id > $1"));
+        assert!(module.contains("LIMIT $3"));
         assert!(module.contains("params![after, q, limit]"));
         // ESCAPE backslash survives as a Rust-escaped literal.
         assert!(module.contains("ESCAPE '\\\\'"));
+    }
+
+    #[test]
+    fn parameter_shaped_text_in_sql_data_and_comments_is_preserved() {
+        let params = [StatementParam {
+            name: "entity_id".to_string(),
+            param_type: ColumnType::Varchar,
+            nullable: false,
+        }];
+        let bound = params.iter().collect::<Vec<_>>();
+        let sql = r#"SELECT $entity_id AS actual,
+       '$entity_id' AS literal,
+       "$entity_id" AS quoted_identifier,
+       $$ $entity_id $$ AS dollar_literal,
+       $tag$ $entity_id $tag$ AS tagged_literal
+WHERE note = 'it''s $entity_id'
+  -- $entity_id in a line comment
+  /* $entity_id in a block comment */"#;
+        assert_eq!(
+            build_sql_template(sql, None, &bound),
+            sql.replacen("$entity_id", "$1", 1)
+        );
+    }
+
+    #[test]
+    fn a_literal_snapshot_marker_is_not_spliced() {
+        let stmt = columns_stmt(
+            "SELECT record_key FROM lake.main.entity_membership AT (VERSION => $snapshot) \
+             WHERE record_key = '{snapshot}'",
+            vec![StatementParam {
+                name: "snapshot".to_string(),
+                param_type: ColumnType::Bigint,
+                nullable: false,
+            }],
+            vec![varchar_col("record_key", true)],
+        );
+        let generated = emit_lake_read_rows_fn(
+            &membership_entity(),
+            &stmt,
+            &[varchar_col("record_key", true)],
+        );
+        assert!(
+            generated.contains("WHERE record_key = '{snapshot}'"),
+            "literal marker changed: {generated}"
+        );
+        assert!(
+            generated.contains("SQL.replace(\"{snapshot_}\""),
+            "the splice marker must be distinct from source data: {generated}"
+        );
     }
 }
