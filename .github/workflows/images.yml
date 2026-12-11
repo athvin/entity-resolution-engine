@@ -3,15 +3,8 @@
 # ECR via OIDC — no stored credentials. The one image serves er-api (server),
 # er-dispatcher (CMD override), and the `er` pipeline CLI (see rust/Dockerfile).
 #
-# This replaces the image-build job of the removed ci.yaml. Both deployed
-# images are built here: er-api (the Rust control plane) and er-web (the Next.js
-# BFF). er-web used to be nobody's job — the comment here said "built by the
-# frontend pipeline" and frontend.yml had no image job at all, so the ECR repo
-# and frontend/Dockerfile existed while nothing ever pushed a tag, and
-# `make dev-up TAG=<sha>` could not roll the BFF out. er-pipeline is gone: the
-# pipeline runs as per-attempt Jobs from the er-api image. main is
-# branch-protected, so
-# a push here is already a green state.
+# The frontend build publishes the legacy web runtime and the compiled workspace
+# files separately. Pipeline attempts still use the er-api image.
 #
 # Each image builds only when its own tree moved, via the `detect` job — the
 # same shape rust.yml uses, rather than a workflow-level `paths:` filter, which
@@ -208,7 +201,8 @@ jobs:
           cache-from: "type=registry,ref=${{ env.ECR }}/er-buildcache:er-api"
           cache-to: "type=registry,ref=${{ env.ECR }}/er-buildcache:er-api,mode=max,image-manifest=true,oci-mediatypes=true"
 
-  er-web:
+  frontend-images:
+    name: ${{ matrix.image }}
     needs: detect
     # Push-only, same reason as er-api above.
     if: github.event_name != 'pull_request' && needs.detect.outputs.frontend == 'true'
@@ -216,6 +210,14 @@ jobs:
     # 30, against 2m30s warm off the registry cache (run 41524220825). Same
     # reason as er-api's: the default was 360.
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - image: er-web
+            target: runtime
+          - image: er-workspace-assets
+            target: workspace-assets
     permissions:
       contents: read
       id-token: write # OIDC token exchange for the ECR-push role
@@ -237,18 +239,18 @@ jobs:
       # The context is `frontend` because frontend/Dockerfile's COPY paths are
       # directory-relative (it says so in its own header), and pnpm comes from
       # corepack reading `packageManager` — the same single pin the CI gate uses.
-      - name: Build + push er-web
+      - name: Build and push ${{ matrix.image }}
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: frontend
           file: frontend/Dockerfile
+          target: ${{ matrix.target }}
           platforms: linux/amd64
           push: true
-          tags: ${{ env.ECR }}/er-web:${{ steps.tag.outputs.sha }}
-          # Same ECR-backed layer cache as er-api above — see that step's
-          # comment for the full reasoning.
+          tags: ${{ env.ECR }}/${{ matrix.image }}:${{ steps.tag.outputs.sha }}
           cache-from: "type=registry,ref=${{ env.ECR }}/er-buildcache:er-web"
-          cache-to: "type=registry,ref=${{ env.ECR }}/er-buildcache:er-web,mode=max,image-manifest=true,oci-mediatypes=true"
+          # The two targets share the builder. Only the web leg updates the layer cache.
+          cache-to: "${{ matrix.image == 'er-web' && format('type=registry,ref={0}/er-buildcache:er-web,mode=max,image-manifest=true,oci-mediatypes=true', env.ECR) || '' }}"
 
   # Does each image still BUILD? PR-only, no push, no cache.
   #
@@ -277,6 +279,10 @@ jobs:
           - image: er-web
             context: frontend
             file: frontend/Dockerfile
+          - image: er-workspace-assets
+            context: frontend
+            file: frontend/Dockerfile
+            target: workspace-assets
     permissions:
       contents: read
     steps:
@@ -298,6 +304,7 @@ jobs:
         with:
           context: ${{ matrix.context }}
           file: ${{ matrix.file }}
+          target: ${{ matrix.target || '' }}
           platforms: linux/amd64
           # The whole point: prove the build, publish nothing. No `load`
           # either — nothing here runs the image, and loading a multi-GB

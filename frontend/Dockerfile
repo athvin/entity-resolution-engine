@@ -26,6 +26,12 @@ RUN pnpm build
 # Compile the public pages into the same artifact staged by the browser listener.
 RUN node scripts/build-marketing-preview.mjs --production
 
+# The browser listener's init container needs the compiled files and cp.
+FROM debian:bookworm-slim@sha256:734a72b3d6142a71993b4bc580ca01d8ca687f77a2c422d96a961d3376b179bc AS workspace-assets
+COPY --from=builder --chown=1000:1000 /app/out/workspace/ /app/workspace/
+USER 1000:1000
+CMD ["/bin/cp", "-R", "/app/workspace/.", "/workspace"]
+
 # ---- runtime ----
 FROM node:22-bookworm-slim@sha256:c3de60bf2f9dd0ac6370e6117950ff62d6e339527e7472301c9c78a017978392 AS runtime
 ADD --checksum=sha256:90a6f1a7978a1b1b096dca6c57511ca48d3b8cf052f8e704baf358f34ea2f21b https://truststore.pki.rds.amazonaws.com/global/global-bundle.pem /etc/ssl/rds/global-bundle.pem
