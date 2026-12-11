@@ -356,6 +356,7 @@ fn add_operations(doc: &mut utoipa::openapi::OpenApi, audience: Audience) {
                 &derived.response_schemas,
                 arrow_rows(&derived.method, &derived.path),
                 &derived.surface,
+                &derived.path,
             ));
         for header in &derived.surface.request_headers {
             operation = operation.parameter(
@@ -372,7 +373,7 @@ fn add_operations(doc: &mut utoipa::openapi::OpenApi, audience: Audience) {
                     .description(Some(if derived.surface.required_request_headers.contains(header) {
                         "Required retry key scoped to this actor and dataset. Retrying the same review and CSV returns the original activation and jobs. A changed request returns 409. Use 1–255 visible ASCII characters.".to_owned()
                     } else {
-                        header_doc(header)
+                        header_doc(header, &derived.path)
                     }))
                     .schema(Some(json_schema(
                         serde_json::json!({"type": "string", "maxLength": 255}),
@@ -506,7 +507,14 @@ fn arrow_rows(method: &str, path: &str) -> &'static [&'static str] {
 
 /// What a request or response header means, for the headers the contract
 /// derives (er-api-spec's `errors::REQUEST_HEADERS` / `RESPONSE_HEADERS`).
-fn header_doc(name: &str) -> String {
+fn header_doc(name: &str, path: &str) -> String {
+    if path == "/v1/orgs/{org}/datasets/{ds}/jobs" {
+        match name {
+            "Idempotency-Key" => return "A retry key scoped to the workspace. Repeating the same dataset and job options returns the original job (with `Idempotent-Replayed: true`). Reusing a key for different work returns 409. Use 1–255 visible ASCII characters.".into(),
+            "Idempotent-Replayed" => return "`true` when the response returns a job created by an earlier request with the same Idempotency-Key.".into(),
+            _ => {}
+        }
+    }
     match name {
         "Idempotency-Key" => "Make the request safely retryable: the same key with the same payload returns the original receipt (with `Idempotent-Replayed: true`) and queues nothing; the same key with a different payload is a 409. Scoped to the dataset and source; at most 255 characters.".to_string(),
         "Idempotent-Replayed" => "`true` when this response replays the receipt of an earlier request with the same Idempotency-Key; absent on a first delivery.".to_string(),
@@ -519,6 +527,7 @@ fn operation_responses(
     typed: &[serde_json::Value],
     arrow_rows: &[&str],
     surface: &er_api_spec::Surface,
+    path: &str,
 ) -> utoipa::openapi::response::Responses {
     use er_api_spec::Envelope;
     use serde_json::json;
@@ -625,7 +634,7 @@ fn operation_responses(
             *header,
             utoipa::openapi::header::HeaderBuilder::new()
                 .schema(Some(json_schema(json!({"type": "string"}))))
-                .description(Some(header_doc(header)))
+                .description(Some(header_doc(header, path)))
                 .build(),
         );
     }

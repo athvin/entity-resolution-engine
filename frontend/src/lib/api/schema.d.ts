@@ -10364,7 +10364,10 @@ export interface operations {
     post_orgs_by_org_datasets_by_ds_jobs: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description A retry key scoped to the workspace. Repeating the same dataset and job options returns the original job (with `Idempotent-Replayed: true`). Reusing a key for different work returns 409. Use 1–255 visible ASCII characters. */
+                "Idempotency-Key"?: string;
+            };
             path: {
                 org: string;
                 ds: string;
@@ -10375,6 +10378,10 @@ export interface operations {
             content: {
                 "application/json": {
                     kind: string;
+                    params?: {
+                        segment?: string | null;
+                        skip_ingest?: boolean;
+                    } | null;
                     priority?: number;
                     segment?: string | null;
                 };
@@ -10391,6 +10398,8 @@ export interface operations {
             /** @description Successful response. */
             "2XX": {
                 headers: {
+                    /** @description `true` when the response returns a job created by an earlier request with the same Idempotency-Key. */
+                    "Idempotent-Replayed"?: string;
                     [name: string]: unknown;
                 };
                 content: {

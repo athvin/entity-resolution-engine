@@ -7,12 +7,14 @@ mod assistant;
 mod config_versions;
 mod crawl;
 mod dataset_setup;
+mod jobs;
 mod public_contact;
 mod public_counts;
 mod segment_export;
 mod sign_in;
 mod sources;
 mod staff;
+mod task_facts;
 
 use std::path::{Path as FilePath, PathBuf};
 
@@ -106,6 +108,7 @@ pub fn app(state: AppState, dir: &FilePath, config: BrowserConfig) -> std::io::R
         .merge(assistant::routes())
         .merge(config_versions::routes())
         .merge(dataset_setup::routes())
+        .merge(jobs::routes())
         .route("/app-api/auth/session", get(session))
         .route("/app-api/auth/logout", post(logout))
         .route("/app-api/orgs/{org}/browser-context", get(context))

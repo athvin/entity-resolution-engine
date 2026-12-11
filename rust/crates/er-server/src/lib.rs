@@ -6045,6 +6045,40 @@ struct EnqueueJob {
     /// been parsed and column-checked, so a request can never introduce any.
     #[serde(default)]
     segment: Option<String>,
+    /// Run options. The top-level `segment` takes precedence when both are set.
+    params: Option<RunJobOptions>,
+}
+
+#[derive(Deserialize)]
+struct RunJobOptions {
+    /// Resolve records that are already in the lake without ingesting another delivery.
+    #[serde(default)]
+    skip_ingest: bool,
+    /// A named segment of the published configuration.
+    segment: Option<String>,
+}
+
+impl EnqueueJob {
+    fn segment(&self) -> Option<&str> {
+        self.segment
+            .as_deref()
+            .or_else(|| self.params.as_ref()?.segment.as_deref())
+    }
+
+    fn queued_params(&self) -> Value {
+        let mut params = serde_json::Map::new();
+        if let Some(segment) = self.segment() {
+            params.insert("segment".into(), json!(segment));
+        }
+        if self
+            .params
+            .as_ref()
+            .is_some_and(|params| params.skip_ingest)
+        {
+            params.insert("skip_ingest".into(), Value::Bool(true));
+        }
+        Value::Object(params)
+    }
 }
 
 /// Steward+: enqueue a job for an org (`POST /v1/orgs/{org}/datasets/{ds}/jobs`).
@@ -6052,11 +6086,27 @@ async fn create_job(
     principal: Principal,
     State(state): State<AppState>,
     Path((org, ds)): Path<(String, String)>,
+    headers: axum::http::HeaderMap,
     Json(body): Json<EnqueueJob>,
 ) -> impl IntoResponse {
     if let Err(e) = guard(&principal, &org, Role::Steward) {
         return e.into_response();
     }
+    let key = match idempotency_key(&headers) {
+        Ok(key) => key,
+        Err(response) => return *response,
+    };
+    create_job_with_key(principal, state, org, ds, body, key).await
+}
+
+async fn create_job_with_key(
+    principal: Principal,
+    state: AppState,
+    org: String,
+    ds: String,
+    body: EnqueueJob,
+    key: Option<String>,
+) -> axum::response::Response {
     if body.kind.trim().is_empty() {
         return (
             StatusCode::BAD_REQUEST,
@@ -6065,7 +6115,7 @@ async fn create_job(
             .into_response();
     }
     if let Some(dsn) = &state.dsn {
-        let client = match connect_pg(dsn).await {
+        let mut client = match connect_pg(dsn).await {
             Ok(c) => c,
             Err(r) => return *r,
         };
@@ -6077,14 +6127,27 @@ async fn create_job(
             Ok(row) => row,
             Err(r) => return *r,
         };
+        let params = body.queued_params();
+        // Request keys cannot collide with provisioning, publishing, or other
+        // internally queued work in the workspace's shared key index.
+        let key = key.map(|key| format!("job-submit:{key}"));
+        if let Some(key) = &key {
+            match er_entities::job::read::by_idempotency_key(&client, &org_row.id, key).await {
+                Ok(rows) => {
+                    if let Some(job) = rows.into_iter().next() {
+                        return replay_job(&job, &d.id, &body, &params);
+                    }
+                }
+                Err(error) => return pg_err(error),
+            }
+        }
         if let Err(e) = refuse_unless_active_dataset(&org_row, &d, "jobs") {
             return *e;
         }
         // Resolve the segment NAME against the published config here, so an
         // unknown name is a 422 at submit time naming the segments that do
         // exist — rather than a job that sits in the queue and then fails.
-        let mut params = None;
-        if let Some(name) = &body.segment {
+        if let Some(name) = body.segment() {
             let config = match dataset_active_config(&client, &d).await {
                 Ok(c) => c,
                 Err(r) => return *r,
@@ -6104,35 +6167,52 @@ async fn create_job(
                 )
                 .into_response();
             }
-            params = Some(json!({ "segment": name }));
         }
-        return match pg::enqueue(
-            &client,
+        let tx = match client.transaction().await {
+            Ok(tx) => tx,
+            Err(error) => return pg_err(error),
+        };
+        return match pg::enqueue_with_outcome(
+            &tx,
             &org_row.id,
             Some(d.id.as_str()),
             &body.kind,
             body.priority,
-            None,
-            params.as_ref(),
+            key.as_deref(),
+            Some(&params),
             principal.provenance(),
         )
         .await
         {
-            Ok(job) => {
-                let _ = pg::audit(
-                    &client,
+            Ok((job, true)) => {
+                if let Err(error) = pg::audit(
+                    &tx,
                     &principal.actor,
                     Some(&org),
                     None,
                     "job.submit",
-                    &json!({ "job_id": job.id, "kind": body.kind, "segment": body.segment }),
+                    &json!({ "job_id": job.id, "kind": body.kind, "segment": body.segment() }),
                 )
-                .await;
-                (
-                    StatusCode::ACCEPTED,
-                    Json(er_entities::job::JobWire::from(&job)),
-                )
-                    .into_response()
+                .await
+                {
+                    return pg_err(error);
+                }
+                if let Err(error) = tx.commit().await {
+                    return pg_err(error);
+                }
+                job_accepted(&job, false)
+            }
+            Ok((job, false)) => {
+                // The upsert's no-op update can still stamp `updated_at`.
+                // Roll it back and return the actual stored receipt.
+                if let Err(error) = tx.rollback().await {
+                    return pg_err(error);
+                }
+                match pg::get_job(&client, &org_row.id, &job.id).await {
+                    Ok(Some(job)) => replay_job(&job, &d.id, &body, &params),
+                    Ok(None) => detail_err(StatusCode::NOT_FOUND, "no such job"),
+                    Err(error) => pg_err(error),
+                }
             }
             Err(e) => pg_err(e),
         };
@@ -6144,9 +6224,40 @@ async fn create_job(
         body.priority,
         principal.trace_context.as_deref(),
     );
+    job_accepted(&job, false)
+}
+
+fn replay_job(
+    job: &Job,
+    dataset_id: &str,
+    body: &EnqueueJob,
+    params: &Value,
+) -> axum::response::Response {
+    if job.dataset_id.as_deref() != Some(dataset_id)
+        || job.kind != body.kind
+        || job.priority != body.priority
+        || &job.params != params
+    {
+        return detail_err(
+            StatusCode::CONFLICT,
+            "Idempotency-Key already names a different job",
+        );
+    }
+    job_accepted(job, true)
+}
+
+fn job_accepted(job: &Job, replayed: bool) -> axum::response::Response {
+    let mut headers = axum::http::HeaderMap::new();
+    if replayed {
+        headers.insert(
+            "Idempotent-Replayed",
+            axum::http::HeaderValue::from_static("true"),
+        );
+    }
     (
         StatusCode::ACCEPTED,
-        Json(er_entities::job::JobWire::from(&job)),
+        headers,
+        Json(er_entities::job::JobWire::from(job)),
     )
         .into_response()
 }
@@ -6372,6 +6483,18 @@ async fn list_jobs(
     if let Err(e) = guard(&principal, &org, Role::Viewer) {
         return e.into_response();
     }
+    match jobs_for_dataset(&state, &org, &ds, params).await {
+        Ok(jobs) => Json(JobList { jobs }).into_response(),
+        Err(response) => *response,
+    }
+}
+
+async fn jobs_for_dataset(
+    state: &AppState,
+    org: &str,
+    ds: &str,
+    params: ListJobsQuery,
+) -> Result<Vec<er_entities::job::JobWire>, Box<axum::response::Response>> {
     // `limit` and `state` were accepted and IGNORED: this handler had no `Query`
     // extractor at all, and `pg::list_jobs` passed `i64::MAX` ("no page cap on
     // the per-org view"). Meanwhile the BFF forwards both (`PASSTHROUGH` in
@@ -6384,57 +6507,40 @@ async fn list_jobs(
     if let Some(s) = params.state.as_ref()
         && !JOB_STATES.contains(&s.as_str())
     {
-        return detail_err(
+        return Err(Box::new(detail_err(
             StatusCode::UNPROCESSABLE_ENTITY,
             format!("unknown state '{s}'"),
-        );
+        )));
     }
     let limit = read::parse_limit(params.limit.as_deref());
     let state_filter = params.state.as_deref();
     if let Some(dsn) = &state.dsn {
-        let client = match connect_pg(dsn).await {
-            Ok(c) => c,
-            Err(r) => return *r,
-        };
-        let org_row = match org_or_404(&client, &org).await {
-            Ok(r) => r,
-            Err(r) => return *r,
-        };
-        let d = match dataset_or_404(&client, &org_row, &ds).await {
-            Ok(row) => row,
-            Err(r) => return *r,
-        };
-        // Through `list_jobs_all` scoped to this org: it already takes limit and
-        // state and clamps the limit, so the per-org view no longer serializes
-        // every job an org has ever had. Filtered to the dataset's own jobs —
-        // org-level rows (provision) belong to no dataset's view.
-        return match pg::list_jobs_all(&client, Some(&org_row.id), state_filter, limit).await {
-            Ok(mut jobs) => {
-                jobs.retain(|j| j.dataset_id.as_deref() == Some(d.id.as_str()));
-                Json(JobList {
-                    jobs: jobs.iter().map(er_entities::job::JobWire::from).collect(),
-                })
-                .into_response()
-            }
-            Err(e) => pg_err(e),
-        };
+        let client = connect_pg(dsn).await?;
+        let org_row = org_or_404(&client, org).await?;
+        let d = dataset_or_404(&client, &org_row, ds).await?;
+        // Filter the dataset before applying the page size. An org-level job
+        // belongs to no dataset, and a busy sibling must not empty this list.
+        return er_entities::job::read::list(
+            &client,
+            Some(&org_row.id),
+            Some(&d.id),
+            state_filter,
+            limit,
+        )
+        .await
+        .map(|jobs| jobs.iter().map(er_entities::job::JobWire::from).collect())
+        .map_err(|error| Box::new(pg_err(error)));
     }
     let store = state.store.lock().unwrap();
-    let jobs: Vec<&Job> = store
+    Ok(store
         .jobs
         .iter()
         .rev()
         .filter(|j| j.org_id == org)
         .filter(|j| state_filter.is_none_or(|s| j.state == s))
         .take(usize::try_from(limit).unwrap_or(usize::MAX))
-        .collect();
-    Json(JobList {
-        jobs: jobs
-            .into_iter()
-            .map(er_entities::job::JobWire::from)
-            .collect(),
-    })
-    .into_response()
+        .map(er_entities::job::JobWire::from)
+        .collect())
 }
 
 /// A job of this dataset, or `None`. Jobs are stored per org, so a lookup by
@@ -6686,40 +6792,44 @@ async fn list_job_tasks(
     if let Err(e) = guard(&principal, &org, Role::Viewer) {
         return e.into_response();
     }
-    let Some(dsn) = &state.dsn else {
-        return detail_err(
-            StatusCode::NOT_IMPLEMENTED,
-            "the task ledger requires Postgres",
-        );
-    };
-    let client = match connect_pg(dsn).await {
-        Ok(c) => c,
-        Err(r) => return *r,
-    };
-    let org_row = match org_or_404(&client, &org).await {
-        Ok(r) => r,
-        Err(r) => return *r,
-    };
-    // Scope-correct before anything is served: an unknown dataset 404s.
-    let d = match dataset_or_404(&client, &org_row, &ds).await {
-        Ok(d) => d,
-        Err(r) => return *r,
-    };
-    match dataset_job(&client, &org_row.id, &d.id, &job_id).await {
-        Ok(Some(_)) => {}
-        Ok(None) => return detail_err(StatusCode::NOT_FOUND, "no such job"),
-        Err(e) => return pg_err(e),
-    }
-    match er_entities::task_instance::read::by_job(&client, &org_row.id, &job_id).await {
-        Ok(tasks) => {
-            let tasks: Vec<_> = tasks
+    match task_ledger_for_dataset(&state, &org, &ds, &job_id).await {
+        Ok(rows) => {
+            let tasks = rows
                 .iter()
                 .map(er_entities::task_instance::TaskInstanceWire::from)
                 .collect();
             Json(TaskList { tasks }).into_response()
         }
-        Err(e) => pg_err(e),
+        Err(response) => *response,
     }
+}
+
+async fn task_ledger_for_dataset(
+    state: &AppState,
+    org: &str,
+    ds: &str,
+    job_id: &str,
+) -> Result<Vec<er_entities::task_instance::TaskInstance>, Box<axum::response::Response>> {
+    let Some(dsn) = &state.dsn else {
+        return Err(Box::new(detail_err(
+            StatusCode::NOT_IMPLEMENTED,
+            "the task ledger requires Postgres",
+        )));
+    };
+    let client = connect_pg(dsn).await?;
+    let org_row = org_or_404(&client, org).await?;
+    // Scope-correct before anything is served: an unknown dataset 404s.
+    let d = dataset_or_404(&client, &org_row, ds).await?;
+    if dataset_job(&client, &org_row.id, &d.id, job_id)
+        .await
+        .map_err(|e| Box::new(pg_err(e)))?
+        .is_none()
+    {
+        return Err(Box::new(detail_err(StatusCode::NOT_FOUND, "no such job")));
+    }
+    er_entities::task_instance::read::by_job(&client, &org_row.id, job_id)
+        .await
+        .map_err(|e| Box::new(pg_err(e)))
 }
 
 #[derive(Deserialize)]
@@ -12365,8 +12475,7 @@ pub(crate) struct StagedDelivery<'a> {
 }
 
 /// The `Idempotency-Key` request header, if present: 1–255 visible ASCII
-/// characters. Its scope is one dataset and one source — the same key on
-/// another source is another delivery.
+/// characters. Each command establishes the key's scope before persisting it.
 pub(crate) fn idempotency_key(
     headers: &axum::http::HeaderMap,
 ) -> Result<Option<String>, Box<axum::response::Response>> {

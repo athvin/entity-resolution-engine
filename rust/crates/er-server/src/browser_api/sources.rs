@@ -19,6 +19,7 @@ use crate::{
 };
 
 pub(super) fn routes(max_import_bytes: usize) -> Router<AppState> {
+    let capped_upload = post(upload).layer(DefaultBodyLimit::max(max_import_bytes));
     Router::new()
         .route("/app-api/orgs/{org}/datasets/{ds}", get(dataset))
         .route("/app-api/orgs/{org}/datasets/{ds}/sources", get(configured))
@@ -42,8 +43,9 @@ pub(super) fn routes(max_import_bytes: usize) -> Router<AppState> {
         )
         .route(
             "/app-api/orgs/{org}/datasets/{ds}/imports",
-            post(upload).layer(DefaultBodyLimit::max(max_import_bytes)),
+            capped_upload.clone(),
         )
+        .route("/api/orgs/{org}/datasets/{ds}/imports", capped_upload)
         .route(
             "/app-api/orgs/{org}/datasets/{ds}/sources/activations/{id}",
             get(activation),
@@ -54,6 +56,10 @@ pub(super) fn routes(max_import_bytes: usize) -> Router<AppState> {
         )
         .route(
             "/app-api/orgs/{org}/datasets/{ds}/imports/receipts",
+            get(receipts),
+        )
+        .route(
+            "/api/orgs/{org}/datasets/{ds}/imports/receipts",
             get(receipts),
         )
 }

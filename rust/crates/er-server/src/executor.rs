@@ -350,7 +350,7 @@ impl Executor {
     // ---- readiness + settle -------------------------------------------------
 
     async fn dag_jobs(&self, state: &str) -> Result<Vec<Job>, tokio_postgres::Error> {
-        let jobs = er_entities::job::read::list(&self.client, None, Some(state), 200).await?;
+        let jobs = er_entities::job::read::list(&self.client, None, None, Some(state), 200).await?;
         // Every kind the registry parses; one it does not cannot have been
         // planned, so it has no task rows for these passes to act on.
         Ok(jobs

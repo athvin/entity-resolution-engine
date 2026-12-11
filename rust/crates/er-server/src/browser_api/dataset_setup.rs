@@ -214,7 +214,7 @@ async fn resume(
     .await
 }
 
-async fn write_response(response: Response) -> Result<Response, Refusal> {
+pub(super) async fn write_response(response: Response) -> Result<Response, Refusal> {
     let status = response.status();
     if !matches!(
         status,
@@ -232,6 +232,8 @@ async fn write_response(response: Response) -> Result<Response, Refusal> {
         .unwrap_or("the dataset operation was refused");
     let code = if status == StatusCode::UNPROCESSABLE_ENTITY {
         "validation"
+    } else if message.starts_with("Idempotency-Key") {
+        "conflict"
     } else if message.contains("dataset") {
         "dataset_not_active"
     } else {
