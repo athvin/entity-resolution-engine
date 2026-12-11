@@ -175,7 +175,10 @@ async fn starter(
         Err(response) => return Err(config_refusal(*response).await),
     };
     let yaml = crate::config_assist::overlay_starter(&current, &proposal.yaml).map_err(|why| {
-        tracing::error!(error = %why, "could not combine the starter with the published config");
+        tracing::error!(
+            line = why.location().map(|location| location.line()),
+            "could not combine the starter with the published config"
+        );
         Refusal(
             StatusCode::BAD_GATEWAY,
             "internal",

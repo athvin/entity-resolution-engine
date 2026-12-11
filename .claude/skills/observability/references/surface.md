@@ -91,6 +91,7 @@ be grouped, filtered by target, or joined to a trace.
 - `er-server/src/ai_review.rs`
 - `er-server/src/bedrock.rs`
 - `er-server/src/browser_api/assistant.rs`
+- `er-server/src/browser_api/config_versions.rs`
 - `er-server/src/browser_api/public_counts.rs`
 - `er-server/src/browser_api/segment_export.rs`
 - `er-server/src/contact.rs`
