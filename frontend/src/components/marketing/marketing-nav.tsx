@@ -187,7 +187,8 @@ export function MarketingNav() {
   /** Dropdowns whose pages have been asked for, so intent prefetches once. */
   const prefetched = useRef(new Set<string>());
   const prefetchDropdown = (item: NavItem) => {
-    if (prefetched.current.has(item.href)) return;
+    if (process.env.ERWEB_MARKETING_DOCUMENT_LINKS === "1" || prefetched.current.has(item.href))
+      return;
     prefetched.current.add(item.href);
     for (const href of dropdownHrefs(item)) router.prefetch(href);
   };
