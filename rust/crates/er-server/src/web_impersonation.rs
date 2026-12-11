@@ -15,7 +15,7 @@ pub(super) fn routes() -> Router<AppState> {
 }
 
 #[derive(Deserialize)]
-struct View {
+pub(super) struct View {
     org: String,
     role: String,
 }
@@ -30,35 +30,53 @@ async fn start(
     headers: HeaderMap,
     body: Result<Json<View>, JsonRejection>,
 ) -> Result<Json<Value>, Refusal> {
+    start_for_session(&state, &headers, &web_session::token_hash(&headers)?, body).await
+}
+
+async fn stop(State(state): State<AppState>, headers: HeaderMap) -> Result<Json<Value>, Refusal> {
+    stop_for_session(&state, &headers, &web_session::token_hash(&headers)?).await
+}
+
+pub(super) async fn start_for_session(
+    state: &AppState,
+    headers: &HeaderMap,
+    hash: &str,
+    body: Result<Json<View>, JsonRejection>,
+) -> Result<Json<Value>, Refusal> {
     change(
-        &state,
-        &headers,
+        state,
+        headers,
+        hash,
         Change::Start(body.ok().map(|Json(view)| view)),
     )
     .await
 }
 
-async fn stop(State(state): State<AppState>, headers: HeaderMap) -> Result<Json<Value>, Refusal> {
-    change(&state, &headers, Change::Stop).await
+pub(super) async fn stop_for_session(
+    state: &AppState,
+    headers: &HeaderMap,
+    hash: &str,
+) -> Result<Json<Value>, Refusal> {
+    change(state, headers, hash, Change::Stop).await
 }
 
 async fn change(
     state: &AppState,
     headers: &HeaderMap,
+    hash: &str,
     change: Change,
 ) -> Result<Json<Value>, Refusal> {
-    let hash = web_session::token_hash(headers)?;
     let mut client = web_session::store(state).await?;
     let tx = client.transaction().await?;
     // Take the write lock before resolve takes a shared lock. Concurrent stops
     // must see the preceding change and record at most one stop event.
-    if sessions::read::lock_impersonation(&tx, &hash)
+    if sessions::read::lock_impersonation(&tx, hash)
         .await?
         .is_empty()
     {
         return Err(signed_out());
     }
-    let actor = web_session::resolve(&tx, &hash)
+    let actor = web_session::resolve(&tx, hash)
         .await?
         .ok_or_else(signed_out)?;
     let current = actor
@@ -134,7 +152,7 @@ async fn change(
         .await?;
     }
     let result = if let Some(view) = &view {
-        let expiry = sessions::read::identity(&tx, &hash)
+        let expiry = sessions::read::identity(&tx, hash)
             .await?
             .first()
             .and_then(|row| row.acting_expires_at)
