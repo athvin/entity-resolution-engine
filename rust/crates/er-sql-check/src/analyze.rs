@@ -1642,6 +1642,36 @@ mod tests {
     }
 
     #[test]
+    fn wildcards_are_rejected_in_every_statement_and_subquery_form() {
+        for sql in [
+            "INSERT INTO lake.main.golden_records (id) SELECT * FROM lake.main.golden_records",
+            "MERGE INTO lake.main.golden_records t USING (SELECT * FROM lake.main.golden_records) s ON t.id = s.id WHEN MATCHED THEN UPDATE SET updated_at = $u",
+            "COPY (SELECT * FROM lake.main.golden_records) TO STDOUT",
+            "SELECT id FROM lake.main.golden_records g WHERE EXISTS (SELECT * FROM lake.main.golden_records h WHERE h.id = g.id)",
+            "SELECT g.* FROM lake.main.golden_records g",
+        ] {
+            assert!(
+                statement_has_wildcard(&parse_one(sql)),
+                "wildcard escaped E011: {sql}"
+            );
+        }
+    }
+
+    #[test]
+    fn conflicting_snapshot_parameters_are_rejected() {
+        let stmt = read_stmt(
+            "SELECT g.id FROM lake.main.golden_records g AT (VERSION => $snapshot) \
+             JOIN lake.main.golden_records h AT (VERSION => $other_snapshot) ON g.id = h.id",
+        );
+        let diags = lake_diags(&stmt);
+        assert!(
+            diags.iter().any(|d| d.code == "E006"
+                && d.message.contains("one snapshot parameter")),
+            "expected a snapshot-consistency E006, got {diags:#?}"
+        );
+    }
+
+    #[test]
     fn a_justified_live_read_passes_without_a_pin() {
         let mut stmt = read_stmt("SELECT id FROM lake.main.golden_records");
         stmt.pin = Pin::Live;
@@ -2029,6 +2059,29 @@ mod tests {
         no_natural.natural_key = Vec::new();
         assert_eq!(
             codes(&merge_identity_checks(&stmt, &no_natural, &right)),
+            vec!["E015"]
+        );
+    }
+
+    #[test]
+    fn e015_rejects_a_merge_whose_target_identity_cannot_be_proven() {
+        let entity = v2_entity();
+        let stmt = partial_write(Operation::Update, "");
+        let unqualified = parse_one(
+            "MERGE INTO lake.main.golden_records t USING (SELECT 1 AS x) s \
+             ON survivorship_version = x WHEN MATCHED THEN UPDATE SET updated_at = $u",
+        );
+        assert_eq!(
+            codes(&merge_identity_checks(&stmt, &entity, &unqualified)),
+            vec!["E015"]
+        );
+
+        let constant = parse_one(
+            "MERGE INTO lake.main.golden_records t USING (SELECT 1 AS x) s \
+             ON 1 = 1 WHEN MATCHED THEN UPDATE SET updated_at = $u",
+        );
+        assert_eq!(
+            codes(&merge_identity_checks(&stmt, &entity, &constant)),
             vec!["E015"]
         );
     }

@@ -988,4 +988,53 @@ mod tests {
         // ESCAPE backslash survives as a Rust-escaped literal.
         assert!(module.contains("ESCAPE '\\\\'"));
     }
+
+    #[test]
+    fn parameter_shaped_text_in_sql_data_and_comments_is_preserved() {
+        let params = vec![StatementParam {
+            name: "entity_id".to_string(),
+            param_type: ColumnType::Varchar,
+            nullable: false,
+        }];
+        let bound = params.iter().collect::<Vec<_>>();
+        let sql = r##"SELECT $entity_id AS actual,
+       '$entity_id' AS literal,
+       "$entity_id" AS quoted_identifier,
+       $$ $entity_id $$ AS dollar_literal,
+       $tag$ $entity_id $tag$ AS tagged_literal
+WHERE note = 'it''s $entity_id'
+  -- $entity_id in a line comment
+  /* $entity_id in a block comment */"##;
+        assert_eq!(
+            build_sql_template(sql, None, &bound),
+            sql.replacen("$entity_id", "$1", 1)
+        );
+    }
+
+    #[test]
+    fn a_literal_snapshot_marker_is_not_spliced() {
+        let stmt = columns_stmt(
+            "SELECT record_key FROM lake.main.entity_membership AT (VERSION => $snapshot) \
+             WHERE record_key = '{snapshot}'",
+            vec![StatementParam {
+                name: "snapshot".to_string(),
+                param_type: ColumnType::Bigint,
+                nullable: false,
+            }],
+            vec![varchar_col("record_key", true)],
+        );
+        let generated = emit_lake_read_rows_fn(
+            &membership_entity(),
+            &stmt,
+            &[varchar_col("record_key", true)],
+        );
+        assert!(
+            generated.contains("WHERE record_key = '{snapshot}'"),
+            "literal marker changed: {generated}"
+        );
+        assert!(
+            generated.contains("SQL.replace(\"{snapshot_}\""),
+            "the splice marker must be distinct from source data: {generated}"
+        );
+    }
 }

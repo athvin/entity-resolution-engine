@@ -284,6 +284,22 @@ mod tests {
     }
 
     #[test]
+    fn snapshot_shaped_text_in_literals_and_comments_is_not_a_pin() {
+        for sql in [
+            "SELECT 'AT (VERSION => $snapshot)' AS note FROM lake.main.golden_records",
+            "SELECT \"AT (VERSION => $snapshot)\" FROM lake.main.golden_records",
+            "SELECT id FROM lake.main.golden_records -- AT (VERSION => $snapshot)",
+            "SELECT id FROM lake.main.golden_records /* AT (VERSION => $snapshot) */",
+            "SELECT $$AT (VERSION => $snapshot)$$ FROM lake.main.golden_records",
+            "SELECT $tag$AT (VERSION => $snapshot)$tag$ FROM lake.main.golden_records",
+        ] {
+            let rewritten = rewrite_lake(sql);
+            assert_eq!(rewritten.snapshot_param, None, "false pin in {sql}");
+            assert_eq!(rewritten.sql, sql, "quoted text changed in {sql}");
+        }
+    }
+
+    #[test]
     fn strips_duckdb_named_arguments_to_positional() {
         assert_eq!(
             strip_named_args("struct_pack(key := a, value := b)"),
