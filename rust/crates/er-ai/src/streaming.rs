@@ -228,11 +228,18 @@ impl RoundBuilder {
                 if !value.is_object() {
                     return Err(StreamError::Protocol("missing content block"));
                 }
+                let initial_text = value["text"]
+                    .as_str()
+                    .filter(|text| value["type"] == "text" && !text.is_empty())
+                    .map(str::to_owned);
                 self.blocks.push(Block {
                     value,
                     input: String::new(),
                     closed: false,
                 });
+                if let Some(text) = initial_text {
+                    return Ok(RoundUpdate::Text(text));
+                }
             }
             Some("content_block_delta") => return self.block(event)?.delta(&event["delta"]),
             Some("content_block_stop") => self.block(event)?.close()?,
@@ -270,7 +277,7 @@ impl RoundBuilder {
         }
     }
 
-    /// Return only completed rounds, so an interrupted stream does not run tools or bill a round.
+    /// Return only completed rounds for tool execution and usage recording.
     pub fn finish(self) -> Result<CompletedRound, StreamError> {
         if !self.complete {
             return Err(StreamError::Interrupted);
@@ -430,7 +437,7 @@ mod tests {
         round
             .push(&json!({"type":"message_start","message":{}}))
             .unwrap();
-        round.push(&json!({"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}})).unwrap();
+        assert_eq!(round.push(&json!({"type":"content_block_start","index":0,"content_block":{"type":"text","text":"First, "}})).unwrap(), RoundUpdate::Text("First, ".to_owned()));
         assert_eq!(round.push(&json!({"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"partial "}})).unwrap(), RoundUpdate::Text("partial ".to_owned()));
         assert!(matches!(
             round.push(&json!({"type":"error"})),

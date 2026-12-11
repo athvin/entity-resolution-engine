@@ -1,0 +1,12 @@
+kind: statement
+operation: read
+mode: partial
+description: "Read each historical usage total for the authorized workspace and time window."
+params:
+  - { name: org, type: varchar }
+  - { name: since, type: timestamp }
+returns:
+  - { name: kind, type: varchar, nullable: false }
+  - { name: unit, type: varchar, nullable: false }
+  - { name: units, type: double }
+  - { name: events, type: bigint }

@@ -208,6 +208,12 @@ const FIXUPS: &[(&str, Phase, Kind)] = &[
             after: "e25bfd292b19ea03d2c44d74853fc2861bd7aa4b50b9c29ca9688c07603046c0",
         },
     ),
+    (
+        "0014_ai_usage_purposes_assistant",
+        Phase::AfterReconcile,
+        // Widen the existing check for metered browser assistant turns.
+        Kind::Safe,
+    ),
 ];
 
 /// May a contract fixup run, given the catalog versions this store has recorded?
@@ -323,7 +329,8 @@ async fn run_fixup(tx: &tokio_postgres::Transaction<'_>, name: &str) -> Result<(
         "0008_ai_usage_purposes"
         | "0009_ai_usage_purposes_survivorship"
         | "0011_ai_usage_purposes_config"
-        | "0012_ai_usage_purposes_narrative" => {
+        | "0012_ai_usage_purposes_narrative"
+        | "0014_ai_usage_purposes_assistant" => {
             resync_accepted_values(tx, "ai_usage_records", "purpose").await
         }
         "0010_publish_active_starter_configs" => publish_active_starter_configs(tx).await,

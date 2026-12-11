@@ -2,6 +2,8 @@
 //! operations share the same origin as the static workspace UI.
 
 mod ai_settings;
+mod ai_usage;
+mod assistant;
 mod crawl;
 mod public_contact;
 mod public_counts;
@@ -98,6 +100,8 @@ pub fn app(state: AppState, dir: &FilePath, config: BrowserConfig) -> std::io::R
         .merge(segment_export::routes())
         .merge(staff::routes())
         .merge(ai_settings::routes())
+        .merge(ai_usage::routes())
+        .merge(assistant::routes())
         .route("/app-api/auth/session", get(session))
         .route("/app-api/auth/logout", post(logout))
         .route("/app-api/orgs/{org}/browser-context", get(context))

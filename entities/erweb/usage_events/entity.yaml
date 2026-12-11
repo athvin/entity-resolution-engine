@@ -1,0 +1,16 @@
+kind: entity
+version: 1
+name: usage_events
+relation: usage_events
+description: "Projection of historical browser usage kept during the Rust migration."
+key: [id]
+generate:
+  stores: [postgres]
+  languages: [rust]
+columns:
+  - { name: id, type: varchar, nullable: false, description: "Unique browser usage event." }
+  - { name: org, type: varchar, nullable: false, description: "Workspace that consumed the usage." }
+  - { name: kind, type: varchar, nullable: false, description: "Kind recorded by the previous browser service." }
+  - { name: units, type: double, nullable: false, description: "Number of consumed units in this event." }
+  - { name: unit, type: varchar, nullable: false, description: "What units measure." }
+  - { name: at, type: timestamp, nullable: false, default: now(), description: "Time recorded." }

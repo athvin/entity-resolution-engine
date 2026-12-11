@@ -72,15 +72,20 @@ impl Snapshot {
         }
     }
 
-    fn view(&self, deployment_has_key: bool) -> SettingsView {
-        let old = self.previous.as_ref();
-        let enabled = if self.control.configured {
+    fn enabled(&self, deployment_has_key: bool) -> bool {
+        if self.control.configured {
             self.control.enabled
         } else {
-            old.map_or(deployment_has_key, |row| row.enabled)
-        };
+            self.previous
+                .as_ref()
+                .map_or(deployment_has_key, |row| row.enabled)
+        }
+    }
+
+    fn view(&self, deployment_has_key: bool) -> SettingsView {
+        let old = self.previous.as_ref();
         SettingsView {
-            enabled,
+            enabled: self.enabled(deployment_has_key),
             model: self.model().map(str::to_owned),
             key_set: old.is_some_and(|row| row.ciphertext.is_some()),
             key_set_at: old
@@ -186,6 +191,62 @@ async fn read(
     snapshot.lift_previous_choice(&tx, &access.org_id).await?;
     tx.commit().await?;
     Ok(Json(snapshot.view(state.browser_ai.deployment_available())))
+}
+
+pub(super) struct AssistantAccess {
+    pub principal: Principal,
+    pub org_id: String,
+    pub dataset_id: String,
+    pub provider: ai_review::Deployment,
+    pub model: String,
+}
+
+pub(super) async fn assistant_access(
+    state: &AppState,
+    org: &str,
+    dataset: &str,
+    headers: &HeaderMap,
+) -> Result<AssistantAccess, Refusal> {
+    let session = session_hash(headers)?;
+    let mut client = web_session::store(state).await?;
+    let tx = client.transaction().await?;
+    let access = scope(&tx, &session, org, headers, Role::Viewer).await?;
+    if !crate::valid_org_name(dataset) {
+        return Err(not_found());
+    }
+    let dataset_id = er_entities::dataset::read::by_org_and_name(&tx, &access.org_id, dataset)
+        .await?
+        .into_iter()
+        .next()
+        .filter(|row| row.state != "purging")
+        .ok_or_else(not_found)?
+        .id;
+    let mut settings = Snapshot::load(&tx, org, &access.org_id).await?;
+    settings.lift_previous_choice(&tx, &access.org_id).await?;
+    tx.commit().await?;
+    let key = Credential::previous(settings.previous.as_ref());
+    let (provider, model) = state
+        .browser_ai
+        .select(
+            settings.enabled(state.browser_ai.deployment_available()),
+            settings.model(),
+            key.ciphertext.is_some(),
+            key.open(state, org),
+        )
+        .map_err(|why| {
+            Refusal(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "internal",
+                format!("the assistant is unavailable: {why}"),
+            )
+        })?;
+    Ok(AssistantAccess {
+        principal: access.principal,
+        org_id: access.org_id,
+        dataset_id,
+        provider,
+        model,
+    })
 }
 
 enum Change {
