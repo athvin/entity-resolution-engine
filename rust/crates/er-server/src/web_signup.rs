@@ -279,7 +279,7 @@ impl WorkspaceSetup<'_> {
 #[derive(serde::Serialize)]
 pub(super) struct StaffProvisioned {
     name: String,
-    tenant: String,
+    tenant: Option<String>,
     state: String,
     config_version: Option<i64>,
     pub(super) job_id: Option<String>,

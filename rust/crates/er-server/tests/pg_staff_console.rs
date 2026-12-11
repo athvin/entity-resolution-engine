@@ -370,6 +370,7 @@ async fn staff_reads_and_writes_are_scoped_audited_and_replayable() {
     assert_eq!(replay.0, StatusCode::CREATED, "{:?}", replay.1);
     assert_eq!(first.1["job_id"], replay.1["job_id"]);
     assert_eq!(first.1["state"], "provisioning");
+    assert!(first.1["tenant"].is_null());
     assert_ne!(
         first.1.get("admin_key").is_some(),
         replay.1.get("admin_key").is_some()
