@@ -1,6 +1,7 @@
 //! Cookie-authenticated application routes. Only the explicitly mounted
 //! operations share the same origin as the static workspace UI.
 
+mod ai_settings;
 mod crawl;
 mod public_contact;
 mod public_counts;
@@ -96,6 +97,7 @@ pub fn app(state: AppState, dir: &FilePath, config: BrowserConfig) -> std::io::R
         .merge(sign_in::routes(dir))
         .merge(segment_export::routes())
         .merge(staff::routes())
+        .merge(ai_settings::routes())
         .route("/app-api/auth/session", get(session))
         .route("/app-api/auth/logout", post(logout))
         .route("/app-api/orgs/{org}/browser-context", get(context))

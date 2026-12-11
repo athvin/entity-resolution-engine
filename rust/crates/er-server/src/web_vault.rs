@@ -4,6 +4,8 @@ use base64::Engine;
 use ring::aead::{AES_256_GCM, Aad, LessSafeKey, Nonce, UnboundKey};
 use ring::rand::{SecureRandom, SystemRandom};
 
+const MODEL_KEY_ROLE: &str = "ai";
+
 pub(crate) struct WebVault(LessSafeKey);
 
 impl WebVault {
@@ -35,10 +37,14 @@ impl WebVault {
         Some((hex::encode(sealed), hex::encode(nonce)))
     }
 
+    pub(crate) fn seal_model_key(&self, org: &str, key: String) -> Option<(String, String)> {
+        self.seal_service_key(org, MODEL_KEY_ROLE, key)
+    }
+
     pub(crate) fn model_key(&self, org: &str, ciphertext: &str, nonce: &str) -> Option<String> {
         let mut sealed = hex::decode(ciphertext).ok()?;
         let nonce = Nonce::try_assume_unique_for_key(&hex::decode(nonce).ok()?).ok()?;
-        let aad = format!("{org}\0ai");
+        let aad = format!("{org}\0{MODEL_KEY_ROLE}");
         let plaintext = self
             .0
             .open_in_place(nonce, Aad::from(aad.as_bytes()), &mut sealed)

@@ -274,6 +274,35 @@ async fn invoke_model_is_signed_and_carries_the_bedrock_body() {
 }
 
 #[tokio::test]
+async fn verifying_access_uses_the_signed_inference_profile() {
+    let mock = serve(vec![(200, None, answered(&json!({ "ok": true })))]).await;
+    let deployment = Deployment::Bedrock(bedrock(&mock));
+    let client = ai_review::client(&deployment, &deployment.model_for(None)).unwrap();
+    client.verify_access().await.unwrap();
+    let requests = mock.seen();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(
+        requests[0].request_line,
+        format!("POST /model/{PROFILE}/invoke HTTP/1.1")
+    );
+    assert!(
+        requests[0]
+            .header("authorization")
+            .unwrap()
+            .starts_with("AWS4-HMAC-SHA256 Credential=AKIDFIXTURE/")
+    );
+    assert_eq!(requests[0].header("x-api-key"), None);
+    assert_eq!(
+        requests[0].body,
+        json!({
+            "anthropic_version": "bedrock-2023-05-31",
+            "max_tokens": 1,
+            "messages": [{"role": "user", "content": "ping"}]
+        })
+    );
+}
+
+#[tokio::test]
 async fn a_refusal_and_a_truncation_are_typed_as_on_the_messages_api() {
     let refused = json!({
         "type": "message", "model": "claude-opus-5-5",

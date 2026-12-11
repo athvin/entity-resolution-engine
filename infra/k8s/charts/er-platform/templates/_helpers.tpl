@@ -308,19 +308,22 @@ arn:aws:iam::{{ .Values.erserver.awsAccountId }}:role/er-{{ .Values.environment 
 {{- end }}
 {{- end }}
 
-{{/* The same provider for the web container (#1814): the BFF's assistant and
-     enrichment models. With `bedrock` both are the inference profile, because
-     the web app's Bedrock client names a profile where the first-party API
-     names a bare model. */}}
-{{- define "er-platform.webAiEnv" -}}
+{{/* Shared provider and assistant model for the Rust browser listener and the BFF. */}}
+{{- define "er-platform.browserAiEnv" -}}
 {{- with .Values.ai.provider }}
 - name: ERWEB_AI_PROVIDER
   value: {{ . | quote }}
 {{- if eq . "bedrock" }}
 - name: ERWEB_ASSISTANT_MODEL
   value: {{ required "ai.model is required when ai.provider is bedrock" $.Values.ai.model | quote }}
-- name: ERWEB_ENRICH_MODEL
-  value: {{ $.Values.ai.model | quote }}
 {{- end }}
+{{- end }}
+{{- end }}
+
+{{- define "er-platform.webAiEnv" -}}
+{{- include "er-platform.browserAiEnv" . }}
+{{- if eq .Values.ai.provider "bedrock" }}
+- name: ERWEB_ENRICH_MODEL
+  value: {{ .Values.ai.model | quote }}
 {{- end }}
 {{- end }}

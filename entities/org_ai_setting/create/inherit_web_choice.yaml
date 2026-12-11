@@ -1,0 +1,13 @@
+kind: statement
+operation: create
+mode: partial
+description: "Carry forward a legacy web setting only while the control plane still inherits deployment defaults."
+params:
+  - { name: id, type: varchar }
+  - { name: org_id, type: varchar }
+  - { name: enabled, type: boolean }
+  - { name: model, type: varchar, nullable: true }
+  - { name: own_key, type: boolean }
+  - { name: updated_by, type: varchar }
+  - { name: updated_at, type: timestamp }
+returns: none

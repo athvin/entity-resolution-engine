@@ -905,7 +905,10 @@ impl From<er_entities::org_ai_setting::OrgAiSetting> for AiSettings {
 ///
 /// # Errors
 /// Propagates the read error.
-pub async fn ai_settings(client: &Client, org_id: &str) -> Result<AiSettings, PgError> {
+pub async fn ai_settings(
+    client: &impl tokio_postgres::GenericClient,
+    org_id: &str,
+) -> Result<AiSettings, PgError> {
     Ok(er_entities::org_ai_setting::read::get(client, org_id)
         .await?
         .into_iter()
@@ -918,7 +921,7 @@ pub async fn ai_settings(client: &Client, org_id: &str) -> Result<AiSettings, Pg
 /// # Errors
 /// Propagates the write error.
 pub async fn put_ai_settings(
-    client: &Client,
+    client: &impl tokio_postgres::GenericClient,
     org_id: &str,
     enabled: bool,
     model: Option<&str>,

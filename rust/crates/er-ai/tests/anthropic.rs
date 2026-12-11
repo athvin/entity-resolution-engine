@@ -58,6 +58,31 @@ async fn sends_the_documented_request_shape() {
 }
 
 #[tokio::test]
+async fn verifying_access_calls_only_the_selected_model() {
+    let mock = serve(vec![(
+        200,
+        vec![],
+        json!({"type": "message", "stop_reason": "max_tokens"}).to_string(),
+    )])
+    .await;
+    let client = Client::new(config(&mock.base_url, "claude-opus-5-5")).expect("client");
+    client.verify_access().await.expect("verified");
+
+    let requests = mock.seen.lock().unwrap();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].header("x-api-key"), Some("sk-test-key"));
+    assert_eq!(requests[0].header("anthropic-beta"), None);
+    assert_eq!(
+        requests[0].body,
+        json!({
+            "model": "claude-opus-5-5",
+            "max_tokens": 1,
+            "messages": [{"role": "user", "content": "ping"}],
+        })
+    );
+}
+
+#[tokio::test]
 async fn a_model_without_the_fallback_gets_neither_the_field_nor_the_beta() {
     let mock = serve(vec![(200, vec![], answered(&json!({ "ok": true })))]).await;
     let client = Client::new(config(&mock.base_url, "claude-haiku-5-5")).expect("client");

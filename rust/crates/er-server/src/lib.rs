@@ -94,6 +94,7 @@ pub mod telemetry;
 pub mod uploads;
 pub mod upsert_apply;
 pub mod urlguard;
+mod web_ai;
 mod web_identities;
 mod web_impersonation;
 mod web_invitations;
@@ -204,6 +205,7 @@ pub struct AppState {
     /// fails naming what to set. On the state rather than read in the handler
     /// for the reason `provision` is: a test has to set it.
     anthropic: Option<ai_review::Deployment>,
+    browser_ai: web_ai::ProviderConfig,
     web_vault: Option<Arc<web_vault::WebVault>>,
     /// Set when `ER_AI_PROVIDER` is configured wrongly (an unknown provider,
     /// Bedrock without a region), so a 503 names what is missing instead of
@@ -241,6 +243,7 @@ impl AppState {
             sa_verifier: None,
             duckfleet_reads: None,
             anthropic: None,
+            browser_ai: web_ai::ProviderConfig::default(),
             web_vault: None,
             ai_misconfigured: None,
             aws_principal: Ok(None),
@@ -271,6 +274,7 @@ impl AppState {
             sa_verifier: None,
             duckfleet_reads: None,
             anthropic: None,
+            browser_ai: web_ai::ProviderConfig::default(),
             web_vault: None,
             ai_misconfigured: None,
             aws_principal: Ok(None),
@@ -364,6 +368,13 @@ impl AppState {
                 .ok_or("ERWEB_CREDENTIAL_KEY must be a base64-encoded 32-byte key")?,
         ));
         Ok(self)
+    }
+
+    /// Load the model provider used by the browser from the web deployment's settings.
+    #[must_use]
+    pub fn with_web_ai(mut self, get: impl Fn(&str) -> Option<String>) -> Self {
+        self.browser_ai = web_ai::ProviderConfig::from_lookup(&get);
+        self
     }
 
     /// The deployment's model provider as [`ai_review::Deployment::from_env`]
@@ -9171,38 +9182,46 @@ async fn set_ai_settings(
     .await
     {
         Ok(settings) => {
-            // Off stops it NOW (#1613): an AI review already queued or running
-            // is canceled rather than left to finish and be ignored at settle.
-            // Best-effort — `settle` re-reads the switch and acts on nothing
-            // either way, so a cancel that fails here cannot act for the org.
-            let canceled = if settings.enabled {
-                0
-            } else {
-                ai_review::cancel_for_org(&client, &org_row.id)
-                    .await
-                    .unwrap_or_else(|e| {
-                        tracing::warn!(er.org = %org, error = %e, "canceling the org's AI reviews failed");
-                        0
-                    })
-            };
-            let _ = pg::audit(
-                &client,
-                &principal.actor,
-                Some(&org),
-                None,
-                "org.ai_settings",
-                &json!({
-                    "enabled": settings.enabled,
-                    "model": settings.model,
-                    "own_key": settings.own_key,
-                    "canceled_ai_reviews": canceled,
-                }),
-            )
-            .await;
+            record_ai_setting_change(&client, &org, &org_row.id, &principal.actor, &settings).await;
             Json(AiSettingsOut::from(settings)).into_response()
         }
         Err(e) => pg_err(e),
     }
+}
+
+async fn record_ai_setting_change(
+    client: &tokio_postgres::Client,
+    org: &str,
+    org_id: &str,
+    actor: &str,
+    settings: &pg::AiSettings,
+) {
+    // Stop queued reviews when AI is disabled. Settlement checks the switch
+    // again before applying decisions, including after a failed cancellation.
+    let canceled = if settings.enabled {
+        0
+    } else {
+        ai_review::cancel_for_org(client, org_id)
+            .await
+            .unwrap_or_else(|e| {
+                tracing::warn!(er.org = %org, error = %e, "canceling the org's AI reviews failed");
+                0
+            })
+    };
+    let _ = pg::audit(
+        client,
+        actor,
+        Some(org),
+        None,
+        "org.ai_settings",
+        &json!({
+            "enabled": settings.enabled,
+            "model": settings.model,
+            "own_key": settings.own_key,
+            "canceled_ai_reviews": canceled,
+        }),
+    )
+    .await;
 }
 
 /// Run the complete lake session lifecycle off the async executor. Only owned

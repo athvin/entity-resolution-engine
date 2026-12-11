@@ -2,7 +2,7 @@ kind: entity
 version: 1
 name: org_ai_settings
 relation: org_ai_settings
-description: "Query projection of the encrypted tenant model credential shared with the web application."
+description: "Workspace AI settings and encrypted model credentials shared across browser releases."
 key: [org]
 generate:
   stores: [postgres]
@@ -12,6 +12,13 @@ columns:
     type: varchar
     nullable: false
     description: "Workspace name used as authenticated data when sealing the key."
+  - name: enabled
+    type: boolean
+    nullable: false
+    description: "Legacy copy of the workspace's AI switch, retained across rollback."
+  - name: model
+    type: varchar
+    description: "Legacy copy of the workspace's explicit model override."
   - name: ciphertext
     type: varchar
     visibility: internal
@@ -20,3 +27,15 @@ columns:
     type: varchar
     visibility: internal
     description: "The GCM nonce, projected as hexadecimal text."
+  - name: key_set_at
+    type: timestamp
+    description: "When the workspace last replaced its stored credential."
+  - name: updated_by
+    type: varchar
+    nullable: false
+    description: "Account that last changed the settings."
+  - name: updated_at
+    type: timestamp
+    nullable: false
+    default: now()
+    description: "When the workspace's legacy settings were last recorded."

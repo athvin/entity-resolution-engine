@@ -170,6 +170,31 @@ spec:
             {{- end }}
             - name: ER_BROWSER_ORIGIN
               value: {{ default "http://er-browser:8002" (include "er-platform.publicBaseUrl" $) | quote }}
+            {{- with include "er-platform.browserAiEnv" $ }}
+            {{- . | nindent 12 }}
+            {{- end }}
+            {{- if not $.Values.ai.provider }}
+            - name: ERWEB_AI_PROVIDER
+              valueFrom:
+                secretKeyRef:
+                  name: er-erweb-env
+                  key: ERWEB_AI_PROVIDER
+                  optional: true
+            {{- end }}
+            {{- if ne $.Values.ai.provider "bedrock" }}
+            - name: ERWEB_ASSISTANT_MODEL
+              valueFrom:
+                secretKeyRef:
+                  name: er-erweb-env
+                  key: ERWEB_ASSISTANT_MODEL
+                  optional: true
+            {{- end }}
+            - name: ANTHROPIC_BASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: er-erweb-env
+                  key: ANTHROPIC_BASE_URL
+                  optional: true
             {{- range $key := list "ERWEB_TOURS_ENABLED" "ERWEB_TEST_FIXTURES" "ERWEB_INSECURE_COOKIES" }}
             - name: {{ $key }}
               valueFrom:

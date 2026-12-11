@@ -1,0 +1,13 @@
+kind: statement
+operation: create
+mode: partial
+description: "Keep the encrypted model credential and rollback-compatible web settings in the settings transaction."
+params:
+  - { name: org, type: varchar }
+  - { name: enabled, type: boolean }
+  - { name: model, type: varchar, nullable: true }
+  - { name: ciphertext, type: varchar, nullable: true }
+  - { name: nonce, type: varchar, nullable: true }
+  - { name: key_set_at, type: timestamp, nullable: true }
+  - { name: updated_by, type: varchar }
+returns: none

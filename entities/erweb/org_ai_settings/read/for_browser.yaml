@@ -1,0 +1,15 @@
+kind: statement
+operation: read
+mode: partial
+description: "Load the workspace's legacy settings and credential envelope for the authorized browser operation."
+params:
+  - { name: org, type: varchar }
+returns:
+  - { name: org, type: varchar, nullable: false }
+  - { name: enabled, type: boolean, nullable: false }
+  - { name: model, type: varchar }
+  - { name: ciphertext, type: varchar }
+  - { name: nonce, type: varchar }
+  - { name: key_set_at, type: timestamp }
+  - { name: updated_by, type: varchar, nullable: false }
+  - { name: updated_at, type: timestamp, nullable: false }

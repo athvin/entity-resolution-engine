@@ -126,13 +126,15 @@ kubectl -n "$CI_NAMESPACE" run "smoke-${GITHUB_RUN_ID:-local}" --rm -i --restart
 	  code=$(curl -sS -o /dev/null -w "%{http_code}" --max-time 10 http://er-browser-preview:8002/preview/settings/usage)
 	  echo "er-browser-preview workspace without a session -> $code"
 	  [ "$code" = "307" ] || exit 1
-	  check_sources() {
+	  check_browser_status() {
 	    code=$(curl -sS -o /dev/null -w "%{http_code}" --max-time 10 -X "$2" "http://er-browser-preview:8002$3")
 	    echo "er-browser-preview $3 -> $code"
 	    [ "$code" = "$1" ] || exit 1
 	  }
+	  check_browser_status 401 GET /api/orgs/preview/ai-settings
+	  check_browser_status 403 PUT /api/orgs/preview/ai-settings
 	  for path in /preview/default/sources /preview/default/sources/new; do
-	    check_sources 307 GET "$path"
+	    check_browser_status 307 GET "$path"
 	  done
 	  for endpoint in er-browser-preview:8002 er-web-preview:3000; do
 	    curl -fsS --max-time 10 "http://$endpoint/api/contact" > "/tmp/contact-$endpoint"
@@ -164,10 +166,10 @@ kubectl -n "$CI_NAMESPACE" run "smoke-${GITHUB_RUN_ID:-local}" --rm -i --restart
 	  done
 	  source_api=/app-api/orgs/preview/datasets/default
 	  for path in "" /sources /sources/activations/01234567-1234-1234-1234-0123456789ab /s3-ingest /imports/receipts; do
-	    check_sources 401 GET "$source_api$path"
+	    check_browser_status 401 GET "$source_api$path"
 	  done
 	  for path in /sources/mapping /sources/drafts /sources/analysis /sources/activations /imports; do
-	    check_sources 403 POST "$source_api$path"
+	    check_browser_status 403 POST "$source_api$path"
 	  done
 	  code=$(curl -sS -o /dev/null -w "%{http_code}" --max-time 10 http://er-customer-api-preview:8001/readyz)
 	  echo "er-customer-api-preview /readyz -> $code"

@@ -161,6 +161,9 @@ async fn async_main(args: Vec<String>) -> Result<(), Box<dyn std::error::Error>>
     // is proven end to end rather than assumed.
     tracing::info!(addr = %addr, "er-server listening");
     let mut state = er_server::state_from_env().await;
+    if optional_addr("ER_BROWSER_ADDR").is_some() {
+        state = state.with_web_ai(|key| std::env::var(key).ok());
+    }
     if let Ok(key) = std::env::var("ERWEB_CREDENTIAL_KEY") {
         state = state.with_web_vault(&key)?;
     }
