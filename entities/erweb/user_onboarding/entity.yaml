@@ -24,3 +24,18 @@ columns:
     type: bigint
     nullable: false
     description: "Version of the tour originally offered."
+  - name: offered_at
+    type: timestamp
+    description: "First offered time for this tour version."
+  - name: started_at
+    type: timestamp
+    description: "First started time for this tour version."
+  - name: completed_at
+    type: timestamp
+    description: "First completed time for this tour version."
+  - name: dismissed_at
+    type: timestamp
+    description: "First dismissed time for this tour version."
+  - name: last_step
+    type: varchar
+    description: "Last tour step displayed to this member."

@@ -1,0 +1,18 @@
+kind: statement
+operation: update
+description: "Atomically record tour events and reset old state for a new offered version."
+params:
+  - { name: user, type: varchar }
+  - { name: org, type: varchar }
+  - { name: kind, type: varchar }
+  - { name: current_version, type: bigint }
+  - { name: offered, type: boolean }
+  - { name: started, type: boolean }
+  - { name: completed, type: boolean }
+  - { name: dismissed, type: boolean }
+  - { name: last_step, type: varchar, nullable: true }
+  - { name: at, type: timestamp }
+returns: none
+
+scope: internal
+scope_reason: "The signed workspace membership and session establish access to the caller's own tour."

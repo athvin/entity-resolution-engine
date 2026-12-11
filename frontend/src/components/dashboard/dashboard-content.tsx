@@ -12,14 +12,13 @@ import { PageHeader } from "@/components/ui/page-header";
 import { StatusChip, type StatusTone } from "@/components/ui/status-chip";
 import { attributeLabel } from "@/lib/domain/attributes";
 import { goldenRecordLabel } from "@/lib/domain/grain";
+import { useDashboardJobs, type FirstResolution } from "@/lib/query/dashboard";
 import { BffRequestError } from "@/lib/api/client";
 import {
   useDataQuality,
-  useJobs,
   useMetrics,
   useRuns,
   type DataQuality,
-  type JobRow,
   type RunRow,
 } from "@/lib/query/hooks";
 import { useSubmitJob } from "@/lib/query/steward";
@@ -40,15 +39,6 @@ import { useDatasetSlug } from "@/lib/use-dataset-slug";
 import { useObservedChange } from "@/lib/use-motion";
 import { cn } from "@/lib/utils";
 import { jobKindLabel } from "@/lib/domain/run-kinds";
-
-const ACTIVE_STATES = new Set(["queued", "dispatching", "running", "retrying", "canceling"]);
-/** The jobs whose success moves what the dashboard counts. */
-const RESOLVING_KINDS = new Set([
-  "run_all_full",
-  "run_all_incremental",
-  "correct",
-  "apply_corrections",
-]);
 
 /**
  * One checklist step's mark, in a box that never changes size. A step seen
@@ -78,13 +68,21 @@ function StepMark({ done, id }: { done: boolean; id: string }) {
 /** The fresh-tenant path (design §5.5's precondition, made a checklist instead
  * of a surprise): deliver files → train → resolve. Renders only while the
  * corpus is empty, and reads progress from real job history. */
-function OnboardingChecklist({ org, jobs }: { org: string; jobs: JobRow[] }) {
+function OnboardingChecklist({
+  org,
+  progress,
+}: {
+  org: string;
+  progress: FirstResolution | undefined;
+}) {
   const ds = useDatasetSlug();
   const submit = useSubmitJob(org, ds);
-  const delivered = jobs.some((job) => job.kind === "run_all_incremental");
-  const trained = jobs.some((job) => job.kind === "train" && job.state === "succeeded");
-  const preconditionFailures = jobs.filter((job) => job.error_class === "precondition").length;
-  const resolving = jobs.some((job) => job.kind === "run_all_full" && ACTIVE_STATES.has(job.state));
+  const {
+    delivered = false,
+    trained = false,
+    precondition_failures: preconditionFailures = 0,
+    resolving = false,
+  } = progress ?? {};
 
   const steps = [
     {
@@ -366,7 +364,7 @@ interface Nudge {
 
 function nudges(
   reviewCount: number | undefined,
-  jobs: JobRow[] | undefined,
+  lastError: string | null | undefined,
   usage: RecordUsage | undefined,
   org: string,
 ): Nudge[] {
@@ -407,12 +405,9 @@ function nudges(
       cta: "Review",
     });
   }
-  const lastFinished = (jobs ?? []).find((job) =>
-    ["failed", "succeeded", "canceled"].includes(job.state),
-  );
-  if (lastFinished?.state === "failed") {
+  if (lastError != null) {
     items.push({
-      text: `last job failed (${lastFinished.error_class ?? "unknown"}) — see Runs`,
+      text: `last job failed (${lastError}) — see Runs`,
       tone: "negative",
       label: "failed",
       to: "runs",
@@ -427,33 +422,23 @@ export function DashboardContent({ org }: { org: string }) {
   const dataset = useDataset(org, ds);
   const metrics = useMetrics(org, ds);
   const runs = useRuns(org, ds);
-  const jobs = useJobs(org, ds);
+  const jobs = useDashboardJobs(org, ds);
+  const recordUsage = useRecordUsage(org);
   const dq = useDataQuality(org, ds);
   const founderTour = useFounderTourUnfinished(org);
   const reviewCount = metrics.data?.open_reviews;
   // Which job is in flight: `undefined` until the jobs have loaded, `null` for
   // none. So a job seen to START moves the strip in, and a dashboard opened
   // with one already running shows it at rest.
-  const activeJobSeen = useObservedChange(
-    jobs.data ? (jobs.data.find((job) => ACTIVE_STATES.has(job.state))?.id ?? null) : undefined,
-  );
-  // The newest resolving job to have succeeded. Seen to change while the
-  // dashboard is open, it means the lake just moved, so what it moved is read
-  // now rather than on the next 30 s poll: a first run used to leave the
-  // checklist offering "Run full resolution" for half a minute after it had
-  // run (#1350).
-  const resolvedSeen = useObservedChange(
-    jobs.data
-      ? (jobs.data.find((job) => RESOLVING_KINDS.has(job.kind) && job.state === "succeeded")?.id ??
-          null)
-      : undefined,
-  );
+  const activeJobSeen = useObservedChange(jobs ? (jobs.active_job?.id ?? null) : undefined);
+  // Eagerly refresh the ledger and metrics when Rust reports a new resolving job.
+  const resolvedSeen = useObservedChange(jobs?.last_resolution);
   const queryClient = useQueryClient();
   useEffect(() => {
     if (resolvedSeen === 0) return;
     void queryClient.invalidateQueries({ queryKey: queryKeys.metrics(org, ds) });
     void queryClient.invalidateQueries({ queryKey: queryKeys.runs(org, ds) });
-    void queryClient.invalidateQueries({ queryKey: ["data-quality", org] });
+    void queryClient.invalidateQueries({ queryKey: queryKeys.dataQuality(org, ds) });
   }, [resolvedSeen, queryClient, org, ds]);
   // The checklist's last state: the first results. Watched arriving, its bars
   // grow; arrived at later, it is still (motion.md, "Seen while watching").
@@ -475,10 +460,9 @@ export function DashboardContent({ org }: { org: string }) {
     );
   }
 
-  const activeJob = (jobs.data ?? []).find((job) => ACTIVE_STATES.has(job.state));
+  const activeJob = jobs?.active_job;
   const lastRun = runs.data?.[0];
-  const recordUsage = useRecordUsage(org);
-  const attention = nudges(reviewCount, jobs.data, recordUsage.data, org);
+  const attention = nudges(reviewCount, jobs?.last_error, recordUsage.data, org);
 
   return (
     <div
@@ -570,7 +554,7 @@ export function DashboardContent({ org }: { org: string }) {
         (founderTour ? (
           <ContinueTourCard org={org} />
         ) : (
-          <OnboardingChecklist org={org} jobs={jobs.data ?? []} />
+          <OnboardingChecklist org={org} progress={jobs?.first_resolution} />
         ))
       )}
 

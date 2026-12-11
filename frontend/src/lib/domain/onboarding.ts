@@ -32,6 +32,8 @@ export interface OnboardingState {
   completedAt: string | null;
   dismissedAt: string | null;
   lastStep: string | null;
+  /** Rust supplies this decision on the static workspace. Older replies omit it. */
+  offer?: { show: boolean; resumeAt: string | null };
 }
 
 /**
@@ -47,6 +49,7 @@ export function shouldOffer(
   versions: Readonly<Record<TourKind, number>> = TOUR_VERSIONS,
 ): boolean {
   if (state === null) return false;
+  if (state.offer) return state.offer.show;
   if (state.version < versions[state.kind]) return true;
   return state.completedAt === null && state.dismissedAt === null;
 }
@@ -59,6 +62,7 @@ export function resumesAt(
   state: OnboardingState,
   versions: Readonly<Record<TourKind, number>> = TOUR_VERSIONS,
 ): string | null {
+  if (state.offer) return state.offer.resumeAt;
   if (state.version < versions[state.kind]) return null;
   if (state.startedAt === null || state.completedAt !== null) return null;
   return state.lastStep;

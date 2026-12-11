@@ -1,0 +1,18 @@
+kind: statement
+operation: read
+description: "Read the signed-in member's tour, preferring the founder tour."
+params:
+  - { name: user, type: varchar }
+  - { name: org, type: varchar }
+  - { name: kind, type: varchar, nullable: true }
+returns:
+  - { name: tour_kind, type: varchar, nullable: false }
+  - { name: tour_version, type: bigint, nullable: false }
+  - { name: offered_at, type: timestamp }
+  - { name: started_at, type: timestamp }
+  - { name: completed_at, type: timestamp }
+  - { name: dismissed_at, type: timestamp }
+  - { name: last_step, type: varchar }
+
+scope: internal
+scope_reason: "The signed workspace membership and session establish access to the caller's own tour."

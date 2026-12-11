@@ -26,6 +26,7 @@ export const queryKeys = {
   datasets: (org: string) => ["org", org, "datasets"] as const,
   dataset: (org: string, dataset: string) => [...ds(org, dataset), "detail"] as const,
   metrics: (org: string, dataset: string) => [...ds(org, dataset), "metrics"] as const,
+  dataQuality: (org: string, dataset: string) => [...ds(org, dataset), "data-quality"] as const,
   distributions: (org: string, dataset: string) => [...ds(org, dataset), "distributions"] as const,
   runs: (org: string, dataset: string) => [...ds(org, dataset), "runs"] as const,
   jobs: (org: string, dataset: string, params?: Record<string, string>) =>

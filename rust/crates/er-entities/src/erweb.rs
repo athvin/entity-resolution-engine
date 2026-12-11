@@ -1980,6 +1980,144 @@ ON CONFLICT (user_id, org, tour_kind) DO NOTHING
             Ok(__n)
         }
     }
+
+    pub mod read {
+        //! @generated query functions for this entity + operation.
+        /// Read the signed-in member's tour, preferring the founder tour.
+        #[derive(Debug, Clone, PartialEq, ::serde::Serialize)]
+        pub struct ProgressRow {
+            pub tour_kind: String,
+            pub tour_version: i64,
+            pub offered_at: Option<::chrono::DateTime<::chrono::Utc>>,
+            pub started_at: Option<::chrono::DateTime<::chrono::Utc>>,
+            pub completed_at: Option<::chrono::DateTime<::chrono::Utc>>,
+            pub dismissed_at: Option<::chrono::DateTime<::chrono::Utc>>,
+            pub last_step: Option<String>,
+        }
+
+        pub async fn progress(
+            client: &impl ::tokio_postgres::GenericClient,
+            user: &str,
+            org: &str,
+            kind: Option<&str>,
+        ) -> ::std::result::Result<Vec<ProgressRow>, ::tokio_postgres::Error> {
+            const SQL: &str = "SELECT CAST(tour_kind AS text) AS tour_kind, CAST(tour_version AS bigint) AS tour_version,
+       offered_at, started_at, completed_at, dismissed_at, last_step
+FROM erweb.user_onboarding
+WHERE user_id = $1 AND org = $2 AND (CAST($3 AS text) IS NULL OR CAST(tour_kind AS text) = $3)
+ORDER BY tour_kind
+LIMIT 1
+";
+            let __span = ::er_span::sql_span(
+                ::er_span::Store::Control,
+                "user_onboarding",
+                "read",
+                "progress",
+                "user_onboarding",
+                SQL,
+            );
+            let __result =
+                ::er_span::instrument(&__span, client.query(SQL, &[&user, &org, &kind])).await;
+            let __entered = __span.enter();
+            let rows = ::er_span::check(&__span, __result)?;
+            ::er_span::rows(&__span, rows.len() as u64);
+            let decoded = rows
+                .iter()
+                .map(|row| {
+                    Ok(ProgressRow {
+                        tour_kind: row.try_get("tour_kind")?,
+                        tour_version: row.try_get("tour_version")?,
+                        offered_at: row.try_get("offered_at")?,
+                        started_at: row.try_get("started_at")?,
+                        completed_at: row.try_get("completed_at")?,
+                        dismissed_at: row.try_get("dismissed_at")?,
+                        last_step: row.try_get("last_step")?,
+                    })
+                })
+                .collect();
+            ::er_span::check(&__span, decoded)
+        }
+    }
+
+    pub mod update {
+        //! @generated query functions for this entity + operation.
+        /// Atomically record tour events and reset old state for a new offered version.
+        pub async fn progress(
+            client: &impl ::tokio_postgres::GenericClient,
+            user: &str,
+            org: &str,
+            kind: &str,
+            current_version: i64,
+            offered: bool,
+            started: bool,
+            completed: bool,
+            dismissed: bool,
+            last_step: Option<&str>,
+            at: ::chrono::DateTime<::chrono::Utc>,
+        ) -> ::std::result::Result<u64, ::tokio_postgres::Error> {
+            const SQL: &str = "UPDATE erweb.user_onboarding
+SET tour_version = CASE
+        WHEN $5 AND tour_version < CAST($4 AS bigint) THEN CAST(CAST($4 AS bigint) AS integer)
+        ELSE tour_version
+    END,
+    offered_at = CASE
+        WHEN $5 AND (tour_version < CAST($4 AS bigint) OR offered_at IS NULL) THEN $10
+        ELSE offered_at
+    END,
+    started_at = CASE
+        WHEN $5 AND tour_version < CAST($4 AS bigint) THEN CASE WHEN $6 THEN $10 END
+        WHEN $6 AND started_at IS NULL THEN $10
+        ELSE started_at
+    END,
+    completed_at = CASE
+        WHEN $5 AND tour_version < CAST($4 AS bigint) THEN CASE WHEN $7 THEN $10 END
+        WHEN $7 AND completed_at IS NULL THEN $10
+        ELSE completed_at
+    END,
+    dismissed_at = CASE
+        WHEN $5 AND tour_version < CAST($4 AS bigint) THEN CASE WHEN $8 THEN $10 END
+        WHEN $8 AND dismissed_at IS NULL THEN $10
+        ELSE dismissed_at
+    END,
+    last_step = CASE
+        WHEN $5 AND tour_version < CAST($4 AS bigint) THEN $9
+        ELSE COALESCE($9, last_step)
+    END
+WHERE user_id = $1 AND org = $2 AND CAST(tour_kind AS text) = $3
+";
+            let __span = ::er_span::sql_span(
+                ::er_span::Store::Control,
+                "user_onboarding",
+                "update",
+                "progress",
+                "user_onboarding",
+                SQL,
+            );
+            let __result = ::er_span::instrument(
+                &__span,
+                client.execute(
+                    SQL,
+                    &[
+                        &user,
+                        &org,
+                        &kind,
+                        &current_version,
+                        &offered,
+                        &started,
+                        &completed,
+                        &dismissed,
+                        &last_step,
+                        &at,
+                    ],
+                ),
+            )
+            .await;
+            let __entered = __span.enter();
+            let __n = ::er_span::check(&__span, __result)?;
+            ::er_span::rows(&__span, __n);
+            Ok(__n)
+        }
+    }
 }
 pub mod users {
 
