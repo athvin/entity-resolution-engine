@@ -10,7 +10,6 @@ CREATE TABLE IF NOT EXISTS public.api_keys (
 );
 CREATE INDEX IF NOT EXISTS api_keys_org ON public.api_keys (org_id);
 DO $er$
-DECLARE added name;
 BEGIN
   IF NOT EXISTS (
     SELECT 1 FROM pg_constraint c
@@ -19,20 +18,10 @@ BEGIN
       AND cardinality(c.conkey) = 1 AND a.attname = 'org_id'
   ) THEN
     ALTER TABLE public.api_keys ADD FOREIGN KEY (org_id) REFERENCES orgs(id) NOT VALID;
-    SELECT c.conname INTO added FROM pg_constraint c
-    JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1]
-    WHERE c.conrelid = 'public.api_keys'::regclass AND c.contype = 'f'
-      AND cardinality(c.conkey) = 1 AND a.attname = 'org_id';
-    BEGIN
-      EXECUTE format('ALTER TABLE public.%I VALIDATE CONSTRAINT %I', 'api_keys', added);
-    EXCEPTION WHEN check_violation OR foreign_key_violation THEN
-      RAISE WARNING 'constraint % on public.api_keys enforces new writes only: existing rows violate it', added;
-    END;
   END IF;
 END
 $er$;
 DO $er$
-DECLARE added name;
 BEGIN
   IF NOT EXISTS (
     SELECT 1 FROM pg_constraint c
@@ -41,15 +30,6 @@ BEGIN
       AND cardinality(c.conkey) = 1 AND a.attname = 'role'
   ) THEN
     ALTER TABLE public.api_keys ADD CHECK (role IN ('admin', 'steward', 'viewer')) NOT VALID;
-    SELECT c.conname INTO added FROM pg_constraint c
-    JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1]
-    WHERE c.conrelid = 'public.api_keys'::regclass AND c.contype = 'c'
-      AND cardinality(c.conkey) = 1 AND a.attname = 'role';
-    BEGIN
-      EXECUTE format('ALTER TABLE public.%I VALIDATE CONSTRAINT %I', 'api_keys', added);
-    EXCEPTION WHEN check_violation OR foreign_key_violation THEN
-      RAISE WARNING 'constraint % on public.api_keys enforces new writes only: existing rows violate it', added;
-    END;
   END IF;
 END
 $er$;

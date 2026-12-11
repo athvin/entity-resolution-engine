@@ -1,7 +1,7 @@
 //! `er-entity-diff` — does the live store match the entity catalog?
 //!
 //! The desired state is the catalog; the actual state is read from the live store
-//! into the same `(name, type, nullable)` shape (Postgres via `information_schema`,
+//! into the same `(name, type, nullable, has_default)` shape (Postgres via `information_schema`,
 //! DuckLake via `duckdb`'s `information_schema`), and the comparison is column by
 //! column in declaration order. Each difference is classified safe (a plan can
 //! auto-apply it) or breaking (it needs an explicit, human-written migration).
@@ -33,6 +33,8 @@ pub struct LiveColumn {
     pub type_name: String,
     /// Whether the column admits NULL.
     pub nullable: bool,
+    /// Whether inserts may omit the column because the store supplies a value.
+    pub has_default: bool,
 }
 
 /// How severe a difference is.
@@ -44,9 +46,8 @@ pub enum Severity {
     Breaking,
     /// The live store carries a column the catalog does not declare: the store
     /// is AHEAD of this catalog (an image rollback across an additive change,
-    /// or an operator's extra column). Never dropped, never refused — every
-    /// statement names its columns (E011), so an old binary serves an ahead
-    /// store correctly. Reported so an operator can see it.
+    /// or an operator's extra column). Never dropped; tolerated when old-code
+    /// inserts can still satisfy it. Reported so an operator can see it.
     Ahead,
 }
 
@@ -179,22 +180,19 @@ pub fn diff_store(
 /// May the reconciler add a column the live store is missing, on its own?
 ///
 /// Nullable columns, always. A NOT NULL column only when the entity declares a
-/// `default` — Postgres then fills existing rows from the default
-/// (metadata-only since v11 for a non-volatile one), and the old release keeps
-/// serving underneath: its INSERTs name their columns (E011), so the default
-/// fills the new column for them, and its SELECTs enumerate the columns they
-/// know. The deploy gate (`er-server migrate --expect-additive`) plans against
-/// the live store BEFORE any fixup runs, so a NOT NULL column this rule reads
-/// as breaking can never reach the fixup that would heal it — measured on the
+/// `default`: the planner backfills existing rows, and the old release's
+/// column-named INSERTs (E011) receive the default for the new column. On
+/// Postgres a non-volatile default is metadata-only since v11; DuckLake uses
+/// separate ADD, backfill, SET DEFAULT and SET NOT NULL operations because it
+/// rejects constraints in ADD COLUMN.
+///
+/// The deploy gate (`er-server migrate --expect-additive`) plans against the
+/// live store BEFORE any fixup runs, so a NOT NULL column this rule reads as
+/// breaking can never reach the fixup that would heal it — measured on the
 /// #805 deploy, whose `tags.kind text NOT NULL DEFAULT 'user'` refused the
 /// schema-migrate hook until this rule learned what a default means (#904).
-///
-/// Postgres-only: a lake relation is rebuilt from parquet on the next run, so
-/// conservative there costs nothing. Control-plane tables are small — the
-/// volume lives in the lake — so a volatile default's rewrite cannot run a
-/// hook past its deadline in practice.
-pub(crate) fn missing_column_is_additive(store: Store, col: &Column) -> bool {
-    col.nullable || (store == Store::Postgres && col.default.is_some())
+pub(crate) fn missing_column_is_additive(_store: Store, col: &Column) -> bool {
+    col.nullable || col.default.is_some()
 }
 
 fn diff_entity(
@@ -249,20 +247,35 @@ fn diff_entity(
         }
     }
 
-    // Columns in the live store the entity does not declare: the store is ahead
-    // of this catalog. The differ never drops, and a plan never refuses on it —
-    // an additive release rolled back must keep serving (every statement names
-    // its columns, E011) — but it is reported so an operator sees it.
+    // Columns in the live store the entity does not declare are ahead only
+    // when this catalog's INSERTs can still satisfy them. E011 makes their
+    // extra read shape harmless, but a required value the old code cannot
+    // supply makes a rollback unsafe until an operator drops NOT NULL.
     let declared: std::collections::BTreeSet<&str> =
         entity.columns.iter().map(|c| c.name.as_str()).collect();
     for live in live_cols {
-        if !declared.contains(live.name.as_str()) {
-            diffs.push(DiffItem {
-                relation: qualify(&entity.relation),
-                severity: Severity::Ahead,
-                message: format!("column {} is in the live store but not declared", live.name),
-            });
+        if declared.contains(live.name.as_str()) {
+            continue;
         }
+        let (severity, message) = if live.nullable || live.has_default {
+            (
+                Severity::Ahead,
+                format!("column {} is in the live store but not declared", live.name),
+            )
+        } else {
+            (
+                Severity::Breaking,
+                format!(
+                    "column {} is in the live store but not declared and is NOT NULL without a default; DROP NOT NULL first",
+                    live.name
+                ),
+            )
+        };
+        diffs.push(DiffItem {
+            relation: qualify(&entity.relation),
+            severity,
+            message,
+        });
     }
 }
 
@@ -317,6 +330,7 @@ mod tests {
             name: n.to_string(),
             type_name: t.to_string(),
             nullable: nl,
+            has_default: false,
         })
         .collect()
     }
@@ -354,6 +368,7 @@ mod tests {
             name: "legacy_note".to_string(),
             type_name: "text".to_string(),
             nullable: true,
+            has_default: false,
         });
         let mut live = BTreeMap::new();
         live.insert("jobs".to_string(), cols);
@@ -364,6 +379,47 @@ mod tests {
         let plan = plan_migration(&catalog(), Store::Postgres, &live);
         assert!(plan.is_empty(), "{plan:?}");
         assert_eq!(plan.ahead.len(), 1);
+    }
+
+    #[test]
+    fn an_ahead_not_null_column_without_a_default_is_breaking() {
+        let mut cols = live_job();
+        cols.push(LiveColumn {
+            name: "required_by_newer_release".to_string(),
+            type_name: "text".to_string(),
+            nullable: false,
+            has_default: false,
+        });
+        let mut live = BTreeMap::new();
+        live.insert("jobs".to_string(), cols);
+
+        let plan = plan_migration(&catalog(), Store::Postgres, &live);
+        assert!(plan.statements.is_empty(), "{plan:?}");
+        assert!(plan.ahead.is_empty(), "{:?}", plan.ahead);
+        assert_eq!(plan.breaking.len(), 1, "{:?}", plan.breaking);
+        assert!(
+            plan.breaking[0].message.contains("DROP NOT NULL"),
+            "{:?}",
+            plan.breaking[0]
+        );
+    }
+
+    #[test]
+    fn an_ahead_not_null_column_with_a_default_is_tolerated() {
+        let mut cols = live_job();
+        cols.push(LiveColumn {
+            name: "required_by_newer_release".to_string(),
+            type_name: "text".to_string(),
+            nullable: false,
+            has_default: true,
+        });
+        let mut live = BTreeMap::new();
+        live.insert("jobs".to_string(), cols);
+
+        let plan = plan_migration(&catalog(), Store::Postgres, &live);
+        assert!(plan.is_empty(), "{plan:?}");
+        assert!(plan.breaking.is_empty(), "{:?}", plan.breaking);
+        assert_eq!(plan.ahead.len(), 1, "{:?}", plan.ahead);
     }
 
     #[test]
@@ -426,6 +482,7 @@ mod tests {
                 name: c.name.clone(),
                 type_name: c.col_type.postgres_type().to_string(),
                 nullable: c.nullable,
+                has_default: c.default.is_some() || c.serial,
             })
             .collect();
         let catalog = Catalog::from_entities(vec![webhook]).unwrap();
@@ -470,6 +527,7 @@ mod tests {
                 name: c.name.clone(),
                 type_name: c.col_type.postgres_type().to_string(),
                 nullable: c.nullable,
+                has_default: c.default.is_some() || c.serial,
             })
             .collect();
         let catalog = Catalog::from_entities(vec![tag]).unwrap();
@@ -506,12 +564,12 @@ mod tests {
             &col(true, None)
         ));
         assert!(missing_column_is_additive(Store::Duckdb, &col(true, None)));
-        // NOT NULL with a default: additive on Postgres, conservative on the lake.
+        // NOT NULL with a default is additive on both stores.
         assert!(missing_column_is_additive(
             Store::Postgres,
             &col(false, Some("'user'"))
         ));
-        assert!(!missing_column_is_additive(
+        assert!(missing_column_is_additive(
             Store::Duckdb,
             &col(false, Some("'user'"))
         ));

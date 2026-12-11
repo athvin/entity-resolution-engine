@@ -19,7 +19,8 @@ pub async fn read_postgres_columns(
 ) -> Result<BTreeMap<String, Vec<LiveColumn>>, tokio_postgres::Error> {
     let rows = client
         .query(
-            "SELECT table_name, column_name, data_type, is_nullable \
+            "SELECT table_name, column_name, data_type, is_nullable, \
+                    (column_default IS NOT NULL OR is_identity = 'YES') AS has_default \
              FROM information_schema.columns \
              WHERE table_schema = 'public' AND table_name = ANY($1) \
              ORDER BY table_name, ordinal_position",
@@ -33,10 +34,12 @@ pub async fn read_postgres_columns(
         let name: String = row.get("column_name");
         let data_type: String = row.get("data_type");
         let nullable = row.get::<_, String>("is_nullable") == "YES";
+        let has_default = row.get("has_default");
         out.entry(table).or_default().push(LiveColumn {
             name,
             type_name: normalize_pg_type(&data_type),
             nullable,
+            has_default,
         });
     }
     Ok(out)

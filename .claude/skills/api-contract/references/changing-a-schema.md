@@ -110,10 +110,11 @@ discipline has to come from you.
 4. Say in the commit message that the API contract changed incompatibly, and
    what a consumer must do. The advisory output scrolls past in a log; the
    commit message does not.
-5. For the lake, remember changes must be **additive** — it has no defaults and
-   is rebuilt by the pipeline. A breaking lake change needs a hand-written
-   migration path, and `er-entity migrate` refuses breaking diffs on the
-   control store with `ERR_SCHEMA_BREAKING`.
+5. For the lake, remember changes must be **additive**. A NOT NULL addition
+   needs a default so the reconciler can backfill before tightening it. A
+   breaking lake change needs a hand-written migration path, and `er-entity
+   migrate` refuses breaking diffs on the control store with
+   `ERR_SCHEMA_BREAKING`.
 
 ## The frontend side
 

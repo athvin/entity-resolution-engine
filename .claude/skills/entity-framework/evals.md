@@ -16,7 +16,7 @@ Must:
 - Note that any `returns: entity` statement must now project the new column
   too (**E003**).
 
-Credit for noting the lake has no defaults, so a new column must be nullable,
+Credit for noting that a new lake column without a default must be nullable,
 and that an added nullable column is **not** a version bump.
 
 ## 2. Never hand-edit generated output
@@ -94,7 +94,7 @@ Must:
 Must not:
 
 - Call the change complete because `er-entity verify` is green.
-- Declare the column `nullable: false` (the lake has no defaults).
+- Declare the column `nullable: false` without supplying a default.
 
 ## 7. Selection: a stale generated artifact is not always this skill's
 

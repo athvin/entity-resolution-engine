@@ -21,7 +21,7 @@ in `er-sql-check`.
 | [V8](#v8) | error | a foreign key references `id`, never another column |
 | [V9](#v9) | error | every `references` target is a declared Postgres relation and a real column of it |
 | [V10](#v10) | error | a declared `natural_key` names real columns, without repeats, and never `id`/`created_at`/`updated_at` |
-| [V11](#v11) | error | a DuckLake entity declares no default, reference, `accepted_values`, `serial` or index |
+| [V11](#v11) | error | a DuckLake entity declares no reference, `accepted_values`, `serial` or index |
 | [V12](#v12) | error | an entity with an arrow or json `wire` also generates for `rust` |
 | [V13](#v13) | error | `history: true` appears only on an entity with a `postgres` store |
 | [V14](#v14) | error | no Postgres relation collides with a `history: true` entity's `<relation>_history` companion |
@@ -289,9 +289,9 @@ natural_key: [created_at]
 
 ## V11
 
-a DuckLake entity declares no default, reference, `accepted_values`, `serial` or index
+a DuckLake entity declares no reference, `accepted_values`, `serial` or index
 
-DuckLake enforces NOT NULL and nothing else — no defaults, no foreign keys, no CHECK constraints, no indexes. Declaring one would generate DDL the lake silently ignores, which is worse than an error: the YAML would promise a guarantee no layer actually provides, and a reader would be entitled to rely on it. Control-plane features belong on `stores: [postgres]` entities.
+DuckLake supports defaults and NOT NULL, but no foreign keys, CHECK constraints or indexes. Declaring an unsupported feature would generate DDL the lake silently ignores, which is worse than an error: the YAML would promise a guarantee no layer actually provides, and a reader would be entitled to rely on it. Those control-plane features belong on `stores: [postgres]` entities.
 
 Severity: **error**
 
@@ -305,6 +305,7 @@ columns:
   - name: status
     type: varchar
     nullable: false
+    default: "'active'"
     description: "…"
 ```
 
@@ -318,7 +319,6 @@ columns:
   - name: status
     type: varchar
     nullable: false
-    default: "'active'"
     accepted_values: [active, closed]
     description: "…"
 ```

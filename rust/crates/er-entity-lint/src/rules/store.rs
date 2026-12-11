@@ -2,7 +2,7 @@
 //!
 //! These were previously uncoded prose inside `validate`. They get codes here
 //! because `--explain` and the generated reference need something to key on, and
-//! because a reviewer citing "the lake default ban" should be able to cite V11.
+//! because a reviewer citing the lake's supported feature set should be able to cite V11.
 
 use er_entity_spec::{ColumnType, Entity, Language, Store};
 
@@ -15,6 +15,7 @@ columns:
   - name: status
     type: varchar
     nullable: false
+    default: "'active'"
     description: "…"
 "#;
 
@@ -25,7 +26,6 @@ columns:
   - name: status
     type: varchar
     nullable: false
-    default: "'active'"
     accepted_values: [active, closed]
     description: "…"
 "#;
@@ -81,20 +81,19 @@ columns:
   - { name: tags, type: list<varchar>, description: 'LIST has no binding' }
 ";
 
-/// V11 — a lake entity declares nothing the lake will not enforce.
-pub struct LakeEnforcesOnlyNotNull;
+/// V11 — a lake entity declares only features its DDL can honor.
+pub struct LakeSupportedFeatures;
 
-impl EntityRule for LakeEnforcesOnlyNotNull {
+impl EntityRule for LakeSupportedFeatures {
     fn info(&self) -> RuleInfo {
         RuleInfo {
             code: Code("V11"),
-            title: "a DuckLake entity declares no default, reference, `accepted_values`, \
-                    `serial` or index",
-            explain: "DuckLake enforces NOT NULL and nothing else — no defaults, no foreign \
-                      keys, no CHECK constraints, no indexes. Declaring one would generate DDL \
-                      the lake silently ignores, which is worse than an error: the YAML would \
-                      promise a guarantee no layer actually provides, and a reader would be \
-                      entitled to rely on it. Control-plane features belong on \
+            title: "a DuckLake entity declares no reference, `accepted_values`, `serial` or index",
+            explain: "DuckLake supports defaults and NOT NULL, but no foreign keys, CHECK \
+                      constraints or indexes. Declaring an unsupported feature would generate \
+                      DDL the lake silently ignores, which is worse than an error: the YAML \
+                      would promise a guarantee no layer actually provides, and a reader would \
+                      be entitled to rely on it. Those control-plane features belong on \
                       `stores: [postgres]` entities.",
             conforming: V11_GOOD,
             violating: V11_BAD,
@@ -109,9 +108,6 @@ impl EntityRule for LakeEnforcesOnlyNotNull {
         let mut out = Vec::new();
         for column in &entity.columns {
             let mut declared = Vec::new();
-            if column.default.is_some() {
-                declared.push("default");
-            }
             if column.references.is_some() {
                 declared.push("references");
             }
@@ -125,8 +121,8 @@ impl EntityRule for LakeEnforcesOnlyNotNull {
                 out.push(Violation::new(
                     &entity.name,
                     format!(
-                        "column {:?} carries the control-plane feature(s) {} but the entity is \
-                         on the lake, which enforces only NOT NULL",
+                        "column {:?} carries the unsupported lake feature(s) {}; the lake \
+                         supports defaults and NOT NULL only",
                         column.name,
                         declared.join("/")
                     ),

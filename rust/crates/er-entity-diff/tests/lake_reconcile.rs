@@ -109,7 +109,69 @@ fn a_tenant_lake_converges_and_its_ledger_records_it() {
         1
     );
 
-    // ---- phase 5: a retyped column is refused, nothing written -------------
+    // ---- phase 5: NOT NULL + default converges and fills old-code writes ---
+    let mut entities = catalog
+        .for_store(Store::Duckdb)
+        .into_iter()
+        .cloned()
+        .collect::<Vec<_>>();
+    entities
+        .iter_mut()
+        .find(|entity| entity.name == "lake_schema_migration")
+        .unwrap()
+        .columns
+        .push(er_entity_spec::Column {
+            name: "migration_state".to_string(),
+            col_type: er_entity_spec::ColumnType::Varchar,
+            nullable: false,
+            description: "A live additive-migration probe.".to_string(),
+            visibility: er_entity_spec::Visibility::Public,
+            volatile: false,
+            default: Some("'pending'".to_string()),
+            serial: false,
+            references: None,
+            accepted_values: None,
+        });
+    let expanded = er_entity_spec::Catalog::from_entities(entities).unwrap();
+    let before_default_snapshot: i64 = conn
+        .query_row(
+            "SELECT max(snapshot_id) FROM ducklake_snapshots('lake')",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    let fifth = reconcile_lake(&conn, &expanded, "lake_reconcile-test").unwrap();
+    assert_eq!(fifth.applied.len(), 1, "{:?}", fifth.applied);
+    assert_eq!(
+        count(
+            &conn,
+            &format!(
+                "SELECT count(*) FROM lake.main.schema_migrations AT (VERSION => {before_default_snapshot})"
+            )
+        ),
+        rows + 1,
+        "the in-place migration preserves reads at earlier snapshots"
+    );
+    assert_eq!(
+        count(
+            &conn,
+            "SELECT count(*) FROM lake.main.schema_migrations WHERE migration_state = 'pending'"
+        ),
+        rows + 2,
+        "existing rows and the old-code ledger insert both receive the default"
+    );
+    let live =
+        er_entity_diff::read_lake_columns(&conn, &["schema_migrations".to_string()]).unwrap();
+    let added = live["schema_migrations"]
+        .iter()
+        .find(|column| column.name == "migration_state")
+        .unwrap();
+    assert!(!added.nullable, "{added:?}");
+    assert!(added.has_default, "{added:?}");
+    let sixth = reconcile_lake(&conn, &expanded, "lake_reconcile-test").unwrap();
+    assert!(sixth.applied.is_empty(), "{:?}", sixth.applied);
+
+    // ---- phase 6: a retyped column is refused, nothing written -------------
     conn.execute_batch("ALTER TABLE lake.main.ingest_batches ALTER COLUMN new_count TYPE DOUBLE;")
         .unwrap();
     let before = count(&conn, "SELECT count(*) FROM lake.main.schema_migrations");

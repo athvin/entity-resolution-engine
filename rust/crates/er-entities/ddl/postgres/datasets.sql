@@ -19,7 +19,6 @@ CREATE TABLE IF NOT EXISTS public.datasets (
 );
 CREATE INDEX IF NOT EXISTS datasets_org_state ON public.datasets (org_id, state);
 DO $er$
-DECLARE added name;
 BEGIN
   IF NOT EXISTS (
     SELECT 1 FROM pg_constraint c
@@ -28,20 +27,10 @@ BEGIN
       AND cardinality(c.conkey) = 1 AND a.attname = 'org_id'
   ) THEN
     ALTER TABLE public.datasets ADD FOREIGN KEY (org_id) REFERENCES orgs(id) NOT VALID;
-    SELECT c.conname INTO added FROM pg_constraint c
-    JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1]
-    WHERE c.conrelid = 'public.datasets'::regclass AND c.contype = 'f'
-      AND cardinality(c.conkey) = 1 AND a.attname = 'org_id';
-    BEGIN
-      EXECUTE format('ALTER TABLE public.%I VALIDATE CONSTRAINT %I', 'datasets', added);
-    EXCEPTION WHEN check_violation OR foreign_key_violation THEN
-      RAISE WARNING 'constraint % on public.datasets enforces new writes only: existing rows violate it', added;
-    END;
   END IF;
 END
 $er$;
 DO $er$
-DECLARE added name;
 BEGIN
   IF NOT EXISTS (
     SELECT 1 FROM pg_constraint c
@@ -50,20 +39,10 @@ BEGIN
       AND cardinality(c.conkey) = 1 AND a.attname = 'entity_type'
   ) THEN
     ALTER TABLE public.datasets ADD CHECK (entity_type IN ('person', 'account')) NOT VALID;
-    SELECT c.conname INTO added FROM pg_constraint c
-    JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1]
-    WHERE c.conrelid = 'public.datasets'::regclass AND c.contype = 'c'
-      AND cardinality(c.conkey) = 1 AND a.attname = 'entity_type';
-    BEGIN
-      EXECUTE format('ALTER TABLE public.%I VALIDATE CONSTRAINT %I', 'datasets', added);
-    EXCEPTION WHEN check_violation OR foreign_key_violation THEN
-      RAISE WARNING 'constraint % on public.datasets enforces new writes only: existing rows violate it', added;
-    END;
   END IF;
 END
 $er$;
 DO $er$
-DECLARE added name;
 BEGIN
   IF NOT EXISTS (
     SELECT 1 FROM pg_constraint c
@@ -72,15 +51,6 @@ BEGIN
       AND cardinality(c.conkey) = 1 AND a.attname = 'state'
   ) THEN
     ALTER TABLE public.datasets ADD CHECK (state IN ('provisioning', 'active', 'suspended', 'purging')) NOT VALID;
-    SELECT c.conname INTO added FROM pg_constraint c
-    JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1]
-    WHERE c.conrelid = 'public.datasets'::regclass AND c.contype = 'c'
-      AND cardinality(c.conkey) = 1 AND a.attname = 'state';
-    BEGIN
-      EXECUTE format('ALTER TABLE public.%I VALIDATE CONSTRAINT %I', 'datasets', added);
-    EXCEPTION WHEN check_violation OR foreign_key_violation THEN
-      RAISE WARNING 'constraint % on public.datasets enforces new writes only: existing rows violate it', added;
-    END;
   END IF;
 END
 $er$;

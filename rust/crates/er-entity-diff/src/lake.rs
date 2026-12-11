@@ -77,7 +77,8 @@ pub fn read_lake_columns(
 ) -> duckdb::Result<BTreeMap<String, Vec<LiveColumn>>> {
     let wanted: std::collections::BTreeSet<&str> = relations.iter().map(String::as_str).collect();
     let mut stmt = conn.prepare(
-        "SELECT table_name, column_name, data_type, is_nullable \
+        "SELECT table_name, column_name, data_type, is_nullable, \
+                column_default IS NOT NULL AS has_default \
          FROM information_schema.columns \
          WHERE table_catalog = 'lake' AND table_schema = 'main' \
          ORDER BY table_name, ordinal_position",
@@ -88,12 +89,13 @@ pub fn read_lake_columns(
             row.get::<_, String>(1)?,
             row.get::<_, String>(2)?,
             row.get::<_, String>(3)?,
+            row.get::<_, bool>(4)?,
         ))
     })?;
 
     let mut out: BTreeMap<String, Vec<LiveColumn>> = BTreeMap::new();
     for row in rows {
-        let (table, name, data_type, is_nullable) = row?;
+        let (table, name, data_type, is_nullable, has_default) = row?;
         if !wanted.contains(table.as_str()) {
             continue;
         }
@@ -101,6 +103,7 @@ pub fn read_lake_columns(
             name,
             type_name: normalize_lake_type(&data_type),
             nullable: is_nullable == "YES",
+            has_default,
         });
     }
     Ok(out)

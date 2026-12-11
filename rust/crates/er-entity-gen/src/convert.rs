@@ -33,11 +33,14 @@ pub fn to_lake_table_spec(entity: &Entity) -> Result<TableSpec, ConvertError> {
         });
     }
 
-    let columns = entity
+    let mut columns = entity
         .columns
         .iter()
         .map(|c| Column::new(c.name.clone(), c.col_type.ducklake_type(), c.nullable))
         .collect::<Result<Vec<_>, _>>()?;
+    for (rendered, declared) in columns.iter_mut().zip(&entity.columns) {
+        rendered.default.clone_from(&declared.default);
+    }
 
     // The primary key, then — for a migrated entity — the natural key: the
     // registry publishes both, so MERGE identity and the implied-edge ERD keep

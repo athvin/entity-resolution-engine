@@ -30,7 +30,7 @@ static ENTITY_RULES: &[&dyn EntityRule] = &[
     &identity::ForeignKeyNaming,
     &identity::ForeignKeyTargetsId,
     &shape::NaturalKeyIsWellFormed,
-    &store::LakeEnforcesOnlyNotNull,
+    &store::LakeSupportedFeatures,
     &store::WireRequiresRust,
     &store::HistoryIsControlPlaneOnly,
     &tenancy::TenantScopeIsIndexed,

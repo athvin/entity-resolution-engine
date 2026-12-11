@@ -83,11 +83,10 @@ pub fn emit_postgres_ddl(entity: &Entity) -> Result<String, ConvertError> {
     // fresh DDL gives it inline, so a healed store and a fresh one enforced
     // different rules. Every boot replays this: for each constrained column,
     // add the constraint if no constraint of that kind covers exactly that
-    // column. NOT VALID first, so existing rows cannot fail the boot, then a
-    // VALIDATE that is allowed to fail with a warning: a historical violation
-    // leaves the constraint enforcing new writes rather than blocking a deploy.
-    // Postgres auto-names it `<table>_<column>_check` / `_fkey`, exactly as the
-    // inline form does, so the two stores converge by name too. On a store
+    // column. NOT VALID enforces new writes without validating historical rows;
+    // the post-retire contract phase owns the separate VALIDATE step. Postgres
+    // auto-names it `<table>_<column>_check` / `_fkey`, exactly as the inline
+    // form does, so the two stores converge by name too. On a store
     // that does not have the column yet this raises undefined_column, which
     // ensure_schema defers until the reconciler has added it.
     for column in &entity.columns {
@@ -111,7 +110,7 @@ pub fn emit_postgres_ddl(entity: &Entity) -> Result<String, ConvertError> {
         }
         for (kind, clause) in wanted {
             out.push_str(&format!(
-                "DO $er$\nDECLARE added name;\nBEGIN\n  IF NOT EXISTS (\n    SELECT 1 FROM pg_constraint c\n    JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1]\n    WHERE c.conrelid = 'public.{rel}'::regclass AND c.contype = '{kind}'\n      AND cardinality(c.conkey) = 1 AND a.attname = '{col}'\n  ) THEN\n    ALTER TABLE public.{rel} ADD {clause} NOT VALID;\n    SELECT c.conname INTO added FROM pg_constraint c\n    JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1]\n    WHERE c.conrelid = 'public.{rel}'::regclass AND c.contype = '{kind}'\n      AND cardinality(c.conkey) = 1 AND a.attname = '{col}';\n    BEGIN\n      EXECUTE format('ALTER TABLE public.%I VALIDATE CONSTRAINT %I', '{rel}', added);\n    EXCEPTION WHEN check_violation OR foreign_key_violation THEN\n      RAISE WARNING 'constraint % on public.{rel} enforces new writes only: existing rows violate it', added;\n    END;\n  END IF;\nEND\n$er$;\n",
+                "DO $er$\nBEGIN\n  IF NOT EXISTS (\n    SELECT 1 FROM pg_constraint c\n    JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1]\n    WHERE c.conrelid = 'public.{rel}'::regclass AND c.contype = '{kind}'\n      AND cardinality(c.conkey) = 1 AND a.attname = '{col}'\n  ) THEN\n    ALTER TABLE public.{rel} ADD {clause} NOT VALID;\n  END IF;\nEND\n$er$;\n",
                 rel = entity.relation,
                 col = column.name,
             ));
@@ -156,4 +155,26 @@ pub fn emit_history_companion_ddl(entity: &Entity) -> Option<String> {
         ));
     }
     Some(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn restored_constraints_remain_not_valid_for_the_contract_phase() {
+        let entity: Entity = serde_norway::from_str(include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../entities/tag/entity.yaml"
+        )))
+        .unwrap();
+        let ddl = emit_postgres_ddl(&entity).unwrap();
+
+        assert!(ddl.contains("ADD CHECK (kind IN ('user', 'system')) NOT VALID"));
+        assert!(ddl.contains("ADD FOREIGN KEY (org_id) REFERENCES orgs(id) NOT VALID"));
+        assert!(
+            !ddl.contains("VALIDATE CONSTRAINT"),
+            "baseline replay must leave validation to the contract phase"
+        );
+    }
 }

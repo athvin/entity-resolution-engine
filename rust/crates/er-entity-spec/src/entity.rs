@@ -66,7 +66,7 @@ pub struct Column {
     /// comparisons. It is still part of the entity's shape.
     #[serde(default)]
     pub volatile: bool,
-    /// Control-plane only: a SQL default expression.
+    /// A SQL default expression used for existing rows and omitted INSERT columns.
     #[serde(default)]
     pub default: Option<String>,
     /// Control-plane only: render this `bigint` column as `bigserial` (an
