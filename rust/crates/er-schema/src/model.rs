@@ -71,13 +71,14 @@ pub enum SchemaError {
     StageOwnedDdl { relation: String },
 }
 
-/// One column of a relation, in S5 declaration order. `nullable` is the whole
-/// constraint model — `NOT NULL` is the only constraint DuckLake enforces.
+/// One column of a relation, in S5 declaration order. `NOT NULL` is the only
+/// constraint DuckLake enforces; a default supplies values for omitted columns.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Column {
     pub name: String,
     pub r#type: String,
     pub nullable: bool,
+    pub default: Option<String>,
 }
 
 impl Column {
@@ -99,6 +100,7 @@ impl Column {
             name,
             r#type: type_,
             nullable,
+            default: None,
         })
     }
 
@@ -121,8 +123,13 @@ impl Column {
         } else {
             self.r#type.as_str()
         };
+        let default = self
+            .default
+            .as_ref()
+            .map(|expression| format!(" DEFAULT {expression}"))
+            .unwrap_or_default();
         format!(
-            "{} {ddl_type}{}",
+            "{} {ddl_type}{}{default}",
             self.name,
             if self.nullable { "" } else { " NOT NULL" }
         )

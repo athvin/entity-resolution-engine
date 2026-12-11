@@ -136,7 +136,33 @@ async fn the_control_database_converges_and_the_ledger_records_it() {
         .await
         .unwrap();
 
-    // ---- phase 5: a retyped column is refused and nothing is written -------
+    // ---- phase 5: only an ahead NOT NULL column without a default refuses --
+    client
+        .batch_execute(
+            "ALTER TABLE public.orgs ADD COLUMN required_by_newer_release text NOT NULL DEFAULT 'filled'",
+        )
+        .await
+        .unwrap();
+    let fifth = reconcile_postgres(&mut client, &catalog, "pg_reconcile-test")
+        .await
+        .unwrap();
+    assert_eq!(fifth.ahead.len(), 1, "{:?}", fifth.ahead);
+    client
+        .batch_execute(
+            "ALTER TABLE public.orgs ALTER COLUMN required_by_newer_release DROP DEFAULT",
+        )
+        .await
+        .unwrap();
+    let err = reconcile_postgres(&mut client, &catalog, "pg_reconcile-test")
+        .await
+        .unwrap_err();
+    assert!(matches!(err, ReconcileError::Breaking(_)), "{err}");
+    client
+        .batch_execute("ALTER TABLE public.orgs DROP COLUMN required_by_newer_release")
+        .await
+        .unwrap();
+
+    // ---- phase 6: a retyped column is refused and nothing is written -------
     client
         .batch_execute("ALTER TABLE public.jobs ALTER COLUMN priority TYPE integer")
         .await

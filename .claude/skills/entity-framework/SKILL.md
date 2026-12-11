@@ -78,7 +78,8 @@ staleness-only command, whatever its own help text suggests.
 migration files. The catalog is compiled into `er-server`
 (`er_entities::catalog::catalog()`), and `er-entity-diff`'s reconciler compares
 it with a live store's `information_schema`, applies only what is safe (create
-an absent relation, add an absent nullable column), refuses everything else
+an absent relation, add a nullable column or a NOT NULL column with a default),
+refuses everything else
 with `ERR_SCHEMA_BREAKING`, and writes one `applied` row per statement to that
 store's own `schema_migrations` ledger keyed by the catalog hash (a `verified`
 row marks a new catalog version that found the store current). Where it runs:
@@ -89,8 +90,9 @@ org-level job for an org with no datasets yet, with the outcome cached in
 `public.tenant_schema_states`. A "tenant" in these names is an (org, dataset)
 lake position, not an org; see Tenancy below. Stage-materialised lake relations are skipped —
 each run rebuilds them whole. A column the store carries that the catalog does
-not declare is **ahead**: reported, never dropped, never refused (E011 makes
-an old binary safe against it). From the command line, `er-entity diff` and
+not declare is **ahead**: reported and never dropped. It is tolerated only when
+old-code INSERTs can satisfy it; NOT NULL without a default is breaking until
+an operator drops NOT NULL. From the command line, `er-entity diff` and
 `er-entity migrate [--apply]` take `--store postgres --dsn <dsn>` or `--store
 duckdb --lake-catalog <metadata> --lake-data-path <path>`; `--apply` is the
 same reconciler, ledger included. A breaking lake difference means a rebuild
@@ -114,7 +116,8 @@ fetches its missing base.
 `entities/<name>/entity.yaml` (columns default `nullable: true`; give every
 column a `description`), regenerate, then fix whatever stops compiling: any
 `returns: entity` statement must now project the new column too (E003 enforces
-same columns, same order). Lake note: additive only; the lake has no defaults.
+same columns, same order). Lake note: additive only; a NOT NULL addition needs
+a default, which the reconciler backfills before tightening the column.
 
 **Add a new entity (table)** — create `entities/<name>/entity.yaml` with
 `kind/version/name/relation/description/key/generate/columns` (see

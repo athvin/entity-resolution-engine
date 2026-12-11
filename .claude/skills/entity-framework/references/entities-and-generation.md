@@ -43,7 +43,7 @@ Each column:
 | `description` | required | prose |
 | `visibility` | `public` | `internal` omits the column from JSON wire types, component schemas and JSON bindings; storage rows, DDL and Arrow schemas retain it. V19 requires internal secret-shaped columns and public key/natural-key columns |
 | `serial` | false | database-supplied value (Postgres bigserial); E004 treats it as defaulted |
-| `default` | none | control-plane SQL default expression |
+| `default` | none | SQL default expression for existing rows and omitted INSERT columns; supported on both stores |
 | `volatile` | false | excluded from determinism comparisons (e.g. `assembled_at`) — still part of the shape and the wire |
 | `accepted_values` | none | closed value set; rendered as a CHECK constraint, Rust and TypeScript deserialization validators, TypeScript literal unions, and an OpenAPI enum; E010 enforces it on SQL literals |
 | `references` | none | control-plane foreign key `{ relation, column }`; drives FK-ordered boot DDL |

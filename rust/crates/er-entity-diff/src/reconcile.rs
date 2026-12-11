@@ -5,7 +5,7 @@
 //! is the actual state, and the plan is computed at every apply point (control
 //! plane boot, every lake job, tenant provisioning, the deploy's tenant sweep).
 //! What makes it safe is what the plan refuses to contain — only `CREATE TABLE`
-//! for an absent relation and `ADD COLUMN` for an absent nullable column are ever
+//! for an absent relation and an additive column with any required default is
 //! applied; a drop, a retype, a tightened constraint is `ERR_SCHEMA_BREAKING`
 //! and stops the caller. What makes it auditable is the ledger: every applied
 //! statement is a row in the store's own `schema_migrations`, keyed by the

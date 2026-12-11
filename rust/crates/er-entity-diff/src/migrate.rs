@@ -1,8 +1,8 @@
-//! The migration-plan writer. A safe difference (a new table, a new nullable
-//! column) becomes a statement the plan applies; a breaking one (a drop, a
-//! retype, a loosened key) is refused — the operator writes that migration by
-//! hand and the differ verifies the result. `migrate plan` auto-generates safe
-//! operations only.
+//! The migration-plan writer. A safe difference (a new table, or a new column
+//! whose required values have defaults) becomes a statement the plan applies; a
+//! breaking one (a drop, a retype, a loosened key) is refused — the operator
+//! writes that migration by hand and the differ verifies the result. `migrate
+//! plan` auto-generates safe operations only.
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -83,19 +83,37 @@ fn topo_order<'a>(entities: &[&'a Entity]) -> Vec<&'a Entity> {
     ordered
 }
 
-/// An addable column's `ADD COLUMN` fragment for the given store — nullable
-/// columns always qualify, a NOT NULL column only with a declared default (see
-/// `missing_column_is_additive`), and the fragment must then carry both
-/// clauses: without `NOT NULL` the store drifts from the catalog, without
-/// `DEFAULT` the old release's column-named INSERTs (E011) start failing
-/// underneath the deploy.
+/// An addable column's migration for the given store — nullable columns always
+/// qualify, a NOT NULL column only with a declared default (see
+/// `missing_column_is_additive`). The plan must carry both clauses: without
+/// `NOT NULL` the store drifts from the catalog, without `DEFAULT` the old
+/// release's column-named INSERTs (E011) start failing underneath the deploy.
+/// DuckLake takes separate steps because it rejects constraints in ADD COLUMN.
 fn add_column_sql(store: Store, relation: &str, column: &Column) -> String {
     match store {
-        Store::Duckdb => format!(
-            "ALTER TABLE lake.main.{relation} ADD COLUMN {} {};",
-            column.name,
-            column.col_type.ducklake_type()
-        ),
+        Store::Duckdb => {
+            let mut sql = format!(
+                "ALTER TABLE lake.main.{relation} ADD COLUMN {} {};",
+                column.name,
+                column.col_type.ducklake_type()
+            );
+            if let Some(default) = &column.default {
+                let _ = write!(
+                    sql,
+                    " UPDATE lake.main.{relation} SET {} = {default} WHERE {} IS NULL; \
+                     ALTER TABLE lake.main.{relation} ALTER COLUMN {} SET DEFAULT {default};",
+                    column.name, column.name, column.name
+                );
+            }
+            if !column.nullable {
+                let _ = write!(
+                    sql,
+                    " ALTER TABLE lake.main.{relation} ALTER COLUMN {} SET NOT NULL;",
+                    column.name
+                );
+            }
+            sql
+        }
         Store::Postgres => {
             let mut sql = format!(
                 "ALTER TABLE public.{relation} ADD COLUMN {} {}",
@@ -275,6 +293,7 @@ mod tests {
             name: n.to_string(),
             type_name: t.to_string(),
             nullable: nl,
+            has_default: false,
         })
         .collect();
         let mut live = BTreeMap::new();
@@ -355,6 +374,7 @@ mod tests {
                 name: c.name.clone(),
                 type_name: c.col_type.postgres_type().to_string(),
                 nullable: c.nullable,
+                has_default: c.default.is_some() || c.serial,
             })
             .collect()
     }
@@ -415,5 +435,53 @@ mod tests {
 
         let plan = plan_migration(&catalog, Store::Postgres, &live);
         assert!(plan.is_empty(), "{plan:?}");
+    }
+
+    #[test]
+    fn a_lake_not_null_default_add_backfills_before_tightening() {
+        let mut entity: Entity = serde_norway::from_str(include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../entities/lake_schema_migration/entity.yaml"
+        )))
+        .unwrap();
+        let live_cols = entity
+            .columns
+            .iter()
+            .map(|column| LiveColumn {
+                name: column.name.clone(),
+                type_name: column.col_type.ducklake_type().to_string(),
+                nullable: column.nullable,
+                has_default: column.default.is_some(),
+            })
+            .collect::<Vec<_>>();
+        entity.columns.push(Column {
+            name: "migration_state".to_string(),
+            col_type: er_entity_spec::ColumnType::Varchar,
+            nullable: false,
+            description: "A migration probe.".to_string(),
+            visibility: er_entity_spec::Visibility::Public,
+            volatile: false,
+            default: Some("'pending'".to_string()),
+            serial: false,
+            references: None,
+            accepted_values: None,
+        });
+        let catalog = Catalog::from_entities(vec![entity]).unwrap();
+        let live = BTreeMap::from([("schema_migrations".to_string(), live_cols)]);
+
+        let plan = plan_migration(&catalog, Store::Duckdb, &live);
+        assert!(plan.breaking.is_empty(), "{:?}", plan.breaking);
+        assert_eq!(plan.statements.len(), 1, "{:?}", plan.statements);
+        let sql = &plan.statements[0].sql;
+        let add = sql.find("ADD COLUMN migration_state VARCHAR;").unwrap();
+        let backfill = sql
+            .find("UPDATE lake.main.schema_migrations SET migration_state = 'pending'")
+            .unwrap();
+        let default = sql.find("SET DEFAULT 'pending';").unwrap();
+        let not_null = sql.find("SET NOT NULL;").unwrap();
+        assert!(
+            add < backfill && backfill < default && default < not_null,
+            "{sql}"
+        );
     }
 }

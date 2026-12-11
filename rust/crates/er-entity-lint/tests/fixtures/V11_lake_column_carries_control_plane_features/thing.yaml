@@ -16,7 +16,6 @@ columns:
   - name: record_key
     type: varchar
     nullable: false
-    default: "'x'"
     accepted_values: [x, y]
     description: "The natural identity."
   - name: created_at

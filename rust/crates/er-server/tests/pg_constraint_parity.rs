@@ -32,7 +32,18 @@ async fn constraints(client: &tokio_postgres::Client) -> Vec<(String, String, St
         .await
         .unwrap()
         .iter()
-        .map(|r| (r.get(0), r.get(1), r.get(2), r.get(3)))
+        .map(|r| {
+            let definition: String = r.get(3);
+            (
+                r.get(0),
+                r.get(1),
+                r.get(2),
+                definition
+                    .strip_suffix(" NOT VALID")
+                    .unwrap_or(&definition)
+                    .to_string(),
+            )
+        })
         .collect()
 }
 
@@ -70,7 +81,22 @@ async fn a_healed_store_carries_the_fresh_stores_check_and_fk_constraints() {
     let healed = constraints(&client).await;
     assert_eq!(
         healed, fresh,
-        "a boot restores exactly the fresh store's CHECK and FK constraints, by name and definition"
+        "a boot restores the fresh store's CHECK and FK enforcement definitions"
+    );
+    let unvalidated: i64 = client
+        .query_one(
+            "SELECT count(*) FROM pg_constraint c JOIN pg_class t ON t.oid = c.conrelid \
+             WHERE c.connamespace = 'public'::regnamespace AND c.contype IN ('c', 'f') \
+               AND t.relname NOT LIKE '%\\_history' AND NOT c.convalidated",
+            &[],
+        )
+        .await
+        .unwrap()
+        .get(0);
+    assert_eq!(
+        unvalidated,
+        healed.len() as i64,
+        "every restored constraint stays NOT VALID until the contract phase"
     );
 
     // And a historical row that violates a constraint does not fail the boot:
