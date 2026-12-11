@@ -1,8 +1,9 @@
 kind: statement
 operation: read
-description: "The queue view, newest first, optionally filtered by org and/or state (the operator console)."
+description: "The queue view, newest first, with optional org, dataset and state filters applied before the limit."
 params:
   - { name: org_id, type: varchar, nullable: true }
+  - { name: dataset_id, type: varchar, nullable: true }
   - { name: state, type: varchar, nullable: true }
   - { name: limit, type: bigint }
 returns: entity

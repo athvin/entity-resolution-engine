@@ -72,7 +72,7 @@ fn crm_csv(prefix: &str, n: usize) -> String {
 }
 
 async fn queued_ingest_runs(client: &tokio_postgres::Client, org_id: &str) -> usize {
-    er_entities::job::read::list(client, Some(org_id), Some("queued"), 200)
+    er_entities::job::read::list(client, Some(org_id), None, Some("queued"), 200)
         .await
         .unwrap()
         .into_iter()

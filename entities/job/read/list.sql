@@ -31,6 +31,7 @@ FROM public.jobs
 -- `$x IS NULL` use alone is ambiguous to its planner; DuckDB infers it, Postgres
 -- does not). Casts are planned by DataFusion unchanged.
 WHERE ($org_id::text IS NULL OR org_id = $org_id)
+  AND ($dataset_id::text IS NULL OR dataset_id = $dataset_id)
   AND ($state::text IS NULL OR state = $state)
 ORDER BY id DESC
 LIMIT $limit

@@ -305,6 +305,32 @@ pub async fn enqueue(
     params: Option<&serde_json::Value>,
     provenance: Provenance<'_>,
 ) -> Result<Job, PgError> {
+    enqueue_with_outcome(
+        client,
+        org_id,
+        dataset_id,
+        kind,
+        priority,
+        idempotency_key,
+        params,
+        provenance,
+    )
+    .await
+    .map(|(job, _)| job)
+}
+
+/// Return the stored job and whether this command inserted it.
+#[allow(clippy::too_many_arguments)] // mirrors the statement's parameter list
+pub(crate) async fn enqueue_with_outcome(
+    client: &impl tokio_postgres::GenericClient,
+    org_id: &str,
+    dataset_id: Option<&str>,
+    kind: &str,
+    priority: i64,
+    idempotency_key: Option<&str>,
+    params: Option<&serde_json::Value>,
+    provenance: Provenance<'_>,
+) -> Result<(Job, bool), PgError> {
     let job_id = er_ids::new_v7();
     // The statement is an idempotent upsert: a repeat idempotency key returns the
     // original row via a no-op ON CONFLICT DO UPDATE, so exactly one row comes back.
@@ -321,10 +347,12 @@ pub async fn enqueue(
         provenance.trace_context,
     )
     .await?;
-    Ok(jobs
+    let job = jobs
         .into_iter()
         .next()
-        .expect("enqueue RETURNING yields exactly one row"))
+        .expect("enqueue RETURNING yields exactly one row");
+    let inserted = job.id == job_id;
+    Ok((job, inserted))
 }
 
 /// Queue a job that may not be claimed for `delay_seconds` (#544's purge
@@ -590,7 +618,7 @@ pub async fn list_jobs_all(
     state: Option<&str>,
     limit: i64,
 ) -> Result<Vec<Job>, PgError> {
-    er_entities::job::read::list(client, org_id, state, limit.clamp(1, 200)).await
+    er_entities::job::read::list(client, org_id, None, state, limit.clamp(1, 200)).await
 }
 
 /// Merge DuckDB resource knobs into an org's `env` (`queue.py` `merge_org_env`):
@@ -695,7 +723,7 @@ pub async fn list_jobs(
     org_id: &str,
 ) -> Result<Vec<Job>, PgError> {
     // Newest first, all of the org's jobs (no page cap on the per-org view).
-    er_entities::job::read::list(client, Some(org_id), None, i64::MAX).await
+    er_entities::job::read::list(client, Some(org_id), None, None, i64::MAX).await
 }
 
 /// SHA-256 hex of `secret` — the exact at-rest key representation (`auth.py`

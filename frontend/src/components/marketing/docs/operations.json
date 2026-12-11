@@ -1597,7 +1597,13 @@
       "properties": {
         "kind": { "type": "string" },
         "priority": { "type": "integer" },
-        "segment": { "type": "string" }
+        "segment": { "type": "string" },
+        "params": {
+          "type": "object",
+          "properties": { "skip_ingest": { "type": "boolean" }, "segment": { "type": "string" } },
+          "required": [],
+          "additionalProperties": false
+        }
       },
       "required": ["kind"],
       "additionalProperties": false

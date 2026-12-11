@@ -807,10 +807,11 @@ LIMIT 1
         ::er_span::check(&__span, decoded)
     }
 
-    /// The queue view, newest first, optionally filtered by org and/or state (the operator console).
+    /// The queue view, newest first, with optional org, dataset and state filters applied before the limit.
     pub async fn list(
         client: &impl ::tokio_postgres::GenericClient,
         org_id: Option<&str>,
+        dataset_id: Option<&str>,
         state: Option<&str>,
         limit: i64,
     ) -> ::std::result::Result<Vec<super::Job>, ::tokio_postgres::Error> {
@@ -847,9 +848,10 @@ FROM public.jobs
 -- `$x IS NULL` use alone is ambiguous to its planner; DuckDB infers it, Postgres
 -- does not). Casts are planned by DataFusion unchanged.
 WHERE ($1::text IS NULL OR org_id = $1)
-  AND ($2::text IS NULL OR state = $2)
+  AND ($2::text IS NULL OR dataset_id = $2)
+  AND ($3::text IS NULL OR state = $3)
 ORDER BY id DESC
-LIMIT $3
+LIMIT $4
 ";
         let __span = ::er_span::sql_span(
             ::er_span::Store::Control,
@@ -859,8 +861,11 @@ LIMIT $3
             "jobs",
             SQL,
         );
-        let __result =
-            ::er_span::instrument(&__span, client.query(SQL, &[&org_id, &state, &limit])).await;
+        let __result = ::er_span::instrument(
+            &__span,
+            client.query(SQL, &[&org_id, &dataset_id, &state, &limit]),
+        )
+        .await;
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
