@@ -537,7 +537,7 @@ resource "aws_lb_listener_rule" "browser_assets" {
   }
   condition {
     path_pattern {
-      values = ["/app-assets/assets/*"]
+      values = ["/app-assets/assets/*", "/app-assets/marketing/*"]
     }
   }
   condition {

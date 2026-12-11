@@ -199,3 +199,84 @@ run "workspace_browser_routes" {
     error_message = "Only the exact public pricing estimate path is forwarded by this rule."
   }
 }
+
+run "public_marketing_routes" {
+  command = plan
+  plan_options {
+    target = [aws_lb_listener_rule.browser_marketing]
+  }
+
+  assert {
+    condition = alltrue([
+      for rule in aws_lb_listener_rule.browser_marketing :
+      one(rule.action).target_group_arn == aws_lb_target_group.browser.arn &&
+      toset(flatten([for c in rule.condition : [for h in c.host_header : h.values]])) == toset([var.edge_domain]) &&
+      toset(flatten([for c in rule.condition : [for m in c.http_request_method : m.values]])) == toset(["GET", "HEAD"])
+    ])
+    error_message = "The public pages accept canonical GET and HEAD requests on the website hostname."
+  }
+
+  assert {
+    condition = alltrue([
+      for path, accepted in {
+        "/"                                     = true
+        "/pricing"                              = true
+        "/docs"                                 = true
+        "/how-it-works"                         = true
+        "/solutions/roles/it-and-security"      = true
+        "/solutions/industries/manufacturing"   = true
+        "/resources/matching-rules-explained"   = true
+        "/blog/estimating-what-duplicates-cost" = true
+        "/features/review"                      = true
+        "/brand/dupezero-logo-on-dark.svg"      = true
+        "/opengraph-image.png"                  = true
+        "/docs/api"                             = false
+        "/legal/cookies"                        = false
+        "/pricing/"                             = false
+        "/pricing/team"                         = false
+        "/login"                                = false
+        "/app"                                  = false
+        "/example/orders/sources"               = false
+        "/api/contact"                          = false
+        "/api/openapi"                          = false
+        "/v1/orgs/example/usage"                = false
+        "/solutions/industries/custom-industry" = false
+        } : length(flatten([
+          for rule in aws_lb_listener_rule.browser_marketing : [
+            for pattern in flatten([for c in rule.condition : [for p in c.path_pattern : p.regex_values]]) : pattern
+            if can(regex(pattern, path))
+          ]
+      ])) == (accepted ? 1 : 0)
+    ])
+    error_message = "Marketing rules select only public documents and art without taking over signed paths or established API routes."
+  }
+}
+
+run "public_marketing_rollback_keeps_immutable_assets" {
+  command = plan
+  plan_options {
+    target = [aws_lb_listener_rule.browser_marketing, aws_lb_listener_rule.browser_assets]
+  }
+  variables {
+    rust_marketing_pages = false
+  }
+
+  assert {
+    condition     = length(aws_lb_listener_rule.browser_marketing) == 0
+    error_message = "Turning off marketing page routing returns the pages to the default website target."
+  }
+
+  assert {
+    condition = toset(flatten([
+      for c in aws_lb_listener_rule.browser_assets.condition : [
+        for pattern in c.path_pattern : pattern.values
+      ]
+      ])) == toset(["/app-assets/assets/*", "/app-assets/marketing/*"]) && {
+      for group in one(one(aws_lb_listener_rule.browser_assets.action).forward).target_group : group.arn => group.weight
+      } == {
+      (aws_lb_target_group.browser.arn) = 100
+      (aws_lb_target_group.web.arn)     = 0
+    }
+    error_message = "The existing dashboard and both marketing releases keep their immutable asset URLs on rollback."
+  }
+}
