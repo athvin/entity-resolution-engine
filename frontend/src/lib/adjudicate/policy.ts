@@ -50,7 +50,7 @@ export async function policyRecommendations(
   for (const id of reviewIds) searchParams.append("review_id", id);
   let page: { items: AiJudgement[] };
   try {
-    page = await forward<{ items: AiJudgement[] }>(
+    page = await forward(
       access,
       `/v1/orgs/${access.org}/datasets/${access.dataset}/ai-adjudications`,
       { searchParams },
@@ -73,4 +73,13 @@ export async function policyRecommendations(
     };
   }
   return out;
+}
+
+declare module "@/lib/api/contract" {
+  interface BffResponseOverrides {
+    policy_judgements: [
+      `/v1/orgs/${string}/datasets/${string}/ai-adjudications`,
+      { items: AiJudgement[] },
+    ];
+  }
 }

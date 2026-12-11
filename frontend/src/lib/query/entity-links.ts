@@ -33,9 +33,7 @@ export function useEntityLinks(org: string, ds: string, entityId: string) {
   return useQuery({
     queryKey: [...queryKeys.org(org), "entity-links", entityId],
     queryFn: () =>
-      bffFetch<{ items: EntityLink[] }>(
-        `/api/orgs/${org}/datasets/${ds}/entities/${encodeURIComponent(entityId)}/links`,
-      ),
+      bffFetch(`/api/orgs/${org}/datasets/${ds}/entities/${encodeURIComponent(entityId)}/links`),
     enabled: entityId !== "",
   });
 }
@@ -51,7 +49,7 @@ export function useCreateEntityLink(org: string, ds: string, entityId: string) {
   const client = useQueryClient();
   return useMutation({
     mutationFn: (input: CreateLinkInput) =>
-      bffFetch<EntityLink>(`/api/orgs/${org}/datasets/${ds}/entity-links`, {
+      bffFetch(`/api/orgs/${org}/datasets/${ds}/entity-links`, {
         method: "POST",
         body: JSON.stringify(input),
       }),
@@ -70,12 +68,9 @@ export function useDeleteEntityLink(org: string, ds: string, entityId: string) {
       // `{deleted}`, not void: the route answers with a JSON body like every
       // other DELETE here, and a bare 204 is what made the BFF's `forward`
       // throw "Unexpected end of JSON input".
-      bffFetch<{ deleted: string }>(
-        `/api/orgs/${org}/datasets/${ds}/entity-links/${encodeURIComponent(linkId)}`,
-        {
-          method: "DELETE",
-        },
-      ),
+      bffFetch(`/api/orgs/${org}/datasets/${ds}/entity-links/${encodeURIComponent(linkId)}`, {
+        method: "DELETE",
+      }),
     onSuccess: () => {
       void client.invalidateQueries({
         queryKey: [...queryKeys.org(org), "entity-links", entityId],
@@ -105,4 +100,18 @@ export function counterpart(link: EntityLink, entityId: string): string {
  */
 export function isParent(link: EntityLink, entityId: string): boolean {
   return link.parent_entity_id === entityId;
+}
+
+declare module "@/lib/api/contract" {
+  interface BffResponseOverrides {
+    r_305bde4768bac04d: [
+      `/api/orgs/${string}/datasets/${string}/entities/${string}/links`,
+      { items: EntityLink[] },
+    ];
+    r_fe1adda6771d819f: [`post /api/orgs/${string}/datasets/${string}/entity-links`, EntityLink];
+    r_55530de0d73b3b4c: [
+      `delete /api/orgs/${string}/datasets/${string}/entity-links/${string}`,
+      { deleted: string },
+    ];
+  }
 }

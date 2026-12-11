@@ -120,8 +120,7 @@ export function labelPayloadFor(item: LabelCandidate, verdict: Verdict): LabelIn
 export function useLabelingQueue(org: string, ds: string) {
   return useQuery({
     queryKey: queryKeys.labelingQueue(org, ds),
-    queryFn: () =>
-      bffFetch<LabelingQueue>(`/api/orgs/${org}/datasets/${ds}/labeling/next?limit=25`),
+    queryFn: () => bffFetch(`/api/orgs/${org}/datasets/${ds}/labeling/next?limit=25`),
   });
 }
 
@@ -129,7 +128,7 @@ export function useLabelingQueue(org: string, ds: string) {
 export function useLabels(org: string, ds: string) {
   return useQuery({
     queryKey: queryKeys.labels(org, ds),
-    queryFn: () => bffFetch<PairLabel[]>(`/api/orgs/${org}/datasets/${ds}/labels?limit=50`),
+    queryFn: () => bffFetch(`/api/orgs/${org}/datasets/${ds}/labels?limit=50`),
   });
 }
 
@@ -144,7 +143,7 @@ export function useRecordLabel(org: string, ds: string) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (body: LabelInput) =>
-      bffFetch<PairLabel>(`/api/orgs/${org}/datasets/${ds}/labels`, {
+      bffFetch(`/api/orgs/${org}/datasets/${ds}/labels`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify(body),
@@ -154,4 +153,12 @@ export function useRecordLabel(org: string, ds: string) {
       void queryClient.invalidateQueries({ queryKey: queryKeys.labels(org, ds) });
     },
   });
+}
+
+declare module "@/lib/api/contract" {
+  interface BffResponseOverrides {
+    r_be4738e6afa29d9a: [`/api/orgs/${string}/datasets/${string}/labeling/next`, LabelingQueue];
+    r_c8ff908424246b92: [`/api/orgs/${string}/datasets/${string}/labels`, PairLabel[]];
+    r_26e524917f6522f0: [`post /api/orgs/${string}/datasets/${string}/labels`, PairLabel];
+  }
 }

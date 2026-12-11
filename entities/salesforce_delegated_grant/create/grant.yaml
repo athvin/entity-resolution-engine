@@ -14,3 +14,5 @@ params:
   - { name: allow_automatic, type: boolean }
   - { name: authorized_by, type: varchar }
 returns: none
+
+scope: {org: org_id}

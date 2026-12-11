@@ -52,10 +52,19 @@ export function useTransformPreview(
     placeholderData: keepPreviousData,
     retry: false,
     queryFn: () =>
-      bffFetch<TransformPreview>(`/api/orgs/${org}/datasets/${ds}/transforms/preview`, {
+      bffFetch(`/api/orgs/${org}/datasets/${ds}/transforms/preview`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ ...input, sample }),
       }),
   });
+}
+
+declare module "@/lib/api/contract" {
+  interface BffResponseOverrides {
+    r_96c87c125a30e583: [
+      `post /api/orgs/${string}/datasets/${string}/transforms/preview`,
+      TransformPreview,
+    ];
+  }
 }

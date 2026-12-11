@@ -26,6 +26,8 @@ UPDATE and a MERGE; `delete` holds DELETE.
 | `pin` | default `snapshot` | `live` opts a lake read out of the snapshot pin; requires `pin_reason`; rejected anywhere but a lake read |
 | `pin_reason` | with `pin: live` | the written justification; forbidden otherwise |
 | `reads` | default `[]` | entity NAMES (not relations) this statement reads beyond its own — enforced by E009, consumed by the differ's impact report |
+| `scope` | control only | `internal` with `scope_reason`, or `{ org: <param> }`, `{ dataset: <param> }`, or `{ org: <param>, dataset: <param> }`; E016 proves the declared non-null varchar parameters constrain the statement |
+| `scope_reason` | internal only | why the statement legitimately crosses tenant boundaries; forbidden for org/dataset scopes |
 
 Types are the closed eight-type vocabulary: `varchar`, `bigint`, `double`,
 `boolean`, `date`, `timestamp`, `json`, `list<varchar>`. A ninth type is a
@@ -104,6 +106,7 @@ Cross-entity read — `entities/assertion/create/from_review.yaml` declares
 | E012 | the SQL's verb matches its folder | move the file or change the statement |
 | E014 | an UPDATE, MERGE matched-update arm or `ON CONFLICT DO UPDATE` assigns `updated_at` | add `updated_at = $updated_at` (lake, run-logical) or `updated_at = now()` (control) to the SET list |
 | E015 | a MERGE's ON clause matches on exactly the declared `natural_key` (or `[id]` when none) | declare the natural key on the entity, or fix the ON clause to match it |
+| E016 | every control statement has a real scope; org/dataset parameters are non-null varchars used in equality predicates or corresponding INSERT columns (including INSERT..SELECT); lake statements reject control scopes | declare the smallest valid scope and bind it, or use `scope: internal` with a specific `scope_reason` |
 
 The design doc documents further codes that are **deliberately not implemented**
 and never fire. Which ones is a set difference the sql-analysis skill generates
@@ -111,8 +114,9 @@ from `analyze.rs`, so read its diagnostics reference rather than a list here —
 and never claim an unimplemented rule in a review.
 
 Partial-mode statements get no plan, so E003's type proof is replaced by the
-oracle: `er-sql-check/tests/oracle.rs` DESCRIBEs every lake read against a real
-DuckDB built from the generated DDL.
+oracle: `er-sql-check/tests/oracle.rs` reads the generated statement manifest,
+DESCRIBEs every lake read against a real DuckDB built from the generated DDL,
+and executes each lake write before rolling it back.
 
 ## SQL idioms that plan and bind
 

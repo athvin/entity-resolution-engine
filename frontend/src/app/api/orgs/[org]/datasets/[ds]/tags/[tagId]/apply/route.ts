@@ -21,16 +21,12 @@ export async function POST(
     if (!parsed.ok) {
       throw new BffFailure(422, "validation", "subject_type of entity or review, and a subject_id");
     }
-    await forward<unknown>(
-      access,
-      datasetPath(access, `/tags/${encodeURIComponent(tagId)}/apply`),
-      {
-        method: "POST",
-        // `role` defaults to viewer AND selects the stored key.
-        role: "steward",
-        body: parsed.value,
-      },
-    );
+    await forward(access, datasetPath(access, `/tags/${encodeURIComponent(tagId)}/apply`), {
+      method: "POST",
+      // `role` defaults to viewer AND selects the stored key.
+      role: "steward",
+      body: parsed.value,
+    });
     return NextResponse.json({ applied: true });
   });
 }

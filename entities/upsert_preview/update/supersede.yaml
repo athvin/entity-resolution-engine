@@ -10,3 +10,5 @@ params:
   - { name: object, type: varchar }
   - { name: fingerprint, type: varchar }
 returns: entity
+
+scope: {org: org_id, dataset: dataset_id}

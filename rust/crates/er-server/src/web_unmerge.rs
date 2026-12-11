@@ -55,6 +55,7 @@ pub(super) async fn steward(
     Ok(principal)
 }
 
+/// Steward: preview an entity split.
 async fn preview(
     State(state): State<AppState>,
     Path((org, ds, entity_id)): Path<(String, String, String)>,
@@ -69,6 +70,7 @@ async fn preview(
     Ok(Json(plan.preview))
 }
 
+/// Steward: confirm an entity split preview.
 async fn confirm(
     State(state): State<AppState>,
     Path((org, ds, entity_id)): Path<(String, String, String)>,

@@ -5,3 +5,6 @@ description: "Unresolved attempts whose owning launch can no longer submit SQL (
 params: []
 reads: [task_instance]
 returns: entity
+
+scope: internal
+scope_reason: "Internal dispatcher operation; the queue claim and job context establish authorization."

@@ -11,3 +11,5 @@ params:
   - { name: updated_by, type: varchar }
   - { name: updated_at, type: timestamp }
 returns: none
+
+scope: {org: org_id}

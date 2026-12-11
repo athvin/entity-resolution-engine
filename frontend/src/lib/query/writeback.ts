@@ -3,6 +3,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { bffFetch } from "@/lib/api/client";
+import type { HttpMethod, UpstreamResponse } from "@/lib/api/contract";
 import { queryKeys } from "./keys";
 
 /** One merge preview as the list shows it (#993/#997). */
@@ -82,7 +83,7 @@ export interface AutoApprovalRule {
   created_at: string;
 }
 
-const base = (org: string, ds: string) => `/api/orgs/${org}/datasets/${ds}`;
+const base = (org: string, ds: string) => `/api/orgs/${org}/datasets/${ds}` as const;
 const root = (org: string, ds: string) => [...queryKeys.ds(org, ds), "writeback"] as const;
 
 export function useMergePreviews(org: string, ds: string, status: string) {
@@ -91,7 +92,7 @@ export function useMergePreviews(org: string, ds: string, status: string) {
     queryFn: () => {
       const params = new URLSearchParams({ limit: "100" });
       if (status) params.set("status", status);
-      return bffFetch<MergePreviewPage>(`${base(org, ds)}/merge-previews?${params.toString()}`);
+      return bffFetch(`${base(org, ds)}/merge-previews?${params.toString()}`);
     },
   });
 }
@@ -99,10 +100,7 @@ export function useMergePreviews(org: string, ds: string, status: string) {
 export function useMergePreview(org: string, ds: string, id: string | null) {
   return useQuery({
     queryKey: [...root(org, ds), "preview", id],
-    queryFn: () =>
-      bffFetch<MergePreviewDetail>(
-        `${base(org, ds)}/merge-previews/${encodeURIComponent(id ?? "")}`,
-      ),
+    queryFn: () => bffFetch(`${base(org, ds)}/merge-previews/${encodeURIComponent(id ?? "")}`),
     enabled: id !== null,
   });
 }
@@ -111,9 +109,7 @@ export function useRestore(org: string, ds: string, id: string | null, enabled: 
   return useQuery({
     queryKey: [...root(org, ds), "restore", id],
     queryFn: () =>
-      bffFetch<RestoreView>(
-        `${base(org, ds)}/merge-previews/${encodeURIComponent(id ?? "")}/restore`,
-      ),
+      bffFetch(`${base(org, ds)}/merge-previews/${encodeURIComponent(id ?? "")}/restore`),
     enabled: enabled && id !== null,
     retry: false,
   });
@@ -122,13 +118,16 @@ export function useRestore(org: string, ds: string, id: string | null, enabled: 
 export function useAutoApproval(org: string, ds: string) {
   return useQuery({
     queryKey: [...root(org, ds), "auto-approval"],
-    queryFn: () =>
-      bffFetch<{ items: AutoApprovalRule[] }>(`${base(org, ds)}/writeback/auto-approval`),
+    queryFn: () => bffFetch(`${base(org, ds)}/writeback/auto-approval`),
   });
 }
 
-function post<T>(url: string, body?: unknown, method = "POST"): Promise<T> {
-  return bffFetch<T>(url, {
+function post<P extends string, M extends HttpMethod = "POST">(
+  url: P,
+  body?: unknown,
+  method: M = "POST" as M,
+): Promise<UpstreamResponse<P, Lowercase<M>>> {
+  return bffFetch<P, M>(url, {
     method,
     headers: { "content-type": "application/json" },
     body: body === undefined ? null : JSON.stringify(body),
@@ -150,25 +149,21 @@ export function useDecideBatch(org: string, ds: string) {
     org,
     ds,
     (vars: { decision: "approve" | "reject"; items: { id: string; fingerprint: string }[] }) =>
-      post<BatchResult>(`${base(org, ds)}/merge-previews/decide`, vars),
+      post(`${base(org, ds)}/merge-previews/decide`, vars),
   );
 }
 
 export function useGeneratePreviews(org: string, ds: string) {
-  return useWritebackMutation(org, ds, () =>
-    post<{ job_id: string; state: string }>(`${base(org, ds)}/merge-previews/generate`),
-  );
+  return useWritebackMutation(org, ds, () => post(`${base(org, ds)}/merge-previews/generate`));
 }
 
 export function useApplyApproved(org: string, ds: string) {
-  return useWritebackMutation(org, ds, () =>
-    post<{ job_id: string; state: string }>(`${base(org, ds)}/merge-previews/apply`),
-  );
+  return useWritebackMutation(org, ds, () => post(`${base(org, ds)}/merge-previews/apply`));
 }
 
 export function useRequestRestore(org: string, ds: string) {
   return useWritebackMutation(org, ds, (id: string) =>
-    post<RestoreView>(`${base(org, ds)}/merge-previews/${encodeURIComponent(id)}/restore`),
+    post(`${base(org, ds)}/merge-previews/${encodeURIComponent(id)}/restore`),
   );
 }
 
@@ -177,7 +172,7 @@ export function useSetAutoApproval(org: string, ds: string) {
     org,
     ds,
     (rule: Omit<AutoApprovalRule, "id" | "created_by" | "created_at">) =>
-      post<AutoApprovalRule>(`${base(org, ds)}/writeback/auto-approval`, rule, "PUT"),
+      post(`${base(org, ds)}/writeback/auto-approval`, rule, "PUT"),
   );
 }
 
@@ -205,10 +200,7 @@ export interface UpsertPreview {
 export function useUpsertPreviews(org: string, ds: string) {
   return useQuery({
     queryKey: [...root(org, ds), "upserts"],
-    queryFn: () =>
-      bffFetch<{ items: UpsertPreview[]; next_cursor: string | null }>(
-        `${base(org, ds)}/upsert-previews?limit=100`,
-      ),
+    queryFn: () => bffFetch(`${base(org, ds)}/upsert-previews?limit=100`),
   });
 }
 
@@ -217,14 +209,12 @@ export function useDecideUpserts(org: string, ds: string) {
     org,
     ds,
     (vars: { decision: "approve" | "reject"; items: { id: string; fingerprint: string }[] }) =>
-      post<BatchResult>(`${base(org, ds)}/upsert-previews/decide`, vars),
+      post(`${base(org, ds)}/upsert-previews/decide`, vars),
   );
 }
 
 export function useApplyUpserts(org: string, ds: string) {
-  return useWritebackMutation(org, ds, () =>
-    post<{ job_id: string; state: string }>(`${base(org, ds)}/upsert-previews/apply`),
-  );
+  return useWritebackMutation(org, ds, () => post(`${base(org, ds)}/upsert-previews/apply`));
 }
 
 /** A proposed Lead → Contact conversion (#520). Not reversible in Salesforce. */
@@ -250,10 +240,7 @@ export interface LeadConversion {
 export function useLeadConversions(org: string, ds: string) {
   return useQuery({
     queryKey: [...root(org, ds), "conversions"],
-    queryFn: () =>
-      bffFetch<{ items: LeadConversion[]; next_cursor: string | null }>(
-        `${base(org, ds)}/lead-conversions?limit=100`,
-      ),
+    queryFn: () => bffFetch(`${base(org, ds)}/lead-conversions?limit=100`),
   });
 }
 
@@ -262,12 +249,77 @@ export function useDecideConversions(org: string, ds: string) {
     org,
     ds,
     (vars: { decision: "approve" | "reject"; items: { id: string; fingerprint: string }[] }) =>
-      post<BatchResult>(`${base(org, ds)}/lead-conversions/decide`, vars),
+      post(`${base(org, ds)}/lead-conversions/decide`, vars),
   );
 }
 
 export function useApplyConversions(org: string, ds: string) {
-  return useWritebackMutation(org, ds, () =>
-    post<{ job_id: string; state: string }>(`${base(org, ds)}/lead-conversions/apply`),
-  );
+  return useWritebackMutation(org, ds, () => post(`${base(org, ds)}/lead-conversions/apply`));
+}
+
+declare module "@/lib/api/contract" {
+  interface BffResponseOverrides {
+    writeback_merge_decide: [
+      `post /api/orgs/${string}/datasets/${string}/merge-previews/decide`,
+      BatchResult,
+    ];
+    writeback_merge_generate: [
+      `post /api/orgs/${string}/datasets/${string}/merge-previews/generate`,
+      { job_id: string; state: string },
+    ];
+    writeback_merge_apply: [
+      `post /api/orgs/${string}/datasets/${string}/merge-previews/apply`,
+      { job_id: string; state: string },
+    ];
+    writeback_restore: [
+      `post /api/orgs/${string}/datasets/${string}/merge-previews/${string}/restore`,
+      RestoreView,
+    ];
+    writeback_auto_approval_put: [
+      `put /api/orgs/${string}/datasets/${string}/writeback/auto-approval`,
+      AutoApprovalRule,
+    ];
+    writeback_upsert_decide: [
+      `post /api/orgs/${string}/datasets/${string}/upsert-previews/decide`,
+      BatchResult,
+    ];
+    writeback_upsert_apply: [
+      `post /api/orgs/${string}/datasets/${string}/upsert-previews/apply`,
+      { job_id: string; state: string },
+    ];
+    writeback_conversion_decide: [
+      `post /api/orgs/${string}/datasets/${string}/lead-conversions/decide`,
+      BatchResult,
+    ];
+    writeback_conversion_apply: [
+      `post /api/orgs/${string}/datasets/${string}/lead-conversions/apply`,
+      { job_id: string; state: string },
+    ];
+  }
+}
+
+declare module "@/lib/api/contract" {
+  interface BffResponseOverrides {
+    r_2652c83eebbd77ee: [`/api/orgs/${string}/datasets/${string}/merge-previews`, MergePreviewPage];
+    r_33b7a10c9de37228: [
+      `/api/orgs/${string}/datasets/${string}/merge-previews/${string}`,
+      MergePreviewDetail,
+    ];
+    r_5816f961d7724323: [
+      `/api/orgs/${string}/datasets/${string}/merge-previews/${string}/restore`,
+      RestoreView,
+    ];
+    r_5a286113242e949f: [
+      `/api/orgs/${string}/datasets/${string}/writeback/auto-approval`,
+      { items: AutoApprovalRule[] },
+    ];
+    r_fa24af826fa8fa60: [
+      `/api/orgs/${string}/datasets/${string}/upsert-previews`,
+      { items: UpsertPreview[]; next_cursor: string | null },
+    ];
+    r_9b4590eff53e7d76: [
+      `/api/orgs/${string}/datasets/${string}/lead-conversions`,
+      { items: LeadConversion[]; next_cursor: string | null },
+    ];
+  }
 }

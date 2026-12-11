@@ -5,3 +5,5 @@ description: "Everything this tenant has already auto-ingested, so one poll can 
 params:
   - { name: dataset_id, type: varchar }
 returns: entity
+
+scope: {dataset: dataset_id}

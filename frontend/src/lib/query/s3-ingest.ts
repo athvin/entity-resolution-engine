@@ -38,8 +38,7 @@ export interface S3IngestState {
 export function useS3Ingest(org: string, ds: string) {
   return useQuery({
     queryKey: [...queryKeys.org(org), "s3-ingest"],
-    queryFn: () =>
-      bffFetch<S3IngestState>(`${workspaceApiPrefix}/orgs/${org}/datasets/${ds}/s3-ingest`),
+    queryFn: () => bffFetch(`${workspaceApiPrefix}/orgs/${org}/datasets/${ds}/s3-ingest`),
     refetchInterval: 60_000,
   });
 }
@@ -59,4 +58,10 @@ export function dropPathFor(state: S3IngestState, source: string): string | null
   return prefix === ""
     ? `s3://${state.bucket}/${source}/`
     : `s3://${state.bucket}/${prefix}/${source}/`;
+}
+
+declare module "@/lib/api/contract" {
+  interface BffResponseOverrides {
+    r_7e8019b2bdb9d5f8: [`/api/orgs/${string}/datasets/${string}/s3-ingest`, S3IngestState];
+  }
 }

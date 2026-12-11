@@ -30,3 +30,5 @@ returns:
   - { name: sent_at, type: timestamp }
   - { name: created_at, type: timestamp, nullable: false }
   - { name: updated_at, type: timestamp, nullable: false }
+
+scope: {dataset: dataset_id}

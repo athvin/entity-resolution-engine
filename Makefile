@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := check
-.PHONY: check-duckfleet-task check-duckfleet-reads check-duckfleet-compat build fmt lint doc test check check-e2e entities-check skills-check agent-bridge-check scripts-home-check workflow-shell-check piped-grep-q-check api-launch-gate-check tf-static-credentials-check frontend frontend-audit frontend-coverage run frontend-dev frontend-e2e frontend-e2e-down frontend-baselines frontend-dev-reset image-api cluster-objects nodepools kind-up kind-down check-kind measure-runner-startup dev-up dev-suspend dev-resume dev-down obs-up clean symposium
+.PHONY: check-duckfleet-task check-duckfleet-reads check-duckfleet-compat build fmt lint doc test check check-e2e entities-check catalog-diff-check skills-check agent-bridge-check scripts-home-check workflow-shell-check piped-grep-q-check api-launch-gate-check tf-static-credentials-check frontend frontend-audit frontend-coverage run frontend-dev frontend-e2e frontend-e2e-down frontend-baselines frontend-dev-reset image-api cluster-objects nodepools kind-up kind-down check-kind measure-runner-startup dev-up dev-suspend dev-resume dev-down obs-up clean symposium
 
 # --- Rust backend: the application (engine, CLI, control plane) lives in rust/ ---
 #
@@ -37,6 +37,11 @@ test:
 # statement and run the E0xx passes. This is what rust.yml runs as `er-entity verify`.
 entities-check:
 	cd rust && cargo run -q -p er-entity-cli -- verify --root ..
+
+# Base-to-head schema compatibility, including a synthetic failing removal and
+# its exact approval. The CI invocation supplies the pull request's base SHA.
+catalog-diff-check:
+	bash scripts/ci/catalog-diff-test.sh
 
 # The agent-skill gate (.claude/skills/**). Two modes, split by what their
 # output derives from: `lint` validates the skills against the Agent Skills
@@ -123,7 +128,7 @@ tf-static-credentials-check:
 # The fast PR-equivalent backend gate (mirrors rust.yml's lint + test tiers),
 # plus the skill gate — a stale generated reference is the same class of defect
 # as a stale generated entity artifact.
-check: ci-speed-check fmt lint doc entities-check skills-check agent-bridge-check scripts-home-check workflow-shell-check piped-grep-q-check pr-contract-check api-launch-gate-check tf-static-credentials-check test
+check: ci-speed-check fmt lint doc entities-check catalog-diff-check skills-check agent-bridge-check scripts-home-check workflow-shell-check piped-grep-q-check pr-contract-check api-launch-gate-check tf-static-credentials-check test
 
 # The gated e2e tiers: the DuckLake + extension pipeline and the Postgres
 # control-plane queue/dispatch. Needs the DuckDB extensions and a local

@@ -28,7 +28,7 @@ export async function GET(
     }
     // `{deliveries: [...]}` on the wire, a bare array to the browser — the
     // convention the jobs route established after shipping the opposite.
-    const page = await forward<unknown>(access, `/v1/orgs/${org}/webhooks/deliveries`, {
+    const page = await forward(access, `/v1/orgs/${org}/webhooks/deliveries`, {
       searchParams,
     });
     return NextResponse.json(listFrom(page, "deliveries"));

@@ -9,3 +9,5 @@ params:
   - { name: action, type: json }
   - { name: created_by, type: varchar }
 returns: none
+
+scope: {org: org_id}

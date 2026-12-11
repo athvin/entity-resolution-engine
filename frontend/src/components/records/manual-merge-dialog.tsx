@@ -59,8 +59,7 @@ export function ManualMergeDialog({
   const details = useQueries({
     queries: selected.map((record) => ({
       queryKey: queryKeys.entity(org, ds, record.id),
-      queryFn: () =>
-        bffFetch<EntityDetail>(`/api/orgs/${org}/datasets/${ds}/golden-records/${record.id}`),
+      queryFn: () => bffFetch(`/api/orgs/${org}/datasets/${ds}/golden-records/${record.id}`),
       enabled: open,
       staleTime: 60_000,
     })),
@@ -181,4 +180,13 @@ export function ManualMergeDialog({
       </DialogContent>
     </Dialog>
   );
+}
+
+declare module "@/lib/api/contract" {
+  interface BffResponseOverrides {
+    r_377b5e04507012da: [
+      `/api/orgs/${string}/datasets/${string}/golden-records/${string}`,
+      EntityDetail,
+    ];
+  }
 }

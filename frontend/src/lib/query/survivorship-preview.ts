@@ -50,10 +50,19 @@ export function useSurvivorshipPreview(org: string, ds: string, yaml: string | n
     placeholderData: keepPreviousData,
     retry: false,
     queryFn: () =>
-      bffFetch<SurvivorshipPreview>(`/api/orgs/${org}/datasets/${ds}/survivorship/preview`, {
+      bffFetch(`/api/orgs/${org}/datasets/${ds}/survivorship/preview`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ yaml, sample }),
       }),
   });
+}
+
+declare module "@/lib/api/contract" {
+  interface BffResponseOverrides {
+    r_10724cebff60de44: [
+      `post /api/orgs/${string}/datasets/${string}/survivorship/preview`,
+      SurvivorshipPreview,
+    ];
+  }
 }

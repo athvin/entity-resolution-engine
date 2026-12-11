@@ -6,3 +6,5 @@ params:
   - { name: dataset_id, type: varchar }
   - { name: binding_id, type: varchar }
 returns: none
+
+scope: {dataset: dataset_id}

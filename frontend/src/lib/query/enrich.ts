@@ -24,10 +24,16 @@ export interface EnrichResponse {
 export function useEnrich(org: string, ds: string) {
   return useMutation({
     mutationFn: (entityId: string) =>
-      bffFetch<EnrichResponse>(`/api/orgs/${org}/datasets/${ds}/enrich`, {
+      bffFetch(`/api/orgs/${org}/datasets/${ds}/enrich`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ entity_id: entityId }),
       }),
   });
+}
+
+declare module "@/lib/api/contract" {
+  interface BffResponseOverrides {
+    r_2ac790e9db04d131: [`post /api/orgs/${string}/datasets/${string}/enrich`, EnrichResponse];
+  }
 }

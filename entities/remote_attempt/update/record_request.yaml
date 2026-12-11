@@ -10,3 +10,6 @@ params:
   - { name: pod_uid, type: varchar }
 reads: [task_instance]
 returns: none
+
+scope: internal
+scope_reason: "Internal dispatcher operation; the queue claim and job context establish authorization."

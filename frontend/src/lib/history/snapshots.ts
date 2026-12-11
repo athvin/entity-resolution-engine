@@ -15,7 +15,7 @@
 export interface RunLike {
   id: string;
   status?: string;
-  ended_at?: string;
+  ended_at?: string | null;
   [key: string]: unknown;
 }
 

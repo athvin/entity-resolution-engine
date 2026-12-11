@@ -59,6 +59,30 @@ fn build_sql_template(sql: &str, snapshot: Option<&str>, bound: &[&StatementPara
     out
 }
 
+/// The exact positional SQL template the generated function prepares. Lake
+/// snapshot parameters stay as the `{snapshot}` splice marker; every other
+/// parameter follows declaration order.
+#[must_use]
+pub fn normalized_sql(stmt: &LoadedStatement, store: Store) -> String {
+    match store {
+        Store::Postgres => {
+            let bound: Vec<&StatementParam> = stmt.params.iter().collect();
+            build_sql_template(&stmt.sql, None, &bound)
+        }
+        Store::Duckdb => {
+            let splice = rewrite_lake(&stmt.sql)
+                .snapshot_param
+                .filter(|s| s.chars().next().is_some_and(char::is_alphabetic));
+            let bound: Vec<&StatementParam> = stmt
+                .params
+                .iter()
+                .filter(|param| Some(&param.name) != splice.as_ref())
+                .collect();
+            build_sql_template(&stmt.sql, splice.as_deref(), &bound)
+        }
+    }
+}
+
 /// Escape a SQL template for embedding in a Rust string literal.
 fn rust_string_escape(s: &str) -> String {
     s.replace('\\', "\\\\").replace('"', "\\\"")
@@ -128,7 +152,7 @@ fn lake_read_parts(stmt: &LoadedStatement) -> LakeReadParts {
         .filter(|p| Some(&p.name) != splice.as_ref())
         .collect();
 
-    let template = build_sql_template(&stmt.sql, splice.as_deref(), &bound);
+    let template = normalized_sql(stmt, Store::Duckdb);
     let escaped = rust_string_escape(&template);
 
     // Arguments: the connection, then every declared parameter in yaml order.
@@ -450,7 +474,7 @@ fn emit_lake_write_fn(entity: &Entity, stmt: &LoadedStatement) -> String {
         .and_then(|s| s.to_str())
         .unwrap_or("query");
     let bound: Vec<&StatementParam> = stmt.params.iter().collect();
-    let template = build_sql_template(&stmt.sql, None, &bound);
+    let template = normalized_sql(stmt, Store::Duckdb);
     let escaped = rust_string_escape(&template);
 
     let mut args = String::from("    conn: &::duckdb::Connection,\n");
@@ -512,7 +536,7 @@ fn emit_control_fn(entity: &Entity, stmt: &LoadedStatement) -> String {
         .and_then(|s| s.to_str())
         .unwrap_or("query");
     let bound: Vec<&StatementParam> = stmt.params.iter().collect();
-    let template = build_sql_template(&stmt.sql, None, &bound);
+    let template = normalized_sql(stmt, Store::Postgres);
     let escaped = rust_string_escape(&template);
 
     // `GenericClient` rather than `Client`: it is implemented by both `Client`
@@ -795,6 +819,8 @@ mod tests {
             reads: vec![],
             pin: crate::Pin::Snapshot,
             pin_reason: String::new(),
+            scope: None,
+            scope_reason: String::new(),
             sql: sql.to_string(),
             path: std::path::PathBuf::from("entities/entity_membership/read/test.sql"),
         }

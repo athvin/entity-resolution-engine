@@ -5,3 +5,6 @@ description: "Record that the scheduler tick enqueued this schedule's job. Obser
 params:
   - { name: schedule_id, type: varchar }
 returns: none
+
+scope: internal
+scope_reason: "Internal lookup or mutation; the caller establishes tenant authorization before using this operation."

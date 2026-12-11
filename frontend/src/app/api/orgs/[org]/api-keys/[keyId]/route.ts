@@ -22,11 +22,10 @@ export async function DELETE(
     }
     // Idempotent on er-server: revoking an already-revoked key answers
     // `{revoked: false}` rather than an error.
-    const result = await forward<unknown>(
-      access,
-      `/v1/orgs/${org}/api-keys/${encodeURIComponent(keyId)}`,
-      { method: "DELETE", role: "admin" },
-    );
+    const result = await forward(access, `/v1/orgs/${org}/api-keys/${encodeURIComponent(keyId)}`, {
+      method: "DELETE",
+      role: "admin",
+    });
     return NextResponse.json(result);
   });
 }

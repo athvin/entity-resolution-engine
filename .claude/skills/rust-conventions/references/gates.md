@@ -19,7 +19,7 @@ grown twice — `doc` and `skills-check` were both added after this reference wa
 written, and nothing failed while the prose said otherwise.
 
 <!-- BEGIN GENERATED: rust-gates -->
-**`make check` = ci-speed-check + fmt + lint + doc + entities-check + skills-check + agent-bridge-check + scripts-home-check + workflow-shell-check + piped-grep-q-check + pr-contract-check + api-launch-gate-check + tf-static-credentials-check + test** — the `check:` target's prerequisites, in order.
+**`make check` = ci-speed-check + fmt + lint + doc + entities-check + catalog-diff-check + skills-check + agent-bridge-check + scripts-home-check + workflow-shell-check + piped-grep-q-check + pr-contract-check + api-launch-gate-check + tf-static-credentials-check + test** — the `check:` target's prerequisites, in order.
 
 | Step | Command |
 |---|---|
@@ -28,6 +28,7 @@ written, and nothing failed while the prose said otherwise.
 | `lint` | `cd rust && cargo clippy --workspace --all-targets -- -D warnings` |
 | `doc` | `cd rust && RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --document-private-items` |
 | `entities-check` | `cd rust && cargo run -q -p er-entity-cli -- verify --root ..` |
+| `catalog-diff-check` | `bash scripts/ci/catalog-diff-test.sh` |
 | `skills-check` | `bash scripts/ci/skills-check-test.sh && bash scripts/skills-check.sh all` |
 | `agent-bridge-check` | `bash scripts/ci/agent-bridge-check-test.sh && bash scripts/ci/agent-bridge-check.sh && bash scripts/ci/codex-mcp-sync-test.sh && bash scripts/ci/codex-hooks-sync-test.sh && bash scripts/ci/kimi-mcp-sync-test.sh && bash scripts/ci/kimi-hooks-sync-test.sh` |
 | `scripts-home-check` | `bash scripts/ci/scripts-home-check.sh` |

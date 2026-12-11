@@ -18,3 +18,5 @@ params:
   - { name: origin_run_id, type: varchar }
   - { name: upsert_policy_id, type: varchar }
 returns: entity
+
+scope: {org: org_id, dataset: dataset_id}

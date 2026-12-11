@@ -6,3 +6,6 @@ params: []
 returns:
   - { name: id, type: varchar, nullable: false }
   - { name: dataset_id, type: varchar, nullable: false }
+
+scope: internal
+scope_reason: "Internal dispatcher operation; the queue claim and job context establish authorization."

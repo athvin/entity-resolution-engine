@@ -20,11 +20,9 @@ export async function POST(
     if (!parsed.success) {
       throw new BffFailure(422, "validation", "action must be suspend | resume");
     }
-    const result = await operatorFetch<{ name: string; state: string }>(
-      identity,
-      `/v1/orgs/${org}:${parsed.data.action}`,
-      { method: "POST" },
-    );
+    const result = await operatorFetch(identity, `/v1/orgs/${org}:${parsed.data.action}`, {
+      method: "POST",
+    });
     await writeAudit(identity, `org.${parsed.data.action}`, {}, org);
     return NextResponse.json(result);
   });

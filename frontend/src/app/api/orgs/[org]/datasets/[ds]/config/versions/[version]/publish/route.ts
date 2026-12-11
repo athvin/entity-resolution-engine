@@ -9,7 +9,7 @@ export async function POST(
   return respond(async () => {
     const { org, ds, version } = await params;
     const access = await requireDatasetAccess(org, ds, "admin");
-    const result = await forward<unknown>(
+    const result = await forward(
       access,
       `/v1/orgs/${org}/datasets/${ds}/config/versions/${encodeURIComponent(version)}:publish`,
       { method: "POST", role: "admin" },

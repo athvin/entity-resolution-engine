@@ -15,6 +15,7 @@ pub struct MergePreview {
     /// The connection the proposal would write through.
     pub salesforce_connection_id: String,
     /// The sObject of every member.
+    #[serde(deserialize_with = "deserialize_merge_preview_object")]
     pub object: String,
     /// The resolved entity the group belongs to.
     pub entity_id: String,
@@ -41,8 +42,10 @@ pub struct MergePreview {
     /// Related-record counts per member, when known; NULL with related_counts_state 'unavailable' until a provider read supplies them.
     pub related_counts: Option<::serde_json::Value>,
     /// Whether related_counts is populated.
+    #[serde(deserialize_with = "deserialize_merge_preview_related_counts_state")]
     pub related_counts_state: String,
     /// The decision state.
+    #[serde(deserialize_with = "deserialize_merge_preview_status")]
     pub status: String,
     /// The principal that approved or rejected it.
     pub decided_by: Option<String>,
@@ -54,6 +57,50 @@ pub struct MergePreview {
     pub created_at: ::chrono::DateTime<::chrono::Utc>,
     /// When the row last changed.
     pub updated_at: ::chrono::DateTime<::chrono::Utc>,
+}
+
+fn deserialize_merge_preview_object<'de, D>(deserializer: D) -> Result<String, D::Error>
+where
+    D: ::serde::Deserializer<'de>,
+{
+    let value = String::deserialize(deserializer)?;
+    match value.as_str() {
+        "Lead" | "Contact" | "Account" => Ok(value),
+        _ => Err(::serde::de::Error::custom(concat!(
+            "expected one of: ",
+            "Lead, Contact, Account"
+        ))),
+    }
+}
+
+fn deserialize_merge_preview_related_counts_state<'de, D>(
+    deserializer: D,
+) -> Result<String, D::Error>
+where
+    D: ::serde::Deserializer<'de>,
+{
+    let value = String::deserialize(deserializer)?;
+    match value.as_str() {
+        "unavailable" | "known" => Ok(value),
+        _ => Err(::serde::de::Error::custom(concat!(
+            "expected one of: ",
+            "unavailable, known"
+        ))),
+    }
+}
+
+fn deserialize_merge_preview_status<'de, D>(deserializer: D) -> Result<String, D::Error>
+where
+    D: ::serde::Deserializer<'de>,
+{
+    let value = String::deserialize(deserializer)?;
+    match value.as_str() {
+        "planned" | "approved" | "rejected" | "superseded" => Ok(value),
+        _ => Err(::serde::de::Error::custom(concat!(
+            "expected one of: ",
+            "planned, approved, rejected, superseded"
+        ))),
+    }
 }
 
 impl MergePreview {

@@ -15,6 +15,7 @@ CREATE TABLE IF NOT EXISTS public.merge_restore_steps (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS merge_restore_steps_seq ON public.merge_restore_steps (merge_restore_id, seq);
 CREATE INDEX IF NOT EXISTS merge_restore_steps_org ON public.merge_restore_steps (org_id, dataset_id);
+CREATE INDEX IF NOT EXISTS merge_restore_steps_dataset ON public.merge_restore_steps (dataset_id, merge_restore_id);
 DO $er$
 DECLARE added name;
 BEGIN

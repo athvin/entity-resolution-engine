@@ -3,6 +3,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { bffFetch } from "@/lib/api/client";
+import type { components } from "@/lib/api/schema";
 import { prefetchedWorkspaceStaleTime, workspaceApiPrefix } from "@/lib/api/workspace-prefix";
 import { queryKeys } from "./keys";
 
@@ -11,18 +12,14 @@ import { queryKeys } from "./keys";
  * lake env, config path and ids never cross the API: a dataset is addressed by
  * `(org, name)` and everything inside it by the dataset-scoped routes.
  */
-export interface DatasetSummary {
-  name: string;
-  display_name: string | null;
-  entity_type: "person" | "account";
-  state: "provisioning" | "active" | "suspended" | "purging";
-  active_config_version: number | null;
-  /** The founder tour's sample (#1787): its records stay out of the record
-   * allowance up to the bundled sample's size. */
-  sample?: boolean;
-  created_at: string;
-  updated_at: string;
-}
+export type DatasetSummary = Omit<
+  components["schemas"]["DatasetView"],
+  "entity_type" | "state" | "display_name" | "active_config_version"
+> &
+  Pick<components["schemas"]["Dataset"], "entity_type" | "state"> & {
+    display_name: string | null;
+    active_config_version: number | null;
+  };
 
 /**
  * The org's datasets, for the switcher.
@@ -35,7 +32,7 @@ export interface DatasetSummary {
 export function useDatasets(org: string) {
   return useQuery({
     queryKey: queryKeys.datasets(org),
-    queryFn: () => bffFetch<DatasetSummary[]>(`${workspaceApiPrefix}/orgs/${org}/datasets`),
+    queryFn: () => bffFetch(`${workspaceApiPrefix}/orgs/${org}/datasets`),
     staleTime: 60_000,
   });
 }
@@ -48,7 +45,7 @@ export function useDatasets(org: string) {
 export function useDataset(org: string, ds: string, enabled = true) {
   return useQuery({
     queryKey: queryKeys.dataset(org, ds),
-    queryFn: () => bffFetch<DatasetSummary>(`${workspaceApiPrefix}/orgs/${org}/datasets/${ds}`),
+    queryFn: () => bffFetch(`${workspaceApiPrefix}/orgs/${org}/datasets/${ds}`),
     enabled,
     staleTime: prefetchedWorkspaceStaleTime,
     refetchInterval: (query) => (query.state.data?.state === "provisioning" ? 2000 : false),
@@ -80,7 +77,7 @@ export function useCreateDataset(org: string) {
       /** The founder tour's sample (#1787): accepted only for its own name. */
       sample?: true;
     }) =>
-      bffFetch<DatasetCreated>(`/api/orgs/${org}/datasets`, {
+      bffFetch(`/api/orgs/${org}/datasets`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify(body),
@@ -106,7 +103,7 @@ export function useDatasetLifecycle(org: string) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: ({ ds, action }: { ds: string; action: "suspend" | "resume" }) =>
-      bffFetch<unknown>(`/api/orgs/${org}/datasets/${ds}/${action}`, { method: "POST" }),
+      bffFetch(`/api/orgs/${org}/datasets/${ds}/${action}`, { method: "POST" }),
     onSettled: (_data, _error, variables) => {
       void queryClient.invalidateQueries({ queryKey: queryKeys.datasets(org) });
       void queryClient.invalidateQueries({ queryKey: queryKeys.dataset(org, variables.ds) });
@@ -119,7 +116,7 @@ export function useRenameDataset(org: string) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: ({ ds, displayName }: { ds: string; displayName: string | null }) =>
-      bffFetch<unknown>(`/api/orgs/${org}/datasets/${ds}`, {
+      bffFetch(`/api/orgs/${org}/datasets/${ds}`, {
         method: "PATCH",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ display_name: displayName }),
@@ -129,4 +126,12 @@ export function useRenameDataset(org: string) {
       void queryClient.invalidateQueries({ queryKey: queryKeys.dataset(org, variables.ds) });
     },
   });
+}
+
+declare module "@/lib/api/contract" {
+  interface BffResponseOverrides {
+    r_442e8e690442173d: [`/api/orgs/${string}/datasets`, DatasetSummary[]];
+    r_f07aa774d5e11a84: [`/api/orgs/${string}/datasets/${string}`, DatasetSummary];
+    r_d1ed469cca25bbcc: [`post /api/orgs/${string}/datasets`, DatasetCreated];
+  }
 }

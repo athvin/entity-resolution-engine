@@ -39,6 +39,7 @@ pub struct LeadConversion {
     /// The Contact writeback policy revision in force.
     pub contact_writeback_policy_id: String,
     /// The decision state.
+    #[serde(deserialize_with = "deserialize_lead_conversion_status")]
     pub status: String,
     /// Who decided it.
     pub decided_by: Option<String>,
@@ -50,6 +51,20 @@ pub struct LeadConversion {
     pub created_at: ::chrono::DateTime<::chrono::Utc>,
     /// When the row last changed.
     pub updated_at: ::chrono::DateTime<::chrono::Utc>,
+}
+
+fn deserialize_lead_conversion_status<'de, D>(deserializer: D) -> Result<String, D::Error>
+where
+    D: ::serde::Deserializer<'de>,
+{
+    let value = String::deserialize(deserializer)?;
+    match value.as_str() {
+        "planned" | "approved" | "rejected" | "superseded" => Ok(value),
+        _ => Err(::serde::de::Error::custom(concat!(
+            "expected one of: ",
+            "planned, approved, rejected, superseded"
+        ))),
+    }
 }
 
 impl LeadConversion {

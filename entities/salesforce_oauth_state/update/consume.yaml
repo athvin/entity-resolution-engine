@@ -8,3 +8,5 @@ params:
   - { name: salesforce_connection_id, type: varchar }
   - { name: requested_by, type: varchar }
 returns: entity
+
+scope: {org: org_id}

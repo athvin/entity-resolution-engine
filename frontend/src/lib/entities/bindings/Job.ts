@@ -58,3 +58,123 @@ export interface Job {
   /** When the job finished. */
   finished_at: string | null;
 }
+
+function objectRow(value: unknown): Record<string, unknown> {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw new TypeError("expected a JSON object");
+  }
+  return value as Record<string, unknown>;
+}
+function field(row: Record<string, unknown>, name: string, nullable: boolean): unknown {
+  if (!(name in row)) throw new TypeError(`${name}: field is missing`);
+  const value = row[name];
+  if (value == null) {
+    if (nullable) return null;
+    throw new TypeError(`${name}: field is null`);
+  }
+  return value;
+}
+function stringField(row: Record<string, unknown>, name: string, nullable: false): string;
+function stringField(row: Record<string, unknown>, name: string, nullable: true): string | null;
+function stringField(row: Record<string, unknown>, name: string, nullable: boolean): string | null;
+function stringField(row: Record<string, unknown>, name: string, nullable: boolean): string | null {
+  const value = field(row, name, nullable);
+  if (value === null) return null;
+  if (typeof value !== "string") throw new TypeError(`${name}: expected a string`);
+  return value;
+}
+function integerField(row: Record<string, unknown>, name: string, nullable: false): number;
+function integerField(row: Record<string, unknown>, name: string, nullable: true): number | null;
+function integerField(row: Record<string, unknown>, name: string, nullable: boolean): number | null;
+function integerField(row: Record<string, unknown>, name: string, nullable: boolean): number | null {
+  const value = numberField(row, name, nullable);
+  if (value !== null && !Number.isSafeInteger(value)) {
+    throw new TypeError(`${name}: expected a safe integer`);
+  }
+  return value;
+}
+function numberField(row: Record<string, unknown>, name: string, nullable: false): number;
+function numberField(row: Record<string, unknown>, name: string, nullable: true): number | null;
+function numberField(row: Record<string, unknown>, name: string, nullable: boolean): number | null;
+function numberField(row: Record<string, unknown>, name: string, nullable: boolean): number | null {
+  const value = field(row, name, nullable);
+  if (value === null) return null;
+  if (typeof value !== "number" || !Number.isFinite(value)) {
+    throw new TypeError(`${name}: expected a finite number`);
+  }
+  return value;
+}
+function booleanField(row: Record<string, unknown>, name: string, nullable: false): boolean;
+function booleanField(row: Record<string, unknown>, name: string, nullable: true): boolean | null;
+function booleanField(row: Record<string, unknown>, name: string, nullable: boolean): boolean | null;
+function booleanField(row: Record<string, unknown>, name: string, nullable: boolean): boolean | null {
+  const value = field(row, name, nullable);
+  if (value === null) return null;
+  if (typeof value !== "boolean") throw new TypeError(`${name}: expected a boolean`);
+  return value;
+}
+function jsonField(row: Record<string, unknown>, name: string, nullable: boolean): unknown {
+  return field(row, name, nullable);
+}
+function stringListField(row: Record<string, unknown>, name: string, nullable: false): string[];
+function stringListField(row: Record<string, unknown>, name: string, nullable: true): string[] | null;
+function stringListField(row: Record<string, unknown>, name: string, nullable: boolean): string[] | null;
+function stringListField(row: Record<string, unknown>, name: string, nullable: boolean): string[] | null {
+  const value = field(row, name, nullable);
+  if (value === null) return null;
+  if (!Array.isArray(value) || !value.every((item) => typeof item === "string")) {
+    throw new TypeError(`${name}: expected an array of strings`);
+  }
+  return value;
+}
+function acceptedField<const T extends string>(
+  row: Record<string, unknown>, name: string, nullable: false, values: readonly T[],
+): T;
+function acceptedField<const T extends string>(
+  row: Record<string, unknown>, name: string, nullable: true, values: readonly T[],
+): T | null;
+function acceptedField<const T extends string>(
+  row: Record<string, unknown>, name: string, nullable: boolean, values: readonly T[],
+): T | null;
+function acceptedField<const T extends string>(
+  row: Record<string, unknown>, name: string, nullable: boolean, values: readonly T[],
+): T | null {
+  const value = stringField(row, name, nullable);
+  if (value === null) return null;
+  if (!values.includes(value as T)) throw new TypeError(`${name}: value is outside the declared set`);
+  return value as T;
+}
+
+/** Decode and validate one Job JSON value. */
+export function parseJob(value: unknown): Job {
+  const row = objectRow(value);
+  return {
+    id: stringField(row, "id", false),
+    org_id: stringField(row, "org_id", false),
+    dataset_id: stringField(row, "dataset_id", true),
+    kind: stringField(row, "kind", false),
+    params: jsonField(row, "params", false),
+    state: stringField(row, "state", false),
+    priority: integerField(row, "priority", false),
+    idempotency_key: stringField(row, "idempotency_key", true),
+    run_id: stringField(row, "run_id", true),
+    attempt: integerField(row, "attempt", false),
+    max_attempts: integerField(row, "max_attempts", false),
+    error_class: stringField(row, "error_class", true),
+    error_detail: stringField(row, "error_detail", true),
+    not_before: stringField(row, "not_before", true),
+    created_by: stringField(row, "created_by", true),
+    schedule_id: stringField(row, "schedule_id", true),
+    resource_class: stringField(row, "resource_class", true),
+    trace_context: stringField(row, "trace_context", true),
+    structural_fingerprint: stringField(row, "structural_fingerprint", true),
+    policy_hash: stringField(row, "policy_hash", true),
+    image_digest: stringField(row, "image_digest", true),
+    clear_number: integerField(row, "clear_number", true),
+    owner_epoch: stringField(row, "owner_epoch", true),
+    created_at: stringField(row, "created_at", false),
+    updated_at: stringField(row, "updated_at", false),
+    started_at: stringField(row, "started_at", true),
+    finished_at: stringField(row, "finished_at", true),
+  };
+}

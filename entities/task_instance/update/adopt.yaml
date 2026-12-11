@@ -5,3 +5,6 @@ description: "A new dispatcher epoch takes ownership of every live claimed row a
 params:
   - { name: owner_epoch, type: varchar }
 returns: entity
+
+scope: internal
+scope_reason: "Internal dispatcher operation; the queue claim and job context establish authorization."

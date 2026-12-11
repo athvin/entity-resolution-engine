@@ -7,3 +7,5 @@ params:
   - { name: org_id, type: varchar }
   - { name: name, type: varchar }
 returns: none
+
+scope: {org: org_id}

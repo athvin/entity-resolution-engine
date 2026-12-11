@@ -45,7 +45,7 @@ pub struct ProfileRun {
 }
 
 /// One execution of the dataset profiler over one corpus stage, and the cache key for its result. A profile exists to be looked at repeatedly and compared against the previous delivery, so recomputing it on every view would make the cheap tier expensive for no new information.
-#[derive(Debug, Clone, PartialEq, Serialize, ::utoipa::ToSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ::utoipa::ToSchema)]
 #[schema(as = ProfileRun)]
 pub struct ProfileRunWire {
     /// Content-derived row id: sha256('profile_runs:' || subject || ':' || source_system || ':' || corpus_digest || ':' || tier).

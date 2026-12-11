@@ -10,3 +10,6 @@ returns:
   - { name: has_password, type: boolean, nullable: false }
   - { name: is_super_admin, type: boolean, nullable: false }
   - { name: super_admin_source, type: varchar, nullable: true }
+
+scope: internal
+scope_reason: "Web authentication or membership operation; the session, invitation, or application authorization boundary establishes access."

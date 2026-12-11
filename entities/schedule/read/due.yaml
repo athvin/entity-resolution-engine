@@ -5,3 +5,6 @@ description: "Every enabled schedule belonging to an active org, for the dispatc
 params: []
 reads: [org]
 returns: entity
+
+scope: internal
+scope_reason: "Internal lookup or mutation; the caller establishes tenant authorization before using this operation."

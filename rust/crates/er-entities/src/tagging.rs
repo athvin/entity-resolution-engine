@@ -27,7 +27,7 @@ pub struct Tagging {
 }
 
 /// One tag applied to one subject: the attachment, kept apart from the tag so retiring a tag does not rewrite what it was applied to.
-#[derive(Debug, Clone, PartialEq, Serialize, ::utoipa::ToSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ::utoipa::ToSchema)]
 #[schema(as = Tagging)]
 pub struct TaggingWire {
     /// The tagging's unique id (UUIDv7, minted by the application).

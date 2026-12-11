@@ -35,11 +35,11 @@ export async function POST(
         "a draft yaml, a source and an attribute are required",
       );
     }
-    const preview = await forward<unknown>(
-      access,
-      `/v1/orgs/${org}/datasets/${ds}/transforms/preview`,
-      { method: "POST", role: "steward", body: parsed.data },
-    );
+    const preview = await forward(access, `/v1/orgs/${org}/datasets/${ds}/transforms/preview`, {
+      method: "POST",
+      role: "steward",
+      body: parsed.data,
+    });
     return NextResponse.json(preview);
   });
 }

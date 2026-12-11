@@ -9,7 +9,7 @@ export async function DELETE(
   return respond(async () => {
     const { org, ds, scheduleId } = await params;
     const access = await requireDatasetAccess(org, ds, "admin");
-    const result = await forward<unknown>(
+    const result = await forward(
       access,
       `/v1/orgs/${org}/datasets/${ds}/schedules/${encodeURIComponent(scheduleId)}`,
       { method: "DELETE", role: "admin" },
@@ -27,7 +27,7 @@ export async function PATCH(
     const { org, ds, scheduleId } = await params;
     const access = await requireDatasetAccess(org, ds, "admin");
     const body: unknown = await request.json().catch(() => ({}));
-    const result = await forward<unknown>(
+    const result = await forward(
       access,
       `/v1/orgs/${org}/datasets/${ds}/schedules/${encodeURIComponent(scheduleId)}`,
       { method: "PATCH", role: "admin", body },

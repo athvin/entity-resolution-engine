@@ -15,7 +15,7 @@ export async function POST(
     // Raw-interpolated into the upstream path with the operator token
     // attached; these routes do not pass through requireOrgAccess.
     requireOrgSlug(org);
-    await operatorFetch<Record<string, unknown>>(identity, `/v1/orgs/${org}`); // 404s if unknown
+    await operatorFetch(identity, `/v1/orgs/${org}`); // 404s if unknown
     await mintServiceKeys(identity, org);
     const database = await db();
     await database

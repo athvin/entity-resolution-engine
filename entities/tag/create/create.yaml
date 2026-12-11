@@ -11,3 +11,5 @@ params:
   - { name: apply_min_role, type: varchar, nullable: true }
   - { name: created_by, type: varchar }
 returns: entity
+
+scope: {org: org_id}

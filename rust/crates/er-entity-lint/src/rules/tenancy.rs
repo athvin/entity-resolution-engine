@@ -1,13 +1,9 @@
 //! V15/V17 — tenant- and dataset-scoped tables declare their scope properly.
 //!
 //! V15 was the first rule written against the registry rather than ported into
-//! it, and the first at `Severity::Warning`. It reports findings the committed
-//! tree has not fixed yet, which the previous fail-fast design could not
-//! express at all: a rule was either absent or it blocked every command in the
-//! repo. See the generated `references/entity-lint-rules.md` in the
-//! `entity-framework` skill for the current count. V17 is its
-//! dataset analogue, written with the datasets program so every table that
-//! gains a `dataset_id` arrives well-formed rather than being ratcheted later.
+//! it. V17 is its dataset analogue. Both are errors: tenant and dataset scope
+//! must be declared with the foreign keys and lookup indexes that keep scoped
+//! access correct and bounded as data grows.
 
 use er_entity_spec::{Entity, Store};
 
@@ -59,7 +55,7 @@ impl EntityRule for TenantScopeIsIndexed {
                       should stay: this rule asks for a plain index in addition, not instead.",
             conforming: V15_GOOD,
             violating: V15_BAD,
-            severity: Severity::Warning,
+            severity: Severity::Error,
         }
     }
 
@@ -127,7 +123,7 @@ impl EntityRule for DatasetScopeIsDeclared {
                       invariant and should stay, but it cannot serve the general lookup.",
             conforming: V17_GOOD,
             violating: V17_BAD,
-            severity: Severity::Warning,
+            severity: Severity::Error,
         }
     }
 

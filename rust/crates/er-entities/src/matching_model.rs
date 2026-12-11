@@ -17,6 +17,7 @@ pub struct MatchingModel {
     /// The monotonic version number within (org, name). Versions are immutable: a retrain or a weight override mints the next one rather than editing this.
     pub version: i64,
     /// Which canonical schema the model scores against; a model cannot be activated for a lake of the other entity type.
+    #[serde(deserialize_with = "deserialize_matching_model_entity_type")]
     pub entity_type: String,
     /// The settings document the engine loads (comparison levels, their SQL, m/u probabilities, blocking rules). Stored as text, not jsonb, so it round-trips byte-exact — model_hash is taken over these bytes and the engine's determinism depends on them.
     pub model_json: String,
@@ -27,6 +28,7 @@ pub struct MatchingModel {
     /// The frozen term-frequency snapshot this model scores against, when it has one. Paired with model_version_label by the TF lookup.
     pub tf_snapshot_id: Option<String>,
     /// Draft until activated; exactly one version of a name is active at a time, and activating the next archives the previous. There is deliberately no partial unique index enforcing that: a single UPDATE that moves both rows can transiently violate a non-deferrable unique index even when the end state is legal, so activation is instead one atomic statement that cannot produce two actives, and the active read orders by version so a hypothetical second one could never be served silently.
+    #[serde(deserialize_with = "deserialize_matching_model_state")]
     pub state: String,
     /// Where this version came from: the seeded starter file, a training run (corpus digest, args, seed), an authored upload, or the version it was derived from.
     pub provenance: ::serde_json::Value,
@@ -41,7 +43,7 @@ pub struct MatchingModel {
 }
 
 /// An immutable version of a tenant's matching model: the settings document the engine scores against, its hash, provenance and activation state.
-#[derive(Debug, Clone, PartialEq, Serialize, ::utoipa::ToSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ::utoipa::ToSchema)]
 #[schema(as = MatchingModel)]
 pub struct MatchingModelWire {
     /// The version row's unique id (UUIDv7, minted when the version is created).
@@ -55,6 +57,8 @@ pub struct MatchingModelWire {
     /// The monotonic version number within (org, name). Versions are immutable: a retrain or a weight override mints the next one rather than editing this.
     pub version: i64,
     /// Which canonical schema the model scores against; a model cannot be activated for a lake of the other entity type.
+    #[serde(deserialize_with = "deserialize_matching_model_entity_type")]
+    #[schema(schema_with = matching_model_entity_type_schema)]
     pub entity_type: String,
     /// The settings document the engine loads (comparison levels, their SQL, m/u probabilities, blocking rules). Stored as text, not jsonb, so it round-trips byte-exact — model_hash is taken over these bytes and the engine's determinism depends on them.
     pub model_json: String,
@@ -65,6 +69,8 @@ pub struct MatchingModelWire {
     /// The frozen term-frequency snapshot this model scores against, when it has one. Paired with model_version_label by the TF lookup.
     pub tf_snapshot_id: Option<String>,
     /// Draft until activated; exactly one version of a name is active at a time, and activating the next archives the previous. There is deliberately no partial unique index enforcing that: a single UPDATE that moves both rows can transiently violate a non-deferrable unique index even when the end state is legal, so activation is instead one atomic statement that cannot produce two actives, and the active read orders by version so a hypothetical second one could never be served silently.
+    #[serde(deserialize_with = "deserialize_matching_model_state")]
+    #[schema(schema_with = matching_model_state_schema)]
     pub state: String,
     /// Where this version came from: the seeded starter file, a training run (corpus digest, args, seed), an authored upload, or the version it was derived from.
     pub provenance: ::serde_json::Value,
@@ -99,6 +105,55 @@ impl From<&MatchingModel> for MatchingModelWire {
             updated_at: row.updated_at,
         }
     }
+}
+
+fn deserialize_matching_model_entity_type<'de, D>(deserializer: D) -> Result<String, D::Error>
+where
+    D: ::serde::Deserializer<'de>,
+{
+    let value = String::deserialize(deserializer)?;
+    match value.as_str() {
+        "person" | "account" => Ok(value),
+        _ => Err(::serde::de::Error::custom(concat!(
+            "expected one of: ",
+            "person, account"
+        ))),
+    }
+}
+
+fn matching_model_entity_type_schema() -> ::utoipa::openapi::schema::Object {
+    ::utoipa::openapi::schema::ObjectBuilder::new()
+        .schema_type(::utoipa::openapi::schema::Type::String)
+        .enum_values(Some(vec![
+            ::serde_json::Value::String("person".to_string()),
+            ::serde_json::Value::String("account".to_string()),
+        ]))
+        .build()
+}
+
+fn deserialize_matching_model_state<'de, D>(deserializer: D) -> Result<String, D::Error>
+where
+    D: ::serde::Deserializer<'de>,
+{
+    let value = String::deserialize(deserializer)?;
+    match value.as_str() {
+        "draft" | "active" | "archived" => Ok(value),
+        _ => Err(::serde::de::Error::custom(concat!(
+            "expected one of: ",
+            "draft, active, archived"
+        ))),
+    }
+}
+
+fn matching_model_state_schema() -> ::utoipa::openapi::schema::Object {
+    ::utoipa::openapi::schema::ObjectBuilder::new()
+        .schema_type(::utoipa::openapi::schema::Type::String)
+        .enum_values(Some(vec![
+            ::serde_json::Value::String("draft".to_string()),
+            ::serde_json::Value::String("active".to_string()),
+            ::serde_json::Value::String("archived".to_string()),
+        ]))
+        .build()
 }
 
 impl MatchingModel {

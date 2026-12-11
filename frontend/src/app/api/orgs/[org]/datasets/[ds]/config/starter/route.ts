@@ -44,33 +44,25 @@ export async function POST(
       throw new BffFailure(503, "internal", `starter configs are unavailable: ${ai.reason}`);
     }
 
-    const proposal = await forward<ServerProposal>(
-      access,
-      `/v1/orgs/${org}/datasets/${ds}/config/starter`,
-      {
-        method: "POST",
-        role: "admin",
-        aiKey: ai.keySource === "org" ? ai.apiKey : undefined,
-      },
-    );
+    const proposal = await forward(access, `/v1/orgs/${org}/datasets/${ds}/config/starter`, {
+      method: "POST",
+      role: "admin",
+      aiKey: ai.keySource === "org" ? ai.apiKey : undefined,
+    });
     if (!proposal.drafted || proposal.yaml === null) {
       throw new BffFailure(502, "internal", "the model did not return a usable starter");
     }
 
-    const current = await forward<{ yaml: string }>(
+    const current = await forward<`/v1/orgs/${string}/datasets/${string}/config`>(
       access,
       `/v1/orgs/${org}/datasets/${ds}/config`,
     );
     const currentYaml = typeof current.yaml === "string" ? current.yaml : "";
-    const created = await forward<unknown>(
-      access,
-      `/v1/orgs/${org}/datasets/${ds}/config/versions`,
-      {
-        method: "POST",
-        role: "admin",
-        body: { yaml: mergeBlocks(currentYaml, proposal.yaml) },
-      },
-    );
+    const created = await forward(access, `/v1/orgs/${org}/datasets/${ds}/config/versions`, {
+      method: "POST",
+      role: "admin",
+      body: { yaml: mergeBlocks(currentYaml, proposal.yaml) },
+    });
     return NextResponse.json({ summary: proposal.summary, version: created }, { status: 201 });
   });
 }
@@ -87,4 +79,10 @@ function mergeBlocks(currentYaml: string, proposedYaml: string): string {
   const base = parse(currentYaml) as Record<string, unknown>;
   const proposed = parse(proposedYaml) as Record<string, unknown>;
   return stringify({ ...base, ...proposed });
+}
+
+declare module "@/lib/api/contract" {
+  interface BffResponseOverrides {
+    config_starter: [`post /v1/orgs/${string}/datasets/${string}/config/starter`, ServerProposal];
+  }
 }

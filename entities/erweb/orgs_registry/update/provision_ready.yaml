@@ -6,3 +6,6 @@ params:
   - { name: org, type: varchar }
   - { name: job, type: varchar, nullable: true }
 returns: none
+
+scope: internal
+scope_reason: "Web authentication or membership operation; the session, invitation, or application authorization boundary establishes access."

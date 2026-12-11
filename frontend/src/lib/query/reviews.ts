@@ -99,7 +99,7 @@ export function useReviewInbox(
       if (band.min !== null) params.set("min_probability", String(band.min));
       if (band.max !== null) params.set("max_probability", String(band.max));
       if (pageParam) params.set("cursor", pageParam);
-      return bffFetch<ReviewPage>(`/api/orgs/${org}/datasets/${ds}/reviews?${params.toString()}`);
+      return bffFetch(`/api/orgs/${org}/datasets/${ds}/reviews?${params.toString()}`);
     },
     initialPageParam: "",
     getNextPageParam: (last) => last.next_cursor ?? undefined,
@@ -141,7 +141,7 @@ export function useResolveReview(org: string, ds: string, onSuccess: () => void)
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: ({ reviewId, resolution }: { reviewId: string; resolution: Resolution }) =>
-      bffFetch<ResolveResult>(`/api/orgs/${org}/datasets/${ds}/reviews/${reviewId}/resolve`, {
+      bffFetch(`/api/orgs/${org}/datasets/${ds}/reviews/${reviewId}/resolve`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ resolution }),
@@ -207,7 +207,7 @@ export async function fetchReviewIdsMatching(
     const params = new URLSearchParams({ limit: "200" });
     if (reason) params.set("reason", reason);
     if (cursor) params.set("cursor", cursor);
-    const page: ReviewPage = await bffFetch<ReviewPage>(
+    const page: ReviewPage = await bffFetch(
       `/api/orgs/${org}/datasets/${ds}/reviews?${params.toString()}`,
     );
     for (const item of page.items) {
@@ -229,14 +229,11 @@ export function useBulkResolve(org: string, ds: string) {
       let combined: BulkResult | null = null;
       for (let start = 0; start < body.items.length; start += BULK_RESOLVE_CHUNK) {
         const chunk = body.items.slice(start, start + BULK_RESOLVE_CHUNK);
-        const result = await bffFetch<BulkResult>(
-          `/api/orgs/${org}/datasets/${ds}/reviews/bulk-resolve`,
-          {
-            method: "POST",
-            headers: { "content-type": "application/json" },
-            body: JSON.stringify({ items: chunk, apply_now: true }),
-          },
-        );
+        const result = await bffFetch(`/api/orgs/${org}/datasets/${ds}/reviews/bulk-resolve`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ items: chunk, apply_now: true }),
+        });
         combined = combined
           ? { ...result, action_ids: [...combined.action_ids, ...result.action_ids] }
           : result;
@@ -287,9 +284,7 @@ function recordPairQuery(org: string, ds: string, keyA: string, keyB: string) {
       const params = new URLSearchParams();
       params.append("key", keyA);
       params.append("key", keyB);
-      return bffFetch<{ items: SourceRecord[]; snapshot: number }>(
-        `/api/orgs/${org}/datasets/${ds}/records?${params.toString()}`,
-      );
+      return bffFetch(`/api/orgs/${org}/datasets/${ds}/records?${params.toString()}`);
     },
     staleTime: 60_000,
   };
@@ -323,9 +318,7 @@ export function useRecordNames(
       queryFn: () => {
         const params = new URLSearchParams();
         for (const key of chunk) params.append("key", key);
-        return bffFetch<{ items: SourceRecord[]; snapshot: number }>(
-          `/api/orgs/${org}/datasets/${ds}/records?${params.toString()}`,
-        );
+        return bffFetch(`/api/orgs/${org}/datasets/${ds}/records?${params.toString()}`);
       },
       staleTime: 60_000,
     })),
@@ -378,7 +371,7 @@ export function usePrefetchRecordPairs(
 export function useStagedCount(org: string, ds: string) {
   return useQuery({
     queryKey: [...queryKeys.org(org), "staged"],
-    queryFn: () => bffFetch<{ pending_count: number }>(`/api/orgs/${org}/datasets/${ds}/staged`),
+    queryFn: () => bffFetch(`/api/orgs/${org}/datasets/${ds}/staged`),
     refetchInterval: 15_000,
     select: (data) => data.pending_count,
   });
@@ -404,9 +397,7 @@ export function useAssertions(org: string, ds: string, includeRetracted: boolean
       const params = new URLSearchParams({ limit: "100" });
       if (includeRetracted) params.set("include_retracted", "true");
       if (pageParam) params.set("cursor", pageParam);
-      return bffFetch<{ items: AssertionRow[]; next_cursor: string | null }>(
-        `/api/orgs/${org}/datasets/${ds}/assertions?${params.toString()}`,
-      );
+      return bffFetch(`/api/orgs/${org}/datasets/${ds}/assertions?${params.toString()}`);
     },
     initialPageParam: "",
     getNextPageParam: (last) => last.next_cursor ?? undefined,
@@ -417,7 +408,7 @@ export function useRetractAssertion(org: string, ds: string) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (assertionId: string) =>
-      bffFetch<ResolveResult>(`/api/orgs/${org}/datasets/${ds}/assertions/${assertionId}`, {
+      bffFetch(`/api/orgs/${org}/datasets/${ds}/assertions/${assertionId}`, {
         method: "DELETE",
       }),
     onSettled: () => {
@@ -438,10 +429,7 @@ export interface Contradiction {
 export function useContradictions(org: string, ds: string) {
   return useQuery({
     queryKey: [...queryKeys.org(org), "contradictions"],
-    queryFn: () =>
-      bffFetch<{ contradictions: Contradiction[] }>(
-        `/api/orgs/${org}/datasets/${ds}/assertions/contradictions`,
-      ),
+    queryFn: () => bffFetch(`/api/orgs/${org}/datasets/${ds}/assertions/contradictions`),
     select: (data) => data.contradictions,
   });
 }
@@ -455,8 +443,18 @@ export interface EntityMergePreview {
   pair: [string, string];
 }
 
-function entityMergePath(org: string, ds: string, entityId: string) {
+function entityMergePath(
+  org: string,
+  ds: string,
+  entityId: string,
+): `/api/orgs/${string}/datasets/${string}/golden-records/${string}/merge` {
   return `/api/orgs/${org}/datasets/${ds}/golden-records/${encodeURIComponent(entityId)}/merge`;
+}
+
+export interface EntityMergeConfirmation {
+  status: "staged";
+  action_id: string;
+  apply_job: string;
 }
 
 export function useEntityMergePreview(
@@ -471,7 +469,7 @@ export function useEntityMergePreview(
     enabled: open && targetId !== null,
     retry: false,
     queryFn: ({ signal }) =>
-      bffFetch<EntityMergePreview>(`${entityMergePath(org, ds, sourceId)}/preview`, {
+      bffFetch(`${entityMergePath(org, ds, sourceId)}/preview`, {
         method: "POST",
         signal,
         headers: { "content-type": "application/json" },
@@ -484,14 +482,11 @@ export function useConfirmEntityMerge(org: string, ds: string, sourceId: string)
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (body: { target_id: string; version: string }) =>
-      bffFetch<{ status: "staged"; action_id: string; apply_job: string }>(
-        `${entityMergePath(org, ds, sourceId)}/confirm`,
-        {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify(body),
-        },
-      ),
+      bffFetch(`${entityMergePath(org, ds, sourceId)}/confirm`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+      }),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: [...queryKeys.org(org), "assertions"] });
       void queryClient.invalidateQueries({ queryKey: [...queryKeys.org(org), "duplicates"] });
@@ -508,7 +503,11 @@ export interface UnmergePreview {
   remaining: number;
 }
 
-function entitySplitPath(org: string, ds: string, entityId: string): string {
+function entitySplitPath(
+  org: string,
+  ds: string,
+  entityId: string,
+): `/api/orgs/${string}/datasets/${string}/golden-records/${string}/split` {
   return `/api/orgs/${org}/datasets/${ds}/golden-records/${encodeURIComponent(entityId)}/split`;
 }
 
@@ -533,7 +532,7 @@ export function useUnmergePreview(
   return useQuery({
     queryKey: [...queryKeys.entity(org, ds, entityId), "split-preview", records],
     queryFn: ({ signal }) =>
-      bffFetch<UnmergePreview>(`${entitySplitPath(org, ds, entityId)}/preview`, {
+      bffFetch(`${entitySplitPath(org, ds, entityId)}/preview`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ records }),
@@ -554,7 +553,7 @@ export function useUnmerge(org: string, ds: string, entityId: string) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (plan: UnmergePreview) =>
-      bffFetch<UnmergeResult>(`${entitySplitPath(org, ds, entityId)}/confirm`, {
+      bffFetch(`${entitySplitPath(org, ds, entityId)}/confirm`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify(plan),
@@ -707,4 +706,54 @@ export function useUnverifyRecords(org: string, ds: string, entityId: string) {
       void queryClient.invalidateQueries({ queryKey: ["org", org, "member-values"] });
     },
   });
+}
+
+declare module "@/lib/api/contract" {
+  interface BffResponseOverrides {
+    r_e6480a776f8ca710: [`/api/orgs/${string}/datasets/${string}/reviews`, ReviewPage];
+    r_8116bd98d20c6ef3: [
+      `post /api/orgs/${string}/datasets/${string}/reviews/${string}/resolve`,
+      ResolveResult,
+    ];
+    r_629c62b4049e8472: [
+      `post /api/orgs/${string}/datasets/${string}/reviews/bulk-resolve`,
+      BulkResult,
+    ];
+    r_ffea170027794c81: [
+      `/api/orgs/${string}/datasets/${string}/staged`,
+      { pending_count: number },
+    ];
+    r_9f7f10e27437f928: [
+      `/api/orgs/${string}/datasets/${string}/assertions`,
+      { items: AssertionRow[]; next_cursor: string | null },
+    ];
+    r_7e59921a6d5615c0: [
+      `delete /api/orgs/${string}/datasets/${string}/assertions/${string}`,
+      ResolveResult,
+    ];
+    r_c7d9937af47fe871: [
+      `/api/orgs/${string}/datasets/${string}/assertions/contradictions`,
+      { contradictions: Contradiction[] },
+    ];
+    r_f4e774288d8626d1: [
+      `post /api/orgs/${string}/datasets/${string}/golden-records/${string}/unmerge`,
+      UnmergeResult,
+    ];
+    merge_preview: [
+      `post /api/orgs/${string}/datasets/${string}/golden-records/${string}/merge/preview`,
+      EntityMergePreview,
+    ];
+    merge_confirm: [
+      `post /api/orgs/${string}/datasets/${string}/golden-records/${string}/merge/confirm`,
+      EntityMergeConfirmation,
+    ];
+    split_preview: [
+      `post /api/orgs/${string}/datasets/${string}/golden-records/${string}/split/preview`,
+      UnmergePreview,
+    ];
+    split_confirm: [
+      `post /api/orgs/${string}/datasets/${string}/golden-records/${string}/split/confirm`,
+      UnmergeResult,
+    ];
+  }
 }

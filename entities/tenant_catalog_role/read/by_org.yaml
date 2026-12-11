@@ -5,3 +5,5 @@ description: "A tenant's catalog role and its password. The one statement that h
 params:
   - { name: org_id, type: varchar }
 returns: entity
+
+scope: {org: org_id}

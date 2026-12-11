@@ -18,7 +18,7 @@ export interface CompareResult {
 export function useCompareConfigs(org: string, ds: string) {
   return useMutation({
     mutationFn: (input: { against: string; version?: number }) =>
-      bffFetch<CompareResult>(`/api/orgs/${org}/datasets/${ds}/config/promote`, {
+      bffFetch(`/api/orgs/${org}/datasets/${ds}/config/promote`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify(input),
@@ -43,7 +43,7 @@ export function useImportConfig(org: string, ds: string) {
   const client = useQueryClient();
   return useMutation({
     mutationFn: (input: { from: string; version?: number }) =>
-      bffFetch<ImportResult>(`/api/orgs/${org}/datasets/${ds}/config/promote`, {
+      bffFetch(`/api/orgs/${org}/datasets/${ds}/config/promote`, {
         method: "PUT",
         headers: { "content-type": "application/json" },
         body: JSON.stringify(input),
@@ -70,4 +70,14 @@ export function promotableOrgs(
     .filter((membership) => membership.role === "admin" && membership.org !== current)
     .map((membership) => membership.org)
     .sort();
+}
+
+declare module "@/lib/api/contract" {
+  interface BffResponseOverrides {
+    r_1d8175cd58d57dc1: [
+      `post /api/orgs/${string}/datasets/${string}/config/promote`,
+      CompareResult,
+    ];
+    r_abfc9fee3ec86d6c: [`put /api/orgs/${string}/datasets/${string}/config/promote`, ImportResult];
+  }
 }

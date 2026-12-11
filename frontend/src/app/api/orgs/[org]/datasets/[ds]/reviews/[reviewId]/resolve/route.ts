@@ -16,7 +16,7 @@ export async function POST(
     if (!parsed.success) {
       throw new BffFailure(422, "validation", "resolution must be match | no_match | dismiss");
     }
-    const result = await forward<unknown>(
+    const result = await forward(
       access,
       `/v1/orgs/${org}/datasets/${ds}/reviews/${encodeURIComponent(reviewId)}:resolve`,
       { method: "POST", role: "steward", body: parsed.data },

@@ -11,3 +11,6 @@ params:
   - { name: billed_usd, type: double }
   - { name: instances, type: bigint }
 returns: entity
+
+scope: internal
+scope_reason: "Global control-plane operation; this relation has no tenant scope columns."

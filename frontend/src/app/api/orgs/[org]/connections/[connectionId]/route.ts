@@ -3,7 +3,7 @@ import { z } from "zod";
 
 import { BffFailure, forward, requireOrgAccess, respond } from "@/lib/bff/proxy";
 
-function upstream(org: string, connectionId: string): string {
+function upstream(org: string, connectionId: string): `/v1/orgs/${string}/connections/${string}` {
   return `/v1/orgs/${org}/connections/${encodeURIComponent(connectionId)}`;
 }
 
@@ -15,7 +15,7 @@ export async function GET(
   return respond(async () => {
     const { org, connectionId } = await params;
     const access = await requireOrgAccess(org, "viewer");
-    const connection = await forward<unknown>(access, upstream(org, connectionId));
+    const connection = await forward(access, upstream(org, connectionId));
     return NextResponse.json(connection);
   });
 }
@@ -46,7 +46,7 @@ export async function PATCH(
     if (!parsed.success) {
       throw new BffFailure(422, "validation", "a label or a non-empty list of directions");
     }
-    const updated = await forward<unknown>(access, upstream(org, connectionId), {
+    const updated = await forward(access, upstream(org, connectionId), {
       method: "PATCH",
       role: "admin",
       body: parsed.data,
@@ -66,7 +66,7 @@ export async function DELETE(
   return respond(async () => {
     const { org, connectionId } = await params;
     const access = await requireOrgAccess(org, "admin");
-    const result = await forward<unknown>(access, upstream(org, connectionId), {
+    const result = await forward(access, upstream(org, connectionId), {
       method: "DELETE",
       role: "admin",
     });

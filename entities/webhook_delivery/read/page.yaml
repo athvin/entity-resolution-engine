@@ -7,3 +7,5 @@ params:
   - { name: state, type: varchar, nullable: true }
   - { name: limit, type: bigint }
 returns: entity
+
+scope: {org: org_id}

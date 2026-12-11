@@ -12,7 +12,7 @@ export async function GET(
   return respond(async () => {
     const { org, ds, reviewId } = await params;
     const access = await requireDatasetAccess(org, ds, "viewer");
-    const group = await forward<unknown>(
+    const group = await forward(
       access,
       `/v1/orgs/${org}/datasets/${ds}/reviews/${encodeURIComponent(reviewId)}/merge-group`,
     );

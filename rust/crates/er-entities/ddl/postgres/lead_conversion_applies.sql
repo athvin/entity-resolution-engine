@@ -15,6 +15,7 @@ CREATE TABLE IF NOT EXISTS public.lead_conversion_applies (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS lead_conversion_applies_proposal ON public.lead_conversion_applies (lead_conversion_id);
 CREATE INDEX IF NOT EXISTS lead_conversion_applies_dataset ON public.lead_conversion_applies (org_id, dataset_id, status);
+CREATE INDEX IF NOT EXISTS lead_conversion_applies_by_dataset ON public.lead_conversion_applies (dataset_id, status);
 DO $er$
 DECLARE added name;
 BEGIN

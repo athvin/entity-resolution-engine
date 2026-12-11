@@ -3,7 +3,11 @@ import { z } from "zod";
 
 import { BffFailure, forward, requireDatasetAccess, respond } from "@/lib/bff/proxy";
 
-function upstream(org: string, ds: string, bindingId: string): string {
+function upstream(
+  org: string,
+  ds: string,
+  bindingId: string,
+): `/v1/orgs/${string}/datasets/${string}/bindings/${string}` {
   return `/v1/orgs/${org}/datasets/${ds}/bindings/${encodeURIComponent(bindingId)}`;
 }
 
@@ -38,7 +42,7 @@ export async function PATCH(
         "a binding's read spec, cadence or delivery settings; its connection, direction and source are fixed",
       );
     }
-    const updated = await forward<unknown>(access, upstream(org, ds, bindingId), {
+    const updated = await forward(access, upstream(org, ds, bindingId), {
       method: "PATCH",
       role: "admin",
       body: parsed.data,
@@ -55,7 +59,7 @@ export async function DELETE(
   return respond(async () => {
     const { org, ds, bindingId } = await params;
     const access = await requireDatasetAccess(org, ds, "admin");
-    const result = await forward<unknown>(access, upstream(org, ds, bindingId), {
+    const result = await forward(access, upstream(org, ds, bindingId), {
       method: "DELETE",
       role: "admin",
     });

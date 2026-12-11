@@ -13,3 +13,6 @@ params:
   - { name: k8s_job_name, type: varchar, nullable: true }
 reads: [job]
 returns: entity
+
+scope: internal
+scope_reason: "Internal dispatcher operation; the queue claim and job context establish authorization."

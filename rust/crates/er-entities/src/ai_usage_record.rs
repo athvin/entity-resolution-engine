@@ -15,6 +15,7 @@ pub struct AiUsageRecord {
     /// The job that made them, or `request:<id>` for calls a person's request made directly (a source analysis, a survivorship suggestion), so each request is its own row.
     pub job_id: String,
     /// What the calls were for. Closed: a use nobody records is a line on a usage panel that always reads zero. Widening it on a live store needs a fixup (`0008_ai_usage_purposes` is the pattern): the reconciler does not compare CHECK constraints.
+    #[serde(deserialize_with = "deserialize_ai_usage_record_purpose")]
     pub purpose: String,
     /// The model asked.
     pub model: String,
@@ -30,6 +31,27 @@ pub struct AiUsageRecord {
     pub created_at: ::chrono::DateTime<::chrono::Utc>,
     /// When the row last changed.
     pub updated_at: ::chrono::DateTime<::chrono::Utc>,
+}
+
+fn deserialize_ai_usage_record_purpose<'de, D>(deserializer: D) -> Result<String, D::Error>
+where
+    D: ::serde::Deserializer<'de>,
+{
+    let value = String::deserialize(deserializer)?;
+    match value.as_str() {
+        "review_adjudicate"
+        | "source_analysis"
+        | "survivorship_suggest"
+        | "config_explain"
+        | "config_author"
+        | "profile_narrative"
+        | "enrich"
+        | "ai_assistant" => Ok(value),
+        _ => Err(::serde::de::Error::custom(concat!(
+            "expected one of: ",
+            "review_adjudicate, source_analysis, survivorship_suggest, config_explain, config_author, profile_narrative, enrich, ai_assistant"
+        ))),
+    }
 }
 
 impl AiUsageRecord {

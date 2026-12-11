@@ -29,9 +29,7 @@ export function useMemberValues(org: string, ds: string, recordKeys: readonly st
     queryFn: () => {
       const params = new URLSearchParams();
       for (const key of keys) params.append("key", key);
-      return bffFetch<{ items: SourceRecord[]; snapshot: number }>(
-        `/api/orgs/${org}/datasets/${ds}/records?${params.toString()}`,
-      );
+      return bffFetch(`/api/orgs/${org}/datasets/${ds}/records?${params.toString()}`);
     },
     enabled: keys.length > 0,
     staleTime: 60_000,
@@ -81,4 +79,13 @@ export function compareAcrossMembers(
       hasAlternative: values.some((entry) => entry.differs && entry.value !== null),
     };
   });
+}
+
+declare module "@/lib/api/contract" {
+  interface BffResponseOverrides {
+    r_9eab9177c6727aa6: [
+      `/api/orgs/${string}/datasets/${string}/records`,
+      { items: SourceRecord[]; snapshot: number },
+    ];
+  }
 }

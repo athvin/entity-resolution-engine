@@ -46,10 +46,19 @@ export interface SurvivorshipSuggestion {
 export function useSurvivorshipSuggestion(org: string, ds: string) {
   return useMutation({
     mutationFn: (yaml: string | null) =>
-      bffFetch<SurvivorshipSuggestion>(`/api/orgs/${org}/datasets/${ds}/survivorship/suggest`, {
+      bffFetch(`/api/orgs/${org}/datasets/${ds}/survivorship/suggest`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify(yaml === null ? {} : { yaml }),
       }),
   });
+}
+
+declare module "@/lib/api/contract" {
+  interface BffResponseOverrides {
+    r_aa6f3bc52baf8cc2: [
+      `post /api/orgs/${string}/datasets/${string}/survivorship/suggest`,
+      SurvivorshipSuggestion,
+    ];
+  }
 }

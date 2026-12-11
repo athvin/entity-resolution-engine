@@ -88,7 +88,7 @@ export async function GET(
     const searchParams = new URLSearchParams({ days: String(days) });
     const [local, server] = await Promise.all([
       usageSince(org, since),
-      forwardUnlessNotImplemented<ServerAiUsage>(access, `/v1/orgs/${org}/ai-usage`, {
+      forwardUnlessNotImplemented(access, `/v1/orgs/${org}/ai-usage`, {
         searchParams,
       }),
     ]);
@@ -104,4 +104,10 @@ export async function GET(
       rows: fold([...local, ...serverRows]).sort((a, b) => b.units - a.units),
     });
   });
+}
+
+declare module "@/lib/api/contract" {
+  interface BffResponseOverrides {
+    org_ai_usage: [`/v1/orgs/${string}/ai-usage`, ServerAiUsage];
+  }
 }

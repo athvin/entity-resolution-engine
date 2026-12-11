@@ -29,7 +29,7 @@ export async function GET(
       searchParams.set("snapshot", String(snapshot));
     }
 
-    const body = await forward<unknown>(
+    const body = await forward(
       access,
       `/v1/orgs/${org}/datasets/${ds}/distributions`,
       searchParams.size > 0 ? { searchParams } : {},

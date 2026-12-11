@@ -704,6 +704,12 @@ jobs:
       # file's header.
       - name: entity framework verify (stale-output + analyser passes)
         run: cargo run -q -p er-entity-cli -- verify --root ..
+      - name: entity schema compatibility (base revision)
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        working-directory: ${{ github.workspace }}
+        run: bash scripts/ci/catalog-diff-test.sh && bash scripts/ci/catalog-diff.sh
       - name: API breaking-change gate (advisory)
         # Rides along here rather than getting its own job, which MEASUREMENT
         # decided and intuition got wrong. In run 39775982197 this step cost

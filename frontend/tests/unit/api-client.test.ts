@@ -54,7 +54,7 @@ afterEach(() => {
 describe("bffFetch", () => {
   it("returns the parsed body on success", async () => {
     fetchMock.mockResolvedValue(response({ json: { records: 800 } }));
-    await expect(bffFetch<{ records: number }>("/api/orgs/acme-dev/metrics")).resolves.toEqual({
+    await expect(bffFetch("/api/orgs/acme-dev/metrics")).resolves.toEqual({
       records: 800,
     });
   });

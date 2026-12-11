@@ -5,3 +5,6 @@ description: "Resolve a live (non-revoked) key by id for authentication; the cal
 params:
   - { name: key_id, type: varchar }
 returns: entity
+
+scope: internal
+scope_reason: "Internal lookup or mutation; the caller establishes tenant authorization before using this operation."

@@ -8,3 +8,5 @@ params:
 returns:
   - { name: source, type: varchar, nullable: false }
   - { name: id, type: varchar, nullable: false }
+
+scope: {org: org_id, dataset: dataset_id}

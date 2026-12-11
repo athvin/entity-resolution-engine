@@ -19,3 +19,5 @@ params:
   - { name: billed_usd, type: double, nullable: true }
   - { name: billed_as_of, type: timestamp, nullable: true }
 returns: entity
+
+scope: {org: org_id}

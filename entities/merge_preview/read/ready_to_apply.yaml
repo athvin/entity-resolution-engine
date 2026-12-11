@@ -8,3 +8,5 @@ params:
   - { name: limit, type: bigint }
 reads: [merge_apply]
 returns: entity
+
+scope: {org: org_id, dataset: dataset_id}

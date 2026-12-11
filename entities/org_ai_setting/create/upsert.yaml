@@ -10,3 +10,5 @@ params:
   - { name: own_key, type: boolean }
   - { name: updated_by, type: varchar }
 returns: entity
+
+scope: {org: org_id}

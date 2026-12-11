@@ -22,7 +22,7 @@ export async function GET(
     const access = await requireOrgAccess(org, "admin");
     // `{keys: [...]}` on the wire (the envelope ledger's `wrapped`/`keys`), a
     // bare array to the browser.
-    const body = await forward<unknown>(access, `/v1/orgs/${org}/api-keys`, { role: "admin" });
+    const body = await forward(access, `/v1/orgs/${org}/api-keys`, { role: "admin" });
     // Mark the app's own service keys so the screen can say what they are and
     // not offer to revoke them (the DELETE route refuses them too).
     const service = await serviceKeyIds(org);
@@ -58,7 +58,7 @@ export async function POST(
     if (!parsed.success) {
       throw new BffFailure(422, "validation", "role must be viewer, steward or admin");
     }
-    const created = await forward<unknown>(access, `/v1/orgs/${org}/api-keys`, {
+    const created = await forward(access, `/v1/orgs/${org}/api-keys`, {
       method: "POST",
       role: "admin",
       body: parsed.data,

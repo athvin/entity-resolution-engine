@@ -11,3 +11,5 @@ returns:
   - { name: kind, type: varchar, nullable: false }
   - { name: finished_at, type: timestamp }
   - { name: snapshot, type: bigint }
+
+scope: {dataset: dataset_id}

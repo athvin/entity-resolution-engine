@@ -17,10 +17,12 @@ pub struct MergeRestoreStep {
     /// Order within the undo.
     pub seq: i64,
     /// What the step does.
+    #[serde(deserialize_with = "deserialize_merge_restore_step_kind")]
     pub kind: String,
     /// The Salesforce id acted on (the victim, or the master); the record key for never_assert.
     pub target_id: String,
     /// Whether the step is known to have landed.
+    #[serde(deserialize_with = "deserialize_merge_restore_step_status")]
     pub status: String,
     /// ok, already_present, verified, the provider error code, or why it was refused.
     pub outcome: Option<String>,
@@ -30,6 +32,34 @@ pub struct MergeRestoreStep {
     pub created_at: ::chrono::DateTime<::chrono::Utc>,
     /// When the row last changed.
     pub updated_at: ::chrono::DateTime<::chrono::Utc>,
+}
+
+fn deserialize_merge_restore_step_kind<'de, D>(deserializer: D) -> Result<String, D::Error>
+where
+    D: ::serde::Deserializer<'de>,
+{
+    let value = String::deserialize(deserializer)?;
+    match value.as_str() {
+        "never_assert" | "undelete" | "recreate" | "revert_master" => Ok(value),
+        _ => Err(::serde::de::Error::custom(concat!(
+            "expected one of: ",
+            "never_assert, undelete, recreate, revert_master"
+        ))),
+    }
+}
+
+fn deserialize_merge_restore_step_status<'de, D>(deserializer: D) -> Result<String, D::Error>
+where
+    D: ::serde::Deserializer<'de>,
+{
+    let value = String::deserialize(deserializer)?;
+    match value.as_str() {
+        "in_flight" | "done" | "failed" => Ok(value),
+        _ => Err(::serde::de::Error::custom(concat!(
+            "expected one of: ",
+            "in_flight, done, failed"
+        ))),
+    }
 }
 
 impl MergeRestoreStep {

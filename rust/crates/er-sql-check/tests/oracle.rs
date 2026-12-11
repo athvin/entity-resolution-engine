@@ -1,92 +1,134 @@
-//! The oracle. DataFusion's coercions are not DuckDB's, so for every lake read
-//! statement this asks the real database what its result schema is — without
-//! running it — and compares it to the declaration. `DESCRIBE <statement>` types
-//! a query's output; DuckDB cannot type an unbound placeholder, so each `$param`
-//! is substituted with a typed null literal (`NULL::VARCHAR`) first. The snapshot
-//! pin is stripped with the lake rewrite, so the described query runs against a
-//! plain attached catalog named `lake` — no DuckLake extension needed. This is
-//! the check that catches DuckDB-vs-DataFusion divergence the analyser cannot
-//! (e.g. `sum(BIGINT)` typing as HUGEINT), and the only shape check a
-//! `mode: partial` read gets.
+//! Real-DuckDB contracts over the generated statement manifest.
+//!
+//! Reads compare `DESCRIBE` with the declared result shape. Writes execute once
+//! against tables built from generated DDL and roll back, covering statements
+//! DataFusion cannot plan without duplicating the emitter's SQL rewrite here.
 
 use std::path::PathBuf;
 
-use er_entity_spec::{Catalog, Store};
-use er_sql_check::{Operation, Returns, load_statements, rewrite_lake};
+use er_entity_spec::{Catalog, ColumnType, Store};
+use er_sql_check::{ManifestParam, ManifestStatement, StatementManifest, rewrite_lake};
 use regex::{NoExpand, Regex};
 
 fn entities_dir() -> PathBuf {
     PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../entities"))
 }
 
-/// Substitute every `$param` with a typed null literal of its DuckDB type, so
-/// `DESCRIBE` can type the query. The substitution is textual and only for the
-/// oracle, never for the generated function.
-fn substitute_null_literals(sql: &str, stmt: &er_sql_check::LoadedStatement) -> String {
-    let mut out = sql.to_string();
-    for param in &stmt.params {
-        let re = Regex::new(&format!(r"\${}\b", regex::escape(&param.name))).unwrap();
-        let null = format!("NULL::{}", param.param_type.ducklake_type());
-        out = re.replace_all(&out, NoExpand(&null)).to_string();
+fn manifest() -> StatementManifest {
+    serde_json::from_str(include_str!("../../er-entities/statement_manifest.json"))
+        .expect("the generated statement manifest parses")
+}
+
+fn substitute_params(stmt: &ManifestStatement, value: &dyn Fn(&ManifestParam) -> String) -> String {
+    // DESCRIBE cannot type DuckLake's splice marker. Turn it back into a named
+    // parameter, then apply the same lake-pin removal as the analyser.
+    let sql = stmt.sql.replace("{snapshot}", "$snapshot");
+    let rewritten = rewrite_lake(&sql);
+    let mut out = rewritten.sql;
+    let has_snapshot = stmt.sql.contains("{snapshot}");
+    for (index, param) in stmt
+        .params
+        .iter()
+        .filter(|param| !(has_snapshot && param.name == "snapshot"))
+        .enumerate()
+    {
+        let re = Regex::new(&format!(r"\${}\b", index + 1)).unwrap();
+        let mut literal = value(param);
+        if param.param_type == ColumnType::Varchar
+            && Regex::new(&format!(r"(?i)\${}\s*::jsonb?", index + 1))
+                .unwrap()
+                .is_match(&out)
+        {
+            literal = "'{}'".to_string();
+        }
+        out = re.replace_all(&out, NoExpand(&literal)).to_string();
     }
     out
 }
 
-#[test]
-fn oracle_lake_reads_match_their_declared_shape() {
-    let catalog = Catalog::load_dir(entities_dir()).expect("entities load");
-    let statements = load_statements(&entities_dir(), &catalog).expect("statements load");
+fn null_literal(param: &ManifestParam) -> String {
+    format!("NULL::{}", param.param_type.ducklake_type())
+}
 
+fn sample_literal(param: &ManifestParam) -> String {
+    match param.param_type {
+        ColumnType::Varchar => "'2024-01-01 00:00:00'".to_string(),
+        ColumnType::Bigint => "1".to_string(),
+        ColumnType::Double => "1.0".to_string(),
+        ColumnType::Boolean => "TRUE".to_string(),
+        ColumnType::Date => "DATE '2024-01-01'".to_string(),
+        ColumnType::Timestamp => "TIMESTAMP '2024-01-01 00:00:00'".to_string(),
+        ColumnType::Json => "'{}'::JSON".to_string(),
+        ColumnType::ListVarchar => "['er_oracle']::VARCHAR[]".to_string(),
+    }
+}
+
+fn lake_connection(catalog: &Catalog) -> duckdb::Connection {
     let conn = duckdb::Connection::open_in_memory().expect("open duckdb");
-    // JSON is DuckDB's built-in type (metadata); autoload where available, else the
-    // extensions-enabled tier (DEDUPE_E2E_EXTENSIONS) has it cached.
     let _ = conn.execute_batch("INSTALL json; LOAD json;");
-    // A plain in-memory catalog named `lake` with its default `main` schema, so the
-    // fully-qualified `lake.main.<relation>` references resolve. Every lake-store
-    // entity's table is created from the generated DDL, so a statement may read
-    // across entities.
+    // A plain in-memory catalog needs no DuckLake extension. Every table comes
+    // from the generated DDL, including relations read by other entities.
     conn.execute_batch("ATTACH ':memory:' AS lake;")
         .expect("attach lake");
     for entity in catalog.for_store(Store::Duckdb) {
         let ddl = er_entity_gen::emit_lake_ddl(entity).expect("lake DDL");
         conn.execute_batch(&ddl)
-            .unwrap_or_else(|e| panic!("create {}: {e}", entity.relation));
+            .unwrap_or_else(|error| panic!("create {}: {error}", entity.relation));
     }
+    conn.execute_batch(
+        "CREATE TEMP TABLE __candidate_key_src AS SELECT *, created_at AS captured_at FROM lake.main.candidate_keys WHERE false;
+         CREATE TEMP TABLE __profile_run_src AS SELECT * FROM lake.main.profile_runs WHERE false;
+         CREATE TEMP TABLE __column_profile_src AS SELECT *, created_at AS captured_at FROM lake.main.column_profiles WHERE false;
+         CREATE TEMP TABLE __metric_src AS SELECT * FROM lake.main.metric_snapshots WHERE false;
+         CREATE TEMP TABLE __metric_source_src AS SELECT * FROM lake.main.metric_snapshot_sources WHERE false;
+         CREATE TEMP TABLE __profile_finding_src AS SELECT *, created_at AS captured_at FROM lake.main.profile_findings WHERE false;
+         CREATE TEMP TABLE __quality_src AS SELECT * FROM lake.main.record_qualities WHERE false;
+         CREATE TEMP TABLE __mem_src AS SELECT * FROM lake.main.entity_membership WHERE false;
+         CREATE TEMP TABLE __membership_live AS SELECT * FROM lake.main.entity_membership WHERE false;
+         CREATE TEMP TABLE __scored_src AS SELECT * FROM lake.main.scored_records WHERE false;
+         CREATE TEMP TABLE __scored_live AS SELECT * FROM lake.main.scored_records WHERE false;
+         CREATE TEMP TABLE __match_src AS SELECT * FROM lake.main.match_scores WHERE false;
+         CREATE TEMP TABLE __event_src AS SELECT * FROM lake.main.entity_events WHERE false;
+         CREATE TEMP TABLE __raw_src AS SELECT id, source_system, source_record_id, payload, content_hash, ingest_batch_id, 0::BIGINT AS seq FROM lake.main.raw_records WHERE false;
+         CREATE TEMP TABLE __ent_src AS SELECT id AS entity_id, status, merged_into FROM lake.main.entities WHERE false;
+         CREATE TEMP TABLE __live_models AS SELECT model_version, tf_snapshot_id FROM lake.main.match_scores WHERE false;
+         CREATE TEMP TABLE __match_stale AS SELECT rec_a_key AS record_key, model_version, tf_snapshot_id, invalidated_at, invalidated_run_id AS run_id FROM lake.main.match_scores WHERE false;
+         CREATE TEMP TABLE __retire_stamp AS SELECT invalidated_at, invalidated_run_id AS run_id FROM lake.main.match_scores WHERE false;",
+    )
+    .expect("create lake write sources");
+    conn
+}
 
+#[test]
+fn oracle_lake_reads_match_their_declared_shape() {
+    let catalog = Catalog::load_dir(entities_dir()).expect("entities load");
+    let manifest = manifest();
+    let conn = lake_connection(&catalog);
     let mut described = 0usize;
-    for stmt in statements.iter().filter(|s| s.operation == Operation::Read) {
-        let entity = catalog.by_name(&stmt.entity).expect("statement entity");
-        if !entity.has_store(Store::Duckdb) {
-            continue;
-        }
 
-        // What DuckDB should report: the entity's columns for `returns: entity`,
-        // the declared typed list for `returns: columns`, each by DuckDB type.
-        let expected: Vec<(String, String)> = match &stmt.returns {
-            Returns::Entity => entity
-                .columns
-                .iter()
-                .map(|c| (c.name.clone(), c.col_type.ducklake_type().to_string()))
-                .collect(),
-            Returns::Columns(cols) => cols
-                .iter()
-                .map(|c| (c.name.clone(), c.col_type.ducklake_type().to_string()))
-                .collect(),
-            Returns::None => unreachable!("a read cannot return none (rejected at load)"),
-        };
-
-        let rewritten = rewrite_lake(&stmt.sql);
-        let described_sql = substitute_null_literals(&rewritten.sql, stmt);
+    for stmt in manifest
+        .statements
+        .iter()
+        .filter(|stmt| stmt.store == Store::Duckdb.qualifier() && stmt.operation == "read")
+    {
+        let expected: Vec<(String, String)> = stmt
+            .returns
+            .iter()
+            .map(|column| {
+                (
+                    column.name.clone(),
+                    column.col_type.ducklake_type().to_string(),
+                )
+            })
+            .collect();
+        let described_sql = substitute_params(stmt, &null_literal);
         let mut prepared = conn
             .prepare(&format!("DESCRIBE {described_sql}"))
-            .unwrap_or_else(|e| panic!("DESCRIBE failed for {:?}: {e}", stmt.path));
+            .unwrap_or_else(|error| panic!("DESCRIBE failed for {:?}: {error}", stmt.path));
         let rows: Vec<(String, String)> = prepared
             .query_map([], |row| {
                 let name = row.get::<_, String>(0)?;
                 let mut col_type = row.get::<_, String>(1)?;
-                // DuckDB reports a list as `VARCHAR[]`; the vocabulary's logical
-                // spelling is `LIST(VARCHAR)` (same normalization er-entity-diff
-                // applies).
                 if col_type == "VARCHAR[]" {
                     col_type = "LIST(VARCHAR)".to_string();
                 }
@@ -102,7 +144,30 @@ fn oracle_lake_reads_match_their_declared_shape() {
         );
         described += 1;
     }
-    // The oracle must actually cover the tree: at least the golden list/by_id
-    // pairs and the first columns read.
     assert!(described >= 5, "only {described} lake reads described");
+}
+
+#[test]
+fn oracle_lake_writes_execute_and_roll_back() {
+    let catalog = Catalog::load_dir(entities_dir()).expect("entities load");
+    let manifest = manifest();
+    let conn = lake_connection(&catalog);
+    let mut executed = 0usize;
+
+    for stmt in manifest
+        .statements
+        .iter()
+        .filter(|stmt| stmt.store == Store::Duckdb.qualifier() && stmt.operation != "read")
+    {
+        let sql = substitute_params(stmt, &sample_literal);
+        conn.execute_batch("BEGIN;").expect("begin oracle write");
+        let result = conn.execute(&sql, []);
+        let rollback = conn.execute_batch("ROLLBACK;");
+        if let Err(error) = result {
+            panic!("execute lake write {:?}: {error}", stmt.path);
+        }
+        rollback.expect("roll back oracle write");
+        executed += 1;
+    }
+    assert!(executed >= 5, "only {executed} lake writes executed");
 }

@@ -9,3 +9,5 @@ params:
   - { name: org_id, type: varchar }
   - { name: connection_id, type: varchar }
 returns: none
+
+scope: {org: org_id}

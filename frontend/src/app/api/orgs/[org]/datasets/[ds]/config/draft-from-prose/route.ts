@@ -8,14 +8,6 @@ const requestSchema = z.object({
   instruction: z.string().trim().min(1).max(2_000),
 });
 
-/** er-server's proposal (`POST …/config/draft`, #1717). */
-interface ServerProposal {
-  drafted: boolean;
-  yaml: string | null;
-  summary: string;
-  model: string;
-}
-
 /**
  * Draft a config change from a plain-language description (V7).
  *
@@ -54,16 +46,12 @@ export async function POST(
       throw new BffFailure(503, "internal", `rule authoring is unavailable: ${ai.reason}`);
     }
 
-    const proposal = await forward<ServerProposal>(
-      access,
-      `/v1/orgs/${org}/datasets/${ds}/config/draft`,
-      {
-        method: "POST",
-        role: "admin",
-        body: parsed.data,
-        aiKey: ai.keySource === "org" ? ai.apiKey : undefined,
-      },
-    );
+    const proposal = await forward(access, `/v1/orgs/${org}/datasets/${ds}/config/draft`, {
+      method: "POST",
+      role: "admin",
+      body: parsed.data,
+      aiKey: ai.keySource === "org" ? ai.apiKey : undefined,
+    });
     if (!proposal.drafted || proposal.yaml === null) {
       // A 200, not an error: leaving the config unchanged is what the model is
       // ASKED to do when the request is ambiguous or unexpressible, and
@@ -72,15 +60,11 @@ export async function POST(
       return NextResponse.json({ drafted: false, reason: proposal.summary });
     }
 
-    const created = await forward<unknown>(
-      access,
-      `/v1/orgs/${org}/datasets/${ds}/config/versions`,
-      {
-        method: "POST",
-        role: "admin",
-        body: { yaml: proposal.yaml },
-      },
-    );
+    const created = await forward(access, `/v1/orgs/${org}/datasets/${ds}/config/versions`, {
+      method: "POST",
+      role: "admin",
+      body: { yaml: proposal.yaml },
+    });
     return NextResponse.json(
       { drafted: true, summary: proposal.summary, version: created },
       { status: 201 },

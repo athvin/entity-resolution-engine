@@ -18366,7 +18366,11 @@
           },
           "role": {
             "type": "string",
-            "description": "The role the key grants."
+            "enum": [
+              "admin",
+              "steward",
+              "viewer"
+            ]
           },
           "updated_at": {
             "type": "string",
@@ -19411,7 +19415,10 @@
           },
           "state": {
             "type": "string",
-            "description": "Whether the version is a draft or published."
+            "enum": [
+              "draft",
+              "published"
+            ]
           },
           "tier": {
             "type": [
@@ -19921,7 +19928,10 @@
           },
           "entity_type": {
             "type": "string",
-            "description": "The one entity type this dataset's lake resolves. Fixed at creation: the lake's std/golden tables are per-type, so changing it would orphan the corpus. Publish refuses a config whose entity_type differs."
+            "enum": [
+              "person",
+              "account"
+            ]
           },
           "env": {
             "description": "Lake connection env (catalog, catalog schema, data path, config/model/TF/lexicon paths). Handed to the engine verbatim; the derived location keys always win over operator extras."
@@ -19961,7 +19971,12 @@
           },
           "state": {
             "type": "string",
-            "description": "Dataset lifecycle state. The org's own state gates the whole tenant above this."
+            "enum": [
+              "provisioning",
+              "active",
+              "suspended",
+              "purging"
+            ]
           },
           "updated_at": {
             "type": "string",
@@ -20368,7 +20383,11 @@
           },
           "kind": {
             "type": "string",
-            "description": "What the relationship is. A closed set rather than free text because the whole value of a link is that something downstream can act on it, and an export or a rule cannot act on a spelling. `related` is the deliberate escape hatch for a real relationship that is neither of the other two — it says 'these are connected, do not merge them' without claiming to know how."
+            "enum": [
+              "household",
+              "company",
+              "related"
+            ]
           },
           "note": {
             "type": [
@@ -20383,7 +20402,11 @@
           },
           "origin": {
             "type": "string",
-            "description": "Where the link came from. Kept apart for the reason `pair_labels.origin` is: a steward's judgement and a model's suggestion are different evidence, and a surface that cannot tell them apart will present a guess as a decision. `llm` has no producer until an adjudicator can propose a link; it is declared here because the column's accepted values are the contract that producer will be written against."
+            "enum": [
+              "manual",
+              "rule",
+              "llm"
+            ]
           },
           "parent_entity_id": {
             "type": "string",
@@ -21742,7 +21765,10 @@
           },
           "entity_type": {
             "type": "string",
-            "description": "Which canonical schema the model scores against; a model cannot be activated for a lake of the other entity type."
+            "enum": [
+              "person",
+              "account"
+            ]
           },
           "id": {
             "type": "string",
@@ -21773,7 +21799,11 @@
           },
           "state": {
             "type": "string",
-            "description": "Draft until activated; exactly one version of a name is active at a time, and activating the next archives the previous. There is deliberately no partial unique index enforcing that: a single UPDATE that moves both rows can transiently violate a non-deferrable unique index even when the end state is legal, so activation is instead one atomic statement that cannot produce two actives, and the active read orders by version so a hypothetical second one could never be served silently."
+            "enum": [
+              "draft",
+              "active",
+              "archived"
+            ]
           },
           "tf_snapshot_id": {
             "type": [
@@ -21907,6 +21937,50 @@
             "items": {
               "$ref": "#/components/schemas/MergePlan"
             }
+          }
+        }
+      },
+      "MergePreview": {
+        "type": "object",
+        "required": [
+          "version",
+          "source",
+          "target",
+          "source_members",
+          "target_count",
+          "pair"
+        ],
+        "properties": {
+          "pair": {
+            "type": "array",
+            "items": false,
+            "prefixItems": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "string"
+              }
+            ]
+          },
+          "source": {
+            "$ref": "#/components/schemas/GoldenRow"
+          },
+          "source_members": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "target": {
+            "$ref": "#/components/schemas/GoldenRow"
+          },
+          "target_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "version": {
+            "type": "string"
           }
         }
       },
@@ -22577,7 +22651,9 @@
               "string",
               "null"
             ],
-            "description": "The org's plan. `free` is the free plan (#1619): an allowance of 200 connected records held exactly, with no soft buffer above it. NULL is no plan: an operator-set allowance, which keeps the buffer, or none. Set with the allowance in one statement, so an operator setting an allowance takes the org off the free plan."
+            "enum": [
+              "free"
+            ]
           },
           "record_allowance": {
             "type": [
@@ -22603,7 +22679,12 @@
           },
           "state": {
             "type": "string",
-            "description": "Tenant lifecycle state."
+            "enum": [
+              "provisioning",
+              "active",
+              "suspended",
+              "purging"
+            ]
           },
           "updated_at": {
             "type": "string",
@@ -22916,7 +22997,11 @@
           },
           "origin": {
             "type": "string",
-            "description": "Where the verdict came from. `human` is an explicit labelling session; `reviewer` is implicit feedback from resolving a review item; `llm` is a model's suggestion. Kept apart so training can weight or exclude a source, and so an accuracy number can say whose labels it was measured against."
+            "enum": [
+              "human",
+              "reviewer",
+              "llm"
+            ]
           },
           "rec_a_key": {
             "type": "string",
@@ -22941,7 +23026,10 @@
           },
           "verdict": {
             "type": "string",
-            "description": "Whether these two records are the same entity. Deliberately binary: a labeller who is unsure should skip rather than guess, because a guessed label trains the model on noise and is indistinguishable afterwards from a confident one."
+            "enum": [
+              "match",
+              "no_match"
+            ]
           }
         }
       },
@@ -24895,7 +24983,11 @@
           },
           "state": {
             "type": "string",
-            "description": "Whether the action is pending, applied or failed."
+            "enum": [
+              "pending",
+              "applied",
+              "failed"
+            ]
           },
           "updated_at": {
             "type": "string",
@@ -25062,7 +25154,10 @@
               "string",
               "null"
             ],
-            "description": "The minimum role allowed to apply or unapply this tag. Null means the route default (steward). Finer than the route's role check because a tag can name a decision only an admin should be able to mark — the spec's per-tag permission."
+            "enum": [
+              "steward",
+              "admin"
+            ]
           },
           "created_at": {
             "type": "string",
@@ -25086,7 +25181,10 @@
           },
           "kind": {
             "type": "string",
-            "description": "Who the tag belongs to. `user` is the steward's vocabulary; `system` is reserved for tags the platform itself writes (merge, manual_merge, unmatch, link, split) — a system tag cannot be retired through the API, and its name cannot be taken by a user tag, so the two vocabularies can never collide."
+            "enum": [
+              "user",
+              "system"
+            ]
           },
           "name": {
             "type": "string",
@@ -25271,7 +25369,11 @@
               "string",
               "null"
             ],
-            "description": "Why the row stopped being live; NULL while live. retry = archive_try, cleared = a terminal row rotated by clear, restarted = a clear-while-live rotation (complete_restart). Pending rows reset by a clear are not archived (no try was consumed)."
+            "enum": [
+              "retry",
+              "cleared",
+              "restarted"
+            ]
           },
           "counters": {
             "description": "Progress counters, replaced on every heartbeat and at finish."
@@ -25293,7 +25395,19 @@
               "string",
               "null"
             ],
-            "description": "er-errors' seven classes plus the executor's four."
+            "enum": [
+              "transient_io",
+              "lock_conflict",
+              "precondition",
+              "config",
+              "contradiction",
+              "non_convergence",
+              "data",
+              "internal",
+              "infrastructure",
+              "resources",
+              "timeout"
+            ]
           },
           "error_detail": {
             "type": [
@@ -25307,7 +25421,10 @@
               "string",
               "null"
             ],
-            "description": "Class of the OOMKilled predecessor try, so a mixed-class run is legible."
+            "enum": [
+              "S",
+              "M"
+            ]
           },
           "exit_code": {
             "type": [
@@ -25360,7 +25477,10 @@
           },
           "kind": {
             "type": "string",
-            "description": "Where the body runs: a Kubernetes Job, or a dispatcher-local body under the control-task contract (§3.6)."
+            "enum": [
+              "pod",
+              "control"
+            ]
           },
           "launches": {
             "type": "integer",
@@ -25389,7 +25509,11 @@
               "string",
               "null"
             ],
-            "description": "Operator override recorded by clear on a restarting row; complete_restart applies it to the successor."
+            "enum": [
+              "S",
+              "M",
+              "L"
+            ]
           },
           "node_name": {
             "type": [
@@ -25415,7 +25539,10 @@
               "string",
               "null"
             ],
-            "description": "Success flavour; no_op is exit 10."
+            "enum": [
+              "done",
+              "no_op"
+            ]
           },
           "output": {
             "description": "The serialized DurableOutput (a LakeRef or Plan), written at finish."
@@ -25454,7 +25581,11 @@
               "string",
               "null"
             ],
-            "description": "Class this try runs at; NULL for a control task. OOM escalation writes a larger class on the next try."
+            "enum": [
+              "S",
+              "M",
+              "L"
+            ]
           },
           "scheduled_at": {
             "type": [
@@ -25502,7 +25633,22 @@
           },
           "state": {
             "type": "string",
-            "description": "Closed state set (§5). restarting and canceling are the write-ahead markers for clear and cancel of a live row."
+            "enum": [
+              "none",
+              "scheduled",
+              "queued",
+              "running",
+              "up_for_retry",
+              "restarting",
+              "canceling",
+              "succeeded",
+              "skipped",
+              "failed",
+              "timed_out",
+              "upstream_failed",
+              "upstream_skipped",
+              "canceled"
+            ]
           },
           "task_id": {
             "type": "string",
@@ -25528,7 +25674,11 @@
           },
           "trigger_rule": {
             "type": "string",
-            "description": "Copied from the compiled graph at planning so the UI can explain propagation; the graph is the authority."
+            "enum": [
+              "all_succeeded",
+              "all_terminal",
+              "any_failed"
+            ]
           },
           "try_number": {
             "type": "integer",
@@ -25820,6 +25970,29 @@
           "status": {
             "type": "string",
             "description": "Always `applied`."
+          }
+        }
+      },
+      "UnmergePreview": {
+        "type": "object",
+        "required": [
+          "records",
+          "representative",
+          "remaining"
+        ],
+        "properties": {
+          "records": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "remaining": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "representative": {
+            "type": "string"
           }
         }
       },
@@ -26303,7 +26476,11 @@
           },
           "state": {
             "type": "string",
-            "description": "pending until a drain settles it; delivered on a 2xx; failed when retries are exhausted or the destination is refused outright."
+            "enum": [
+              "pending",
+              "delivered",
+              "failed"
+            ]
           },
           "updated_at": {
             "type": "string",

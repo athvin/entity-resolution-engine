@@ -8,6 +8,7 @@ CREATE TABLE IF NOT EXISTS public.api_keys (
   updated_at timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY (id)
 );
+CREATE INDEX IF NOT EXISTS api_keys_org ON public.api_keys (org_id);
 DO $er$
 DECLARE added name;
 BEGIN

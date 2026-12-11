@@ -35,7 +35,7 @@ export type MintableRole = (typeof MINTABLE_ROLES)[number];
 export function useApiKeys(org: string, enabled = true) {
   return useQuery({
     queryKey: queryKeys.apiKeys(org),
-    queryFn: () => bffFetch<ApiKeyRow[]>(`/api/orgs/${org}/api-keys`),
+    queryFn: () => bffFetch(`/api/orgs/${org}/api-keys`),
     enabled,
   });
 }
@@ -44,7 +44,7 @@ export function useCreateApiKey(org: string) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (role: MintableRole) =>
-      bffFetch<ApiKeyCreated>(`/api/orgs/${org}/api-keys`, {
+      bffFetch(`/api/orgs/${org}/api-keys`, {
         method: "POST",
         body: JSON.stringify({ role }),
       }),
@@ -58,11 +58,19 @@ export function useRevokeApiKey(org: string) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (keyId: string) =>
-      bffFetch<{ revoked: boolean }>(`/api/orgs/${org}/api-keys/${encodeURIComponent(keyId)}`, {
+      bffFetch(`/api/orgs/${org}/api-keys/${encodeURIComponent(keyId)}`, {
         method: "DELETE",
       }),
     onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: queryKeys.apiKeys(org) });
     },
   });
+}
+
+declare module "@/lib/api/contract" {
+  interface BffResponseOverrides {
+    r_8575077150d03dec: [`/api/orgs/${string}/api-keys`, ApiKeyRow[]];
+    r_dd50b7851feb26a3: [`post /api/orgs/${string}/api-keys`, ApiKeyCreated];
+    r_2fdf069875e5b5ed: [`delete /api/orgs/${string}/api-keys/${string}`, { revoked: boolean }];
+  }
 }

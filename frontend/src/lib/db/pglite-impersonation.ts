@@ -23,7 +23,7 @@ export async function startFixtureView(request: Request): Promise<NextResponse> 
     throw new BffFailure(422, "validation", "org and role (viewer|steward|admin) are required");
   }
   const { org, role } = parsed.data;
-  await operatorFetch<Record<string, unknown>>(identity, `/v1/orgs/${org}`); // 404s if unknown
+  await operatorFetch(identity, `/v1/orgs/${org}`); // 404s if unknown
 
   const expiresAt = new Date(Date.now() + IMPERSONATION_MINUTES * 60 * 1000);
   const database = await db();

@@ -9,7 +9,7 @@ export async function GET(
   return respond(async () => {
     const { org, ds, reviewId } = await params;
     const access = await requireDatasetAccess(org, ds, "viewer");
-    const review = await forward<unknown>(
+    const review = await forward(
       access,
       `/v1/orgs/${org}/datasets/${ds}/reviews/${encodeURIComponent(reviewId)}`,
     );

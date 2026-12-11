@@ -65,14 +65,14 @@ export interface WebhookDeliveryRow {
 export function useWebhooks(org: string) {
   return useQuery({
     queryKey: queryKeys.webhooks(org),
-    queryFn: () => bffFetch<WebhookRow[]>(`/api/orgs/${org}/webhooks`),
+    queryFn: () => bffFetch(`/api/orgs/${org}/webhooks`),
   });
 }
 
 export function useWebhookEvents(org: string) {
   return useQuery({
     queryKey: queryKeys.webhookEvents(org),
-    queryFn: () => bffFetch<WebhookEvent[]>(`/api/orgs/${org}/webhooks/events`),
+    queryFn: () => bffFetch(`/api/orgs/${org}/webhooks/events`),
     // The catalog changes only when the product does, so it is worth holding
     // across a page's lifetime rather than refetching per form open.
     staleTime: 5 * 60 * 1000,
@@ -84,8 +84,7 @@ export function useWebhookDeliveries(org: string, filters: DeliveryFilters = {})
   const qs = search.toString();
   return useQuery({
     queryKey: queryKeys.webhookDeliveries(org, Object.fromEntries(search)),
-    queryFn: () =>
-      bffFetch<WebhookDeliveryRow[]>(`/api/orgs/${org}/webhooks/deliveries${qs ? `?${qs}` : ""}`),
+    queryFn: () => bffFetch(`/api/orgs/${org}/webhooks/deliveries${qs ? `?${qs}` : ""}`),
   });
 }
 
@@ -101,7 +100,7 @@ export function useCreateWebhook(org: string) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (body: WebhookInput) =>
-      bffFetch<WebhookCreated>(`/api/orgs/${org}/webhooks`, {
+      bffFetch(`/api/orgs/${org}/webhooks`, {
         method: "POST",
         body: JSON.stringify(body),
       }),
@@ -115,7 +114,7 @@ export function useDeleteWebhook(org: string) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (webhookId: string) =>
-      bffFetch<{ deleted: boolean }>(`/api/orgs/${org}/webhooks/${encodeURIComponent(webhookId)}`, {
+      bffFetch(`/api/orgs/${org}/webhooks/${encodeURIComponent(webhookId)}`, {
         method: "DELETE",
       }),
     onSettled: () => {
@@ -129,3 +128,13 @@ export function useDeleteWebhook(org: string) {
 }
 
 export type { DeliveryFilters };
+
+declare module "@/lib/api/contract" {
+  interface BffResponseOverrides {
+    r_93eec492ca653722: [`/api/orgs/${string}/webhooks`, WebhookRow[]];
+    r_efffced72376ee3a: [`/api/orgs/${string}/webhooks/events`, WebhookEvent[]];
+    r_d2f3be30ab7746f4: [`/api/orgs/${string}/webhooks/deliveries${string}`, WebhookDeliveryRow[]];
+    r_41f522170aa9eb30: [`post /api/orgs/${string}/webhooks`, WebhookCreated];
+    r_8618e4efb0c2b711: [`delete /api/orgs/${string}/webhooks/${string}`, { deleted: boolean }];
+  }
+}

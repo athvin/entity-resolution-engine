@@ -7,3 +7,5 @@ params:
   - { name: origin, type: varchar, nullable: true }
   - { name: limit, type: bigint }
 returns: entity
+
+scope: {dataset: dataset_id}

@@ -78,7 +78,7 @@ export function JoinCard({
     setPending(true);
     setError(null);
     try {
-      const result = await bffFetch<{ ok: boolean; redirect: string }>("/api/auth/join", {
+      const result = await bffFetch("/api/auth/join", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ invite_ids: [...chosen] }),
@@ -206,4 +206,10 @@ export function JoinCard({
       </Card>
     </FrontDoorFrame>
   );
+}
+
+declare module "@/lib/api/contract" {
+  interface BffResponseOverrides {
+    r_336974552c3dc6f5: [`post /api/auth/join`, { ok: boolean; redirect: string }];
+  }
 }

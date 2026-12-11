@@ -29,7 +29,7 @@ pub struct GoldenLineage {
 }
 
 /// Per-attribute survivorship provenance: which record each surviving golden value came from.
-#[derive(Debug, Clone, PartialEq, Serialize, ::utoipa::ToSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ::utoipa::ToSchema)]
 #[schema(as = GoldenLineage)]
 pub struct GoldenLineageWire {
     /// Content-derived row id: sha256('golden_lineage:' || entity_id || ':' || attribute).

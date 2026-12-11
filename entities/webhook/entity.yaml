@@ -55,6 +55,8 @@ columns:
     volatile: true
     description: "Wall-clock last-write time (database default; advanced by mutations once the entity migrates)."
 indexes:
+  - name: webhooks_org
+    columns: [org_id]
   # V17: the dataset-scoped read path.
   - name: webhooks_dataset
     columns: [dataset_id]

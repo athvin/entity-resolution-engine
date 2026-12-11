@@ -15,7 +15,7 @@ export async function GET(
   return respond(async () => {
     const { org, ds, entityId } = await params;
     const access = await requireDatasetAccess(org, ds, "viewer");
-    const links = await forward<{ items: unknown[] }>(
+    const links = await forward(
       access,
       `/v1/orgs/${org}/datasets/${ds}/entities/${encodeURIComponent(entityId)}/links`,
     );

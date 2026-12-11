@@ -6,10 +6,6 @@ import { bffFetch } from "@/lib/api/client";
 import { historyPoints, valueChanged, type RunLike } from "@/lib/history/snapshots";
 import type { FieldHistoryRow } from "@/components/records/field-history";
 
-interface DetailAtSnapshot {
-  golden: Record<string, unknown>;
-}
-
 /**
  * One golden field's value at each offered snapshot (O12c).
  *
@@ -34,7 +30,7 @@ export function useFieldHistory(
     queries: points.map((point) => ({
       queryKey: ["org", org, "entity-at", entityId, point.snapshot] as const,
       queryFn: () =>
-        bffFetch<DetailAtSnapshot>(
+        bffFetch(
           `/api/orgs/${org}/datasets/${ds}/golden-records/${encodeURIComponent(entityId)}?snapshot=${String(point.snapshot)}`,
         ),
       enabled: attribute !== null,
@@ -48,7 +44,9 @@ export function useFieldHistory(
 
   const pending = results.some((result) => result.isPending);
   const values = results.map((result) => {
-    const raw = result.data?.golden[attribute];
+    const raw = result.data?.golden
+      ? Object.entries(result.data.golden).find(([name]) => name === attribute)?.[1]
+      : undefined;
     return typeof raw === "string" || typeof raw === "number" ? String(raw) : null;
   });
 

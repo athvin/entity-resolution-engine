@@ -8,3 +8,5 @@ params:
   - { name: role, type: varchar }
   - { name: key_hash, type: varchar }
 returns: none
+
+scope: {org: org_id}

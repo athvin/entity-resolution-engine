@@ -27,7 +27,7 @@ pub struct MetricSnapshotSource {
 }
 
 /// One run's duplicate attribution, per source system. The corpus-wide duplicate rate says a tenant has a problem; it does not say WHERE the problem comes from, and the answer is nearly always one feed. Retained per run beside metric_snapshots for the same reason that table exists: a live number says what is true now and nothing about whether a source is getting better or worse.
-#[derive(Debug, Clone, PartialEq, Serialize, ::utoipa::ToSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ::utoipa::ToSchema)]
 #[schema(as = MetricSnapshotSource)]
 pub struct MetricSnapshotSourceWire {
     /// Content-derived row id: sha256('metric_snapshot_sources:' || run_id || ':' || source_system).

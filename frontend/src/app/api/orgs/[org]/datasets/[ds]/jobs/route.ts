@@ -35,7 +35,7 @@ export async function GET(
     // nothing and `/api/orgs/{org}/jobs` answered an object where three separate
     // consumers expected an array. Invisible because the mock returned a bare
     // array too — the W0.4a gate compares routes, not response shapes.
-    const page = await forward<unknown>(access, `/v1/orgs/${org}/datasets/${ds}/jobs`, {
+    const page = await forward(access, `/v1/orgs/${org}/datasets/${ds}/jobs`, {
       searchParams,
     });
     return NextResponse.json(listFrom(page, "jobs"));

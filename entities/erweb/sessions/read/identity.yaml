@@ -16,3 +16,6 @@ returns:
   - { name: acting_org, type: varchar }
   - { name: acting_role, type: varchar }
   - { name: acting_expires_at, type: timestamp }
+
+scope: internal
+scope_reason: "Web authentication or membership operation; the session, invitation, or application authorization boundary establishes access."

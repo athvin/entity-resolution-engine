@@ -13,3 +13,5 @@ params:
   - { name: delivery_id, type: varchar }
   - { name: dataset_binding_id, type: varchar, nullable: true }
 returns: entity
+
+scope: {org: org_id}

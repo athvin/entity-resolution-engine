@@ -34,7 +34,7 @@ export async function GET(
     const access = await requireOrgAccess(org, "viewer");
     // Bare array upstream (`list_datasets_route` returns `Json(json!(out))`),
     // like webhooks — checked against the handler rather than assumed.
-    const datasets = await forward<unknown[]>(access, `/v1/orgs/${org}/datasets`);
+    const datasets = await forward(access, `/v1/orgs/${org}/datasets`);
     return NextResponse.json(datasets);
   });
 }
@@ -83,13 +83,13 @@ export async function POST(
           `only the tour's sample dataset, "${SAMPLE_DATASET}", can be a sample`,
         );
       }
-      const created = await operatorFetch<unknown>(access.identity, `/v1/orgs/${org}/datasets`, {
+      const created = await operatorFetch(access.identity, `/v1/orgs/${org}/datasets`, {
         method: "POST",
         body: parsed.data,
       });
       return NextResponse.json(created, { status: 202 });
     }
-    const created = await forward<unknown>(access, `/v1/orgs/${org}/datasets`, {
+    const created = await forward(access, `/v1/orgs/${org}/datasets`, {
       method: "POST",
       // `role` defaults to viewer AND selects the stored key, so omitting it
       // sends a viewer credential to an admin-only endpoint.

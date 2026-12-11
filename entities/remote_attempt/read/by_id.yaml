@@ -5,3 +5,6 @@ description: "Read immutable remote attempt identity and its latest evidence."
 params:
   - { name: id, type: varchar }
 returns: entity
+
+scope: internal
+scope_reason: "Internal dispatcher operation; the queue claim and job context establish authorization."

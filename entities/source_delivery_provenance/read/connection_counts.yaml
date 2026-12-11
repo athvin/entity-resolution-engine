@@ -7,3 +7,5 @@ params:
 returns:
   - { name: source, type: varchar }
   - { name: connections, type: bigint }
+
+scope: {org: org_id, dataset: dataset_id}

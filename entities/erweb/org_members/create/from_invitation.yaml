@@ -7,3 +7,6 @@ params:
   - { name: user_id, type: varchar }
   - { name: invite_id, type: varchar }
 returns: none
+
+scope: internal
+scope_reason: "Web authentication or membership operation; the session, invitation, or application authorization boundary establishes access."

@@ -277,9 +277,9 @@ export function RunsContent({ org }: { org: string }) {
               <tbody>
                 {(runs.data ?? []).map((run) => (
                   <tr key={run.id} className="border-b last:border-0">
-                    <td className="py-2 pr-4 font-medium">{run.mode ?? "—"}</td>
+                    <td className="py-2 pr-4 font-medium">{run.mode}</td>
                     <td className="py-2 pr-4">
-                      <StateChip state={run.status ?? "unknown"} />
+                      <StateChip state={run.status} />
                     </td>
                     <td className="text-muted-foreground py-2 pr-4">{duration(run)}</td>
                     <td

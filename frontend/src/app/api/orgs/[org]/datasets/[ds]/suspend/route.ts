@@ -17,7 +17,7 @@ export async function POST(
   return respond(async () => {
     const { org, ds } = await params;
     const access = await requireDatasetAccess(org, ds, "admin");
-    const result = await forward<unknown>(access, datasetPath(access, "/suspend"), {
+    const result = await forward(access, datasetPath(access, "/suspend"), {
       method: "POST",
       role: "admin",
     });

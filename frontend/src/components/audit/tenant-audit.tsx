@@ -11,7 +11,7 @@ import { queryKeys } from "@/lib/query/keys";
 export function TenantAuditFeed({ org }: { org: string }) {
   const audit = useQuery({
     queryKey: [...queryKeys.org(org), "audit"],
-    queryFn: () => bffFetch<AuditRow[]>(`/api/orgs/${org}/audit?limit=100`),
+    queryFn: () => bffFetch(`/api/orgs/${org}/audit?limit=100`),
     refetchInterval: 30_000,
     retry: false,
   });
@@ -51,4 +51,10 @@ export function TenantAuditFeed({ org }: { org: string }) {
       <AuditTable rows={audit.data} pending={audit.isPending} showOrg={false} testId="audit-rows" />
     </div>
   );
+}
+
+declare module "@/lib/api/contract" {
+  interface BffResponseOverrides {
+    r_d138543f0eaa22bc: [`/api/orgs/${string}/audit`, AuditRow[]];
+  }
 }

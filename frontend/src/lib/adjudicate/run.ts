@@ -40,7 +40,7 @@ export async function adjudicateReview(
   reviewId: string,
   ai: AiResolved,
 ): Promise<StoredRecommendation> {
-  const answer = await forward<ServerRecommendation>(
+  const answer = await forward(
     access,
     `/v1/orgs/${org}/datasets/${ds}/reviews/${encodeURIComponent(reviewId)}/recommend`,
     {
@@ -65,4 +65,13 @@ export async function adjudicateReview(
       requestedBy: access.identity.user.email,
     },
   );
+}
+
+declare module "@/lib/api/contract" {
+  interface BffResponseOverrides {
+    review_recommendation: [
+      `post /v1/orgs/${string}/datasets/${string}/reviews/${string}/recommend`,
+      ServerRecommendation,
+    ];
+  }
 }

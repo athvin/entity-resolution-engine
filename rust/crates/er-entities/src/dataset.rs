@@ -15,6 +15,7 @@ pub struct Dataset {
     /// Optional human label; the name stays the stable routing handle.
     pub display_name: Option<String>,
     /// The one entity type this dataset's lake resolves. Fixed at creation: the lake's std/golden tables are per-type, so changing it would orphan the corpus. Publish refuses a config whose entity_type differs.
+    #[serde(deserialize_with = "deserialize_dataset_entity_type")]
     pub entity_type: String,
     /// Path to the dataset's config document.
     pub config_path: String,
@@ -29,6 +30,7 @@ pub struct Dataset {
     /// The currently published config version, if any.
     pub active_config_version: Option<i64>,
     /// Dataset lifecycle state. The org's own state gates the whole tenant above this.
+    #[serde(deserialize_with = "deserialize_dataset_state")]
     pub state: String,
     /// True for a sample dataset loaded by the founder tour (#1787): its records are left out of the org's record allowance, up to the bundled sample's size org-wide, and any beyond that count. Set only at creation and only by the operator token, because a flag a tenant could set would be unlimited free records. NULL (every dataset before #1787, and every ordinary one) is not a sample. Nullable with no default so the reconciler adds it to a live store as a safe change.
     pub sample: Option<bool>,
@@ -39,7 +41,7 @@ pub struct Dataset {
 }
 
 /// One of a tenant's resolution domains: its own lake location, config pointer, entity type and lifecycle state. The lake env points at a DuckLake catalog of its own (a METADATA_SCHEMA inside the org's metadata database, or a file catalog locally), so two datasets never share tables.
-#[derive(Debug, Clone, PartialEq, Serialize, ::utoipa::ToSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ::utoipa::ToSchema)]
 #[schema(as = Dataset)]
 pub struct DatasetWire {
     /// The dataset's unique id (UUIDv7, minted at creation).
@@ -51,6 +53,8 @@ pub struct DatasetWire {
     /// Optional human label; the name stays the stable routing handle.
     pub display_name: Option<String>,
     /// The one entity type this dataset's lake resolves. Fixed at creation: the lake's std/golden tables are per-type, so changing it would orphan the corpus. Publish refuses a config whose entity_type differs.
+    #[serde(deserialize_with = "deserialize_dataset_entity_type")]
+    #[schema(schema_with = dataset_entity_type_schema)]
     pub entity_type: String,
     /// Path to the dataset's config document.
     pub config_path: String,
@@ -65,6 +69,8 @@ pub struct DatasetWire {
     /// The currently published config version, if any.
     pub active_config_version: Option<i64>,
     /// Dataset lifecycle state. The org's own state gates the whole tenant above this.
+    #[serde(deserialize_with = "deserialize_dataset_state")]
+    #[schema(schema_with = dataset_state_schema)]
     pub state: String,
     /// True for a sample dataset loaded by the founder tour (#1787): its records are left out of the org's record allowance, up to the bundled sample's size org-wide, and any beyond that count. Set only at creation and only by the operator token, because a flag a tenant could set would be unlimited free records. NULL (every dataset before #1787, and every ordinary one) is not a sample. Nullable with no default so the reconciler adds it to a live store as a safe change.
     pub sample: Option<bool>,
@@ -94,6 +100,56 @@ impl From<&Dataset> for DatasetWire {
             updated_at: row.updated_at,
         }
     }
+}
+
+fn deserialize_dataset_entity_type<'de, D>(deserializer: D) -> Result<String, D::Error>
+where
+    D: ::serde::Deserializer<'de>,
+{
+    let value = String::deserialize(deserializer)?;
+    match value.as_str() {
+        "person" | "account" => Ok(value),
+        _ => Err(::serde::de::Error::custom(concat!(
+            "expected one of: ",
+            "person, account"
+        ))),
+    }
+}
+
+fn dataset_entity_type_schema() -> ::utoipa::openapi::schema::Object {
+    ::utoipa::openapi::schema::ObjectBuilder::new()
+        .schema_type(::utoipa::openapi::schema::Type::String)
+        .enum_values(Some(vec![
+            ::serde_json::Value::String("person".to_string()),
+            ::serde_json::Value::String("account".to_string()),
+        ]))
+        .build()
+}
+
+fn deserialize_dataset_state<'de, D>(deserializer: D) -> Result<String, D::Error>
+where
+    D: ::serde::Deserializer<'de>,
+{
+    let value = String::deserialize(deserializer)?;
+    match value.as_str() {
+        "provisioning" | "active" | "suspended" | "purging" => Ok(value),
+        _ => Err(::serde::de::Error::custom(concat!(
+            "expected one of: ",
+            "provisioning, active, suspended, purging"
+        ))),
+    }
+}
+
+fn dataset_state_schema() -> ::utoipa::openapi::schema::Object {
+    ::utoipa::openapi::schema::ObjectBuilder::new()
+        .schema_type(::utoipa::openapi::schema::Type::String)
+        .enum_values(Some(vec![
+            ::serde_json::Value::String("provisioning".to_string()),
+            ::serde_json::Value::String("active".to_string()),
+            ::serde_json::Value::String("suspended".to_string()),
+            ::serde_json::Value::String("purging".to_string()),
+        ]))
+        .build()
 }
 
 impl Dataset {

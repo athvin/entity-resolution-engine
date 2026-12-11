@@ -21,7 +21,7 @@ export async function GET(
   return respond(async () => {
     const { org, ds } = await params;
     const access = await requireDatasetAccess(org, ds, "viewer");
-    const lexicon = await forward<unknown>(access, `/v1/orgs/${org}/datasets/${ds}/lexicon`);
+    const lexicon = await forward(access, `/v1/orgs/${org}/datasets/${ds}/lexicon`);
     return NextResponse.json(lexicon);
   });
 }
@@ -37,7 +37,7 @@ export async function PUT(
     if (!parsed.success) {
       throw new BffFailure(422, "validation", "pairs[{variant_a, variant_b}] required");
     }
-    const result = await forward<unknown>(access, `/v1/orgs/${org}/datasets/${ds}/lexicon`, {
+    const result = await forward(access, `/v1/orgs/${org}/datasets/${ds}/lexicon`, {
       method: "PUT",
       role: "steward",
       body: parsed.data,

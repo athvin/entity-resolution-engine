@@ -6,10 +6,11 @@ import {
   DEFAULT_MASTER_ELECTION_POLICY,
   isMasterElectionPolicy,
 } from "@/lib/domain/master-election";
+import type { components } from "@/lib/api/schema";
 
 interface MergePlan {
   entity_id: string;
-  master_key: string;
+  master_key: string | null;
   member_count: number;
   member_records: string[];
   golden_given_name: string | null;
@@ -35,6 +36,19 @@ const COLUMNS = [
  * shape is known here, so a field that stopped being one of these should be a
  * type error rather than an `[object Object]` in someone's spreadsheet. */
 type PlanValue = MergePlan[(typeof COLUMNS)[number]];
+
+function csvPlan(plan: components["schemas"]["MergePlan"]): MergePlan {
+  return {
+    entity_id: plan.entity_id,
+    master_key: plan.master_key ?? plan.master_record_key ?? null,
+    member_count: plan.member_count ?? plan.member_records.length,
+    member_records: plan.member_records,
+    golden_given_name: plan.given_name ?? null,
+    golden_family_name: plan.family_name ?? null,
+    golden_email: plan.email ?? null,
+    golden_phone_e164: plan.phone_e164 ?? null,
+  };
+}
 
 // csvCell/csvRow live in @/lib/bff/csv — shared with segments/export, and the
 // one place formula injection is neutralized. `member_records` is the only list
@@ -76,20 +90,17 @@ export async function GET(
 
     const searchParams = new URLSearchParams({ policy, format: "json" });
     if (since) searchParams.set("since", since);
-    const { items } = await forward<{ items: MergePlan[] }>(
-      access,
-      `/v1/orgs/${org}/datasets/${ds}/merge-plans`,
-      {
-        searchParams,
-      },
-    );
+    const { items } = await forward(access, `/v1/orgs/${org}/datasets/${ds}/merge-plans`, {
+      searchParams,
+    });
 
     if (format === "json") {
       return NextResponse.json({ items, policy });
     }
 
     const lines = [COLUMNS.join(",")];
-    for (const plan of items) {
+    for (const item of items) {
+      const plan = csvPlan(item);
       // Annotated PlanValue rather than left to infer: csvRow takes `unknown[]`,
       // and this is what keeps the type comment above honest — a field that
       // stops being a PlanValue is a type error here, not an `[object Object]`

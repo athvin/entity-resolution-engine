@@ -4,3 +4,6 @@ description: "One tenant by its id — the dispatcher's lookup once a child row 
 params:
   - { name: id, type: varchar }
 returns: entity
+
+scope: internal
+scope_reason: "Global control-plane operation; this relation has no tenant scope columns."

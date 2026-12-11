@@ -11,6 +11,7 @@ function dataset(name: string, state: DatasetSummary["state"] = "active"): Datas
     entity_type: "person",
     state,
     active_config_version: 1,
+    sample: false,
     created_at: "2026-09-20T12:00:00Z",
     updated_at: "2026-09-20T12:00:00Z",
   };

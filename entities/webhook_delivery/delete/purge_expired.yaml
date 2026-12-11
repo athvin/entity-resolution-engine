@@ -6,3 +6,6 @@ params:
   - { name: retention_days, type: bigint }
   - { name: batch, type: bigint }
 returns: none
+
+scope: internal
+scope_reason: "Internal lookup or mutation; the caller establishes tenant authorization before using this operation."

@@ -28,7 +28,7 @@ export async function POST(
     if (!parsed.ok) {
       throw new BffFailure(422, "validation", parsed.reason);
     }
-    const label = await forward<unknown>(access, `/v1/orgs/${org}/datasets/${ds}/labels`, {
+    const label = await forward(access, `/v1/orgs/${org}/datasets/${ds}/labels`, {
       method: "POST",
       // `role` defaults to VIEWER and selects the stored key, so omitting it
       // forwards a viewer credential to a steward-only endpoint and gets a 403
@@ -65,7 +65,7 @@ export async function GET(
       const value = incoming.get(key);
       if (value !== null) searchParams.set(key, value);
     }
-    const page = await forward<unknown>(access, `/v1/orgs/${org}/datasets/${ds}/labels`, {
+    const page = await forward(access, `/v1/orgs/${org}/datasets/${ds}/labels`, {
       searchParams,
     });
     return NextResponse.json(listFrom(page, "labels"));

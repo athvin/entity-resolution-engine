@@ -5,3 +5,5 @@ description: "An org's schedules, oldest first."
 params:
   - { name: dataset_id, type: varchar }
 returns: entity
+
+scope: {dataset: dataset_id}

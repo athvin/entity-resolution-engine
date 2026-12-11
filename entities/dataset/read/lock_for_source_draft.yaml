@@ -5,3 +5,6 @@ description: "Check the active version and serialize source draft requests with 
 params:
   - { name: id, type: varchar }
 returns: entity
+
+scope: internal
+scope_reason: "Internal lookup or mutation; the caller establishes tenant authorization before using this operation."

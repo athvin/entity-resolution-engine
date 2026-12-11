@@ -10,3 +10,6 @@ params:
   - { name: detail, type: json }
   - { name: trace_id, type: varchar, nullable: true }
 returns: none
+
+scope: internal
+scope_reason: "Global control-plane operation; this relation has no tenant scope columns."

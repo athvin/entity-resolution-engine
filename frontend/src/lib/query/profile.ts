@@ -169,8 +169,7 @@ export function useProfile(
   if (source) params.set("source", source);
   return useQuery({
     queryKey: queryKeys.profile(org, ds, subject, source, tier),
-    queryFn: () =>
-      bffFetch<Profile>(`/api/orgs/${org}/datasets/${ds}/profile?${params.toString()}`),
+    queryFn: () => bffFetch(`/api/orgs/${org}/datasets/${ds}/profile?${params.toString()}`),
     retry: false,
   });
 }
@@ -183,7 +182,7 @@ export function useRunProfile(org: string, ds: string) {
   const client = useQueryClient();
   return useMutation({
     mutationFn: (body: { subject: ProfileSubject; source?: string; tier: number }) =>
-      bffFetch<{ job_id: string }>(`/api/orgs/${org}/datasets/${ds}/profile`, {
+      bffFetch(`/api/orgs/${org}/datasets/${ds}/profile`, {
         method: "POST",
         body: JSON.stringify(body),
       }),
@@ -209,9 +208,20 @@ export interface ProfileNarrative {
 export function useProfileNarrative(org: string, ds: string) {
   return useMutation({
     mutationFn: (body: { subject: ProfileSubject; source?: string; tier: number }) =>
-      bffFetch<ProfileNarrative>(`/api/orgs/${org}/datasets/${ds}/profile/explain`, {
+      bffFetch(`/api/orgs/${org}/datasets/${ds}/profile/explain`, {
         method: "POST",
         body: JSON.stringify(body),
       }),
   });
+}
+
+declare module "@/lib/api/contract" {
+  interface BffResponseOverrides {
+    r_e8527dad5b3e1155: [`/api/orgs/${string}/datasets/${string}/profile`, Profile];
+    r_47017bc7b57b2516: [`post /api/orgs/${string}/datasets/${string}/profile`, { job_id: string }];
+    r_4f900fa9b5e2397c: [
+      `post /api/orgs/${string}/datasets/${string}/profile/explain`,
+      ProfileNarrative,
+    ];
+  }
 }

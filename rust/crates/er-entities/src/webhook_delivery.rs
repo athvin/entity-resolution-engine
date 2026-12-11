@@ -19,6 +19,7 @@ pub struct WebhookDelivery {
     /// The exact body to POST. Stored rather than rebuilt so a retry delivers the same bytes the signature was computed over, and so the log shows what was actually sent.
     pub payload: ::serde_json::Value,
     /// pending until a drain settles it; delivered on a 2xx; failed when retries are exhausted or the destination is refused outright.
+    #[serde(deserialize_with = "deserialize_webhook_delivery_state")]
     pub state: String,
     /// Attempts handed out. Counted when claimed, not when reported, so a drainer that dies still consumes one.
     pub attempt: i64,
@@ -39,7 +40,7 @@ pub struct WebhookDelivery {
 }
 
 /// One attempt-tracked delivery of one event to one subscriber. The event is recorded here BEFORE any network call, so a subscriber that is briefly unreachable gets the event late instead of never.
-#[derive(Debug, Clone, PartialEq, Serialize, ::utoipa::ToSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ::utoipa::ToSchema)]
 #[schema(as = WebhookDelivery)]
 pub struct WebhookDeliveryWire {
     /// UUIDv7, minted by the application.
@@ -55,6 +56,8 @@ pub struct WebhookDeliveryWire {
     /// The exact body to POST. Stored rather than rebuilt so a retry delivers the same bytes the signature was computed over, and so the log shows what was actually sent.
     pub payload: ::serde_json::Value,
     /// pending until a drain settles it; delivered on a 2xx; failed when retries are exhausted or the destination is refused outright.
+    #[serde(deserialize_with = "deserialize_webhook_delivery_state")]
+    #[schema(schema_with = webhook_delivery_state_schema)]
     pub state: String,
     /// Attempts handed out. Counted when claimed, not when reported, so a drainer that dies still consumes one.
     pub attempt: i64,
@@ -94,6 +97,31 @@ impl From<&WebhookDelivery> for WebhookDeliveryWire {
             updated_at: row.updated_at,
         }
     }
+}
+
+fn deserialize_webhook_delivery_state<'de, D>(deserializer: D) -> Result<String, D::Error>
+where
+    D: ::serde::Deserializer<'de>,
+{
+    let value = String::deserialize(deserializer)?;
+    match value.as_str() {
+        "pending" | "delivered" | "failed" => Ok(value),
+        _ => Err(::serde::de::Error::custom(concat!(
+            "expected one of: ",
+            "pending, delivered, failed"
+        ))),
+    }
+}
+
+fn webhook_delivery_state_schema() -> ::utoipa::openapi::schema::Object {
+    ::utoipa::openapi::schema::ObjectBuilder::new()
+        .schema_type(::utoipa::openapi::schema::Type::String)
+        .enum_values(Some(vec![
+            ::serde_json::Value::String("pending".to_string()),
+            ::serde_json::Value::String("delivered".to_string()),
+            ::serde_json::Value::String("failed".to_string()),
+        ]))
+        .build()
 }
 
 impl WebhookDelivery {

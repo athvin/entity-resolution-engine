@@ -3,9 +3,6 @@ import { TOUR_VERSIONS } from "@/lib/domain/onboarding";
 import { rolesAtLeast } from "@/lib/domain/roles";
 import type { DatasetSummary } from "@/lib/query/datasets";
 import type { DuplicateGroup, DuplicatesPage } from "@/lib/query/duplicates";
-import type { RunRow } from "@/lib/query/hooks";
-import type { MemberRow } from "@/lib/query/members";
-import type { ReviewPage } from "@/lib/query/reviews";
 import type { TourContext, TourDefinition } from "../types";
 
 /**
@@ -26,7 +23,7 @@ const datasetReads = new WeakMap<AbortSignal, Promise<DatasetSummary[]>>();
 function datasets(context: TourContext, signal: AbortSignal): Promise<DatasetSummary[]> {
   let read = datasetReads.get(signal);
   if (!read) {
-    read = bffFetch<DatasetSummary[]>(`/api/orgs/${context.org}/datasets`, { signal }).then((all) =>
+    read = bffFetch(`/api/orgs/${context.org}/datasets`, { signal }).then((all) =>
       all.filter((dataset) => dataset.state !== "purging"),
     );
     datasetReads.set(signal, read);
@@ -62,15 +59,15 @@ export async function largestGroup(
   ds: string,
   signal: AbortSignal,
 ): Promise<DuplicateGroup | null> {
-  const base = `/api/orgs/${context.org}/datasets/${ds}/duplicates`;
-  const page = await bffFetch<DuplicatesPage>(`${base}?limit=200`, { signal });
+  const base = `/api/orgs/${context.org}/datasets/${ds}/duplicates` as const;
+  const page = await bffFetch(`${base}?limit=200`, { signal });
   let largest = page.items.reduce<DuplicateGroup | null>(
     (best, group) => (best === null || group.member_count > best.member_count ? group : best),
     null,
   );
   if (largest === null || page.next_cursor === null) return largest;
   for (let probe = 0; probe < LARGEST_PROBES; probe += 1) {
-    const bigger: DuplicatesPage = await bffFetch<DuplicatesPage>(
+    const bigger: DuplicatesPage = await bffFetch(
       `${base}?min_members=${String(largest.member_count + 1)}&limit=1`,
       { signal },
     );
@@ -98,10 +95,9 @@ export const MEMBER_TOUR: TourDefinition = {
       body: "Everything here lives in a dataset: its own records, rules and results. Switch between them here.",
       anchor: "dataset-switcher",
       prepare: async (context, signal) => {
-        const read = await bffFetch<{ workspace: string }>(
-          `/api/me/onboarding?org=${encodeURIComponent(context.org)}`,
-          { signal },
-        );
+        const read = await bffFetch(`/api/me/onboarding?org=${encodeURIComponent(context.org)}`, {
+          signal,
+        });
         const any = (await datasets(context, signal)).length > 0;
         return {
           title: `This is ${read.workspace}'s workspace`,
@@ -121,7 +117,7 @@ export const MEMBER_TOUR: TourDefinition = {
       prepare: async (context, signal) => {
         const ds = await memberDataset(context, signal);
         if (!ds) return null;
-        const page = await bffFetch<DuplicatesPage>(
+        const page = await bffFetch(
           `/api/orgs/${context.org}/datasets/${ds}/duplicates?min_members=2&limit=1`,
           { signal },
         );
@@ -161,7 +157,7 @@ export const MEMBER_TOUR: TourDefinition = {
       prepare: async (context, signal) => {
         const ds = await memberDataset(context, signal);
         if (!ds) return null;
-        const open = await bffFetch<ReviewPage>(
+        const open = await bffFetch(
           `/api/orgs/${context.org}/datasets/${ds}/reviews?status=open&limit=1`,
           { signal },
         );
@@ -183,7 +179,7 @@ export const MEMBER_TOUR: TourDefinition = {
       prepare: async (context, signal) => {
         const ds = await memberDataset(context, signal);
         if (!ds) return null;
-        const runs = await bffFetch<RunRow[]>(`/api/orgs/${context.org}/datasets/${ds}/runs`, {
+        const runs = await bffFetch(`/api/orgs/${context.org}/datasets/${ds}/runs`, {
           signal,
         });
         const latest = runs[0];
@@ -216,7 +212,7 @@ export const MEMBER_TOUR: TourDefinition = {
       anchor: "members-table",
       route: (context) => `/${context.org}/settings/members`,
       prepare: async (context, signal) => {
-        const read = await bffFetch<{ members: MemberRow[] }>(`/api/orgs/${context.org}/members`, {
+        const read = await bffFetch(`/api/orgs/${context.org}/members`, {
           signal,
         });
         const admins = read.members

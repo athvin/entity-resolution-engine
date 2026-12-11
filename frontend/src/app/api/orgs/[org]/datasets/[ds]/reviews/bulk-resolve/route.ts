@@ -27,15 +27,11 @@ export async function POST(
     if (!parsed.success) {
       throw new BffFailure(422, "validation", "items[{review_id, resolution}] required");
     }
-    const result = await forward<unknown>(
-      access,
-      `/v1/orgs/${org}/datasets/${ds}/reviews:bulk-resolve`,
-      {
-        method: "POST",
-        role: "steward",
-        body: parsed.data,
-      },
-    );
+    const result = await forward(access, `/v1/orgs/${org}/datasets/${ds}/reviews:bulk-resolve`, {
+      method: "POST",
+      role: "steward",
+      body: parsed.data,
+    });
     return NextResponse.json(result);
   });
 }

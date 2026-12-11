@@ -29,6 +29,7 @@ export interface PublishResult {
   tier: string | null;
   changed_blocks: string[];
   jobs_enqueued: string[];
+  published_by?: string;
   /**
    * What the latest profile says about the config that just went live —
    * advice, never a refusal.
@@ -49,8 +50,7 @@ export const configKey = (org: string, ds: string) => ["org", org, "ds", ds, "co
 export function useActiveConfig(org: string, ds: string) {
   return useQuery({
     queryKey: [...configKey(org, ds), "active"],
-    queryFn: () =>
-      bffFetch<ConfigVersionDetail>(`${workspaceApiPrefix}/orgs/${org}/datasets/${ds}/config`),
+    queryFn: () => bffFetch(`${workspaceApiPrefix}/orgs/${org}/datasets/${ds}/config`),
   });
 }
 
@@ -79,17 +79,14 @@ export function useOrgEntityType(org: string, ds: string): "person" | "account" 
 export function useConfigVersions(org: string, ds: string) {
   return useQuery({
     queryKey: [...configKey(org, ds), "versions"],
-    queryFn: () => bffFetch<ConfigVersionRow[]>(`/api/orgs/${org}/datasets/${ds}/config/versions`),
+    queryFn: () => bffFetch(`/api/orgs/${org}/datasets/${ds}/config/versions`),
   });
 }
 
 export function useConfigVersion(org: string, ds: string, version: number | null) {
   return useQuery({
     queryKey: [...configKey(org, ds), "version", version],
-    queryFn: () =>
-      bffFetch<ConfigVersionDetail>(
-        `/api/orgs/${org}/datasets/${ds}/config/versions/${String(version)}`,
-      ),
+    queryFn: () => bffFetch(`/api/orgs/${org}/datasets/${ds}/config/versions/${String(version)}`),
     enabled: version !== null,
   });
 }
@@ -98,7 +95,7 @@ export function useCreateDraft(org: string, ds: string) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (yaml: string) =>
-      bffFetch<{ version: number }>(`/api/orgs/${org}/datasets/${ds}/config/versions`, {
+      bffFetch(`/api/orgs/${org}/datasets/${ds}/config/versions`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ yaml }),
@@ -111,14 +108,11 @@ export function useSaveSourceDraft(org: string, ds: string) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (source: components["schemas"]["SourceDraftIn"]) =>
-      bffFetch<components["schemas"]["ConfigDraftCreated"]>(
-        `${workspaceApiPrefix}/orgs/${org}/datasets/${ds}/sources/drafts`,
-        {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify(source),
-        },
-      ),
+      bffFetch(`${workspaceApiPrefix}/orgs/${org}/datasets/${ds}/sources/drafts`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(source),
+      }),
     onSettled: () => void queryClient.invalidateQueries({ queryKey: configKey(org, ds) }),
   });
 }
@@ -127,10 +121,11 @@ export function useActivateSource(org: string, ds: string) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: ({ key, body }: { key: string; body: FormData }) =>
-      bffFetch<components["schemas"]["SourceActivationReceipt"]>(
-        `${workspaceApiPrefix}/orgs/${org}/datasets/${ds}/sources/activations`,
-        { method: "POST", headers: { "idempotency-key": key }, body },
-      ),
+      bffFetch(`${workspaceApiPrefix}/orgs/${org}/datasets/${ds}/sources/activations`, {
+        method: "POST",
+        headers: { "idempotency-key": key },
+        body,
+      }),
     onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: configKey(org, ds) });
       void queryClient.invalidateQueries({ queryKey: queryKeys.dataset(org, ds) });
@@ -144,12 +139,9 @@ export function usePublish(org: string, ds: string) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (version: number) =>
-      bffFetch<PublishResult>(
-        `/api/orgs/${org}/datasets/${ds}/config/versions/${String(version)}/publish`,
-        {
-          method: "POST",
-        },
-      ),
+      bffFetch(`/api/orgs/${org}/datasets/${ds}/config/versions/${String(version)}/publish`, {
+        method: "POST",
+      }),
     onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: configKey(org, ds) });
       void queryClient.invalidateQueries({ queryKey: queryKeys.dataset(org, ds) });
@@ -157,4 +149,34 @@ export function usePublish(org: string, ds: string) {
       void queryClient.invalidateQueries({ queryKey: queryKeys.sources(org, ds) });
     },
   });
+}
+
+declare module "@/lib/api/contract" {
+  interface BffResponseOverrides {
+    r_f1092d07cbe3fc53: [`/api/orgs/${string}/datasets/${string}/config`, ConfigVersionDetail];
+    r_e2f34dafa25f714a: [
+      `/api/orgs/${string}/datasets/${string}/config/versions`,
+      ConfigVersionRow[],
+    ];
+    r_952b0d7be292139b: [
+      `/api/orgs/${string}/datasets/${string}/config/versions/${string}`,
+      ConfigVersionDetail,
+    ];
+    r_9249c747cb49204b: [
+      `post /api/orgs/${string}/datasets/${string}/config/versions`,
+      { version: number },
+    ];
+    r_023ab184e3569ead: [
+      `post /api/orgs/${string}/datasets/${string}/sources/drafts`,
+      components["schemas"]["ConfigDraftCreated"],
+    ];
+    r_39c5178b2d4e463c: [
+      `post /api/orgs/${string}/datasets/${string}/sources/activations`,
+      components["schemas"]["SourceActivationReceipt"],
+    ];
+    r_d2af6eeb172df22b: [
+      `post /api/orgs/${string}/datasets/${string}/config/versions/${string}/publish`,
+      PublishResult,
+    ];
+  }
 }

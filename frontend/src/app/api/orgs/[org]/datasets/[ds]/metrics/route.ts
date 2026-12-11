@@ -9,10 +9,7 @@ export async function GET(
   return respond(async () => {
     const { org, ds } = await params;
     const access = await requireDatasetAccess(org, ds, "viewer");
-    const metrics = await forward<Record<string, unknown>>(
-      access,
-      `/v1/orgs/${org}/datasets/${ds}/metrics`,
-    );
+    const metrics = await forward(access, `/v1/orgs/${org}/datasets/${ds}/metrics`);
     return NextResponse.json(metrics);
   });
 }

@@ -7,3 +7,5 @@ params:
   - { name: event_type, type: varchar }
   - { name: dataset_id, type: varchar, nullable: true }
 returns: entity
+
+scope: {org: org_id}

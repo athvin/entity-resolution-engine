@@ -70,6 +70,8 @@ columns:
     volatile: true
     description: "Wall-clock last-write time (database default; advanced by mutations once the entity migrates)."
 indexes:
+  - name: config_versions_org
+    columns: [org_id, dataset_id]
   # V17: the dataset-scoped read path.
   - name: config_versions_dataset
     columns: [dataset_id, version]

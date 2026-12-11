@@ -35,7 +35,7 @@ pub struct AcctGoldenRecord {
 }
 
 /// One resolved account/organization: the surviving value per attribute, at a snapshot.
-#[derive(Debug, Clone, PartialEq, Serialize, ::utoipa::ToSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ::utoipa::ToSchema)]
 #[schema(as = AcctGoldenRecord)]
 pub struct AcctGoldenRecordWire {
     /// Persistent entity id (deterministic UUIDv7, minted by reconcile); the survivorship key.

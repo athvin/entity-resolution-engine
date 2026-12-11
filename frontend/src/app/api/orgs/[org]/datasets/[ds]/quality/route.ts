@@ -30,7 +30,7 @@ export async function GET(
     const searchParams = new URLSearchParams();
     const limit = new URL(request.url).searchParams.get("limit");
     if (limit !== null) searchParams.set("limit", limit);
-    const quality = await forward<unknown>(access, `/v1/orgs/${org}/datasets/${ds}/quality`, {
+    const quality = await forward(access, `/v1/orgs/${org}/datasets/${ds}/quality`, {
       searchParams,
     });
     return NextResponse.json(quality);

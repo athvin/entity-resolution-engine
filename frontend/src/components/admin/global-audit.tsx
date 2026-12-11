@@ -25,7 +25,7 @@ interface GlobalAudit {
 export function GlobalAuditFeed() {
   const audit = useQuery({
     queryKey: ["admin", "audit"],
-    queryFn: () => bffFetch<GlobalAudit>("/api/admin/audit"),
+    queryFn: () => bffFetch("/api/admin/audit"),
     refetchInterval: 30_000,
   });
 
@@ -65,4 +65,10 @@ export function GlobalAuditFeed() {
       </section>
     </div>
   );
+}
+
+declare module "@/lib/api/contract" {
+  interface BffResponseOverrides {
+    r_032d092fc6130a9e: [`/api/admin/audit`, GlobalAudit];
+  }
 }

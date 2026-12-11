@@ -16,3 +16,5 @@ params:
   - { name: active_config_version, type: bigint, nullable: true }
   - { name: state, type: varchar }
 returns: none
+
+scope: {org: org_id}

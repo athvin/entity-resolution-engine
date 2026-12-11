@@ -17,7 +17,7 @@ export async function GET(
       const value = incoming.get(key);
       if (value !== null) searchParams.set(key, value);
     }
-    const page = await forward<unknown>(access, `/v1/orgs/${org}/datasets/${ds}/match-scores`, {
+    const page = await forward(access, `/v1/orgs/${org}/datasets/${ds}/match-scores`, {
       searchParams,
     });
     return NextResponse.json(page);

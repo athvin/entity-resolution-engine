@@ -5,3 +5,5 @@ description: "An org's AI settings row, if it has chosen; no row means the deplo
 params:
   - { name: org_id, type: varchar }
 returns: entity
+
+scope: {org: org_id}

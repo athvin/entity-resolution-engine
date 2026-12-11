@@ -4,3 +4,5 @@ description: "Every label a tenant has, for the training pass to materialise int
 params:
   - { name: dataset_id, type: varchar }
 returns: entity
+
+scope: {dataset: dataset_id}

@@ -5,3 +5,6 @@ description: "Find the first registered workspace for an administrator without m
 params: []
 returns:
   - { name: org, type: varchar, nullable: false }
+
+scope: internal
+scope_reason: "Web authentication or membership operation; the session, invitation, or application authorization boundary establishes access."

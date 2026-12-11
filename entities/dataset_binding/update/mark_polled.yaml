@@ -5,3 +5,6 @@ description: "Stamp a source binding as polled now (#1606), so a cron cadence li
 params:
   - { name: binding_id, type: varchar }
 returns: none
+
+scope: internal
+scope_reason: "Internal lookup or mutation; the caller establishes tenant authorization before using this operation."

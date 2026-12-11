@@ -56,16 +56,12 @@ export async function POST(
       throw new BffFailure(503, "internal", `the profile narrative is unavailable: ${ai.reason}`);
     }
 
-    const narrative = await forward<ServerNarrative>(
-      access,
-      `/v1/orgs/${org}/datasets/${ds}/profile/explain`,
-      {
-        method: "POST",
-        role: "viewer",
-        body: parsed.data,
-        aiKey: ai.keySource === "org" ? ai.apiKey : undefined,
-      },
-    );
+    const narrative = await forward(access, `/v1/orgs/${org}/datasets/${ds}/profile/explain`, {
+      method: "POST",
+      role: "viewer",
+      body: parsed.data,
+      aiKey: ai.keySource === "org" ? ai.apiKey : undefined,
+    });
     if (narrative.summary === null) {
       // The safety-refusal case lands here too, and reads as "no narrative"
       // rather than as an outage.
@@ -73,4 +69,13 @@ export async function POST(
     }
     return NextResponse.json({ summary: narrative.summary, blocking: narrative.blocking });
   });
+}
+
+declare module "@/lib/api/contract" {
+  interface BffResponseOverrides {
+    profile_narrative: [
+      `post /v1/orgs/${string}/datasets/${string}/profile/explain`,
+      ServerNarrative,
+    ];
+  }
 }

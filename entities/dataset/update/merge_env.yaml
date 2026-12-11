@@ -6,3 +6,5 @@ params:
   - { name: patch, type: json }
   - { name: org_id, type: varchar }
 returns: none
+
+scope: {org: org_id}

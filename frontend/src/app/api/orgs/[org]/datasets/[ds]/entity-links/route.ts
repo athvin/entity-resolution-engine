@@ -18,7 +18,7 @@ export async function POST(
     const { org, ds } = await params;
     const access = await requireDatasetAccess(org, ds, "steward");
     const body: unknown = await request.json();
-    const link = await forward<unknown>(access, `/v1/orgs/${org}/datasets/${ds}/entity-links`, {
+    const link = await forward(access, `/v1/orgs/${org}/datasets/${ds}/entity-links`, {
       method: "POST",
       body,
     });

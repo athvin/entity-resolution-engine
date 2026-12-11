@@ -30,7 +30,7 @@ export async function GET(
     // `{snapshot, series}` on the wire, a bare array to the browser — the
     // convention the jobs route established. The snapshot is the pin this read
     // was taken at, which the series itself does not need to carry.
-    const page = await forward<unknown>(access, `/v1/orgs/${org}/datasets/${ds}/insights`, {
+    const page = await forward(access, `/v1/orgs/${org}/datasets/${ds}/insights`, {
       searchParams,
     });
     return NextResponse.json(listFrom(page, "series"));

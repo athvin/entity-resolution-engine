@@ -35,7 +35,7 @@ function Workspace({
   const context = useQuery({
     queryKey: [...queryKeys.org(org), "browser-context"],
     queryFn: async () => {
-      const result = await bffFetch<Context>(
+      const result = await bffFetch(
         `${workspaceApiPrefix}/orgs/${encodeURIComponent(org)}/browser-context`,
       );
       client.setQueryData(queryKeys.session(), result);
@@ -98,4 +98,10 @@ if (container && org) {
       </AppProviders>
     </Providers>,
   );
+}
+
+declare module "@/lib/api/contract" {
+  interface BffResponseOverrides {
+    r_6564ebc3c968e55a: [`/api/orgs/${string}/browser-context`, Context];
+  }
 }

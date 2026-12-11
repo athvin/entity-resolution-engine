@@ -5,3 +5,6 @@ description: "Mark a staged action applied after the dispatcher drains it to the
 params:
   - { name: action_id, type: varchar }
 returns: none
+
+scope: internal
+scope_reason: "Internal lookup or mutation; the caller establishes tenant authorization before using this operation."

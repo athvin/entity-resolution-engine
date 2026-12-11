@@ -35,7 +35,7 @@ export function useReviewRecommendations(org: string, ds: string, reviewIds: str
     queryFn: () => {
       const params = new URLSearchParams();
       for (const id of ids) params.append("review_id", id);
-      return bffFetch<Record<string, ReviewRecommendation>>(
+      return bffFetch(
         `/api/orgs/${org}/datasets/${ds}/reviews/recommendations?${params.toString()}`,
       );
     },
@@ -68,7 +68,7 @@ export function useRecommendBulk(org: string, ds: string) {
   const client = useQueryClient();
   return useMutation({
     mutationFn: (reviewIds: string[]) =>
-      bffFetch<BulkAdjudicateResult>(`/api/orgs/${org}/datasets/${ds}/reviews/recommend-bulk`, {
+      bffFetch(`/api/orgs/${org}/datasets/${ds}/reviews/recommend-bulk`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ review_ids: reviewIds }),
@@ -83,7 +83,7 @@ export function useRecommendReview(org: string, ds: string) {
   const client = useQueryClient();
   return useMutation({
     mutationFn: (reviewId: string) =>
-      bffFetch<ReviewRecommendation>(
+      bffFetch(
         `/api/orgs/${org}/datasets/${ds}/reviews/${encodeURIComponent(reviewId)}/recommend`,
         { method: "POST" },
       ),
@@ -94,4 +94,21 @@ export function useRecommendReview(org: string, ds: string) {
       void client.invalidateQueries({ queryKey: queryKeys.reviewRecommendationsAll(org, ds) });
     },
   });
+}
+
+declare module "@/lib/api/contract" {
+  interface BffResponseOverrides {
+    r_8a3664e910b74701: [
+      `/api/orgs/${string}/datasets/${string}/reviews/recommendations`,
+      Record<string, ReviewRecommendation>,
+    ];
+    r_2bc4f72cb273ccf7: [
+      `post /api/orgs/${string}/datasets/${string}/reviews/recommend-bulk`,
+      BulkAdjudicateResult,
+    ];
+    r_4feec6dcb9cede9e: [
+      `post /api/orgs/${string}/datasets/${string}/reviews/${string}/recommend`,
+      ReviewRecommendation,
+    ];
+  }
 }

@@ -49,7 +49,7 @@ export async function POST(
       throw new BffFailure(422, "validation", "entity_id is required");
     }
 
-    const answer = await forward<EnrichResponse & { model: string }>(
+    const answer = await forward(
       access,
       `/v1/orgs/${org}/datasets/${ds}/golden-records/${encodeURIComponent(parsed.data.entity_id)}/enrich`,
       {
@@ -63,4 +63,13 @@ export async function POST(
       refused: answer.refused,
     } satisfies EnrichResponse);
   });
+}
+
+declare module "@/lib/api/contract" {
+  interface BffResponseOverrides {
+    record_enrichment: [
+      `post /v1/orgs/${string}/datasets/${string}/golden-records/${string}/enrich`,
+      EnrichResponse,
+    ];
+  }
 }

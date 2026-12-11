@@ -15,8 +15,10 @@ pub struct Tag {
     /// What the tag means, for the steward who inherits it. Null when nobody wrote one.
     pub description: Option<String>,
     /// Who the tag belongs to. `user` is the steward's vocabulary; `system` is reserved for tags the platform itself writes (merge, manual_merge, unmatch, link, split) — a system tag cannot be retired through the API, and its name cannot be taken by a user tag, so the two vocabularies can never collide.
+    #[serde(deserialize_with = "deserialize_tag_kind")]
     pub kind: String,
     /// The minimum role allowed to apply or unapply this tag. Null means the route default (steward). Finer than the route's role check because a tag can name a decision only an admin should be able to mark — the spec's per-tag permission.
+    #[serde(deserialize_with = "deserialize_tag_apply_min_role")]
     pub apply_min_role: Option<String>,
     /// Whether the tag is in use. Retiring is a soft delete: `taggings` references this row, every foreign key in this schema is NO ACTION, and a hard DELETE would therefore fail for exactly the tags that had been used — which is the bug D11 found in webhooks. Keeping the row also keeps the history legible: what a group was once marked as is part of why it was handled the way it was.
     pub active: bool,
@@ -29,7 +31,7 @@ pub struct Tag {
 }
 
 /// A tenant's own label for entities and review groups: the vocabulary a steward sorts work by.
-#[derive(Debug, Clone, PartialEq, Serialize, ::utoipa::ToSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ::utoipa::ToSchema)]
 #[schema(as = Tag)]
 pub struct TagWire {
     /// The tag's unique id (UUIDv7, minted by the application).
@@ -41,8 +43,12 @@ pub struct TagWire {
     /// What the tag means, for the steward who inherits it. Null when nobody wrote one.
     pub description: Option<String>,
     /// Who the tag belongs to. `user` is the steward's vocabulary; `system` is reserved for tags the platform itself writes (merge, manual_merge, unmatch, link, split) — a system tag cannot be retired through the API, and its name cannot be taken by a user tag, so the two vocabularies can never collide.
+    #[serde(deserialize_with = "deserialize_tag_kind")]
+    #[schema(schema_with = tag_kind_schema)]
     pub kind: String,
     /// The minimum role allowed to apply or unapply this tag. Null means the route default (steward). Finer than the route's role check because a tag can name a decision only an admin should be able to mark — the spec's per-tag permission.
+    #[serde(deserialize_with = "deserialize_tag_apply_min_role")]
+    #[schema(schema_with = tag_apply_min_role_schema)]
     pub apply_min_role: Option<String>,
     /// Whether the tag is in use. Retiring is a soft delete: `taggings` references this row, every foreign key in this schema is NO ACTION, and a hard DELETE would therefore fail for exactly the tags that had been used — which is the bug D11 found in webhooks. Keeping the row also keeps the history legible: what a group was once marked as is part of why it was handled the way it was.
     pub active: bool,
@@ -69,6 +75,57 @@ impl From<&Tag> for TagWire {
             updated_at: row.updated_at,
         }
     }
+}
+
+fn deserialize_tag_kind<'de, D>(deserializer: D) -> Result<String, D::Error>
+where
+    D: ::serde::Deserializer<'de>,
+{
+    let value = String::deserialize(deserializer)?;
+    match value.as_str() {
+        "user" | "system" => Ok(value),
+        _ => Err(::serde::de::Error::custom(concat!(
+            "expected one of: ",
+            "user, system"
+        ))),
+    }
+}
+
+fn tag_kind_schema() -> ::utoipa::openapi::schema::Object {
+    ::utoipa::openapi::schema::ObjectBuilder::new()
+        .schema_type(::utoipa::openapi::schema::Type::String)
+        .enum_values(Some(vec![
+            ::serde_json::Value::String("user".to_string()),
+            ::serde_json::Value::String("system".to_string()),
+        ]))
+        .build()
+}
+
+fn deserialize_tag_apply_min_role<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
+where
+    D: ::serde::Deserializer<'de>,
+{
+    let value = Option::<String>::deserialize(deserializer)?;
+    match value.as_deref() {
+        None | Some("steward") | Some("admin") => Ok(value),
+        Some(_) => Err(::serde::de::Error::custom(concat!(
+            "expected one of: ",
+            "steward, admin"
+        ))),
+    }
+}
+
+fn tag_apply_min_role_schema() -> ::utoipa::openapi::schema::Object {
+    ::utoipa::openapi::schema::ObjectBuilder::new()
+        .schema_type(::utoipa::openapi::schema::SchemaType::Array(vec![
+            ::utoipa::openapi::schema::Type::String,
+            ::utoipa::openapi::schema::Type::Null,
+        ]))
+        .enum_values(Some(vec![
+            ::serde_json::Value::String("steward".to_string()),
+            ::serde_json::Value::String("admin".to_string()),
+        ]))
+        .build()
 }
 
 impl Tag {

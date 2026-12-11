@@ -1,6 +1,5 @@
 import { NextResponse } from "next/server";
 
-import type { components } from "@/lib/api/schema";
 import { BffFailure, datasetPath, forward, requireDatasetAccess, respond } from "@/lib/bff/proxy";
 
 export async function GET(
@@ -13,10 +12,7 @@ export async function GET(
     if (!/^[0-9a-f-]{36}$/i.test(id))
       throw new BffFailure(404, "not_found", "Activation not found.");
     return NextResponse.json(
-      await forward<components["schemas"]["SourceActivationReceipt"]>(
-        access,
-        datasetPath(access, `/source-activations/${id}`),
-      ),
+      await forward(access, datasetPath(access, `/source-activations/${id}`)),
     );
   });
 }

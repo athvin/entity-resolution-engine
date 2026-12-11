@@ -5,3 +5,6 @@ description: "Count overdue and unresolved contact submissions without selecting
 params: []
 returns:
   - { name: total, type: bigint }
+
+scope: internal
+scope_reason: "Global control-plane operation; this relation has no tenant scope columns."

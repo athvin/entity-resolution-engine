@@ -44,7 +44,7 @@ export interface ProvisionResult {
 export function useAdminOrgs() {
   return useQuery({
     queryKey: queryKeys.adminOrgs(),
-    queryFn: () => bffFetch<AdminOrgRow[]>("/api/admin/orgs"),
+    queryFn: () => bffFetch("/api/admin/orgs"),
     refetchInterval: 30_000,
   });
 }
@@ -52,7 +52,7 @@ export function useAdminOrgs() {
 export function useAdminOrg(org: string, options: { poll?: boolean } = {}) {
   return useQuery({
     queryKey: queryKeys.adminOrg(org),
-    queryFn: () => bffFetch<AdminOrgDetail>(`/api/admin/orgs/${org}`),
+    queryFn: () => bffFetch(`/api/admin/orgs/${org}`),
     refetchInterval: (query) =>
       options.poll && query.state.data?.state === "provisioning" ? 2_000 : false,
   });
@@ -61,8 +61,7 @@ export function useAdminOrg(org: string, options: { poll?: boolean } = {}) {
 export function useAdminJobs() {
   return useQuery({
     queryKey: queryKeys.adminJobs(),
-    queryFn: () =>
-      bffFetch<(JobRow & { org: string; org_id: string })[]>("/api/admin/jobs?limit=100"),
+    queryFn: () => bffFetch("/api/admin/jobs?limit=100"),
     refetchInterval: 5_000,
   });
 }
@@ -71,7 +70,7 @@ export function useProvisionOrg() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (body: { name: string; display_name?: string | undefined }) =>
-      bffFetch<ProvisionResult>("/api/admin/orgs", {
+      bffFetch("/api/admin/orgs", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify(body),
@@ -83,7 +82,7 @@ export function useProvisionOrg() {
 export function useRegisterOrg(org: string) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: () => bffFetch<unknown>(`/api/admin/orgs/${org}/register`, { method: "POST" }),
+    mutationFn: () => bffFetch(`/api/admin/orgs/${org}/register`, { method: "POST" }),
     onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: queryKeys.adminOrgs() });
       void queryClient.invalidateQueries({ queryKey: queryKeys.adminOrg(org) });
@@ -96,7 +95,7 @@ export function useUpdateResources(org: string) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (body: { duckdb_threads?: number; duckdb_memory_limit?: string }) =>
-      bffFetch<OrgResources>(`/api/admin/orgs/${org}/resources`, {
+      bffFetch(`/api/admin/orgs/${org}/resources`, {
         method: "PATCH",
         headers: { "content-type": "application/json" },
         body: JSON.stringify(body),
@@ -111,7 +110,7 @@ export function useImpersonation() {
   const router = useRouter();
   const enter = useMutation({
     mutationFn: (body: { org: string; role: OrgRole }) =>
-      bffFetch<{ org: string; role: OrgRole; expires_at: string }>("/api/impersonation", {
+      bffFetch("/api/impersonation", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify(body),
@@ -123,7 +122,7 @@ export function useImpersonation() {
     },
   });
   const exit = useMutation({
-    mutationFn: () => bffFetch<unknown>("/api/impersonation", { method: "DELETE" }),
+    mutationFn: () => bffFetch("/api/impersonation", { method: "DELETE" }),
     onSuccess: () => {
       queryClient.clear();
       router.push("/admin/tenants");
@@ -131,4 +130,17 @@ export function useImpersonation() {
     },
   });
   return { enter, exit };
+}
+
+declare module "@/lib/api/contract" {
+  interface BffResponseOverrides {
+    r_43faa871251b0381: [`/api/admin/orgs/${string}`, AdminOrgDetail];
+    r_e62c24557859a9dd: [`/api/admin/jobs`, (JobRow & { org: string; org_id: string })[]];
+    r_5746719234a7d662: [`post /api/admin/orgs`, ProvisionResult];
+    r_6d67e9cb926cb7db: [`patch /api/admin/orgs/${string}/resources`, OrgResources];
+    r_22470b127f4fe66b: [
+      `post /api/impersonation`,
+      { org: string; role: OrgRole; expires_at: string },
+    ];
+  }
 }

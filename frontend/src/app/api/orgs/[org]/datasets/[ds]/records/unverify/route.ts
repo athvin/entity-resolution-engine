@@ -29,15 +29,11 @@ export async function POST(
     if (!parsed.success) {
       throw new BffFailure(422, "validation", "record_key or record_keys is required");
     }
-    const result = await forward<unknown>(
-      access,
-      `/v1/orgs/${org}/datasets/${ds}/records/unverify`,
-      {
-        method: "POST",
-        role: "steward",
-        body: { apply_now: true, ...parsed.data },
-      },
-    );
+    const result = await forward(access, `/v1/orgs/${org}/datasets/${ds}/records/unverify`, {
+      method: "POST",
+      role: "steward",
+      body: { apply_now: true, ...parsed.data },
+    });
     return NextResponse.json(result);
   });
 }

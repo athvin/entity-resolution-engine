@@ -114,6 +114,8 @@ columns:
     volatile: true
     description: "When the job finished."
 indexes:
+  - name: jobs_org
+    columns: [org_id, state]
   - name: jobs_idempotency
     columns: [org_id, idempotency_key]
     unique: true

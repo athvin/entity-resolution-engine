@@ -8,3 +8,5 @@ params:
   - { name: created_by, type: varchar }
   - { name: request_key_hash, type: varchar }
 returns: entity
+
+scope: {org: org_id, dataset: dataset_id}

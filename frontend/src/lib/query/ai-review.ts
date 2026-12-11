@@ -36,9 +36,7 @@ export function useAiDecisions(org: string, ds: string) {
     queryFn: ({ pageParam }) => {
       const params = new URLSearchParams({ outcome: "decided", limit: "50" });
       if (pageParam) params.set("cursor", pageParam);
-      return bffFetch<AiDecisionPage>(
-        `/api/orgs/${org}/datasets/${ds}/ai-adjudications?${params.toString()}`,
-      );
+      return bffFetch(`/api/orgs/${org}/datasets/${ds}/ai-adjudications?${params.toString()}`);
     },
     initialPageParam: "",
     getNextPageParam: (last) => last.next_cursor ?? undefined,
@@ -54,13 +52,22 @@ export function useUndoAiDecision(org: string, ds: string) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (reviewId: string) =>
-      bffFetch<{ status: string; action_ids: string[]; apply_job: string }>(
-        `/api/orgs/${org}/datasets/${ds}/reviews/${encodeURIComponent(reviewId)}/undo-ai`,
-        { method: "POST" },
-      ),
+      bffFetch(`/api/orgs/${org}/datasets/${ds}/reviews/${encodeURIComponent(reviewId)}/undo-ai`, {
+        method: "POST",
+      }),
     onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: queryKeys.aiDecisions(org, ds) });
       void queryClient.invalidateQueries({ queryKey: queryKeys.reviews(org, ds) });
     },
   });
+}
+
+declare module "@/lib/api/contract" {
+  interface BffResponseOverrides {
+    r_0d9a3e52b61cd7c8: [`/api/orgs/${string}/datasets/${string}/ai-adjudications`, AiDecisionPage];
+    r_0370640800101711: [
+      `post /api/orgs/${string}/datasets/${string}/reviews/${string}/undo-ai`,
+      { status: string; action_ids: string[]; apply_job: string },
+    ];
+  }
 }

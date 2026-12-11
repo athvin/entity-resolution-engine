@@ -67,3 +67,5 @@ columns:
 indexes:
   - name: upsert_policies_scope
     columns: [org_id, dataset_id, salesforce_connection_id, object]
+  - name: upsert_policies_dataset
+    columns: [dataset_id, salesforce_connection_id, object]

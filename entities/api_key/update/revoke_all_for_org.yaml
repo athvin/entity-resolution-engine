@@ -5,3 +5,5 @@ description: "Revoke every live key an org holds — the org purge's first step 
 params:
   - { name: org_id, type: varchar }
 returns: none
+
+scope: {org: org_id}

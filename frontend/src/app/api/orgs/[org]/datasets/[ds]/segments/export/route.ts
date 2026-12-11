@@ -12,7 +12,6 @@ import {
   respond,
 } from "@/lib/bff/proxy";
 import type { Tag } from "@/lib/entities/bindings/Tag";
-import type { Tagging } from "@/lib/entities/bindings/Tagging";
 
 const exportSchema = z.object({
   q: z.string().max(200).default(""),
@@ -73,14 +72,17 @@ export async function POST(
     // (#896). Only this optional column tolerates it; the rows below still
     // fail loudly on anything else.
     const [vocabulary, taggings] = await Promise.all([
-      forwardUnlessNotImplemented<{ tags: Tag[] }>(access, `/v1/orgs/${org}/tags`),
-      forwardUnlessNotImplemented<{ taggings: Tagging[]; truncated: boolean }>(
-        access,
-        `/v1/orgs/${org}/datasets/${ds}/taggings`,
-        { searchParams: new URLSearchParams({ subject_type: "entity" }) },
-      ),
+      forwardUnlessNotImplemented(access, `/v1/orgs/${org}/tags`),
+      forwardUnlessNotImplemented(access, `/v1/orgs/${org}/datasets/${ds}/taggings`, {
+        searchParams: new URLSearchParams({ subject_type: "entity" }),
+      }),
     ]);
-    const tagsByEntity = tagsByEntityId(vocabulary?.tags ?? [], taggings?.taggings ?? []);
+    const activeTags = (vocabulary?.tags ?? []).map((tag): Tag => ({
+      ...tag,
+      description: tag.description ?? null,
+      apply_min_role: tag.apply_min_role ?? null,
+    }));
+    const tagsByEntity = tagsByEntityId(activeTags, taggings?.taggings ?? []);
 
     const lines = [COLUMNS.join(",")];
     let cursor: string | null = null;

@@ -8,3 +8,6 @@ params:
   - { name: image_digest, type: varchar, nullable: true }
   - { name: task_instance_id, type: varchar }
 returns: entity
+
+scope: internal
+scope_reason: "Internal dispatcher operation; the queue claim and job context establish authorization."

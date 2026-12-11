@@ -26,13 +26,9 @@ export async function GET(
       const value = incoming.get(key);
       if (value !== null) searchParams.set(key, value);
     }
-    const estimate = await forward<unknown>(
-      access,
-      `/v1/orgs/${org}/datasets/${ds}/blocking-estimate`,
-      {
-        searchParams,
-      },
-    );
+    const estimate = await forward(access, `/v1/orgs/${org}/datasets/${ds}/blocking-estimate`, {
+      searchParams,
+    });
     return NextResponse.json(estimate);
   });
 }

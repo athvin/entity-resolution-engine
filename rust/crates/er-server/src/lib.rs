@@ -20957,7 +20957,7 @@ async fn unmerge_entity(
     apply_unmerge(dsn, &principal, &org, &ds, &entity_id, plan, body.apply_now).await
 }
 
-#[derive(Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Deserialize, Serialize, PartialEq, Eq, utoipa::ToSchema)]
 struct UnmergePreview {
     records: Vec<String>,
     representative: String,
@@ -26661,8 +26661,8 @@ mod response_shape_tests {
         let task: er_entities::task_instance::TaskInstance = serde_json::from_str(
             r#"{
             "id": "t1", "org_id": "o", "dataset_id": "d", "job_id": "j", "task_id": "match",
-            "seq": 1, "try_number": 1, "live": true, "archived_reason": null, "kind": "match",
-            "state": "failed", "trigger_rule": "all_success", "upstream": [], "teardown": false,
+            "seq": 1, "try_number": 1, "live": true, "archived_reason": null, "kind": "pod",
+            "state": "failed", "trigger_rule": "all_succeeded", "upstream": [], "teardown": false,
             "segment": null, "resource_class": null, "next_resource_class": null,
             "escalated_from": null, "max_tries": 3, "launches": 1, "max_launches": 3,
             "not_before": null, "input": null, "output": null, "outcome": null,

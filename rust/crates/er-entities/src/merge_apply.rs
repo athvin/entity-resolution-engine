@@ -19,6 +19,7 @@ pub struct MergeApply {
     /// The approved proposal fingerprint; the apply executes exactly that proposal.
     pub fingerprint: String,
     /// The apply state.
+    #[serde(deserialize_with = "deserialize_merge_apply_status")]
     pub status: String,
     /// JSON: each member's SystemModstamp as read before mutation, plus the proposal's member field snapshots (what restore needs). Written before the first operation.
     pub preimage: String,
@@ -28,6 +29,20 @@ pub struct MergeApply {
     pub created_at: ::chrono::DateTime<::chrono::Utc>,
     /// When the row last changed.
     pub updated_at: ::chrono::DateTime<::chrono::Utc>,
+}
+
+fn deserialize_merge_apply_status<'de, D>(deserializer: D) -> Result<String, D::Error>
+where
+    D: ::serde::Deserializer<'de>,
+{
+    let value = String::deserialize(deserializer)?;
+    match value.as_str() {
+        "applying" | "applied" | "failed" | "skipped_stale" | "applied_externally" => Ok(value),
+        _ => Err(::serde::de::Error::custom(concat!(
+            "expected one of: ",
+            "applying, applied, failed, skipped_stale, applied_externally"
+        ))),
+    }
 }
 
 impl MergeApply {

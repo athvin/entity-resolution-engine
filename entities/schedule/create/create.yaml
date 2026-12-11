@@ -10,3 +10,5 @@ params:
   - { name: params, type: json }
   - { name: cron, type: varchar }
 returns: none
+
+scope: {org: org_id}

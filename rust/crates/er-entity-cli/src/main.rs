@@ -93,6 +93,21 @@ enum Command {
         #[arg(long)]
         lake_data_path: Option<String>,
     },
+    /// Compare base and head entity catalogs for PR-time schema compatibility.
+    CatalogDiff {
+        /// The head repository root (holds `entities/`). Defaults to the current dir.
+        #[arg(long, default_value = ".")]
+        root: PathBuf,
+        /// The base repository root (holds `entities/`).
+        #[arg(long)]
+        base: PathBuf,
+        /// The store to compare: `postgres` or `duckdb`.
+        #[arg(long, default_value = "postgres")]
+        store: String,
+        /// A store-qualified relation whose breaking change is deliberate. May repeat.
+        #[arg(long)]
+        allow_breaking: Vec<String>,
+    },
     /// Print the entity-relationship diagram to stdout. `gen`
     /// writes the same document into the tree; `verify` fails when it is stale.
     Erd {
@@ -196,8 +211,17 @@ fn load_tree(root: &Path) -> Result<GeneratedTree> {
         );
     }
     let mut tree = generate(&catalog).context("generating artifacts")?;
-    append_query_modules(&entities_dir, &catalog, &mut tree)?;
-    append_web_queries(root, &mut tree)?;
+    let mut statements = append_query_modules(&entities_dir, &catalog, &mut tree)?;
+    let (web_statements, web_catalog) = append_web_queries(root, &mut tree)?;
+    statements.extend(web_statements);
+    let catalogs = match &web_catalog {
+        Some(web) => vec![&catalog, web],
+        None => vec![&catalog],
+    };
+    tree.files.push(er_entity_gen::GeneratedFile {
+        path: PathBuf::from("rust/crates/er-entities/statement_manifest.json"),
+        contents: er_sql_check::emit_statement_manifest(&statements, &catalogs),
+    });
     if root.join("entities/erweb").is_dir() {
         tree.files.push(er_entity_gen::GeneratedFile {
             path: PathBuf::from("rust/crates/er-server/ddl/web_migrations.json"),
@@ -285,7 +309,7 @@ fn append_query_modules(
     entities_dir: &Path,
     catalog: &er_entity_spec::Catalog,
     tree: &mut GeneratedTree,
-) -> Result<()> {
+) -> Result<Vec<er_sql_check::LoadedStatement>> {
     let statements = er_sql_check::load_statements(entities_dir, catalog)
         .context("loading statements for the query emitter")?;
     for entity in catalog.entities() {
@@ -300,16 +324,19 @@ fn append_query_modules(
             .with_context(|| format!("no generated Rust module for entity {}", entity.name))?;
         file.contents.push_str(&module);
     }
-    Ok(())
+    Ok(statements)
 }
 
 /// Emit only query functions over the existing web tables. Rust and the web
 /// backend share the physical rows during cutover. The web schema never joins
 /// the control-plane baseline or its migration hash.
-fn append_web_queries(root: &Path, tree: &mut GeneratedTree) -> Result<()> {
+fn append_web_queries(
+    root: &Path,
+    tree: &mut GeneratedTree,
+) -> Result<(Vec<er_sql_check::LoadedStatement>, Option<Catalog>)> {
     let dir = root.join("entities/erweb");
     if !dir.exists() {
-        return Ok(());
+        return Ok((Vec::new(), None));
     }
     let catalog = Catalog::load_erweb_queries(&dir)?;
     let snapshot =
@@ -339,7 +366,7 @@ fn append_web_queries(root: &Path, tree: &mut GeneratedTree) -> Result<()> {
         path: PathBuf::from("rust/crates/er-entities/src/erweb.rs"),
         contents: source,
     });
-    Ok(())
+    Ok((statements, Some(catalog)))
 }
 
 fn run_gen(root: &Path) -> Result<()> {
@@ -589,6 +616,40 @@ fn parse_store(store: &str) -> Result<er_entity_spec::Store> {
     }
 }
 
+fn run_catalog_diff(root: &Path, base: &Path, store: &str, allowed: &[String]) -> Result<bool> {
+    let store = parse_store(store)?;
+    // The base is a historical input, not something this build should regenerate:
+    // apply today's conventions to the head only.
+    let base_catalog =
+        Catalog::load_dir(base.join("entities")).context("loading the base entity catalog")?;
+    let head_catalog = load_catalog(&root.join("entities"))?;
+    let diff = er_entity_diff::diff_catalogs(&base_catalog, &head_catalog, store);
+    if !diff.has_changes() {
+        println!(
+            "er-entity catalog-diff: no {} schema changes",
+            store.qualifier()
+        );
+    }
+    for change in &diff.changes {
+        println!(
+            "  [{:?}] {}: {}",
+            change.severity, change.relation, change.message
+        );
+    }
+    for error in &diff.version_errors {
+        eprintln!("  [Version] {error}");
+    }
+    let allowed: std::collections::BTreeSet<String> = allowed.iter().cloned().collect();
+    let unapproved = diff.unapproved_breaking(&allowed);
+    for change in &unapproved {
+        eprintln!(
+            "  [Unapproved] {}: deliberate breaks need --allow-breaking {}",
+            change.relation, change.relation
+        );
+    }
+    Ok(diff.version_errors.is_empty() && unapproved.is_empty())
+}
+
 fn print_diffs(diffs: &[er_entity_diff::DiffItem], store: er_entity_spec::Store) -> bool {
     use er_entity_diff::Severity;
     let label = match store {
@@ -806,6 +867,12 @@ fn main() -> ExitCode {
     let result = match &cli.command {
         Command::Gen { root } => run_gen(root).map(|()| true),
         Command::Check { root } | Command::Verify { root } => run_verify(root),
+        Command::CatalogDiff {
+            root,
+            base,
+            store,
+            allow_breaking,
+        } => run_catalog_diff(root, base, store, allow_breaking),
         Command::Erd { root, out } => run_erd(root, out.as_deref()).map(|()| true),
         Command::Lint {
             root,

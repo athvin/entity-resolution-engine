@@ -45,8 +45,14 @@ Each column:
 | `serial` | false | database-supplied value (Postgres bigserial); E004 treats it as defaulted |
 | `default` | none | control-plane SQL default expression |
 | `volatile` | false | excluded from determinism comparisons (e.g. `assembled_at`) — still part of the shape and the wire |
-| `accepted_values` | none | closed value set; rendered as a CHECK constraint and enforced on literals by E010 |
+| `accepted_values` | none | closed value set; rendered as a CHECK constraint, Rust and TypeScript deserialization validators, TypeScript literal unions, and an OpenAPI enum; E010 enforces it on SQL literals |
 | `references` | none | control-plane foreign key `{ relation, column }`; drives FK-ordered boot DDL |
+
+Nullability is explicit in every generated language: Rust uses `Option<T>`,
+TypeScript uses `T | null`, and Arrow marks the field nullable. Non-null JSON
+fields reject both a missing key and an explicit null; nullable fields require
+the key but accept null. Generated `parse<Name>` functions validate primitive
+types, safe integers and accepted values at runtime rather than casting.
 
 For JSON entities, `<Name>Wire` derives `Serialize` and `ToSchema` with the stable component name `<Name>`. Convert with `From<&Name>`; row structs do not implement `ToSchema`. Visibility is for secrecy, not payload-size trims. A mixed Arrow/JSON entity retains its storage Arrow columns; its TS reader projects the public binding fields.
 

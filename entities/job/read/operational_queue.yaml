@@ -5,3 +5,6 @@ params: []
 returns:
   - { name: resource_class, type: varchar }
   - { name: depth, type: bigint }
+
+scope: internal
+scope_reason: "Internal dispatcher operation; the queue claim and job context establish authorization."

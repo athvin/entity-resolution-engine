@@ -23,11 +23,11 @@ export async function POST(
     if (!parsed.success) {
       throw new BffFailure(422, "validation", "decision and 1–100 items are required");
     }
-    const result = await forward<unknown>(
-      access,
-      `/v1/orgs/${org}/datasets/${ds}/upsert-previews/decide`,
-      { method: "POST", role: "steward", body: parsed.data },
-    );
+    const result = await forward(access, `/v1/orgs/${org}/datasets/${ds}/upsert-previews/decide`, {
+      method: "POST",
+      role: "steward",
+      body: parsed.data,
+    });
     return NextResponse.json(result);
   });
 }

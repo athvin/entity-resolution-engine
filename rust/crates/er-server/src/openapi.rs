@@ -99,6 +99,8 @@ pub struct ApiDoc;
     crate::UnmergeApplied,
     crate::read::GoldenDetail,
     crate::read::GoldenRow,
+    crate::web_merge::MergePreview,
+    crate::UnmergePreview,
     crate::read::PersonGolden,
     crate::read::AccountGolden,
     crate::read::LineageItem,
@@ -298,6 +300,8 @@ fn add_operations(doc: &mut utoipa::openapi::OpenApi, audience: Audience) {
         &[
             ("mail", include_str!("mail.rs")),
             ("remote_attempts", include_str!("remote_attempts.rs")),
+            ("web_merge", include_str!("web_merge.rs")),
+            ("web_unmerge", include_str!("web_unmerge.rs")),
         ],
         &schemas,
     )
@@ -782,6 +786,8 @@ mod tests {
             &[
                 ("mail", include_str!("mail.rs")),
                 ("remote_attempts", include_str!("remote_attempts.rs")),
+                ("web_merge", include_str!("web_merge.rs")),
+                ("web_unmerge", include_str!("web_unmerge.rs")),
             ],
             &document_schemas(),
         )
@@ -1106,6 +1112,8 @@ mod tests {
             &[
                 ("mail", include_str!("mail.rs")),
                 ("remote_attempts", include_str!("remote_attempts.rs")),
+                ("web_merge", include_str!("web_merge.rs")),
+                ("web_unmerge", include_str!("web_unmerge.rs")),
             ],
             &document_schemas(),
         )
@@ -1113,11 +1121,11 @@ mod tests {
         for operation in &source {
             let method = operation.method.to_lowercase();
             let exported = &public["paths"][&operation.path][&method];
-            if operation.role == "operator" || operation.path.starts_with("/v1/internal/") {
-                assert!(exported.is_null(), "leaked {method} {}", operation.path);
-            } else {
+            if er_api_spec::is_public_operation(&operation.path, &operation.role) {
                 assert!(exported.is_object());
                 assert_eq!(exported, &internal["paths"][&operation.path][&method]);
+            } else {
+                assert!(exported.is_null(), "leaked {method} {}", operation.path);
             }
         }
         for (path, item) in public["paths"].as_object().unwrap() {
@@ -1445,7 +1453,14 @@ mod tests {
                 .iter()
                 .map(|c| {
                     let value = match c.col_type {
-                        ColumnType::Varchar => serde_json::json!(format!("sentinel-{}", c.name)),
+                        ColumnType::Varchar => c
+                            .accepted_values
+                            .as_ref()
+                            .and_then(|values| values.first())
+                            .map_or_else(
+                                || serde_json::json!(format!("sentinel-{}", c.name)),
+                                |value| serde_json::json!(value),
+                            ),
                         ColumnType::Json | ColumnType::ListVarchar => {
                             serde_json::json!(["sentinel"])
                         }

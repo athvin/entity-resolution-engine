@@ -9,11 +9,10 @@ export async function POST(
   return respond(async () => {
     const { org, ds } = await params;
     const access = await requireDatasetAccess(org, ds, "admin");
-    const result = await forward<unknown>(
-      access,
-      `/v1/orgs/${org}/datasets/${ds}/merge-previews/apply`,
-      { method: "POST", role: "admin" },
-    );
+    const result = await forward(access, `/v1/orgs/${org}/datasets/${ds}/merge-previews/apply`, {
+      method: "POST",
+      role: "admin",
+    });
     return NextResponse.json(result, { status: 202 });
   });
 }

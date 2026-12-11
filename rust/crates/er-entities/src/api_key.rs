@@ -11,6 +11,7 @@ pub struct ApiKey {
     /// The tenant the key authenticates.
     pub org_id: String,
     /// The role the key grants.
+    #[serde(deserialize_with = "deserialize_api_key_role")]
     pub role: String,
     /// SHA-256 hash of the secret (never the plaintext).
     pub key_hash: String,
@@ -23,7 +24,7 @@ pub struct ApiKey {
 }
 
 /// An org-scoped API key: its role and the at-rest hash of the secret.
-#[derive(Debug, Clone, PartialEq, Serialize, ::utoipa::ToSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ::utoipa::ToSchema)]
 #[schema(as = ApiKey)]
 pub struct ApiKeyWire {
     /// The key's unique id (UUIDv7, minted at issue).
@@ -31,6 +32,8 @@ pub struct ApiKeyWire {
     /// The tenant the key authenticates.
     pub org_id: String,
     /// The role the key grants.
+    #[serde(deserialize_with = "deserialize_api_key_role")]
+    #[schema(schema_with = api_key_role_schema)]
     pub role: String,
     /// When the key was issued.
     pub created_at: ::chrono::DateTime<::chrono::Utc>,
@@ -51,6 +54,31 @@ impl From<&ApiKey> for ApiKeyWire {
             updated_at: row.updated_at,
         }
     }
+}
+
+fn deserialize_api_key_role<'de, D>(deserializer: D) -> Result<String, D::Error>
+where
+    D: ::serde::Deserializer<'de>,
+{
+    let value = String::deserialize(deserializer)?;
+    match value.as_str() {
+        "admin" | "steward" | "viewer" => Ok(value),
+        _ => Err(::serde::de::Error::custom(concat!(
+            "expected one of: ",
+            "admin, steward, viewer"
+        ))),
+    }
+}
+
+fn api_key_role_schema() -> ::utoipa::openapi::schema::Object {
+    ::utoipa::openapi::schema::ObjectBuilder::new()
+        .schema_type(::utoipa::openapi::schema::Type::String)
+        .enum_values(Some(vec![
+            ::serde_json::Value::String("admin".to_string()),
+            ::serde_json::Value::String("steward".to_string()),
+            ::serde_json::Value::String("viewer".to_string()),
+        ]))
+        .build()
 }
 
 impl ApiKey {

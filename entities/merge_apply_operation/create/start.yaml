@@ -11,3 +11,5 @@ params:
   - { name: kind, type: varchar }
   - { name: payload, type: varchar }
 returns: none
+
+scope: {org: org_id, dataset: dataset_id}

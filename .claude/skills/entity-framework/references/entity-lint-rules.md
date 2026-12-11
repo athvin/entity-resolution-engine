@@ -25,9 +25,9 @@ in `er-sql-check`.
 | [V12](#v12) | error | an entity with an arrow or json `wire` also generates for `rust` |
 | [V13](#v13) | error | `history: true` appears only on an entity with a `postgres` store |
 | [V14](#v14) | error | no Postgres relation collides with a `history: true` entity's `<relation>_history` companion |
-| [V15](#v15) | warning | a control-plane entity with an `org_id` column declares a non-partial index leading with `org_id` |
+| [V15](#v15) | error | a control-plane entity with an `org_id` column declares a non-partial index leading with `org_id` |
 | [V16](#v16) | error | an entity generating for `typescript` declares an arrow or json `wire` |
-| [V17](#v17) | warning | a control-plane entity with a `dataset_id` column references `datasets(id)`, keeps `org_id` beside it, and declares a non-partial index leading with `dataset_id` |
+| [V17](#v17) | error | a control-plane entity with a `dataset_id` column references `datasets(id)`, keeps `org_id` beside it, and declares a non-partial index leading with `dataset_id` |
 | [V18](#v18) | error | a lake entity with `append: true` has no `list<varchar>` column |
 | [V19](#v19) | error | JSON secrets are internal and identity columns remain public |
 
@@ -402,7 +402,7 @@ a control-plane entity with an `org_id` column declares a non-partial index lead
 
 `org_id` is how the control plane scopes a row to a tenant, so essentially every read of such a table filters on it. Postgres can only use an index for that filter if `org_id` is the index's leading column — a composite like `[org_id, state]` serves it, `[state, org_id]` does not — and only if the index is not partial, since a `where` predicate narrows it to rows the general lookup cannot assume. Without one, every tenant-scoped query is a sequential scan over every tenant's rows, which degrades as tenants are added rather than as any one tenant grows. Note that a unique partial index such as `jobs_one_active_per_org` enforces a real invariant and should stay: this rule asks for a plain index in addition, not instead.
 
-Severity: **warning**
+Severity: **error**
 
 Conforming:
 
@@ -466,7 +466,7 @@ a control-plane entity with a `dataset_id` column references `datasets(id)`, kee
 
 `dataset_id` scopes a row to one resolution domain inside a tenant. Three things keep that scope honest. The reference to `datasets(id)` makes it a real foreign key rather than a string that drifts when a dataset is purged. `org_id` stays beside it, denormalized on purpose: handlers resolve the org first, V15's index keeps that read cheap, and history rows stay legible without a join through `datasets`. And as with V15, essentially every read of such a table filters on `dataset_id`, which Postgres can only serve from a non-partial index whose leading column is `dataset_id` — a partial unique like one-active-per-dataset enforces an invariant and should stay, but it cannot serve the general lookup.
 
-Severity: **warning**
+Severity: **error**
 
 Conforming:
 

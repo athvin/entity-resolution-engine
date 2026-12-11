@@ -31,7 +31,7 @@ export async function GET(
       const value = incoming.get(key);
       if (value !== null) searchParams.set(key, value);
     }
-    const page = await forward<unknown>(access, `/v1/orgs/${org}/tags`, { searchParams });
+    const page = await forward(access, `/v1/orgs/${org}/tags`, { searchParams });
     return NextResponse.json(listFrom(page, "tags"));
   });
 }
@@ -55,7 +55,7 @@ export async function POST(
     if (!parsed.ok) {
       throw new BffFailure(422, "validation", parsed.reason);
     }
-    const created = await forward<unknown>(access, `/v1/orgs/${org}/tags`, {
+    const created = await forward(access, `/v1/orgs/${org}/tags`, {
       method: "POST",
       // `role` defaults to viewer AND selects the stored key, so omitting it
       // sends a viewer credential to a steward-only endpoint.

@@ -16,6 +16,74 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/internal/web/orgs/{org}/datasets/{ds}/entities/{entity_id}/merge/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** confirm an entity merge preview */
+        post: operations["post_internal_web_orgs_by_org_datasets_by_ds_entities_by_entity_id_merge_confirm"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/internal/web/orgs/{org}/datasets/{ds}/entities/{entity_id}/merge/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** preview an entity merge */
+        post: operations["post_internal_web_orgs_by_org_datasets_by_ds_entities_by_entity_id_merge_preview"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/internal/web/orgs/{org}/datasets/{ds}/entities/{entity_id}/split/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** confirm an entity split preview */
+        post: operations["post_internal_web_orgs_by_org_datasets_by_ds_entities_by_entity_id_split_confirm"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/internal/web/orgs/{org}/datasets/{ds}/entities/{entity_id}/split/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** preview an entity split */
+        post: operations["post_internal_web_orgs_by_org_datasets_by_ds_entities_by_entity_id_split_preview"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/readyz": {
         parameters: {
             query?: never;
@@ -2873,8 +2941,8 @@ export interface components {
              * @description When the key was revoked, if it has been.
              */
             revoked_at?: string | null;
-            /** @description The role the key grants. */
-            role: string;
+            /** @enum {string} */
+            role: "admin" | "steward" | "viewer";
             /**
              * Format: date-time
              * @description Wall-clock last-write time (database default; advanced by mutations once the entity migrates).
@@ -3404,8 +3472,8 @@ export interface components {
              * @description When the version was published, if it has been.
              */
             published_at?: string | null;
-            /** @description Whether the version is a draft or published. */
-            state: string;
+            /** @enum {string} */
+            state: "draft" | "published";
             /** @description Optional service tier label. */
             tier?: string | null;
             /**
@@ -3606,8 +3674,8 @@ export interface components {
             display_name?: string | null;
             /** @description Delivery landing directory; one `<source>.csv` per config source. */
             drop_root?: string | null;
-            /** @description The one entity type this dataset's lake resolves. Fixed at creation: the lake's std/golden tables are per-type, so changing it would orphan the corpus. Publish refuses a config whose entity_type differs. */
-            entity_type: string;
+            /** @enum {string} */
+            entity_type: "person" | "account";
             /** @description Lake connection env (catalog, catalog schema, data path, config/model/TF/lexicon paths). Handed to the engine verbatim; the derived location keys always win over operator extras. */
             env: unknown;
             /** @description The dataset's unique id (UUIDv7, minted at creation). */
@@ -3622,8 +3690,8 @@ export interface components {
             s3_ingest_prefix?: string | null;
             /** @description True for a sample dataset loaded by the founder tour (#1787): its records are left out of the org's record allowance, up to the bundled sample's size org-wide, and any beyond that count. Set only at creation and only by the operator token, because a flag a tenant could set would be unlimited free records. NULL (every dataset before #1787, and every ordinary one) is not a sample. Nullable with no default so the reconciler adds it to a live store as a safe change. */
             sample?: boolean | null;
-            /** @description Dataset lifecycle state. The org's own state gates the whole tenant above this. */
-            state: string;
+            /** @enum {string} */
+            state: "provisioning" | "active" | "suspended" | "purging";
             /**
              * Format: date-time
              * @description Wall-clock last-write time (database default; advanced by mutations once the entity migrates).
@@ -3802,14 +3870,14 @@ export interface components {
             dataset_id: string;
             /** @description The link's unique id (UUIDv7, minted by the application). */
             id: string;
-            /** @description What the relationship is. A closed set rather than free text because the whole value of a link is that something downstream can act on it, and an export or a rule cannot act on a spelling. `related` is the deliberate escape hatch for a real relationship that is neither of the other two — it says 'these are connected, do not merge them' without claiming to know how. */
-            kind: string;
+            /** @enum {string} */
+            kind: "household" | "company" | "related";
             /** @description Optional free text — why this link exists, in the words of whoever made it. */
             note?: string | null;
             /** @description The tenant. Every read is scoped by it. */
             org_id: string;
-            /** @description Where the link came from. Kept apart for the reason `pair_labels.origin` is: a steward's judgement and a model's suggestion are different evidence, and a surface that cannot tell them apart will present a guess as a decision. `llm` has no producer until an adjudicator can propose a link; it is declared here because the column's accepted values are the contract that producer will be written against. */
-            origin: string;
+            /** @enum {string} */
+            origin: "manual" | "rule" | "llm";
             /** @description The entity on the owning side — the household, the parent company. Deliberately NOT a foreign key, for the reason `taggings.subject_id` gives: an entity lives in the LAKE and this table is Postgres, so a database-level reference would point at a row this store does not own. The id is stable across runs because reconcile carries ids forward by membership overlap (INV-PERM) rather than re-deriving them, and an entity that loses that contest records `merged_into` — so a link survives its entity gaining members, and a merged-away side is followable rather than dangling. */
             parent_entity_id: string;
             /**
@@ -4356,8 +4424,8 @@ export interface components {
             created_by: string;
             /** @description The dataset whose corpus this model was trained for. */
             dataset_id: string;
-            /** @description Which canonical schema the model scores against; a model cannot be activated for a lake of the other entity type. */
-            entity_type: string;
+            /** @enum {string} */
+            entity_type: "person" | "account";
             /** @description The version row's unique id (UUIDv7, minted when the version is created). */
             id: string;
             /** @description SHA-256 of model_json, so a scored row can be tied back to the exact document that produced it. */
@@ -4372,8 +4440,8 @@ export interface components {
             org_id: string;
             /** @description Where this version came from: the seeded starter file, a training run (corpus digest, args, seed), an authored upload, or the version it was derived from. */
             provenance: unknown;
-            /** @description Draft until activated; exactly one version of a name is active at a time, and activating the next archives the previous. There is deliberately no partial unique index enforcing that: a single UPDATE that moves both rows can transiently violate a non-deferrable unique index even when the end state is legal, so activation is instead one atomic statement that cannot produce two actives, and the active read orders by version so a hypothetical second one could never be served silently. */
-            state: string;
+            /** @enum {string} */
+            state: "draft" | "active" | "archived";
             /** @description The frozen term-frequency snapshot this model scores against, when it has one. Paired with model_version_label by the TF lookup. */
             tf_snapshot_id?: string | null;
             /**
@@ -4422,6 +4490,17 @@ export interface components {
         /** @description `GET …/merge-plans` (JSON form). */
         MergePlanList: {
             items: components["schemas"]["MergePlan"][];
+        };
+        MergePreview: {
+            pair: [
+                string,
+                string
+            ];
+            source: components["schemas"]["GoldenRow"];
+            source_members: string[];
+            target: components["schemas"]["GoldenRow"];
+            target_count: number;
+            version: string;
         };
         /** @description A merge preview in full: what approving it would do. */
         MergePreviewDetail: {
@@ -4716,8 +4795,8 @@ export interface components {
             max_concurrent_jobs?: number | null;
             /** @description The tenant's unique name (the routing handle; URLs stay name-based). */
             name: string;
-            /** @description The org's plan. `free` is the free plan (#1619): an allowance of 200 connected records held exactly, with no soft buffer above it. NULL is no plan: an operator-set allowance, which keeps the buffer, or none. Set with the allowance in one statement, so an operator setting an allowance takes the org off the free plan. */
-            plan?: string | null;
+            /** @enum {string|null} */
+            plan?: "free" | null;
             /**
              * Format: int64
              * @description The org's record allowance: the most connected records (standardized source records, summed over its datasets) it may hold before new deliveries are refused with 402. NULL is unlimited. The commercial unit is connected records (#518); the operator sets it per pilot.
@@ -4727,8 +4806,8 @@ export interface components {
             s3_ingest_bucket?: string | null;
             /** @description Key prefix under `s3_ingest_bucket`, with one directory per config source beneath it. A column rather than a key in `env` deliberately: `env` is handed to the engine subprocess, while this is read by the control plane itself, and D5 is what happens when the two stores of per-tenant settings disagree. */
             s3_ingest_prefix?: string | null;
-            /** @description Tenant lifecycle state. */
-            state: string;
+            /** @enum {string} */
+            state: "provisioning" | "active" | "suspended" | "purging";
             /**
              * Format: date-time
              * @description Wall-clock last-write time (database default; advanced by mutations once the entity migrates).
@@ -4867,8 +4946,8 @@ export interface components {
             note?: string | null;
             /** @description The tenant whose corpus the pair belongs to; every read is scoped by it. */
             org_id: string;
-            /** @description Where the verdict came from. `human` is an explicit labelling session; `reviewer` is implicit feedback from resolving a review item; `llm` is a model's suggestion. Kept apart so training can weight or exclude a source, and so an accuracy number can say whose labels it was measured against. */
-            origin: string;
+            /** @enum {string} */
+            origin: "human" | "reviewer" | "llm";
             /** @description The pair's lower record key, canonical order — the same ordering match_scores uses, so a label and a score describe the same pair. */
             rec_a_key: string;
             /** @description The pair's higher record key, canonical order. */
@@ -4883,8 +4962,8 @@ export interface components {
              * @description When it was last corrected.
              */
             updated_at: string;
-            /** @description Whether these two records are the same entity. Deliberately binary: a labeller who is unsure should skip rather than guess, because a guessed label trains the model on noise and is indistinguishable afterwards from a confident one. */
-            verdict: string;
+            /** @enum {string} */
+            verdict: "match" | "no_match";
         };
         /**
          * @description One duplicate group in a **person** dataset: an entity with two or more
@@ -5718,8 +5797,8 @@ export interface components {
             id: string;
             /** @description The tenant the action applies to. */
             org_id: string;
-            /** @description Whether the action is pending, applied or failed. */
-            state: string;
+            /** @enum {string} */
+            state: "pending" | "applied" | "failed";
             /**
              * Format: date-time
              * @description Wall-clock last-write time (database default; advanced by mutations once the entity migrates).
@@ -5800,8 +5879,8 @@ export interface components {
         Tag: {
             /** @description Whether the tag is in use. Retiring is a soft delete: `taggings` references this row, every foreign key in this schema is NO ACTION, and a hard DELETE would therefore fail for exactly the tags that had been used — which is the bug D11 found in webhooks. Keeping the row also keeps the history legible: what a group was once marked as is part of why it was handled the way it was. */
             active: boolean;
-            /** @description The minimum role allowed to apply or unapply this tag. Null means the route default (steward). Finer than the route's role check because a tag can name a decision only an admin should be able to mark — the spec's per-tag permission. */
-            apply_min_role?: string | null;
+            /** @enum {string|null} */
+            apply_min_role?: "steward" | "admin" | null;
             /**
              * Format: date-time
              * @description When the tag was created.
@@ -5813,8 +5892,8 @@ export interface components {
             description?: string | null;
             /** @description The tag's unique id (UUIDv7, minted by the application). */
             id: string;
-            /** @description Who the tag belongs to. `user` is the steward's vocabulary; `system` is reserved for tags the platform itself writes (merge, manual_merge, unmatch, link, split) — a system tag cannot be retired through the API, and its name cannot be taken by a user tag, so the two vocabularies can never collide. */
-            kind: string;
+            /** @enum {string} */
+            kind: "user" | "system";
             /** @description The label a steward sees and types. Unique per tenant among active tags, because two tags with one name make a filter ambiguous and a bulk action unsafe. */
             name: string;
             /** @description The tenant that owns the tag. A tag is never shared across tenants: it names one tenant's own workflow. */
@@ -5880,8 +5959,8 @@ export interface components {
         };
         /** @description One try of one task of one job (Airflow's task_instance shape): the live try has live = TRUE, archived tries have live NULL and stay in the table as history (batch-orchestration-design §4.2). */
         TaskInstance: {
-            /** @description Why the row stopped being live; NULL while live. retry = archive_try, cleared = a terminal row rotated by clear, restarted = a clear-while-live rotation (complete_restart). Pending rows reset by a clear are not archived (no try was consumed). */
-            archived_reason?: string | null;
+            /** @enum {string|null} */
+            archived_reason?: "retry" | "cleared" | "restarted" | null;
             /** @description Progress counters, replaced on every heartbeat and at finish. */
             counters?: unknown;
             /**
@@ -5891,12 +5970,12 @@ export interface components {
             created_at: string;
             /** @description Copied from the job at planning (NULL for org-level jobs); the per-dataset pod lock keys on it once the executor is re-scoped. */
             dataset_id?: string | null;
-            /** @description er-errors' seven classes plus the executor's four. */
-            error_class?: string | null;
+            /** @enum {string|null} */
+            error_class?: "transient_io" | "lock_conflict" | "precondition" | "config" | "contradiction" | "non_convergence" | "data" | "internal" | "infrastructure" | "resources" | "timeout" | null;
             /** @description Why this try failed, as the API reports it: the chain-flattened error (errfmt::chain), truncated to 2000 chars. Read it from GET …/jobs/{job_id}/tasks; raw pod logs are not served (they can carry record values). */
             error_detail?: string | null;
-            /** @description Class of the OOMKilled predecessor try, so a mixed-class run is legible. */
-            escalated_from?: string | null;
+            /** @enum {string|null} */
+            escalated_from?: "S" | "M" | null;
             /**
              * Format: int64
              * @description Container exit code: the pod's own on finish, the watch's observation on record_evidence. Evidence for the row, never a classifier input (§6.5).
@@ -5922,8 +6001,8 @@ export interface components {
             job_id: string;
             /** @description batch/v1 Job name, `er-t-{20 hex of id}-l{launches}`, of the Job that ran this try; for a fused non-head member, the segment head's Job (advance_segment copies it). */
             k8s_job_name?: string | null;
-            /** @description Where the body runs: a Kubernetes Job, or a dispatcher-local body under the control-task contract (§3.6). */
-            kind: string;
+            /** @enum {string} */
+            kind: "pod" | "control";
             /**
              * Format: int64
              * @description Infrastructure budget consumed by this try: Job creates whose pod never ran user code, plus disruptions while running; 1 for a member advanced inside a running segment pod.
@@ -5941,8 +6020,8 @@ export interface components {
              * @description Cumulative try budget (Airflow max_tries): retries at planning; previous_try_number + retries after a clear. Eligible to retry while try_number <= max_tries.
              */
             max_tries: number;
-            /** @description Operator override recorded by clear on a restarting row; complete_restart applies it to the successor. */
-            next_resource_class?: string | null;
+            /** @enum {string|null} */
+            next_resource_class?: "S" | "M" | "L" | null;
             /** @description Node the pod landed on. */
             node_name?: string | null;
             /**
@@ -5952,8 +6031,8 @@ export interface components {
             not_before?: string | null;
             /** @description Tenant. */
             org_id: string;
-            /** @description Success flavour; no_op is exit 10. */
-            outcome?: string | null;
+            /** @enum {string|null} */
+            outcome?: "done" | "no_op" | null;
             /** @description The serialized DurableOutput (a LakeRef or Plan), written at finish. */
             output?: unknown;
             /** @description The dispatcher process epoch (UUIDv7 minted at start) that claimed the launch; adoption rewrites it. */
@@ -5967,8 +6046,8 @@ export interface components {
              * @description Launch claimed (write-ahead, before the create).
              */
             queued_at?: string | null;
-            /** @description Class this try runs at; NULL for a control task. OOM escalation writes a larger class on the next try. */
-            resource_class?: string | null;
+            /** @enum {string|null} */
+            resource_class?: "S" | "M" | "L" | null;
             /**
              * Format: date-time
              * @description Readiness fired.
@@ -5996,8 +6075,8 @@ export interface components {
              * @description Pod reported start.
              */
             started_at?: string | null;
-            /** @description Closed state set (§5). restarting and canceling are the write-ahead markers for clear and cancel of a live row. */
-            state: string;
+            /** @enum {string} */
+            state: "none" | "scheduled" | "queued" | "running" | "up_for_retry" | "restarting" | "canceling" | "succeeded" | "skipped" | "failed" | "timed_out" | "upstream_failed" | "upstream_skipped" | "canceled";
             /** @description Task::NAME, stable across renames. */
             task_id: string;
             /** @description Claimable while the job is canceling (finish). */
@@ -6006,8 +6085,8 @@ export interface components {
             termination_reason?: string | null;
             /** @description traceparent of this try's span, a child of jobs.trace_context. */
             trace_context?: string | null;
-            /** @description Copied from the compiled graph at planning so the UI can explain propagation; the graph is the authority. */
-            trigger_rule: string;
+            /** @enum {string} */
+            trigger_rule: "all_succeeded" | "all_terminal" | "any_failed";
             /**
              * Format: int64
              * @description 1-based try. A new row per try.
@@ -6135,6 +6214,11 @@ export interface components {
             pairs: number;
             /** @description Always `applied`. */
             status: string;
+        };
+        UnmergePreview: {
+            records: string[];
+            remaining: number;
+            representative: string;
         };
         /** @description An unmerge staged as never-rules, waiting for the next reconcile. */
         UnmergeStaged: {
@@ -6314,8 +6398,8 @@ export interface components {
              * @description The subscriber's HTTP status, when the POST completed at all.
              */
             response_code?: number | null;
-            /** @description pending until a drain settles it; delivered on a 2xx; failed when retries are exhausted or the destination is refused outright. */
-            state: string;
+            /** @enum {string} */
+            state: "pending" | "delivered" | "failed";
             /**
              * Format: date-time
              * @description Last write.
@@ -6616,6 +6700,196 @@ export interface operations {
                     "application/json": {
                         status?: unknown;
                     };
+                };
+            };
+            /** @description Application error. Request-extractor or infrastructure rejections may use a different body. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        detail: string;
+                    };
+                };
+            };
+        };
+    };
+    post_internal_web_orgs_by_org_datasets_by_ds_entities_by_entity_id_merge_confirm: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                ds: string;
+                entity_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    target_id: string;
+                    version: string;
+                };
+            };
+        };
+        responses: {
+            404: components["responses"]["Error404"];
+            409: components["responses"]["Error409"];
+            422: components["responses"]["Error422"];
+            500: components["responses"]["Error500"];
+            501: components["responses"]["Error501"];
+            503: components["responses"]["Error503"];
+            /** @description Successful response. Payload types are described only at envelope granularity. */
+            "2XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Application error. Request-extractor or infrastructure rejections may use a different body. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        detail: string;
+                    };
+                };
+            };
+        };
+    };
+    post_internal_web_orgs_by_org_datasets_by_ds_entities_by_entity_id_merge_preview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                ds: string;
+                entity_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    target_id: string;
+                };
+            };
+        };
+        responses: {
+            404: components["responses"]["Error404"];
+            409: components["responses"]["Error409"];
+            422: components["responses"]["Error422"];
+            501: components["responses"]["Error501"];
+            503: components["responses"]["Error503"];
+            /** @description Successful response. Payload types are described only at envelope granularity. */
+            "2XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Application error. Request-extractor or infrastructure rejections may use a different body. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        detail: string;
+                    };
+                };
+            };
+        };
+    };
+    post_internal_web_orgs_by_org_datasets_by_ds_entities_by_entity_id_split_confirm: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                ds: string;
+                entity_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    records: string[];
+                    remaining: number;
+                    representative: string;
+                };
+            };
+        };
+        responses: {
+            409: components["responses"]["Error409"];
+            501: components["responses"]["Error501"];
+            /** @description Successful response. Payload types are described only at envelope granularity. */
+            "2XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        action_ids?: unknown;
+                        pairs?: unknown;
+                        pending_until_next_reconcile?: unknown;
+                        status?: unknown;
+                    } | {
+                        action_ids?: unknown;
+                        apply_job?: unknown;
+                        pairs?: unknown;
+                        status?: unknown;
+                    };
+                };
+            };
+            /** @description Application error. Request-extractor or infrastructure rejections may use a different body. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        detail: string;
+                    };
+                };
+            };
+        };
+    };
+    post_internal_web_orgs_by_org_datasets_by_ds_entities_by_entity_id_split_preview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                ds: string;
+                entity_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    records: string[];
+                };
+            };
+        };
+        responses: {
+            /** @description Successful response. Payload types are described only at envelope granularity. */
+            "2XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
                 };
             };
             /** @description Application error. Request-extractor or infrastructure rejections may use a different body. */

@@ -2,6 +2,7 @@ import type { Table } from "apache-arrow";
 
 import { isBffError, type BffError } from "@/lib/bff/errors";
 import { interactionHeaders } from "@/lib/telemetry/interaction";
+import type { HttpMethod, UpstreamResponse } from "./contract";
 
 /** Thrown by the browser-side fetch helper when the BFF returns its error envelope. */
 export class BffRequestError extends Error {
@@ -35,7 +36,10 @@ function applyInteraction(headers: Headers): void {
  * Browser → BFF fetch. Same-origin only; throws BffRequestError on the shared
  * envelope so TanStack Query error states can switch on `error.error.code`.
  */
-export async function bffFetch<T>(input: string, init?: RequestInit): Promise<T> {
+export async function bffFetch<P extends string, M extends HttpMethod = "get">(
+  input: P,
+  init?: Omit<RequestInit, "method"> & { method?: M },
+): Promise<UpstreamResponse<P, Lowercase<M>>> {
   const headers = new Headers(init?.headers);
   if (!headers.has("accept")) headers.set("accept", "application/json");
   applyInteraction(headers);
@@ -48,7 +52,7 @@ export async function bffFetch<T>(input: string, init?: RequestInit): Promise<T>
       response.status,
     );
   }
-  return body as T;
+  return body as UpstreamResponse<P, Lowercase<M>>;
 }
 
 /** A decoded Arrow data-lane page: the in-band Arrow table plus the snapshot and

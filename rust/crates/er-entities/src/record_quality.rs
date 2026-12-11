@@ -29,7 +29,7 @@ pub struct RecordQuality {
 }
 
 /// A per-record data-quality score, 0-100, with the three dimensions kept separately. The dimensions are kept because a single number says a record is bad and not what to do about it: complete-but-invalid, valid-but-empty and simply old are three different jobs.
-#[derive(Debug, Clone, PartialEq, Serialize, ::utoipa::ToSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ::utoipa::ToSchema)]
 #[schema(as = RecordQuality)]
 pub struct RecordQualityWire {
     /// Content-derived row id: sha256('record_qualities:' || record_key).

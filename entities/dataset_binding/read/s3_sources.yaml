@@ -14,3 +14,6 @@ returns:
   - { name: last_polled_at, type: timestamp }
   - { name: connection_id, type: varchar, nullable: false }
   - { name: settings, type: json, nullable: false }
+
+scope: internal
+scope_reason: "Internal lookup or mutation; the caller establishes tenant authorization before using this operation."

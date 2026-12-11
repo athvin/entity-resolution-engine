@@ -43,7 +43,7 @@ export function useRunEvents(
       const params = new URLSearchParams({ limit: String(PAGE) });
       if (pageParam) params.set("cursor", pageParam);
       if (eventType) params.set("event_type", eventType);
-      return bffFetch<RunEventPage>(
+      return bffFetch(
         `/api/orgs/${org}/datasets/${ds}/runs/${encodeURIComponent(runId ?? "")}/entity-events?${params.toString()}`,
       );
     },
@@ -51,4 +51,13 @@ export function useRunEvents(
     getNextPageParam: (last) => last.next_cursor ?? undefined,
     enabled: enabled && runId !== null,
   });
+}
+
+declare module "@/lib/api/contract" {
+  interface BffResponseOverrides {
+    r_5231e997d3807091: [
+      `/api/orgs/${string}/datasets/${string}/runs/${string}/entity-events`,
+      RunEventPage,
+    ];
+  }
 }

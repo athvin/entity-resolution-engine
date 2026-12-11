@@ -19,3 +19,5 @@ returns:
   - { name: sample_job_id, type: varchar, nullable: false }
   - { name: sample_state, type: varchar, nullable: false }
   - { name: run_id, type: varchar }
+
+scope: {org: org_id, dataset: dataset_id}

@@ -13,6 +13,7 @@ CREATE TABLE IF NOT EXISTS public.merge_auto_approvals (
   PRIMARY KEY (id)
 );
 CREATE INDEX IF NOT EXISTS merge_auto_approvals_scope ON public.merge_auto_approvals (org_id, dataset_id, salesforce_connection_id, object);
+CREATE INDEX IF NOT EXISTS merge_auto_approvals_dataset ON public.merge_auto_approvals (dataset_id, salesforce_connection_id, object);
 DO $er$
 DECLARE added name;
 BEGIN

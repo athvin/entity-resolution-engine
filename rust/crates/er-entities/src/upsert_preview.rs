@@ -15,6 +15,7 @@ pub struct UpsertPreview {
     /// The connection written through.
     pub salesforce_connection_id: String,
     /// The sObject upserted.
+    #[serde(deserialize_with = "deserialize_upsert_preview_object")]
     pub object: String,
     /// The golden entity.
     pub entity_id: String,
@@ -35,6 +36,7 @@ pub struct UpsertPreview {
     /// The policy revision it was built under.
     pub upsert_policy_id: String,
     /// The decision state.
+    #[serde(deserialize_with = "deserialize_upsert_preview_status")]
     pub status: String,
     /// Who decided it.
     pub decided_by: Option<String>,
@@ -46,6 +48,34 @@ pub struct UpsertPreview {
     pub created_at: ::chrono::DateTime<::chrono::Utc>,
     /// When the row last changed.
     pub updated_at: ::chrono::DateTime<::chrono::Utc>,
+}
+
+fn deserialize_upsert_preview_object<'de, D>(deserializer: D) -> Result<String, D::Error>
+where
+    D: ::serde::Deserializer<'de>,
+{
+    let value = String::deserialize(deserializer)?;
+    match value.as_str() {
+        "Lead" | "Contact" | "Account" => Ok(value),
+        _ => Err(::serde::de::Error::custom(concat!(
+            "expected one of: ",
+            "Lead, Contact, Account"
+        ))),
+    }
+}
+
+fn deserialize_upsert_preview_status<'de, D>(deserializer: D) -> Result<String, D::Error>
+where
+    D: ::serde::Deserializer<'de>,
+{
+    let value = String::deserialize(deserializer)?;
+    match value.as_str() {
+        "planned" | "approved" | "rejected" | "superseded" => Ok(value),
+        _ => Err(::serde::de::Error::custom(concat!(
+            "expected one of: ",
+            "planned, approved, rejected, superseded"
+        ))),
+    }
 }
 
 impl UpsertPreview {

@@ -39,8 +39,8 @@ struct MergeConfirmation {
     version: String,
 }
 
-#[derive(Serialize)]
-struct MergePreview {
+#[derive(Serialize, utoipa::ToSchema)]
+pub(super) struct MergePreview {
     version: String,
     source: GoldenRow,
     target: GoldenRow,
@@ -78,6 +78,7 @@ fn entity_pair(source: &str, target: &str) -> Result<(), StewardRefusal> {
     Ok(())
 }
 
+/// Steward: preview an entity merge.
 async fn preview(
     State(state): State<AppState>,
     Path((org, ds, entity_id)): Path<(String, String, String)>,
@@ -97,6 +98,7 @@ async fn preview(
     Ok(Json(preview))
 }
 
+/// Steward: confirm an entity merge preview.
 async fn confirm(
     State(state): State<AppState>,
     Path((org, ds, entity_id)): Path<(String, String, String)>,

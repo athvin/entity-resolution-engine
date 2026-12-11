@@ -15,6 +15,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { encodeAccountGolden, encodePersonGolden } from "./arrow.mjs";
+import { generatedResponse } from "./generated-fallback.mjs";
 import { handleOidc } from "./oidc.mjs";
 import { parse as parseYaml, parseDocument } from "yaml";
 
@@ -7142,6 +7143,8 @@ const server = http.createServer((req, res) => {
       return answerUnmerge(req, res, match[1], match[2]);
     }
 
+    const generated = generatedResponse(req.method, path);
+    if (generated) return send(res, generated.status, generated.body);
     return send(res, 404, { detail: "not found" });
   })();
 });

@@ -76,3 +76,5 @@ indexes:
     unique: true
   - name: upsert_applies_dataset
     columns: [org_id, dataset_id, status]
+  - name: upsert_applies_by_dataset
+    columns: [dataset_id, status]

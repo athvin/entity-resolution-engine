@@ -39,11 +39,12 @@ Everything else is gated — see [references/gates.md](references/gates.md).
 | Generated Rust (structs + query fns + `batch.rs` + `schema.rs` + `catalog.rs`) | `rust/crates/er-entities/src/` |
 | Generated DDL | `rust/crates/er-entities/ddl/{lake,postgres}/` |
 | Generated TypeScript | `frontend/src/lib/entities/{bindings,readers}/` |
+| Generated statement manifest | `rust/crates/er-entities/statement_manifest.json` |
 | Generated ERD (never hand-edit) | [references/erd.md](references/erd.md) |
 | Engine-internal lake relations (non-entity) | `rust/crates/er-schema/src/model.rs` (the S5 registry) |
 | The analyser + emitter + E0xx rules | `rust/crates/er-sql-check/` |
 | The generator + emitters | `rust/crates/er-entity-gen/` |
-| The CLI (`er-entity gen/check/verify/diff/migrate/erd`) | `rust/crates/er-entity-cli/` |
+| The CLI (`er-entity gen/check/verify/catalog-diff/diff/migrate/erd`) | `rust/crates/er-entity-cli/` |
 | The reconciler (differ + planner + ledger, both stores) | `rust/crates/er-entity-diff/` |
 | Full design rationale | [references/entity-framework-design.md](references/entity-framework-design.md) |
 
@@ -96,6 +97,16 @@ same reconciler, ledger included. A breaking lake difference means a rebuild
 of that dataset's lake; a breaking control difference means a hand-written migration,
 verified by the next boot. Bump an entity's `version` only on a breaking
 change (type change, rename, drop); an added nullable column is not one.
+
+**Pull requests also compare base and head catalogs.** `make catalog-diff-check`
+runs `scripts/ci/catalog-diff.sh`, which fetches the exact base revision when a
+shallow checkout lacks it, archives that revision's `entities/`, and compares
+both stores with `er-entity catalog-diff`. Additions the live reconciler can
+apply are safe; removals, type/nullability/key changes and in-place constraint
+changes are breaking. A breaking entity needs a version bump and an exact
+relation `--allow-breaking public.<name>` approval. The self-test proves an
+unapproved removal fails, the exact approval passes, and a shallow checkout
+fetches its missing base.
 
 ## Common workflows
 
@@ -178,10 +189,8 @@ columns:
     references: { relation: datasets, column: id }
 ```
 
-**V17** reports that shape — at *warning* severity, so it prints and does
-**not** fail the gate: a malformed dataset-scoped table ships unless someone
-reads the lint output. Reads filter on `dataset_id`; `org_id` is there for
-scope-safety and for the genuinely org-level surfaces.
+**V17** rejects that shape at error severity. Reads filter on `dataset_id`;
+`org_id` is there for scope-safety and for the genuinely org-level surfaces.
 
 On the lake there is no scope column at all — isolation is catalog separation,
 so a lake read carries no `org_id` or `dataset_id` predicate. V17 skips every
@@ -229,6 +238,11 @@ hash does not need a build at that commit, since `Catalog::load_dir` over a
 - **E002 (lake)**: `list<varchar>` params cannot bind (duckdb-rs has no LIST
   binding) — pass one `chr(31)`-joined varchar instead.
 - **E009**: reading another entity's relation requires naming it under `reads:`.
+- **E016**: every control-plane statement declares org, dataset or justified
+  internal scope. Scoped reads and mutations bind those parameters in equality
+  predicates; inserts bind the corresponding columns, including INSERT..SELECT.
+  Lake statements reject these annotations because catalog separation is their
+  isolation boundary.
 - **Aggregates**: anything but `count(*)` needs an explicit
   `CAST(.. AS BIGINT)` (DuckDB types `sum(BIGINT)` as HUGEINT and the oracle
   fails it), and its result column must be declared nullable.

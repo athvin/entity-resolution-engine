@@ -11,3 +11,5 @@ params:
   - { name: subject_id, type: varchar }
   - { name: created_by, type: varchar }
 returns: none
+
+scope: {org: org_id}

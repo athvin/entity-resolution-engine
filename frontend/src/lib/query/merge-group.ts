@@ -31,7 +31,7 @@ export function useMergeGroup(org: string, ds: string, reviewId: string | null) 
   return useQuery({
     queryKey: [...queryKeys.org(org), "ds", ds, "merge-group", reviewId ?? ""],
     queryFn: () =>
-      bffFetch<MergeGroup>(
+      bffFetch(
         `/api/orgs/${org}/datasets/${ds}/reviews/${encodeURIComponent(reviewId ?? "")}/merge-group`,
       ),
     enabled: reviewId !== null,
@@ -64,7 +64,7 @@ export function useMergeGroupSubmit(org: string, ds: string) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (payload: MergeGroupPayload) =>
-      bffFetch<MergeGroupResult>(`/api/orgs/${org}/datasets/${ds}/merges`, {
+      bffFetch(`/api/orgs/${org}/datasets/${ds}/merges`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify(payload),
@@ -89,4 +89,14 @@ export function useMergeGroupSubmit(org: string, ds: string) {
       void queryClient.invalidateQueries({ queryKey: queryKeys.metrics(org, ds) });
     },
   });
+}
+
+declare module "@/lib/api/contract" {
+  interface BffResponseOverrides {
+    r_db5e0b5c706bfb44: [
+      `/api/orgs/${string}/datasets/${string}/reviews/${string}/merge-group`,
+      MergeGroup,
+    ];
+    r_36061292625759db: [`post /api/orgs/${string}/datasets/${string}/merges`, MergeGroupResult];
+  }
 }

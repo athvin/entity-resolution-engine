@@ -107,7 +107,7 @@ export function CommandPalette({
 
   const adminOrgs = useQuery({
     queryKey: ["admin", "palette-orgs"],
-    queryFn: () => bffFetch<AdminOrgRow[]>("/api/admin/orgs"),
+    queryFn: () => bffFetch("/api/admin/orgs"),
     enabled: open && user.isSuperAdmin && !impersonating,
     staleTime: 30_000,
   });
@@ -410,4 +410,10 @@ export function CommandPalette({
       </Command.List>
     </Command.Dialog>
   );
+}
+
+declare module "@/lib/api/contract" {
+  interface BffResponseOverrides {
+    r_5305acf2762304fd: [`/api/admin/orgs`, AdminOrgRow[]];
+  }
 }

@@ -11,3 +11,6 @@ params:
   - { name: created_by, type: varchar }
   - { name: source_draft_fingerprint, type: varchar, nullable: true }
 returns: entity
+
+scope: internal
+scope_reason: "Internal lookup or mutation; the caller establishes tenant authorization before using this operation."

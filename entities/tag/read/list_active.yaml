@@ -4,3 +4,5 @@ description: "The tenant's live vocabulary, alphabetical. Retired tags are exclu
 params:
   - { name: org_id, type: varchar }
 returns: entity
+
+scope: {org: org_id}

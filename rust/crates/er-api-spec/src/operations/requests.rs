@@ -305,7 +305,14 @@ fn schema(
         .map(|s| s.ident.to_string())
         .collect::<Vec<_>>();
     let owner = if qualified.len() == 1 {
-        source
+        if source.structs.contains_key(&name) {
+            source
+        } else {
+            modules
+                .values()
+                .find(|module| module.structs.contains_key(&name))
+                .ok_or_else(|| format!("unsupported request type {name}"))?
+        }
     } else {
         modules
             .get(qualified[0].as_str())

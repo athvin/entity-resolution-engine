@@ -25,7 +25,7 @@ export async function POST(
     if (!parsed.success) {
       throw new BffFailure(422, "validation", "kind and intent are required");
     }
-    const job = await forward<unknown>(access, `/v1/orgs/${org}/datasets/${ds}/jobs`, {
+    const job = await forward(access, `/v1/orgs/${org}/datasets/${ds}/jobs`, {
       method: "POST",
       role: "steward",
       body: { kind: parsed.data.kind, params: parsed.data.params ?? {} },

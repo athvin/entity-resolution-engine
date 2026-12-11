@@ -15,6 +15,7 @@ pub struct DatasetBinding {
     /// The connection the data moves through.
     pub connection_id: String,
     /// ingress — a source feeding the dataset; egress — a destination its results are delivered to.
+    #[serde(deserialize_with = "deserialize_dataset_binding_direction")]
     pub direction: String,
     /// Source bindings: the published config source this binding feeds (`sources.<name>`). NULL for a destination.
     pub source: Option<String>,
@@ -40,6 +41,20 @@ pub struct DatasetBinding {
     pub created_at: ::chrono::DateTime<::chrono::Utc>,
     /// Wall-clock last-write time.
     pub updated_at: ::chrono::DateTime<::chrono::Utc>,
+}
+
+fn deserialize_dataset_binding_direction<'de, D>(deserializer: D) -> Result<String, D::Error>
+where
+    D: ::serde::Deserializer<'de>,
+{
+    let value = String::deserialize(deserializer)?;
+    match value.as_str() {
+        "ingress" | "egress" => Ok(value),
+        _ => Err(::serde::de::Error::custom(concat!(
+            "expected one of: ",
+            "ingress, egress"
+        ))),
+    }
 }
 
 impl DatasetBinding {

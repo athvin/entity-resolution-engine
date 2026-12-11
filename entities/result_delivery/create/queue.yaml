@@ -17,3 +17,5 @@ params:
   - { name: job_id, type: varchar }
   - { name: object_key, type: varchar }
 returns: entity
+
+scope: {org: org_id, dataset: dataset_id}

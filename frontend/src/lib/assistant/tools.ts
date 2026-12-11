@@ -141,7 +141,7 @@ export async function executeTool(
       // "newest first" and the latter is a forward keyset cursor, so this tool
       // handed the model the OLDEST 20 receipts and called them the newest.
       // Kept in the `{items}` envelope the tool result already had.
-      const items = await forward<unknown[]>(access, datasetPath(access, "/imports/recent"), {
+      const items = await forward(access, datasetPath(access, "/imports/recent"), {
         searchParams,
       });
       return { items };

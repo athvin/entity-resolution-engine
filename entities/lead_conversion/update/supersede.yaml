@@ -8,3 +8,5 @@ params:
   - { name: lead_external_id, type: varchar }
   - { name: fingerprint, type: varchar }
 returns: entity
+
+scope: {org: org_id, dataset: dataset_id}

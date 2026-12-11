@@ -21,7 +21,7 @@ export async function GET(
   return respond(async () => {
     const { org, ds } = await params;
     const access = await requireDatasetAccess(org, ds, "viewer");
-    const dataset = await forward<unknown>(access, datasetPath(access, ""));
+    const dataset = await forward(access, datasetPath(access, ""));
     return NextResponse.json(dataset);
   });
 }
@@ -41,7 +41,7 @@ export async function PATCH(
     if (!parsed.success) {
       throw new BffFailure(422, "validation", "display_name must be a label or null to clear it");
     }
-    const updated = await forward<unknown>(access, datasetPath(access, ""), {
+    const updated = await forward(access, datasetPath(access, ""), {
       method: "PATCH",
       role: "admin",
       body: parsed.data,

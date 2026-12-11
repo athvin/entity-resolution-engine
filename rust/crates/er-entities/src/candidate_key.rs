@@ -35,7 +35,7 @@ pub struct CandidateKey {
 }
 
 /// What an equi-join on one column would cost as a blocking key, measured against the corpus rather than inferred from a model. Blocking decides the entire cost of a run, and it is chosen before anything is trained — so the question has to be answerable with no model at all, which is why these numbers come from a GROUP BY over the data and not from a settings document.
-#[derive(Debug, Clone, PartialEq, Serialize, ::utoipa::ToSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ::utoipa::ToSchema)]
 #[schema(as = CandidateKey)]
 pub struct CandidateKeyWire {
     /// Content-derived row id: sha256('candidate_keys:' || profile_run_id || ':' || key_columns).

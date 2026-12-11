@@ -4,3 +4,6 @@ mode: partial
 description: "Flag leases and SES delivery acknowledgments that passed their deadline for operator reconciliation."
 params: []
 returns: entity
+
+scope: internal
+scope_reason: "Global control-plane operation; this relation has no tenant scope columns."

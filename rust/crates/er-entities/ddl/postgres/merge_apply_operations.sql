@@ -14,6 +14,7 @@ CREATE TABLE IF NOT EXISTS public.merge_apply_operations (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS merge_apply_operations_seq ON public.merge_apply_operations (merge_apply_id, seq);
 CREATE INDEX IF NOT EXISTS merge_apply_operations_org ON public.merge_apply_operations (org_id, dataset_id);
+CREATE INDEX IF NOT EXISTS merge_apply_operations_dataset ON public.merge_apply_operations (dataset_id, merge_apply_id);
 DO $er$
 DECLARE added name;
 BEGIN

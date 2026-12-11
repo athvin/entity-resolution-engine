@@ -10,11 +10,6 @@ import {
 import { isSameOrg, parseCompare, parseImport } from "@/lib/bff/promote";
 import { diffLines } from "@/lib/domain/config";
 
-interface ConfigPayload {
-  yaml: string;
-  version?: number;
-}
-
 /**
  * Compare this org's published config against another org's (O9).
  *
@@ -51,13 +46,19 @@ export async function POST(
     const theirs = await requireOrgAccess(against, "admin");
 
     const [here, there] = await Promise.all([
-      forward<ConfigPayload>(mine, `/v1/orgs/${org}/datasets/${ds}/config`),
-      forward<ConfigPayload>(
-        theirs,
-        version === undefined
-          ? `/v1/orgs/${against}/datasets/default/config`
-          : `/v1/orgs/${against}/datasets/default/config/versions/${String(version)}`,
+      forward<`/v1/orgs/${string}/datasets/${string}/config`>(
+        mine,
+        `/v1/orgs/${org}/datasets/${ds}/config`,
       ),
+      version === undefined
+        ? forward<`/v1/orgs/${string}/datasets/default/config`>(
+            theirs,
+            `/v1/orgs/${against}/datasets/default/config`,
+          )
+        : forward<`/v1/orgs/${string}/datasets/default/config/versions/${string}`>(
+            theirs,
+            `/v1/orgs/${against}/datasets/default/config/versions/${String(version)}`,
+          ),
     ]);
 
     return NextResponse.json({
@@ -66,8 +67,8 @@ export async function POST(
       // Diffed server-side with the SAME function the version history uses, so
       // a cross-org diff and an in-org one cannot disagree about what changed.
       diff: diffLines(here.yaml, there.yaml),
-      their_version: there.version ?? null,
-      my_version: here.version ?? null,
+      their_version: there.version,
+      my_version: here.version,
     });
   });
 }
@@ -103,23 +104,27 @@ export async function PUT(
     const mine = await requireDatasetAccess(org, ds, "admin");
     const theirs = await requireOrgAccess(from, "admin");
 
-    const source = await forward<ConfigPayload>(
-      theirs,
+    const source =
       version === undefined
-        ? `/v1/orgs/${from}/datasets/default/config`
-        : `/v1/orgs/${from}/datasets/default/config/versions/${String(version)}`,
-    );
+        ? await forward<`/v1/orgs/${string}/datasets/default/config`>(
+            theirs,
+            `/v1/orgs/${from}/datasets/default/config`,
+          )
+        : await forward<`/v1/orgs/${string}/datasets/default/config/versions/${string}`>(
+            theirs,
+            `/v1/orgs/${from}/datasets/default/config/versions/${String(version)}`,
+          );
     if (typeof source.yaml !== "string" || source.yaml.trim() === "") {
       throw new BffFailure(422, "validation", `${from} has no published configuration to copy`);
     }
 
-    const created = await forward<unknown>(mine, `/v1/orgs/${org}/datasets/${ds}/config/versions`, {
+    const created = await forward(mine, `/v1/orgs/${org}/datasets/${ds}/config/versions`, {
       method: "POST",
       role: "admin",
       body: { yaml: source.yaml },
     });
     return NextResponse.json(
-      { imported_from: from, imported_version: source.version ?? null, version: created },
+      { imported_from: from, imported_version: source.version, version: created },
       { status: 201 },
     );
   });

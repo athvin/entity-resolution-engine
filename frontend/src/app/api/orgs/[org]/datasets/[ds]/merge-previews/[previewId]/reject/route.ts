@@ -19,7 +19,7 @@ export async function POST(
     if (!parsed.success) {
       throw new BffFailure(422, "validation", "fingerprint is required");
     }
-    const result = await forward<unknown>(
+    const result = await forward(
       access,
       `/v1/orgs/${org}/datasets/${ds}/merge-previews/${encodeURIComponent(previewId)}/reject`,
       { method: "POST", role: "steward", body: parsed.data },

@@ -12,6 +12,7 @@ const PUBLIC_OPERATIONS = Object.values(publicContract.paths).reduce(
   (total, item) => total + Object.keys(item).filter((method) => METHODS.has(method)).length,
   0,
 );
+const REGISTERED_SCHEMAS: Record<string, unknown> = schema.components.schemas;
 
 const GROUPS = [
   {
@@ -126,7 +127,7 @@ export function DeveloperReference() {
           These schemas describe registered wire types. A response envelope may wrap one or more
           records; it is not interchangeable with the record’s schema.
         </p>
-        {Object.entries(schema.components.schemas).map(([name, value]) => (
+        {Object.entries(REGISTERED_SCHEMAS).map(([name, value]) => (
           <details key={name} className="docs-schema">
             <summary>{name}</summary>
             <CodeExample label={`${name} schema`}>{JSON.stringify(value, null, 2)}</CodeExample>

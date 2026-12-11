@@ -29,6 +29,7 @@ pub struct RemoteAttempt {
     /// Request UUID journaled before attempting transaction commit.
     pub commit_request_id: Option<String>,
     /// Execution boundary or reconciled publication outcome.
+    #[serde(deserialize_with = "deserialize_remote_attempt_phase")]
     pub phase: String,
     /// Set only after remote quiescence and publication outcome are both established.
     pub released_at: Option<::chrono::DateTime<::chrono::Utc>>,
@@ -36,6 +37,21 @@ pub struct RemoteAttempt {
     pub created_at: ::chrono::DateTime<::chrono::Utc>,
     /// Last durable evidence update.
     pub updated_at: ::chrono::DateTime<::chrono::Utc>,
+}
+
+fn deserialize_remote_attempt_phase<'de, D>(deserializer: D) -> Result<String, D::Error>
+where
+    D: ::serde::Deserializer<'de>,
+{
+    let value = String::deserialize(deserializer)?;
+    match value.as_str() {
+        "opening" | "active" | "committing" | "unknown" | "committed" | "rolled_back"
+        | "not_executed" => Ok(value),
+        _ => Err(::serde::de::Error::custom(concat!(
+            "expected one of: ",
+            "opening, active, committing, unknown, committed, rolled_back, not_executed"
+        ))),
+    }
 }
 
 impl RemoteAttempt {

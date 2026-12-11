@@ -17,9 +17,10 @@ What the executable launch proof covers, the supported limits, and what is
 still owed before an external production key are in
 [references/launch-readiness.md](references/launch-readiness.md).
 
-This is the intended boundary. The generated document currently pins component
-schemas and source-derived operations between the Rust backend and TypeScript
-frontend; typed responses, query parameters and consumer coverage remain gaps. A schema snapshot passing does not
+This is the intended boundary. The generated document pins component schemas
+and source-derived operations between the Rust backend and TypeScript frontend,
+and the frontend consumes those types through its API adapter. Untyped response
+envelopes and the external production workflow remain gaps. A schema snapshot passing does not
 prove that an external client can configure a dataset or transfer data. Changes
 to the public surface owe documented auth, errors, retry semantics and an
 executable customer workflow, as well as generated types.
@@ -122,8 +123,9 @@ The operation contract is generated and gated, with deliberate limits:
   HTTP bearer auth documents tenant `erk_` keys and the separate operator token;
   public health operations have no security requirement. Internal attempt routes
   use a separate `attemptAuth` scheme for projected ServiceAccount or per-attempt
-  fallback tokens. The public audience drops operator roles and `/v1/internal/*`
-  from that same derivation; it has no separate route allowlist. TypeScript still
+  fallback tokens. The public audience publishes only `/v1/*` customer routes
+  and health probes, dropping operator roles and `/v1/internal/*` from that same
+  derivation; it has no separate route allowlist. TypeScript still
   uses the complete internal document. OpenAPI 3.1 permits
   role names in a non-OAuth security requirement.
 - **Responses are typed where the handler names a registered type, and
@@ -180,18 +182,22 @@ The operation contract is generated and gated, with deliberate limits:
   its own design, not a second occurrence.
   The detail-shaped application error is documented separately from framework
   request-extractor and infrastructure rejections.
-- **No frontend module imports `schema.d.ts`.** `openapi-fetch` sits in
-  `package.json` with no call sites. The public **document** does have
-  consumers: `/docs/api` renders `openapi.public.json` and `/api/openapi`
-  serves it (#867), so a change to the public audience changes a public page. The backend types that do reach the
-  frontend come from `er-entity gen`'s `src/lib/entities/bindings/`, imported by
-  the query hooks and the golden-page decoder; `bffFetch<T>` takes its type from
-  whichever caller invokes it.
+- **Frontend calls consume `schema.d.ts` through `src/lib/api/contract.ts`.**
+  The adapter matches `/v1` upstream paths and `/api` BFF paths, strips query
+  strings, handles parameters in any segment, and infers each method's success
+  JSON. `bffFetch`, `forward`, `forwardUnlessNotImplemented`, `operatorFetch`
+  and the writeback helper all use it. BFF-only unwrapping and locally refined
+  projections live in `BffResponseOverrides` tuple entries beside their owning
+  module; path-only entries are GET-specific, and wildcards match one segment,
+  not an entire subtree. Type tests cover direct operations, methods, final
+  parameters and nested-route isolation.
 
-So the gates prove the document and the TypeScript agree with the Rust structs.
-They prove nothing about whether frontend code agrees with either. Do not cite a
-green `schema.d.ts` check as evidence that a call site is type-safe against the
-backend.
+So the gates prove the document and TypeScript agree with the Rust structs, and
+`tsc` proves direct frontend calls agree with the generated operation types or
+an explicit BFF-only override. An untyped upstream envelope still needs an
+override or, preferably, a real response schema. The public **document** also
+has consumers: `/docs/api` renders `openapi.public.json` and `/api/openapi`
+serves it (#867), so a public-audience change changes a public page.
 
 ## Route moves change the generated contract
 
@@ -205,9 +211,11 @@ walk. The older adapters still pin complementary views:
 | the axum router's `.route(...)` calls in `er-server/src/lib.rs` | nothing — hand-written, and the source the rest derive from |
 | `rust/crates/er-mcp/tools.json` | `er-server/tests/mcp_manifest.rs`: byte-compared, **and** every routed handler must carry its doc comment, so a new route fails until it is described |
 | `frontend/src/lib/api/envelopes.json` | `er-server/tests/response_envelopes.rs`: derived from the handlers and byte-compared |
-| the mock in `frontend/tests/mock-erserver/server.mjs` | `er-server/tests/mock_contract.rs`, **one direction only**: the mock may serve no route the router lacks. A router route the mock does not serve passes |
+| the mock in `frontend/tests/mock-erserver/server.mjs` | `er-server/tests/mock_contract.rs`, both directions: the mock may serve no route the router lacks, and every router operation has a hand-written or generated response |
 
-The mock gate remains one-directional; generated paths do not prove mock coverage.
+`tests/mock-erserver/generated-fallback.mjs` supplies the generated responses
+from the committed OpenAPI document. The server checks it before the final 404,
+so adding an operation cannot silently leave the mock uncovered.
 
 The source derivation lives in `er-api-spec`: one balanced router walk plus
 handler-doc/request-body and success-envelope classifiers. Its functions take
