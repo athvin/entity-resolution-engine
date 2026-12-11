@@ -173,6 +173,7 @@ async fn run_intents_are_durable_and_lists_are_paginated_within_the_dataset() {
     )
     .await;
     assert_eq!(listed.1["jobs"], json!([job]));
+    verify_dashboard_jobs(&web, job).await;
     let wrong_dataset = call(
         &web,
         Method::GET,
@@ -341,4 +342,27 @@ async fn verify_staff_job_audit(web: &Router, client: &tokio_postgres::Client) {
             json!({"method":"POST","path":path})
         );
     }
+}
+
+async fn verify_dashboard_jobs(web: &Router, job: &Value) {
+    let path = "/app-api/orgs/alpha/datasets/default/dashboard/jobs";
+    let read = |uri, actor| call(web, Method::GET, uri, actor, None, Value::Null);
+    assert_eq!(read(path, None).await.0, StatusCode::UNAUTHORIZED,);
+    let (status, summary) = read(path, Some("viewer")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        summary,
+        json!({
+            "active_job":job,"last_resolution":null,"last_error":null,
+            "first_resolution":{"delivered":false,"trained":false,"resolving":true,"precondition_failures":0}
+        })
+    );
+    let (status, sibling) = read(
+        "/app-api/orgs/alpha/datasets/other/dashboard/jobs",
+        Some("viewer"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(sibling["active_job"]["kind"], "train");
+    assert_eq!(sibling["first_resolution"]["resolving"], false);
 }

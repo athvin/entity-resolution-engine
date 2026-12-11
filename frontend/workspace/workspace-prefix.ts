@@ -9,3 +9,5 @@ export const workspaceSearchFieldEdit: boolean = true;
 export const workspaceManualMerge: boolean = true;
 
 export const workspaceTagSubjectCreate: boolean = true;
+
+export const workspaceDashboard: boolean = true;

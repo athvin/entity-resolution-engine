@@ -147,7 +147,7 @@ export function useMetrics(org: string, ds: string) {
 
 export function useDataQuality(org: string, ds: string) {
   return useQuery({
-    queryKey: ["data-quality", org],
+    queryKey: queryKeys.dataQuality(org, ds),
     queryFn: () => bffFetch(`/api/orgs/${org}/datasets/${ds}/data-quality`),
     refetchInterval: 30_000,
   });
@@ -161,9 +161,10 @@ export function useRuns(org: string, ds: string) {
   });
 }
 
-export function useJobs(org: string, ds: string) {
+export function useJobs(org: string, ds: string, enabled = true) {
   return useQuery({
     queryKey: queryKeys.jobs(org, ds),
+    enabled,
     queryFn: () => bffFetch(`/api/orgs/${org}/datasets/${ds}/jobs?limit=20`),
     // Poll fast while anything is in flight; settle down when quiet.
     refetchInterval: (query) =>

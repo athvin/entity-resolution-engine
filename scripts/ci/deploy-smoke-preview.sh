@@ -33,7 +33,7 @@ workspace_assets() {
         sh -ec '
             cd /workspace/assets
             sha256sum command-palette-*.js
-            for file in sources-*.js login-*.js duplicates-content-*.js records-browser-*.js entity-view-*.js config-studio-content-*.js; do
+            for file in sources-*.js login-*.js duplicates-content-*.js records-browser-*.js entity-view-*.js config-studio-content-*.js dashboard-content-*.js datasets-content-*.js new-dataset-wizard-*.js; do
                 if [ -f "$file" ]; then
                     sha256sum "$file"
                 elif [ "$1" = required ]; then
@@ -93,6 +93,7 @@ kubectl -n "$CI_NAMESPACE" run "smoke-${GITHUB_RUN_ID:-local}" --rm -i --restart
 	    case "$name" in
 	      command-palette-*.js|sources-*.js|login-*.js|reference-*) ;;
 	      duplicates-content-*.js|records-browser-*.js|entity-view-*.js|config-studio-content-*.js) ;;
+	      dashboard-content-*.js|datasets-content-*.js|new-dataset-wizard-*.js) ;;
 	      *) exit 1 ;;
 	    esac
 	    curl -fsS --compressed --max-time 15 --output /tmp/asset "http://$service:8002/app-assets/assets/$name"
@@ -226,6 +227,13 @@ kubectl -n "$CI_NAMESPACE" run "smoke-${GITHUB_RUN_ID:-local}" --rm -i --restart
 	  check_browser_status 403 POST /app-api/orgs/preview/datasets/default/results/manual-merge/confirm
 
 	  check_browser_status 307 GET /preview
+	  check_browser_status 307 GET /preview/default/dashboard
+	  check_browser_status 307 GET /preview/datasets
+	  check_browser_status 307 GET "/preview/datasets/new?sample=1"
+	  check_browser_status 401 GET /app-api/orgs/preview/datasets/default/dashboard/jobs
+	  check_browser_status 401 GET /api/orgs/preview/datasets/default/data-quality
+	  check_browser_status 401 GET "/api/me/onboarding?org=preview"
+	  check_browser_status 403 PATCH /api/me/onboarding
 	  check_browser_status 200 GET /app-api/auth/onboarding/join
 	  curl -fsS --max-time 10 http://er-browser-preview:8002/app-api/auth/onboarding/join |
 	    grep -F "\"redirect\":\"/login?error=sso_state\"" >/dev/null

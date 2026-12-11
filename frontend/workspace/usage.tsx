@@ -21,6 +21,18 @@ import "@/app/globals.css";
 
 type Context = SessionInfo & { tours: NonNullable<ShellProps["tours"]> };
 
+const loadDatasetList = () =>
+  import("@/components/datasets/datasets-content").then(({ DatasetsContent }) => ({
+    default: DatasetsContent,
+  }));
+const loadNewDataset = () =>
+  import("@/components/datasets/new-dataset-wizard").then(({ NewDatasetWizard }) => ({
+    default: NewDatasetWizard,
+  }));
+const loadDashboard = () =>
+  import("@/components/dashboard/dashboard-content").then(({ DashboardContent }) => ({
+    default: DashboardContent,
+  }));
 const loadSources = () => import("./sources");
 const loadDuplicates = () =>
   import("@/components/duplicates/duplicates-content").then(({ DuplicatesContent }) => ({
@@ -33,6 +45,9 @@ const loadRecords = () =>
 const loadEntity = () =>
   import("@/components/records/entity-view").then(({ EntityView }) => ({ default: EntityView }));
 const loadConfigStudio = () => import("@/components/config/config-studio-content");
+const DatasetList = lazy(loadDatasetList);
+const NewDataset = lazy(loadNewDataset);
+const Dashboard = lazy(loadDashboard);
 const Sources = lazy(loadSources);
 const Duplicates = lazy(loadDuplicates);
 const Records = lazy(loadRecords);
@@ -41,6 +56,9 @@ const ConfigStudio = lazy(loadConfigStudio);
 
 type WorkspacePage =
   | { kind: "usage" }
+  | { kind: "datasets" }
+  | { kind: "new-dataset"; suggestSample: boolean }
+  | { kind: "dashboard"; ds: string }
   | { kind: "source"; ds: string; newSource: boolean }
   | { kind: "duplicates"; ds: string; member: string }
   | { kind: "records"; ds: string }
@@ -66,7 +84,7 @@ function Workspace({ org, page }: { org: string; page: WorkspacePage }) {
   });
   // Each page consumes the same cache entries as the shell's initial reads.
   useRecordUsage(org, page.kind === "usage");
-  const ds = page.kind === "usage" ? undefined : page.ds;
+  const ds = "ds" in page ? page.ds : undefined;
   const dataset = useDataset(org, ds ?? "", ds !== undefined);
   useSources(org, ds ?? "", page.kind === "source" && dataset.data?.state === "active");
   useEffect(() => {
@@ -104,6 +122,29 @@ function WorkspaceContent({ org, page }: { org: string; page: WorkspacePage }) {
         <SettingsNav org={org} />
         <RecordUsageCard org={org} />
       </div>
+    );
+  }
+  if (page.kind === "datasets") {
+    return (
+      <Suspense fallback={<p role="status">Loading datasets…</p>}>
+        <DatasetList org={org} />
+      </Suspense>
+    );
+  }
+  if (page.kind === "new-dataset") {
+    return (
+      <Suspense fallback={<p role="status">Loading dataset setup…</p>}>
+        <NewDataset org={org} suggestSample={page.suggestSample} />
+      </Suspense>
+    );
+  }
+  if (page.kind === "dashboard") {
+    return (
+      <DatasetGuard org={org} ds={page.ds}>
+        <Suspense fallback={<p role="status">Loading dashboard…</p>}>
+          <Dashboard org={org} />
+        </Suspense>
+      </DatasetGuard>
     );
   }
   if (page.kind === "source") {
@@ -150,7 +191,23 @@ function onlyValue(params: URLSearchParams, name: string): string | undefined {
 }
 
 function workspacePage(section: string, route?: string, action?: string): WorkspacePage {
+  if (section === "datasets") {
+    if (route === "new") {
+      document.title = "New dataset · DupeZero";
+      void loadNewDataset().catch(() => undefined);
+      const params = new URLSearchParams(window.location.search);
+      return { kind: "new-dataset", suggestSample: onlyValue(params, "sample") === "1" };
+    }
+    document.title = "Datasets · DupeZero";
+    void loadDatasetList().catch(() => undefined);
+    return { kind: "datasets" };
+  }
   switch (route) {
+    case "dashboard":
+      document.title = "Dashboard · DupeZero";
+      void loadDashboard().catch(() => undefined);
+      return { kind: "dashboard", ds: section };
+
     case "sources": {
       const newSource = action === "new";
       document.title = (newSource ? "New source" : "Sources") + " · DupeZero";

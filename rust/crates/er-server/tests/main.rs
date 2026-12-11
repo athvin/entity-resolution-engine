@@ -64,6 +64,7 @@ mod pg_browser_google;
 mod pg_browser_jobs;
 mod pg_browser_password;
 mod pg_browser_sources_audit;
+mod pg_browser_tour;
 mod pg_browser_workspace;
 mod pg_browser_workspace_entry;
 mod pg_bulk_upload;

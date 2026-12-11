@@ -35029,6 +35029,127 @@
       "returns": []
     },
     {
+      "path": "entities/erweb/user_onboarding/read/progress.sql",
+      "entity": "user_onboarding",
+      "operation": "read",
+      "store": "public",
+      "sql": "SELECT CAST(tour_kind AS text) AS tour_kind, CAST(tour_version AS bigint) AS tour_version,\n       offered_at, started_at, completed_at, dismissed_at, last_step\nFROM erweb.user_onboarding\nWHERE user_id = $1 AND org = $2 AND (CAST($3 AS text) IS NULL OR CAST(tour_kind AS text) = $3)\nORDER BY tour_kind\nLIMIT 1\n",
+      "params": [
+        {
+          "name": "user",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "org",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "kind",
+          "type": "varchar",
+          "nullable": true
+        }
+      ],
+      "returns": [
+        {
+          "name": "tour_kind",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "tour_version",
+          "type": "bigint",
+          "nullable": false
+        },
+        {
+          "name": "offered_at",
+          "type": "timestamp",
+          "nullable": true
+        },
+        {
+          "name": "started_at",
+          "type": "timestamp",
+          "nullable": true
+        },
+        {
+          "name": "completed_at",
+          "type": "timestamp",
+          "nullable": true
+        },
+        {
+          "name": "dismissed_at",
+          "type": "timestamp",
+          "nullable": true
+        },
+        {
+          "name": "last_step",
+          "type": "varchar",
+          "nullable": true
+        }
+      ]
+    },
+    {
+      "path": "entities/erweb/user_onboarding/update/progress.sql",
+      "entity": "user_onboarding",
+      "operation": "update",
+      "store": "public",
+      "sql": "UPDATE erweb.user_onboarding\nSET tour_version = CASE\n        WHEN $5 AND tour_version < CAST($4 AS bigint) THEN CAST(CAST($4 AS bigint) AS integer)\n        ELSE tour_version\n    END,\n    offered_at = CASE\n        WHEN $5 AND (tour_version < CAST($4 AS bigint) OR offered_at IS NULL) THEN $10\n        ELSE offered_at\n    END,\n    started_at = CASE\n        WHEN $5 AND tour_version < CAST($4 AS bigint) THEN CASE WHEN $6 THEN $10 END\n        WHEN $6 AND started_at IS NULL THEN $10\n        ELSE started_at\n    END,\n    completed_at = CASE\n        WHEN $5 AND tour_version < CAST($4 AS bigint) THEN CASE WHEN $7 THEN $10 END\n        WHEN $7 AND completed_at IS NULL THEN $10\n        ELSE completed_at\n    END,\n    dismissed_at = CASE\n        WHEN $5 AND tour_version < CAST($4 AS bigint) THEN CASE WHEN $8 THEN $10 END\n        WHEN $8 AND dismissed_at IS NULL THEN $10\n        ELSE dismissed_at\n    END,\n    last_step = CASE\n        WHEN $5 AND tour_version < CAST($4 AS bigint) THEN $9\n        ELSE COALESCE($9, last_step)\n    END\nWHERE user_id = $1 AND org = $2 AND CAST(tour_kind AS text) = $3\n",
+      "params": [
+        {
+          "name": "user",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "org",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "kind",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "current_version",
+          "type": "bigint",
+          "nullable": false
+        },
+        {
+          "name": "offered",
+          "type": "boolean",
+          "nullable": false
+        },
+        {
+          "name": "started",
+          "type": "boolean",
+          "nullable": false
+        },
+        {
+          "name": "completed",
+          "type": "boolean",
+          "nullable": false
+        },
+        {
+          "name": "dismissed",
+          "type": "boolean",
+          "nullable": false
+        },
+        {
+          "name": "last_step",
+          "type": "varchar",
+          "nullable": true
+        },
+        {
+          "name": "at",
+          "type": "timestamp",
+          "nullable": false
+        }
+      ],
+      "returns": []
+    },
+    {
       "path": "entities/erweb/users/create/founder.sql",
       "entity": "users",
       "operation": "create",

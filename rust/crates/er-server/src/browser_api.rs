@@ -9,6 +9,7 @@ mod bulk_field_edit;
 mod config_support;
 mod config_versions;
 mod crawl;
+mod dashboard;
 mod dataset_setup;
 mod invitations;
 mod jobs;
@@ -26,6 +27,7 @@ mod sources;
 mod staff;
 mod tags;
 mod task_facts;
+mod tour;
 mod workspace_landing;
 
 use std::path::{Path as FilePath, PathBuf};
@@ -117,6 +119,9 @@ pub fn app(state: AppState, dir: &FilePath, config: BrowserConfig) -> std::io::R
         )
         .route("/{org}", get(workspace_landing::enter))
         .route("/{org}/settings/usage", get(page))
+        .route("/{org}/datasets", get(dataset_document))
+        .route("/{org}/datasets/new", get(dataset_document))
+        .route("/{org}/{ds}/dashboard", get(result_page))
         .route("/{org}/{ds}/sources", get(source_page))
         .route("/{org}/{ds}/sources/new", get(source_page))
         .route("/{org}/{ds}/duplicates", get(result_page))
@@ -138,6 +143,8 @@ pub fn app(state: AppState, dir: &FilePath, config: BrowserConfig) -> std::io::R
         .merge(config_versions::routes())
         .merge(dataset_setup::routes())
         .merge(jobs::routes())
+        .merge(dashboard::routes())
+        .merge(tour::routes())
         .merge(results::routes())
         .merge(tags::routes())
         .merge(manual_merge::routes())
@@ -346,6 +353,19 @@ async fn page(
         &format!("/{org}"),
     )
     .await
+}
+
+async fn dataset_document(
+    State(state): State<AppState>,
+    Extension(web): Extension<Workspace>,
+    Path(org): Path<String>,
+    OriginalUri(uri): OriginalUri,
+    headers: HeaderMap,
+) -> Result<Response, Refusal> {
+    let next = uri
+        .path_and_query()
+        .map_or(uri.path(), |path| path.as_str());
+    document(&state, &web, &org, &headers, next, next).await
 }
 
 async fn source_page(
