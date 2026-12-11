@@ -48,9 +48,14 @@ pub(crate) fn sql_code_mask(sql: &str) -> String {
         let start = index;
         match bytes[index] {
             quote @ (b'\'' | b'"') => {
+                let backslash_escapes = quote == b'\''
+                    && start > 0
+                    && matches!(bytes[start - 1], b'e' | b'E')
+                    && (start == 1
+                        || !bytes[start - 2].is_ascii_alphanumeric() && bytes[start - 2] != b'_');
                 index += 1;
                 while index < bytes.len() {
-                    if quote == b'\'' && bytes[index] == b'\\' && index + 1 < bytes.len() {
+                    if backslash_escapes && bytes[index] == b'\\' && index + 1 < bytes.len() {
                         index += 2;
                     } else if bytes[index] == quote {
                         if bytes.get(index + 1) == Some(&quote) {
@@ -412,6 +417,19 @@ mod tests {
             assert_eq!(rewritten.snapshot_param, None, "false pin in {sql}");
             assert_eq!(rewritten.sql, sql, "quoted text changed in {sql}");
         }
+    }
+
+    #[test]
+    fn a_standard_backslash_string_does_not_hide_a_later_pin() {
+        let rewritten = rewrite_lake(
+            r"SELECT '\' AS escape, id FROM lake.main.golden_records AT (VERSION => $snapshot)",
+        );
+        assert_eq!(rewritten.snapshot_param.as_deref(), Some("snapshot"));
+        assert!(
+            rewritten.sql.contains(r"SELECT '\' AS escape, id"),
+            "unexpected rewrite: {:?}",
+            rewritten.sql
+        );
     }
 
     #[test]

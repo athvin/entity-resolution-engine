@@ -1013,6 +1013,7 @@ mod tests {
         // The snapshot is spliced; after/q/limit are bound $1/$2/$3 in order.
         assert!(module.contains("AT (VERSION => {snapshot})"));
         assert!(module.contains("id > $1"));
+        assert!(module.contains("LIMIT $3"));
         assert!(module.contains("params![after, q, limit]"));
         // ESCAPE backslash survives as a Rust-escaped literal.
         assert!(module.contains("ESCAPE '\\\\'"));
@@ -1020,20 +1021,20 @@ mod tests {
 
     #[test]
     fn parameter_shaped_text_in_sql_data_and_comments_is_preserved() {
-        let params = vec![StatementParam {
+        let params = [StatementParam {
             name: "entity_id".to_string(),
             param_type: ColumnType::Varchar,
             nullable: false,
         }];
         let bound = params.iter().collect::<Vec<_>>();
-        let sql = r##"SELECT $entity_id AS actual,
+        let sql = r#"SELECT $entity_id AS actual,
        '$entity_id' AS literal,
        "$entity_id" AS quoted_identifier,
        $$ $entity_id $$ AS dollar_literal,
        $tag$ $entity_id $tag$ AS tagged_literal
 WHERE note = 'it''s $entity_id'
   -- $entity_id in a line comment
-  /* $entity_id in a block comment */"##;
+  /* $entity_id in a block comment */"#;
         assert_eq!(
             build_sql_template(sql, None, &bound),
             sql.replacen("$entity_id", "$1", 1)
