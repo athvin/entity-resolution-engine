@@ -640,7 +640,7 @@ impl Executor {
         // the provisioning plan. Reading a YAML file is not opening a lake, so
         // this does not make a control task a pod task (§3.5 draws that line
         // at the lake, and `control_tasks_no_engine.rs` enforces it).
-        let (mut lake_env, drop_root, params) =
+        let (mut lake_env, drop_root, job) =
             match pg::get_org_by_id(&self.client, &row.org_id).await {
                 Ok(Some(org)) => {
                     let pair = pg::lake_env_for_job(&self.client, &org, row.dataset_id.as_deref())
@@ -648,27 +648,27 @@ impl Executor {
                         .ok()
                         .flatten()
                         .unwrap_or((Value::Null, None));
-                    let params = pg::get_job(&self.client, &row.org_id, &row.job_id)
+                    let job = pg::get_job(&self.client, &row.org_id, &row.job_id)
                         .await
                         .ok()
-                        .flatten()
-                        .map_or(Value::Null, |j| j.params);
-                    (pair.0, pair.1, params)
+                        .flatten();
+                    (pair.0, pair.1, job)
                 }
-                _ => (Value::Null, None, Value::Null),
+                _ => (Value::Null, None, None),
             };
-        if crate::source_activation::bind_configuration(
-            &self.client,
-            kind,
-            &row.org_id,
-            row.dataset_id.as_deref(),
-            &row.job_id,
-            drop_root.as_deref(),
-            &mut lake_env,
-        )
-        .await
-        .is_err()
-        {
+        let ready = match job {
+            Some(job) => crate::source_activation::bind_configuration(
+                &self.client,
+                &job,
+                drop_root.as_deref(),
+                &mut lake_env,
+            )
+            .await
+            .ok()
+            .map(|()| job),
+            None => None,
+        };
+        let Some(job) = ready else {
             let _ = taskpg::fail_or_retry_task(
                 &mut self.client,
                 &row.id,
@@ -686,7 +686,7 @@ impl Executor {
             )
             .await;
             return;
-        }
+        };
         // The order a control body reads: the same shape a pod's work order
         // has, built here rather than fetched over HTTP — this half IS the
         // control plane, so there is nothing to fetch from.
@@ -701,7 +701,7 @@ impl Executor {
             resource_class: row.resource_class.clone(),
             segment: row.segment.clone(),
             input: row.input.clone().unwrap_or(Value::Null),
-            params,
+            params: job.params,
             lake_env,
             drop_root,
             models: Value::Null,

@@ -13,10 +13,10 @@ use tower::ServiceExt;
 
 use crate::common;
 
-const YAML: &str = include_str!("../../er-cli/tests/fixtures/test.yaml");
+pub(super) const YAML: &str = include_str!("../../er-cli/tests/fixtures/test.yaml");
 const TOKEN: &str = "fixture-work-order-token";
 
-async fn config_path(router: &Router, attempt: &str) -> PathBuf {
+pub(super) async fn config_path(router: &Router, attempt: &str) -> PathBuf {
     let response = router
         .clone()
         .oneshot(
@@ -33,6 +33,37 @@ async fn config_path(router: &Router, attempt: &str) -> PathBuf {
         .unwrap();
     let order: Value = serde_json::from_slice(&body).unwrap();
     PathBuf::from(order["lake_env"]["ER_CONFIG_PATH"].as_str().unwrap())
+}
+
+pub(super) async fn launch_init(client: &mut tokio_postgres::Client, job_id: &str) -> String {
+    let claimed = pg::claim(client, 1).await.unwrap().unwrap();
+    assert_eq!(claimed.id, job_id);
+    let dag = dags::dag_for(JobKind::RunAllIncremental);
+    taskpg::plan(client, &claimed, &dag, "epoch", None)
+        .await
+        .unwrap()
+        .unwrap();
+    let attempt = taskpg::attempt_id(job_id, "init", 1);
+    er_entities::task_instance::update::mark_scheduled(
+        client,
+        &json!({"pins": [], "params": {}}),
+        &attempt,
+        0,
+    )
+    .await
+    .unwrap();
+    let launched = taskpg::claim_launch(
+        client,
+        "epoch",
+        Some("fixture-job"),
+        Some(&pg::hash_secret(TOKEN)),
+        1,
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(launched.id, attempt);
+    attempt
 }
 
 #[tokio::test]
@@ -84,33 +115,7 @@ async fn work_orders_keep_the_accepted_configuration_across_an_api_restart() {
     )
     .await
     .unwrap();
-    let claimed = pg::claim(&client, 1).await.unwrap().unwrap();
-    assert_eq!(claimed.id, job.id);
-    let dag = dags::dag_for(JobKind::RunAllIncremental);
-    taskpg::plan(&mut client, &claimed, &dag, "epoch", None)
-        .await
-        .unwrap()
-        .unwrap();
-    let attempt = taskpg::attempt_id(&job.id, "init", 1);
-    er_entities::task_instance::update::mark_scheduled(
-        &client,
-        &json!({"pins": [], "params": {}}),
-        &attempt,
-        0,
-    )
-    .await
-    .unwrap();
-    let launched = taskpg::claim_launch(
-        &client,
-        "epoch",
-        Some("fixture-job"),
-        Some(&pg::hash_secret(TOKEN)),
-        1,
-    )
-    .await
-    .unwrap()
-    .unwrap();
-    assert_eq!(launched.id, attempt);
+    let attempt = launch_init(&mut client, &job.id).await;
     let api = || {
         er_server::app(AppState::with_pg(
             "fixture-operator".into(),
