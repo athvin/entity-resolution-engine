@@ -2252,12 +2252,24 @@ async fn create_dataset(
     Path(org): Path<String>,
     Json(body): Json<DatasetIn>,
 ) -> impl IntoResponse {
+    create_dataset_with_access(principal, state, org, body, false).await
+}
+
+/// Both listeners provision through the same operation. Only the browser can
+/// allow the fixed tour sample after verifying the session and tour flag.
+async fn create_dataset_with_access(
+    principal: Principal,
+    state: AppState,
+    org: String,
+    body: DatasetIn,
+    allow_tour_sample: bool,
+) -> axum::response::Response {
     // BYO (an explicit config_path + lake env) stays operator-only: it can
     // point a dataset at arbitrary paths, which is operator power. The
     // auto-provisioning path derives everything, so a tenant admin may use it
     // — it is the create-dataset wizard's whole mechanism.
     let sample = body.sample == Some(true);
-    if body.config_path.is_some() || sample {
+    if body.config_path.is_some() || (sample && !allow_tour_sample) {
         if let Err(e) = operator_only(&principal) {
             return e.into_response();
         }
@@ -2312,7 +2324,7 @@ async fn create_dataset(
                 );
             }
         };
-        let client = match connect_pg(dsn).await {
+        let mut client = match connect_pg(dsn).await {
             Ok(c) => c,
             Err(r) => return *r,
         };
@@ -2323,19 +2335,24 @@ async fn create_dataset(
         if let Err(r) = refuse_unless_active(&org_row, "create a dataset") {
             return *r;
         }
-        if let Ok(Some(_)) = pg::get_dataset(&client, &org_row.id, &body.name).await {
-            return detail_err(
+        let duplicate = || {
+            detail_err(
                 StatusCode::CONFLICT,
                 format!("dataset '{}' already exists in org '{org}'", body.name),
-            );
+            )
+        };
+        match pg::get_dataset(&client, &org_row.id, &body.name).await {
+            Ok(Some(_)) => return duplicate(),
+            Ok(None) => {}
+            Err(e) => return pg_err(e),
         }
         // The starter for the dataset's own type (#1721) — an account dataset
         // used to be seeded with the person starter, a v1 contradicting its
         // dataset. Vetted before anything is created.
         let Starter {
-            template,
             yaml: starter,
             config: starter_config,
+            ..
         } = match starter_for(profile, typed) {
             Ok(s) => s,
             Err(r) => return *r,
@@ -2343,18 +2360,16 @@ async fn create_dataset(
         let starter_hash = config_hash(&starter_config);
         // Typed, for the reason `provision_org`'s plan is (#1731).
         let plan = profile.plan_dataset_as(&org, &body.name, typed);
-        if let Err(e) = provision::create_workspace(&plan, &template) {
-            return detail_err(StatusCode::INTERNAL_SERVER_ERROR, e);
+        if let Err(e) = pg::set_actor(&client, &principal.actor).await {
+            return pg_err(e);
         }
-        if matches!(profile.mode, provision::Mode::Local)
-            && let Err(e) = provision::create_local_lake(&plan)
-        {
-            return detail_err(StatusCode::INTERNAL_SERVER_ERROR, e);
-        }
+        let tx = match client.transaction().await {
+            Ok(tx) => tx,
+            Err(e) => return pg_err(e),
+        };
         let ds_id = er_ids::new_v7();
-        let _ = pg::set_actor(&client, &principal.actor).await;
-        if let Err(e) = er_entities::dataset::create::ensure(
-            &client,
+        match er_entities::dataset::create::ensure(
+            &tx,
             &ds_id,
             &org_row.id,
             &body.name,
@@ -2370,13 +2385,24 @@ async fn create_dataset(
         )
         .await
         {
-            return pg_err(e);
+            Ok(0) => return duplicate(),
+            Ok(_) => {}
+            Err(e) => return pg_err(e),
         }
-        if sample && let Err(e) = pg::mark_sample(&client, &ds_id, &org_row.id).await {
-            return pg_err(e);
+        if sample {
+            match pg::mark_sample(&tx, &ds_id, &org_row.id).await {
+                Ok(true) => {}
+                Ok(false) => {
+                    return detail_err(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        "the dataset could not be marked as a sample",
+                    );
+                }
+                Err(e) => return pg_err(e),
+            }
         }
         let version = match pg::create_config_version(
-            &client,
+            &tx,
             &org_row.id,
             Some(&ds_id),
             &starter,
@@ -2396,13 +2422,13 @@ async fn create_dataset(
         // repoints the dataset in the same call, and leaves the org's mirror
         // alone because this is never the default dataset.
         if let Err(e) =
-            pg::publish_config_version(&client, &org, &ds_id, version, Some("C"), false).await
+            pg::publish_config_version(&tx, &org, &ds_id, version, Some("C"), false).await
         {
             return pg_err(e);
         }
         let idem = format!("dataset-provision:{org}:{}", body.name);
         let job = match pg::enqueue(
-            &client,
+            &tx,
             &org_row.id,
             Some(&ds_id),
             "dataset_provision",
@@ -2416,8 +2442,8 @@ async fn create_dataset(
             Ok(j) => j,
             Err(e) => return pg_err(e),
         };
-        let _ = pg::audit(
-            &client,
+        if let Err(e) = pg::audit(
+            &tx,
             &principal.actor,
             Some(&org),
             Some(&body.name),
@@ -2429,7 +2455,29 @@ async fn create_dataset(
                 "sample": sample,
             }),
         )
-        .await;
+        .await
+        {
+            return pg_err(e);
+        }
+        // Prepare the files before the job becomes visible. The unique insert
+        // owns the name, so a retry after a rollback can replace its old starter.
+        if let Err(e) = provision::prepare_workspace(&plan) {
+            return detail_err(StatusCode::INTERNAL_SERVER_ERROR, e);
+        }
+        if matches!(profile.mode, provision::Mode::Local)
+            && let Err(e) = provision::create_local_lake(&plan)
+        {
+            return detail_err(StatusCode::INTERNAL_SERVER_ERROR, e);
+        }
+        if let Err(e) = write_config_file(&plan.config_path.to_string_lossy(), &starter) {
+            return detail_err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                format!("write dataset configuration: {e}"),
+            );
+        }
+        if let Err(e) = tx.commit().await {
+            return pg_err(e);
+        }
         return (
             StatusCode::ACCEPTED,
             Json(DatasetProvisioning {
