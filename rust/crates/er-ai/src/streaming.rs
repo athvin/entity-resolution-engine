@@ -309,7 +309,7 @@ impl Block {
             }
             Some("thinking_delta") => self.append_field("thinking", field(delta, "thinking")?)?,
             Some("signature_delta") => {
-                self.append_field("signature", field(delta, "signature")?)?
+                self.append_field("signature", field(delta, "signature")?)?;
             }
             _ => {}
         }
