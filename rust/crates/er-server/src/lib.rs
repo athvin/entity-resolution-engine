@@ -17266,7 +17266,7 @@ async fn tags_index(
     Query(params): Query<TagsIndexQuery>,
 ) -> impl IntoResponse {
     match tag_list(&principal, &state, &org, params).await {
-        Ok(list) => Json::<TagList>(list).into_response(),
+        Ok(tags) => Json(TagList { tags }).into_response(),
         Err(response) => *response,
     }
 }
@@ -17276,7 +17276,7 @@ async fn tag_list(
     state: &AppState,
     org: &str,
     params: TagsIndexQuery,
-) -> Result<TagList, Box<axum::response::Response>> {
+) -> Result<Vec<er_entities::tag::TagWire>, Box<axum::response::Response>> {
     guard(principal, org, Role::Viewer).map_err(|error| Box::new(error.into_response()))?;
     let Some(dsn) = &state.dsn else {
         return Err(Box::new(detail_err(
@@ -17309,9 +17309,7 @@ async fn tag_list(
         (None, None) => pg::list_tags(&client, &org_row.id).await,
     };
     let tags = found.map_err(|error| Box::new(pg_err(error)))?;
-    Ok(TagList {
-        tags: tags.iter().map(er_entities::tag::TagWire::from).collect(),
-    })
+    Ok(tags.iter().map(er_entities::tag::TagWire::from).collect())
 }
 
 /// Steward+: add a label to the vocabulary (`POST /v1/orgs/{org}/tags`).

@@ -91,7 +91,7 @@ async fn tags(
         subject_type: values.remove("subject_type"),
     };
     match crate::tag_list(&principal, &state, &org, query).await {
-        Ok(list) => Ok(Json(list.tags).into_response()),
+        Ok(tags) => Ok(Json(tags).into_response()),
         Err(response) => operation_response(*response).await,
     }
 }

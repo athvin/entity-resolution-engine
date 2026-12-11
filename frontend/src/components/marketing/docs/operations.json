@@ -688,7 +688,7 @@
     "body": null,
     "needs_body": false,
     "summary": "merge plans for entities touched by a merge/member-add",
-    "response": { "envelope": "wrapped", "key": "items" }
+    "response": { "envelope": "record", "keys": ["items", "entity_type"] }
   },
   {
     "id": "get_orgs_by_org_datasets_by_ds_merge_previews",
