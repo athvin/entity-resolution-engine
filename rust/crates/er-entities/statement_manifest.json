@@ -15574,6 +15574,41 @@
       "returns": []
     },
     {
+      "path": "entities/org/create/for_provision.sql",
+      "entity": "org",
+      "operation": "create",
+      "store": "public",
+      "sql": "INSERT INTO public.orgs (id, name, config_path, env, drop_root, state)\nVALUES ($1, $2, $3, $4, $5, 'provisioning')\nON CONFLICT (name) DO NOTHING\n",
+      "params": [
+        {
+          "name": "id",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "name",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "config_path",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "env",
+          "type": "json",
+          "nullable": false
+        },
+        {
+          "name": "drop_root",
+          "type": "varchar",
+          "nullable": false
+        }
+      ],
+      "returns": []
+    },
+    {
       "path": "entities/org/create/upsert_byo.sql",
       "entity": "org",
       "operation": "create",
@@ -33630,6 +33665,41 @@
       ]
     },
     {
+      "path": "entities/erweb/org_credentials/create/sealed.sql",
+      "entity": "org_credentials",
+      "operation": "create",
+      "store": "public",
+      "sql": "INSERT INTO erweb.org_credentials (org, role, key_id, ciphertext, nonce)\nVALUES ($1, CAST(CAST($2 AS text) AS erweb.org_role), $3,\n        decode($4, 'hex'), decode($5, 'hex'))\n",
+      "params": [
+        {
+          "name": "org",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "role",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "key_id",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "ciphertext",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "nonce",
+          "type": "varchar",
+          "nullable": false
+        }
+      ],
+      "returns": []
+    },
+    {
       "path": "entities/erweb/org_credentials/read/admin_key_id.sql",
       "entity": "org_credentials",
       "operation": "read",
@@ -33649,6 +33719,73 @@
           "nullable": false
         }
       ]
+    },
+    {
+      "path": "entities/erweb/org_credentials/read/count_for_org.sql",
+      "entity": "org_credentials",
+      "operation": "read",
+      "store": "public",
+      "sql": "SELECT COUNT(*) AS n FROM erweb.org_credentials WHERE org = $1\n",
+      "params": [
+        {
+          "name": "org",
+          "type": "varchar",
+          "nullable": false
+        }
+      ],
+      "returns": [
+        {
+          "name": "n",
+          "type": "bigint",
+          "nullable": true
+        }
+      ]
+    },
+    {
+      "path": "entities/erweb/org_credentials/read/roles.sql",
+      "entity": "org_credentials",
+      "operation": "read",
+      "store": "public",
+      "sql": "SELECT CAST(role AS text) AS role FROM erweb.org_credentials WHERE org = $1\n",
+      "params": [
+        {
+          "name": "org",
+          "type": "varchar",
+          "nullable": false
+        }
+      ],
+      "returns": [
+        {
+          "name": "role",
+          "type": "varchar",
+          "nullable": false
+        }
+      ]
+    },
+    {
+      "path": "entities/erweb/org_members/create/founder_admin.sql",
+      "entity": "org_members",
+      "operation": "create",
+      "store": "public",
+      "sql": "INSERT INTO erweb.org_members (user_id, org, role, added_by)\nVALUES ($1, $2, 'admin', $3)\nON CONFLICT (user_id, org) DO NOTHING\n",
+      "params": [
+        {
+          "name": "user",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "org",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "email",
+          "type": "varchar",
+          "nullable": false
+        }
+      ],
+      "returns": []
     },
     {
       "path": "entities/erweb/org_members/create/from_invitation.sql",
@@ -33783,6 +33920,67 @@
       "returns": []
     },
     {
+      "path": "entities/erweb/orgs_registry/create/founder.sql",
+      "entity": "orgs_registry",
+      "operation": "create",
+      "store": "public",
+      "sql": "INSERT INTO erweb.orgs_registry (\n  org, display_name, provisioned_by_user, founded_by_subject, founded_entity_type, provision_state,\n  registered_at\n)\nVALUES ($1, $2, $3, $4, $5, 'provisioning', $6)\nON CONFLICT DO NOTHING\n",
+      "params": [
+        {
+          "name": "org",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "display_name",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "user",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "subject",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "entity_type",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "registered_at",
+          "type": "timestamp",
+          "nullable": false
+        }
+      ],
+      "returns": []
+    },
+    {
+      "path": "entities/erweb/orgs_registry/read/by_slug.sql",
+      "entity": "orgs_registry",
+      "operation": "read",
+      "store": "public",
+      "sql": "SELECT org FROM erweb.orgs_registry WHERE org = $1\n",
+      "params": [
+        {
+          "name": "org",
+          "type": "varchar",
+          "nullable": false
+        }
+      ],
+      "returns": [
+        {
+          "name": "org",
+          "type": "varchar",
+          "nullable": true
+        }
+      ]
+    },
+    {
       "path": "entities/erweb/orgs_registry/read/first_registered.sql",
       "entity": "orgs_registry",
       "operation": "read",
@@ -33796,6 +33994,114 @@
           "nullable": false
         }
       ]
+    },
+    {
+      "path": "entities/erweb/orgs_registry/read/founded_count.sql",
+      "entity": "orgs_registry",
+      "operation": "read",
+      "store": "public",
+      "sql": "SELECT count(*) AS n FROM erweb.orgs_registry\nWHERE founded_by_subject IS NOT NULL AND registered_at >= $1 AND registered_at < $2\n",
+      "params": [
+        {
+          "name": "day_start",
+          "type": "timestamp",
+          "nullable": false
+        },
+        {
+          "name": "day_end",
+          "type": "timestamp",
+          "nullable": false
+        }
+      ],
+      "returns": [
+        {
+          "name": "n",
+          "type": "bigint",
+          "nullable": true
+        }
+      ]
+    },
+    {
+      "path": "entities/erweb/orgs_registry/read/founded_workspace.sql",
+      "entity": "orgs_registry",
+      "operation": "read",
+      "store": "public",
+      "sql": "SELECT org, provisioned_by_user\nFROM erweb.orgs_registry WHERE founded_by_subject = $1\n",
+      "params": [
+        {
+          "name": "subject",
+          "type": "varchar",
+          "nullable": false
+        }
+      ],
+      "returns": [
+        {
+          "name": "org",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "provisioned_by_user",
+          "type": "varchar",
+          "nullable": true
+        }
+      ]
+    },
+    {
+      "path": "entities/erweb/orgs_registry/read/founder_status.sql",
+      "entity": "orgs_registry",
+      "operation": "read",
+      "store": "public",
+      "sql": "SELECT display_name, provision_state, founded_entity_type\nFROM erweb.orgs_registry\nWHERE org = $1 AND provisioned_by_user = $2 AND founded_by_subject IS NOT NULL\n",
+      "params": [
+        {
+          "name": "org",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "user",
+          "type": "varchar",
+          "nullable": false
+        }
+      ],
+      "returns": [
+        {
+          "name": "display_name",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "provision_state",
+          "type": "varchar",
+          "nullable": true
+        },
+        {
+          "name": "founded_entity_type",
+          "type": "varchar",
+          "nullable": true
+        }
+      ]
+    },
+    {
+      "path": "entities/erweb/orgs_registry/update/provision_ready.sql",
+      "entity": "orgs_registry",
+      "operation": "update",
+      "store": "public",
+      "sql": "UPDATE erweb.orgs_registry\nSET provision_state = 'ready', provision_job_id = $2\nWHERE org = $1 AND founded_by_subject IS NOT NULL\n",
+      "params": [
+        {
+          "name": "org",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "job",
+          "type": "varchar",
+          "nullable": true
+        }
+      ],
+      "returns": []
     },
     {
       "path": "entities/erweb/password_resets/create/request.sql",
@@ -34056,6 +34362,26 @@
       "returns": []
     },
     {
+      "path": "entities/erweb/user_onboarding/create/founder.sql",
+      "entity": "user_onboarding",
+      "operation": "create",
+      "store": "public",
+      "sql": "INSERT INTO erweb.user_onboarding (user_id, org, tour_kind, tour_version)\nVALUES ($1, $2, 'founder', 1)\nON CONFLICT (user_id, org, tour_kind) DO NOTHING\n",
+      "params": [
+        {
+          "name": "user",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "org",
+          "type": "varchar",
+          "nullable": false
+        }
+      ],
+      "returns": []
+    },
+    {
       "path": "entities/erweb/user_onboarding/create/member.sql",
       "entity": "user_onboarding",
       "operation": "create",
@@ -34075,6 +34401,31 @@
         {
           "name": "version",
           "type": "bigint",
+          "nullable": false
+        }
+      ],
+      "returns": []
+    },
+    {
+      "path": "entities/erweb/users/create/founder.sql",
+      "entity": "users",
+      "operation": "create",
+      "store": "public",
+      "sql": "INSERT INTO erweb.users (id, email, display_name, terms_accepted_at, is_super_admin)\nVALUES ($1, $2, $3, clock_timestamp(), FALSE)\nON CONFLICT (email) DO NOTHING\n",
+      "params": [
+        {
+          "name": "id",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "email",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "display_name",
+          "type": "varchar",
           "nullable": false
         }
       ],
