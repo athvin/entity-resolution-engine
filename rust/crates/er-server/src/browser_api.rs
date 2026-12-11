@@ -4,6 +4,7 @@
 mod ai_settings;
 mod ai_usage;
 mod assistant;
+mod config_support;
 mod config_versions;
 mod crawl;
 mod dataset_setup;
@@ -111,12 +112,14 @@ pub fn app(state: AppState, dir: &FilePath, config: BrowserConfig) -> std::io::R
         .route("/{org}/{ds}/duplicates", get(result_page))
         .route("/{org}/{ds}/records", get(result_page))
         .route("/{org}/{ds}/records/{entity_id}", get(result_page))
+        .route("/{org}/{ds}/settings/config", get(result_page))
         .merge(sign_in::routes(dir))
         .merge(segment_export::routes())
         .merge(staff::routes())
         .merge(ai_settings::routes())
         .merge(ai_usage::routes())
         .merge(assistant::routes())
+        .merge(config_support::routes())
         .merge(config_versions::routes())
         .merge(dataset_setup::routes())
         .merge(jobs::routes())

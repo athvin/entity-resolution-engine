@@ -1,8 +1,6 @@
 import type { Metadata } from "next";
 
-import { ConfigStudio } from "@/components/config/config-studio";
-import { LexiconEditor } from "@/components/config/lexicon-editor";
-import { IgnoreWordsEditor } from "@/components/config/ignore-words-editor";
+import ConfigStudioContent from "@/components/config/config-studio-content";
 
 export const metadata: Metadata = { title: "Config studio" };
 
@@ -22,14 +20,10 @@ export default async function ConfigPage({
   const { org } = await params;
   const query = await searchParams;
   return (
-    <div className="flex flex-col gap-4">
-      <ConfigStudio
-        org={org}
-        transformSource={one(query.transform_source)}
-        transformAttribute={one(query.transform_attribute)}
-      />
-      <LexiconEditor org={org} />
-      <IgnoreWordsEditor org={org} />
-    </div>
+    <ConfigStudioContent
+      org={org}
+      transformSource={one(query.transform_source)}
+      transformAttribute={one(query.transform_attribute)}
+    />
   );
 }

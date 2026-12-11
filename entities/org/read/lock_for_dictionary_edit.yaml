@@ -1,0 +1,10 @@
+kind: statement
+operation: read
+mode: full
+description: "Resolve and lock the workspace before updating an org-scoped dictionary and its rebuild job."
+params:
+  - { name: name, type: varchar }
+returns: entity
+
+scope: internal
+scope_reason: "The caller checks the workspace and its steward role before invoking this lookup."

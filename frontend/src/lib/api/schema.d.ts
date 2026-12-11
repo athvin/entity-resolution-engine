@@ -3401,6 +3401,38 @@ export interface components {
             /** Format: int64 */
             version: number;
         };
+        /** @description `POST …/config/explain`: a rule in plain language. */
+        ConfigExplainOut: {
+            /**
+             * @description Null, or why there is no explanation (`refused`, `truncated`,
+             *     `unusable`).
+             */
+            abstention?: string | null;
+            block: string;
+            /** @description Two short paragraphs at most; null when the model abstained. */
+            explanation?: string | null;
+            model: string;
+        };
+        /**
+         * @description `POST …/config/draft` and `POST …/config/starter`: YAML for a person to
+         *     review and store as a draft version, never published here.
+         */
+        ConfigProposalOut: {
+            /**
+             * @description Whether there is anything to store. False when the model left the
+             *     config unchanged — what it is asked to do with an ambiguous request —
+             *     and `summary` then says why.
+             */
+            drafted: boolean;
+            model: string;
+            summary: string;
+            /**
+             * @description For a draft, the whole updated document; for a starter, a fragment
+             *     holding `blocking`, `comparisons` and `thresholds` only. Null when not
+             *     drafted.
+             */
+            yaml?: string | null;
+        };
         /**
          * @description `POST …/config/versions/{version}/publish`: what the publish changed and
          *     queued.
@@ -9245,18 +9277,13 @@ export interface operations {
             501: components["responses"]["Error501"];
             502: components["responses"]["Error502"];
             503: components["responses"]["Error503"];
-            /** @description Successful response. Payload types are described only at envelope granularity. */
+            /** @description Successful response. */
             "2XX": {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        drafted?: unknown;
-                        model?: unknown;
-                        summary?: unknown;
-                        yaml?: unknown;
-                    };
+                    "application/json": components["schemas"]["ConfigProposalOut"];
                 };
             };
             /** @description Application error. Request-extractor or infrastructure rejections may use a different body. */
@@ -9300,13 +9327,13 @@ export interface operations {
             501: components["responses"]["Error501"];
             502: components["responses"]["Error502"];
             503: components["responses"]["Error503"];
-            /** @description Successful response. Payload types are described only at envelope granularity. */
+            /** @description Successful response. */
             "2XX": {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["ConfigExplainOut"];
                 };
             };
             /** @description Application error. Request-extractor or infrastructure rejections may use a different body. */
@@ -9343,18 +9370,13 @@ export interface operations {
             501: components["responses"]["Error501"];
             502: components["responses"]["Error502"];
             503: components["responses"]["Error503"];
-            /** @description Successful response. Payload types are described only at envelope granularity. */
+            /** @description Successful response. */
             "2XX": {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        drafted?: unknown;
-                        model?: unknown;
-                        summary?: unknown;
-                        yaml?: unknown;
-                    };
+                    "application/json": components["schemas"]["ConfigProposalOut"];
                 };
             };
             /** @description Application error. Request-extractor or infrastructure rejections may use a different body. */

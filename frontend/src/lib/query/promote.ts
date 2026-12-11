@@ -3,7 +3,7 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 
 import { bffFetch } from "@/lib/api/client";
-import type { DiffLine } from "@/lib/domain/config";
+import { diffLines, type DiffLine } from "@/lib/domain/config";
 import { configKey } from "./config";
 
 export interface CompareResult {
@@ -14,15 +14,24 @@ export interface CompareResult {
   my_version: number | null;
 }
 
+type ComparedConfigurations = Omit<CompareResult, "diff"> & {
+  my_yaml: string;
+  their_yaml: string;
+};
+
 /** Compare this org's published config against another's. */
 export function useCompareConfigs(org: string, ds: string) {
   return useMutation({
-    mutationFn: (input: { against: string; version?: number }) =>
-      bffFetch(`/api/orgs/${org}/datasets/${ds}/config/promote`, {
+    mutationFn: async (input: { against: string; version?: number }): Promise<CompareResult> => {
+      const response = await bffFetch(`/api/orgs/${org}/datasets/${ds}/config/promote`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify(input),
-      }),
+      });
+      if ("diff" in response) return response;
+      const { my_yaml, their_yaml, ...comparison } = response;
+      return { ...comparison, diff: diffLines(my_yaml, their_yaml) };
+    },
   });
 }
 
@@ -76,7 +85,7 @@ declare module "@/lib/api/contract" {
   interface BffResponseOverrides {
     r_1d8175cd58d57dc1: [
       `post /api/orgs/${string}/datasets/${string}/config/promote`,
-      CompareResult,
+      CompareResult | ComparedConfigurations,
     ];
     r_abfc9fee3ec86d6c: [`put /api/orgs/${string}/datasets/${string}/config/promote`, ImportResult];
   }

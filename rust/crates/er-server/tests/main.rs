@@ -57,6 +57,8 @@ mod pg_boot_multi_dataset;
 mod pg_browser_ai_settings;
 mod pg_browser_assistant;
 mod pg_browser_config;
+mod pg_browser_config_dictionaries;
+mod pg_browser_config_exchange;
 mod pg_browser_datasets;
 mod pg_browser_google;
 mod pg_browser_jobs;
