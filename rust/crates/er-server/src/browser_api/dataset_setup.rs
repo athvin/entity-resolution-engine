@@ -176,11 +176,11 @@ async fn rename(
     let principal = dataset_writer(&web, &state, &path, &headers).await?;
     let invalid = "display_name must be a label or null to clear it";
     let Json(input) = body.map_err(|_| validation(invalid))?;
-    let patch = DatasetPatch {
+    let changes = DatasetPatch {
         display_name: display_name(input.display_name, invalid)?,
     };
     write_response(
-        crate::update_dataset(principal, state, path, Json(patch))
+        crate::update_dataset(principal, state, path, Json(changes))
             .await
             .into_response(),
     )
