@@ -44,8 +44,11 @@ printf 'catalog-diff self-test: unapproved removal failed and exact approval pas
 
 SHALLOW=$(mktemp -d)
 trap 'rm -rf "$BASE_DIR" "$SHALLOW"' EXIT
+if ! BASE_SHA=$(git -C "$ROOT" rev-parse HEAD^ 2>/dev/null); then
+  git -C "$ROOT" fetch --depth=2 origin HEAD
+  BASE_SHA=$(git -C "$ROOT" rev-parse HEAD^)
+fi
 git clone --quiet --depth=1 "file://$ROOT" "$SHALLOW"
-BASE_SHA=$(git -C "$ROOT" rev-parse HEAD^)
 if git -C "$SHALLOW" cat-file -e "$BASE_SHA^{commit}" 2>/dev/null; then
   printf 'catalog-diff self-test: shallow clone unexpectedly contains the base\n' >&2
   exit 1
