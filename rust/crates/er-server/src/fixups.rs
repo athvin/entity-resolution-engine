@@ -985,7 +985,8 @@ mod tests {
         // narrative and enrichment (#1718). 0013 drops the
         // org-scoped uniques the per-dataset ones replaced (#1670) — a
         // Contract, gated on the expand half's catalog, because releases
-        // before it named them as their ON CONFLICT arbiter.
+        // before it named them as their ON CONFLICT arbiter. 0014 widens the
+        // usage purpose check for assistant turns, preserving earlier writes.
         let kinds: Vec<&str> = super::FIXUPS
             .iter()
             .map(|(_, _, k)| match k {
@@ -998,7 +999,7 @@ mod tests {
             kinds,
             vec![
                 "safe", "ungated", "contract", "safe", "safe", "safe", "safe", "safe", "safe",
-                "safe", "safe", "contract"
+                "safe", "safe", "contract", "safe"
             ]
         );
     }
