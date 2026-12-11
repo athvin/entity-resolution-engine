@@ -70,7 +70,7 @@ impl WorkspaceInput {
     }
 }
 
-struct SignupFailure(Refusal, Option<Value>);
+pub(super) struct SignupFailure(Refusal, Option<Value>);
 
 impl From<Refusal> for SignupFailure {
     fn from(refusal: Refusal) -> Self {
@@ -433,15 +433,6 @@ async fn issue_session(tx: &Transaction<'_>, user: &str) -> Result<(String, Stri
     Ok((session, token))
 }
 
-fn accepted(org: &str, token: &str) -> Response {
-    (
-        StatusCode::CREATED,
-        [(header::CACHE_CONTROL, "no-store")],
-        Json(json!({ "org": org, "state": "provisioning", "session_token": token })),
-    )
-        .into_response()
-}
-
 async fn recover_founder(
     tx: &Transaction<'_>,
     identity: &PendingIdentity,
@@ -473,6 +464,23 @@ async fn register(
     headers: HeaderMap,
     body: Result<Json<Register>, JsonRejection>,
 ) -> Result<Response, SignupFailure> {
+    let input = body.ok().map(|Json(input)| input);
+    let (pending, input) = input.map_or((None, None), |input| (input.pending, Some(input.input)));
+    let (org, token) = register_workspace(&state, &headers, pending.as_deref(), input).await?;
+    Ok((
+        StatusCode::CREATED,
+        [(header::CACHE_CONTROL, "no-store")],
+        Json(json!({ "org": org, "state": "provisioning", "session_token": token })),
+    )
+        .into_response())
+}
+
+pub(super) async fn register_workspace(
+    state: &AppState,
+    headers: &HeaderMap,
+    pending: Option<&str>,
+    input: Option<Value>,
+) -> Result<(String, String), SignupFailure> {
     let google = state
         .google_sso
         .as_ref()
@@ -483,9 +491,9 @@ async fn register(
                 .is_some_and(|setting| setting.can_found)
         })
         .ok_or_else(|| Refusal(StatusCode::NOT_FOUND, "not_found", "not found".into()))?;
-    let Json(request) = body.map_err(|_| validation("workspace details are required"))?;
-    let identity = PendingIdentity::read(&state, request.pending.as_deref())?;
-    let (input, entity_type) = WorkspaceInput::parse(request.input)?;
+    let input = input.ok_or_else(|| validation("workspace details are required"))?;
+    let identity = PendingIdentity::read(state, pending)?;
+    let (input, entity_type) = WorkspaceInput::parse(input)?;
     if google.staff_claims(&identity.email, identity.hd.as_deref()) {
         return Err(Refusal(
             StatusCode::FORBIDDEN,
@@ -494,8 +502,8 @@ async fn register(
         )
         .into());
     }
-    let traceparent = crate::forwarded_traceparent_header(&headers);
-    let mut db = web_session::store(&state).await?;
+    let traceparent = crate::forwarded_traceparent_header(headers);
+    let mut db = web_session::store(state).await?;
     let tx = db.transaction().await?;
     web_sso::lock_subject(&tx, &identity.sub).await?;
     if let Some(existing) = orgs_registry::read::founded_workspace(&tx, &identity.sub)
@@ -506,7 +514,7 @@ async fn register(
         let token =
             recover_founder(&tx, &identity, existing.provisioned_by_user.as_deref()).await?;
         tx.commit().await?;
-        return Ok(accepted(&existing.org, &token));
+        return Ok((existing.org, token));
     }
     if invites::read::offers(&tx, &identity.email, None)
         .await?
@@ -611,7 +619,7 @@ async fn register(
     }
 
     let setup = WorkspaceSetup {
-        app: &state,
+        app: state,
         tx: &tx,
         org: &org,
         actor: format!("user:{}", identity.email),
@@ -642,7 +650,7 @@ async fn register(
     )
     .await?;
     tx.commit().await?;
-    Ok(accepted(&org, &token))
+    Ok((org, token))
 }
 
 #[derive(Deserialize)]
@@ -662,7 +670,7 @@ enum Phase {
 }
 
 #[derive(Serialize)]
-struct SignupStatus {
+pub(super) struct SignupStatus {
     org: String,
     phase: Phase,
     failed: bool,
@@ -688,8 +696,16 @@ async fn status(
     headers: HeaderMap,
     Json(input): Json<StatusRequest>,
 ) -> Result<impl IntoResponse, Refusal> {
-    let progress = founder_progress(&state, &headers, input).await?;
-    Ok(([(header::CACHE_CONTROL, "no-store")], Json(progress.status)))
+    let status = workspace_status(&state, &web_session::token_hash(&headers)?, input.org).await?;
+    Ok(([(header::CACHE_CONTROL, "no-store")], Json(status)))
+}
+
+pub(super) async fn workspace_status(
+    state: &AppState,
+    digest: &str,
+    org: Option<String>,
+) -> Result<SignupStatus, Refusal> {
+    Ok(founder_progress(state, digest, org).await?.status)
 }
 
 async fn resume(
@@ -697,7 +713,16 @@ async fn resume(
     headers: HeaderMap,
     Json(input): Json<StatusRequest>,
 ) -> Result<impl IntoResponse, Refusal> {
-    let progress = founder_progress(&state, &headers, input).await?;
+    let data = workspace_resume(&state, &web_session::token_hash(&headers)?, input.org).await?;
+    Ok(([(header::CACHE_CONTROL, "no-store")], Json(data)))
+}
+
+pub(super) async fn workspace_resume(
+    state: &AppState,
+    digest: &str,
+    org: Option<String>,
+) -> Result<Value, Refusal> {
+    let progress = founder_progress(state, digest, org).await?;
     let actor = progress.actor;
     let entity_type = progress
         .registration
@@ -705,31 +730,56 @@ async fn resume(
         .as_deref()
         .and_then(provision::parse_entity_type)
         .unwrap_or(EntityType::Person);
-    Ok((
-        [(header::CACHE_CONTROL, "no-store")],
-        Json(json!({
-            "status": progress.status,
-            "email": actor.email,
-            "person_name": actor.display_name,
-            "workspace_name": progress.registration.display_name,
-            "entity_type": provision::entity_type_name(entity_type),
-            "resume_on_entry": progress.resume_on_entry,
-        })),
-    ))
+    Ok(json!({
+        "status": progress.status,
+        "email": actor.email,
+        "person_name": actor.display_name,
+        "workspace_name": progress.registration.display_name,
+        "entity_type": provision::entity_type_name(entity_type),
+        "resume_on_entry": progress.resume_on_entry,
+    }))
+}
+
+/// The workspace document already resolved the signed actor and their tenancy.
+pub(super) async fn resume_on_workspace_entry(
+    state: &AppState,
+    user_id: &str,
+    org: &str,
+) -> Result<bool, Refusal> {
+    let db = web_session::store(state).await?;
+    let Some(registration) = orgs_registry::read::founder_status(&*db, org, user_id)
+        .await?
+        .into_iter()
+        .next()
+    else {
+        return Ok(false);
+    };
+    let workspace = pg::get_org(&db, org).await?;
+    Ok(should_resume(&registration, workspace.as_ref()))
+}
+
+fn should_resume(
+    registration: &orgs_registry::read::FounderStatusRow,
+    workspace: Option<&pg::OrgDetail>,
+) -> bool {
+    match workspace {
+        Some(workspace) if workspace.state == "provisioning" => true,
+        Some(workspace) if workspace.state != "active" => false,
+        _ => registration.provision_state.as_deref() == Some("failed"),
+    }
 }
 
 async fn founder_progress(
     state: &AppState,
-    headers: &HeaderMap,
-    input: StatusRequest,
+    digest: &str,
+    org: Option<String>,
 ) -> Result<FounderProgress, Refusal> {
-    let digest = web_session::token_hash(headers)?;
     let mut db = web_session::store(state).await?;
     let tx = db.transaction().await?;
-    let actor = web_session::resolve(&tx, &digest)
+    let actor = web_session::resolve(&tx, digest)
         .await?
         .ok_or_else(web_session::signed_out)?;
-    let org = org_param(input)?;
+    let org = org_param(org)?;
     let registration = orgs_registry::read::founder_status(&tx, &org, &actor.user_id)
         .await?
         .into_iter()
@@ -739,11 +789,7 @@ async fn founder_progress(
     let registered = registration.provision_state.as_deref();
     let workspace = pg::get_org(&db, &org).await?;
     let (phase, failed) = current_phase(&db, &org, workspace.as_ref(), registered).await?;
-    let resume_on_entry = match workspace.as_ref() {
-        Some(workspace) if workspace.state == "provisioning" => true,
-        Some(workspace) if workspace.state != "active" => false,
-        _ => registered == Some("failed"),
-    };
+    let resume_on_entry = should_resume(&registration, workspace.as_ref());
     Ok(FounderProgress {
         actor,
         registration,
@@ -790,9 +836,8 @@ async fn current_phase(
     Ok((Phase::KeysReady, failed))
 }
 
-fn org_param(input: StatusRequest) -> Result<String, Refusal> {
-    let org = input
-        .org
+fn org_param(org: Option<String>) -> Result<String, Refusal> {
+    let org = org
         .filter(|org| !org.is_empty())
         .ok_or_else(|| validation("org is required"))?;
     if !crate::valid_org_name(&org) {
@@ -816,12 +861,23 @@ async fn retry(
     body: Result<Json<StatusRequest>, JsonRejection>,
 ) -> Result<impl IntoResponse, Refusal> {
     let digest = web_session::token_hash(&headers)?;
-    let mut db = web_session::store(&state).await?;
+    let org = body.ok().and_then(|Json(input)| input.org);
+    let result = retry_workspace(&state, &headers, &digest, org).await?;
+    Ok(([(header::CACHE_CONTROL, "no-store")], Json(result)))
+}
+
+pub(super) async fn retry_workspace(
+    state: &AppState,
+    headers: &HeaderMap,
+    digest: &str,
+    org: Option<String>,
+) -> Result<Value, Refusal> {
+    let mut db = web_session::store(state).await?;
     let tx = db.transaction().await?;
-    let actor = web_session::resolve(&tx, &digest)
+    let actor = web_session::resolve(&tx, digest)
         .await?
         .ok_or_else(web_session::signed_out)?;
-    let org = org_param(body.map_err(|_| validation("org is required"))?.0)?;
+    let org = org_param(org)?;
     tx.query_one(
         "SELECT pg_advisory_xact_lock(hashtext('erweb.founder.retry'), hashtext($1))",
         &[&org],
@@ -853,11 +909,11 @@ async fn retry(
         .and_then(provision::parse_entity_type)
         .unwrap_or(EntityType::Person);
     let setup = WorkspaceSetup {
-        app: &state,
+        app: state,
         tx: &tx,
         org: &org,
         actor: format!("user:{}", actor.email),
-        traceparent: crate::forwarded_traceparent_header(&headers),
+        traceparent: crate::forwarded_traceparent_header(headers),
     };
     setup.set_actor().await?;
     let (org_id, already_active) = if let Some(workspace) = current {
@@ -907,8 +963,5 @@ async fn retry(
     )
     .await?;
     tx.commit().await?;
-    Ok((
-        [(header::CACHE_CONTROL, "no-store")],
-        Json(json!({"org":org,"state":"provisioning"})),
-    ))
+    Ok(json!({"org":org,"state":"provisioning"}))
 }

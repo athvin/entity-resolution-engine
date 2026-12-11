@@ -55,6 +55,8 @@ export default defineConfig({
         here("./workspace/login.html"),
         here("./workspace/reset.html"),
         here("./workspace/invite.html"),
+        here("./workspace/join.html"),
+        here("./workspace/welcome.html"),
       ],
     },
   },
