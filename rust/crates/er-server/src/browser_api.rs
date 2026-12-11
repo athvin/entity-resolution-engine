@@ -10,6 +10,7 @@ mod dataset_setup;
 mod jobs;
 mod public_contact;
 mod public_counts;
+mod results;
 mod segment_export;
 mod sign_in;
 mod sources;
@@ -23,7 +24,10 @@ use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::middleware::{Next, from_fn};
 use axum::response::{Html, IntoResponse, Redirect, Response};
 use axum::routing::{get, post};
-use axum::{Json, Router, body::Bytes};
+use axum::{
+    Json, Router,
+    body::{Bytes, to_bytes},
+};
 use serde_json::{Value, json};
 use tower_http::services::{ServeDir, ServeFile};
 
@@ -109,6 +113,7 @@ pub fn app(state: AppState, dir: &FilePath, config: BrowserConfig) -> std::io::R
         .merge(config_versions::routes())
         .merge(dataset_setup::routes())
         .merge(jobs::routes())
+        .merge(results::routes())
         .route("/app-api/auth/session", get(session))
         .route("/app-api/auth/logout", post(logout))
         .route("/app-api/orgs/{org}/browser-context", get(context))
@@ -388,6 +393,34 @@ fn browser_read(response: Response) -> Result<Response, Refusal> {
         }
     };
     Err(Refusal(status, code, msg.into()))
+}
+
+async fn operation_response(response: Response) -> Result<Response, Refusal> {
+    let status = response.status();
+    if !matches!(
+        status,
+        StatusCode::UNPROCESSABLE_ENTITY | StatusCode::CONFLICT
+    ) {
+        return browser_read(response);
+    }
+    let detail = match to_bytes(response.into_body(), 8192).await {
+        Ok(body) => serde_json::from_slice::<Value>(&body).ok(),
+        Err(_) => None,
+    };
+    let message = detail
+        .as_ref()
+        .and_then(|value| value["detail"].as_str())
+        .unwrap_or("the dataset operation was refused");
+    let code = if status == StatusCode::UNPROCESSABLE_ENTITY {
+        "validation"
+    } else if message.starts_with("Idempotency-Key") {
+        "conflict"
+    } else if message.contains("dataset") {
+        "dataset_not_active"
+    } else {
+        "org_not_active"
+    };
+    Err(Refusal(status, code, message.into()))
 }
 
 async fn usage(
