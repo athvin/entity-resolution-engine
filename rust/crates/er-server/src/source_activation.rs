@@ -1,6 +1,6 @@
-//! Bind each training, rebuild and import attempt to the configuration accepted
-//! with its sample. The control plane owns this association. Pods receive an
-//! ordinary configuration path through their existing work orders.
+//! Source activation and immutable configuration snapshots for run work orders.
+//! The control plane records the accepted publication while the runner receives
+//! an ordinary configuration path.
 
 pub(super) mod command;
 mod sample;
@@ -14,7 +14,9 @@ use tempfile::NamedTempFile;
 use thiserror::Error;
 use tokio_postgres::Client;
 
-use crate::dags::JobKind;
+use crate::{Job, dags::JobKind};
+
+const ACCEPTED_CONFIG_VERSION: &str = "accepted_config_version";
 
 #[derive(Debug, Error)]
 pub(super) enum ConfigError {
@@ -24,8 +26,12 @@ pub(super) enum ConfigError {
     MissingConfig,
     #[error("the activation has no drop root")]
     MissingRoot,
-    #[error("the activation has no dataset environment")]
+    #[error("the job has no dataset environment")]
     MissingEnvironment,
+    #[error("the job has no configuration path")]
+    MissingPath,
+    #[error("the accepted configuration version is invalid")]
+    InvalidVersion,
     #[error("preparing the accepted configuration")]
     Join(#[from] tokio::task::JoinError),
     #[error("publishing the accepted configuration file")]
@@ -78,36 +84,95 @@ pub(super) async fn recover_projections(client: &mut Client) -> Result<(), tokio
     Ok(())
 }
 
-/// Resolve the configuration when the work order is built, including after a
-/// restart. Rows for jobs accepted before this feature retain the dataset's
-/// usual configuration path.
+/// Enable producers separately so a released reader can honor work on rollback.
+pub(super) fn pin_writes_enabled() -> bool {
+    std::env::var("ER_WRITE_ACCEPTED_CONFIG_PINS").is_ok_and(|value| value == "1")
+}
+
+/// Record the server-selected version alongside the caller's run options.
+pub(super) fn pin_version(params: &mut Value, kind: &str, version: Option<i64>) {
+    if let Some(version) = version
+        && uses_published_config(kind)
+    {
+        params[ACCEPTED_CONFIG_VERSION] = version.into();
+    }
+}
+
+/// Client retries compare caller options independently of a later publication.
+pub(super) fn same_run_options(stored: &Value, requested: &Value) -> bool {
+    let mut stored = stored.clone();
+    if let Some(params) = stored.as_object_mut() {
+        params.remove(ACCEPTED_CONFIG_VERSION);
+    }
+    &stored == requested
+}
+
+fn uses_published_config(kind: &str) -> bool {
+    matches!(
+        JobKind::parse(kind),
+        Some(
+            JobKind::Train
+                | JobKind::RunAllFull
+                | JobKind::RunAllIncremental
+                | JobKind::Correct
+                | JobKind::ApplyCorrections
+        )
+    )
+}
+
+/// Rebuild the immutable configuration path when a work order is built.
+/// Jobs without a recorded version still use the dataset's current path.
 pub(super) async fn bind_configuration(
     client: &Client,
-    kind: JobKind,
-    org_id: &str,
-    dataset_id: Option<&str>,
-    job_id: &str,
+    job: &Job,
     drop_root: Option<&str>,
     env: &mut Value,
 ) -> Result<(), ConfigError> {
-    let Some(dataset_id) = dataset_id else {
+    let Some(dataset_id) = job.dataset_id.as_deref() else {
         return Ok(());
     };
-    if !matches!(
-        kind,
-        JobKind::Train | JobKind::RunAllFull | JobKind::RunAllIncremental
-    ) {
+    if !uses_published_config(&job.kind) {
         return Ok(());
     }
-    let rows =
-        er_entities::source_activation::read::config_for_job(client, org_id, dataset_id, job_id)
-            .await?;
-    let Some(version) = rows.into_iter().next() else {
-        return Ok(());
+    // Ordinary acceptance carries the version in the job. Activation uses
+    // its existing receipt. Each work order needs only its own lookup.
+    let (root, yaml) = if let Some(version) = job.params.get(ACCEPTED_CONFIG_VERSION) {
+        let version = version.as_i64().ok_or(ConfigError::InvalidVersion)?;
+        let yaml = er_entities::config_version::read::by_version(client, dataset_id, version)
+            .await?
+            .into_iter()
+            .find(|row| matches!(row.state.as_str(), "published" | "superseded"))
+            .ok_or(ConfigError::MissingConfig)?
+            .yaml;
+        // Publication already writes beside this file. This also works for
+        // manually registered lakes that run with no delivery directory.
+        let parent = env["ER_CONFIG_PATH"]
+            .as_str()
+            .and_then(|path| Path::new(path).parent())
+            .ok_or(ConfigError::MissingPath)?;
+        let root = if parent.as_os_str().is_empty() {
+            PathBuf::from(".")
+        } else {
+            parent.to_path_buf()
+        };
+        (root, yaml)
+    } else {
+        let activated = er_entities::source_activation::read::config_for_job(
+            client,
+            &job.org_id,
+            dataset_id,
+            &job.id,
+        )
+        .await?
+        .into_iter()
+        .next();
+        let Some(activated) = activated else {
+            return Ok(());
+        };
+        let root = drop_root.ok_or(ConfigError::MissingRoot)?;
+        (PathBuf::from(root), activated.yaml)
     };
-    let root = PathBuf::from(drop_root.ok_or(ConfigError::MissingRoot)?);
-    let path =
-        er_obs::spawn_blocking_in_span(move || publish_snapshot(&root, &version.yaml)).await??;
+    let path = er_obs::spawn_blocking_in_span(move || publish_snapshot(&root, &yaml)).await??;
     let env = env.as_object_mut().ok_or(ConfigError::MissingEnvironment)?;
     env.insert(
         "ER_CONFIG_PATH".into(),

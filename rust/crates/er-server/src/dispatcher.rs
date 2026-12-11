@@ -527,6 +527,10 @@ pub async fn land_s3_object(client: &tokio_postgres::Client, object: &S3Object<'
             source: object.source,
             delivery_id: object.delivery_id,
             dataset_id: &object.dataset.id,
+            config_version: object
+                .dataset
+                .active_config_version
+                .filter(|_| crate::source_activation::pin_writes_enabled()),
             drop_root: object.drop_root,
             spec: object.spec,
             bytes: object.bytes,

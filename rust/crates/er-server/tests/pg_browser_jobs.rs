@@ -83,7 +83,8 @@ async fn run_intents_are_durable_and_lists_are_paginated_within_the_dataset() {
         .await
         .unwrap();
     let (_, key) = pg::issue_key(&client, "alpha-id", "steward").await.unwrap();
-    let state = AppState::with_pg("fixture-operator".into(), db.dsn().into());
+    let state = AppState::with_pg("fixture-operator".into(), db.dsn().into())
+        .with_accepted_config_pin_writes(true);
     let web = browser(state.clone(), dir.path(), false);
     let api = customer_api::app(state);
     let qualified_key = format!("ui:{UI_INTENT}");
@@ -130,7 +131,7 @@ async fn run_intents_are_durable_and_lists_are_paginated_within_the_dataset() {
     let id = job["id"].as_str().unwrap();
     assert_eq!(
         job["params"],
-        json!({"segment":"from_crm","skip_ingest":true})
+        json!({"accepted_config_version":1,"segment":"from_crm","skip_ingest":true})
     );
     for (path, changed) in [
         (WEB_SUBMIT, json!({"kind":"train","intent":UI_INTENT})),

@@ -172,6 +172,8 @@ pub struct AppState {
     /// [`DEFAULT_MAX_IMPORT_BYTES`]; configurable so an operator can tighten it
     /// and so the oversize path is testable without a 256 MiB request.
     max_import_bytes: usize,
+    /// Enable accepted configuration writes after work-order readers are deployed.
+    write_accepted_config_pins: bool,
     /// Redirect URIs a delegated Salesforce authorization may return to
     /// (#994), from `ER_SF_OAUTH_REDIRECT_URIS` (comma-separated). Empty means
     /// delegated authorization is not configured: starting one is a 503.
@@ -236,6 +238,7 @@ impl AppState {
             mail: Arc::new(mail::Mailer::off()),
             contact_queue_url: None,
             max_import_bytes: DEFAULT_MAX_IMPORT_BYTES,
+            write_accepted_config_pins: false,
             sf_redirect_uris: Vec::new(),
             purge_grace_seconds: crate::purge::grace_seconds(),
             provision: None,
@@ -267,6 +270,7 @@ impl AppState {
             mail: Arc::new(mail::Mailer::off()),
             contact_queue_url: None,
             max_import_bytes: DEFAULT_MAX_IMPORT_BYTES,
+            write_accepted_config_pins: false,
             sf_redirect_uris: Vec::new(),
             purge_grace_seconds: crate::purge::grace_seconds(),
             provision: None,
@@ -340,6 +344,13 @@ impl AppState {
     #[must_use]
     pub fn with_max_import_bytes(mut self, bytes: usize) -> Self {
         self.max_import_bytes = bytes;
+        self
+    }
+
+    /// Enable accepted configuration pin writes. Work-order readers are always active.
+    #[must_use]
+    pub fn with_accepted_config_pin_writes(mut self, enabled: bool) -> Self {
+        self.write_accepted_config_pins = enabled;
         self
     }
 
@@ -6168,6 +6179,13 @@ async fn create_job_with_key(
                 .into_response();
             }
         }
+        let mut accepted_params = params.clone();
+        source_activation::pin_version(
+            &mut accepted_params,
+            &body.kind,
+            d.active_config_version
+                .filter(|_| state.write_accepted_config_pins),
+        );
         let tx = match client.transaction().await {
             Ok(tx) => tx,
             Err(error) => return pg_err(error),
@@ -6179,7 +6197,7 @@ async fn create_job_with_key(
             &body.kind,
             body.priority,
             key.as_deref(),
-            Some(&params),
+            Some(&accepted_params),
             principal.provenance(),
         )
         .await
@@ -6236,7 +6254,7 @@ fn replay_job(
     if job.dataset_id.as_deref() != Some(dataset_id)
         || job.kind != body.kind
         || job.priority != body.priority
-        || &job.params != params
+        || !source_activation::same_run_options(&job.params, params)
     {
         return detail_err(
             StatusCode::CONFLICT,
@@ -7173,16 +7191,7 @@ async fn attempt_work_order(
         Ok(None) => (serde_json::Value::Null, None),
         Err(e) => return pg_err(e),
     };
-    if let Some(kind) = dags::JobKind::parse(&job.kind)
-        && source_activation::bind_configuration(
-            &client,
-            kind,
-            &current.org_id,
-            job.dataset_id.as_deref(),
-            &job.id,
-            drop_root.as_deref(),
-            &mut lake_env,
-        )
+    if source_activation::bind_configuration(&client, &job, drop_root.as_deref(), &mut lake_env)
         .await
         .is_err()
     {
@@ -12462,6 +12471,7 @@ pub(crate) struct StagedDelivery<'a> {
     pub(crate) source: &'a str,
     pub(crate) delivery_id: &'a str,
     pub(crate) dataset_id: &'a str,
+    pub(crate) config_version: Option<i64>,
     pub(crate) drop_root: &'a str,
     pub(crate) spec: &'a er_config::SourceSpec,
     pub(crate) bytes: u64,
@@ -12577,6 +12587,7 @@ pub(crate) async fn accept_delivery(
         source,
         delivery_id,
         dataset_id,
+        config_version,
         drop_root,
         spec,
         bytes,
@@ -12611,14 +12622,17 @@ pub(crate) async fn accept_delivery(
         None => format!("delivery:{delivery_id}"),
     };
     let ds = Some(dataset_id);
+    let kind = "run_all_incremental";
+    let mut params = pin.params();
+    source_activation::pin_version(&mut params, kind, config_version);
     let job = match pg::enqueue(
         client,
         org_id,
         ds,
-        "run_all_incremental",
+        kind,
         0,
         Some(&idem),
-        Some(&pin.params()),
+        Some(&params),
         pg::Provenance {
             created_by: Some(actor),
             trace_context,
@@ -12855,6 +12869,9 @@ async fn push_records(
             source: &body.source,
             delivery_id: &delivery_id,
             dataset_id: &d.id,
+            config_version: d
+                .active_config_version
+                .filter(|_| state.write_accepted_config_pins),
             drop_root: &drop_root,
             spec,
             bytes,
@@ -13060,6 +13077,9 @@ async fn upload_import(
             source,
             delivery_id: &delivery_id,
             dataset_id: &d.id,
+            config_version: d
+                .active_config_version
+                .filter(|_| state.write_accepted_config_pins),
             drop_root: &drop_root,
             spec: &config.sources[source],
             bytes: bytes_written,
@@ -13447,6 +13467,9 @@ async fn complete_upload(
             source: &session.source,
             delivery_id: &delivery_id,
             dataset_id: &d.id,
+            config_version: d
+                .active_config_version
+                .filter(|_| state.write_accepted_config_pins),
             drop_root: &drop_root,
             spec: &config.sources[&session.source],
             bytes: session.bytes,
@@ -25185,7 +25208,9 @@ pub async fn state_from_env() -> AppState {
     };
     // Present only when this process runs as a pod; locally the attempt
     // channel stays fallback-token-only.
-    let mut state = state.with_sa_verifier(satoken::Verifier::in_cluster());
+    let mut state = state
+        .with_sa_verifier(satoken::Verifier::in_cluster())
+        .with_accepted_config_pin_writes(source_activation::pin_writes_enabled());
     state.duckfleet_reads = duckfleet_reads::Config::from_lookup(|name| std::env::var(name).ok());
     state = state.with_web_signin(|name| std::env::var(name).ok());
     state.contact_queue_url = std::env::var("ER_CONTACT_EVENT_QUEUE_URL")
