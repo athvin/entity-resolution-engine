@@ -22,8 +22,8 @@ terraform {
   }
 }
 
-# The prod workload stack (Phase 3). Same account as dev (rev 4,
-# infrastructure.md §3); separation is the er-prod-* name prefix + the §8.2
+# The prod workload stack. Dev and prod share one account; separation is the
+# er-prod-* name prefix plus the
 # guard denies carried by PlatformAdmin (and the builder key), PLUS the
 # Environment=prod tag the §8.2 KMS prod-deny and the ProdAdmin alerting key on.
 # default_tags stamping Environment=prod on every resource here is therefore

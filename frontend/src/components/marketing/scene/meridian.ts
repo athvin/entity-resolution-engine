@@ -8,7 +8,7 @@
  *
  * Fictional presentation data only: never customer data, and never a capacity
  * or accuracy claim. Every transformation it shows is one that
- * `docs/feature-inventory.md` marks VERIFIED and /features/matching already
+ * `tests/verified-features.ts` marks VERIFIED and /features/matching already
  * describes: websites reduced to their domain, phone numbers put in one
  * international format, addresses split into parts, and a configured legal
  * suffix dropped from company names.

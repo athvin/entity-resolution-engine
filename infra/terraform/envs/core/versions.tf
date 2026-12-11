@@ -27,7 +27,7 @@ terraform {
 # needs this credential at all.
 provider "cloudflare" {}
 
-# The account (rev 4, infrastructure.md §3). Run with AWS_PROFILE=er-mgmt.
+# The account. Run with AWS_PROFILE=er-mgmt.
 provider "aws" {
   region = "us-east-2"
 

@@ -1,5 +1,5 @@
-import { type CSSProperties } from 'react';
-import './Roll.css';
+import { type CSSProperties } from "react";
+import "./Roll.css";
 /**
  * Text that rolls when it changes. Only the part that differs moves: in
  * "$0.01 per 1,000" to "$0.0098 per 1,000", "$0.0" and " per 1,000" hold still
@@ -20,11 +20,11 @@ declare function RollNow({ children, stagger, variant, align, className, style, 
     /** The side the text is pinned to. Found from the layout when left out: a
      * right-aligned value (text-align right, or last in a space-between or
      * flex-end row) changes against its right edge, so it never drifts. */
-    align?: 'start' | 'end';
+    align?: "start" | "end";
     /** 'roll' slides text up through the line, for numbers and inline text. 'fade'
      * crossfades in place with a small lift, for labels on buttons and other
      * controls, where a full roll shows two lines at once. */
-    variant?: 'roll' | 'fade';
+    variant?: "roll" | "fade";
     className?: string;
     style?: CSSProperties;
 }): import("react").JSX.Element;

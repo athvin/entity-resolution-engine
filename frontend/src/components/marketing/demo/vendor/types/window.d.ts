@@ -1,10 +1,10 @@
-import type { HTMLAttributes, ReactNode } from 'react';
-import './window.css';
-export interface WindowProps extends Omit<HTMLAttributes<HTMLDivElement>, 'title'> {
+import type { HTMLAttributes, ReactNode } from "react";
+import "./window.css";
+export interface WindowProps extends Omit<HTMLAttributes<HTMLDivElement>, "title"> {
     /** The address. A string, or any node: roll just the path with `<>site.app/<Roll>{path}</Roll></>`. */
     url?: ReactNode;
     /** Browser: the address field's shape. `pill` for the round field of current Safari and Chrome. */
-    urlShape?: 'rounded' | 'pill';
+    urlShape?: "rounded" | "pill";
     /** Browser: tab titles above the address bar; the first is the active tab. */
     /** Tab titles. A title that changes should animate the part that changed, so pass a node */
     tabs?: ReactNode[];
@@ -21,7 +21,7 @@ export interface WindowProps extends Omit<HTMLAttributes<HTMLDivElement>, 'title
      * window's top, left and bottom, with a faint edge and shadow, on a window
      * whose corners grow to 24 (the panel's 16 plus the inset). The lights stay
      * in the panel's top, where the bar's controls are level with them. */
-    sidebarStyle?: 'flush' | 'floating';
+    sidebarStyle?: "flush" | "floating";
     /** Controls on the right of the bar (toolbar buttons, avatars, a share button). */
     toolbar?: ReactNode;
     /** Controls on the left of the bar, after the title (a breadcrumb, a filter, view tabs). */
@@ -42,19 +42,19 @@ export interface WindowProps extends Omit<HTMLAttributes<HTMLDivElement>, 'title
      * `hairline` is a small, quiet frame: a short bar over a 1px rule, tiny dots,
      * the address as bare centered text; for a window that is a detail, not the
      * subject. */
-    chrome?: 'native' | 'glass' | 'terminal' | 'card' | 'hairline';
+    chrome?: "native" | "glass" | "terminal" | "card" | "hairline";
     /** The traffic lights: macOS colors, gray (the default for glass), or white (glass over a strong color). */
-    lights?: 'color' | 'grey' | 'white';
+    lights?: "color" | "grey" | "white";
     /** The lights' size. `standard` is 9px, 6px apart; `large` is macOS 26's
      * 12px, 8px apart. Either way they sit as far from the left edge as their
      * center is from the top. Native and terminal chrome only. */
-    lightsSize?: 'standard' | 'large';
+    lightsSize?: "standard" | "large";
     /** The bar's height. `standard` is the fixed 38px every window shares.
      * `tall` is a 64px icon-and-label toolbar (macOS 26 Finder): no fill and no
      * rule, controls 32px tall at the top with their labels under them, and
      * the lights level with the controls (centered 26px down). Only for a
      * product whose real toolbar is that tall. Native chrome only. */
-    barSize?: 'standard' | 'tall';
+    barSize?: "standard" | "tall";
     children?: ReactNode;
 }
 /**
@@ -85,7 +85,7 @@ export interface TextProps extends HTMLAttributes<HTMLSpanElement> {
     /** Bar width in minimal fidelity. Defaults to an estimate from the text. */
     w?: number;
     h?: number;
-    tone?: BarProps['tone'];
+    tone?: BarProps["tone"];
     /** Let it wrap. Text is one line by default, so a label never breaks by accident. */
     wrap?: boolean;
 }

@@ -9,7 +9,7 @@ import { cn } from "@/lib/utils";
 /**
  * The glyph per verdict.
  *
- * Shape first (`.claude/skills/frontend-design-system/references/frontend-design.md` §3.3):
+ * Shape first (`globals.css` and `eslint.config.mjs`):
  * these three states are exactly the kind a product would colour green/red/grey
  * and stop there, and the glyph is what still reads without the colour. The same three glyphs the decision buttons use, so the
  * model's answer reads as "this button" rather than as a separate vocabulary.

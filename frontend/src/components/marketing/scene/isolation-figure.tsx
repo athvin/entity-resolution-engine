@@ -4,7 +4,7 @@ import { ScenePlayback } from "./scene-playback";
 import "./scene.css";
 import "./isolation-figure.css";
 
-/** What each organisation holds for itself (docs/feature-inventory.md, VERIFIED rows only). */
+/** What each organisation holds for itself (tests/verified-features.ts, VERIFIED rows only). */
 const STORES = ["Its own database", "Its own storage area", "Encrypted at rest"] as const;
 
 /**

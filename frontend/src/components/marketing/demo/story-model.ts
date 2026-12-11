@@ -23,7 +23,7 @@ export const SOURCE_NAMES = [
 /**
  * The sources above with no ready connector: each would be a custom
  * integration scoped with the customer, which the owner has confirmed DupeZero
- * builds (docs/feature-inventory.md). Labelled where they are shown, so the
+ * builds (tests/verified-features.ts). Labelled where they are shown, so the
  * picker never reads as a connector list. Salesforce, S3 files and a
  * customer's own API are what DupeZero connects to today.
  */
@@ -37,7 +37,7 @@ export const CUSTOM_SOURCES: ReadonlySet<string> = new Set([
 /**
  * What one golden record stands for. A dataset resolves exactly one kind of
  * record, fixed when it is created, and the product has two: person and
- * account (docs/feature-inventory.md, "People and companies"). So every demo
+ * account (tests/verified-features.ts, "People and companies"). So every demo
  * dataset is one of these, however it is named.
  */
 export type DatasetGrain = "person" | "company";

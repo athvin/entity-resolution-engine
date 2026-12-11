@@ -9,7 +9,7 @@ terraform {
   }
 }
 
-# Rev 4 (infrastructure.md §3): one account. Runs with AWS_PROFILE=er-mgmt
+# One account. Runs with AWS_PROFILE=er-mgmt
 # directly; the bucket lives in the account like everything else.
 provider "aws" {
   region = "us-east-2"

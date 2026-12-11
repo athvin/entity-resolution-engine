@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The AWS half of a developer environment (tasks 2.1/2.2; infrastructure.md §12):
+# The AWS half of a developer environment:
 # the per-namespace EFS access point and the three Secrets Manager entries —
 # er/{env}/{dev}/{postgres,erserver,erweb} — that the charts' ExternalSecrets
 # project. Invoked by `make dev-up` / `make dev-down`, not usually by hand.

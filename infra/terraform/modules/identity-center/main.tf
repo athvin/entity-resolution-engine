@@ -73,7 +73,7 @@ resource "aws_ssoadmin_managed_policy_attachment" "platform_admin" {
   managed_policy_arn = "arn:aws:iam::aws:policy/AdministratorAccess"
 }
 
-# Rev 4: the two SCP statements become inline denies (infrastructure.md 8.2).
+# The two SCP statements become inline denies.
 # An inline deny IS the identity-policy layer — removing it is one policy edit,
 # which is why this file sits behind main's branch protection and why the 17
 # probes re-run after any permission-set change.
@@ -170,8 +170,7 @@ resource "aws_ssoadmin_permission_set_inline_policy" "platform_admin_guard" {
         # It does NOT cover the `aws` CLI, an SDK call, or anything else outside
         # the MCP path — the condition key simply is not present on those
         # requests. That gap is why the repo also carries a PreToolUse Bash
-        # guard; see .claude/skills/aws-account-operations/references/
-        # mcp-and-guardrails.md for what each of the three layers misses.
+        # guard and IAM denies outside the MCP path.
         Sid    = "DenyMutationViaMCP"
         Effect = "Deny"
         Action = [

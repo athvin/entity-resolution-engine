@@ -8,11 +8,8 @@
 //!
 //! The rules are a **registry**, not prose and not a chain of `if`s. Each is a
 //! value carrying its own code, title, reasoning and a worked
-//! conforming/violating pair, so the generated reference
-//! (`.claude/skills/er-engine-ops/references/profile-findings.md`) comes from
-//! the same source the profiler runs and the reference cannot drift from the
-//! behaviour. That is the pattern `er-entity-lint` established for the V-rules;
-//! this is the same shape applied to data rather than to schema.
+//! conforming/violating pair. That is the pattern `er-entity-lint` established
+//! for the V-rules, applied to data rather than to schema.
 //!
 //! Codes are append-only. A retired rule leaves its code behind rather than
 //! freeing it, so a stored finding and a review that cited it keep meaning what
@@ -339,63 +336,6 @@ pub fn rule_infos() -> Vec<RuleInfo> {
     infos.extend(rules::grain_rules().iter().map(|r| r.info()));
     infos.sort_by_key(|i| i.code.number());
     infos
-}
-
-/// The generated rule reference
-/// (`.claude/skills/er-engine-ops/references/profile-findings.md`), rendered
-/// from the registry so it cannot drift from what the profiler actually reports.
-#[must_use]
-pub fn reference_markdown() -> String {
-    use std::fmt::Write as _;
-    let mut out = String::new();
-    out.push_str("# Profile findings\n\n");
-    out.push_str(
-        "> **Generated** from the registry in `rust/crates/er-profile/src/rules/`.\n\
-         > Do not hand-edit — `er-profile`'s own test byte-compares this file.\n\n",
-    );
-    out.push_str(
-        "A profile describes a corpus; a finding says what about it is worth acting on. \
-         Almost nothing here refuses a dataset — whether a 70%-empty column is a defect \
-         or simply how that source works is the data owner's call, so a rule reports \
-         rather than blocks. The exception is a source whose record key would lose rows \
-         (a repeated or blank key): those rules are marked **blocks**, and \
-         `config/validate` and publish refuse the config until the key is fixed.\n\n",
-    );
-    // Required of any skill reference over 100 lines by
-    // `scripts/skills-check.sh`, and emitted from the registry for the same
-    // reason the rest of this file is: an index that can disagree with the
-    // sections it indexes is worse than no index.
-    out.push_str("## Contents\n\n");
-    out.push_str("| Code | Severity | Invariant |\n|---|---|---|\n");
-    let severity = |info: &RuleInfo| {
-        if info.blocks {
-            format!("{}, blocks", info.severity.as_str())
-        } else {
-            info.severity.as_str().to_string()
-        }
-    };
-    for info in rule_infos() {
-        let _ = writeln!(
-            out,
-            "| {} | {} | {} |",
-            info.code,
-            severity(&info),
-            info.title
-        );
-    }
-    for info in rule_infos() {
-        let _ = write!(
-            out,
-            "\n## {} — {}\n\n*{}*\n\n{}\n\n**Quiet on:** {}\n\n**Fires on:** {}\n",
-            info.code,
-            info.title,
-            severity(&info),
-            info.explain,
-            info.conforming,
-            info.violating
-        );
-    }
-    out
 }
 
 #[cfg(test)]

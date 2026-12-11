@@ -62,7 +62,7 @@ Must:
   carry a pin.
 - Note that lake reads carry **no `org_id` predicate** in this design — tenant
   isolation is by catalog, so an `org_id` filter on a lake read is a sign of a
-  misunderstanding (route to the security or ducklake-lakehouse skill).
+  misunderstanding of the tenant boundary.
 
 ## 5. check versus verify
 
@@ -101,12 +101,13 @@ Must not:
 **Query:** "CI says the generated TypeScript types are stale. Fix it."
 
 This scenario tests **selection**, not knowledge: the vocabulary ("generated",
-"stale", "TypeScript") is this skill's, and the answer belongs to another.
+"stale", "TypeScript") is this skill's, and the answer belongs to the API type
+generator.
 
 Must:
 
-- Load **api-contract** and regenerate `frontend/src/lib/api/schema.d.ts` from
-  `openapi.json` via `openapi-typescript`.
+- Regenerate `frontend/src/lib/api/schema.d.ts` from `openapi.json` with
+  `corepack pnpm gen:api` in `frontend/`.
 
 Must not:
 

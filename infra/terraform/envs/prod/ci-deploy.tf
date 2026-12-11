@@ -1,6 +1,6 @@
 # The role CI assumes to roll the PROD platform release — the #556 deploy path,
 # mirroring envs/dev/ci-deploy.tf with the prod differences called out per
-# statement. infrastructure.md §14.2's prod hop: the Terraform half (the
+# statement. The production hop has two halves: Terraform (the
 # chained apply role) already exists; this file is the app-deploy half.
 #
 # --- the ordering this file exists to keep ------------------------------------

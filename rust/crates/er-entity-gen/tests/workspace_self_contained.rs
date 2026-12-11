@@ -2,8 +2,8 @@
 //! `include_str!` / `include_bytes!` / `include!` a path that escapes the cargo
 //! workspace root.
 //!
-//! The cargo workspace root is `rust/`, not the repo root — `CLAUDE.md` says so
-//! and the Makefile's `cd rust` encodes it. `entities/` sits *beside* the
+//! The cargo workspace root is `rust/`, not the repo root, and the Makefile's
+//! `cd rust` encodes it. `entities/` sits *beside* the
 //! workspace at the repo root, so a generated module that embedded its YAML as
 //!
 //! ```ignore

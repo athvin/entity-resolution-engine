@@ -1,5 +1,5 @@
 //! The S6 configuration document and its `config_hash` (port of
-//! `src/er/config/{schema,hashing,loader}.py`, DesignDoc.md S6/S6.1/S5.2).
+//! `src/er/config/{schema,hashing,loader}.py`).
 //!
 //! `config_hash` (S5.2) is the SHA-256 of the validated, S6.1-normalized document
 //! serialised as JSON with **sorted keys, compact `,`/`:` separators, UTF-8, no

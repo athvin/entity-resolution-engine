@@ -176,8 +176,7 @@ impl ExecutorConfig {
 /// in `dispatcher.rs`. That fallback is what #645 deletes; when it goes, a
 /// dispatcher with no executor must stop claiming rather than mark a row
 /// `running` it cannot advance, and `make run` and `scripts/frontend-dev/up.sh`
-/// keep API-only work. That is the decision recorded against Phase 4 in
-/// `docs/batch-orchestration-design.md` (#638).
+/// keep API-only work. This is the executor boundary introduced by #638.
 pub async fn from_env(
     dsn: &str,
 ) -> (
@@ -1631,7 +1630,7 @@ fn escalates(kind: Option<JobKind>, task_id: &str) -> bool {
         .unwrap_or(false)
 }
 
-/// The class-default `activeDeadlineSeconds` (infrastructure.md §6.2's sketch).
+/// The class-default `activeDeadlineSeconds`.
 fn class_default_timeout(class: Option<&str>) -> u64 {
     match class {
         Some("S") => 2 * 3600,

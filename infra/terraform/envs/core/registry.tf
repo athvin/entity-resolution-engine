@@ -1,4 +1,4 @@
-# Task 0.7 (infrastructure.md §11, rev 4): the account's single registry —
+# The account's single registry —
 # immutable tags, scan-on-push, a manifest-count lifecycle. AES256 is the §8.3
 # deliberate exception. Promotion is by digest, never by tag; replication
 # dissolved with the account split.

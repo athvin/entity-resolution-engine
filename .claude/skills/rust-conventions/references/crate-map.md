@@ -39,8 +39,8 @@ table, so it does not appear in the generated pin block at all.
 | `er-api-spec` | Pure derivation of the API contract from handler/router source text |
 | `er-cli` | `er-cli` — orchestrate the ER pipeline stages over a real DuckLake lake (P2) |
 | `er-compile` | Compile a tenant's declared `comparisons:` / `blocking:` into the settings document the engine loads |
-| `er-config` | The S6 configuration document and its `config_hash` (port of `src/er/config/{schema,hashing,loader}.py`, DesignDoc.md S6/S6.1/S5.2) |
-| `er-dag` | The compiled-DAG library of the batch-orchestration design, carried by the `er-engine-ops` skill as `references/batch-orchestration-design.md` |
+| `er-config` | The S6 configuration document and its `config_hash` (port of `src/er/config/{schema,hashing,loader}.py`) |
+| `er-dag` | The compiled-DAG library for batch orchestration |
 | `er-duckfleet` | Operator-owned dataset bindings for DuckFleet |
 | `er-entities` | The generated entity crate: one module per entity, each with its struct, `arrow_schema()` and (in later phases) its typed query functions |
 | `er-entity-cli` | `er-entity` — the entity-framework CLI |
@@ -50,23 +50,23 @@ table, so it does not appear in the generated pin block at all.
 | `er-entity-spec` | `er-entity-spec` — the parsed entity YAML model |
 | `er-errors` | The S4.7 failure taxonomy and the S4.0 exit-code contract (Rust port of `src/er/errors.py`) |
 | `er-eval` | Pairwise quality metrics — the S8.5 contract (Rust port of `src/er/eval/metrics.py`) |
-| `er-golden` | The golden-record (survivorship) stage (port of the retired dbt models `marts/golden_*` + `macros/survivorship/*`, DesignDoc.md S4.6) |
+| `er-golden` | The golden-record (survivorship) stage (port of the retired dbt models `marts/golden_*` + `macros/survivorship/*`) |
 | `er-hash` | `content_hash` — the normative S4.1 digest (Rust port of `src/er/ingest/hashing.py`) |
 | `er-ids` | Identity primitives — record keys, pair canonicalisation, ULID minting, redirect resolution (Rust port of `src/er/entities/ids.py`) |
-| `er-ingest` | The ingest stage (port of `src/er/ingest/*`, DesignDoc.md S4.1) |
-| `er-k8s` | The Kubernetes half of the batch-orchestration design (§6, carried by the `er-engine-ops` skill): the [`PodApi`] seam the dispatcher launches and watches through (one production implementation over `kube`, one scripted test double in er-server's tests), |
-| `er-match` | The matching stage (port of `src/er/matching/*`, DesignDoc.md S4.3) |
+| `er-ingest` | The ingest stage, ported from the retired Python implementation |
+| `er-k8s` | Kubernetes batch orchestration: the [`PodApi`] seam the dispatcher launches and watches through (one production implementation over `kube`, one scripted test double in er-server's tests), per-attempt Job manifest rendering, watch discipline, and pure pre-start and terminal classifiers |
+| `er-match` | The matching stage, ported from the retired Python implementation |
 | `er-mcp` | `er-mcp` — an MCP server over the control API, for one tenant (O10) |
 | `er-obs` | Observability: installing the subscriber, plus the S5.2 counter vocabulary and structured stage log line (ports of `src/er/obs/counters.py` and `src/er/obs/logging.py`) |
 | `er-pg-tls` | `er-pg-tls` — the TLS connector for every Postgres client in the workspace |
 | `er-profile` | The dataset profiler's findings pass |
-| `er-reconcile` | The reconcile / entity-resolution stage (port of `src/er/entities/*` + `src/er/review/*`, DesignDoc.md S4.5) |
+| `er-reconcile` | The reconcile / entity-resolution stage (port of `src/er/entities/*` + `src/er/review/*`) |
 | `er-schema` | The S5 schema registry (Rust port of `src/er/lake/*`), dependency-free so `config`/`golden`/tests can consume it without pulling a DB into their graph |
 | `er-server` | `er-server` — the Rust control plane (P3), an axum port of the Python `erserver` FastAPI app (`server/src/erserver/api.py`) |
 | `er-span` | The span vocabulary the generated query functions call |
 | `er-sql-check` | `er-sql-check` — the static analyser |
-| `er-standardize` | The standardization stage (port of the retired dbt models `stg_records.sql` + `int_std_records.sql`, DesignDoc.md S4.2) |
-| `er-std` | Standardization primitives (port of `src/er/std/*`, DesignDoc.md S4.2) |
+| `er-standardize` | The standardization stage (port of the retired dbt models `stg_records.sql` + `int_std_records.sql`) |
+| `er-std` | Standardization primitives, ported from the retired Python implementation |
 | `er-versions` | The config-drift guard (drift-guard half of `src/er/versions.py`): the run fingerprint, the S4.0 mode-precondition decision, and the S5.1 rebuild-reason |
 
 Pinned versions that carry a reason (from `rust/Cargo.toml`):

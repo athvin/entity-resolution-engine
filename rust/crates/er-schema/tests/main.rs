@@ -19,4 +19,4 @@ mod span_boundaries;
 mod sql_span_pii;
 mod structured_logging;
 mod telemetry_layering;
-mod webhook_doc_parity;
+mod webhook_ui_parity;

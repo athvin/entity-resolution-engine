@@ -3,7 +3,7 @@ import type { ArticleSection } from "./resources-content";
 /**
  * Blog posts. Opinion and practice from the DupeZero team, written without
  * statistics or customer stories (none were supplied). Where a post describes
- * DupeZero it uses only what docs/feature-inventory.md marks VERIFIED or the
+ * DupeZero it uses only what tests/verified-features.ts marks VERIFIED or the
  * owner has confirmed. Slugs must match MARKETING_PATHS in
  * src/lib/site/routes.ts; listed in this order. Dates are the real
  * publication dates: do not backdate a post.

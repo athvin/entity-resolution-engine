@@ -1,4 +1,4 @@
-# The terraform gate, in four tiers (infrastructure.md §14.2 — "plan on every
+# The terraform gate, in four tiers ("plan on every
 # PR under a read-only role; apply on `main` under the apply role"):
 #
 #   1. fmt + validate   — credential-free. Catches syntax, type, module and
@@ -183,7 +183,7 @@ jobs:
   # The HELM gate. There was none at all: `images.yml` triggers on
   # `infra/k8s/**` and deploys chart changes straight into the `ci` namespace,
   # so until now the first thing to evaluate a chart edit was the cluster.
-  # plan-to-aws.md listed "helm lint/template + kubeconform" as unfinished.
+  # Helm lint/template plus kubeconform validation.
   #
   # Credential-free and offline, like `validate` above — it renders templates
   # and compares schemas, it does not talk to a cluster. It lives in this

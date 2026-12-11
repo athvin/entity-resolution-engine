@@ -4,7 +4,7 @@ import { SIGNUP_ENTRY_PATH } from "@/lib/site/routes";
 /**
  * The /faq page's questions. The visible list and the FAQPage JSON-LD are both
  * built from this one array, so the structured data can never claim an answer
- * the page does not show. Every answer is backed by docs/feature-inventory.md.
+ * the page does not show. Every answer is backed by tests/verified-features.ts.
  */
 export interface FaqItem {
   q: string;

@@ -18,7 +18,7 @@
 # tested in both directions by tests/unit/bff-authz-gate.test.ts.
 rules:
   # --- the no-secrets-in-the-browser invariant ------------------------------
-  # frontend/README.md: "there are deliberately no NEXT_PUBLIC_* variables in
+  # the browser/BFF boundary: there are deliberately no NEXT_PUBLIC_* variables in
   # this project". The BFF holds the session, the org API keys, the operator
   # token and the Anthropic key; anything NEXT_PUBLIC_ is inlined into the client
   # bundle at build time, which is exactly the boundary tests/functional/

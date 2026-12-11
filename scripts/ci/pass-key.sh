@@ -58,9 +58,8 @@ rust)
 	# list would otherwise be a silent false skip.
 	#
 	# Keep a path if the gate reads it: not exempt, OR exempt by prefix but
-	# individually coupled to a gate (the four `.claude/`+CLAUDE.md files).
-	# Dropping the coupled ones would let a change to the generated ERD ride a
-	# pass marker earned before it changed.
+	# individually coupled to a gate. Dropping the coupled paths would let a
+	# changed ERD or API contract ride an earlier pass marker.
 	# shellcheck source=scripts/ci/detect-paths.sh
 	. scripts/ci/detect-paths.sh
 	# awk -v unescapes backslashes, turning literal \(marketing\) into a

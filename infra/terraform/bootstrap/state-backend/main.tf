@@ -1,4 +1,4 @@
-# Bootstrap stack 2 of 2 (infrastructure.md §14): the Terraform state bucket.
+# Bootstrap stack 2 of 2: the Terraform state bucket.
 # Versioned (the only recovery from a truncated state file), SSE-KMS under its
 # own CMK (state holds database endpoints and sensitive outputs), native
 # lockfile locking — no DynamoDB table.

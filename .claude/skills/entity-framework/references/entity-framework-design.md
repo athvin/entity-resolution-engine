@@ -1,6 +1,6 @@
 # Entity Framework Design
 
-Status: design, 2026-10-16. Companion to `.claude/skills/er-server-control-plane/references/backend-design.md` and `.claude/skills/frontend-design-system/references/frontend-design.md`. The living copy with diagrams and comments is the "Entity Framework Design" document in Claude Docs; this file is its export, kept in the repo so the design travels with the code.
+Status: design, 2026-10-16.
 
 **Part 1** is the design: what the framework is and how it works. **Part 2** is the background and the research that led to it. **Part 3** is the build plan, the risks and the open questions.
 
@@ -189,7 +189,7 @@ What stays JSON: commands and their responses on the control lane (submit a job,
 
 The frontend never defines a shape. For every entity with `typescript` in its `generate` block it receives three generated files and uses nothing else: `bindings/<Entity>.ts`, the type; `readers/<Entity>.ts`, the function that turns an Arrow `Table` into `Entity[]`; and the entity's component schema inside `schema.d.ts`. A data-lane hook is `arrowFetch(path)` returning `{ rows: Entity[], snapshot, nextCursor }`, where `rows` came through the reader. A control-lane hook is the existing typed client. Components, BFF route handlers and mock fixtures import these; an `interface` keyword in frontend code that describes server data is a review failure.
 
-**The control-lane half of that paragraph is the design, not the state.** `schema.d.ts` is generated and byte-gated, but no module under `frontend/src` imports it — the types that actually reach components come from `bindings/<Entity>.ts`, and `bffFetch<T>` takes its type from the caller. Generated paths and types describe the contract, but there is no generated HTTP client in the frontend. See the `api-contract` skill for what the gates do and do not prove.
+**The control-lane half of that paragraph is the design, not the state.** `schema.d.ts` is generated and byte-gated, but no module under `frontend/src` imports it — the types that actually reach components come from `bindings/<Entity>.ts`, and `bffFetch<T>` takes its type from the caller. Generated paths and types describe the contract, but there is no generated HTTP client in the frontend.
 
 ```mermaid
 flowchart LR
@@ -759,6 +759,6 @@ Each phase deletes the hand-written code it replaces before its gate counts as p
 
 ### Sources
 
-- This repo: `rust/crates/er-schema/src/{columns,model}.rs`; `rust/crates/er-server/src/{read,pg,lib}.rs`; `rust/crates/dedupe-core/src/session/mod.rs` and `src/sql`; `frontend/scripts/gen-api-types.mjs`; `frontend/src/lib/bff/proxy.ts`; `frontend/src/lib/query/hooks.ts`; `frontend/src/lib/db/schema.ts`; `frontend/tests/mock-erserver/server.mjs`; `frontend/playwright.e2e.config.ts`; `.github/workflows/{rust,frontend,images}.yml`; `infra/k8s/charts/er-platform/templates/{deployment-web-api,job-db-migrate}.yaml`; `DesignDoc.md` schema evolution rules; `rust/Cargo.lock` (`arrow` 58.4.0 through `duckdb` 1.10505.0, `axum` 0.8.9).
+- This repo: `rust/crates/er-schema/src/{columns,model}.rs`; `rust/crates/er-server/src/{read,pg,lib}.rs`; `rust/crates/dedupe-core/src/session/mod.rs` and `src/sql`; `frontend/scripts/gen-api-types.mjs`; `frontend/src/lib/bff/proxy.ts`; `frontend/src/lib/query/hooks.ts`; `frontend/src/lib/db/schema.ts`; `frontend/tests/mock-erserver/server.mjs`; `frontend/playwright.e2e.config.ts`; `.github/workflows/{rust,frontend,images}.yml`; `infra/k8s/charts/er-platform/templates/{deployment-web-api,job-db-migrate}.yaml`; `rust/Cargo.lock` (`arrow` 58.4.0 through `duckdb` 1.10505.0, `axum` 0.8.9).
 - feather-flow: `HOW_FEATHERFLOW_WORKS.md`, `docs/static-analysis.md`, `crates/ff-analysis/src/{lib,schema,types}.rs`, `datafusion_bridge/{planner,provider,propagation}.rs`, workspace `Cargo.toml` pins.
 - Tool pages are linked inline in Part 2; every version and status claim was checked against crates.io, npm or the project's GitHub on 2026-10-16. Items the research could not verify are marked in their rows.

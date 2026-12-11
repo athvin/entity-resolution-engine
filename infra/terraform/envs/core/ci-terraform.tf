@@ -1,4 +1,4 @@
-# The two roles CI assumes to run Terraform (infrastructure.md §14.2): plan on
+# The two roles CI assumes to run Terraform: plan on
 # every PR under a read-only role, apply on `main` under the apply role, both
 # through §11's GitHub OIDC provider with the same `main`-only `sub`
 # restriction the ECR push role carries.

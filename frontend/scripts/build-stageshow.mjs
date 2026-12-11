@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import { format } from "prettier";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
-const kit = resolve(root, "../.claude/skills/stageshow/kit");
+const kit = resolve(root, "assets/stageshow/kit");
 const out = resolve(root, "src/components/marketing/demo/vendor");
 const require = createRequire(import.meta.url);
 const esbuild = require("esbuild");
@@ -94,10 +94,6 @@ try {
     );
   }
   await copyFile(resolve(kit, "../LICENSE"), join(out, "LICENSE"));
-  await writeFile(
-    join(out, "README.md"),
-    `# Stageshow runtime\n\nGenerated from the repository's MIT-licensed Stageshow kit. Only Stage, Window, Row, Badge and their dependencies ship in index.js; Roll ships alone in roll.js, so a page that only rolls a figure does not load the stage. Source and notices live under .claude/skills/stageshow. Rebuild from frontend with node scripts/build-stageshow.mjs. Do not edit generated files. Product scenes and styling live beside this directory.\n`,
-  );
 } finally {
   await rm(scratch, { recursive: true, force: true });
 }

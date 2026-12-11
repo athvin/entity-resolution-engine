@@ -1,12 +1,8 @@
 #!/usr/bin/env bash
 # Measure how long a pipeline run takes to *start*, on the live cluster.
 #
-# This is the harness behind .claude/skills/infra-platform/references/infrastructure.md §18.16 — "cold-node image
-# pull time for the current image", the deciding measurement that
-# infrastructure-decisions.md D-PULL and plan-to-aws.md 2.3 both wait on and
-# that nothing in this repo has ever produced. The two numbers in circulation
-# (~90 s for a probe pod, 77 s pod-to-complete) are prose in a plan checkbox
-# with no artifact and no method behind them; this script is the method.
+# Measure cold-node image pull time for the current image. Earlier estimates
+# lacked an artifact and a repeatable method; this script supplies both.
 #
 # It runs one or more arms, each 1..N trials, and emits a JSON record. That
 # record is no longer committed: the old `docs/measurements/` captures were
@@ -177,8 +173,8 @@ ensure_config() {
     --from-file="config.yaml=$CONFIG_FILE" >/dev/null
 }
 
-# The probe itself. It opens a brand-new local DuckLake (a dev lake "is just a
-# directory", per .claude/skills/er-engine-ops/references/runbook.md) and runs the read-only `er doctor` report,
+# The probe itself. It opens a brand-new local DuckLake and runs the read-only
+# `er doctor` report,
 # which is enough to force the whole session path: open the DuckDB connection,
 # apply the session options, load the extensions, ATTACH the catalog, reconcile
 # the lake schema and query every relation. The marks are the process's own

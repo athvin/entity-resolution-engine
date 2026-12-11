@@ -203,7 +203,7 @@ impl Job {
 
 pub mod create {
     //! @generated query functions for this entity + operation.
-    /// Queue a job, idempotent on the org idempotency key (a repeat key returns the original row via a no-op upsert). `created_by` is the acting principal, so a job can say who asked for it; the column existed and only `enqueue_scheduled` ever wrote it. `trace_context` is the W3C traceparent of the span that asked for the job, so the run the dispatcher starts later is a child of the click rather than an unrelated trace joined by hand (infrastructure.md §10.2).
+    /// Queue a job, idempotent on the org idempotency key (a repeat key returns the original row via a no-op upsert). `created_by` is the acting principal, so a job can say who asked for it; the column existed and only `enqueue_scheduled` ever wrote it. `trace_context` is the W3C traceparent of the span that asked for the job, so the run the dispatcher starts later is a child of the click rather than an unrelated trace joined by hand.
     pub async fn enqueue(
         client: &impl ::tokio_postgres::GenericClient,
         job_id: &str,
@@ -427,7 +427,7 @@ RETURNING
             .collect())
     }
 
-    /// Queue a job on behalf of a schedule: same idempotent upsert as enqueue, but it records the originating schedule_id and a 'scheduler' principal so a scheduled run is attributable to the rule that caused it. `trace_context` is the scheduler tick's own traceparent — there is no click behind a scheduled run, so the trace roots at the tick (infrastructure.md §10.2).
+    /// Queue a job on behalf of a schedule: same idempotent upsert as enqueue, but it records the originating schedule_id and a 'scheduler' principal so a scheduled run is attributable to the rule that caused it. `trace_context` is the scheduler tick's own traceparent — there is no click behind a scheduled run, so the trace roots at the tick.
     pub async fn enqueue_scheduled(
         client: &impl ::tokio_postgres::GenericClient,
         job_id: &str,

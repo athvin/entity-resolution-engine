@@ -161,7 +161,7 @@ pub struct PredictArgs {
     pub output_parquet: Option<String>,
     /// Score the candidate pairs in this many bounded-memory hash passes
     /// (default 1 = single shot). Raise it when the pair set is too large to
-    /// score at once; the result is identical. See PERFORMANCE.md.
+    /// score at once; the result is identical.
     #[arg(long, default_value_t = 1)]
     pub num_chunks: u32,
     /// Stream each chunk straight to the lake output table instead of

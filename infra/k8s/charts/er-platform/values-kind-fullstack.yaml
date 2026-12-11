@@ -52,7 +52,7 @@ erserver:
     # The kind cluster's own Postgres and the fixed dev credential
     # infra/k8s/kind/postgres.yaml declares. A deployed profile puts this one
     # variable in the erserver secret instead, carrying
-    # `?sslmode=verify-full&sslrootcert=…` (infrastructure.md §8).
+    # `?sslmode=verify-full&sslrootcert=…`.
     ER_PROVISION_MAINT_DSN: postgresql://er:er@er-postgres:5432/er
     # Local paths on the shared volume; DuckLake makes the directories.
     ER_PROVISION_DATA_TEMPLATE: /srv/er/tenants/{org}/lake/data/

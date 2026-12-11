@@ -12,9 +12,3 @@
 # `core.autocrlf` the collaborator has set.
 *.sh text eol=lf
 Makefile text eol=lf
-
-# The two tracked shell scripts with no extension, which the pattern above
-# cannot match. `scripts/ci/scripts-home-check.sh` finds these by their shebang
-# rather than their name, so this list and that gate agree on what a script is;
-# re-derive it with that script's own shebang test if one is ever added.
-scripts/symposium text eol=lf

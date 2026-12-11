@@ -1,5 +1,5 @@
 {
-  "description": "Golden vectors for the normative content_hash of DesignDoc.md S4.1. Each vector carries the written-out preimage as hex, so hashlib.sha256(bytes.fromhex(preimage_hex)).hexdigest() reproduces its digest without importing er.ingest.hashing. The suite asserts oracle == digest == content_hash(row, columns), so a change to the module that changes the digest fails against this file rather than silently rewriting it.",
+  "description": "Golden vectors for the normative content_hash contract. Each vector carries the written-out preimage as hex, so hashlib.sha256(bytes.fromhex(preimage_hex)).hexdigest() reproduces its digest without importing er.ingest.hashing. The suite asserts oracle == digest == content_hash(row, columns), so a change to the module that changes the digest fails against this file rather than silently rewriting it.",
   "separator_hex": "1f",
   "tombstone_content_hash": "0000000000000000000000000000000000000000000000000000000000000000",
   "vectors": [

@@ -1,5 +1,5 @@
 //! The nickname lexicon's pure core (port of the pure parts of
-//! `src/er/std/lexicon.py`, DesignDoc.md S4.2/S4.0/S5.1).
+//! `src/er/std/lexicon.py`).
 //!
 //! The lexicon is a matching input no `content_hash` covers, so S4.0/S5.1 track
 //! it with its own fingerprint, [`lexicon_hash`] — recorded in `runs.lexicon_hash`

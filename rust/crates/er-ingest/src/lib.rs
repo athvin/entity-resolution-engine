@@ -1,4 +1,4 @@
-//! The ingest stage (port of `src/er/ingest/*`, DesignDoc.md S4.1).
+//! The ingest stage, ported from the retired Python implementation.
 //!
 //! - [`landing`]: landing a delivery into `raw_records` and the S4.1 `content_hash`
 //!   preimage. Incremental anti-join/classify/tombstone machinery lands later; a

@@ -22,8 +22,8 @@ which ones exist, what fires each, and what each is permitted to do.
 **None of them may ever be a required check.** A model run is non-deterministic
 and rate-limited, so requiring one would gate every merge on a retry. That is
 also the one thing they have that `rust.yml` and `frontend.yml` do not: because
-they are not required, they *are* allowed `paths:` and `if:` filters. The rule
-in CLAUDE.md is about required workflows specifically.
+they are not required, they *are* allowed `paths:` and `if:` filters. Required
+workflows must continue reporting on every relevant pull request.
 
 They also hold almost all of the repo's GitHub write scopes.
 `pull-requests: write` and `issues: write` appear nowhere else, and

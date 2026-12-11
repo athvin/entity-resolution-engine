@@ -1,4 +1,4 @@
-//! The matching stage (port of `src/er/matching/*`, DesignDoc.md S4.3).
+//! The matching stage, ported from the retired Python implementation.
 //!
 //! Produces `match_scores` from `int_std_records` + a committed match-settings
 //! model, via dedupe-core's golden-parity `predict`. Scenario models are committed

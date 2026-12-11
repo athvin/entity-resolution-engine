@@ -1,6 +1,5 @@
-# The role CI assumes to roll the dev platform release (infrastructure.md §14.2
-# — "Dev platform releases apply from CI on `main`; `make dev-up` stays a human
-# command").
+# The role CI assumes to roll the dev platform release. `make dev-up` remains
+# the human command for individual developer namespaces.
 #
 # --- what this deploys INTO, and why it is a new namespace --------------------
 #

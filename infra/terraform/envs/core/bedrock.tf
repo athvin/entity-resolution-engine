@@ -1,7 +1,7 @@
 # Bedrock model access: the account's acceptance of Anthropic's terms (#1814).
 #
 # It lives in core because it is account-wide. There is one AWS account, and
-# environments are separated only by name prefix (infrastructure.md §3), so an
+# environments are separated only by name prefix, so an
 # agreement accepted here serves er-dev and er-prod alike. AWS states the scope
 # itself: model access "applies in all commercial AWS Regions where the model is
 # supported", and the first-time-use form is filed "one time per account ...

@@ -1,6 +1,6 @@
 ---
 name: ci-and-supply-chain
-description: Explains this repo's CI topology and dependency gates — the `detect`-job pattern that lets a required check skip without blocking a PR, why no required workflow may carry a `paths:` filter, the disk-reclaim step, the SHA-pinning policy for actions, and the supply-chain gates (cargo-deny advisories/licences/bans, pnpm audit and its allowlist, and the licence list mirrored between Rust and npm). Use when a CI job fails for reasons unrelated to the diff, when `main` goes red after PRs merged green, when adding or re-wiring a workflow or job, when a dependency bump cannot go green, when an advisory or licence gate fires, or when deciding whether a check should be required. For local gates see rust-conventions; for frontend tiers see frontend-testing; for landing a PR see land-pr; for the issue card see project-board; for `infra.yml` and its destroy guard see infra-platform.
+description: Explains this repo's CI topology and dependency gates — the `detect`-job pattern that lets a required check skip without blocking a PR, why no required workflow may carry a `paths:` filter, the disk-reclaim step, the SHA-pinning policy for actions, and the supply-chain gates (cargo-deny advisories/licences/bans, pnpm audit and its allowlist, and the licence list mirrored between Rust and npm). Use when a CI job fails for reasons unrelated to the diff, when `main` goes red after PRs merged green, when adding or re-wiring a workflow or job, when a dependency bump cannot go green, when an advisory or licence gate fires, or when deciding whether a check should be required. For local gates see rust-conventions; for frontend tiers see frontend-testing.
 ---
 
 # CI and the supply chain
@@ -126,9 +126,8 @@ its exempt set. **That set lives in `scripts/ci/detect-paths.sh` as
 `DETECT_EXEMPT`, not in the workflow** — the `filter` step and the
 content-addressed `key` step both source it, which is what stops the two
 regexes from drifting apart. Read it there rather than from a copy: besides
-`infra/terraform/**`, `scripts/ci/tf-*`, `.claude/**`, `.agents/**` and
-`AGENTS.md` (the Codex config bridge — symlinks into `.claude/skills` and
-`CLAUDE.md`, enforced ungated by `agent-bridge-check.sh`) and the two terraform
+`infra/terraform/**`, `scripts/ci/tf-*`, `.claude/**`, `.agents/**` (the skill
+symlink bridge enforced ungated by `agent-bridge-check.sh`) and the two terraform
 workflows (`infra.yml`, `drift.yml`), it exempts the whole agentic set —
 `.github/aw/`, `.github/workflows/shared/`, `agentics-maintenance.yml`, and
 every `*.md` and `*.lock.yml` under `.github/workflows/`.
@@ -148,37 +147,23 @@ pushes, nightly/manual runs and `ci:full` retain full verification. Exercise
 these boundaries with `bash scripts/ci/marketing-ci-test.sh`, alongside the
 detector and pass-key self-tests.
 
-**`.claude/` and `CLAUDE.md` are exempt as prefixes too, so a documentation
-change does _not_ run the gate.** Four files beneath them are gate inputs and
-are re-admitted **by name**:
+**`.claude/` and `.agents/` are exempt as prefixes too, so a documentation
+change does _not_ run the compile gate.** The generated entity ERD is the one
+file beneath them re-admitted **by name**, through `DETECT_ERD`.
 
-- `entity-framework/references/erd.md` through `DETECT_ERD`;
-- `entity-framework/references/entity-framework-design.md`,
-  `skill-writer/references/agent-skills.md` and `CLAUDE.md` through
-  `DETECT_DRIFT`.
+That sets `erd`, never `code`: `entities` verifies ERD changes and the
+independently required `skills` job checks the other generated references
+without compiling clippy. Re-admitting by name instead of punching a hole in
+the exempt pattern keeps the coupling explicit. The consequence to plan around:
+**a new generated artifact placed under `.claude/` is unchecked by the compile
+jobs until it is named in `DETECT_ERD` or another coupled pattern**.
 
-Those set `erd`/`drift`, never `code`: `entities` verifies ERD changes and
-the independently required `skills` job checks drift without compiling clippy. Re-admitting by name instead of punching holes in
-the exempt pattern is deliberate, because the four do not all belong to the same
-job. The consequence to plan around: **a new generated artifact placed under
-`.claude/` is unchecked until it is named in one of those two patterns** — and
-since the design documents moved there from the deleted `docs/`, that prefix now
-covers far more files than it used to.
-
-Each entry is there because nothing in the Rust gate reads it: no crate or
-manifest references `infra/`, and `make check` touches it nowhere. The one real
-coupling is that `skills-check.sh` derives generated skill references *from*
-`infra/terraform/**` — `aws_*` resource counts, IAM users, Pod Identity
-associations, pinned provider versions — so a terraform-only PR can make a
-reference stale. That is covered by the ungated `skills` job rather than by the
-compile jobs, which is precisely why that job exists separately. The same job
-also runs `agent-bridge-check.sh`, which fails a PR that adds a skill under
-`.claude/skills/` without its `.agents/skills/` symlink, or drops the
-`AGENTS.md` → `CLAUDE.md` link Codex reads instead of `CLAUDE.md`, or lets
-either bridge fork into a real copy — the breakage only a skills-only PR can
-introduce, on exactly the PR `detect` skips. What those two names mean, and
-which `.claude/settings.json` pieces have no repo-scoped Codex equivalent at
-all, is in the `skill-writer` skill's agent-skills standard.
+Each exempt entry is there because nothing in the Rust compile gate reads it.
+The ungated `skills` job checks skill references and runs
+`agent-bridge-check.sh`, which fails a PR that adds a skill under
+`.claude/skills/` without its `.agents/skills/` symlink or lets the bridge fork
+into a real copy — the breakage a skills-only PR can introduce on exactly the PR
+`detect` skips.
 
 The workflows are named **file by file**, not as `^\.github/workflows/`, and the
 distinction is load-bearing: `rust.yml`, `frontend.yml` and `images.yml` must
@@ -345,8 +330,8 @@ that it closes an issue in this repository, and that it carries the
 `<!-- BEGIN POST-MERGE -->` ledger from the pull-request template. The first
 exists because the board's `Pull request merged` automation acts on the *linked
 issue* — a PR that closes nothing moves no card, so work lands and the board
-silently does not show it. The second gives `/land-pr` somewhere durable to
-record the post-merge follow-ups.
+silently does not show it. The second gives the PR landing procedure somewhere
+durable to record the post-merge follow-ups.
 
 It is **required** as of 2026-11-07. It reads GitHub's own
 `closingIssuesReferences` rather than regexing the body, so a `Closes #<n>` that

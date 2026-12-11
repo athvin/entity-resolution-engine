@@ -1,7 +1,7 @@
 /**
  * The pricing rule: price depends ONLY on total records, counted across every
  * connected system. Never on orgs, systems, connectors, integrations, CRMs or
- * users. See "Pricing rule: records only" in src/lib/pricing/README.md.
+ * users. See the records-only pricing rule in src/lib/pricing/config.ts.
  *
  * The estimate request contract is checked in Rust. This test checks
  * user-facing pricing and marketing copy.

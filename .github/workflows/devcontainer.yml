@@ -11,7 +11,7 @@ name: devcontainer
 # branch-protection edit rather than a workflow rewrite: a filtered workflow
 # NEVER REPORTS on a PR it skips, and a required context that never reports
 # blocks every PR forever. A job skipped by `if:` reports `skipped`, which
-# branch protection accepts. See CLAUDE.md and the ci-and-supply-chain skill.
+# branch protection accepts. See the ci-and-supply-chain skill.
 #
 # DO NOT add `devcontainer build` to the required set until it has reported
 # green on `main` once, and has been observed failing. A required context for a

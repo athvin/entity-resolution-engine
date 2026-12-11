@@ -70,10 +70,9 @@ done everywhere.
 
 ## Which error type
 
-`er-errors` is the typed taxonomy that maps to exit codes — see the
-er-engine-ops skill — so anything whose failure reaches an exit code or an HTTP
-status belongs in a `thiserror` enum. The CLIs use `anyhow` for everything above
-that.
+`er-errors` is the typed taxonomy that maps failures to exit codes, so anything
+whose failure reaches an exit code or an HTTP status belongs in a `thiserror`
+enum. The CLIs use `anyhow` for everything above that.
 
 ## Self-describing variants
 

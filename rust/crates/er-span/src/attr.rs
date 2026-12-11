@@ -6,10 +6,9 @@
 //! design doc and the skill references — which is how three documented codes
 //! ended up never implemented". A telemetry vocabulary has the identical
 //! failure mode — a name typed into a dashboard, a runbook and the code,
-//! drifting silently, with nothing failing — so the names are compiled in and
-//! the reference is generated from them.
+//! drifting silently, with nothing failing — so the names are compiled in.
 //!
-//! Two rules govern what may appear here, both from `infrastructure.md` §10:
+//! Two rules govern what may appear here:
 //!
 //! - **§10.4, the PII rule.** This is a deduplication engine, so names, emails,
 //!   phones and addresses *are* the payload. An attribute carries identifiers

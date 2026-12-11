@@ -3,7 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 
-/// A tenant's Salesforce org credential: the instance URL and the OAuth client-credentials pair the extract job authenticates with. Org-scoped — one connection is one Salesforce org (connectors.md §4.1), and a credential is a tenant-level fact that several datasets may extract through. Deliberately NOT history: true — the history trigger copies whole rows as jsonb into an append-only companion, which would duplicate the client secret into a table nothing ever deletes from.
+/// A tenant's Salesforce org credential: the instance URL and the OAuth client-credentials pair the extract job authenticates with. Org-scoped — one connection is one Salesforce org, and a credential is a tenant-level fact that several datasets may extract through. Deliberately NOT history: true — the history trigger copies whole rows as jsonb into an append-only companion, which would duplicate the client secret into a table nothing ever deletes from.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SalesforceConnection {
     /// UUIDv7, minted by the application.
@@ -14,7 +14,7 @@ pub struct SalesforceConnection {
     pub name: String,
     /// The Salesforce My Domain base URL (https, no path). Checked by the outbound-URL guard at registration AND re-checked when a work order resolves it, the same two-point check webhook delivery makes — DNS can change between the two.
     pub instance_url: String,
-    /// The OAuth flow this credential drives. Only 'client_credentials' today: an extract job is headless, so the web-server flow connectors.md §4 sketched (redirect URI, refresh token, a user present) is the wrong shape — the deviation is recorded there.
+    /// The OAuth flow this credential drives. Only 'client_credentials' today: an extract job is headless, so a web-server OAuth flow (redirect URI, refresh token, a user present) is the wrong shape.
     pub auth_kind: String,
     /// The connected app's consumer key.
     pub client_id: String,

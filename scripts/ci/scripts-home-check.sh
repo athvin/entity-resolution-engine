@@ -34,7 +34,7 @@ fail=0
 # Every tracked *.sh outside scripts/.
 while IFS= read -r f; do
 	[ -n "$f" ] || continue
-	echo "scripts-home-check: $f — tracked shell scripts live under scripts/ (CLAUDE.md, conventions)" >&2
+	echo "scripts-home-check: $f — tracked shell scripts live under scripts/ (repository convention)" >&2
 	fail=1
 done < <(git ls-files '*.sh' ':!scripts/')
 
@@ -49,7 +49,7 @@ while IFS= read -r f; do
 	esac
 	hit=$(printf '%s\n' "$first" | grep -cE '^#!.*[/[:space:]](ba|z)?sh([[:space:]]|$)' || true)
 	if [ "${hit:-0}" -gt 0 ]; then
-		echo "scripts-home-check: $f — shell-shebang file outside scripts/ (CLAUDE.md, conventions)" >&2
+		echo "scripts-home-check: $f — shell-shebang file outside scripts/ (repository convention)" >&2
 		fail=1
 	fi
 done < <(git ls-files ':!scripts/' ':!*.sh')

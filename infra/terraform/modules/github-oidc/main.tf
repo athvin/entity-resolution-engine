@@ -1,4 +1,4 @@
-# GitHub OIDC provider + the CI image-push role (infrastructure.md §11).
+# GitHub OIDC provider + the CI image-push role.
 # The sub claim is pinned to pushes on main — PRs are excluded deliberately:
 # a PR from a fork runs attacker-authored workflow code and must never hold
 # a push credential.

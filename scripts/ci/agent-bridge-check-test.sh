@@ -18,16 +18,13 @@ trap 'rm -rf "$work"' EXIT
 root="$work/root"
 assertions=0
 
-# Fixture: two authored skills, one bridged, plus a correct instruction
-# bridge. $1.. name extra bridge entries to add (real dir, dangling link,
-# foreign link); the caller edits from there.
+# Fixture: two authored skills, one bridged. $1.. name extra bridge entries to
+# add (real dir, dangling link, foreign link); the caller edits from there.
 mk() {
     rm -rf "$root"
     mkdir -p "$root/.claude/skills/alpha" "$root/.claude/skills/beta"
     printf -- '---\nname: alpha\ndescription: alpha skill\n---\n\nalpha\n' >"$root/.claude/skills/alpha/SKILL.md"
     printf -- '---\nname: beta\ndescription: beta skill\n---\n\nbeta\n' >"$root/.claude/skills/beta/SKILL.md"
-    printf -- '# Instructions\n' >"$root/CLAUDE.md"
-    ln -s CLAUDE.md "$root/AGENTS.md"
     mkdir -p "$root/.agents/skills"
     ln -s ../../.claude/skills/alpha "$root/.agents/skills/alpha"
     for spec in "$@"; do
@@ -107,46 +104,6 @@ expect_fail 'a renamed .claude/skills' 'is missing (renamed?)'
 mk beta
 mv "$root/.agents/skills" "$root/.agents/skills-moved"
 expect_fail 'a renamed .agents/skills' 'is missing (renamed?)'
-
-# ── The instruction bridge ────────────────────────────────────────────────
-# Same four failure modes as a skill bridge, on the one file Codex reads
-# instead of CLAUDE.md. Each is asserted separately because each is reached
-# by a different branch, and an elif chain is exactly where a reordering
-# silently stops testing one of them.
-
-mk beta
-rm "$root/AGENTS.md"
-expect_fail 'no AGENTS.md at all' 'missing bridge: AGENTS.md'
-
-mk beta
-rm "$root/AGENTS.md"
-printf -- '# Forked instructions\n' >"$root/AGENTS.md"
-expect_fail 'AGENTS.md forked into a real file' 'real file, not a symlink'
-
-mk beta
-rm "$root/AGENTS.md"
-ln -s CLAUDE-gone.md "$root/AGENTS.md"
-expect_fail 'AGENTS.md dangling' 'AGENTS.md is a dangling symlink'
-
-mk beta
-rm "$root/AGENTS.md"
-printf -- '# Something else\n' >"$root/OTHER.md"
-ln -s OTHER.md "$root/AGENTS.md"
-expect_fail 'AGENTS.md pointing at the wrong file' 'does not resolve to CLAUDE.md'
-
-mk beta
-rm "$root/CLAUDE.md" "$root/AGENTS.md"
-expect_fail 'a renamed CLAUDE.md' 'CLAUDE.md is missing (renamed?)'
-
-# The bridge inverted: AGENTS.md authored, CLAUDE.md the link. It would work
-# in both tools today, and it is still refused — every reference in the repo
-# names CLAUDE.md, so swapping which one is real makes the authored file the
-# one nothing points at.
-mk beta
-rm "$root/CLAUDE.md" "$root/AGENTS.md"
-printf -- '# Instructions\n' >"$root/AGENTS.md"
-ln -s AGENTS.md "$root/CLAUDE.md"
-expect_fail 'an inverted instruction bridge' 'CLAUDE.md is a symlink'
 
 # Mutation guard: if this suite stops discriminating (cases stop building
 # fixtures, the check starts passing broken trees), it has asserted nothing

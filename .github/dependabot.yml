@@ -3,10 +3,9 @@
 # opens it: Dependabot resolves each pinned SHA's tag from the trailing comment,
 # proposes the next release's SHA and rewrites the comment with it.
 #
-# `npm` and `cargo` are here because nothing else bumps them. The repo's own
-# security notes flagged the hole (.claude/skills/security/references/secrets-iac.md:
-# "Dependabot does not cover cargo or npm"), and the frontend gate found what it
-# cost: at the time npm was added, `next` was four patch releases behind a set of
+# `npm` and `cargo` are here because nothing else bumps them. The frontend gate
+# found the cost of missing coverage: when npm was added, `next` was four patch
+# releases behind a set of
 # six advisories, one of them a HIGH SSRF in image optimization.
 #
 # Both ecosystems are gated in CI, so a bot PR has to pass the same checks a human
@@ -34,7 +33,7 @@ updates:
       # Pinned to the Playwright Docker image tag in frontend/playwright.config.ts's
       # CI container and scripts/frontend-dev/update-baselines.sh. The committed visual
       # baselines are rendered in that exact image, so the package and the tag must
-      # move together, by hand. See frontend/README.md.
+      # move together, by hand. See frontend-testing's baseline rules.
       - dependency-name: "@playwright/test"
         update-types: ["version-update:semver-major", "version-update:semver-minor"]
 

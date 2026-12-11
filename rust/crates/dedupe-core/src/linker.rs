@@ -134,7 +134,7 @@ impl<'a> Linker<'a> {
     /// `num_chunks` bounded-memory passes (`hash(uid_r) % num_chunks`) and
     /// unions them. The result is identical to `predict`; `num_chunks <= 1`
     /// dispatches straight to it. Reuses this linker's already-materialized
-    /// concat and TF tables across passes. See PERFORMANCE.md.
+    /// concat and TF tables across passes.
     pub fn predict_chunked(
         &self,
         threshold_match_probability: Option<f64>,
@@ -188,7 +188,7 @@ impl<'a> Linker<'a> {
     /// Each pass commits its own snapshot (committing is what frees the memory),
     /// so a run of N chunks leaves N snapshots — run `dedupe maintenance
     /// --checkpoint` afterwards to compact them. Requires an attached writable
-    /// lake. See PERFORMANCE.md.
+    /// lake.
     pub fn predict_chunked_to_lake(
         &self,
         target: &str,

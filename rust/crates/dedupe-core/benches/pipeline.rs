@@ -8,8 +8,7 @@
 //!   vectorized per-pair scoring) over a synthetic dataset, at 1/2/4/all
 //!   cores. Scoring is the parallel-friendly part.
 //! - `blocking_scaling` — blocking in isolation; dominated by output volume
-//!   and block skew, so it scales less than scoring (documented in
-//!   PERFORMANCE.md).
+//!   and block skew, so it scales less than scoring.
 //! - `predict_fixture` — end-to-end predict on the committed fake_1000 golden
 //!   fixture at a fixed thread count, for regression tracking.
 //!

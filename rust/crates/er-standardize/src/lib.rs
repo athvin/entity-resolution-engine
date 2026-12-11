@@ -1,5 +1,5 @@
 //! The standardization stage (port of the retired dbt models `stg_records.sql`
-//! + `int_std_records.sql`, DesignDoc.md S4.2).
+//! + `int_std_records.sql`).
 //!
 //! `stg_records` projects `raw_records.payload` into the canonical staging shape
 //! by applying the [`er_std::sql`] macros per source; `int_std_records` keeps one

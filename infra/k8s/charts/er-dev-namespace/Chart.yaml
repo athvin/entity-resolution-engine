@@ -1,5 +1,4 @@
-# Tasks 2.2 and 2.4 (plan-to-aws.md Phase 2; infrastructure.md §12, §14,
-# §5.2): a developer's environment substrate — the Namespace itself (PSS
+# A developer's environment substrate — the Namespace itself (PSS
 # baseline), its Postgres StatefulSet + PVC, the default-deny NetworkPolicy,
 # ResourceQuota/LimitRange, the postgres credential ExternalSecret, and the
 # idle-suspend CronJob. er-platform installs on top, into the namespace this

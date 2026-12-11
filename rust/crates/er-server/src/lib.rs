@@ -778,8 +778,7 @@ fn acceptable_actor(raw: &str) -> bool {
 
 /// The W3C trace-context header. The BFF sends it so a job enqueued by a
 /// request can be linked back to the click that asked for it; `jobs.trace_context`
-/// stores it verbatim and the dispatcher starts the run's span as its child
-/// (infrastructure.md §10.2).
+/// stores it verbatim and the dispatcher starts the run's span as its child.
 const TRACEPARENT_HEADER: &str = "traceparent";
 
 /// A `traceparent` is exactly `00-<32 hex>-<16 hex>-<2 hex>` — 55 characters.

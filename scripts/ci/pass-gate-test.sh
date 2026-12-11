@@ -193,7 +193,7 @@ for path in frontend/src/lib/api/openapi.json frontend/src/lib/api/openapi.publi
     differs "key: coupled input moves Rust: $path" "$rk" "$(keyat rust "$(probed "$path")")"
 done
 
-c_prose="$(probed '.claude/skills/er-matching/references/zz_probe.md')"
+c_prose="$(probed '.claude/skills/frontend-testing/references/zz_probe.md')"
 check 'key: an exempt .claude/ file does NOT move the rust key' \
 	"$rk" "$(keyat rust "$c_prose")"
 
@@ -203,9 +203,6 @@ check 'key: an exempt .claude/ file does NOT move the rust key' \
 c_erd="$(probed '.claude/skills/entity-framework/references/erd.md')"
 differs 'key: the coupled generated ERD DOES move the rust key' \
 	"$rk" "$(keyat rust "$c_erd")"
-c_claude="$(probed 'CLAUDE.md')"
-differs 'key: coupled CLAUDE.md DOES move the rust key' \
-	"$rk" "$(keyat rust "$c_claude")"
 
 echo "---"
 echo "pass=$pass fail=$fail"

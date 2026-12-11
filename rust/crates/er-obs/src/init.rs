@@ -64,8 +64,7 @@ pub enum Role {
     ///
     /// Recorded here because the absence is otherwise indistinguishable from an
     /// oversight, and the obvious "fix" — give it a Deployment — is the wrong
-    /// one. The generated roles table in `.claude/skills/observability` derives
-    /// which roles ship, so this cell cannot quietly flip.
+    /// one. The enum makes the local-only role explicit in the type system.
     Mcp,
 }
 
@@ -118,12 +117,9 @@ impl Role {
     /// "unattended" and "deployed" are different questions, and only the first
     /// one predicts the right logging idiom.
     ///
-    /// Stated as a value rather than left to this module's prose because
-    /// `.claude/skills/observability` derives its structured-logging gap from
-    /// these arms. The first version of that gap counted every file with an
-    /// `eprintln!` and no `tracing` event, which named six files of correct
-    /// attended output as if they were defects — a measurement that would have
-    /// driven exactly the wrong change.
+    /// Stated as a value so callers choose the logging idiom from the actual
+    /// execution model rather than counting `eprintln!` call sites. Counting
+    /// call sites would classify correct attended output as a defect.
     #[must_use]
     pub const fn is_unattended(self) -> bool {
         match self {

@@ -195,7 +195,7 @@ describe("navigation", () => {
   it("claims writeback for Salesforce only, and export and webhooks for every other system", () => {
     // Owner decision 2026-12-02 (#1519), replacing the 2026-11-20 claim that
     // clean records go back to every system: only the Salesforce write path is
-    // built (docs/feature-inventory.md).
+    // built (tests/verified-features.ts).
     for (const Page of [ProductPage, IntegrationsPage, GoldenPage, FaqPage]) {
       const { unmount } = render(<Page />);
       expect(document.body).toHaveTextContent(/back into (your )?Salesforce|back to your org/i);

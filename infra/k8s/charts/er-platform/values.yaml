@@ -1,7 +1,7 @@
 # er-platform values. The committed defaults hold NO credentials and NO
 # environment-specific identifiers beyond the nonprod registry/bucket names —
 # every secret value lives in Secrets Manager and arrives via ExternalSecrets
-# (infrastructure.md §8.5: the committed dev set in scripts/frontend-dev/env.sh stays
+# (the committed dev set in scripts/frontend-dev/env.sh stays
 # exclusively in the local Compose path).
 
 # The developer (== namespace) this install serves; defaults to the release
@@ -303,7 +303,7 @@ executor:
   ttlSecondsAfterFinished: 300
   # §4.5's capacity wait, seconds.
   quotaWaitSeconds: 30
-  # The class table (infrastructure.md §6.5), rendered into the task template:
+  # The class table, rendered into the task template:
   # requests == limits, ER_DUCKDB_THREADS == cpu and duckdbMemory strictly
   # below memory in the SAME operation (D-SIZING invariants), spill to the
   # NVMe-backed emptyDir. L requests 12, never 16: a 16-vCPU node's
@@ -334,7 +334,7 @@ executor:
     scheduled: er-task-scheduled
     maintenance: er-task-maintenance
 
-# The schema reconciliation the deploy drives (entity-framework-design.md,
+# The schema reconciliation the deploy drives (the entity framework's
 # "Upgrades"). The control plane migrates in the web-api pod's init container
 # (not a value: it is how the pod boots). The tenant half is this:
 tenantMigrate:

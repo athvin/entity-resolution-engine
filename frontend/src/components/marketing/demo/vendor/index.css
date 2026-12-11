@@ -1,4 +1,4 @@
-/* .claude/skills/stageshow/kit/stage.css */
+/* frontend/assets/stageshow/kit/stage.css */
 @layer stageshow {
   .ss-fit {
     position: relative;
@@ -429,7 +429,7 @@
   max-width: 100%;
 }
 
-/* .claude/skills/stageshow/kit/keys.css */
+/* frontend/assets/stageshow/kit/keys.css */
 @layer stageshow {
   .ss-keys {
     position: absolute;
@@ -493,7 +493,7 @@
   }
 }
 
-/* .claude/skills/stageshow/kit/cursor.css */
+/* frontend/assets/stageshow/kit/cursor.css */
 @layer stageshow {
   .ss-cursor {
     position: absolute;
@@ -715,7 +715,7 @@
   }
 }
 
-/* .claude/skills/stageshow/kit/window.css */
+/* frontend/assets/stageshow/kit/window.css */
 @layer stageshow {
   .ss-stage[data-theme="blueprint"] .ss-window__dot {
     background: transparent;
@@ -1205,7 +1205,7 @@
   }
 }
 
-/* .claude/skills/stageshow/kit/parts/Row.css */
+/* frontend/assets/stageshow/kit/parts/Row.css */
 @layer stageshow {
   .ss-row {
     --ss-row-pad: 12px;
@@ -1367,7 +1367,7 @@
   }
 }
 
-/* .claude/skills/stageshow/kit/controls/Badge.css */
+/* frontend/assets/stageshow/kit/controls/Badge.css */
 @layer stageshow {
   .ss-badge {
     will-change: transform;

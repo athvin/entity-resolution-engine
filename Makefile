@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := check
-.PHONY: check-duckfleet-task check-duckfleet-reads check-duckfleet-compat build fmt lint doc test check check-e2e entities-check catalog-diff-check skills-check agent-bridge-check scripts-home-check workflow-shell-check piped-grep-q-check api-launch-gate-check tf-static-credentials-check frontend frontend-audit frontend-coverage run frontend-dev frontend-e2e frontend-e2e-down frontend-baselines frontend-dev-reset image-api cluster-objects nodepools kind-up kind-down check-kind measure-runner-startup dev-up dev-suspend dev-resume dev-down obs-up clean symposium
+.PHONY: check-duckfleet-task check-duckfleet-reads check-duckfleet-compat build fmt lint doc test check check-e2e entities-check catalog-diff-check skills-check agent-bridge-check scripts-home-check workflow-shell-check piped-grep-q-check api-launch-gate-check tf-static-credentials-check frontend frontend-audit frontend-coverage run frontend-dev frontend-e2e frontend-e2e-down frontend-baselines frontend-dev-reset image-api cluster-objects nodepools kind-up kind-down check-kind measure-runner-startup dev-up dev-suspend dev-resume dev-down obs-up clean
 
 # --- Rust backend: the application (engine, CLI, control plane) lives in rust/ ---
 #
@@ -46,9 +46,8 @@ catalog-diff-check:
 # The agent-skill gate (.claude/skills/**). Two modes, split by what their
 # output derives from: `lint` validates the skills against the Agent Skills
 # authoring rules and needs no toolchain, while `regen` rebuilds the GENERATED
-# blocks inside skill references from entities/, the crate tree, analyze.rs, the
-# workflows and the frontend config, then fails on drift. See
-# .claude/skills/skill-writer/references/agent-skills.md.
+# blocks inside the five retained skill references from entities/, the crate
+# tree, the workflows and the frontend config, then fails on drift.
 #
 # The self-test runs here too, and it is the one `scripts/ci/*-test.sh` that
 # belongs in a make target: it tests the very script this target runs, and it is
@@ -65,7 +64,7 @@ skills-check:
 	bash scripts/ci/skills-check-test.sh && bash scripts/skills-check.sh all
 
 # The half of the agent configuration a second tool reads: the `.agents/skills`
-# and `AGENTS.md` symlink bridges Codex discovers, and the `.mcp.json` ->
+# symlink bridge Codex discovers, and the `.mcp.json` ->
 # `codex mcp add` derivation for the one piece that cannot be bridged. Self-
 # tests first, same reasoning as the three targets below — a detector breaks by
 # noticing nothing, which reads exactly like a clean tree.
@@ -82,7 +81,7 @@ skills-check:
 agent-bridge-check:
 	bash scripts/ci/agent-bridge-check-test.sh && bash scripts/ci/agent-bridge-check.sh && bash scripts/ci/codex-mcp-sync-test.sh && bash scripts/ci/codex-hooks-sync-test.sh && bash scripts/ci/kimi-mcp-sync-test.sh && bash scripts/ci/kimi-hooks-sync-test.sh
 
-# Tracked shell scripts live under scripts/ (CLAUDE.md conventions). CI runs
+# Tracked shell scripts live under scripts/ (repository convention). CI runs
 # the same script in rust.yml's `workflow pins (S9)` job, ungated.
 scripts-home-check:
 	bash scripts/ci/scripts-home-check.sh
@@ -139,30 +138,11 @@ check-e2e:
 	cd rust && DEDUPE_E2E_DUCKLAKE=1 DEDUPE_E2E_EXTENSIONS=1 ER_TEST_PG_DSN="$(ER_TEST_PG_DSN)" \
 	  cargo test -p dedupe-cli -p er-cli -p er-server -p er-entity-diff
 
-# --- agent tooling: repo-local Symposium (part of the local dev install) ---
-#
-# Symposium (https://github.com/symposium-dev/symposium) matches plugins against
-# the rust/ dependency graph and installs the Claude Code and Codex skills they ship —
-# currently the error-handling and rust-best-practice sets pulled in by our
-# thiserror/anyhow deps.
-#
-# Everything stays inside the repo instead of the developer's home directory:
-# the cargo-agents binary in .tools/bin, config + cache in .symposium, and the
-# skills in rust/.claude/skills and rust/.agents/skills. All are gitignored except the config —
-# the binary is a 15MB per-platform artifact, so it is fetched here rather than
-# committed. scripts/symposium is the wrapper that sets SYMPOSIUM_HOME and runs
-# from rust/ (symposium finds its project via `cargo metadata`).
-#
-# Re-run after changing rust/ dependencies; both agents' SessionStart hooks also re-sync.
-symposium:
-	scripts/symposium install
-	scripts/symposium sync
-
 # --- frontend (standalone pnpm project; keeps its own gate) ---
 
 # The PR-equivalent gate: lint + format + types + unit (with the coverage floor)
 # + the BFF authz gate, then the mock-backed Playwright tier (visual baselines
-# compare on Linux only; see frontend/README.md).
+# compare on Linux only; see the frontend-testing skill).
 frontend:
 	cd frontend && corepack pnpm install --frozen-lockfile && corepack pnpm check && corepack pnpm build && corepack pnpm test:e2e
 
@@ -181,7 +161,7 @@ frontend-coverage:
 #
 # Restored here after the all-Rust cutover (9a55504) dropped them: that commit's
 # message says the frontend targets were "retained", but these five went with the
-# Python ones, leaving frontend/README.md and frontend/dev/run.sh:97 calling
+# Python ones, leaving the old documentation and frontend/dev/run.sh:97 calling
 # commands that no longer existed. Their scripts were never deleted.
 #
 # `frontend-seed` is back (W0.5b), reimplemented as frontend/dev/seed.mjs after
@@ -300,7 +280,7 @@ kind-down:
 check-kind:
 	bash scripts/check_kind.sh
 
-# Measure runner startup on the live cluster (.claude/skills/infra-platform/references/infrastructure.md §18.16).
+# Measure runner startup on the live cluster.
 # Run once per image to build a before/after record:
 #   make measure-runner-startup IMAGE=<ecr>/er-api:<sha> ARM=before
 measure-runner-startup:

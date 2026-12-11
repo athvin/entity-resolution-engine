@@ -114,8 +114,8 @@ billed. That is the shape you are looking for.
 
 If the `skill` input is set, audit only that skill and stop.
 
-Otherwise prioritise, because you cannot read 19 skills properly in one run and
-a shallow pass over all of them is worth less than a deep pass over the right
+Otherwise prioritise, because a shallow pass over every skill is worth less
+than a deep pass over the right
 few. **Drift lives where the code changed after the skill did.** So:
 
 1. For each skill, find when its `SKILL.md` was last modified (`git log -1`).

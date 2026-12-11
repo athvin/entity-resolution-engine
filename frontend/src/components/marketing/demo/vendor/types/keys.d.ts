@@ -1,6 +1,6 @@
-import './keys.css';
+import "./keys.css";
 /** Where keycaps show. Give `{ wide, compact }` to place them per layout. */
-export type KeysAt = 'bottom' | 'top' | 'bottom-left' | 'bottom-right';
+export type KeysAt = "bottom" | "top" | "bottom-left" | "bottom-right";
 export type Keys = {
     id: number;
     caps: string[];

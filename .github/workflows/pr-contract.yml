@@ -6,7 +6,7 @@
 # `types: [... edited ...]`, and adding `edited` to rust.yml's trigger would
 # re-run the whole backend gate on every typo fix in a description.
 #
-# NO `paths:` FILTER, ever, for the reason CLAUDE.md gives: a workflow a path
+# NO `paths:` FILTER, ever: a workflow a path
 # filter skips never reports, and a required check that never reports blocks
 # every pull request forever. There is nothing to filter on anyway — the
 # subject is the body, not the tree.

@@ -1,8 +1,8 @@
-import type { Dispatch, SetStateAction } from 'react';
-import type { CursorKind } from './cursor';
-import { type Keys } from './keys';
-import type { Layout } from './looks';
-import { type Point, type Rect, type Target } from './measure';
+import type { Dispatch, SetStateAction } from "react";
+import type { CursorKind } from "./cursor";
+import { type Keys } from "./keys";
+import type { Layout } from "./looks";
+import { type Point, type Rect, type Target } from "./measure";
 export interface Act<S> {
     /** Merge a patch into scene state. Resolves once it has painted, so rects are fresh. */
     set(patch: Partial<S> | ((s: S) => Partial<S>)): Promise<void>;
@@ -94,7 +94,7 @@ export interface Act<S> {
      * from and to. Use a circular path for a dial, or a straight path for a rail. */
     drag(to: Target, onMove?: (at: Point, from: Point, t: number) => void, opts?: {
         duration?: number;
-        cursor?: 'preserve';
+        cursor?: "preserve";
         path?: (progress: number, from: Point, to: Point) => Point;
     }): Promise<void>;
     /** Put the cursor there at once, with no travel. Only behind a cut, where nothing on screen has to explain it. */

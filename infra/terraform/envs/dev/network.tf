@@ -1,4 +1,4 @@
-# Task 1.1 (infrastructure.md §4).
+# Development network.
 module "network" {
   source = "../../modules/network"
 

@@ -23,7 +23,7 @@ terraform {
 }
 
 # The dev environment's workload stack (Phase 1). Same account as everything
-# else (rev 4, infrastructure.md §3); separation is prefix and role.
+# else; separation is prefix and role.
 provider "aws" {
   region = "us-east-2"
 

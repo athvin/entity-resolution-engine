@@ -1,4 +1,4 @@
-# Make the CUR queryable (infrastructure.md §16.1: "anything programmatic — a
+# Make the CUR queryable: anything programmatic — a
 # per-tenant monthly figure, a cost-per-million-records trend — needs the CUR
 # delivered to S3 and queried with Athena").
 #
@@ -87,7 +87,7 @@ resource "aws_s3_bucket_lifecycle_configuration" "athena_results" {
 
 resource "aws_athena_workgroup" "cost" {
   name        = "er-cost"
-  description = "Cost and usage queries over the CUR 2.0 export (infrastructure.md §16)."
+  description = "Cost and usage queries over the CUR 2.0 export."
 
   configuration {
     # A query cannot opt out of the cap or redirect its output.

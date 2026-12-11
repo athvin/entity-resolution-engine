@@ -5,7 +5,7 @@
 # through an AWS-managed MCP server. `aws s3 rm`, `terraform apply` and
 # `kubectl delete` run under the same SSO credentials and are untouched by them,
 # so without this hook the server-side deny is a guardrail with a door next to
-# it. See .claude/skills/aws-account-operations/references/mcp-and-guardrails.md
+# it. This client-side guard complements the IAM denies in infra/terraform/.
 # for what each of the three layers misses.
 #
 # Decision rule, in order:
