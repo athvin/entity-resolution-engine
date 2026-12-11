@@ -120,6 +120,9 @@ kubectl -n "$CI_NAMESPACE" run "smoke-${GITHUB_RUN_ID:-local}" --rm -i --restart
 	    http://er-browser-preview:8002/api/orgs/preview/datasets/default/segments/export)
 	  echo "er-browser-preview rejected the originless segment export request -> $code"
 	  [ "$code" = "403" ] || exit 1
+	  code=$(curl -sS -o /dev/null -w "%{http_code}" --max-time 10 http://er-browser-preview:8002/api/admin/orgs)
+	  echo "er-browser-preview refused the signed-out staff request -> $code"
+	  [ "$code" = "401" ] || exit 1
 	  code=$(curl -sS -o /dev/null -w "%{http_code}" --max-time 10 http://er-browser-preview:8002/preview/settings/usage)
 	  echo "er-browser-preview workspace without a session -> $code"
 	  [ "$code" = "307" ] || exit 1

@@ -151,6 +151,7 @@ mod pg_serial;
 mod pg_sf_delegated_auth;
 mod pg_source_analysis;
 mod pg_source_ranks;
+mod pg_staff_console;
 mod pg_steward;
 mod pg_survivorship_suggest;
 mod pg_tags;

@@ -1,0 +1,10 @@
+kind: statement
+operation: create
+mode: partial
+description: "Register a workspace adopted or provisioned by staff."
+params:
+  - { name: org, type: varchar }
+  - { name: display_name, type: varchar }
+  - { name: user, type: varchar }
+  - { name: job, type: varchar, nullable: true }
+returns: none

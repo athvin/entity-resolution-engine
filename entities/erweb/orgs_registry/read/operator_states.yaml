@@ -1,0 +1,8 @@
+kind: statement
+operation: read
+mode: full
+description: "Read registered workspace display names for the staff console list."
+params: []
+returns:
+  - { name: org, type: varchar, nullable: false }
+  - { name: display_name, type: varchar, nullable: false }

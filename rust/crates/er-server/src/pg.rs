@@ -677,7 +677,7 @@ fn refuse_credential_keys(env: &serde_json::Value) -> Result<(), EnvWriteError> 
 }
 
 pub async fn merge_org_env(
-    client: &Client,
+    client: &impl tokio_postgres::GenericClient,
     org: &str,
     updates: &serde_json::Value,
 ) -> Result<(), EnvWriteError> {
@@ -997,7 +997,10 @@ pub(crate) async fn reserve_provisioning_org(
 ///
 /// # Errors
 /// Propagates the query error.
-pub async fn org_exists(client: &Client, name: &str) -> Result<bool, PgError> {
+pub async fn org_exists(
+    client: &impl tokio_postgres::GenericClient,
+    name: &str,
+) -> Result<bool, PgError> {
     Ok(!er_entities::org::read::by_name(client, name)
         .await?
         .is_empty())
@@ -1137,7 +1140,7 @@ pub async fn get_org_by_id(client: &Client, org_id: &str) -> Result<Option<OrgDe
 /// # Errors
 /// Propagates the update error.
 pub async fn set_org_state(
-    client: &Client,
+    client: &impl tokio_postgres::GenericClient,
     name: &str,
     new_state: &str,
     expected: &str,
@@ -1288,7 +1291,7 @@ pub async fn default_dataset_id(client: &Client, org_id: &str) -> Result<Option<
 /// # Errors
 /// Propagates the update error.
 pub async fn merge_dataset_envs(
-    client: &Client,
+    client: &impl tokio_postgres::GenericClient,
     org_id: &str,
     patch: &serde_json::Value,
 ) -> Result<(), EnvWriteError> {

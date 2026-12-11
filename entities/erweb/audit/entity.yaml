@@ -12,6 +12,11 @@ columns:
     type: varchar
     nullable: false
     description: "Unique audit event identifier."
+  - name: at
+    type: timestamp
+    nullable: false
+    default: now()
+    description: "Instant when the action was recorded."
   - name: user_id
     type: varchar
     nullable: false

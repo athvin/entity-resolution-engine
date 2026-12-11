@@ -51,6 +51,64 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
             Ok(__n)
         }
     }
+
+    pub mod read {
+        //! @generated query functions for this entity + operation.
+        /// Return the latest browser audit entries in the staff console's stable order.
+        #[derive(Debug, Clone, PartialEq, ::serde::Serialize)]
+        pub struct OperatorRecentRow {
+            pub id: String,
+            pub at: ::chrono::DateTime<::chrono::Utc>,
+            pub user_id: String,
+            pub acting_org: Option<String>,
+            pub acting_role: String,
+            pub impersonating: bool,
+            pub action: String,
+            pub detail: ::serde_json::Value,
+            pub trace_id: Option<String>,
+            pub session_id: Option<String>,
+        }
+
+        pub async fn operator_recent(
+            client: &impl ::tokio_postgres::GenericClient,
+        ) -> ::std::result::Result<Vec<OperatorRecentRow>, ::tokio_postgres::Error> {
+            const SQL: &str = "SELECT id, at, user_id, acting_org, acting_role, impersonating, action, detail, trace_id, session_id
+FROM erweb.audit
+ORDER BY at DESC, id DESC
+LIMIT 100
+";
+            let __span = ::er_span::sql_span(
+                ::er_span::Store::Control,
+                "audit",
+                "read",
+                "operator_recent",
+                "audit",
+                SQL,
+            );
+            let __result = ::er_span::instrument(&__span, client.query(SQL, &[])).await;
+            let __entered = __span.enter();
+            let rows = ::er_span::check(&__span, __result)?;
+            ::er_span::rows(&__span, rows.len() as u64);
+            let decoded = rows
+                .iter()
+                .map(|row| {
+                    Ok(OperatorRecentRow {
+                        id: row.try_get("id")?,
+                        at: row.try_get("at")?,
+                        user_id: row.try_get("user_id")?,
+                        acting_org: row.try_get("acting_org")?,
+                        acting_role: row.try_get("acting_role")?,
+                        impersonating: row.try_get("impersonating")?,
+                        action: row.try_get("action")?,
+                        detail: row.try_get("detail")?,
+                        trace_id: row.try_get("trace_id")?,
+                        session_id: row.try_get("session_id")?,
+                    })
+                })
+                .collect();
+            ::er_span::check(&__span, decoded)
+        }
+    }
 }
 pub mod identities {
 
@@ -689,6 +747,44 @@ VALUES ($1, CAST(CAST($2 AS text) AS erweb.org_role), $3,
             ::er_span::check(&__span, decoded)
         }
 
+        /// Count stored service credentials by workspace without reading their secrets.
+        #[derive(Debug, Clone, PartialEq, ::serde::Serialize)]
+        pub struct OperatorCountsRow {
+            pub org: String,
+            pub credential_count: Option<i64>,
+        }
+
+        pub async fn operator_counts(
+            client: &impl ::tokio_postgres::GenericClient,
+        ) -> ::std::result::Result<Vec<OperatorCountsRow>, ::tokio_postgres::Error> {
+            const SQL: &str = "SELECT org, COUNT(*) AS credential_count
+FROM erweb.org_credentials
+GROUP BY org
+";
+            let __span = ::er_span::sql_span(
+                ::er_span::Store::Control,
+                "org_credentials",
+                "read",
+                "operator_counts",
+                "org_credentials",
+                SQL,
+            );
+            let __result = ::er_span::instrument(&__span, client.query(SQL, &[])).await;
+            let __entered = __span.enter();
+            let rows = ::er_span::check(&__span, __result)?;
+            ::er_span::rows(&__span, rows.len() as u64);
+            let decoded = rows
+                .iter()
+                .map(|row| {
+                    Ok(OperatorCountsRow {
+                        org: row.try_get("org")?,
+                        credential_count: row.try_get("credential_count")?,
+                    })
+                })
+                .collect();
+            ::er_span::check(&__span, decoded)
+        }
+
         /// Find the role credentials already sealed for the previous web release.
         #[derive(Debug, Clone, PartialEq, ::serde::Serialize)]
         pub struct RolesRow {
@@ -976,6 +1072,39 @@ ON CONFLICT DO NOTHING
             ::er_span::rows(&__span, __n);
             Ok(__n)
         }
+
+        /// Register a workspace adopted or provisioned by staff.
+        pub async fn staff_registered(
+            client: &impl ::tokio_postgres::GenericClient,
+            org: &str,
+            display_name: &str,
+            user: &str,
+            job: Option<&str>,
+        ) -> ::std::result::Result<u64, ::tokio_postgres::Error> {
+            const SQL: &str = "INSERT INTO erweb.orgs_registry (org, display_name, provisioned_by_user, provision_job_id)
+VALUES ($1, $2, $3, $4)
+ON CONFLICT (org) DO UPDATE SET provision_job_id = EXCLUDED.provision_job_id
+WHERE EXCLUDED.provision_job_id IS NOT NULL
+  AND orgs_registry.provision_job_id IS DISTINCT FROM EXCLUDED.provision_job_id
+";
+            let __span = ::er_span::sql_span(
+                ::er_span::Store::Control,
+                "orgs_registry",
+                "create",
+                "staff_registered",
+                "orgs_registry",
+                SQL,
+            );
+            let __result = ::er_span::instrument(
+                &__span,
+                client.execute(SQL, &[&org, &display_name, &user, &job]),
+            )
+            .await;
+            let __entered = __span.enter();
+            let __n = ::er_span::check(&__span, __result)?;
+            ::er_span::rows(&__span, __n);
+            Ok(__n)
+        }
     }
 
     pub mod read {
@@ -1162,6 +1291,78 @@ WHERE org = $1 AND provisioned_by_user = $2 AND founded_by_subject IS NOT NULL
                         display_name: row.try_get("display_name")?,
                         provision_state: row.try_get("provision_state")?,
                         founded_entity_type: row.try_get("founded_entity_type")?,
+                    })
+                })
+                .collect();
+            ::er_span::check(&__span, decoded)
+        }
+
+        /// Read the staff console's display name for a registered workspace.
+        #[derive(Debug, Clone, PartialEq, ::serde::Serialize)]
+        pub struct OperatorDisplayNameRow {
+            pub display_name: String,
+        }
+
+        pub async fn operator_display_name(
+            client: &impl ::tokio_postgres::GenericClient,
+            org: &str,
+        ) -> ::std::result::Result<Vec<OperatorDisplayNameRow>, ::tokio_postgres::Error> {
+            const SQL: &str = "SELECT display_name FROM erweb.orgs_registry WHERE org = $1
+";
+            let __span = ::er_span::sql_span(
+                ::er_span::Store::Control,
+                "orgs_registry",
+                "read",
+                "operator_display_name",
+                "orgs_registry",
+                SQL,
+            );
+            let __result = ::er_span::instrument(&__span, client.query(SQL, &[&org])).await;
+            let __entered = __span.enter();
+            let rows = ::er_span::check(&__span, __result)?;
+            ::er_span::rows(&__span, rows.len() as u64);
+            let decoded = rows
+                .iter()
+                .map(|row| {
+                    Ok(OperatorDisplayNameRow {
+                        display_name: row.try_get("display_name")?,
+                    })
+                })
+                .collect();
+            ::er_span::check(&__span, decoded)
+        }
+
+        /// Read registered workspace display names for the staff console list.
+        #[derive(Debug, Clone, PartialEq, ::serde::Serialize)]
+        pub struct OperatorStatesRow {
+            pub org: String,
+            pub display_name: String,
+        }
+
+        pub async fn operator_states(
+            client: &impl ::tokio_postgres::GenericClient,
+        ) -> ::std::result::Result<Vec<OperatorStatesRow>, ::tokio_postgres::Error> {
+            const SQL: &str = "SELECT org, display_name
+FROM erweb.orgs_registry
+";
+            let __span = ::er_span::sql_span(
+                ::er_span::Store::Control,
+                "orgs_registry",
+                "read",
+                "operator_states",
+                "orgs_registry",
+                SQL,
+            );
+            let __result = ::er_span::instrument(&__span, client.query(SQL, &[])).await;
+            let __entered = __span.enter();
+            let rows = ::er_span::check(&__span, __result)?;
+            ::er_span::rows(&__span, rows.len() as u64);
+            let decoded = rows
+                .iter()
+                .map(|row| {
+                    Ok(OperatorStatesRow {
+                        org: row.try_get("org")?,
+                        display_name: row.try_get("display_name")?,
                     })
                 })
                 .collect();
