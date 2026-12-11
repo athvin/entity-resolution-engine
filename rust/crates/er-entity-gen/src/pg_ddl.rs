@@ -125,6 +125,69 @@ pub fn emit_postgres_ddl(entity: &Entity) -> Result<String, ConvertError> {
     Ok(out)
 }
 
+/// One generated history-companion column, shared with the live schema differ.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HistoryColumn {
+    pub name: &'static str,
+    pub type_name: &'static str,
+    pub nullable: bool,
+    pub default: Option<&'static str>,
+    pub serial: bool,
+}
+
+/// The required physical column shape of every generated history companion.
+pub const HISTORY_COMPANION_COLUMNS: [HistoryColumn; 7] = [
+    HistoryColumn {
+        name: "history_id",
+        type_name: "bigint",
+        nullable: false,
+        default: None,
+        serial: true,
+    },
+    HistoryColumn {
+        name: "row_id",
+        type_name: "text",
+        nullable: false,
+        default: None,
+        serial: false,
+    },
+    HistoryColumn {
+        name: "op",
+        type_name: "text",
+        nullable: false,
+        default: None,
+        serial: false,
+    },
+    HistoryColumn {
+        name: "changed_at",
+        type_name: "timestamptz",
+        nullable: false,
+        default: Some("now()"),
+        serial: false,
+    },
+    HistoryColumn {
+        name: "actor",
+        type_name: "text",
+        nullable: false,
+        default: None,
+        serial: false,
+    },
+    HistoryColumn {
+        name: "old_row",
+        type_name: "jsonb",
+        nullable: true,
+        default: None,
+        serial: false,
+    },
+    HistoryColumn {
+        name: "new_row",
+        type_name: "jsonb",
+        nullable: true,
+        default: None,
+        serial: false,
+    },
+];
+
 /// The history companion + trigger for a `history: true` entity: a generated
 /// jsonb row-image ledger, not an entity. The trigger routes through the one
 /// `public.er_history()` function (the baseline prelude) with the companion
@@ -160,6 +223,23 @@ pub fn emit_history_companion_ddl(entity: &Entity) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn history_column_definitions_cover_the_emitted_companion() {
+        let entity: Entity = serde_norway::from_str(include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../entities/webhook/entity.yaml"
+        )))
+        .unwrap();
+        let ddl = emit_history_companion_ddl(&entity).unwrap();
+        for column in HISTORY_COMPANION_COLUMNS {
+            assert!(ddl.contains(column.name), "missing {}: {ddl}", column.name);
+            if let Some(default) = column.default {
+                assert!(ddl.contains(default), "missing {default}: {ddl}");
+            }
+        }
+        assert_eq!(HISTORY_COMPANION_COLUMNS.len(), 7);
+    }
 
     #[test]
     fn restored_constraints_remain_not_valid_for_the_contract_phase() {

@@ -78,7 +78,8 @@ staleness-only command, whatever its own help text suggests.
 migration files. The catalog is compiled into `er-server`
 (`er_entities::catalog::catalog()`), and `er-entity-diff`'s reconciler compares
 it with a live store's `information_schema`, applies only what is safe (create
-an absent relation, add a nullable column or a NOT NULL column with a default),
+an absent relation, add an in-order nullable column or NOT NULL column with a
+default, add a missing default, or recreate a history companion/trigger),
 refuses everything else
 with `ERR_SCHEMA_BREAKING`, and writes one `applied` row per statement to that
 store's own `schema_migrations` ledger keyed by the catalog hash (a `verified`

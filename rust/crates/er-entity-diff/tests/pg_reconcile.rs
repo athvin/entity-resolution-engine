@@ -82,9 +82,9 @@ async fn the_control_database_converges_and_the_ledger_records_it() {
         "a current store writes no ledger row"
     );
 
-    // ---- phase 3: a dropped nullable column comes back -------------------
+    // ---- phase 3: a dropped trailing nullable column comes back ------------
     client
-        .batch_execute("ALTER TABLE public.jobs DROP COLUMN trace_context")
+        .batch_execute("ALTER TABLE public.jobs DROP COLUMN finished_at")
         .await
         .unwrap();
     let third = reconcile_postgres(&mut client, &catalog, "pg_reconcile-test")
@@ -95,12 +95,12 @@ async fn the_control_database_converges_and_the_ledger_records_it() {
     assert!(
         third.applied[0]
             .sql
-            .contains("ADD COLUMN trace_context text")
+            .contains("ADD COLUMN finished_at timestamptz")
     );
     let back: i64 = client
         .query_one(
             "SELECT count(*) FROM information_schema.columns \
-             WHERE table_schema = 'public' AND table_name = 'jobs' AND column_name = 'trace_context'",
+             WHERE table_schema = 'public' AND table_name = 'jobs' AND column_name = 'finished_at'",
             &[],
         )
         .await
@@ -116,7 +116,7 @@ async fn the_control_database_converges_and_the_ledger_records_it() {
         .unwrap();
     assert_eq!(last.get::<_, String>(0), "applied");
     assert_eq!(last.get::<_, String>(1), "public.jobs");
-    assert!(last.get::<_, String>(2).contains("trace_context"));
+    assert!(last.get::<_, String>(2).contains("finished_at"));
 
     // ---- phase 4: an extra live column is ahead, tolerated, reported -------
     client
@@ -197,4 +197,190 @@ async fn the_control_database_converges_and_the_ledger_records_it() {
         .batch_execute("ALTER TABLE public.jobs ALTER COLUMN priority TYPE bigint")
         .await
         .unwrap();
+
+    // ---- phase 7: a missing default is added, ledgered, then current --------
+    client
+        .batch_execute("ALTER TABLE public.jobs ALTER COLUMN state DROP DEFAULT")
+        .await
+        .unwrap();
+    let before: i64 = client
+        .query_one("SELECT count(*) FROM public.schema_migrations", &[])
+        .await
+        .unwrap()
+        .get(0);
+    let seventh = reconcile_postgres(&mut client, &catalog, "pg_reconcile-test")
+        .await
+        .unwrap();
+    assert_eq!(seventh.applied.len(), 1, "{:?}", seventh.applied);
+    assert!(
+        seventh.applied[0]
+            .sql
+            .contains("ALTER COLUMN state SET DEFAULT 'queued'"),
+        "{:?}",
+        seventh.applied
+    );
+    let after: i64 = client
+        .query_one("SELECT count(*) FROM public.schema_migrations", &[])
+        .await
+        .unwrap()
+        .get(0);
+    assert_eq!(after, before + 1, "SET DEFAULT is ledgered");
+    let current = reconcile_postgres(&mut client, &catalog, "pg_reconcile-test")
+        .await
+        .unwrap();
+    assert!(current.applied.is_empty(), "{:?}", current.applied);
+
+    // ---- phase 8: a changed default is refused before mutation --------------
+    client
+        .batch_execute("ALTER TABLE public.jobs ALTER COLUMN state SET DEFAULT 'running'")
+        .await
+        .unwrap();
+    let before: i64 = client
+        .query_one("SELECT count(*) FROM public.schema_migrations", &[])
+        .await
+        .unwrap()
+        .get(0);
+    let err = reconcile_postgres(&mut client, &catalog, "pg_reconcile-test")
+        .await
+        .unwrap_err();
+    assert!(matches!(err, ReconcileError::Breaking(_)), "{err}");
+    let after: i64 = client
+        .query_one("SELECT count(*) FROM public.schema_migrations", &[])
+        .await
+        .unwrap()
+        .get(0);
+    assert_eq!(before, after, "a default refusal writes no ledger row");
+    client
+        .batch_execute("ALTER TABLE public.jobs ALTER COLUMN state SET DEFAULT 'queued'")
+        .await
+        .unwrap();
+
+    // ---- phase 9: malformed history fails; a missing trigger is repaired ----
+    client
+        .batch_execute("ALTER TABLE public.webhooks_history DROP COLUMN actor")
+        .await
+        .unwrap();
+    let before: i64 = client
+        .query_one("SELECT count(*) FROM public.schema_migrations", &[])
+        .await
+        .unwrap()
+        .get(0);
+    let err = reconcile_postgres(&mut client, &catalog, "pg_reconcile-test")
+        .await
+        .unwrap_err();
+    assert!(matches!(err, ReconcileError::Breaking(_)), "{err}");
+    let after: i64 = client
+        .query_one("SELECT count(*) FROM public.schema_migrations", &[])
+        .await
+        .unwrap()
+        .get(0);
+    assert_eq!(before, after, "a companion refusal writes no ledger row");
+    client
+        .batch_execute("DROP TABLE public.webhooks_history")
+        .await
+        .unwrap();
+    let repaired = reconcile_postgres(&mut client, &catalog, "pg_reconcile-test")
+        .await
+        .unwrap();
+    assert!(
+        repaired.applied.iter().any(|statement| statement
+            .sql
+            .contains("CREATE TABLE IF NOT EXISTS public.webhooks_history")),
+        "{:?}",
+        repaired.applied
+    );
+
+    client
+        .batch_execute("DROP TRIGGER er_history_webhooks ON public.webhooks")
+        .await
+        .unwrap();
+    let ninth = reconcile_postgres(&mut client, &catalog, "pg_reconcile-test")
+        .await
+        .unwrap();
+    assert!(
+        ninth.applied.iter().any(|statement| statement
+            .sql
+            .contains("CREATE OR REPLACE TRIGGER er_history_webhooks")),
+        "{:?}",
+        ninth.applied
+    );
+    let current = reconcile_postgres(&mut client, &catalog, "pg_reconcile-test")
+        .await
+        .unwrap();
+    assert!(current.applied.is_empty(), "{:?}", current.applied);
+
+    client
+        .batch_execute(
+            "ALTER TABLE public.webhooks_history ALTER COLUMN changed_at SET DEFAULT '1970-01-01'::timestamptz",
+        )
+        .await
+        .unwrap();
+    let err = reconcile_postgres(&mut client, &catalog, "pg_reconcile-test")
+        .await
+        .unwrap_err();
+    assert!(matches!(err, ReconcileError::Breaking(_)), "{err}");
+    client
+        .batch_execute(
+            "ALTER TABLE public.webhooks_history ALTER COLUMN changed_at SET DEFAULT now()",
+        )
+        .await
+        .unwrap();
+
+    // ---- phase 10: reversed order is ahead for named-column statements ------
+    client
+        .batch_execute("ALTER TABLE public.jobs RENAME TO jobs_original")
+        .await
+        .unwrap();
+    client
+        .batch_execute(
+            "CREATE TABLE public.jobs AS SELECT \
+             finished_at, started_at, updated_at, created_at, owner_epoch, clear_number, \
+             image_digest, policy_hash, structural_fingerprint, trace_context, resource_class, \
+             schedule_id, created_by, not_before, error_detail, error_class, max_attempts, \
+             attempt, run_id, idempotency_key, priority, state, params, kind, dataset_id, \
+             org_id, id FROM public.jobs_original",
+        )
+        .await
+        .unwrap();
+    client
+        .batch_execute(
+            "ALTER TABLE public.jobs \
+             ALTER COLUMN id SET NOT NULL, ALTER COLUMN org_id SET NOT NULL, \
+             ALTER COLUMN kind SET NOT NULL, ALTER COLUMN params SET NOT NULL, \
+             ALTER COLUMN state SET NOT NULL, ALTER COLUMN priority SET NOT NULL, \
+             ALTER COLUMN attempt SET NOT NULL, ALTER COLUMN max_attempts SET NOT NULL, \
+             ALTER COLUMN created_at SET NOT NULL, ALTER COLUMN updated_at SET NOT NULL, \
+             ALTER COLUMN params SET DEFAULT '{}'::jsonb, \
+             ALTER COLUMN state SET DEFAULT 'queued', ALTER COLUMN priority SET DEFAULT 0, \
+             ALTER COLUMN attempt SET DEFAULT 0, ALTER COLUMN max_attempts SET DEFAULT 3, \
+             ALTER COLUMN created_at SET DEFAULT now(), ALTER COLUMN updated_at SET DEFAULT now()",
+        )
+        .await
+        .unwrap();
+    let before: i64 = client
+        .query_one("SELECT count(*) FROM public.schema_migrations", &[])
+        .await
+        .unwrap()
+        .get(0);
+    let tenth = reconcile_postgres(&mut client, &catalog, "pg_reconcile-test")
+        .await
+        .unwrap();
+    assert!(tenth.applied.is_empty(), "{:?}", tenth.applied);
+    assert!(
+        tenth
+            .ahead
+            .iter()
+            .any(|diff| diff.message.contains("column order")),
+        "{:?}",
+        tenth.ahead
+    );
+    let after: i64 = client
+        .query_one("SELECT count(*) FROM public.schema_migrations", &[])
+        .await
+        .unwrap()
+        .get(0);
+    assert_eq!(
+        before, after,
+        "named-column order drift writes no migration"
+    );
 }

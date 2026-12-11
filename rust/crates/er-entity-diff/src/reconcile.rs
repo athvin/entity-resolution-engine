@@ -21,8 +21,8 @@ use er_entity_spec::{Catalog, Store};
 use tokio_postgres::Client;
 
 use crate::{
-    DiffItem, Planned, catalog_hash, catalog_without, plan_migration, postgres_relations,
-    read_lake_columns, read_postgres_columns,
+    DiffItem, Planned, catalog_hash, catalog_without, plan_migration, plan_postgres_migration,
+    postgres_relations, read_lake_columns, read_postgres_schema,
 };
 
 /// Why a reconciliation stopped. The Display strings never interpolate their
@@ -141,8 +141,8 @@ pub async fn reconcile_postgres(
         &[],
     )
     .await?;
-    let live = read_postgres_columns(tx.client(), &relations).await?;
-    let plan = plan_migration(catalog, Store::Postgres, &live);
+    let live = read_postgres_schema(tx.client(), &relations).await?;
+    let plan = plan_postgres_migration(catalog, &live);
     if !plan.breaking.is_empty() {
         return Err(ReconcileError::Breaking(plan.breaking));
     }
