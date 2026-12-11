@@ -73,3 +73,24 @@ The smoke check serves only the exported directory with a plain static HTTP
 server. It checks every exported page and its scripts, styles and images, tests
 client navigation, and verifies the app/API routes are absent. It needs no
 backend, database or application secrets. Normal frontend gates still apply.
+
+## Production browser release
+
+The web image compiles a second export with the regular marketing controls and
+canonical metadata. The browser listener uses this artifact for its production
+preview. Ordinary links navigate across the site, including to the workspace
+and sign-in. The pricing, contact and consent controls call the existing Rust
+endpoints on the same origin.
+
+The build checks each exported page against the sitemap and records its inline
+script hashes in `out/workspace/marketing/manifest.json`. Rust uses those hashes
+in each page's Content Security Policy. The page files travel with their release.
+Scripts and styles use release-qualified URLs and live in the shared
+browser-assets archive so both colours can serve an open tab's original chunks.
+
+To build the same package locally from `frontend/`:
+
+```sh
+corepack pnpm build
+node scripts/build-marketing-preview.mjs --production
+```

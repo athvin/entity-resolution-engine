@@ -23,6 +23,8 @@ COPY . .
 ENV ER_WEB_STANDALONE=1 \
     NEXT_TELEMETRY_DISABLED=1
 RUN pnpm build
+# Compile the public pages into the same artifact staged by the browser listener.
+RUN node scripts/build-marketing-preview.mjs --production
 
 # ---- runtime ----
 FROM node:22-bookworm-slim@sha256:c3de60bf2f9dd0ac6370e6117950ff62d6e339527e7472301c9c78a017978392 AS runtime

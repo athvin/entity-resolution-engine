@@ -8,6 +8,7 @@ mod config_versions;
 mod crawl;
 mod dataset_setup;
 mod jobs;
+mod marketing;
 mod public_contact;
 mod public_counts;
 mod results;
@@ -34,10 +35,12 @@ use tower_http::services::{ServeDir, ServeFile};
 use crate::web_session::{self, BrowserIdentity, Refusal, signed_out};
 use crate::{AppState, Principal, pg, pricing};
 
+const BROWSER_CSP: &str = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; frame-src 'none'; frame-ancestors 'none'; object-src 'none'; base-uri 'self'; form-action 'self'";
+
 /// Deployment-specific browser settings. The static build is identical across environments.
 #[derive(Clone)]
 pub struct BrowserConfig {
-    /// Shared release assets, mounted read-only on a serving pod.
+    /// Shared workspace assets, mounted read-only beside the marketing release archive.
     pub asset_dir: Option<PathBuf>,
     /// Canonical web origin used to verify browser writes.
     pub origin: String,
@@ -57,10 +60,10 @@ struct Workspace {
     config: BrowserConfig,
 }
 
-/// Open the generated shell at startup so an incomplete release cannot become ready.
+/// Open and validate the generated browser artifacts before the listener becomes ready.
 ///
 /// # Errors
-/// Returns the filesystem error if the generated index cannot be read.
+/// Returns a filesystem or format error if the shell or a declared package is incomplete.
 pub fn app(state: AppState, dir: &FilePath, config: BrowserConfig) -> std::io::Result<Router> {
     let index = std::fs::read(dir.join("index.html"))?.into();
     let assets = ServeDir::new(
@@ -77,6 +80,7 @@ pub fn app(state: AppState, dir: &FilePath, config: BrowserConfig) -> std::io::R
         .route("/readyz", get(crate::readyz))
         .merge(pricing_routes())
         .merge(crawl::routes(dir, &config.origin))
+        .merge(marketing::routes(dir, config.asset_dir.as_deref())?)
         .route_service(
             "/docs/api",
             ServeFile::new(dir.join("reference/api.html")).precompressed_gzip(),
@@ -155,7 +159,9 @@ async fn pricing_estimate(
 }
 
 async fn browser_headers(request: Request, next: Next) -> Response {
-    let asset = request.uri().path().starts_with("/app-assets/assets/");
+    let path = request.uri().path();
+    let asset =
+        path.starts_with("/app-assets/assets/") || path.starts_with("/app-assets/marketing/");
     let contract = request.uri().path() == "/api/openapi";
     let crawl_metadata = matches!(request.uri().path(), "/robots.txt" | "/sitemap.xml");
     let sign_in =
@@ -192,15 +198,15 @@ async fn browser_headers(request: Request, next: Next) -> Response {
                 "strict-origin-when-cross-origin"
             },
         ),
-        (
-            "content-security-policy",
-            "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; frame-src 'none'; frame-ancestors 'none'; object-src 'none'; base-uri 'self'; form-action 'self'",
-        ),
     ] {
         response
             .headers_mut()
             .insert(name, HeaderValue::from_static(value));
     }
+    response
+        .headers_mut()
+        .entry(header::CONTENT_SECURITY_POLICY)
+        .or_insert(HeaderValue::from_static(BROWSER_CSP));
     response
 }
 

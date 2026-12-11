@@ -46,6 +46,23 @@ workspace_assets() {
             fi
         ' sh "$2"
 }
+marketing_checksums() {
+    kubectl -n "$CI_NAMESPACE" exec "deployment/web-api-$1" -c er-server -- \
+        sh -ec '
+            if [ "$1" = optional ] && [ ! -e /workspace/marketing/manifest.json ]; then exit 0; fi
+            cd /workspace/marketing
+            test -s manifest.json
+            if [ "$1" = required ]; then
+                find pages -type f -name "*.html" -exec sha256sum {} +
+            fi
+            # Sample one archived chunk in each release in addition to verifying every document.
+            file=$(find assets -type f -name "*.js" | sort | head -n 1)
+            test -n "$file"
+            sha256sum "$file"
+        ' sh "$2"
+}
+target_marketing="$(marketing_checksums "$TARGET" required)"
+live_marketing=""
 target_assets="$(workspace_assets "$TARGET" required)"
 target_reference="$(kubectl -n "$CI_NAMESPACE" exec "deployment/web-api-$TARGET" -c er-server -- \
     sh -ec '
@@ -62,6 +79,7 @@ target_reference="$(kubectl -n "$CI_NAMESPACE" exec "deployment/web-api-$TARGET"
 live_assets=""
 if [[ "${LIVE_BROWSER:-false}" == true ]]; then
     live_assets="$(workspace_assets "${LIVE:?live colour is required}" optional)"
+    live_marketing="$(marketing_checksums "$LIVE" optional)"
 fi
 
 kubectl -n "$CI_NAMESPACE" run "smoke-${GITHUB_RUN_ID:-local}" --rm -i --restart=Never \
@@ -105,6 +123,36 @@ kubectl -n "$CI_NAMESPACE" run "smoke-${GITHUB_RUN_ID:-local}" --rm -i --restart
 	    echo "$digest  /tmp/reference" | sha256sum -c -
 	    echo "er-browser-preview served the original bytes of $path"
 	  done
+	  check_marketing() {
+	    service=$1
+	    printf "%s\n" "$2" | while IFS= read -r checksum; do
+	      name=${checksum#*  }
+	      digest=${checksum%% *}
+	      case "$name" in
+	        pages/index.html) path=/ ;;
+	        pages/*.html) path=/${name#pages/}; path=${path%.html} ;;
+	        assets/*/_next/static/*.js) path=/app-assets/marketing/${name#assets/} ;;
+	        *) exit 1 ;;
+	      esac
+	      curl -fsS --compressed --max-time 15 -D /tmp/marketing-headers \
+	        -o /tmp/marketing "http://$service:8002$path"
+	      echo "$digest  /tmp/marketing" | sha256sum -c -
+	      case "$name" in
+	        pages/*)
+	          grep -iE "^cache-control: no-store[[:space:]]*$" /tmp/marketing-headers >/dev/null
+	          grep -iE "^content-security-policy: .*script-src .*sha256-" /tmp/marketing-headers >/dev/null ;;
+	        assets/*)
+	          grep -iE "^cache-control: public, max-age=31536000, immutable[[:space:]]*$" /tmp/marketing-headers >/dev/null ;;
+	      esac
+	      echo "$service served the original marketing bytes of $path"
+	    done
+	  }
+	  check_marketing er-browser-preview "$4"
+	  if [ -n "$5" ]; then
+	    check_marketing er-browser-preview "$5"
+	    target_chunk=$(printf "%s\n" "$4" | sed -n "/  assets\//p")
+	    check_marketing er-browser "$target_chunk"
+	  fi
 	  code=$(curl -sS -o /dev/null -w "%{http_code}" --max-time 10 http://er-browser-preview:8002/readyz)
 	  echo "er-browser-preview /readyz -> $code"
 	  [ "$code" = "200" ] || exit 1
@@ -231,5 +279,5 @@ kubectl -n "$CI_NAMESPACE" run "smoke-${GITHUB_RUN_ID:-local}" --rm -i --restart
 	    -H "Content-Type: application/json" --data "{}" http://er-web-preview:3000/api/auth/login)
 	  echo "er-web-preview /api/auth/login (empty credentials) -> $code"
 	  [ "$code" = "422" ] || exit 1
-	' sh "$target_assets" "$live_assets" "$target_reference"
+	' sh "$target_assets" "$live_assets" "$target_reference" "$target_marketing" "$live_marketing"
 echo "the $TARGET colour serves through its own Services"
