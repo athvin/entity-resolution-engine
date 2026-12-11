@@ -33251,6 +33251,66 @@
       "returns": []
     },
     {
+      "path": "entities/erweb/audit/read/operator_recent.sql",
+      "entity": "audit",
+      "operation": "read",
+      "store": "public",
+      "sql": "SELECT id, at, user_id, acting_org, acting_role, impersonating, action, detail, trace_id, session_id\nFROM erweb.audit\nORDER BY at DESC, id DESC\nLIMIT 100\n",
+      "params": [],
+      "returns": [
+        {
+          "name": "id",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "at",
+          "type": "timestamp",
+          "nullable": false
+        },
+        {
+          "name": "user_id",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "acting_org",
+          "type": "varchar",
+          "nullable": true
+        },
+        {
+          "name": "acting_role",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "impersonating",
+          "type": "boolean",
+          "nullable": false
+        },
+        {
+          "name": "action",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "detail",
+          "type": "json",
+          "nullable": false
+        },
+        {
+          "name": "trace_id",
+          "type": "varchar",
+          "nullable": true
+        },
+        {
+          "name": "session_id",
+          "type": "varchar",
+          "nullable": true
+        }
+      ]
+    },
+    {
       "path": "entities/erweb/identities/create/link.sql",
       "entity": "identities",
       "operation": "create",
@@ -33742,6 +33802,26 @@
       ]
     },
     {
+      "path": "entities/erweb/org_credentials/read/operator_counts.sql",
+      "entity": "org_credentials",
+      "operation": "read",
+      "store": "public",
+      "sql": "SELECT org, COUNT(*) AS credential_count\nFROM erweb.org_credentials\nGROUP BY org\n",
+      "params": [],
+      "returns": [
+        {
+          "name": "org",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "credential_count",
+          "type": "bigint",
+          "nullable": true
+        }
+      ]
+    },
+    {
       "path": "entities/erweb/org_credentials/read/roles.sql",
       "entity": "org_credentials",
       "operation": "read",
@@ -33960,6 +34040,36 @@
       "returns": []
     },
     {
+      "path": "entities/erweb/orgs_registry/create/staff_registered.sql",
+      "entity": "orgs_registry",
+      "operation": "create",
+      "store": "public",
+      "sql": "INSERT INTO erweb.orgs_registry (org, display_name, provisioned_by_user, provision_job_id)\nVALUES ($1, $2, $3, $4)\nON CONFLICT (org) DO UPDATE SET provision_job_id = EXCLUDED.provision_job_id\nWHERE EXCLUDED.provision_job_id IS NOT NULL\n  AND orgs_registry.provision_job_id IS DISTINCT FROM EXCLUDED.provision_job_id\n",
+      "params": [
+        {
+          "name": "org",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "display_name",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "user",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "job",
+          "type": "varchar",
+          "nullable": true
+        }
+      ],
+      "returns": []
+    },
+    {
       "path": "entities/erweb/orgs_registry/read/by_slug.sql",
       "entity": "orgs_registry",
       "operation": "read",
@@ -34080,6 +34190,47 @@
           "name": "founded_entity_type",
           "type": "varchar",
           "nullable": true
+        }
+      ]
+    },
+    {
+      "path": "entities/erweb/orgs_registry/read/operator_display_name.sql",
+      "entity": "orgs_registry",
+      "operation": "read",
+      "store": "public",
+      "sql": "SELECT display_name FROM erweb.orgs_registry WHERE org = $1\n",
+      "params": [
+        {
+          "name": "org",
+          "type": "varchar",
+          "nullable": false
+        }
+      ],
+      "returns": [
+        {
+          "name": "display_name",
+          "type": "varchar",
+          "nullable": false
+        }
+      ]
+    },
+    {
+      "path": "entities/erweb/orgs_registry/read/operator_states.sql",
+      "entity": "orgs_registry",
+      "operation": "read",
+      "store": "public",
+      "sql": "SELECT org, display_name\nFROM erweb.orgs_registry\n",
+      "params": [],
+      "returns": [
+        {
+          "name": "org",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "display_name",
+          "type": "varchar",
+          "nullable": false
         }
       ]
     },
