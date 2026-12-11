@@ -15,6 +15,7 @@ columns:
   - name: registered_at
     type: timestamp
     nullable: false
+    default: now()
     description: "Instant when the workspace was registered."
   - name: display_name
     type: varchar

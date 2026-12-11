@@ -1,0 +1,16 @@
+kind: statement
+operation: read
+mode: full
+description: "Return the latest browser audit entries in the staff console's stable order."
+params: []
+returns:
+  - { name: id, type: varchar, nullable: false }
+  - { name: at, type: timestamp, nullable: false }
+  - { name: user_id, type: varchar, nullable: false }
+  - { name: acting_org, type: varchar, nullable: true }
+  - { name: acting_role, type: varchar, nullable: false }
+  - { name: impersonating, type: boolean, nullable: false }
+  - { name: action, type: varchar, nullable: false }
+  - { name: detail, type: json, nullable: false }
+  - { name: trace_id, type: varchar, nullable: true }
+  - { name: session_id, type: varchar, nullable: true }

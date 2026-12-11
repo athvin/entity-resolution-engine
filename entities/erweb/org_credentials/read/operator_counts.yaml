@@ -1,0 +1,8 @@
+kind: statement
+operation: read
+mode: full
+description: "Count stored service credentials by workspace without reading their secrets."
+params: []
+returns:
+  - { name: org, type: varchar, nullable: false }
+  - { name: credential_count, type: bigint, nullable: true }

@@ -203,7 +203,7 @@ impl WorkspaceSetup<'_> {
         })
     }
 
-    async fn stage(&self, org_id: &str, starter: &Starter) -> Result<(), Refusal> {
+    async fn stage(&self, org_id: &str, starter: &Starter) -> Result<i64, Refusal> {
         let config = crate::stage_starter_version(self.tx, self.org, org_id, starter, &self.actor)
             .await
             .map_err(|error| match error {
@@ -221,7 +221,7 @@ impl WorkspaceSetup<'_> {
             )
             .await?;
         }
-        Ok(())
+        Ok(config.version)
     }
 
     async fn finish(
@@ -232,28 +232,7 @@ impl WorkspaceSetup<'_> {
         entity_type: EntityType,
         already_active: bool,
     ) -> Result<(), Refusal> {
-        let stored = org_credentials::read::roles(self.tx, self.org).await?;
-        let vault = self.app.web_vault.as_ref().ok_or_else(unavailable)?;
-        for role in ["viewer", "steward", "admin"] {
-            if stored.iter().any(|key| key.role == role) {
-                continue;
-            }
-            let (key_id, key) = pg::issue_key(self.tx, org_id, role).await?;
-            let (ciphertext, nonce) = vault
-                .seal_service_key(self.org, role, key)
-                .ok_or_else(unavailable)?;
-            org_credentials::create::sealed(self.tx, self.org, role, &key_id, &ciphertext, &nonce)
-                .await?;
-            pg::audit(
-                self.tx,
-                &self.actor,
-                Some(self.org),
-                None,
-                "key.issue",
-                &json!({ "key_id": key_id, "role": role }),
-            )
-            .await?;
-        }
+        ensure_service_keys(self.app, self.tx, org_id, self.org, &self.actor).await?;
         org_members::create::founder_admin(self.tx, user, self.org, email).await?;
         user_onboarding::create::founder(self.tx, user, self.org).await?;
         er_entities::org::update::set_record_allowance(
@@ -295,6 +274,152 @@ impl WorkspaceSetup<'_> {
         .await?;
         Ok(())
     }
+}
+
+#[derive(serde::Serialize)]
+pub(super) struct StaffProvisioned {
+    name: String,
+    tenant: String,
+    state: String,
+    config_version: Option<i64>,
+    pub(super) job_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    admin_key: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    admin_key_id: Option<String>,
+}
+
+pub(super) async fn staff_provision(
+    app: &AppState,
+    tx: &Transaction<'_>,
+    org: &str,
+    display_name: &str,
+    user_id: &str,
+    actor: String,
+    traceparent: Option<String>,
+) -> Result<(StaffProvisioned, bool), Refusal> {
+    let setup = WorkspaceSetup {
+        app,
+        tx,
+        org,
+        actor,
+        traceparent,
+    };
+    let entity_type = EntityType::Person;
+    let plan = setup.profile()?.plan_as(org, entity_type);
+    let starter = setup.starter(entity_type)?;
+    let inserted = setup.reserve(&plan).await?.is_some();
+    let row = er_entities::org::read::by_name(tx, org)
+        .await?
+        .into_iter()
+        .next()
+        .ok_or_else(unavailable)?;
+    let dataset = er_entities::dataset::read::by_org_and_name(tx, &row.id, "default")
+        .await?
+        .into_iter()
+        .next();
+    if let Some(dataset) = dataset.as_ref()
+        && dataset.entity_type != "person"
+    {
+        return Err(conflict("this workspace has an account dataset"));
+    }
+    let previous = crate::latest_provision_job(tx, &row.id)
+        .await?
+        .map(|job| job.id);
+    let (job_id, config_version) = match row.state.as_str() {
+        "active" => (
+            previous.clone(),
+            dataset
+                .and_then(|dataset| dataset.active_config_version)
+                .or(row.active_config_version),
+        ),
+        "provisioning" => {
+            let version = setup.stage(&row.id, &starter).await?;
+            let job = crate::queue_provision(
+                tx,
+                &row.id,
+                org,
+                pg::Provenance {
+                    created_by: Some(&setup.actor),
+                    trace_context: setup.traceparent.as_deref(),
+                },
+            )
+            .await?;
+            (Some(job.id), Some(version))
+        }
+        state => {
+            return Err(conflict(&format!(
+                "org '{org}' is {state}; it cannot be provisioned again"
+            )));
+        }
+    };
+    let issued = ensure_service_keys(app, tx, &row.id, org, &setup.actor).await?;
+    let registered =
+        orgs_registry::create::staff_registered(tx, org, display_name, user_id, job_id.as_deref())
+            .await?;
+    let (admin_key_id, admin_key) = if row.state == "provisioning" && previous.is_none() {
+        let (id, key) = pg::issue_key(tx, &row.id, "admin").await?;
+        (Some(id), Some(key))
+    } else {
+        (None, None)
+    };
+    let changed = inserted || issued || registered > 0 || previous != job_id;
+    if changed {
+        pg::audit(
+            tx,
+            &setup.actor,
+            Some(org),
+            None,
+            "org.provision",
+            &json!({ "job_id": job_id, "entity_type": "person" }),
+        )
+        .await?;
+    }
+    Ok((
+        StaffProvisioned {
+            name: org.to_owned(),
+            tenant: plan.tenant,
+            config_version,
+            state: row.state,
+            job_id,
+            admin_key,
+            admin_key_id,
+        },
+        changed,
+    ))
+}
+
+pub(super) async fn ensure_service_keys(
+    app: &AppState,
+    tx: &Transaction<'_>,
+    org_id: &str,
+    org: &str,
+    actor: &str,
+) -> Result<bool, Refusal> {
+    let stored = org_credentials::read::roles(tx, org).await?;
+    let vault = app.web_vault.as_ref().ok_or_else(unavailable)?;
+    let mut issued = false;
+    for role in ["viewer", "steward", "admin"] {
+        if stored.iter().any(|key| key.role == role) {
+            continue;
+        }
+        let (key_id, key) = pg::issue_key(tx, org_id, role).await?;
+        let (ciphertext, nonce) = vault
+            .seal_service_key(org, role, key)
+            .ok_or_else(unavailable)?;
+        org_credentials::create::sealed(tx, org, role, &key_id, &ciphertext, &nonce).await?;
+        pg::audit(
+            tx,
+            actor,
+            Some(org),
+            None,
+            "key.issue",
+            &json!({ "key_id": key_id, "role": role }),
+        )
+        .await?;
+        issued = true;
+    }
+    Ok(issued)
 }
 
 fn trace_id(traceparent: Option<&str>) -> Option<&str> {

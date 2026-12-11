@@ -7,6 +7,7 @@ mod public_counts;
 mod segment_export;
 mod sign_in;
 mod sources;
+mod staff;
 
 use std::path::{Path as FilePath, PathBuf};
 
@@ -94,6 +95,7 @@ pub fn app(state: AppState, dir: &FilePath, config: BrowserConfig) -> std::io::R
         .route("/{org}/{ds}/sources/new", get(source_page))
         .merge(sign_in::routes(dir))
         .merge(segment_export::routes())
+        .merge(staff::routes())
         .route("/app-api/auth/session", get(session))
         .route("/app-api/auth/logout", post(logout))
         .route("/app-api/orgs/{org}/browser-context", get(context))

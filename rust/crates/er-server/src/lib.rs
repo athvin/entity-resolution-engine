@@ -1122,6 +1122,18 @@ struct OrgItem {
     created_at: String,
 }
 
+impl From<pg::OrgSummary> for OrgItem {
+    fn from(org: pg::OrgSummary) -> Self {
+        Self {
+            id: org.id,
+            name: org.name,
+            state: org.state,
+            active_config_version: org.active_config_version,
+            created_at: org.created_at,
+        }
+    }
+}
+
 /// An org's detail: the body of `GET /v1/orgs/{org}`.
 #[derive(Serialize, utoipa::ToSchema)]
 struct OrgView {
@@ -1131,6 +1143,19 @@ struct OrgView {
     active_config_version: Option<i64>,
     drop_root: Option<String>,
     resources: OrgResources,
+}
+
+impl From<pg::OrgDetail> for OrgView {
+    fn from(org: pg::OrgDetail) -> Self {
+        Self {
+            resources: resources_of(&org.env),
+            id: org.id,
+            name: org.name,
+            state: org.state,
+            active_config_version: org.active_config_version,
+            drop_root: org.drop_root,
+        }
+    }
 }
 
 /// The DuckDB knobs an org's env sets, each `null` when unset.
@@ -1913,18 +1938,7 @@ async fn list_orgs(principal: Principal, State(state): State<AppState>) -> impl 
         Err(r) => return *r,
     };
     match pg::list_orgs(&client).await {
-        Ok(orgs) => Json::<Vec<OrgItem>>(
-            orgs.into_iter()
-                .map(|o| OrgItem {
-                    id: o.id,
-                    name: o.name,
-                    state: o.state,
-                    active_config_version: o.active_config_version,
-                    created_at: o.created_at,
-                })
-                .collect(),
-        )
-        .into_response(),
+        Ok(orgs) => Json(orgs.into_iter().map(OrgItem::from).collect::<Vec<_>>()).into_response(),
         Err(e) => pg_err(e),
     }
 }
@@ -1974,15 +1988,7 @@ async fn get_org(
         Err(r) => return *r,
     };
     match pg::get_org(&client, &org).await {
-        Ok(Some(o)) => Json(OrgView {
-            resources: resources_of(&o.env),
-            id: o.id,
-            name: o.name,
-            state: o.state,
-            active_config_version: o.active_config_version,
-            drop_root: o.drop_root,
-        })
-        .into_response(),
+        Ok(Some(o)) => Json(OrgView::from(o)).into_response(),
         Ok(None) => (
             StatusCode::NOT_FOUND,
             Json(json!({ "detail": format!("no org '{org}'") })),
@@ -1990,6 +1996,34 @@ async fn get_org(
             .into_response(),
         Err(e) => pg_err(e),
     }
+}
+
+enum OrgTransition {
+    Missing,
+    Changed,
+    Conflict,
+}
+
+async fn apply_org_transition(
+    client: &impl tokio_postgres::GenericClient,
+    actor: &str,
+    org: &str,
+    new_state: &str,
+    expected: &str,
+) -> Result<OrgTransition, tokio_postgres::Error> {
+    if !pg::org_exists(client, org).await? {
+        return Ok(OrgTransition::Missing);
+    }
+    if !pg::set_org_state(client, org, new_state, expected).await? {
+        return Ok(OrgTransition::Conflict);
+    }
+    let action = if new_state == "suspended" {
+        "org.suspend"
+    } else {
+        "org.resume"
+    };
+    pg::audit(client, actor, Some(org), None, action, &json!({})).await?;
+    Ok(OrgTransition::Changed)
 }
 
 /// Transition an org's lifecycle state under an operator guard (the shared body
@@ -2012,51 +2046,37 @@ async fn transition_org(
         )
             .into_response();
     };
-    let client = match connect_pg(dsn).await {
+    let mut client = match connect_pg(dsn).await {
         Ok(c) => c,
         Err(r) => return *r,
     };
-    match pg::org_exists(&client, org).await {
-        Ok(false) => {
-            return (
-                StatusCode::NOT_FOUND,
-                Json(json!({ "detail": format!("no org '{org}'") })),
-            )
-                .into_response();
-        }
-        Err(e) => return pg_err(e),
-        Ok(true) => {}
-    }
-    // History images record the acting principal (er.actor).
     let _ = pg::set_actor(&client, &principal.actor).await;
-    match pg::set_org_state(&client, org, new_state, expected).await {
-        Ok(true) => {
-            let action = if new_state == "suspended" {
-                "org.suspend"
-            } else {
-                "org.resume"
-            };
-            let _ = pg::audit(
-                &client,
-                &principal.actor,
-                Some(org),
-                None,
-                action,
-                &json!({}),
-            )
-            .await;
+    let tx = match client.transaction().await {
+        Ok(tx) => tx,
+        Err(error) => return pg_err(error),
+    };
+    match apply_org_transition(&tx, &principal.actor, org, new_state, expected).await {
+        Ok(OrgTransition::Missing) => (
+            StatusCode::NOT_FOUND,
+            Json(json!({ "detail": format!("no org '{org}'") })),
+        )
+            .into_response(),
+        Err(e) => pg_err(e),
+        Ok(OrgTransition::Changed) => {
+            if let Err(error) = tx.commit().await {
+                return pg_err(error);
+            }
             (
                 StatusCode::OK,
                 Json(json!({ "name": org, "state": new_state })),
             )
                 .into_response()
         }
-        Ok(false) => (
+        Ok(OrgTransition::Conflict) => (
             StatusCode::CONFLICT,
             Json(json!({ "detail": not_in_expected })),
         )
             .into_response(),
-        Err(e) => pg_err(e),
     }
 }
 
@@ -7619,6 +7639,30 @@ struct JobsGlobalQuery {
     state: Option<String>,
 }
 
+impl JobsGlobalQuery {
+    fn invalid_state(&self) -> Option<String> {
+        self.state
+            .as_ref()
+            .filter(|state| !JOB_STATES.contains(&state.as_str()))
+            .map(|state| format!("unknown state '{state}'"))
+    }
+}
+
+async fn select_operator_jobs(
+    client: &tokio_postgres::Client,
+    params: &JobsGlobalQuery,
+) -> Result<Vec<Job>, tokio_postgres::Error> {
+    let org_id = match params.org.as_deref() {
+        Some(name) => match pg::org_id_by_name(client, name).await? {
+            Some(id) => Some(id),
+            None => return Ok(Vec::new()),
+        },
+        None => None,
+    };
+    let limit = read::parse_limit(params.limit.as_deref());
+    pg::list_jobs_all(client, org_id.as_deref(), params.state.as_deref(), limit).await
+}
+
 /// Operator: the cross-org queue view (`GET /v1/jobs`), optional `org`/`state`
 /// filters, newest first. A bare array.
 async fn jobs_global(
@@ -7629,13 +7673,8 @@ async fn jobs_global(
     if let Err(e) = operator_only(&principal) {
         return e.into_response();
     }
-    if let Some(s) = params.state.as_ref()
-        && !JOB_STATES.contains(&s.as_str())
-    {
-        return detail_err(
-            StatusCode::UNPROCESSABLE_ENTITY,
-            format!("unknown state '{s}'"),
-        );
+    if let Some(detail) = params.invalid_state() {
+        return detail_err(StatusCode::UNPROCESSABLE_ENTITY, detail);
     }
     let Some(dsn) = &state.dsn else {
         return detail_err(StatusCode::NOT_IMPLEMENTED, "job console requires Postgres");
@@ -7644,25 +7683,7 @@ async fn jobs_global(
         Ok(c) => c,
         Err(r) => return *r,
     };
-    let limit = read::parse_limit(params.limit.as_deref());
-    // The ?org= filter is the org NAME (the console's handle); resolve it to the
-    // id child rows carry. An unknown name filters to nothing, like before.
-    let org_filter = match params.org.as_ref() {
-        Some(name) => match pg::get_org(&client, name).await {
-            Ok(Some(o)) => Some(o.id),
-            Ok(None) => Some(String::from("\u{0}no-such-org")),
-            Err(e) => return pg_err(e),
-        },
-        None => None,
-    };
-    match pg::list_jobs_all(
-        &client,
-        org_filter.as_deref(),
-        params.state.as_deref(),
-        limit,
-    )
-    .await
-    {
+    match select_operator_jobs(&client, &params).await {
         Ok(jobs) => Json::<Vec<er_entities::job::JobWire>>(
             jobs.iter().map(er_entities::job::JobWire::from).collect(),
         )
@@ -7836,6 +7857,44 @@ struct ResourcesIn {
     duckdb_memory_limit: Option<String>,
 }
 
+impl ResourcesIn {
+    fn patch(&self) -> Value {
+        let mut updates = serde_json::Map::new();
+        if let Some(threads) = self.duckdb_threads {
+            updates.insert("ER_DUCKDB_THREADS".to_string(), json!(threads.to_string()));
+        }
+        if let Some(memory) = self
+            .duckdb_memory_limit
+            .as_ref()
+            .filter(|value| !value.is_empty())
+        {
+            updates.insert("ER_DUCKDB_MEMORY_LIMIT".to_string(), json!(memory));
+        }
+        Value::Object(updates)
+    }
+}
+
+async fn apply_org_resources(
+    client: &impl tokio_postgres::GenericClient,
+    org: &str,
+    patch: &Value,
+) -> Result<Option<OrgResources>, pg::EnvWriteError> {
+    let Some(row) = er_entities::org::read::by_name(client, org)
+        .await?
+        .into_iter()
+        .next()
+    else {
+        return Ok(None);
+    };
+    pg::merge_org_env(client, org, patch).await?;
+    // Runs use their dataset's environment. Apply both settings in one transaction.
+    pg::merge_dataset_envs(client, &row.id, patch).await?;
+    Ok(er_entities::org::read::by_name(client, org)
+        .await?
+        .first()
+        .map(|row| OrgResources::of(&row.env)))
+}
+
 /// Operator: set an org's DuckDB parallelism knobs
 /// (`PATCH /v1/orgs/{org}/resources`), merged into its `env`. 422 if neither
 /// field is given; returns the resulting `resources` view.
@@ -7848,14 +7907,8 @@ async fn update_resources(
     if let Err(e) = operator_only(&principal) {
         return e.into_response();
     }
-    let mut updates = serde_json::Map::new();
-    if let Some(threads) = body.duckdb_threads {
-        updates.insert("ER_DUCKDB_THREADS".to_string(), json!(threads.to_string()));
-    }
-    if let Some(mem) = body.duckdb_memory_limit.filter(|s| !s.is_empty()) {
-        updates.insert("ER_DUCKDB_MEMORY_LIMIT".to_string(), json!(mem));
-    }
-    if updates.is_empty() {
+    let patch = body.patch();
+    if patch.as_object().is_none_or(serde_json::Map::is_empty) {
         return detail_err(
             StatusCode::UNPROCESSABLE_ENTITY,
             "provide duckdb_threads and/or duckdb_memory_limit",
@@ -7867,27 +7920,21 @@ async fn update_resources(
             "org registry requires Postgres",
         );
     };
-    let client = match connect_pg(dsn).await {
+    let mut client = match connect_pg(dsn).await {
         Ok(c) => c,
         Err(r) => return *r,
     };
-    let org_row = match org_or_404(&client, &org).await {
-        Ok(row) => row,
-        Err(r) => return *r,
+    let tx = match client.transaction().await {
+        Ok(tx) => tx,
+        Err(error) => return pg_err(error),
     };
-    let patch = Value::Object(updates);
-    if let Err(e) = pg::merge_org_env(&client, &org, &patch).await {
-        return env_write_err(e);
-    }
-    // Resource knobs are org-wide and runs read the DATASET env: fan the patch
-    // out to every dataset, exactly as the lexicon path does.
-    if let Err(e) = pg::merge_dataset_envs(&client, &org_row.id, &patch).await {
-        return env_write_err(e);
-    }
-    match pg::get_org(&client, &org).await {
-        Ok(Some(o)) => Json(OrgResources::of(&o.env)).into_response(),
+    match apply_org_resources(&tx, &org, &patch).await {
+        Ok(Some(resources)) => match tx.commit().await {
+            Ok(()) => Json(resources).into_response(),
+            Err(error) => pg_err(error),
+        },
         Ok(None) => detail_err(StatusCode::NOT_FOUND, format!("no org '{org}'")),
-        Err(e) => pg_err(e),
+        Err(error) => env_write_err(error),
     }
 }
 
