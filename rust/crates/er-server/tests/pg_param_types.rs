@@ -89,6 +89,7 @@ async fn every_control_plane_statement_binds_and_returns_its_declared_types() {
     };
     let mut client = pg::connect(db.dsn()).await.unwrap();
     pg::ensure_schema(&mut client).await.unwrap();
+    common::migrate_web_schema(&client).await;
 
     let statements = declared_statements();
     assert!(
