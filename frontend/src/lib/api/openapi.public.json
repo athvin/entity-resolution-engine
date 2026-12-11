@@ -11179,10 +11179,10 @@
                 "schema": {
                   "anyOf": [
                     {
-                      "$ref": "#/components/schemas/StagedRecords"
+                      "$ref": "#/components/schemas/StagedRecordsApplied"
                     },
                     {
-                      "$ref": "#/components/schemas/StagedRecordsApplied"
+                      "$ref": "#/components/schemas/StagedRecords"
                     }
                   ]
                 }
@@ -11445,10 +11445,10 @@
                 "schema": {
                   "anyOf": [
                     {
-                      "$ref": "#/components/schemas/StagedRecords"
+                      "$ref": "#/components/schemas/StagedRecordsApplied"
                     },
                     {
-                      "$ref": "#/components/schemas/StagedRecordsApplied"
+                      "$ref": "#/components/schemas/StagedRecords"
                     }
                   ]
                 }
@@ -11565,10 +11565,10 @@
                 "schema": {
                   "anyOf": [
                     {
-                      "$ref": "#/components/schemas/StagedRecords"
+                      "$ref": "#/components/schemas/StagedRecordsApplied"
                     },
                     {
-                      "$ref": "#/components/schemas/StagedRecordsApplied"
+                      "$ref": "#/components/schemas/StagedRecords"
                     }
                   ]
                 }
@@ -11685,10 +11685,10 @@
                 "schema": {
                   "anyOf": [
                     {
-                      "$ref": "#/components/schemas/StagedRecords"
+                      "$ref": "#/components/schemas/StagedRecordsApplied"
                     },
                     {
-                      "$ref": "#/components/schemas/StagedRecordsApplied"
+                      "$ref": "#/components/schemas/StagedRecords"
                     }
                   ]
                 }
@@ -11795,10 +11795,10 @@
                 "schema": {
                   "anyOf": [
                     {
-                      "$ref": "#/components/schemas/UnmatchStaged"
+                      "$ref": "#/components/schemas/UnmatchApplied"
                     },
                     {
-                      "$ref": "#/components/schemas/UnmatchApplied"
+                      "$ref": "#/components/schemas/UnmatchStaged"
                     }
                   ]
                 }
@@ -11918,10 +11918,10 @@
                 "schema": {
                   "anyOf": [
                     {
-                      "$ref": "#/components/schemas/StagedRecords"
+                      "$ref": "#/components/schemas/StagedRecordsApplied"
                     },
                     {
-                      "$ref": "#/components/schemas/StagedRecordsApplied"
+                      "$ref": "#/components/schemas/StagedRecords"
                     }
                   ]
                 }
@@ -12038,10 +12038,10 @@
                 "schema": {
                   "anyOf": [
                     {
-                      "$ref": "#/components/schemas/StagedRecords"
+                      "$ref": "#/components/schemas/StagedRecordsApplied"
                     },
                     {
-                      "$ref": "#/components/schemas/StagedRecordsApplied"
+                      "$ref": "#/components/schemas/StagedRecords"
                     }
                   ]
                 }
@@ -12168,10 +12168,10 @@
                 "schema": {
                   "anyOf": [
                     {
-                      "$ref": "#/components/schemas/StagedRecords"
+                      "$ref": "#/components/schemas/StagedRecordsApplied"
                     },
                     {
-                      "$ref": "#/components/schemas/StagedRecordsApplied"
+                      "$ref": "#/components/schemas/StagedRecords"
                     }
                   ]
                 }
@@ -12298,10 +12298,10 @@
                 "schema": {
                   "anyOf": [
                     {
-                      "$ref": "#/components/schemas/StagedRecords"
+                      "$ref": "#/components/schemas/StagedRecordsApplied"
                     },
                     {
-                      "$ref": "#/components/schemas/StagedRecordsApplied"
+                      "$ref": "#/components/schemas/StagedRecords"
                     }
                   ]
                 }
@@ -26060,6 +26060,13 @@
           },
           "representative": {
             "type": "string"
+          },
+          "version": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Binds confirmation to the reviewed lake snapshot and member selection."
           }
         }
       },
