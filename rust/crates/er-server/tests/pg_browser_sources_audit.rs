@@ -104,7 +104,7 @@ async fn successful_staff_source_actions_keep_their_verified_session_audit() {
         client
             .execute(
                 "INSERT INTO erweb.sessions (id,user_id,token_hash,expires_at,impersonating_org,impersonated_role,impersonation_expires_at)
-                 VALUES ($1,'staff',$2,now()+interval '1 hour','acme',$1,now()+interval '30 minutes')",
+                 VALUES ($1,'staff',$2,now()+interval '1 hour','acme',$1::text::erweb.org_role,now()+interval '30 minutes')",
                 &[&role, &pg::hash_secret(role)],
             )
             .await
