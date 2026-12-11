@@ -40,11 +40,7 @@ where
         "applying" | "applied" | "failed" | "skipped_stale" | "applied_externally" => Ok(value),
         _ => Err(::serde::de::Error::custom(concat!(
             "expected one of: ",
-            "applying",
-            "applied",
-            "failed",
-            "skipped_stale",
-            "applied_externally"
+            "applying, applied, failed, skipped_stale, applied_externally"
         ))),
     }
 }

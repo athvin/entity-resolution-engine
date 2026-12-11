@@ -605,6 +605,12 @@ mod tests {
         assert!(typescript.contains("entity_type: DatasetEntityType;"));
         assert!(typescript.contains("export function parseDataset(value: unknown): Dataset"));
         assert!(!typescript.contains("as Dataset"));
+
+        let org = catalog.by_name("org").expect("org entity");
+        let rust = emit_rust_module(org).expect("Rust emits");
+        assert!(rust.contains(
+            "SchemaType::Array(vec![::utoipa::openapi::schema::Type::String, ::utoipa::openapi::schema::Type::Null])"
+        ));
     }
 
     #[test]

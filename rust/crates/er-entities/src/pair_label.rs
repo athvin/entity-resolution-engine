@@ -101,8 +101,7 @@ where
         "match" | "no_match" => Ok(value),
         _ => Err(::serde::de::Error::custom(concat!(
             "expected one of: ",
-            "match",
-            "no_match"
+            "match, no_match"
         ))),
     }
 }
@@ -126,9 +125,7 @@ where
         "human" | "reviewer" | "llm" => Ok(value),
         _ => Err(::serde::de::Error::custom(concat!(
             "expected one of: ",
-            "human",
-            "reviewer",
-            "llm"
+            "human, reviewer, llm"
         ))),
     }
 }

@@ -1445,7 +1445,14 @@ mod tests {
                 .iter()
                 .map(|c| {
                     let value = match c.col_type {
-                        ColumnType::Varchar => serde_json::json!(format!("sentinel-{}", c.name)),
+                        ColumnType::Varchar => c
+                            .accepted_values
+                            .as_ref()
+                            .and_then(|values| values.first())
+                            .map_or_else(
+                                || serde_json::json!(format!("sentinel-{}", c.name)),
+                                |value| serde_json::json!(value),
+                            ),
                         ColumnType::Json | ColumnType::ListVarchar => {
                             serde_json::json!(["sentinel"])
                         }

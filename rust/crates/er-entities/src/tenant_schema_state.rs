@@ -36,10 +36,7 @@ where
         "current" | "migrated" | "breaking" | "error" => Ok(value),
         _ => Err(::serde::de::Error::custom(concat!(
             "expected one of: ",
-            "current",
-            "migrated",
-            "breaking",
-            "error"
+            "current, migrated, breaking, error"
         ))),
     }
 }

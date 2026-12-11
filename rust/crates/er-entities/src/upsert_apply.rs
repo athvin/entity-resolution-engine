@@ -45,11 +45,7 @@ where
         "applying" | "created" | "updated" | "failed" | "skipped_stale" => Ok(value),
         _ => Err(::serde::de::Error::custom(concat!(
             "expected one of: ",
-            "applying",
-            "created",
-            "updated",
-            "failed",
-            "skipped_stale"
+            "applying, created, updated, failed, skipped_stale"
         ))),
     }
 }
@@ -63,8 +59,7 @@ where
         "none" | "in_flight" => Ok(value),
         _ => Err(::serde::de::Error::custom(concat!(
             "expected one of: ",
-            "none",
-            "in_flight"
+            "none, in_flight"
         ))),
     }
 }

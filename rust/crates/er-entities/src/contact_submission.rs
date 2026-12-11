@@ -43,8 +43,7 @@ where
         "general" | "support" => Ok(value),
         _ => Err(::serde::de::Error::custom(concat!(
             "expected one of: ",
-            "general",
-            "support"
+            "general, support"
         ))),
     }
 }
@@ -60,13 +59,7 @@ where
         }
         _ => Err(::serde::de::Error::custom(concat!(
             "expected one of: ",
-            "pending",
-            "sending",
-            "submitted",
-            "delivered",
-            "failed",
-            "uncertain",
-            "resolved"
+            "pending, sending, submitted, delivered, failed, uncertain, resolved"
         ))),
     }
 }

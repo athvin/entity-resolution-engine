@@ -40,10 +40,7 @@ where
         "restoring" | "restored" | "partial" | "failed" => Ok(value),
         _ => Err(::serde::de::Error::custom(concat!(
             "expected one of: ",
-            "restoring",
-            "restored",
-            "partial",
-            "failed"
+            "restoring, restored, partial, failed"
         ))),
     }
 }

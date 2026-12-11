@@ -43,11 +43,7 @@ where
         "applying" | "converted" | "converted_externally" | "failed" | "skipped_stale" => Ok(value),
         _ => Err(::serde::de::Error::custom(concat!(
             "expected one of: ",
-            "applying",
-            "converted",
-            "converted_externally",
-            "failed",
-            "skipped_stale"
+            "applying, converted, converted_externally, failed, skipped_stale"
         ))),
     }
 }
@@ -61,8 +57,7 @@ where
         "none" | "in_flight" => Ok(value),
         _ => Err(::serde::de::Error::custom(concat!(
             "expected one of: ",
-            "none",
-            "in_flight"
+            "none, in_flight"
         ))),
     }
 }

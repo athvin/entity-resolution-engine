@@ -83,9 +83,7 @@ where
         "pending" | "applied" | "failed" => Ok(value),
         _ => Err(::serde::de::Error::custom(concat!(
             "expected one of: ",
-            "pending",
-            "applied",
-            "failed"
+            "pending, applied, failed"
         ))),
     }
 }

@@ -111,8 +111,7 @@ where
         "person" | "account" => Ok(value),
         _ => Err(::serde::de::Error::custom(concat!(
             "expected one of: ",
-            "person",
-            "account"
+            "person, account"
         ))),
     }
 }
@@ -136,10 +135,7 @@ where
         "provisioning" | "active" | "suspended" | "purging" => Ok(value),
         _ => Err(::serde::de::Error::custom(concat!(
             "expected one of: ",
-            "provisioning",
-            "active",
-            "suspended",
-            "purging"
+            "provisioning, active, suspended, purging"
         ))),
     }
 }

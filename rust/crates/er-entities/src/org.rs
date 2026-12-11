@@ -106,10 +106,7 @@ where
         "provisioning" | "active" | "suspended" | "purging" => Ok(value),
         _ => Err(::serde::de::Error::custom(concat!(
             "expected one of: ",
-            "provisioning",
-            "active",
-            "suspended",
-            "purging"
+            "provisioning, active, suspended, purging"
         ))),
     }
 }
@@ -142,7 +139,10 @@ where
 
 fn org_plan_schema() -> ::utoipa::openapi::schema::Object {
     ::utoipa::openapi::schema::ObjectBuilder::new()
-        .schema_type(::utoipa::openapi::schema::Type::String)
+        .schema_type(::utoipa::openapi::schema::SchemaType::Array(vec![
+            ::utoipa::openapi::schema::Type::String,
+            ::utoipa::openapi::schema::Type::Null,
+        ]))
         .enum_values(Some(vec![::serde_json::Value::String("free".to_string())]))
         .build()
 }

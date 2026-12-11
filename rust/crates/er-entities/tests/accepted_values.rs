@@ -44,7 +44,10 @@ fn org_json(plan: Value) -> Value {
 fn accepted_values_are_enforced_when_deserializing() {
     let dataset: Dataset = serde_json::from_value(dataset_json(json!("person"))).unwrap();
     assert_eq!(dataset.entity_type, "person");
-    assert!(serde_json::from_value::<Dataset>(dataset_json(json!("company"))).is_err());
+    let error = serde_json::from_value::<Dataset>(dataset_json(json!("company")))
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("person, account"), "{error}");
     assert!(serde_json::from_value::<Dataset>(dataset_json(Value::Null)).is_err());
 
     let org: Org = serde_json::from_value(org_json(json!("free"))).unwrap();

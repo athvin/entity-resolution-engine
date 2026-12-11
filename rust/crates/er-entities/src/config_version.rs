@@ -95,8 +95,7 @@ where
         "draft" | "published" => Ok(value),
         _ => Err(::serde::de::Error::custom(concat!(
             "expected one of: ",
-            "draft",
-            "published"
+            "draft, published"
         ))),
     }
 }

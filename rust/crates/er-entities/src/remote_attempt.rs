@@ -49,13 +49,7 @@ where
         | "not_executed" => Ok(value),
         _ => Err(::serde::de::Error::custom(concat!(
             "expected one of: ",
-            "opening",
-            "active",
-            "committing",
-            "unknown",
-            "committed",
-            "rolled_back",
-            "not_executed"
+            "opening, active, committing, unknown, committed, rolled_back, not_executed"
         ))),
     }
 }

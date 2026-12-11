@@ -42,9 +42,7 @@ where
         "Lead" | "Contact" | "Account" => Ok(value),
         _ => Err(::serde::de::Error::custom(concat!(
             "expected one of: ",
-            "Lead",
-            "Contact",
-            "Account"
+            "Lead, Contact, Account"
         ))),
     }
 }

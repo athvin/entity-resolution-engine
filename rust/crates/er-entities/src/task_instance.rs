@@ -291,16 +291,17 @@ where
         None | Some("retry") | Some("cleared") | Some("restarted") => Ok(value),
         Some(_) => Err(::serde::de::Error::custom(concat!(
             "expected one of: ",
-            "retry",
-            "cleared",
-            "restarted"
+            "retry, cleared, restarted"
         ))),
     }
 }
 
 fn task_instance_archived_reason_schema() -> ::utoipa::openapi::schema::Object {
     ::utoipa::openapi::schema::ObjectBuilder::new()
-        .schema_type(::utoipa::openapi::schema::Type::String)
+        .schema_type(::utoipa::openapi::schema::SchemaType::Array(vec![
+            ::utoipa::openapi::schema::Type::String,
+            ::utoipa::openapi::schema::Type::Null,
+        ]))
         .enum_values(Some(vec![
             ::serde_json::Value::String("retry".to_string()),
             ::serde_json::Value::String("cleared".to_string()),
@@ -318,8 +319,7 @@ where
         "pod" | "control" => Ok(value),
         _ => Err(::serde::de::Error::custom(concat!(
             "expected one of: ",
-            "pod",
-            "control"
+            "pod, control"
         ))),
     }
 }
@@ -345,20 +345,7 @@ where
         | "upstream_skipped" | "canceled" => Ok(value),
         _ => Err(::serde::de::Error::custom(concat!(
             "expected one of: ",
-            "none",
-            "scheduled",
-            "queued",
-            "running",
-            "up_for_retry",
-            "restarting",
-            "canceling",
-            "succeeded",
-            "skipped",
-            "failed",
-            "timed_out",
-            "upstream_failed",
-            "upstream_skipped",
-            "canceled"
+            "none, scheduled, queued, running, up_for_retry, restarting, canceling, succeeded, skipped, failed, timed_out, upstream_failed, upstream_skipped, canceled"
         ))),
     }
 }
@@ -394,9 +381,7 @@ where
         "all_succeeded" | "all_terminal" | "any_failed" => Ok(value),
         _ => Err(::serde::de::Error::custom(concat!(
             "expected one of: ",
-            "all_succeeded",
-            "all_terminal",
-            "any_failed"
+            "all_succeeded, all_terminal, any_failed"
         ))),
     }
 }
@@ -423,16 +408,17 @@ where
         None | Some("S") | Some("M") | Some("L") => Ok(value),
         Some(_) => Err(::serde::de::Error::custom(concat!(
             "expected one of: ",
-            "S",
-            "M",
-            "L"
+            "S, M, L"
         ))),
     }
 }
 
 fn task_instance_resource_class_schema() -> ::utoipa::openapi::schema::Object {
     ::utoipa::openapi::schema::ObjectBuilder::new()
-        .schema_type(::utoipa::openapi::schema::Type::String)
+        .schema_type(::utoipa::openapi::schema::SchemaType::Array(vec![
+            ::utoipa::openapi::schema::Type::String,
+            ::utoipa::openapi::schema::Type::Null,
+        ]))
         .enum_values(Some(vec![
             ::serde_json::Value::String("S".to_string()),
             ::serde_json::Value::String("M".to_string()),
@@ -452,16 +438,17 @@ where
         None | Some("S") | Some("M") | Some("L") => Ok(value),
         Some(_) => Err(::serde::de::Error::custom(concat!(
             "expected one of: ",
-            "S",
-            "M",
-            "L"
+            "S, M, L"
         ))),
     }
 }
 
 fn task_instance_next_resource_class_schema() -> ::utoipa::openapi::schema::Object {
     ::utoipa::openapi::schema::ObjectBuilder::new()
-        .schema_type(::utoipa::openapi::schema::Type::String)
+        .schema_type(::utoipa::openapi::schema::SchemaType::Array(vec![
+            ::utoipa::openapi::schema::Type::String,
+            ::utoipa::openapi::schema::Type::Null,
+        ]))
         .enum_values(Some(vec![
             ::serde_json::Value::String("S".to_string()),
             ::serde_json::Value::String("M".to_string()),
@@ -481,15 +468,17 @@ where
         None | Some("S") | Some("M") => Ok(value),
         Some(_) => Err(::serde::de::Error::custom(concat!(
             "expected one of: ",
-            "S",
-            "M"
+            "S, M"
         ))),
     }
 }
 
 fn task_instance_escalated_from_schema() -> ::utoipa::openapi::schema::Object {
     ::utoipa::openapi::schema::ObjectBuilder::new()
-        .schema_type(::utoipa::openapi::schema::Type::String)
+        .schema_type(::utoipa::openapi::schema::SchemaType::Array(vec![
+            ::utoipa::openapi::schema::Type::String,
+            ::utoipa::openapi::schema::Type::Null,
+        ]))
         .enum_values(Some(vec![
             ::serde_json::Value::String("S".to_string()),
             ::serde_json::Value::String("M".to_string()),
@@ -506,15 +495,17 @@ where
         None | Some("done") | Some("no_op") => Ok(value),
         Some(_) => Err(::serde::de::Error::custom(concat!(
             "expected one of: ",
-            "done",
-            "no_op"
+            "done, no_op"
         ))),
     }
 }
 
 fn task_instance_outcome_schema() -> ::utoipa::openapi::schema::Object {
     ::utoipa::openapi::schema::ObjectBuilder::new()
-        .schema_type(::utoipa::openapi::schema::Type::String)
+        .schema_type(::utoipa::openapi::schema::SchemaType::Array(vec![
+            ::utoipa::openapi::schema::Type::String,
+            ::utoipa::openapi::schema::Type::Null,
+        ]))
         .enum_values(Some(vec![
             ::serde_json::Value::String("done".to_string()),
             ::serde_json::Value::String("no_op".to_string()),
@@ -544,24 +535,17 @@ where
         | Some("timeout") => Ok(value),
         Some(_) => Err(::serde::de::Error::custom(concat!(
             "expected one of: ",
-            "transient_io",
-            "lock_conflict",
-            "precondition",
-            "config",
-            "contradiction",
-            "non_convergence",
-            "data",
-            "internal",
-            "infrastructure",
-            "resources",
-            "timeout"
+            "transient_io, lock_conflict, precondition, config, contradiction, non_convergence, data, internal, infrastructure, resources, timeout"
         ))),
     }
 }
 
 fn task_instance_error_class_schema() -> ::utoipa::openapi::schema::Object {
     ::utoipa::openapi::schema::ObjectBuilder::new()
-        .schema_type(::utoipa::openapi::schema::Type::String)
+        .schema_type(::utoipa::openapi::schema::SchemaType::Array(vec![
+            ::utoipa::openapi::schema::Type::String,
+            ::utoipa::openapi::schema::Type::Null,
+        ]))
         .enum_values(Some(vec![
             ::serde_json::Value::String("transient_io".to_string()),
             ::serde_json::Value::String("lock_conflict".to_string()),

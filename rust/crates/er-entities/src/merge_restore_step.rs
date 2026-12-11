@@ -43,10 +43,7 @@ where
         "never_assert" | "undelete" | "recreate" | "revert_master" => Ok(value),
         _ => Err(::serde::de::Error::custom(concat!(
             "expected one of: ",
-            "never_assert",
-            "undelete",
-            "recreate",
-            "revert_master"
+            "never_assert, undelete, recreate, revert_master"
         ))),
     }
 }
@@ -60,9 +57,7 @@ where
         "in_flight" | "done" | "failed" => Ok(value),
         _ => Err(::serde::de::Error::custom(concat!(
             "expected one of: ",
-            "in_flight",
-            "done",
-            "failed"
+            "in_flight, done, failed"
         ))),
     }
 }

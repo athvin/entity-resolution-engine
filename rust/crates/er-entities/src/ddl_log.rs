@@ -36,8 +36,7 @@ where
         "ddl_command_end" | "sql_drop" => Ok(value),
         _ => Err(::serde::de::Error::custom(concat!(
             "expected one of: ",
-            "ddl_command_end",
-            "sql_drop"
+            "ddl_command_end, sql_drop"
         ))),
     }
 }

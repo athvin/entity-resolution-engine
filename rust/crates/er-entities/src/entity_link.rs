@@ -91,9 +91,7 @@ where
         "household" | "company" | "related" => Ok(value),
         _ => Err(::serde::de::Error::custom(concat!(
             "expected one of: ",
-            "household",
-            "company",
-            "related"
+            "household, company, related"
         ))),
     }
 }
@@ -118,9 +116,7 @@ where
         "manual" | "rule" | "llm" => Ok(value),
         _ => Err(::serde::de::Error::custom(concat!(
             "expected one of: ",
-            "manual",
-            "rule",
-            "llm"
+            "manual, rule, llm"
         ))),
     }
 }

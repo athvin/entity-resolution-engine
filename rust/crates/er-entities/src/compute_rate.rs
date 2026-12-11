@@ -36,9 +36,7 @@ where
         "S" | "M" | "L" => Ok(value),
         _ => Err(::serde::de::Error::custom(concat!(
             "expected one of: ",
-            "S",
-            "M",
-            "L"
+            "S, M, L"
         ))),
     }
 }

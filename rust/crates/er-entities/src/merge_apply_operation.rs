@@ -41,8 +41,7 @@ where
         "update_master" | "merge" => Ok(value),
         _ => Err(::serde::de::Error::custom(concat!(
             "expected one of: ",
-            "update_master",
-            "merge"
+            "update_master, merge"
         ))),
     }
 }
@@ -56,9 +55,7 @@ where
         "in_flight" | "done" | "failed" => Ok(value),
         _ => Err(::serde::de::Error::custom(concat!(
             "expected one of: ",
-            "in_flight",
-            "done",
-            "failed"
+            "in_flight, done, failed"
         ))),
     }
 }

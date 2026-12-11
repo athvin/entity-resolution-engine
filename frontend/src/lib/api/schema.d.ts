@@ -4716,8 +4716,8 @@ export interface components {
             max_concurrent_jobs?: number | null;
             /** @description The tenant's unique name (the routing handle; URLs stay name-based). */
             name: string;
-            /** @enum {string} */
-            plan?: "free";
+            /** @enum {string|null} */
+            plan?: "free" | null;
             /**
              * Format: int64
              * @description The org's record allowance: the most connected records (standardized source records, summed over its datasets) it may hold before new deliveries are refused with 402. NULL is unlimited. The commercial unit is connected records (#518); the operator sets it per pilot.
@@ -5800,8 +5800,8 @@ export interface components {
         Tag: {
             /** @description Whether the tag is in use. Retiring is a soft delete: `taggings` references this row, every foreign key in this schema is NO ACTION, and a hard DELETE would therefore fail for exactly the tags that had been used — which is the bug D11 found in webhooks. Keeping the row also keeps the history legible: what a group was once marked as is part of why it was handled the way it was. */
             active: boolean;
-            /** @enum {string} */
-            apply_min_role?: "steward" | "admin";
+            /** @enum {string|null} */
+            apply_min_role?: "steward" | "admin" | null;
             /**
              * Format: date-time
              * @description When the tag was created.
@@ -5880,8 +5880,8 @@ export interface components {
         };
         /** @description One try of one task of one job (Airflow's task_instance shape): the live try has live = TRUE, archived tries have live NULL and stay in the table as history (batch-orchestration-design §4.2). */
         TaskInstance: {
-            /** @enum {string} */
-            archived_reason?: "retry" | "cleared" | "restarted";
+            /** @enum {string|null} */
+            archived_reason?: "retry" | "cleared" | "restarted" | null;
             /** @description Progress counters, replaced on every heartbeat and at finish. */
             counters?: unknown;
             /**
@@ -5891,12 +5891,12 @@ export interface components {
             created_at: string;
             /** @description Copied from the job at planning (NULL for org-level jobs); the per-dataset pod lock keys on it once the executor is re-scoped. */
             dataset_id?: string | null;
-            /** @enum {string} */
-            error_class?: "transient_io" | "lock_conflict" | "precondition" | "config" | "contradiction" | "non_convergence" | "data" | "internal" | "infrastructure" | "resources" | "timeout";
+            /** @enum {string|null} */
+            error_class?: "transient_io" | "lock_conflict" | "precondition" | "config" | "contradiction" | "non_convergence" | "data" | "internal" | "infrastructure" | "resources" | "timeout" | null;
             /** @description Why this try failed, as the API reports it: the chain-flattened error (errfmt::chain), truncated to 2000 chars. Read it from GET …/jobs/{job_id}/tasks; raw pod logs are not served (they can carry record values). */
             error_detail?: string | null;
-            /** @enum {string} */
-            escalated_from?: "S" | "M";
+            /** @enum {string|null} */
+            escalated_from?: "S" | "M" | null;
             /**
              * Format: int64
              * @description Container exit code: the pod's own on finish, the watch's observation on record_evidence. Evidence for the row, never a classifier input (§6.5).
@@ -5941,8 +5941,8 @@ export interface components {
              * @description Cumulative try budget (Airflow max_tries): retries at planning; previous_try_number + retries after a clear. Eligible to retry while try_number <= max_tries.
              */
             max_tries: number;
-            /** @enum {string} */
-            next_resource_class?: "S" | "M" | "L";
+            /** @enum {string|null} */
+            next_resource_class?: "S" | "M" | "L" | null;
             /** @description Node the pod landed on. */
             node_name?: string | null;
             /**
@@ -5952,8 +5952,8 @@ export interface components {
             not_before?: string | null;
             /** @description Tenant. */
             org_id: string;
-            /** @enum {string} */
-            outcome?: "done" | "no_op";
+            /** @enum {string|null} */
+            outcome?: "done" | "no_op" | null;
             /** @description The serialized DurableOutput (a LakeRef or Plan), written at finish. */
             output?: unknown;
             /** @description The dispatcher process epoch (UUIDv7 minted at start) that claimed the launch; adoption rewrites it. */
@@ -5967,8 +5967,8 @@ export interface components {
              * @description Launch claimed (write-ahead, before the create).
              */
             queued_at?: string | null;
-            /** @enum {string} */
-            resource_class?: "S" | "M" | "L";
+            /** @enum {string|null} */
+            resource_class?: "S" | "M" | "L" | null;
             /**
              * Format: date-time
              * @description Readiness fired.

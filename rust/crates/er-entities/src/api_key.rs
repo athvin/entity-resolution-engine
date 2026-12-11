@@ -65,9 +65,7 @@ where
         "admin" | "steward" | "viewer" => Ok(value),
         _ => Err(::serde::de::Error::custom(concat!(
             "expected one of: ",
-            "admin",
-            "steward",
-            "viewer"
+            "admin, steward, viewer"
         ))),
     }
 }

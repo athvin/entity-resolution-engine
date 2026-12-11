@@ -116,8 +116,7 @@ where
         "person" | "account" => Ok(value),
         _ => Err(::serde::de::Error::custom(concat!(
             "expected one of: ",
-            "person",
-            "account"
+            "person, account"
         ))),
     }
 }
@@ -141,9 +140,7 @@ where
         "draft" | "active" | "archived" => Ok(value),
         _ => Err(::serde::de::Error::custom(concat!(
             "expected one of: ",
-            "draft",
-            "active",
-            "archived"
+            "draft, active, archived"
         ))),
     }
 }

@@ -52,8 +52,7 @@ where
         "ingress" | "egress" => Ok(value),
         _ => Err(::serde::de::Error::custom(concat!(
             "expected one of: ",
-            "ingress",
-            "egress"
+            "ingress, egress"
         ))),
     }
 }

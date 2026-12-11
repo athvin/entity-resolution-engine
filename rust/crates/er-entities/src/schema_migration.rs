@@ -34,8 +34,7 @@ where
         "applied" | "verified" => Ok(value),
         _ => Err(::serde::de::Error::custom(concat!(
             "expected one of: ",
-            "applied",
-            "verified"
+            "applied, verified"
         ))),
     }
 }

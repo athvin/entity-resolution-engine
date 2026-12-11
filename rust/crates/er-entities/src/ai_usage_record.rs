@@ -48,13 +48,7 @@ where
         | "enrich" => Ok(value),
         _ => Err(::serde::de::Error::custom(concat!(
             "expected one of: ",
-            "review_adjudicate",
-            "source_analysis",
-            "survivorship_suggest",
-            "config_explain",
-            "config_author",
-            "profile_narrative",
-            "enrich"
+            "review_adjudicate, source_analysis, survivorship_suggest, config_explain, config_author, profile_narrative, enrich"
         ))),
     }
 }

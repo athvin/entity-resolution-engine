@@ -24180,7 +24180,10 @@
             "description": "The tenant's unique name (the routing handle; URLs stay name-based)."
           },
           "plan": {
-            "type": "string",
+            "type": [
+              "string",
+              "null"
+            ],
             "enum": [
               "free"
             ]
@@ -26680,7 +26683,10 @@
             "description": "Whether the tag is in use. Retiring is a soft delete: `taggings` references this row, every foreign key in this schema is NO ACTION, and a hard DELETE would therefore fail for exactly the tags that had been used — which is the bug D11 found in webhooks. Keeping the row also keeps the history legible: what a group was once marked as is part of why it was handled the way it was."
           },
           "apply_min_role": {
-            "type": "string",
+            "type": [
+              "string",
+              "null"
+            ],
             "enum": [
               "steward",
               "admin"
@@ -26892,7 +26898,10 @@
         ],
         "properties": {
           "archived_reason": {
-            "type": "string",
+            "type": [
+              "string",
+              "null"
+            ],
             "enum": [
               "retry",
               "cleared",
@@ -26915,7 +26924,10 @@
             "description": "Copied from the job at planning (NULL for org-level jobs); the per-dataset pod lock keys on it once the executor is re-scoped."
           },
           "error_class": {
-            "type": "string",
+            "type": [
+              "string",
+              "null"
+            ],
             "enum": [
               "transient_io",
               "lock_conflict",
@@ -26938,7 +26950,10 @@
             "description": "Why this try failed, as the API reports it: the chain-flattened error (errfmt::chain), truncated to 2000 chars. Read it from GET …/jobs/{job_id}/tasks; raw pod logs are not served (they can carry record values)."
           },
           "escalated_from": {
-            "type": "string",
+            "type": [
+              "string",
+              "null"
+            ],
             "enum": [
               "S",
               "M"
@@ -27023,7 +27038,10 @@
             "description": "Cumulative try budget (Airflow max_tries): retries at planning; previous_try_number + retries after a clear. Eligible to retry while try_number <= max_tries."
           },
           "next_resource_class": {
-            "type": "string",
+            "type": [
+              "string",
+              "null"
+            ],
             "enum": [
               "S",
               "M",
@@ -27050,7 +27068,10 @@
             "description": "Tenant."
           },
           "outcome": {
-            "type": "string",
+            "type": [
+              "string",
+              "null"
+            ],
             "enum": [
               "done",
               "no_op"
@@ -27089,7 +27110,10 @@
             "description": "Launch claimed (write-ahead, before the create)."
           },
           "resource_class": {
-            "type": "string",
+            "type": [
+              "string",
+              "null"
+            ],
             "enum": [
               "S",
               "M",

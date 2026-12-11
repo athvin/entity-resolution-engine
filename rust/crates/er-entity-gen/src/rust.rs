@@ -57,14 +57,14 @@ fn emit_accepted_constraints(out: &mut String, entity: &Entity) {
         .filter(|column| column.accepted_values.is_some())
     {
         let name = accepted_deserializer(entity, column);
-        let values = column
-            .accepted_values
-            .as_ref()
-            .expect("filtered to accepted values")
-            .iter()
-            .map(|value| format!("{value:?}"))
-            .collect::<Vec<_>>()
-            .join(", ");
+        let values = format!(
+            "{:?}",
+            column
+                .accepted_values
+                .as_ref()
+                .expect("filtered to accepted values")
+                .join(", ")
+        );
         out.push_str(&format!(
             "fn {name}<'de, D>(deserializer: D) -> Result<{}, D::Error>\nwhere\n    D: ::serde::Deserializer<'de>,\n{{\n",
             rust_field_type(column.col_type, column.nullable)
@@ -104,8 +104,13 @@ fn emit_accepted_constraints(out: &mut String, entity: &Entity) {
                 .map(|value| format!("::serde_json::Value::String({value:?}.to_string())"))
                 .collect::<Vec<_>>()
                 .join(", ");
+            let schema_type = if column.nullable {
+                "::utoipa::openapi::schema::SchemaType::Array(vec![::utoipa::openapi::schema::Type::String, ::utoipa::openapi::schema::Type::Null])"
+            } else {
+                "::utoipa::openapi::schema::Type::String"
+            };
             out.push_str(&format!(
-                "fn {schema}() -> ::utoipa::openapi::schema::Object {{\n    ::utoipa::openapi::schema::ObjectBuilder::new()\n        .schema_type(::utoipa::openapi::schema::Type::String)\n        .enum_values(Some(vec![{json_values}]))\n        .build()\n}}\n\n"
+                "fn {schema}() -> ::utoipa::openapi::schema::Object {{\n    ::utoipa::openapi::schema::ObjectBuilder::new()\n        .schema_type({schema_type})\n        .enum_values(Some(vec![{json_values}]))\n        .build()\n}}\n\n"
             ));
         }
     }

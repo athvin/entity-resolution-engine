@@ -70,10 +70,7 @@ where
         "golden" | "duplicates" | "lineage" | "entity_events" => Ok(value),
         _ => Err(::serde::de::Error::custom(concat!(
             "expected one of: ",
-            "golden",
-            "duplicates",
-            "lineage",
-            "entity_events"
+            "golden, duplicates, lineage, entity_events"
         ))),
     }
 }
@@ -87,9 +84,7 @@ where
         "csv" | "jsonl" | "parquet" => Ok(value),
         _ => Err(::serde::de::Error::custom(concat!(
             "expected one of: ",
-            "csv",
-            "jsonl",
-            "parquet"
+            "csv, jsonl, parquet"
         ))),
     }
 }
@@ -103,9 +98,7 @@ where
         "after_run" | "schedule" | "manual" => Ok(value),
         _ => Err(::serde::de::Error::custom(concat!(
             "expected one of: ",
-            "after_run",
-            "schedule",
-            "manual"
+            "after_run, schedule, manual"
         ))),
     }
 }
@@ -119,9 +112,7 @@ where
         "queued" | "sent" | "failed" => Ok(value),
         _ => Err(::serde::de::Error::custom(concat!(
             "expected one of: ",
-            "queued",
-            "sent",
-            "failed"
+            "queued, sent, failed"
         ))),
     }
 }
@@ -138,11 +129,7 @@ where
         | Some("internal") => Ok(value),
         Some(_) => Err(::serde::de::Error::custom(concat!(
             "expected one of: ",
-            "access",
-            "transient",
-            "conflict",
-            "precondition",
-            "internal"
+            "access, transient, conflict, precondition, internal"
         ))),
     }
 }

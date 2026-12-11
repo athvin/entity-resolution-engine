@@ -68,9 +68,7 @@ where
         "Lead" | "Contact" | "Account" => Ok(value),
         _ => Err(::serde::de::Error::custom(concat!(
             "expected one of: ",
-            "Lead",
-            "Contact",
-            "Account"
+            "Lead, Contact, Account"
         ))),
     }
 }
@@ -86,8 +84,7 @@ where
         "unavailable" | "known" => Ok(value),
         _ => Err(::serde::de::Error::custom(concat!(
             "expected one of: ",
-            "unavailable",
-            "known"
+            "unavailable, known"
         ))),
     }
 }
@@ -101,10 +98,7 @@ where
         "planned" | "approved" | "rejected" | "superseded" => Ok(value),
         _ => Err(::serde::de::Error::custom(concat!(
             "expected one of: ",
-            "planned",
-            "approved",
-            "rejected",
-            "superseded"
+            "planned, approved, rejected, superseded"
         ))),
     }
 }

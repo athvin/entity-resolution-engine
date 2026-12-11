@@ -71,9 +71,7 @@ where
         "decided" | "left" | "abstained" => Ok(value),
         _ => Err(::serde::de::Error::custom(concat!(
             "expected one of: ",
-            "decided",
-            "left",
-            "abstained"
+            "decided, left, abstained"
         ))),
     }
 }
@@ -87,9 +85,7 @@ where
         None | Some("match") | Some("no_match") | Some("skip") => Ok(value),
         Some(_) => Err(::serde::de::Error::custom(concat!(
             "expected one of: ",
-            "match",
-            "no_match",
-            "skip"
+            "match, no_match, skip"
         ))),
     }
 }
@@ -107,10 +103,7 @@ where
         }
         Some(_) => Err(::serde::de::Error::custom(concat!(
             "expected one of: ",
-            "refused",
-            "truncated",
-            "unusable",
-            "no_record"
+            "refused, truncated, unusable, no_record"
         ))),
     }
 }
@@ -126,8 +119,7 @@ where
         None | Some("match") | Some("no_match") => Ok(value),
         Some(_) => Err(::serde::de::Error::custom(concat!(
             "expected one of: ",
-            "match",
-            "no_match"
+            "match, no_match"
         ))),
     }
 }

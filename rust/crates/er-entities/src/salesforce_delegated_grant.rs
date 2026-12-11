@@ -50,8 +50,7 @@ where
         "active" | "revoked" => Ok(value),
         _ => Err(::serde::de::Error::custom(concat!(
             "expected one of: ",
-            "active",
-            "revoked"
+            "active, revoked"
         ))),
     }
 }

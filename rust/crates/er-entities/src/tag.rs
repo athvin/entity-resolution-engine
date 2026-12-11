@@ -86,8 +86,7 @@ where
         "user" | "system" => Ok(value),
         _ => Err(::serde::de::Error::custom(concat!(
             "expected one of: ",
-            "user",
-            "system"
+            "user, system"
         ))),
     }
 }
@@ -111,15 +110,17 @@ where
         None | Some("steward") | Some("admin") => Ok(value),
         Some(_) => Err(::serde::de::Error::custom(concat!(
             "expected one of: ",
-            "steward",
-            "admin"
+            "steward, admin"
         ))),
     }
 }
 
 fn tag_apply_min_role_schema() -> ::utoipa::openapi::schema::Object {
     ::utoipa::openapi::schema::ObjectBuilder::new()
-        .schema_type(::utoipa::openapi::schema::Type::String)
+        .schema_type(::utoipa::openapi::schema::SchemaType::Array(vec![
+            ::utoipa::openapi::schema::Type::String,
+            ::utoipa::openapi::schema::Type::Null,
+        ]))
         .enum_values(Some(vec![
             ::serde_json::Value::String("steward".to_string()),
             ::serde_json::Value::String("admin".to_string()),
