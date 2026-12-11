@@ -23,6 +23,19 @@ describe("OpenAPI-generated mock fallback", () => {
     expect(rows[0]?.id).toBe("er-mock");
   });
 
+  it("answers the merge and split preview and confirmation operations", () => {
+    for (const action of ["merge", "split"]) {
+      for (const phase of ["preview", "confirm"]) {
+        const response = generatedResponse(
+          "POST",
+          `/internal/web/orgs/acme/datasets/default/entities/e1/${action}/${phase}`,
+        );
+        expect(response?.status).toBe(200);
+        expect(response?.generated).toBe(true);
+      }
+    }
+  });
+
   it("does not invent an undocumented route", () => {
     expect(generatedResponse("GET", "/v1/not-a-real-route")).toBeUndefined();
   });
