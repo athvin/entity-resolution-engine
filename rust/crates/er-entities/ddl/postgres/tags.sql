@@ -14,7 +14,6 @@ CREATE TABLE IF NOT EXISTS public.tags (
 CREATE INDEX IF NOT EXISTS tags_org_name ON public.tags (org_id, name);
 CREATE UNIQUE INDEX IF NOT EXISTS tags_one_active_per_name ON public.tags (org_id, name) WHERE active;
 DO $er$
-DECLARE added name;
 BEGIN
   IF NOT EXISTS (
     SELECT 1 FROM pg_constraint c
@@ -23,20 +22,10 @@ BEGIN
       AND cardinality(c.conkey) = 1 AND a.attname = 'org_id'
   ) THEN
     ALTER TABLE public.tags ADD FOREIGN KEY (org_id) REFERENCES orgs(id) NOT VALID;
-    SELECT c.conname INTO added FROM pg_constraint c
-    JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1]
-    WHERE c.conrelid = 'public.tags'::regclass AND c.contype = 'f'
-      AND cardinality(c.conkey) = 1 AND a.attname = 'org_id';
-    BEGIN
-      EXECUTE format('ALTER TABLE public.%I VALIDATE CONSTRAINT %I', 'tags', added);
-    EXCEPTION WHEN check_violation OR foreign_key_violation THEN
-      RAISE WARNING 'constraint % on public.tags enforces new writes only: existing rows violate it', added;
-    END;
   END IF;
 END
 $er$;
 DO $er$
-DECLARE added name;
 BEGIN
   IF NOT EXISTS (
     SELECT 1 FROM pg_constraint c
@@ -45,20 +34,10 @@ BEGIN
       AND cardinality(c.conkey) = 1 AND a.attname = 'kind'
   ) THEN
     ALTER TABLE public.tags ADD CHECK (kind IN ('user', 'system')) NOT VALID;
-    SELECT c.conname INTO added FROM pg_constraint c
-    JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1]
-    WHERE c.conrelid = 'public.tags'::regclass AND c.contype = 'c'
-      AND cardinality(c.conkey) = 1 AND a.attname = 'kind';
-    BEGIN
-      EXECUTE format('ALTER TABLE public.%I VALIDATE CONSTRAINT %I', 'tags', added);
-    EXCEPTION WHEN check_violation OR foreign_key_violation THEN
-      RAISE WARNING 'constraint % on public.tags enforces new writes only: existing rows violate it', added;
-    END;
   END IF;
 END
 $er$;
 DO $er$
-DECLARE added name;
 BEGIN
   IF NOT EXISTS (
     SELECT 1 FROM pg_constraint c
@@ -67,15 +46,6 @@ BEGIN
       AND cardinality(c.conkey) = 1 AND a.attname = 'apply_min_role'
   ) THEN
     ALTER TABLE public.tags ADD CHECK (apply_min_role IN ('steward', 'admin')) NOT VALID;
-    SELECT c.conname INTO added FROM pg_constraint c
-    JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1]
-    WHERE c.conrelid = 'public.tags'::regclass AND c.contype = 'c'
-      AND cardinality(c.conkey) = 1 AND a.attname = 'apply_min_role';
-    BEGIN
-      EXECUTE format('ALTER TABLE public.%I VALIDATE CONSTRAINT %I', 'tags', added);
-    EXCEPTION WHEN check_violation OR foreign_key_violation THEN
-      RAISE WARNING 'constraint % on public.tags enforces new writes only: existing rows violate it', added;
-    END;
   END IF;
 END
 $er$;

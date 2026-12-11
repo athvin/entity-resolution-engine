@@ -17,7 +17,6 @@ CREATE UNIQUE INDEX IF NOT EXISTS schedules_one_correction_per_dataset ON public
 CREATE UNIQUE INDEX IF NOT EXISTS schedules_one_maintenance_per_org ON public.schedules (org_id) WHERE source = 'system:lake_maintain';
 CREATE INDEX IF NOT EXISTS schedules_dataset ON public.schedules (dataset_id, source);
 DO $er$
-DECLARE added name;
 BEGIN
   IF NOT EXISTS (
     SELECT 1 FROM pg_constraint c
@@ -26,20 +25,10 @@ BEGIN
       AND cardinality(c.conkey) = 1 AND a.attname = 'org_id'
   ) THEN
     ALTER TABLE public.schedules ADD FOREIGN KEY (org_id) REFERENCES orgs(id) NOT VALID;
-    SELECT c.conname INTO added FROM pg_constraint c
-    JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1]
-    WHERE c.conrelid = 'public.schedules'::regclass AND c.contype = 'f'
-      AND cardinality(c.conkey) = 1 AND a.attname = 'org_id';
-    BEGIN
-      EXECUTE format('ALTER TABLE public.%I VALIDATE CONSTRAINT %I', 'schedules', added);
-    EXCEPTION WHEN check_violation OR foreign_key_violation THEN
-      RAISE WARNING 'constraint % on public.schedules enforces new writes only: existing rows violate it', added;
-    END;
   END IF;
 END
 $er$;
 DO $er$
-DECLARE added name;
 BEGIN
   IF NOT EXISTS (
     SELECT 1 FROM pg_constraint c
@@ -48,15 +37,6 @@ BEGIN
       AND cardinality(c.conkey) = 1 AND a.attname = 'dataset_id'
   ) THEN
     ALTER TABLE public.schedules ADD FOREIGN KEY (dataset_id) REFERENCES datasets(id) NOT VALID;
-    SELECT c.conname INTO added FROM pg_constraint c
-    JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1]
-    WHERE c.conrelid = 'public.schedules'::regclass AND c.contype = 'f'
-      AND cardinality(c.conkey) = 1 AND a.attname = 'dataset_id';
-    BEGIN
-      EXECUTE format('ALTER TABLE public.%I VALIDATE CONSTRAINT %I', 'schedules', added);
-    EXCEPTION WHEN check_violation OR foreign_key_violation THEN
-      RAISE WARNING 'constraint % on public.schedules enforces new writes only: existing rows violate it', added;
-    END;
   END IF;
 END
 $er$;

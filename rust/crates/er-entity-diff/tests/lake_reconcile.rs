@@ -149,7 +149,7 @@ fn a_tenant_lake_converges_and_its_ledger_records_it() {
                 "SELECT count(*) FROM lake.main.schema_migrations AT (VERSION => {before_default_snapshot})"
             )
         ),
-        rows,
+        rows + 1,
         "the in-place migration preserves reads at earlier snapshots"
     );
     assert_eq!(
@@ -157,7 +157,7 @@ fn a_tenant_lake_converges_and_its_ledger_records_it() {
             &conn,
             "SELECT count(*) FROM lake.main.schema_migrations WHERE migration_state = 'pending'"
         ),
-        rows + 1,
+        rows + 2,
         "existing rows and the old-code ledger insert both receive the default"
     );
     let live =

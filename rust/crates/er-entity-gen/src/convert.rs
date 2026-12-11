@@ -39,7 +39,7 @@ pub fn to_lake_table_spec(entity: &Entity) -> Result<TableSpec, ConvertError> {
         .map(|c| Column::new(c.name.clone(), c.col_type.ducklake_type(), c.nullable))
         .collect::<Result<Vec<_>, _>>()?;
     for (rendered, declared) in columns.iter_mut().zip(&entity.columns) {
-        rendered.default = declared.default.clone();
+        rendered.default.clone_from(&declared.default);
     }
 
     // The primary key, then — for a migrated entity — the natural key: the
