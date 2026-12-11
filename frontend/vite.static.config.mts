@@ -5,7 +5,8 @@ import { brotliCompressSync, constants, gzipSync } from "node:zlib";
 import react from "@vitejs/plugin-react";
 import { defineConfig } from "vite";
 
-const here = (relative: string) => fileURLToPath(new URL(relative, import.meta.url));
+const here = (relative: string) =>
+  fileURLToPath(new URL(relative, import.meta.url));
 
 export default defineConfig({
   root: here("./workspace"),
@@ -27,7 +28,9 @@ export default defineConfig({
             writeFile(file + ".gz", gzipSync(content)),
             writeFile(
               file + ".br",
-              brotliCompressSync(content, { params: { [constants.BROTLI_PARAM_QUALITY]: 8 } }),
+              brotliCompressSync(content, {
+                params: { [constants.BROTLI_PARAM_QUALITY]: 8 },
+              }),
             ),
           ]);
         }
@@ -48,7 +51,12 @@ export default defineConfig({
     outDir: here("./out/workspace"),
     emptyOutDir: true,
     rolldownOptions: {
-      input: [here("./workspace/index.html"), here("./workspace/login.html")],
+      input: [
+        here("./workspace/index.html"),
+        here("./workspace/login.html"),
+        here("./workspace/reset.html"),
+        here("./workspace/invite.html"),
+      ],
     },
   },
 });

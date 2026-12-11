@@ -82,8 +82,16 @@ async fn password(
         "returnPathChecked": true,
     }))
     .into_response();
-    set_cookie(&web, &mut response, SESSION, &token, "/", SESSION_SECONDS)?;
+    set_session_cookie(&web, &mut response, &token)?;
     Ok(response)
+}
+
+pub(super) fn set_session_cookie(
+    web: &Workspace,
+    response: &mut Response,
+    token: &str,
+) -> Result<(), Refusal> {
+    set_cookie(web, response, SESSION, token, "/", SESSION_SECONDS)
 }
 
 fn set_cookie(

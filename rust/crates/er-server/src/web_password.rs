@@ -205,7 +205,7 @@ pub(super) async fn authenticate(
 }
 
 #[derive(Deserialize)]
-struct Change {
+pub(super) struct Change {
     current_password: String,
     new_password: String,
 }
@@ -215,10 +215,18 @@ async fn change(
     headers: HeaderMap,
     body: Result<Json<Change>, JsonRejection>,
 ) -> Result<Json<Value>, Refusal> {
-    let token_hash = web_session::token_hash(&headers)?;
-    let mut db = store(&state).await?;
+    change_for_session(&state, &web_session::token_hash(&headers)?, &headers, body).await
+}
+
+pub(super) async fn change_for_session(
+    state: &AppState,
+    token_hash: &str,
+    headers: &HeaderMap,
+    body: Result<Json<Change>, JsonRejection>,
+) -> Result<Json<Value>, Refusal> {
+    let mut db = store(state).await?;
     let tx = db.transaction().await?;
-    let actor = web_session::resolve(&tx, &token_hash)
+    let actor = web_session::resolve(&tx, token_hash)
         .await?
         .ok_or_else(web_session::signed_out)?;
     let Json(input) = body.map_err(|_| change_validation())?;
@@ -243,10 +251,10 @@ async fn change(
         return Err(incorrect_password());
     }
     let replacement = hash_password(input.new_password).await?;
-    let mut db = store(&state).await?;
+    let mut db = store(state).await?;
     let tx = db.transaction().await?;
     lock_account(&tx, &actor.user_id).await?;
-    let actor = web_session::resolve(&tx, &token_hash)
+    let actor = web_session::resolve(&tx, token_hash)
         .await?
         .ok_or_else(web_session::signed_out)?;
     let current = users::read::password_by_email(&tx, &actor.email)
@@ -267,7 +275,7 @@ async fn change(
         } else {
             "user"
         });
-    let trace = forwarded_traceparent_header(&headers);
+    let trace = forwarded_traceparent_header(headers);
     audit::create::web_event(
         &tx,
         &new_id(),
@@ -293,6 +301,13 @@ async fn reset(
     State(state): State<AppState>,
     body: Result<Json<Value>, JsonRejection>,
 ) -> Result<(StatusCode, Json<Value>), Refusal> {
+    reset_password(&state, body).await
+}
+
+pub(super) async fn reset_password(
+    state: &AppState,
+    body: Result<Json<Value>, JsonRejection>,
+) -> Result<(StatusCode, Json<Value>), Refusal> {
     let validation =
         || invalid("either {email} to request a link, or {token, new_password} to confirm");
     let Json(value) = body.map_err(|_| validation())?;
@@ -300,14 +315,14 @@ async fn reset(
         && !token.is_empty()
         && valid_new_password(password)
     {
-        confirm_reset(&state, token, password).await?;
+        confirm_reset(state, token, password).await?;
         return Ok((StatusCode::OK, Json(json!({"reset":true}))));
     }
     let email = value["email"]
         .as_str()
         .filter(|s| s.len() <= 200 && EMAIL.is_match(s))
         .ok_or_else(validation)?;
-    request_reset(&state, email).await?;
+    request_reset(state, email).await?;
     Ok((
         StatusCode::ACCEPTED,
         Json(

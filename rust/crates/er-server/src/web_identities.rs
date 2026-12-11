@@ -1,7 +1,7 @@
 //! The signed-in account's linked sign-in methods.
 use axum::extract::{State, rejection::JsonRejection};
 use axum::http::{HeaderMap, StatusCode, header};
-use axum::response::IntoResponse;
+use axum::response::{IntoResponse, Response};
 use axum::{Json, Router, routing::get};
 use chrono::{DateTime, SecondsFormat, Utc};
 use er_entities::erweb::{audit, identities};
@@ -24,10 +24,13 @@ async fn list(
     State(state): State<AppState>,
     headers: HeaderMap,
 ) -> Result<impl IntoResponse, Refusal> {
-    let hash = token_hash(&headers)?;
-    let mut client = store(&state).await?;
+    list_for_session(&state, &token_hash(&headers)?).await
+}
+
+pub(super) async fn list_for_session(state: &AppState, hash: &str) -> Result<Response, Refusal> {
+    let mut client = store(state).await?;
     let tx = client.transaction().await?;
-    let actor = resolve(&tx, &hash).await?.ok_or_else(signed_out)?;
+    let actor = resolve(&tx, hash).await?.ok_or_else(signed_out)?;
     let methods = identities::read::for_user(&tx, &actor.user_id).await?;
     tx.commit().await?;
     let identities: Vec<_> = methods
@@ -47,11 +50,11 @@ async fn list(
         Json(json!({
             "identities": identities, "has_password": actor.has_password, "google_available":state.google_sso.is_some()
         })),
-    ))
+    ).into_response())
 }
 
 #[derive(Deserialize)]
-struct Method {
+pub(super) struct Method {
     id: String,
 }
 
@@ -68,12 +71,20 @@ async fn remove(
     headers: HeaderMap,
     body: Result<Json<Method>, JsonRejection>,
 ) -> Result<Json<Value>, Refusal> {
-    let hash = token_hash(&headers)?;
-    let mut client = store(&state).await?;
+    remove_for_session(&state, &token_hash(&headers)?, &headers, body).await
+}
+
+pub(super) async fn remove_for_session(
+    state: &AppState,
+    hash: &str,
+    headers: &HeaderMap,
+    body: Result<Json<Method>, JsonRejection>,
+) -> Result<Json<Value>, Refusal> {
+    let mut client = store(state).await?;
     // Identify the account first, then acquire the same lock as password changes
     // before taking any session row lock in the write transaction.
     let tx = client.transaction().await?;
-    let user = resolve(&tx, &hash).await?.ok_or_else(signed_out)?.user_id;
+    let user = resolve(&tx, hash).await?.ok_or_else(signed_out)?.user_id;
     tx.commit().await?;
     let method = body
         .ok()
@@ -89,7 +100,7 @@ async fn remove(
 
     let tx = client.transaction().await?;
     web_password::lock_account(&tx, &user).await?;
-    let actor = resolve(&tx, &hash)
+    let actor = resolve(&tx, hash)
         .await?
         .filter(|actor| actor.user_id == user)
         .ok_or_else(signed_out)?;
@@ -113,7 +124,7 @@ async fn remove(
         .acting_role
         .as_deref()
         .filter(|_| actor.acting_org.is_some() && actor.acting_expires_at.is_some());
-    let trace = forwarded_traceparent_header(&headers);
+    let trace = forwarded_traceparent_header(headers);
     audit::create::web_event(
         &tx,
         &UlidFactory.new_id().to_ascii_lowercase(),
