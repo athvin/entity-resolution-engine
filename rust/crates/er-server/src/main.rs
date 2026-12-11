@@ -259,8 +259,8 @@ async fn migrate(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     if opts.plans() {
         let catalog = er_entities::catalog::catalog();
         let relations = er_entity_diff::postgres_relations(&catalog);
-        let live = er_entity_diff::read_postgres_columns(&client, &relations).await?;
-        let plan = er_entity_diff::plan_migration(&catalog, er_entity_spec::Store::Postgres, &live);
+        let live = er_entity_diff::read_postgres_schema(&client, &relations).await?;
+        let plan = er_entity_diff::plan_postgres_migration(&catalog, &live);
         let hash = er_server::migrate_plan::control_catalog_hash();
         let verdict = er_server::migrate_plan::verdict(&plan);
 

@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 
 use tokio_postgres::Client;
 
-use crate::LiveColumn;
+use crate::{LiveColumn, LivePostgres, normalize_default};
 
 /// Read the `public.*` columns of the given relations, in ordinal order, keyed by
 /// bare relation name.
@@ -19,8 +19,7 @@ pub async fn read_postgres_columns(
 ) -> Result<BTreeMap<String, Vec<LiveColumn>>, tokio_postgres::Error> {
     let rows = client
         .query(
-            "SELECT table_name, column_name, data_type, is_nullable, \
-                    (column_default IS NOT NULL OR is_identity = 'YES') AS has_default \
+            "SELECT table_name, column_name, data_type, is_nullable, column_default \
              FROM information_schema.columns \
              WHERE table_schema = 'public' AND table_name = ANY($1) \
              ORDER BY table_name, ordinal_position",
@@ -34,15 +33,54 @@ pub async fn read_postgres_columns(
         let name: String = row.get("column_name");
         let data_type: String = row.get("data_type");
         let nullable = row.get::<_, String>("is_nullable") == "YES";
-        let has_default = row.get("has_default");
+        let default = row
+            .get::<_, Option<String>>("column_default")
+            .map(|expression| normalize_default(&expression));
         out.entry(table).or_default().push(LiveColumn {
             name,
             type_name: normalize_pg_type(&data_type),
             nullable,
-            has_default,
+            default,
         });
     }
     Ok(out)
+}
+
+/// Read columns and enabled history triggers for the given relations.
+///
+/// # Errors
+/// Propagates the query error.
+pub async fn read_postgres_schema(
+    client: &Client,
+    relations: &[String],
+) -> Result<LivePostgres, tokio_postgres::Error> {
+    let columns = read_postgres_columns(client, relations).await?;
+    let rows = client
+        .query(
+            "SELECT c.relname::text AS relation, t.tgname::text AS trigger_name, \
+                    p.proname::text AS function_name \
+             FROM pg_trigger t \
+             JOIN pg_class c ON c.oid = t.tgrelid \
+             JOIN pg_namespace n ON n.oid = c.relnamespace \
+             JOIN pg_proc p ON p.oid = t.tgfoid \
+             WHERE n.nspname = 'public' AND c.relname = ANY($1) \
+               AND NOT t.tgisinternal AND t.tgenabled <> 'D'",
+            &[&relations],
+        )
+        .await?;
+    let mut history_triggers = std::collections::BTreeSet::new();
+    for row in rows {
+        let relation: String = row.get("relation");
+        let trigger: String = row.get("trigger_name");
+        let function: String = row.get("function_name");
+        if trigger == format!("er_history_{relation}") && function == "er_history" {
+            history_triggers.insert(format!("{relation}_history"));
+        }
+    }
+    Ok(LivePostgres {
+        columns,
+        history_triggers,
+    })
 }
 
 /// Map an `information_schema.data_type` to the entity vocabulary's Postgres

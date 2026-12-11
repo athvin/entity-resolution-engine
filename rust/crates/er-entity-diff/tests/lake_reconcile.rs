@@ -167,7 +167,7 @@ fn a_tenant_lake_converges_and_its_ledger_records_it() {
         .find(|column| column.name == "migration_state")
         .unwrap();
     assert!(!added.nullable, "{added:?}");
-    assert!(added.has_default, "{added:?}");
+    assert!(added.has_default(), "{added:?}");
     let sixth = reconcile_lake(&conn, &expanded, "lake_reconcile-test").unwrap();
     assert!(sixth.applied.is_empty(), "{:?}", sixth.applied);
 

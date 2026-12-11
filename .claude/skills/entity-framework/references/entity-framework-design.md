@@ -336,17 +336,24 @@ Every statement the product runs is a file under its entity's `create`, `read`, 
 
 There are no migration files. The catalog compiled into the binary is the desired state, a store's `information_schema` is the actual state, and the plan between them is computed at every apply point and applied there. What makes this safe is what the plan is allowed to contain; what makes it auditable is the ledger it writes.
 
-**The differ** (`er-entity-diff`) answers one question per store: does the live store match the catalog? Actual state is read into a `(name, type, nullable, has_default)` shape: from Postgres through `information_schema.columns` over `tokio_postgres`; from DuckLake through DuckDB's `information_schema` on the attached catalog. Postgres history companions are covered by existence, because their shape is generated DDL the boot replay corrects. The comparison is catalog against catalog, column by column, in declaration order, and each difference carries a severity:
+**The differ** (`er-entity-diff`) answers one question per store: does the live store match the catalog? Actual state is read into a `(name, type, nullable, default)` shape: from Postgres through `information_schema.columns` over `tokio_postgres`; from DuckLake through DuckDB's `information_schema` on the attached catalog. Default expressions are normalized across top-level casts and redundant parentheses. Ordinal order is compared as a positional contract, including the order a planned ADD would produce. Postgres history companions are checked against the generated columns and enabled trigger. Each difference carries a severity:
 
 | Difference | Lake | Control | Severity |
 |---|---|---|---|
 | relation absent | `CREATE TABLE IF NOT EXISTS lake.main.x` | `CREATE TABLE IF NOT EXISTS public.x` (+ indexes, companion) | safe |
 | nullable column absent | `ALTER TABLE ADD COLUMN` | same, with the declared default | safe |
 | `NOT NULL` column absent | add, backfill, set default, then set NOT NULL | refused without a default | safe with a default; otherwise breaking |
+| physical column order differs, including the order after a planned ADD | refused | refused | breaking |
+| default absent | `ALTER COLUMN SET DEFAULT` | same | safe |
+| default changed or removed | refused; default changes are never auto-applied | same | breaking |
+| history companion absent or trigger missing | n/a | create companion and/or trigger | safe |
+| history column missing, retyped, reordered, or default changed | n/a | refused | breaking |
 | column retyped, made nullable, or dropped from the catalog; key loosened | `ERR_SCHEMA_BREAKING: relation.column: live -> declared` | same | breaking |
 | column in the store that the catalog does not declare | reported, left alone; refused when NOT NULL has no default | same | ahead when old-code inserts can satisfy it; otherwise breaking |
 
 **Constraints converge too (#914).** An added column carries its `REFERENCES` and `CHECK (… IN …)` in the `ADD COLUMN` itself, as the fresh DDL gives them inline. Every boot's baseline replay also adds any CHECK or FK a store is missing: it checks by constraint kind and the single column it covers, then adds it `NOT VALID`. That enforces new writes without validating historical rows; the post-retire contract phase owns `VALIDATE` (#1596). Postgres auto-names it exactly as the inline form does. `pg_constraint_parity` proves the enforcement definitions match and that restored constraints remain unvalidated.
+
+**History companions converge by shape.** `HISTORY_COMPANION_COLUMNS` is the generated contract the differ compares: names, types, nullability, defaults and ordinal order. A missing companion or enabled `er_history` trigger is recreated safely; a malformed companion is breaking rather than silently accepted. Missing defaults are added without rewriting history rows, while changed defaults require an explicit migration.
 
 **Ahead** is the third verdict and the one a versioned tool lacks. A store that carries a column this catalog does not declare is a store an *older* binary is now serving (an image rolled back across an additive release) or one an operator extended. The reconciler never drops it, and no statement uses `SELECT *` (E011), so the old binary reads the store correctly. It is tolerated only when old-code INSERTs can satisfy it: an undeclared NOT NULL column without a default is breaking until an operator drops NOT NULL.
 

@@ -28,7 +28,6 @@
 //!
 //! ONE test with sequential phases (the file-level rule `pg_serial.rs` checks).
 
-use er_entity_spec::Store;
 use er_server::migrate_plan::{Verdict, verdict};
 use er_server::pg;
 
@@ -38,10 +37,10 @@ use crate::common;
 async fn plan_now(client: &tokio_postgres::Client) -> er_entity_diff::MigrationPlan {
     let catalog = er_entities::catalog::catalog();
     let relations = er_entity_diff::postgres_relations(&catalog);
-    let live = er_entity_diff::read_postgres_columns(client, &relations)
+    let live = er_entity_diff::read_postgres_schema(client, &relations)
         .await
         .expect("reading the live schema");
-    er_entity_diff::plan_migration(&catalog, Store::Postgres, &live)
+    er_entity_diff::plan_postgres_migration(&catalog, &live)
 }
 
 async fn table_exists(client: &tokio_postgres::Client, name: &str) -> bool {

@@ -714,11 +714,11 @@ fn run_diff(
                 let (client, handle) = er_pg_tls::connect(&dsn)
                     .await
                     .context("connecting to Postgres")?;
-                let live = er_entity_diff::read_postgres_columns(&client, &relations)
+                let live = er_entity_diff::read_postgres_schema(&client, &relations)
                     .await
                     .context("reading the live schema")?;
                 handle.abort();
-                anyhow::Ok(er_entity_diff::diff_store(&catalog, Store::Postgres, &live))
+                anyhow::Ok(er_entity_diff::diff_postgres(&catalog, &live))
             })?
         }
     };
@@ -848,10 +848,10 @@ fn run_migrate(
                         Err(e) => Err(e).context("reconciling the control database"),
                     }
                 } else {
-                    let live = er_entity_diff::read_postgres_columns(&client, &relations)
+                    let live = er_entity_diff::read_postgres_schema(&client, &relations)
                         .await
                         .context("reading the live schema")?;
-                    let plan = er_entity_diff::plan_migration(&catalog, Store::Postgres, &live);
+                    let plan = er_entity_diff::plan_postgres_migration(&catalog, &live);
                     Ok(print_plan(&plan, "Postgres"))
                 };
                 handle.abort();

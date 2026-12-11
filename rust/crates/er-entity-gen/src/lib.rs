@@ -414,6 +414,8 @@ pub fn emit_ts_reader(entity: &Entity) -> String {
     typescript::emit_reader(entity)
 }
 
+pub use pg_ddl::{HISTORY_COMPANION_COLUMNS, HistoryColumn};
+
 /// Emit just the lake DDL for one entity.
 pub fn emit_lake_ddl(entity: &Entity) -> Result<String, ConvertError> {
     ddl::emit_lake_ddl(entity)

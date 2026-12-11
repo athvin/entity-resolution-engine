@@ -9,7 +9,7 @@ use std::fmt::Write as _;
 
 use er_entity_spec::{Catalog, Column, Entity, Store};
 
-use crate::{DiffItem, LiveColumn, Severity, diff_store};
+use crate::{DiffItem, LiveColumn, LivePostgres, Severity, diff_store_with_triggers};
 
 /// One statement a plan applies, with the relation it touches (what the
 /// `schema_migrations` ledger records beside the SQL).
@@ -168,11 +168,27 @@ pub fn plan_migration(
     store: Store,
     live: &BTreeMap<String, Vec<LiveColumn>>,
 ) -> MigrationPlan {
-    // Breaking and ahead differences come straight from the differ.
-    let (breaking, ahead): (Vec<DiffItem>, Vec<DiffItem>) = diff_store(catalog, store, live)
+    let history_triggers = catalog
+        .for_store(Store::Postgres)
         .into_iter()
-        .filter(|d| d.severity != Severity::Safe)
-        .partition(|d| d.severity == Severity::Breaking);
+        .filter(|entity| entity.generate.history)
+        .map(|entity| format!("{}_history", entity.relation))
+        .collect();
+    plan_migration_with_triggers(catalog, store, live, &history_triggers)
+}
+
+fn plan_migration_with_triggers(
+    catalog: &Catalog,
+    store: Store,
+    live: &BTreeMap<String, Vec<LiveColumn>>,
+    history_triggers: &std::collections::BTreeSet<String>,
+) -> MigrationPlan {
+    // Breaking and ahead differences come straight from the differ.
+    let (breaking, ahead): (Vec<DiffItem>, Vec<DiffItem>) =
+        diff_store_with_triggers(catalog, store, live, history_triggers)
+            .into_iter()
+            .filter(|d| d.severity != Severity::Safe)
+            .partition(|d| d.severity == Severity::Breaking);
     let mut plan = MigrationPlan {
         statements: Vec::new(),
         breaking,
@@ -210,18 +226,54 @@ pub fn plan_migration(
                         });
                     }
                 }
-                // The entity exists but its history companion does not: create
-                // the companion + trigger (generated DDL, Safe).
-                if store == Store::Postgres
-                    && entity.generate.history
-                    && !live.contains_key(&format!("{}_history", entity.relation))
-                    && let Some(companion) = er_entity_gen::emit_history_companion_ddl(entity)
-                {
-                    needs_history_prelude = true;
-                    plan.statements.push(Planned {
-                        relation: qualify(&format!("{}_history", entity.relation)),
-                        sql: companion,
-                    });
+                for column in &entity.columns {
+                    let live_column = cols.iter().find(|live| live.name == column.name);
+                    if let Some(live_column) = live_column
+                        && live_column.default.is_none()
+                        && let Some(default) = &column.default
+                    {
+                        plan.statements.push(Planned {
+                            relation: qualify(&entity.relation),
+                            sql: format!(
+                                "ALTER TABLE {} ALTER COLUMN {} SET DEFAULT {default};",
+                                qualify(&entity.relation),
+                                column.name
+                            ),
+                        });
+                    }
+                }
+                let companion_relation = format!("{}_history", entity.relation);
+                if store == Store::Postgres && entity.generate.history {
+                    if let Some(columns) = live.get(&companion_relation) {
+                        for expected in er_entity_gen::HISTORY_COMPANION_COLUMNS {
+                            let live_column = columns
+                                .iter()
+                                .find(|live_column| live_column.name == expected.name);
+                            if let Some(live_column) = live_column
+                                && live_column.default.is_none()
+                                && let Some(default) = expected.default
+                            {
+                                plan.statements.push(Planned {
+                                    relation: qualify(&companion_relation),
+                                    sql: format!(
+                                        "ALTER TABLE {} ALTER COLUMN {} SET DEFAULT {default};",
+                                        qualify(&companion_relation),
+                                        expected.name
+                                    ),
+                                });
+                            }
+                        }
+                    }
+                    if (!live.contains_key(&companion_relation)
+                        || !history_triggers.contains(&companion_relation))
+                        && let Some(companion) = er_entity_gen::emit_history_companion_ddl(entity)
+                    {
+                        needs_history_prelude = true;
+                        plan.statements.push(Planned {
+                            relation: qualify(&companion_relation),
+                            sql: companion,
+                        });
+                    }
                 }
             }
         }
@@ -238,6 +290,17 @@ pub fn plan_migration(
         );
     }
     plan
+}
+
+/// Build a migration plan from the full live Postgres shape.
+#[must_use]
+pub fn plan_postgres_migration(catalog: &Catalog, live: &LivePostgres) -> MigrationPlan {
+    plan_migration_with_triggers(
+        catalog,
+        Store::Postgres,
+        &live.columns,
+        &live.history_triggers,
+    )
 }
 
 #[cfg(test)]
@@ -293,7 +356,7 @@ mod tests {
             name: n.to_string(),
             type_name: t.to_string(),
             nullable: nl,
-            has_default: false,
+            default: None,
         })
         .collect();
         let mut live = BTreeMap::new();
@@ -326,15 +389,24 @@ mod tests {
             env!("CARGO_MANIFEST_DIR"),
             "/../../../entities/tag/entity.yaml"
         ));
-        let catalog: Catalog =
-            Catalog::from_entities(vec![serde_norway::from_str(TAG_YAML).unwrap()]).unwrap();
+        let mut tag: Entity = serde_norway::from_str(TAG_YAML).unwrap();
+        let added = tag
+            .columns
+            .iter()
+            .filter(|column| column.name == "kind" || column.name == "apply_min_role")
+            .cloned()
+            .collect::<Vec<_>>();
+        tag.columns
+            .retain(|column| column.name != "kind" && column.name != "apply_min_role");
+        tag.columns.extend(added);
+        let catalog: Catalog = Catalog::from_entities(vec![tag]).unwrap();
         let live_cols: Vec<LiveColumn> = live_like(&catalog, "tag")
             .into_iter()
             .filter(|c| c.name != "kind" && c.name != "apply_min_role")
             .collect();
         let mut live = BTreeMap::new();
         live.insert("tags".to_string(), live_cols);
-        live.insert("tags_history".to_string(), Vec::new());
+        live.insert("tags_history".to_string(), live_history());
 
         let plan = plan_migration(&catalog, Store::Postgres, &live);
         assert_eq!(plan.breaking, Vec::new(), "{:?}", plan.breaking);
@@ -374,9 +446,38 @@ mod tests {
                 name: c.name.clone(),
                 type_name: c.col_type.postgres_type().to_string(),
                 nullable: c.nullable,
-                has_default: c.default.is_some() || c.serial,
+                default: if c.serial {
+                    Some("nextval('generated_sequence')".to_string())
+                } else {
+                    c.default.clone()
+                },
             })
             .collect()
+    }
+
+    fn live_history() -> Vec<LiveColumn> {
+        [
+            (
+                "history_id",
+                "bigint",
+                false,
+                Some("nextval('history_seq')"),
+            ),
+            ("row_id", "text", false, None),
+            ("op", "text", false, None),
+            ("changed_at", "timestamptz", false, Some("now()")),
+            ("actor", "text", false, None),
+            ("old_row", "jsonb", true, None),
+            ("new_row", "jsonb", true, None),
+        ]
+        .into_iter()
+        .map(|(name, type_name, nullable, default)| LiveColumn {
+            name: name.to_string(),
+            type_name: type_name.to_string(),
+            nullable,
+            default: default.map(str::to_string),
+        })
+        .collect()
     }
 
     #[test]
@@ -431,7 +532,7 @@ mod tests {
         live.insert("webhooks".to_string(), live_like(&catalog, "webhook"));
         // Existence is what the differ checks; the companion's shape is
         // generated DDL, corrected by the boot replay like indexes are.
-        live.insert("webhooks_history".to_string(), Vec::new());
+        live.insert("webhooks_history".to_string(), live_history());
 
         let plan = plan_migration(&catalog, Store::Postgres, &live);
         assert!(plan.is_empty(), "{plan:?}");
@@ -451,7 +552,7 @@ mod tests {
                 name: column.name.clone(),
                 type_name: column.col_type.ducklake_type().to_string(),
                 nullable: column.nullable,
-                has_default: column.default.is_some(),
+                default: column.default.clone(),
             })
             .collect::<Vec<_>>();
         entity.columns.push(Column {
