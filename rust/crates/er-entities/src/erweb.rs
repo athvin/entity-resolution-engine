@@ -593,8 +593,111 @@ WHERE i.token_hash = $1 AND i.accepted_at IS NULL AND i.expires_at > now()
 }
 pub mod org_ai_settings {
 
+    pub mod create {
+        //! @generated query functions for this entity + operation.
+        /// Keep the encrypted model credential and rollback-compatible web settings in the settings transaction.
+        pub async fn write_browser(
+            client: &impl ::tokio_postgres::GenericClient,
+            org: &str,
+            enabled: bool,
+            model: Option<&str>,
+            ciphertext: Option<&str>,
+            nonce: Option<&str>,
+            key_set_at: Option<::chrono::DateTime<::chrono::Utc>>,
+            updated_by: &str,
+        ) -> ::std::result::Result<u64, ::tokio_postgres::Error> {
+            const SQL: &str = "INSERT INTO erweb.org_ai_settings (org, enabled, model, ciphertext, nonce, key_set_at, updated_by)
+VALUES ($1, $2, $3, decode($4, 'hex'), decode($5, 'hex'), $6, $7)
+ON CONFLICT (org) DO UPDATE
+SET enabled = EXCLUDED.enabled, model = EXCLUDED.model, ciphertext = EXCLUDED.ciphertext,
+    nonce = EXCLUDED.nonce, key_set_at = EXCLUDED.key_set_at, updated_by = EXCLUDED.updated_by,
+    updated_at = now()
+";
+            let __span = ::er_span::sql_span(
+                ::er_span::Store::Control,
+                "org_ai_settings",
+                "create",
+                "write_browser",
+                "org_ai_settings",
+                SQL,
+            );
+            let __result = ::er_span::instrument(
+                &__span,
+                client.execute(
+                    SQL,
+                    &[
+                        &org,
+                        &enabled,
+                        &model,
+                        &ciphertext,
+                        &nonce,
+                        &key_set_at,
+                        &updated_by,
+                    ],
+                ),
+            )
+            .await;
+            let __entered = __span.enter();
+            let __n = ::er_span::check(&__span, __result)?;
+            ::er_span::rows(&__span, __n);
+            Ok(__n)
+        }
+    }
+
     pub mod read {
         //! @generated query functions for this entity + operation.
+        /// Load the workspace's legacy settings and credential envelope for the authorized browser operation.
+        #[derive(Debug, Clone, PartialEq, ::serde::Serialize)]
+        pub struct ForBrowserRow {
+            pub org: String,
+            pub enabled: bool,
+            pub model: Option<String>,
+            pub ciphertext: Option<String>,
+            pub nonce: Option<String>,
+            pub key_set_at: Option<::chrono::DateTime<::chrono::Utc>>,
+            pub updated_by: String,
+            pub updated_at: ::chrono::DateTime<::chrono::Utc>,
+        }
+
+        pub async fn for_browser(
+            client: &impl ::tokio_postgres::GenericClient,
+            org: &str,
+        ) -> ::std::result::Result<Vec<ForBrowserRow>, ::tokio_postgres::Error> {
+            const SQL: &str = "SELECT org, enabled, model, encode(ciphertext, 'hex') AS ciphertext,
+       encode(nonce, 'hex') AS nonce, key_set_at, updated_by, updated_at
+FROM erweb.org_ai_settings
+WHERE org = $1
+";
+            let __span = ::er_span::sql_span(
+                ::er_span::Store::Control,
+                "org_ai_settings",
+                "read",
+                "for_browser",
+                "org_ai_settings",
+                SQL,
+            );
+            let __result = ::er_span::instrument(&__span, client.query(SQL, &[&org])).await;
+            let __entered = __span.enter();
+            let rows = ::er_span::check(&__span, __result)?;
+            ::er_span::rows(&__span, rows.len() as u64);
+            let decoded = rows
+                .iter()
+                .map(|row| {
+                    Ok(ForBrowserRow {
+                        org: row.try_get("org")?,
+                        enabled: row.try_get("enabled")?,
+                        model: row.try_get("model")?,
+                        ciphertext: row.try_get("ciphertext")?,
+                        nonce: row.try_get("nonce")?,
+                        key_set_at: row.try_get("key_set_at")?,
+                        updated_by: row.try_get("updated_by")?,
+                        updated_at: row.try_get("updated_at")?,
+                    })
+                })
+                .collect();
+            ::er_span::check(&__span, decoded)
+        }
+
         /// Read the stored model credential for one authorized workspace.
         #[derive(Debug, Clone, PartialEq, ::serde::Serialize)]
         pub struct ModelKeyRow {

@@ -30,7 +30,7 @@ statements is read or written only through the engine's own stage SQL, not
 through a typed query function.
 
 <!-- BEGIN GENERATED: entities-index -->
-**94 entities, 495 declared statements.**
+**94 entities, 498 declared statements.**
 
 | Entity | Relation | Store | Key | Natural key | History |
 |---|---|---|---|---|---|
@@ -157,7 +157,7 @@ Declared statements per entity and operation:
 | `audit` | 1 | 1 | 0 | 0 |
 | `identities` | 1 | 2 | 1 | 1 |
 | `invites` | 0 | 6 | 1 | 0 |
-| `org_ai_settings` | 0 | 1 | 0 | 0 |
+| `org_ai_settings` | 1 | 2 | 0 | 0 |
 | `org_credentials` | 1 | 4 | 0 | 0 |
 | `org_members` | 2 | 2 | 1 | 1 |
 | `orgs_registry` | 2 | 7 | 1 | 0 |
@@ -189,7 +189,7 @@ Declared statements per entity and operation:
 | `metric_snapshot` | 1 | 1 | 0 | 0 |
 | `metric_snapshot_source` | 1 | 1 | 0 | 0 |
 | `org` | 3 | 4 | 4 | 0 |
-| `org_ai_setting` | 1 | 1 | 0 | 0 |
+| `org_ai_setting` | 2 | 1 | 0 | 0 |
 | `pair_label` | 2 | 2 | 0 | 0 |
 | `profile_finding` | 1 | 1 | 0 | 1 |
 | `profile_run` | 1 | 2 | 0 | 0 |

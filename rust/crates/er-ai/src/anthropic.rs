@@ -501,29 +501,45 @@ impl Client {
 
     /// Send `request`, retrying transient failures, and classify the reply.
     pub async fn call_json(&self, request: &JsonRequest) -> Result<Reply, CallError> {
-        let body = serde_json::to_vec(&self.body(request)).map_err(CallError::Decode)?;
         // A Bedrock body carries its betas; only a Messages request sends them
         // as a header.
         let betas = match self.transport.dialect() {
             Dialect::Messages => self.betas(),
             Dialect::Bedrock => Vec::new(),
         };
+        let bytes = self.send(&self.body(request), &betas).await?;
+        let mut parsed: MessageResponse =
+            serde_json::from_slice(&bytes).map_err(CallError::Decode)?;
+        if self.transport.dialect() == Dialect::Bedrock {
+            // Name the inference profile actually invoked for usage records.
+            parsed.model.clone_from(&self.config.model);
+        }
+        classify(parsed)
+    }
+
+    /// Verify that the configured credential can call this model. The one-token
+    /// request checks access without a fallback or a structured-output requirement.
+    pub async fn verify_access(&self) -> Result<(), CallError> {
+        let mut body = json!({
+            "max_tokens": 1,
+            "messages": [{ "role": "user", "content": "ping" }],
+        });
+        match self.transport.dialect() {
+            Dialect::Messages => body["model"] = json!(self.config.model),
+            Dialect::Bedrock => body["anthropic_version"] = json!(BEDROCK_VERSION),
+        }
+        let bytes = self.send(&body, &[]).await?;
+        serde_json::from_slice::<MessageResponse>(&bytes).map_err(CallError::Decode)?;
+        Ok(())
+    }
+
+    async fn send(&self, body: &Value, betas: &[&'static str]) -> Result<Vec<u8>, CallError> {
+        let body = serde_json::to_vec(body).map_err(CallError::Decode)?;
         let provider = self.transport.provider();
         let mut attempt = 0;
         loop {
-            let retry_after = match self.transport.send(&body, &betas).await {
-                Attempt::Answered(bytes) => {
-                    let mut parsed: MessageResponse =
-                        serde_json::from_slice(&bytes).map_err(CallError::Decode)?;
-                    if self.transport.dialect() == Dialect::Bedrock {
-                        // No server-side fallback, so the profile invoked is the
-                        // one that answered — and naming it, rather than the
-                        // bare model id the body may carry, is what lets a meter
-                        // row say the call went to Bedrock.
-                        parsed.model.clone_from(&self.config.model);
-                    }
-                    return classify(parsed);
-                }
+            let retry_after = match self.transport.send(&body, betas).await {
+                Attempt::Answered(bytes) => return Ok(bytes),
                 Attempt::Failed(failure) => match failure.class {
                     FailureClass::AccessRefused => {
                         return Err(CallError::AccessRefused {

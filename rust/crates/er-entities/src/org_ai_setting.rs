@@ -52,6 +52,51 @@ impl OrgAiSetting {
 
 pub mod create {
     //! @generated query functions for this entity + operation.
+    /// Carry forward a legacy web setting only while the control plane still inherits deployment defaults.
+    pub async fn inherit_web_choice(
+        client: &impl ::tokio_postgres::GenericClient,
+        id: &str,
+        org_id: &str,
+        enabled: bool,
+        model: Option<&str>,
+        own_key: bool,
+        updated_by: &str,
+        updated_at: ::chrono::DateTime<::chrono::Utc>,
+    ) -> ::std::result::Result<u64, ::tokio_postgres::Error> {
+        const SQL: &str = "INSERT INTO public.org_ai_settings (id, org_id, enabled, model, own_key, updated_by, updated_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7)
+ON CONFLICT (org_id) DO NOTHING
+";
+        let __span = ::er_span::sql_span(
+            ::er_span::Store::Control,
+            "org_ai_setting",
+            "create",
+            "inherit_web_choice",
+            "org_ai_settings",
+            SQL,
+        );
+        let __result = ::er_span::instrument(
+            &__span,
+            client.execute(
+                SQL,
+                &[
+                    &id,
+                    &org_id,
+                    &enabled,
+                    &model,
+                    &own_key,
+                    &updated_by,
+                    &updated_at,
+                ],
+            ),
+        )
+        .await;
+        let __entered = __span.enter();
+        let __n = ::er_span::check(&__span, __result)?;
+        ::er_span::rows(&__span, __n);
+        Ok(__n)
+    }
+
     /// Write an org's AI settings: the first write inserts, every later one replaces the choice and keeps the row's identity.
     pub async fn upsert(
         client: &impl ::tokio_postgres::GenericClient,
