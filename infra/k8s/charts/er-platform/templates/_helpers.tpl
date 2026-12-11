@@ -137,6 +137,9 @@ https://{{ include "er-platform.host" . }}
   value: {{ or (and (eq .Values.environment "dev") (eq .Release.Namespace "ci")) (and (eq .Values.environment "prod") (eq .Release.Namespace "app")) | quote }}
 - name: ERSERVER_ENV
   value: {{ .Values.environment | quote }}
+# The preceding release can already read accepted run configuration pins (#1978).
+- name: ER_WRITE_ACCEPTED_CONFIG_PINS
+  value: "1"
 - name: ERSERVER_CONFIG_ROOT
   value: {{ printf "%s/configs" .Values.efs.mountPath | quote }}
 - name: ERSERVER_DROP_ROOT
