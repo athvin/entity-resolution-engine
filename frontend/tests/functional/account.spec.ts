@@ -1,3 +1,5 @@
+import { readFile } from "node:fs/promises";
+
 import { expect, test } from "@playwright/test";
 
 import { DS, login, USERS } from "./helpers";
@@ -28,6 +30,20 @@ test.describe("account entity type", () => {
     await expect(groups).toContainText("acmeinc.example");
     // A person org would show an email here; an account org must not leak one.
     await expect(groups).not.toContainText("@example.test");
+  });
+
+  test("the account pre-merge report exports the company and domain", async ({ page }) => {
+    await login(page, USERS.admin);
+    await page.goto(`/${ACCOUNT_ORG}/${DS}/duplicates`);
+    const [download] = await Promise.all([
+      page.waitForEvent("download"),
+      page.getByTestId("download-pre-merge").click(),
+    ]);
+    const csv = await readFile(await download.path(), "utf8");
+    expect(csv.split("\n")[0]).toBe(
+      "entity_id,master_key,member_count,member_records,golden_company_name,golden_domain,golden_phone_e164",
+    );
+    expect(csv).toContain(",Acme Inc.,acmeinc.example,");
   });
 
   test("the new-source wizard maps onto the account canonical attributes", async ({ page }) => {

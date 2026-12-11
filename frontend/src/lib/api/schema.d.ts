@@ -4468,6 +4468,10 @@ export interface components {
          *     same group confidence the duplicates view shows.
          */
         MergePlan: {
+            /** @description The surviving company name for an account. */
+            company_name?: string | null;
+            /** @description The surviving web domain for an account. */
+            domain?: string | null;
             email?: string | null;
             entity_id: string;
             family_name?: string | null;
@@ -4489,6 +4493,8 @@ export interface components {
         };
         /** @description `GET …/merge-plans` (JSON form). */
         MergePlanList: {
+            /** @description The dataset's result type, `person` or `account`. */
+            entity_type: string;
             items: components["schemas"]["MergePlan"][];
         };
         MergePreview: {

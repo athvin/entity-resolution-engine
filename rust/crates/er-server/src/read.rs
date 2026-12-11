@@ -584,6 +584,10 @@ pub struct MergePlan {
     pub family_name: Option<String>,
     pub email: Option<String>,
     pub phone_e164: Option<String>,
+    /// The surviving company name for an account.
+    pub company_name: Option<String>,
+    /// The surviving web domain for an account.
+    pub domain: Option<String>,
     pub member_records: Vec<String>,
     /// Null when the group has no within-group scored edge.
     pub group_confidence: Option<i64>,
@@ -2277,6 +2281,8 @@ mod typed_item_tests {
             family_name: None,
             email: Some("a@x".into()),
             phone_e164: None,
+            company_name: None,
+            domain: None,
             member_records: vec!["crm:1".into(), "erp:2".into()],
             group_confidence: None,
             master_record_key: None,
@@ -2306,7 +2312,7 @@ mod typed_item_tests {
                 json!({
                     "entity_id": "e1", "master_key": null, "member_count": 2,
                     "given_name": "Ann, Jr", "family_name": null, "email": "a@x",
-                    "phone_e164": null, "member_records": ["crm:1", "erp:2"],
+                    "phone_e164": null, "company_name": null, "domain": null, "member_records": ["crm:1", "erp:2"],
                     "group_confidence": group, "master_record_key": master,
                     "member_confidences": members,
                 }),
@@ -2318,7 +2324,7 @@ mod typed_item_tests {
     #[test]
     fn the_merge_plan_csv_renders_nulls_empty_and_quotes_commas() {
         assert_eq!(
-            merge_plans_csv(&[plan(false), plan(true)]),
+            merge_plans_csv(&[plan(false), plan(true)], er_config::EntityType::Person),
             "entity_id,master_key,member_count,member_records,golden_given_name,\
              golden_family_name,golden_email,golden_phone_e164,group_confidence\n\
              e1,,2,crm:1;erp:2,\"Ann, Jr\",,a@x,,\n\
@@ -3125,6 +3131,7 @@ pub fn merge_plans(
     since: Option<&str>,
     source_ranks: Option<&std::collections::BTreeMap<String, i64>>,
     limit: i64,
+    entity_type: er_config::EntityType,
 ) -> Result<Vec<MergePlan>, String> {
     use arrow::datatypes::DataType;
     use er_entities::batch;
@@ -3148,6 +3155,7 @@ pub fn merge_plans(
         source_ranks,
         protect_active,
         since.is_some(),
+        entity_type,
     )
     .map_err(|e| e.to_string())?;
     let mut stmt = conn.prepare(&sql).map_err(|e| e.to_string())?;
@@ -3169,6 +3177,8 @@ pub fn merge_plans(
         ("family_name", DataType::Utf8),
         ("email", DataType::Utf8),
         ("phone_e164", DataType::Utf8),
+        ("company_name", DataType::Utf8),
+        ("domain", DataType::Utf8),
     ];
     let mut items: Vec<MergePlan> = Vec::new();
     let mut current: Option<MergePlan> = None;
@@ -3188,6 +3198,8 @@ pub fn merge_plans(
             ("family_name", 7),
             ("email", 8),
             ("phone_e164", 9),
+            ("company_name", 10),
+            ("domain", 11),
         ]
         .iter()
         .map(|(name, i)| batch::col(b, *i, name).map_err(err))
@@ -3206,6 +3218,8 @@ pub fn merge_plans(
                     family_name: preview(1),
                     email: preview(2),
                     phone_e164: preview(3),
+                    company_name: preview(4),
+                    domain: preview(5),
                     member_records: Vec::new(),
                     group_confidence: None,
                     master_record_key: None,
@@ -3295,12 +3309,10 @@ pub fn audit_csv(rows: &[Value]) -> String {
 /// Render merge-plan rows as CSV (`readapi.merge_plans` text/csv): the
 /// `;`-joined member list, else the golden preview columns.
 #[must_use]
-pub fn merge_plans_csv(items: &[MergePlan]) -> String {
-    let mut out = String::from(
-        "entity_id,master_key,member_count,member_records,golden_given_name,\
-         golden_family_name,golden_email,golden_phone_e164,group_confidence\n",
-    );
-    let text = |v: &Option<String>| v.clone().unwrap_or_default();
+pub fn merge_plans_csv(items: &[MergePlan], entity_type: er_config::EntityType) -> String {
+    let mut out = String::from("entity_id,master_key,member_count,member_records,");
+    out.push_str(merge_plan_preview_columns(entity_type));
+    out.push_str(",group_confidence\n");
     let number = |v: Option<i64>| v.map(|n| n.to_string()).unwrap_or_default();
     let csv_cell = |s: &str| {
         if s.contains([',', '"', '\n']) {
@@ -3310,25 +3322,62 @@ pub fn merge_plans_csv(items: &[MergePlan]) -> String {
         }
     };
     for item in items {
+        let count = number(item.member_count);
+        let member_records = item.member_records.join(";");
+        let confidence = number(item.group_confidence);
         let row = [
-            item.entity_id.clone(),
-            text(&item.master_key),
-            number(item.member_count),
-            item.member_records.join(";"),
-            text(&item.given_name),
-            text(&item.family_name),
-            text(&item.email),
-            text(&item.phone_e164),
-            number(item.group_confidence),
+            item.entity_id.as_str(),
+            item.master_key.as_deref().unwrap_or_default(),
+            count.as_str(),
+            member_records.as_str(),
         ]
-        .iter()
-        .map(|c| csv_cell(c))
+        .into_iter()
+        .chain(item.preview_cells(entity_type))
+        .chain([confidence.as_str()])
+        .map(csv_cell)
         .collect::<Vec<_>>()
         .join(",");
         out.push_str(&row);
         out.push('\n');
     }
     out
+}
+
+pub(crate) fn merge_plan_preview_columns(entity_type: er_config::EntityType) -> &'static str {
+    match entity_type {
+        er_config::EntityType::Person => {
+            "golden_given_name,golden_family_name,golden_email,golden_phone_e164"
+        }
+        er_config::EntityType::Account => "golden_company_name,golden_domain,golden_phone_e164",
+    }
+}
+
+impl MergePlan {
+    pub(crate) fn preview_cells(
+        &self,
+        entity_type: er_config::EntityType,
+    ) -> impl Iterator<Item = &str> {
+        let columns = match entity_type {
+            er_config::EntityType::Person => [
+                &self.given_name,
+                &self.family_name,
+                &self.email,
+                &self.phone_e164,
+            ],
+            er_config::EntityType::Account => {
+                [&self.company_name, &self.domain, &self.phone_e164, &None]
+            }
+        };
+        let count = if entity_type == er_config::EntityType::Account {
+            3
+        } else {
+            4
+        };
+        columns
+            .into_iter()
+            .take(count)
+            .map(|cell| cell.as_deref().unwrap_or_default())
+    }
 }
 
 /// A snapshot-pinned scalar count.

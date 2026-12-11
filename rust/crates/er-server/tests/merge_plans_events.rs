@@ -26,6 +26,7 @@ fn plans(conn: &duckdb::Connection) -> Vec<(String, String, i64)> {
         None,
         false,
         false,
+        er_config::EntityType::Person,
     )
     .unwrap();
     let mut stmt = conn.prepare(&sql).unwrap();

@@ -21853,6 +21853,20 @@
           "member_confidences"
         ],
         "properties": {
+          "company_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The surviving company name for an account."
+          },
+          "domain": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The surviving web domain for an account."
+          },
           "email": {
             "type": [
               "string",
@@ -21929,9 +21943,14 @@
         "type": "object",
         "description": "`GET …/merge-plans` (JSON form).",
         "required": [
-          "items"
+          "items",
+          "entity_type"
         ],
         "properties": {
+          "entity_type": {
+            "type": "string",
+            "description": "The dataset's result type, `person` or `account`."
+          },
           "items": {
             "type": "array",
             "items": {

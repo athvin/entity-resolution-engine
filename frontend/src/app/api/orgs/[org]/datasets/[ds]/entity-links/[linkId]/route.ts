@@ -13,7 +13,7 @@ export async function DELETE(
     const result = await forward(
       access,
       `/v1/orgs/${org}/datasets/${ds}/entity-links/${encodeURIComponent(linkId)}`,
-      { method: "DELETE" },
+      { method: "DELETE", role: "steward" },
     );
     return NextResponse.json(result);
   });

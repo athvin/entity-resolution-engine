@@ -14,13 +14,13 @@ use arrow::datatypes::SchemaRef;
 use arrow::record_batch::RecordBatch;
 use axum::Router;
 use axum::body::{Body, to_bytes};
-use axum::http::{Request, StatusCode, header};
+use axum::http::{Method, Request, StatusCode, header};
 use axum::response::Response;
 use er_server::{AppState, app, customer_api, pg};
 use tower::ServiceExt;
 
 use crate::common;
-use crate::pg_browser_datasets::browser;
+use crate::pg_browser_datasets::{browser, call};
 
 /// A decoded golden-records Arrow page: the IPC schema, the batches, and the
 /// snapshot / next-cursor that travel in response headers.
@@ -230,6 +230,14 @@ async fn browser_result_reads(
             "/duplicates?min_members=2&min_members=123&snapshot=ignored".into(),
             "/duplicates?min_members=2".into(),
         ),
+        (
+            format!("/distributions?snapshot={snapshot}.0"),
+            format!("/distributions?snapshot={snapshot}"),
+        ),
+        (
+            "/match-scores?band_low=0.5&band_low=0.99&limit=3".into(),
+            "/match-scores?band_low=0.5&limit=3".into(),
+        ),
         (format!("/records?{keys}"), format!("/records?{keys}")),
         (
             format!("/entities/{entity}/links"),
@@ -280,10 +288,40 @@ async fn browser_result_reads(
     );
     assert_eq!(actual_page.snapshot, Some(snapshot));
 
+    let details = format!("/acme/default/records/{entity}");
+    let member = serde_urlencoded::to_string([("member", key)]).unwrap();
+    let duplicate_document = format!("/acme/default/duplicates?{member}");
+    for path in [
+        "/acme/default/records",
+        details.as_str(),
+        duplicate_document.as_str(),
+    ] {
+        let response = result_request(&web, path, signed).await;
+        assert_eq!(response.status(), StatusCode::OK, "{path}");
+        assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+        assert_eq!(
+            to_bytes(response.into_body(), 1024).await.unwrap(),
+            "<main>Workspace</main>"
+        );
+        let response = result_request(&web, path, None).await;
+        assert_eq!(response.status(), StatusCode::TEMPORARY_REDIRECT);
+        let expected = serde_urlencoded::to_string([("next", path)]).unwrap();
+        assert_eq!(
+            response.headers()[header::LOCATION].to_str().unwrap(),
+            format!("/login?{expected}")
+        );
+    }
+    let preview_path = format!("/api{RESULTS_PATH}/match-preview");
+    assert_eq!(
+        result_request(&web, &preview_path, signed).await.status(),
+        StatusCode::FORBIDDEN
+    );
+
     for path in [
         format!("/golden-records/{entity}?snapshot=invalid"),
         "/golden-records?cursor=invalid".into(),
         "/duplicates?min_members=4&max_members=2".into(),
+        "/merge-plans?format=invalid".into(),
     ] {
         let response = result_request(&web, &format!("/api{RESULTS_PATH}{path}"), signed).await;
         assert_eq!(
@@ -293,6 +331,77 @@ async fn browser_result_reads(
         );
         assert_eq!(json_body(response).await["code"], "validation");
     }
+
+    let other = actual_page
+        .string_values("id")
+        .into_iter()
+        .find(|candidate| candidate != entity)
+        .unwrap();
+    browser_link_commands(&web, client, entity, &other).await;
+}
+
+async fn browser_link_commands(
+    web: &Router,
+    client: &tokio_postgres::Client,
+    entity: &str,
+    other: &str,
+) {
+    use serde_json::{Value, json};
+    let origin = Some("https://example.test");
+    client
+        .batch_execute(
+            "INSERT INTO erweb.users (id,email,display_name,is_super_admin)
+            VALUES ('link-staff','links@example.test','Staff',true);",
+        )
+        .await
+        .unwrap();
+    client.execute(
+        "INSERT INTO erweb.sessions (id,user_id,token_hash,expires_at,impersonating_org,
+            impersonated_role,impersonation_expires_at)
+         VALUES ('link-staff','link-staff',$1,now()+interval '1 hour','acme','steward',now()+interval '30 minutes')",
+        &[&pg::hash_secret("link-staff-cookie")],
+    ).await.unwrap();
+    let actor = Some("link-staff-cookie");
+    let path = format!("/api{RESULTS_PATH}/entity-links");
+    let body = json!({"parent_entity_id":entity, "child_entity_id":other,"kind":"related"});
+    for (cookie, request_origin) in [(Some("golden-browser-reader"), origin), (actor, None)] {
+        let (status, _) = call(
+            web,
+            Method::POST,
+            &path,
+            cookie,
+            request_origin,
+            body.clone(),
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+    }
+    let (status, written) = call(web, Method::POST, &path, actor, origin, body).await;
+    assert_eq!(status, StatusCode::CREATED);
+    assert_eq!(written["created_by"], "user:links@example.test");
+    let link_id = written["id"].as_str().unwrap();
+    let route = format!("{path}/{link_id}");
+    let (status, _) = call(web, Method::DELETE, &route, actor, origin, Value::Null).await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = call(web, Method::DELETE, &route, actor, origin, Value::Null).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let audit: Value = client
+        .query_one(
+            "SELECT jsonb_agg(detail ORDER BY detail->>'method') FROM erweb.audit
+         WHERE session_id='link-staff' AND action='impersonated.mutation'
+           AND acting_org='acme' AND acting_role='steward'",
+            &[],
+        )
+        .await
+        .unwrap()
+        .get(0);
+    assert_eq!(
+        audit,
+        json!([
+            {"method":"DELETE", "path":format!("/v1{RESULTS_PATH}/entity-links/{link_id}")},
+            {"method":"POST", "path":format!("/v1{RESULTS_PATH}/entity-links")}
+        ])
+    );
 }
 
 #[tokio::test]

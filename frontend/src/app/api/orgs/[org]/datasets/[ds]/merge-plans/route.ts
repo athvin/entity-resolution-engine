@@ -17,25 +17,26 @@ interface MergePlan {
   golden_family_name: string | null;
   golden_email: string | null;
   golden_phone_e164: string | null;
+  golden_company_name: string | null;
+  golden_domain: string | null;
 }
 
 /** The server's own CSV header, in its order — the file must not depend on which
  * of the two producers a caller reached. */
-const COLUMNS = [
-  "entity_id",
-  "master_key",
-  "member_count",
-  "member_records",
+const COMMON_COLUMNS = ["entity_id", "master_key", "member_count", "member_records"] as const;
+const PERSON_COLUMNS = [
+  ...COMMON_COLUMNS,
   "golden_given_name",
   "golden_family_name",
   "golden_email",
   "golden_phone_e164",
 ] as const;
-
-/** Every value a merge plan can carry. Narrower than `unknown` on purpose: the
- * shape is known here, so a field that stopped being one of these should be a
- * type error rather than an `[object Object]` in someone's spreadsheet. */
-type PlanValue = MergePlan[(typeof COLUMNS)[number]];
+const ACCOUNT_COLUMNS = [
+  ...COMMON_COLUMNS,
+  "golden_company_name",
+  "golden_domain",
+  "golden_phone_e164",
+] as const;
 
 function csvPlan(plan: components["schemas"]["MergePlan"]): MergePlan {
   return {
@@ -47,6 +48,8 @@ function csvPlan(plan: components["schemas"]["MergePlan"]): MergePlan {
     golden_family_name: plan.family_name ?? null,
     golden_email: plan.email ?? null,
     golden_phone_e164: plan.phone_e164 ?? null,
+    golden_company_name: plan.company_name ?? null,
+    golden_domain: plan.domain ?? null,
   };
 }
 
@@ -59,11 +62,9 @@ function csvPlan(plan: components["schemas"]["MergePlan"]): MergePlan {
  * The pre-merge report (Cloudingo parity): every entity the engine would merge,
  * which member it would keep as master, and the golden values that survive.
  *
- * Asks erserver for JSON and renders the CSV here rather than proxying its
- * `format=csv` bytes, because `forward()` parses JSON — the same shape
- * `segments/export` uses. The column list is duplicated from the server's
- * writer deliberately: a reader comparing the two files should get the same
- * header, and a drift here is a visible diff rather than a silent reordering.
+ * The shared Rust query returns the elected records and the dataset type.
+ * Keep the browser's CSV column order for each type while this adapter
+ * serves older web releases.
  *
  * `policy` is validated against the mirrored vocabulary before the call so a
  * typo is a 422 from us with the list in it, not a round trip. The server
@@ -90,22 +91,23 @@ export async function GET(
 
     const searchParams = new URLSearchParams({ policy, format: "json" });
     if (since) searchParams.set("since", since);
-    const { items } = await forward(access, `/v1/orgs/${org}/datasets/${ds}/merge-plans`, {
-      searchParams,
-    });
+    const { items, entity_type } = await forward(
+      access,
+      `/v1/orgs/${org}/datasets/${ds}/merge-plans`,
+      {
+        searchParams,
+      },
+    );
 
     if (format === "json") {
-      return NextResponse.json({ items, policy });
+      return NextResponse.json({ items, policy, entity_type });
     }
 
-    const lines = [COLUMNS.join(",")];
+    const columns = entity_type === "account" ? ACCOUNT_COLUMNS : PERSON_COLUMNS;
+    const lines = [columns.join(",")];
     for (const item of items) {
       const plan = csvPlan(item);
-      // Annotated PlanValue rather than left to infer: csvRow takes `unknown[]`,
-      // and this is what keeps the type comment above honest — a field that
-      // stops being a PlanValue is a type error here, not an `[object Object]`
-      // in someone's spreadsheet.
-      lines.push(csvRow(COLUMNS.map((column): PlanValue => plan[column])));
+      lines.push(csvRow(columns.map((field) => plan[field])));
     }
     return new NextResponse(lines.join("\n") + "\n", {
       headers: {

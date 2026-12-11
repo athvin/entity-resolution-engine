@@ -19,6 +19,7 @@
 use std::collections::BTreeMap;
 use std::fmt;
 
+use er_config::EntityType;
 use er_schema::columns::GOLDEN_SURVIVABLE_COLUMNS;
 
 /// The closed policy vocabulary, in documentation order.
@@ -78,12 +79,7 @@ pub const ACCT_SURVIVABLE_COLUMNS: [&str; 7] = [
     "addr_postal",
 ];
 
-/// How many survivable attributes a member carries, over the S5 column set.
-fn completeness_expr() -> String {
-    completeness_over(&GOLDEN_SURVIVABLE_COLUMNS)
-}
-
-/// [`completeness_expr`] over an explicit column set.
+/// How many survivable attributes a member carries.
 fn completeness_over(columns: &[&str]) -> String {
     let terms = columns
         .iter()
@@ -109,6 +105,19 @@ pub fn masters_cte_sql(
     schema_qualifier: &str,
     source_ranks: Option<&BTreeMap<String, i64>>,
 ) -> Result<String, MasterElectionError> {
+    masters_over(policy, schema_qualifier, source_ranks, PERSON)
+}
+
+fn masters_over(
+    policy: &str,
+    schema_qualifier: &str,
+    source_ranks: Option<&BTreeMap<String, i64>>,
+    Relations {
+        std,
+        lineage,
+        survivable,
+    }: Relations<'_>,
+) -> Result<String, MasterElectionError> {
     if !MASTER_ELECTION_POLICIES.contains(&policy) {
         return Err(MasterElectionError(format!(
             "{policy:?} is not a master-election policy; the vocabulary is {MASTER_ELECTION_POLICIES:?}"
@@ -126,7 +135,7 @@ pub fn masters_cte_sql(
                       ) AS rank \
                FROM ( \
                  SELECT l.entity_id, l.record_key, count(*) AS won_attributes \
-                 FROM {schema_qualifier}.golden_lineage l \
+                 FROM {schema_qualifier}.{lineage} l \
                  JOIN affected a ON a.entity_id = l.entity_id \
                  GROUP BY l.entity_id, l.record_key \
                ) \
@@ -148,7 +157,7 @@ pub fn masters_cte_sql(
         // `ingested_at` is NOT NULL (S5), so the COALESCE never yields NULL.
         "most_recent" => "COALESCE(s.updated_at_source, s.ingested_at) DESC".to_string(),
         "oldest" => "COALESCE(s.updated_at_source, s.ingested_at) ASC".to_string(),
-        _ => format!("{} DESC", completeness_expr()), // most_complete
+        _ => format!("{} DESC", completeness_over(survivable)), // most_complete
     };
 
     Ok(format!(
@@ -160,7 +169,7 @@ pub fn masters_cte_sql(
                   ) AS rank \
            FROM {schema_qualifier}.entity_membership m \
            JOIN affected a ON a.entity_id = m.entity_id \
-           JOIN {schema_qualifier}.int_std_records s ON s.record_key = m.record_key \
+           JOIN {schema_qualifier}.{std} s ON s.record_key = m.record_key \
          ) WHERE rank = 1"
     ))
 }
@@ -189,8 +198,23 @@ pub fn merge_plans_sql(
     source_ranks: Option<&BTreeMap<String, i64>>,
     protect: bool,
     since: bool,
+    entity_type: EntityType,
 ) -> Result<String, MasterElectionError> {
-    let masters_sql = masters_cte_sql(policy, schema_qualifier, source_ranks)?;
+    let (relations, golden, preview) = match entity_type {
+        EntityType::Person => (
+            PERSON,
+            "golden_records",
+            "g.given_name, g.family_name, g.email, g.phone_e164, \
+             NULL::VARCHAR AS company_name, NULL::VARCHAR AS domain",
+        ),
+        EntityType::Account => (
+            ACCOUNT,
+            "acct_golden_records",
+            "NULL::VARCHAR AS given_name, NULL::VARCHAR AS family_name, \
+             NULL::VARCHAR AS email, g.phone_e164, g.company_name, g.domain",
+        ),
+    };
+    let masters_sql = masters_over(policy, schema_qualifier, source_ranks, relations)?;
     let since_filter = if since {
         "AND occurred_at >= $1::timestamp "
     } else {
@@ -252,10 +276,10 @@ pub fn merge_plans_sql(
          ) \
          SELECT gr.entity_id, gr.master_key, gr.member_count, \
                 m.source_system, m.source_record_id, m.record_key, \
-                g.given_name, g.family_name, g.email, g.phone_e164 \
+                {preview} \
          FROM plan_groups gr \
          JOIN {schema_qualifier}.entity_membership m ON m.entity_id = gr.entity_id \
-         LEFT JOIN {schema_qualifier}.golden_records g ON g.id = gr.entity_id \
+         LEFT JOIN {schema_qualifier}.{golden} g ON g.id = gr.entity_id \
          ORDER BY gr.entity_id, m.record_key"
     ))
 }
@@ -282,17 +306,7 @@ pub fn scoped_masters_sql(
     source_ranks: Option<&BTreeMap<String, i64>>,
     protect: bool,
 ) -> Result<String, MasterElectionError> {
-    scoped_masters_over(
-        policy,
-        schema_qualifier,
-        source_ranks,
-        protect,
-        Relations {
-            std: "int_std_records",
-            lineage: "golden_lineage",
-            survivable: &GOLDEN_SURVIVABLE_COLUMNS,
-        },
-    )
+    scoped_masters_over(policy, schema_qualifier, source_ranks, protect, PERSON)
 }
 
 /// The Account twin of [`scoped_masters_sql`] (#1309): the same election,
@@ -309,17 +323,7 @@ pub fn acct_scoped_masters_sql(
     source_ranks: Option<&BTreeMap<String, i64>>,
     protect: bool,
 ) -> Result<String, MasterElectionError> {
-    scoped_masters_over(
-        policy,
-        schema_qualifier,
-        source_ranks,
-        protect,
-        Relations {
-            std: "acct_int_std_records",
-            lineage: "acct_golden_lineage",
-            survivable: &ACCT_SURVIVABLE_COLUMNS,
-        },
-    )
+    scoped_masters_over(policy, schema_qualifier, source_ranks, protect, ACCOUNT)
 }
 
 /// The entity-type-specific relations the scoped election reads.
@@ -328,6 +332,18 @@ struct Relations<'a> {
     lineage: &'a str,
     survivable: &'a [&'a str],
 }
+
+const PERSON: Relations<'static> = Relations {
+    std: "int_std_records",
+    lineage: "golden_lineage",
+    survivable: &GOLDEN_SURVIVABLE_COLUMNS,
+};
+
+const ACCOUNT: Relations<'static> = Relations {
+    std: "acct_int_std_records",
+    lineage: "acct_golden_lineage",
+    survivable: &ACCT_SURVIVABLE_COLUMNS,
+};
 
 fn scoped_masters_over(
     policy: &str,
