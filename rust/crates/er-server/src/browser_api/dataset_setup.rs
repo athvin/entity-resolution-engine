@@ -1,14 +1,14 @@
 //! Browser entry points for the shared dataset registry and provisioning job.
 
-use axum::body::to_bytes;
 use axum::extract::{Extension, Path, State, rejection::JsonRejection};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::{Json, Router, routing::get, routing::post};
 use serde::{Deserialize, Deserializer};
-use serde_json::Value;
 
-use super::{Workspace, browser_read, dataset_principal, identity, require_same_origin};
+use super::{
+    Workspace, browser_read, dataset_principal, identity, operation_response, require_same_origin,
+};
 use crate::web_session::Refusal;
 use crate::{AppState, DatasetIn, DatasetPatch, Principal, Role};
 
@@ -134,7 +134,7 @@ async fn create(
         s3_ingest_prefix: None,
         sample: input.sample,
     };
-    write_response(
+    operation_response(
         crate::create_dataset_with_access(principal, state.0, path.0, shared, sample).await,
     )
     .await
@@ -176,7 +176,7 @@ async fn rename(
     let changes = DatasetPatch {
         display_name: display_name(input.display_name, invalid)?,
     };
-    write_response(
+    operation_response(
         crate::update_dataset(principal, state, path, Json(changes))
             .await
             .into_response(),
@@ -191,7 +191,7 @@ async fn suspend(
     headers: HeaderMap,
 ) -> Result<Response, Refusal> {
     let principal = dataset_writer(&web, &state, &path, &headers).await?;
-    write_response(
+    operation_response(
         crate::suspend_dataset(principal, state, path)
             .await
             .into_response(),
@@ -206,38 +206,10 @@ async fn resume(
     headers: HeaderMap,
 ) -> Result<Response, Refusal> {
     let principal = dataset_writer(&web, &state, &path, &headers).await?;
-    write_response(
+    operation_response(
         crate::resume_dataset(principal, state, path)
             .await
             .into_response(),
     )
     .await
-}
-
-pub(super) async fn write_response(response: Response) -> Result<Response, Refusal> {
-    let status = response.status();
-    if !matches!(
-        status,
-        StatusCode::UNPROCESSABLE_ENTITY | StatusCode::CONFLICT
-    ) {
-        return browser_read(response);
-    }
-    let detail = match to_bytes(response.into_body(), 8192).await {
-        Ok(body) => serde_json::from_slice::<Value>(&body).ok(),
-        Err(_) => None,
-    };
-    let message = detail
-        .as_ref()
-        .and_then(|value| value["detail"].as_str())
-        .unwrap_or("the dataset operation was refused");
-    let code = if status == StatusCode::UNPROCESSABLE_ENTITY {
-        "validation"
-    } else if message.starts_with("Idempotency-Key") {
-        "conflict"
-    } else if message.contains("dataset") {
-        "dataset_not_active"
-    } else {
-        "org_not_active"
-    };
-    Err(Refusal(status, code, message.into()))
 }

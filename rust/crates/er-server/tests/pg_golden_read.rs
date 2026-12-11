@@ -7,17 +7,20 @@
 //!     cargo test -p er-server --test pg_golden_read
 
 use std::collections::BTreeSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use arrow::array::{Array, StringArray};
 use arrow::datatypes::SchemaRef;
 use arrow::record_batch::RecordBatch;
-use axum::body::Body;
+use axum::Router;
+use axum::body::{Body, to_bytes};
 use axum::http::{Request, StatusCode, header};
-use er_server::{AppState, app, pg};
+use axum::response::Response;
+use er_server::{AppState, app, customer_api, pg};
 use tower::ServiceExt;
 
 use crate::common;
+use crate::pg_browser_datasets::browser;
 
 /// A decoded golden-records Arrow page: the IPC schema, the batches, and the
 /// snapshot / next-cursor that travel in response headers.
@@ -170,6 +173,128 @@ fn populate_lake(catalog: &str, data_path: &str) {
     // attaches it read-only.
 }
 
+const RESULTS_PATH: &str = "/orgs/acme/datasets/default";
+
+async fn result_request(router: &Router, path: &str, credential: Option<(&str, &str)>) -> Response {
+    let mut request = Request::get(path);
+    if let Some((header, value)) = credential {
+        request = request.header(header, value);
+    }
+    router
+        .clone()
+        .oneshot(request.body(Body::empty()).unwrap())
+        .await
+        .unwrap()
+}
+
+async fn browser_result_reads(
+    state: AppState,
+    client: &tokio_postgres::Client,
+    root: &Path,
+    entity: &str,
+    key: &str,
+    snapshot: i64,
+) {
+    common::migrate_web_schema(client).await;
+    client.batch_execute(
+        "INSERT INTO erweb.users (id,email,display_name) VALUES ('reader','reader@example.test','Reader');
+         INSERT INTO erweb.org_members (user_id,org,role) VALUES ('reader','acme','viewer');",
+    )
+    .await
+    .unwrap();
+    client.execute(
+        "INSERT INTO erweb.sessions (id,user_id,token_hash,expires_at) VALUES ('reader','reader',$1,now()+interval '1 hour')",
+        &[&pg::hash_secret("golden-browser-reader")],
+    ).await.unwrap();
+    let org_id = pg::org_id_by_name(client, "acme").await.unwrap().unwrap();
+    let (_, viewer_key) = pg::issue_key(client, &org_id, "viewer").await.unwrap();
+    let bearer = format!("Bearer {viewer_key}");
+    let signed = Some(("cookie", "er_session=golden-browser-reader"));
+    let customer = Some(("authorization", bearer.as_str()));
+    std::fs::write(root.join("index.html"), "<main>Workspace</main>").unwrap();
+    let web = browser(state.clone(), root, false);
+    let api = customer_api::app(state);
+
+    let keys =
+        serde_urlencoded::to_string([("key", key), ("key", "missing"), ("key", key)]).unwrap();
+    let cases = [
+        (
+            "/golden-records?limit=3&limit=1&snapshot=ignored".into(),
+            "/golden-records?limit=3".into(),
+        ),
+        (
+            format!("/golden-records/{entity}?snapshot={snapshot}.0&snapshot=ignored"),
+            format!("/golden-records/{entity}?snapshot={snapshot}"),
+        ),
+        (
+            "/duplicates?min_members=2&min_members=123&snapshot=ignored".into(),
+            "/duplicates?min_members=2".into(),
+        ),
+        (format!("/records?{keys}"), format!("/records?{keys}")),
+        (
+            format!("/entities/{entity}/links"),
+            format!("/entities/{entity}/links"),
+        ),
+    ];
+    let mut cursor = None;
+    for (browser_query, customer_query) in cases {
+        let path = format!("/api{RESULTS_PATH}{browser_query}");
+        let response = result_request(&web, &path, signed).await;
+        assert_eq!(response.status(), StatusCode::OK, "{path}");
+        assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+        let expected = result_request(
+            &api,
+            &format!("/v1{RESULTS_PATH}{customer_query}"),
+            customer,
+        )
+        .await;
+        assert_eq!(expected.status(), StatusCode::OK);
+        for name in ["content-type", "x-er-snapshot", "x-er-next-cursor"] {
+            assert_eq!(
+                response.headers().get(name),
+                expected.headers().get(name),
+                "{path} {name}"
+            );
+        }
+        if let Some(value) = response.headers().get("x-er-next-cursor") {
+            cursor = Some(value.to_str().unwrap().to_owned());
+        }
+        assert_eq!(
+            to_bytes(response.into_body(), 1 << 20).await.unwrap(),
+            to_bytes(expected.into_body(), 1 << 20).await.unwrap(),
+            "{path}"
+        );
+        let unsigned = result_request(&web, &path, None).await;
+        assert_eq!(unsigned.status(), StatusCode::UNAUTHORIZED, "{path}");
+        let foreign = result_request(&web, &path.replacen("/acme/", "/other/", 1), signed).await;
+        assert_eq!(foreign.status(), StatusCode::NOT_FOUND, "{path}");
+    }
+    let next = format!("/golden-records?limit=3&cursor={}", cursor.unwrap());
+    let response = result_request(&web, &format!("/api{RESULTS_PATH}{next}"), signed).await;
+    let expected = result_request(&api, &format!("/v1{RESULTS_PATH}{next}"), customer).await;
+    let actual_page = arrow_page(response).await;
+    let expected_page = arrow_page(expected).await;
+    assert_eq!(
+        actual_page.string_values("id"),
+        expected_page.string_values("id")
+    );
+    assert_eq!(actual_page.snapshot, Some(snapshot));
+
+    for path in [
+        format!("/golden-records/{entity}?snapshot=invalid"),
+        "/golden-records?cursor=invalid".into(),
+        "/duplicates?min_members=4&max_members=2".into(),
+    ] {
+        let response = result_request(&web, &format!("/api{RESULTS_PATH}{path}"), signed).await;
+        assert_eq!(
+            response.status(),
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "{path}"
+        );
+        assert_eq!(json_body(response).await["code"], "validation");
+    }
+}
+
 #[tokio::test]
 async fn golden_records_read_over_ducklake() {
     let Some(db) = common::fresh_db("golden_read").await else {
@@ -197,7 +322,8 @@ async fn golden_records_read_over_ducklake() {
     // An org whose env points the read API at that lake.
     let mut client = pg::connect(&dsn).await.unwrap();
     pg::ensure_schema(&mut client).await.unwrap();
-    let app = app(AppState::with_pg("op-secret".to_string(), dsn.clone()));
+    let state = AppState::with_pg("op-secret".to_string(), dsn);
+    let app = app(state.clone());
 
     // `config_path` and `env.ER_CONFIG_PATH` must name the SAME file. This
     // fixture used to send a hardcoded `/configs/acme.yaml` for the column while
@@ -240,7 +366,8 @@ async fn golden_records_read_over_ducklake() {
         10,
         "base_10 resolves to 10 golden records"
     );
-    assert!(page.snapshot.unwrap() >= 1);
+    let snapshot = page.snapshot.unwrap();
+    assert!(snapshot >= 1);
     assert!(page.next_cursor.is_none());
     assert!(page.has_field("id"));
     assert!(page.has_field("given_name"));
@@ -316,6 +443,8 @@ async fn golden_records_read_over_ducklake() {
         .as_str()
         .unwrap()
         .to_string();
+
+    browser_result_reads(state, &client, &tmp, &some_entity, &some_key, snapshot).await;
 
     // Detail of an absent entity is a 404.
     let resp = app

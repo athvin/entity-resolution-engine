@@ -143,6 +143,11 @@ kubectl -n "$CI_NAMESPACE" run "smoke-${GITHUB_RUN_ID:-local}" --rm -i --restart
 	  check_browser_status 401 GET /api/orgs/preview/datasets/default/jobs
 	  check_browser_status 403 POST /api/orgs/preview/datasets/default/jobs/submit
 	  check_browser_status 403 POST /api/orgs/preview/datasets/default/imports
+	  check_browser_status 401 GET /api/orgs/preview/datasets/default/golden-records
+	  check_browser_status 401 GET /api/orgs/preview/datasets/default/golden-records/entity
+	  check_browser_status 401 GET /api/orgs/preview/datasets/default/duplicates
+	  check_browser_status 401 GET /api/orgs/preview/datasets/default/records
+	  check_browser_status 401 GET /api/orgs/preview/datasets/default/entities/entity/links
 	  for path in /preview/default/sources /preview/default/sources/new; do
 	    check_browser_status 307 GET "$path"
 	  done

@@ -7,8 +7,7 @@ use axum::{Json, Router, routing::get, routing::post};
 use serde::Deserialize;
 use serde_json::json;
 
-use super::dataset_setup::write_response;
-use super::{Workspace, browser_read, dataset_principal, require_same_origin};
+use super::{Workspace, browser_read, dataset_principal, operation_response, require_same_origin};
 use crate::web_session::Refusal;
 use crate::{AppState, EnqueueJob, ListJobsQuery, Role, RunEntityEventsQuery, RunJobOptions};
 
@@ -98,7 +97,7 @@ async fn submit(
         params: body.params,
     };
     let Path((org, ds)) = path;
-    write_response(
+    operation_response(
         crate::create_job_with_key(
             principal,
             state,
@@ -122,7 +121,7 @@ async fn list(
     let Path((org, ds)) = path;
     match crate::jobs_for_dataset(&state, &org, &ds, params).await {
         Ok(jobs) => Ok(Json(jobs).into_response()),
-        Err(response) => write_response(*response).await,
+        Err(response) => operation_response(*response).await,
     }
 }
 
@@ -168,7 +167,7 @@ async fn cancel(
     require_same_origin(&web, &headers)?;
     let dataset = (org, ds);
     let principal = dataset_principal(&state, &dataset, &headers).await?;
-    write_response(
+    operation_response(
         crate::cancel_job(principal, state, Path((dataset.0, dataset.1, job_id)))
             .await
             .into_response(),
@@ -185,7 +184,7 @@ async fn resume(
     require_same_origin(&web, &headers)?;
     let dataset = (org, ds);
     let principal = dataset_principal(&state, &dataset, &headers).await?;
-    write_response(
+    operation_response(
         crate::resume_job(principal, state, Path((dataset.0, dataset.1, job_id)))
             .await
             .into_response(),
@@ -214,7 +213,7 @@ async fn events(
 ) -> Result<Response, Refusal> {
     let dataset = (org, ds);
     let principal = dataset_principal(&state, &dataset, &headers).await?;
-    write_response(
+    operation_response(
         crate::run_entity_events(
             principal,
             state,
