@@ -14,6 +14,7 @@ mod invitations;
 mod jobs;
 mod manual_merge;
 mod marketing;
+mod onboarding;
 mod public_contact;
 mod public_counts;
 mod record_corrections;
@@ -25,6 +26,7 @@ mod sources;
 mod staff;
 mod tags;
 mod task_facts;
+mod workspace_landing;
 
 use std::path::{Path as FilePath, PathBuf};
 
@@ -113,6 +115,7 @@ pub fn app(state: AppState, dir: &FilePath, config: BrowserConfig) -> std::io::R
             "/legal/cookies",
             ServeFile::new(dir.join("reference/legal-cookies.html")).precompressed_gzip(),
         )
+        .route("/{org}", get(workspace_landing::enter))
         .route("/{org}/settings/usage", get(page))
         .route("/{org}/{ds}/sources", get(source_page))
         .route("/{org}/{ds}/sources/new", get(source_page))
@@ -121,6 +124,7 @@ pub fn app(state: AppState, dir: &FilePath, config: BrowserConfig) -> std::io::R
         .route("/{org}/{ds}/records/{entity_id}", get(result_page))
         .route("/{org}/{ds}/settings/config", get(result_page))
         .merge(sign_in::routes(dir))
+        .merge(onboarding::routes(dir))
         .merge(account::routes())
         .merge(invitations::routes(dir))
         .route_service("/reset", ServeFile::new(dir.join("reset.html")))
@@ -186,7 +190,8 @@ async fn browser_headers(request: Request, next: Next) -> Response {
         path.starts_with("/app-assets/assets/") || path.starts_with("/app-assets/marketing/");
     let contract = request.uri().path() == "/api/openapi";
     let crawl_metadata = matches!(request.uri().path(), "/robots.txt" | "/sitemap.xml");
-    let private_referrer = matches!(path, "/login" | "/reset")
+    let private_referrer = matches!(path, "/login" | "/reset" | "/join" | "/welcome")
+        || path.starts_with("/app-api/auth/onboarding/")
         || path.starts_with("/api/auth/sso/")
         || path.starts_with("/reset/")
         || path.starts_with("/invite/")

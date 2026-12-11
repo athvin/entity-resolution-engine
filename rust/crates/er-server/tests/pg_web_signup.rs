@@ -2,10 +2,10 @@
 use axum::{
     Router,
     body::{Body, to_bytes},
-    http::{Request, StatusCode},
+    http::{Method, Request, StatusCode, header},
 };
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
-use er_server::{AppState, app, pg};
+use er_server::{AppState, app, browser_api, pg};
 use ring::{aead, hkdf};
 use serde_json::{Value, json};
 use tower::ServiceExt;
@@ -38,6 +38,64 @@ async fn status(router: &Router, user: &str) -> (StatusCode, Value) {
         json!({"org":"founder-workspace"}),
     )
     .await
+}
+
+const SITE: &str = "https://example.test";
+
+async fn browser_request(
+    router: &Router,
+    request: Request<Body>,
+) -> (StatusCode, axum::http::HeaderMap, Value) {
+    let response = router.clone().oneshot(request).await.unwrap();
+    let (parts, body) = response.into_parts();
+    let body = to_bytes(body, 8192).await.unwrap();
+    (
+        parts.status,
+        parts.headers,
+        serde_json::from_slice(&body).unwrap(),
+    )
+}
+
+fn browser_post(path: &str, pending: Option<&Value>, input: Value) -> Request<Body> {
+    let mut request = Request::post(path)
+        .header(header::ORIGIN, SITE)
+        .header(header::CONTENT_TYPE, "application/json");
+    if let Some(pending) = pending {
+        request = request.header(
+            header::COOKIE,
+            format!("er_pending_identity={}", pending.as_str().unwrap()),
+        );
+    }
+    request.body(Body::from(input.to_string())).unwrap()
+}
+
+async fn browser_get(router: &Router, path: &str, cookie: &str) -> (StatusCode, Value) {
+    let request = Request::builder()
+        .method(Method::GET)
+        .uri(path)
+        .header(header::COOKIE, cookie)
+        .body(Body::empty())
+        .unwrap();
+    let (status, headers, body) = browser_request(router, request).await;
+    assert_eq!(headers[header::CACHE_CONTROL], "no-store");
+    (status, body)
+}
+
+fn browser_session(headers: &axum::http::HeaderMap) -> &str {
+    let mut cookies = headers.get_all(header::SET_COOKIE).iter();
+    let session = cookies.next().unwrap().to_str().unwrap();
+    let clear_pending = cookies.next().unwrap().to_str().unwrap();
+    assert!(cookies.next().is_none());
+    assert_eq!(
+        clear_pending,
+        "er_pending_identity=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0; Secure"
+    );
+    let (session, options) = session.split_once(';').unwrap();
+    assert_eq!(
+        options,
+        " Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000; Secure"
+    );
+    session
 }
 
 const TEST_SECRET: &str = "founder-signup-test-only-cookie-key-base";
@@ -78,6 +136,45 @@ fn founder_request(subject: &str, slug: &str) -> Value {
 async fn signup_provisions_a_workspace_once_and_recovers_a_failed_attempt() {
     signup_commits_the_workspace_and_job_once_and_recovers_a_failed_attempt().await;
     only_the_founder_reads_the_workspace_phases_as_provisioning_progresses().await;
+}
+
+async fn verify_browser_invitation(browser: &Router) {
+    let request = founder_request("invitee", "another-workspace");
+    let pending = &request["pending"];
+    let cookie = format!("er_pending_identity={}", pending.as_str().unwrap());
+    assert_eq!(
+        browser_get(browser, "/app-api/auth/onboarding/join", "").await,
+        (StatusCode::OK, json!({"redirect":"/login?error=sso_state"})),
+    );
+    assert_eq!(
+        browser_get(browser, "/app-api/auth/onboarding/welcome", &cookie).await,
+        (StatusCode::OK, json!({"redirect":"/join"})),
+    );
+    let (status, offers) = browser_get(browser, "/app-api/auth/onboarding/join", &cookie).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(offers["email"], "invitee@example.test");
+    assert_eq!(offers["live"][0]["invite_id"], "offer");
+    let confirm = || {
+        browser_post(
+            "/api/auth/join",
+            Some(pending),
+            json!({"invite_ids":["offer"]}),
+        )
+    };
+    let (status, headers, receipt) = browser_request(browser, confirm()).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(receipt, json!({"ok":true,"redirect":"/other"}));
+    let session = browser_session(&headers);
+    assert_eq!(
+        browser_get(browser, "/app-api/auth/session", session)
+            .await
+            .0,
+        StatusCode::OK
+    );
+    assert_eq!(
+        browser_request(browser, confirm()).await.0,
+        StatusCode::CONFLICT
+    );
 }
 
 async fn signup_commits_the_workspace_and_job_once_and_recovers_a_failed_attempt() {
@@ -125,6 +222,20 @@ async fn signup_commits_the_workspace_and_job_once_and_recovers_a_failed_attempt
             account_env_extra: serde_json::Map::new(),
             engine_seed_dir: None,
         })));
+    std::fs::write(dir.path().join("index.html"), "<main>Workspace</main>").unwrap();
+    let browser = browser_api::app(
+        state.clone(),
+        dir.path(),
+        browser_api::BrowserConfig {
+            origin: SITE.into(),
+            asset_dir: None,
+            insecure_cookies: false,
+            tours: false,
+            fixture_tours: false,
+            contact_intake: false,
+        },
+    )
+    .unwrap();
     let router = app(state);
     let request = founder_request("founder", "founder-workspace");
     assert_eq!(
@@ -177,14 +288,68 @@ async fn signup_commits_the_workspace_and_job_once_and_recovers_a_failed_attempt
     .await;
     assert_eq!(refused, StatusCode::CONFLICT);
     assert_eq!(detail["detail"]["redirect"], "/join");
-    let (a, b) = tokio::join!(
+    verify_browser_invitation(&browser).await;
+    let mut unsigned = browser_post(
+        "/api/auth/signup/workspace",
+        Some(&request["pending"]),
+        request["input"].clone(),
+    );
+    unsigned.headers_mut().remove(header::ORIGIN);
+    assert_eq!(
+        browser_request(&browser, unsigned).await.0,
+        StatusCode::FORBIDDEN
+    );
+    let (a, (code, headers, b)) = tokio::join!(
         post(&router, "workspace", None, request.clone()),
-        post(&router, "workspace", None, request),
+        browser_request(
+            &browser,
+            browser_post(
+                "/api/auth/signup/workspace",
+                Some(&request["pending"]),
+                request["input"].clone(),
+            )
+        ),
     );
     assert_eq!(a.0, StatusCode::CREATED);
-    assert_eq!(b.0, StatusCode::CREATED);
-    assert_eq!(a.1["org"], b.1["org"]);
-    let token = a.1["session_token"].as_str().unwrap();
+    assert_eq!(code, StatusCode::CREATED);
+    assert_eq!(b, json!({"org":a.1["org"],"state":"provisioning"}));
+    let cookie = browser_session(&headers);
+    let token = cookie.strip_prefix("er_session=").unwrap();
+    let landing = browser
+        .clone()
+        .oneshot(
+            Request::get("/founder-workspace")
+                .header(header::COOKIE, cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(landing.status(), StatusCode::TEMPORARY_REDIRECT);
+    assert_eq!(
+        landing.headers()[header::LOCATION],
+        "/welcome?org=founder-workspace"
+    );
+
+    let (code, resume) = browser_get(
+        &browser,
+        "/app-api/auth/onboarding/welcome?org=founder-workspace",
+        cookie,
+    )
+    .await;
+    assert_eq!(code, StatusCode::OK);
+    assert_eq!(resume["workspace"]["email"], "founder@example.test");
+    assert_eq!(resume["workspace"]["status"]["org"], "founder-workspace");
+    assert_eq!(
+        browser_get(
+            &browser,
+            "/api/auth/signup/status?org=founder-workspace",
+            cookie
+        )
+        .await
+        .1,
+        resume["workspace"]["status"],
+    );
     assert_eq!(
         post(
             &router,
@@ -250,7 +415,7 @@ async fn signup_commits_the_workspace_and_job_once_and_recovers_a_failed_attempt
         post(
             &router,
             "resume",
-            Some(b.1["session_token"].as_str().unwrap()),
+            Some(a.1["session_token"].as_str().unwrap()),
             json!({"org":"founder-workspace"}),
         )
         .await,
@@ -266,17 +431,15 @@ async fn signup_commits_the_workspace_and_job_once_and_recovers_a_failed_attempt
             })
         )
     );
-    assert_eq!(
-        post(
-            &router,
-            "retry",
-            Some(token),
-            json!({"org":"founder-workspace"})
-        )
-        .await
-        .0,
-        StatusCode::OK
+    let mut retry = browser_post(
+        "/api/auth/signup/retry",
+        None,
+        json!({"org":"founder-workspace"}),
     );
+    retry
+        .headers_mut()
+        .insert(header::COOKIE, cookie.parse().unwrap());
+    assert_eq!(browser_request(&browser, retry).await.0, StatusCode::OK);
     let jobs = pg::list_jobs(&client, &workspace.id).await.unwrap();
     assert_eq!(jobs.len(), 2);
     assert_ne!(&jobs[0].id, original_id);

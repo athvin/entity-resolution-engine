@@ -20,7 +20,7 @@ const ATTEMPT_SECONDS: u32 = 10 * 60;
 const PENDING_SECONDS: u32 = 15 * 60;
 const ATTEMPT_PATH: &str = "/api/auth/sso";
 const ATTEMPT: &str = "er_sso_google";
-const PENDING: &str = "er_pending_identity";
+pub(super) const PENDING: &str = "er_pending_identity";
 const SESSION: &str = "er_session";
 
 pub(super) fn routes(dir: &Path) -> Router<AppState> {
@@ -92,6 +92,13 @@ pub(super) fn set_session_cookie(
     token: &str,
 ) -> Result<(), Refusal> {
     set_cookie(web, response, SESSION, token, "/", SESSION_SECONDS)
+}
+
+pub(super) fn clear_pending_cookie(
+    web: &Workspace,
+    response: &mut Response,
+) -> Result<(), Refusal> {
+    set_cookie(web, response, PENDING, "", "/", 0)
 }
 
 fn set_cookie(

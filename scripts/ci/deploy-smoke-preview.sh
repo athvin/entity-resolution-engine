@@ -68,7 +68,7 @@ target_reference="$(kubectl -n "$CI_NAMESPACE" exec "deployment/web-api-$TARGET"
     sh -ec '
         test -s /workspace/marketing-paths.json
         cd /workspace
-        sha256sum login.html reset.html invite.html reference/api.html reference/openapi.json reference/legal-privacy.html reference/legal-cookies.html \
+        sha256sum login.html reset.html invite.html welcome.html join.html reference/api.html reference/openapi.json reference/legal-privacy.html reference/legal-cookies.html \
             reference/legal-terms.html reference/legal-refunds.html
         test -s crawl/origin.txt
         web_origin=${ER_BROWSER_ORIGIN:-${ERWEB_PUBLIC_BASE_URL:-}}
@@ -114,6 +114,8 @@ kubectl -n "$CI_NAMESPACE" run "smoke-${GITHUB_RUN_ID:-local}" --rm -i --restart
 	      login.html) path=/login ;;
 	      reset.html) path=/reset ;;
 	      invite.html) path=/invite/fixture-invitation-link ;;
+	      welcome.html) path=/welcome ;;
+	      join.html) path=/join ;;
 	      reference/api.html) path=/docs/api ;;
 	      reference/openapi.json) path=/api/openapi ;;
 	      reference/legal-privacy.html) path=/legal/privacy ;;
@@ -222,6 +224,15 @@ kubectl -n "$CI_NAMESPACE" run "smoke-${GITHUB_RUN_ID:-local}" --rm -i --restart
 	  check_browser_status 403 POST /api/orgs/preview/datasets/default/merges
 	  check_browser_status 403 POST /app-api/orgs/preview/datasets/default/results/manual-merge/preview
 	  check_browser_status 403 POST /app-api/orgs/preview/datasets/default/results/manual-merge/confirm
+
+	  check_browser_status 307 GET /preview
+	  check_browser_status 200 GET /app-api/auth/onboarding/join
+	  curl -fsS --max-time 10 http://er-browser-preview:8002/app-api/auth/onboarding/join |
+	    grep -F "\"redirect\":\"/login?error=sso_state\"" >/dev/null
+	  check_browser_status 401 GET "/api/auth/signup/status?org=preview"
+	  check_browser_status 403 POST /api/auth/join
+	  check_browser_status 403 POST /api/auth/signup/workspace
+	  check_browser_status 403 POST /api/auth/signup/retry
 
 	  check_browser_status 200 GET /reset
 	  check_browser_status 200 GET /reset/fixture-reset-link

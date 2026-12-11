@@ -46,21 +46,25 @@ async fn offers(
     State(state): State<AppState>,
     Json(input): Json<View>,
 ) -> Result<impl IntoResponse, Refusal> {
+    let body = invitation_offers(&state, input.pending.as_deref(), input.welcome).await?;
+    Ok(([(header::CACHE_CONTROL, "no-store")], Json(body)))
+}
+
+pub(crate) async fn invitation_offers(
+    state: &AppState,
+    pending: Option<&str>,
+    welcome: bool,
+) -> Result<serde_json::Value, Refusal> {
     let can_found = state
         .pending_signin
         .as_ref()
         .is_some_and(|signin| signin.can_found);
-    if input.welcome && !can_found {
-        return Ok((
-            [(header::CACHE_CONTROL, "no-store")],
-            Json(json!({
-                "redirect":"/login?error=sso_no_access"
-            })),
-        ));
+    if welcome && !can_found {
+        return Ok(json!({"redirect":"/login?error=sso_no_access"}));
     }
-    let identity = PendingIdentity::read(&state, input.pending.as_deref())?;
-    let db = web_session::store(&state).await?;
-    let link_hash = (!input.welcome).then(|| identity.invite_hash()).flatten();
+    let identity = PendingIdentity::read(state, pending)?;
+    let db = web_session::store(state).await?;
+    let link_hash = (!welcome).then(|| identity.invite_hash()).flatten();
     let mut live = Vec::new();
     let mut expired = Vec::new();
     let offers = invites::read::offers(&*db, &identity.email, link_hash.as_deref()).await?;
@@ -80,12 +84,11 @@ async fn offers(
             live.push(offer);
         }
     }
-    let body = if input.welcome && !live.is_empty() {
+    Ok(if welcome && !live.is_empty() {
         json!({"redirect":"/join"})
     } else {
         json!({"email":identity.email,"name":identity.name,"can_found":can_found,"live":live,"expired":expired})
-    };
-    Ok(([(header::CACHE_CONTROL, "no-store")], Json(body)))
+    })
 }
 
 #[derive(Deserialize)]
@@ -173,9 +176,23 @@ async fn join(
     body: Result<Json<Join>, JsonRejection>,
 ) -> Result<impl IntoResponse, Refusal> {
     let Json(input) = body.map_err(|_| validation("choose at least one workspace"))?;
-    let identity = PendingIdentity::read(&state, input.pending.as_deref())?;
-    let mut selected: Selection = serde_json::from_value(input.input)
-        .map_err(|_| validation("choose at least one workspace"))?;
+    let (target, token) =
+        join_invitations(&state, &headers, input.pending.as_deref(), input.input).await?;
+    Ok((
+        [(header::CACHE_CONTROL, "no-store")],
+        Json(json!({"ok":true,"redirect":target,"session_token":token})),
+    ))
+}
+
+pub(crate) async fn join_invitations(
+    state: &AppState,
+    headers: &HeaderMap,
+    pending: Option<&str>,
+    input: serde_json::Value,
+) -> Result<(String, String), Refusal> {
+    let identity = PendingIdentity::read(state, pending)?;
+    let mut selected: Selection =
+        serde_json::from_value(input).map_err(|_| validation("choose at least one workspace"))?;
     if !(1..=20).contains(&selected.invite_ids.len())
         || selected
             .invite_ids
@@ -187,7 +204,7 @@ async fn join(
     selected.invite_ids.sort_unstable();
     selected.invite_ids.dedup();
 
-    let mut db = web_session::store(&state).await?;
+    let mut db = web_session::store(state).await?;
     let tx = db.transaction().await?;
     crate::web_sso::lock_subject(&tx, &identity.sub).await?;
     let link_hash = identity.invite_hash();
@@ -212,7 +229,7 @@ async fn join(
     let session = id();
     let token = pg::random_token(32);
     sessions::create::login(&tx, &session, &user, &pg::hash_secret(&token), false).await?;
-    let traceparent = forwarded_traceparent_header(&headers);
+    let traceparent = forwarded_traceparent_header(headers);
     let trace = traceparent
         .as_deref()
         .and_then(|header| header.split('-').nth(1));
@@ -230,8 +247,5 @@ async fn join(
     )
     .await?;
     tx.commit().await?;
-    Ok((
-        [(header::CACHE_CONTROL, "no-store")],
-        Json(json!({"ok":true,"redirect":format!("/{first}"),"session_token":token})),
-    ))
+    Ok((format!("/{first}"), token))
 }
