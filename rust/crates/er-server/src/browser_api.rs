@@ -4,6 +4,7 @@
 mod ai_settings;
 mod ai_usage;
 mod assistant;
+mod bulk_field_edit;
 mod config_support;
 mod config_versions;
 mod crawl;
@@ -128,6 +129,7 @@ pub fn app(state: AppState, dir: &FilePath, config: BrowserConfig) -> std::io::R
         .merge(results::routes())
         .merge(results_commands::routes())
         .merge(record_corrections::routes())
+        .merge(bulk_field_edit::routes())
         .route("/app-api/auth/session", get(session))
         .route("/app-api/auth/logout", post(logout))
         .route("/app-api/orgs/{org}/browser-context", get(context))

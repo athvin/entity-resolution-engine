@@ -1120,17 +1120,19 @@ fn create_binds_scope(parsed: &Statement, column: &str, param: &str) -> bool {
                     .iter()
                     .any(|row| row.get(index).and_then(placeholder).as_deref() == Some(param)),
                 SetExpr::Select(select) => {
-                    select
-                        .projection
-                        .get(index)
-                        .and_then(|item| match item {
-                            SelectItem::UnnamedExpr(expr)
-                            | SelectItem::ExprWithAlias { expr, .. } => column_name(expr),
-                            _ => None,
-                        })
-                        .as_deref()
-                        == Some(column)
-                        && predicate_binds_scope(&Statement::Query(source.clone()), column, param)
+                    let Some(
+                        SelectItem::UnnamedExpr(expr) | SelectItem::ExprWithAlias { expr, .. },
+                    ) = select.projection.get(index)
+                    else {
+                        return false;
+                    };
+                    placeholder(expr).as_deref() == Some(param)
+                        || (column_name(expr).as_deref() == Some(column)
+                            && predicate_binds_scope(
+                                &Statement::Query(source.clone()),
+                                column,
+                                param,
+                            ))
                 }
                 _ => false,
             }
@@ -2029,6 +2031,21 @@ mod tests {
         let wrong_param =
             parse_one("INSERT INTO public.datasets (org_id, dataset_id) VALUES ($org, $other)");
         assert_eq!(codes(&scope_ast_checks(&stmt, &wrong_param)), vec!["E016"]);
+
+        let insert_select = parse_one(
+            "INSERT INTO public.datasets (org_id, dataset_id) SELECT $org, $ds FROM inputs",
+        );
+        assert_eq!(
+            codes(&scope_ast_checks(&stmt, &insert_select)),
+            Vec::<&str>::new()
+        );
+        let swapped_scope = parse_one(
+            "INSERT INTO public.datasets (org_id, dataset_id) SELECT $ds, $org FROM inputs",
+        );
+        assert_eq!(
+            codes(&scope_ast_checks(&stmt, &swapped_scope)),
+            vec!["E016", "E016"]
+        );
     }
 
     // ── the identity-convention rules (E014 / E015 / the E005 extension) ────

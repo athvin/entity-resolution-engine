@@ -8,7 +8,8 @@ BASE_DIR=${BASE_DIR_OVERRIDE:-$(mktemp -d)}
 if [[ -z ${BASE_DIR_OVERRIDE:-} ]]; then
   trap 'rm -rf "$BASE_DIR"' EXIT
   if ! git -C "$ROOT" cat-file -e "$BASE_SHA^{commit}" 2>/dev/null; then
-    git -C "$ROOT" fetch --depth=1 origin "$BASE_SHA"
+    # The self-test removes its shallow checkout as soon as this fetch returns.
+    git -C "$ROOT" fetch --no-auto-maintenance --depth=1 origin "$BASE_SHA"
   fi
   git -C "$ROOT" archive "$BASE_SHA" entities | tar -x -C "$BASE_DIR"
 fi

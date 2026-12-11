@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { PageHeader } from "@/components/ui/page-header";
+import { workspaceSearchFieldEdit } from "@/lib/api/workspace-prefix";
 import { effectiveRole, useGoldenRecords, useSession, type GoldenRecord } from "@/lib/query/hooks";
 import { useOrgEntityType } from "@/lib/query/config";
 import { displayName, type EntityType } from "@/lib/domain/attributes";
@@ -88,7 +89,7 @@ export function RecordsBrowser({ org }: { org: string }) {
   // records and merge them as a group — the merge the matcher never proposed.
   const session = useSession();
   const role = effectiveRole(session.data, org);
-  const canMerge = role === "steward" || role === "admin";
+  const canEdit = role === "steward" || role === "admin";
   const [selectedIds, setSelectedIds] = useState<ReadonlySet<string>>(new Set());
   const [mergeOpen, setMergeOpen] = useState(false);
   const [mergeRequest, setMergeRequest] = useState<ManualMergeRequest | null>(null);
@@ -169,9 +170,9 @@ export function RecordsBrowser({ org }: { org: string }) {
         />
       </div>
 
-      <MassEditPanel org={org} q={q} />
+      {(!workspaceSearchFieldEdit || canEdit) && <MassEditPanel org={org} q={q} />}
 
-      {canMerge && selectedIds.size > 0 && (
+      {canEdit && selectedIds.size > 0 && (
         <div
           className="flex items-center gap-3 rounded-md border px-3 py-2"
           data-testid="merge-selection-bar"
@@ -205,7 +206,7 @@ export function RecordsBrowser({ org }: { org: string }) {
 
       {/* Header row, desktop only — the virtual rows below mirror these columns. */}
       <div className="text-muted-foreground hidden gap-3 border-b px-3 pb-2 text-xs font-medium tracking-wide uppercase lg:flex lg:items-center">
-        {canMerge && <span className="w-7 shrink-0" aria-hidden="true" />}
+        {canEdit && <span className="w-7 shrink-0" aria-hidden="true" />}
         <div className="grid min-w-0 flex-1 grid-cols-[1.2fr_1.6fr_1fr_1.4fr] gap-3">
           {columns.map((column) => (
             <span key={column.label}>{column.label}</span>
@@ -249,7 +250,7 @@ export function RecordsBrowser({ org }: { org: string }) {
                   style={{ "--row-y": `${String(item.start)}px` } as React.CSSProperties}
                 >
                   <div className="flex items-center gap-3 px-3 py-3">
-                    {canMerge && (
+                    {canEdit && (
                       <input
                         type="checkbox"
                         checked={selected}

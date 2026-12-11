@@ -95,6 +95,8 @@ pub struct ApiDoc;
     crate::StagedApplied,
     crate::StagedBatch,
     crate::StagedBatchApplied,
+    crate::EnrichOut,
+    crate::EnrichSuggestionOut,
     crate::UnmergeStaged,
     crate::UnmergeApplied,
     crate::read::GoldenDetail,

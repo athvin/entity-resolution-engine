@@ -10,12 +10,13 @@ use std::path::PathBuf;
 use arrow::array::{Array, StringArray};
 use arrow::record_batch::RecordBatch;
 use axum::body::Body;
-use axum::http::{Request, StatusCode, header};
+use axum::http::{Method, Request, StatusCode, header};
 use er_server::{AppState, app, pg};
 use tower::ServiceExt;
 
 use crate::common;
 use crate::executor_harness;
+use crate::pg_browser_datasets::{browser, call};
 
 /// The org's id for a test org name (child wrappers key on org_id).
 async fn oid(client: &tokio_postgres::Client, name: &str) -> String {
@@ -179,7 +180,15 @@ async fn mass_update_overrides_and_clears_golden_fields() {
 
     let mut client = pg::connect(&dsn).await.unwrap();
     pg::ensure_schema(&mut client).await.unwrap();
-    let app = app(AppState::with_pg("op-secret".to_string(), dsn.clone()));
+    let web_assets = tempfile::tempdir().unwrap();
+    std::fs::write(
+        web_assets.path().join("index.html"),
+        "<main>Workspace</main>",
+    )
+    .unwrap();
+    let state = AppState::with_pg("op-secret".to_string(), dsn.clone());
+    let web = browser(state.clone(), web_assets.path(), false);
+    let app = app(state);
     let env = serde_json::json!({
         "ER_LAKE_CATALOG": catalog,
         "ER_LAKE_DATA_PATH": data_path,
@@ -237,26 +246,46 @@ async fn mass_update_overrides_and_clears_golden_fields() {
         "the override value lands on the golden record"
     );
 
-    // 2) Clear `email` for that entity, then drain + correct → NULL.
-    let body = serde_json::json!({
-        "items": [{ "entity_id": entity_id, "attribute": "email", "clear": true }]
-    });
-    let resp = app
-        .clone()
-        .oneshot(op(
-            "POST",
-            "/v1/orgs/acme/datasets/default/mass-update",
-            Body::from(body.to_string()),
-        ))
-        .await
-        .unwrap();
-    assert_eq!(resp.status(), StatusCode::OK);
+    // 2) Clear `email` through the signed Results route, then drain and correct.
+    signed_clear(&web, &client, &ds, &entity_id).await;
+    let edit = serde_json::json!({ "search": "", "attribute": "email", "operation": "set", "value": "bulk@dupezero.test" });
+    let prior = preview_bulk(&web, &edit).await;
     harness.apply_corrections(&client, &org_id, &ds).await;
     assert_eq!(
         golden_email(&app, &entity_id).await,
         None,
         "clear_field nulls the golden field"
     );
+
+    let prior_request = confirm_bulk_request(&edit, &prior);
+    assert_eq!(
+        submit_bulk(&web, prior_request).await.0,
+        StatusCode::CONFLICT
+    );
+    let reviewed = preview_bulk(&web, &edit).await;
+    let records: usize = golden_rows(&app)
+        .await
+        .iter()
+        .map(RecordBatch::num_rows)
+        .sum();
+    assert_eq!(reviewed["count"], records);
+    assert_eq!(reviewed["capped"], false);
+    let request = confirm_bulk_request(&edit, &reviewed);
+    let (status, receipt) = submit_bulk(&web, request.clone()).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(receipt["count"], records);
+    assert_eq!(
+        harness
+            .run_queued(&client, &org_id, receipt["apply_job"].as_str().unwrap())
+            .await,
+        "succeeded"
+    );
+    assert_eq!(
+        golden_email(&app, &entity_id).await.as_deref(),
+        Some("bulk@dupezero.test")
+    );
+    assert_eq!(submit_bulk(&web, request).await, (StatusCode::OK, receipt));
+    assert_eq!(pg::pending_count(&client, &ds).await.unwrap(), 0);
 
     // 3) Validation: an unknown attribute is rejected.
     let bad = serde_json::json!({
@@ -289,4 +318,108 @@ async fn mass_update_overrides_and_clears_golden_fields() {
     );
 
     let _ = std::fs::remove_dir_all(&tmp);
+}
+
+async fn signed_clear(
+    web: &axum::Router,
+    client: &tokio_postgres::Client,
+    dataset_id: &str,
+    entity_id: &str,
+) {
+    common::migrate_web_schema(client).await;
+    client.batch_execute(
+        "INSERT INTO erweb.users (id,email,display_name,is_super_admin) VALUES ('staff','staff@example.test','Staff',true);
+         CREATE FUNCTION erweb.refuse_mass_update_audit() RETURNS trigger LANGUAGE plpgsql AS $$
+         BEGIN RAISE EXCEPTION 'fixture mass update audit refusal'; END; $$;
+         CREATE TRIGGER refuse_mass_update_audit BEFORE INSERT ON erweb.audit FOR EACH ROW
+         WHEN (NEW.action='impersonated.mutation') EXECUTE FUNCTION erweb.refuse_mass_update_audit();",
+    ).await.unwrap();
+    let token = "staff-mass-update";
+    client.execute(
+        "INSERT INTO erweb.sessions
+         (id,user_id,token_hash,expires_at,impersonating_org,impersonated_role,impersonation_expires_at)
+         VALUES ('staff-session','staff',$1,now()+interval '1 hour','acme','steward',now()+interval '30 minutes');",
+        &[&pg::hash_secret(token)],
+    ).await.unwrap();
+    let route = "/api/orgs/acme/datasets/default/mass-update";
+    let origin = Some("https://example.test");
+    let edit = serde_json::json!({
+        "items": [{ "entity_id": entity_id, "attribute": "email", "clear": true }]
+    });
+    assert_eq!(
+        call(web, Method::POST, route, Some(token), None, edit.clone())
+            .await
+            .0,
+        StatusCode::FORBIDDEN
+    );
+    let pending = pg::pending_count(client, dataset_id).await.unwrap();
+    assert_eq!(
+        call(web, Method::POST, route, Some(token), origin, edit.clone())
+            .await
+            .0,
+        StatusCode::BAD_GATEWAY
+    );
+    assert_eq!(
+        pg::pending_count(client, dataset_id).await.unwrap(),
+        pending
+    );
+    client
+        .batch_execute("DROP TRIGGER refuse_mass_update_audit ON erweb.audit")
+        .await
+        .unwrap();
+    let (status, receipt) = call(web, Method::POST, route, Some(token), origin, edit).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(receipt["action_ids"].as_array().unwrap().len(), 1);
+    let audit = client
+        .query_one(
+            "SELECT session_id,detail FROM erweb.audit WHERE action='impersonated.mutation'",
+            &[],
+        )
+        .await
+        .unwrap();
+    assert_eq!(audit.get::<_, String>(0), "staff-session");
+    assert_eq!(
+        audit.get::<_, serde_json::Value>(1)["path"],
+        "/v1/orgs/acme/datasets/default/mass-update"
+    );
+}
+
+const BULK_EDIT: &str = "/app-api/orgs/acme/datasets/default/results/field-edit";
+
+async fn preview_bulk(web: &axum::Router, body: &serde_json::Value) -> serde_json::Value {
+    let (status, plan) = call(
+        web,
+        Method::POST,
+        &format!("{BULK_EDIT}/preview"),
+        Some("staff-mass-update"),
+        Some("https://example.test"),
+        body.clone(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{plan}");
+    plan
+}
+
+fn confirm_bulk_request(
+    body: &serde_json::Value,
+    preview: &serde_json::Value,
+) -> serde_json::Value {
+    let mut body = body.clone();
+    body["version"] = preview["version"].clone();
+    body
+}
+
+async fn submit_bulk(
+    web: &axum::Router,
+    body: serde_json::Value,
+) -> (StatusCode, serde_json::Value) {
+    call(
+        web,
+        Method::POST,
+        &format!("{BULK_EDIT}/confirm"),
+        Some("staff-mass-update"),
+        Some("https://example.test"),
+        body,
+    )
+    .await
 }
