@@ -51,7 +51,7 @@ same silence, which is what this table surfaces.
 | `bootstrap/state-backend` | yes | yes | — |
 | `bootstrap/workspace-mail` | yes | — | — |
 | `envs/core` | yes | yes | yes |
-| `envs/dev` | yes | yes | yes |
+| `envs/dev` | yes | — | — |
 | `envs/prod` | yes | yes | yes |
 
 Every stack in the tree is reached by at least one tier.
