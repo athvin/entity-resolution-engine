@@ -130,15 +130,33 @@ test("page counts follow the visitor's cookie choice across navigation", async (
   await page.getByRole("link", { name: "Cookies and privacy choices", exact: true }).click();
   await expect(page.getByLabel("Count visits to public pages")).not.toBeChecked();
   expect(counts).toEqual([]);
+  const rememberedDataset = page.getByLabel("Remember my last dataset in each workspace");
+  const workspaceAnalytics = page.getByLabel("Allow workspace interaction analytics");
+  await rememberedDataset.check();
+  await workspaceAnalytics.check();
   await page.getByLabel("Count visits to public pages").check();
   await page.getByRole("button", { name: "Save my choices" }).click();
   await expect(page.getByRole("status")).toContainText("saved");
+  await page.reload();
+  await expect(rememberedDataset).toBeChecked();
+  await expect(workspaceAnalytics).toBeChecked();
+  await expect(page.getByLabel("Count visits to public pages")).toBeChecked();
+  await page
+    .context()
+    .addCookies([
+      { name: "er_last_ds_example", value: "fixture", url: new URL(page.url()).origin },
+    ]);
   await page.goto("/contact?campaign=example#form");
   await expect.poll(() => counts).toEqual(["/contact"]);
   await page.getByTestId("marketing-logo").click();
   await expect.poll(() => counts).toEqual(["/contact", "/"]);
   await page.getByRole("link", { name: "Cookies and privacy choices", exact: true }).click();
   await page.getByRole("button", { name: "Use necessary cookies only" }).click();
+  await expect(rememberedDataset).not.toBeChecked();
+  await expect(workspaceAnalytics).not.toBeChecked();
+  expect(
+    (await page.context().cookies()).some((cookie) => cookie.name === "er_last_ds_example"),
+  ).toBe(false);
   await page.goto("/pricing");
   await page.getByRole("link", { name: "Cookies and privacy choices", exact: true }).click();
   await expect(page.getByLabel("Count visits to public pages")).not.toBeChecked();

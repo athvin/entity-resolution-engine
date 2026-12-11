@@ -8,6 +8,7 @@ import {
   savedChoice,
   savePrivacyChoices,
 } from "@/lib/site/privacy-choices";
+import { mountPrivacySettings } from "./privacy-settings";
 
 function revealFragment() {
   let fragment: string;
@@ -95,6 +96,9 @@ document.addEventListener("keydown", (event) => {
 
 revealFragment();
 window.addEventListener("hashchange", revealFragment);
+
+const privacySettings = document.querySelector<HTMLFieldSetElement>("[data-privacy-settings]");
+if (privacySettings) mountPrivacySettings(privacySettings);
 
 const consent = document.querySelector<HTMLElement>("[aria-label='Website analytics preferences']");
 let pageCounted = false;
