@@ -124,7 +124,6 @@ export function useLabelingQueue(org: string, ds: string) {
   });
 }
 
-
 /**
  * Record a verdict.
  *
