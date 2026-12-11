@@ -428,14 +428,14 @@ async fn list(Query(params): Query<HashMap<String, String>>) { Json(json!({"item
 
 #[test]
 fn handler_modules_contribute_routes_and_response_schemas() {
-    let root = r#"
+    let root = r"
 async fn apply() -> axum::response::Response {
     (StatusCode::OK, Json(Reply { ok: true })).into_response()
 }
 struct Reply {
     ok: bool,
 }
-"#;
+";
     let module = r#"
 pub fn routes() { Router::new().route("/things", post(write)).route("/things/confirm", post(confirm)); }
 /// Steward: write a thing (`POST /things`).
@@ -456,7 +456,7 @@ async fn confirm() { Ok(apply().await) }
         [json!({"$ref": "#/components/schemas/Reply"})]
     );
     assert_eq!(ops[1].path, "/things/confirm");
-    assert!(!ops[1].responses.is_empty());
+    assert_eq!(ops[1].responses.len(), 1);
 }
 
 #[test]
@@ -473,5 +473,5 @@ async fn confirm() -> Response { finish().await }
 "#;
     let ops = operations(root, &[("web", module)], &BTreeSet::new()).unwrap();
     assert_eq!(ops.len(), 1);
-    assert!(!ops[0].responses.is_empty());
+    assert_eq!(ops[0].responses.len(), 1);
 }
