@@ -4,7 +4,7 @@
 # dissolved with the account split.
 
 locals {
-  images = ["er-pipeline", "er-api", "er-web"]
+  images = ["er-pipeline", "er-api", "er-web", "er-workspace-assets"]
 }
 
 resource "aws_ecr_repository" "this" {
