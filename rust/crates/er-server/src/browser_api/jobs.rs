@@ -1,5 +1,6 @@
 //! Signed browser entry points for durable jobs and run history.
 
+use axum::body::Bytes;
 use axum::extract::{Extension, Path, Query, State, rejection::JsonRejection};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
@@ -7,9 +8,15 @@ use axum::{Json, Router, routing::get, routing::post};
 use serde::Deserialize;
 use serde_json::json;
 
-use super::{Workspace, browser_read, dataset_principal, operation_response, require_same_origin};
+use super::{
+    Workspace, browser_read, dataset_access, dataset_principal, operation_response,
+    require_same_origin,
+};
+use crate::web_mutation_audit::ImpersonatedMutation;
 use crate::web_session::Refusal;
-use crate::{AppState, EnqueueJob, ListJobsQuery, Role, RunEntityEventsQuery, RunJobOptions};
+use crate::{
+    AppState, ClearIn, EnqueueJob, ListJobsQuery, Role, RunEntityEventsQuery, RunJobOptions,
+};
 
 pub(super) fn routes() -> Router<AppState> {
     Router::new()
@@ -19,6 +26,10 @@ pub(super) fn routes() -> Router<AppState> {
         .route(
             "/api/orgs/{org}/datasets/{ds}/jobs/{job_id}/tasks",
             get(tasks),
+        )
+        .route(
+            "/api/orgs/{org}/datasets/{ds}/jobs/{job_id}/tasks/{task_id}/clear",
+            post(clear_task),
         )
         .route(
             "/api/orgs/{org}/datasets/{ds}/jobs/{job_id}/cancel",
@@ -156,6 +167,57 @@ async fn tasks(
         }
         Err(response) => browser_read(*response),
     }
+}
+
+async fn clear_task(
+    State(state): State<AppState>,
+    Extension(web): Extension<Workspace>,
+    Path((org, ds, job_id, task_id)): Path<(String, String, String, String)>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<Response, Refusal> {
+    require_same_origin(&web, &headers)?;
+    let dataset = (org, ds);
+    let (actor, principal) = dataset_access(&state, &dataset, &headers).await?;
+    let (org, ds) = dataset;
+    if let Err(error) = crate::guard(&principal, &org, Role::Steward) {
+        return browser_read(error.into_response());
+    }
+
+    let input = if body.is_empty() {
+        None
+    } else {
+        Some(serde_json::from_slice::<ClearIn>(&body).map_err(|_| {
+            Refusal(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "validation",
+                "send valid task retry options".into(),
+            )
+        })?)
+    };
+    let audit = ImpersonatedMutation::for_dataset_post(
+        &actor.actor,
+        &org,
+        &ds,
+        &format!("/jobs/{job_id}/tasks/{task_id}/clear"),
+        &headers,
+    );
+    let mut response = operation_response(
+        crate::clear_job_task_response(
+            principal,
+            state,
+            (org, ds, job_id, task_id),
+            input,
+            audit.as_ref(),
+        )
+        .await,
+    )
+    .await?;
+    if audit.is_some() {
+        ImpersonatedMutation::log_success();
+    }
+    *response.status_mut() = StatusCode::OK;
+    Ok(response)
 }
 
 async fn cancel(

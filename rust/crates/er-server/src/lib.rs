@@ -6906,6 +6906,23 @@ async fn clear_job_task(
     // is why this note spells none of them.)
     body: Option<Json<ClearIn>>,
 ) -> axum::response::Response {
+    clear_job_task_response(
+        principal,
+        state,
+        (org, ds, job_id, task_id),
+        body.map(|Json(b)| b),
+        None,
+    )
+    .await
+}
+
+async fn clear_job_task_response(
+    principal: Principal,
+    state: AppState,
+    (org, ds, job_id, task_id): (String, String, String, String),
+    input: Option<ClearIn>,
+    audit: Option<&web_mutation_audit::ImpersonatedMutation>,
+) -> axum::response::Response {
     if let Err(e) = guard(&principal, &org, Role::Steward) {
         return e.into_response();
     }
@@ -6915,7 +6932,6 @@ async fn clear_job_task(
             "the task ledger requires Postgres",
         );
     };
-    let input = body.map(|Json(b)| b);
     let mut client = match connect_pg(dsn).await {
         Ok(c) => c,
         Err(r) => return *r,
@@ -6968,14 +6984,17 @@ async fn clear_job_task(
         .collect();
     let retries = input.as_ref().and_then(|b| b.retries).unwrap_or(0);
     let resource_class = input.as_ref().and_then(|b| b.resource_class.as_deref());
-    match taskpg::clear(
+    match taskpg::clear_with_options(
         &mut client,
         &org_row.id,
         &job_id,
         &closure,
-        retries,
-        resource_class,
-        job.image_digest.as_deref(),
+        taskpg::ClearOptions {
+            retries,
+            resource_class,
+            image_digest: job.image_digest.as_deref(),
+            audit,
+        },
     )
     .await
     {

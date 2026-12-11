@@ -304,6 +304,40 @@ pub async fn clear(
     resource_class: Option<&str>,
     image_digest: Option<&str>,
 ) -> Result<Cleared, ClearError> {
+    clear_with_options(
+        client,
+        org_id,
+        job_id,
+        task_ids,
+        ClearOptions {
+            retries,
+            resource_class,
+            image_digest,
+            audit: None,
+        },
+    )
+    .await
+}
+
+pub(crate) struct ClearOptions<'a> {
+    pub(crate) retries: i64,
+    pub(crate) resource_class: Option<&'a str>,
+    pub(crate) image_digest: Option<&'a str>,
+    pub(crate) audit: Option<&'a crate::web_mutation_audit::ImpersonatedMutation>,
+}
+
+pub(crate) async fn clear_with_options(
+    client: &mut Client,
+    org_id: &str,
+    job_id: &str,
+    task_ids: &[String],
+    ClearOptions {
+        retries,
+        resource_class,
+        image_digest,
+        audit,
+    }: ClearOptions<'_>,
+) -> Result<Cleared, ClearError> {
     let ids = serde_json::Value::Array(
         task_ids
             .iter()
@@ -355,6 +389,9 @@ pub async fn clear(
         .await?
         .into_iter()
         .next();
+    if let Some(audit) = audit {
+        audit.record(&tx).await?;
+    }
     tx.commit().await?;
     Ok(Cleared {
         restarting,
